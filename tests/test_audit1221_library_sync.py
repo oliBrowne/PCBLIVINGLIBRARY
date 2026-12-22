@@ -639,9 +639,35 @@ def test_r3_a_workbook_ecadlib_cannot_change_for_certain_is_left_as_it_was(tmp_p
     for dry in (True, False):
         _raises(lambda: S.sync(plan, lib, dry_run=dry), "ecadlib.xlsx", "left as it was")
     code, text = _cli(S.main, plan, "--to", lib)
-    assert code == 2 and "save it there once" in text and x.read_bytes() == before, (code, text)
+    assert code == 2 and "save it there once" in text and "Traceback" not in text and x.read_bytes() == before, (code, text)
     _edit(lib, lambda wb: None)                          # as it said: another program saves it anew
     assert _actions(S.sync(plan, lib))["R1"] == "updated" and _column(lib, "Resistors", "Tolerance") == ["1%", None] and _sound(x)
+
+
+@lite
+def test_a_notes_sheet_named_almost_like_a_table_does_not_move_its_parts(tmp_path):
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    S.sync(_plan(d, [R1()]), lib)
+    _edit(lib, lambda wb: wb.create_sheet("Resistor's").__setitem__("A1", "MINE"))
+    for parts in ([R1()], [R1(), R1("R2", "Resistor's")]):
+        out = S.sync(_plan(d, parts), lib)
+        assert _tables(lib) == (["Resistors"], ["Resistors"]) and _actions(out)["R1"] == "up_to_date" and "warning" not in out, out
+    assert len(_rows(lib)) == 2 and _book(lib)["Resistor's"]["A1"].value == "MINE"
+
+
+@lite
+def test_r3_a_text_of_any_kind_reads_back_as_it_was_written(tmp_path):
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    odd = ["a\r\nb\rc", " 5 k ", "<b>&amp; \"q\" 'a'", "x\ufffe\x0b", "=1+1", "\u03a9 \U0001f600", "0402", "TRUE", "x" * 40000, "\n"]
+    params = {f"Field {i}": v for i, v in enumerate(odd)}
+    S.sync(_plan(d, [R1(**params)]), lib)
+    got = _rows(lib)["R1"][1]
+    assert [got[k] for k in params] == [S.cell_text(v) for v in odd] and got["Field 0"] == "a\nb\nc" and S.cell_text("\ud800x") == " x" and _sound(lib / "ecadlib.xlsx")
+    for person in (None, lambda wb: None):               # (written anew by another program)
+        _edit(lib, person) if person else None
+        assert S.sync(d / "plan.json", lib)["written"] == [], person
 
 
 @lite
@@ -721,6 +747,93 @@ def test_r7_a_stray_value_at_the_end_of_the_sheet_and_a_long_table(tmp_path):
         took.append(time.process_time() - t)
         assert [r["P1"] for r in got["Resistors"][1]] == [f"P1 {i}" for i in range(1500) if keep(i)]
     assert took[1] < 5 * took[0], took
+
+
+@lite
+def test_a_long_life_of_a_library(tmp_path):
+    """30 syncs: parts come, change, are held, renamed, moved and dropped, and the person works in the same workbook in between.
+    Nothing of theirs changes, each part has one row with the plan's values, and the .DbLib names the sheets they are in."""
+    import copy, random
+    from openpyxl.comments import Comment
+    from openpyxl.styles import PatternFill
+    rnd, d, lib = random.Random(1221), tmp_path, tmp_path / "lib"
+    _models(d)
+    plan = {f"R{i}": R1(f"R{i}") for i in range(1, 5)}
+    cats = ["Resistors", "Special", "resistors", "Driver's ICs", "Res|new"]
+    mine, typed, seen = {}, {}, set()                    # {part: {what: the person's}}, {a row typed by hand: its words}, what was done
+    sheet = {"A1": "who ordered what", "B2": 17, "C3": "=SUM(B1:B9)"}
+
+    def rows(wb):
+        at = {}
+        for ws in wb.worksheets:
+            head = {c.value: c.column for c in ws[1] if c.value}
+            for r in range(2, ws.max_row + 1) if "Library Ref" in head else ():
+                at.setdefault(ws.cell(r, head["Part Number"]).value, []).append((ws, r, head))
+        at.pop(None, None)
+        return at
+
+    def work(wb):
+        if "Mine" not in wb.sheetnames:
+            ws = wb.create_sheet("Mine", 0)
+            [ws.__setitem__(a, v) for a, v in sheet.items()]
+        for what in rnd.sample(["Stock", "loose", "note", "colour", "typed", "sort"], 2):
+            at = rows(wb)
+            n = rnd.choice(sorted(set(at) - set(typed)))
+            [(ws, r, head)], me, v = at[n], mine.setdefault(n, {}), f"{what} {i}"
+            if what == "Stock":
+                c = head.get(what, ws.max_column + 1)
+                ws.cell(1, c).value, ws.cell(r, c).value, me[what] = what, 100 + i, 100 + i
+            elif what == "loose" and what not in me:
+                ws.cell(r, ws.max_column + 2).value = me[what] = v
+            elif what == "note":
+                ws.cell(r, 1).comment, me[what] = Comment(v, "Jo"), v
+            elif what == "colour":
+                ws.cell(r, 1).fill, me[what] = PatternFill("solid", fgColor=f"0000AA{i:02d}"), f"0000AA{i:02d}"
+            elif what == "typed":
+                r = ws.max_row + 1
+                ws.cell(r, head["Part Number"]).value, ws.cell(r, head["Description"]).value, typed[f"HAND{i}"] = f"HAND{i}", v, v
+            elif what == "sort" and not any(c.comment for line in ws for c in line):
+                lines = [[(c.value, copy.copy(c._style)) for c in line] for line in ws.iter_rows(min_row=2)]
+                for line, old in zip(ws.iter_rows(min_row=2), reversed(lines)):
+                    for c, (c.value, c._style) in zip(line, old):
+                        pass
+
+    for i in range(30):
+        n = rnd.choice(sorted(plan))
+        what = ("add", "change", "move", "hold", "rename", "move", "release", "add", "drop", "move")[i % 10]
+        if what == "add":
+            plan[f"N{i}"] = R1(f"N{i}", rnd.choice(cats), **{f"Field {i % 3}": "f"})
+        elif what in ("change", "move"):
+            plan[n] = dict(plan[n], **{"change": {"description": f"words {i}"}, "move": {"folder": f"Components/{rnd.choice(cats)}"}}[what])
+        elif what == "hold":
+            plan[n] = _held(plan[n])
+        elif what == "release":
+            plan = {k: dict(v, status="ready", hold_reasons=[]) for k, v in plan.items()}
+        else:
+            it = plan.pop(n)
+            plan.update({f"{n}x": dict(it, name=f"{n}x")} if what == "rename" else {})
+        if i:
+            _edit(lib, work)
+        out = S.sync(_plan(d, copy.deepcopy(list(plan.values()))), lib, prune=i % 10 == 9)
+        did, wb, (named, _) = _actions(out), _book(lib), _tables(lib)
+        seen |= {(what, did.get(n)), *did.values()}
+        [mine.pop(k, None) for k, a in did.items() if a == "removed"]                    # (it is in the dated copy)
+        at, step = rows(wb), (i, what, n, out["results"], out.get("warning"))
+        assert {ws.title for x in at.values() for ws, _, _ in x} <= set(named) <= set(wb.sheetnames) and len(set(named)) == len(named), (step, named)
+        assert all(wb["Mine"][a].value == v for a, v in sheet.items() if i) and _sound(lib / "ecadlib.xlsx"), step
+        for k, it in plan.items():
+            if did[k] in ("added", "updated", "up_to_date"):
+                [(ws, r, head)] = at[k]
+                assert ws.cell(r, head["Description"]).value == it["description"], (step, k)
+                assert S.table_key(ws.title) == S.table_key(S.table_of(it)) or f"{k} stays in the sheet {ws.title}" in out["warning"], (step, k)
+        for k, me in mine.items():
+            [(ws, r, head)] = at[k]
+            got = {"Stock": "Stock" in head and ws.cell(r, head["Stock"]).value, "loose": [c.value for c in ws[r] if str(c.value).startswith("loose")],
+                   "note": [c.comment.text for c in ws[r] if c.comment], "colour": ws.cell(r, head["Part Number"]).fill.fgColor.rgb}
+            assert all(v == got[w] or [v] == got[w] for w, v in me.items()), (step, k, me, got)
+        assert all(ws.cell(r, head["Description"]).value == v for k, v in typed.items() for ws, r, head in [*at[k]]), step
+        assert i % 5 or S.sync(d / "plan.json", lib)["written"] == [], step
+    assert {"added", "updated", "removed", "held", "up_to_date"} <= seen and len(mine) > 3 and len(typed) > 3, (seen, mine, typed)
 
 
 # ---------------------------------------------------------------- older items: names that broke the .DbLib

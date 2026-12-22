@@ -347,7 +347,7 @@ def change_tables(book, old, tables, name):
     except FS.StateError:
         raise
     except Exception as e:
-        why = f"{type(e).__name__}: {e}"; import traceback; traceback.print_exc()
+        why = f"{type(e).__name__}: {e}"
     if why:
         err = FS.StateError(f"{name}: ecadlib cannot change this workbook without harm to what is in it, so it is left as it was ({why})")
         err.hint = "open it in Excel or LibreOffice, save it there once as .xlsx, close it and sync again"
@@ -814,9 +814,9 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     empty = {table_key(t): sheet_name(t) for t, g in (book.values.items() if book is not None else ()) if not g}
     others |= book.taken if book is not None else set()
 
-    def free(t):                                        # a category named like a sheet of the person's own: a sheet beside it
-        n, c = 2, t
-        while table_key(c) in {table_key(o) for o in others}:
+    def free(t):                                        # a category named like a sheet of the person's own: a sheet beside it,
+        n, c = 2, t                                     # unless its parts have their sheet already (Resistors; theirs is Resistor's)
+        while table_key(c) in {table_key(o) for o in others} - {table_key(k) for k in tables}:
             c, n = f"{t[:28]}~{n}", n + 1
         return c
     tables = {}
