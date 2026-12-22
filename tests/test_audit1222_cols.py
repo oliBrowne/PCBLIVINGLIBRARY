@@ -278,6 +278,7 @@ def test_a_line_that_names_another_kind_of_part_is_held_from_every_input(tmp_pat
 
 # ------------------------------------------------------------------ 6. marks and placeholders
 
+@lite
 def test_marks_beside_a_value_or_a_maker_do_not_reach_the_part(tmp_path):
     head = "Designator|Value|Footprint|Manufacturer|Manufacturer Part Number"
     rows = [("44uF*", "Samsung"), ("100n DNP", "Samsung"), ("1k DNF DNF", "Yageo"), ("10k (DNP)", "Yageo"), ("DNP 15k", "Yageo"), ("4k7, not fitted", "Yageo"), ("AO3401A DNP", "AOS"), ("10k", "*Yageo"),
@@ -289,6 +290,7 @@ def test_marks_beside_a_value_or_a_maker_do_not_reach_the_part(tmp_path):
     assert [bool(x.get("dnp")) for x in lines] == [False] + [True] * 6 + [False, True] + [False] * 5 + [True] * 3
 
 
+@lite
 def test_a_question_mark_is_an_open_value_unless_it_is_a_lost_ohm_sign(tmp_path):
     head = "Designator|Value|Footprint|Manufacturer Part Number"
     one = lambda *cells: [x.get("value") for x in _read(tmp_path, head, *(f"R{i}|{v}|{R}|{m}" for i, (v, m) in enumerate(cells, 1)))[0]]

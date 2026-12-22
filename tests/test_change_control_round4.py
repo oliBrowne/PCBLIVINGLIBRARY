@@ -716,7 +716,7 @@ def test_altium_pkg_refuses_a_copy_of_ecadlib_files_whose_library_is_unknown():
     shutil.copytree(lib / "models", own)
     raises(AP.build, own, lib.parent / "p0", log=_quiet, exc=ValueError, contains="--plan PLAN")
     rep = AP.build(own, lib.parent / "p1", log=_quiet, plan=plan)
-    assert rep["source"] == str(Path(plan).resolve()) and not rep.get("unchecked"), rep["source"]
+    assert Path(rep["source"]).resolve() == Path(plan).resolve() and not rep.get("unchecked"), rep["source"]     # (a temp folder can have two names)
     name = Path(item(items_of(plan), "AO3401A")["symbol"]["file"]).name
     released = (lib / "models" / "SchLib" / name).read_bytes()
     write_symbol(lib, item(items_of(plan), "AO3401A"), SGD)

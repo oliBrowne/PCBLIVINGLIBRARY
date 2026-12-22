@@ -621,7 +621,7 @@ def test_r3_what_excel_keeps_in_a_workbook_stays(tmp_path):
     # R3 took its picture, its number and its formula along
     [new] = set(now) - set(was)
     assert ' vm="4"><v>#VALUE!</v></c>' in now[new].decode() and "x14ac" not in now[new].decode(), now[new]
-    sp = openpyxl.load_workbook(x, read_only=True)["Special"]
+    sp = openpyxl.load_workbook(io.BytesIO(x.read_bytes()), read_only=True)["Special"]  # from memory: Windows keeps an open file
     head = {c.value: c.column_letter for c in sp[1]}
     assert (sp[f"{head['Stock']}2"].value, sp[f"{head['Twice']}2"].value) == (400, f"={head['Stock']}2*2"), _sheet(sp)
     before = x.read_bytes()
@@ -959,7 +959,8 @@ class _Stop(BaseException):
 
 
 def _stop_at(mp, n, exc=_Stop, only=""):
-    """The nth file put in its place, or deleted, from now on raises `exc` instead (only: files whose name ends so).
+    """The nth file put in its place, or deleted, from now on raises `exc` instead (only: files whose name ends so);
+    a PermissionError (open in another program) at every later try too: on Windows ecadlib tries again for a while.
     -> the count, {"n": how many there were}."""
     import os
     seen, (rep, unl) = {"n": 0, "at": ""}, (os.replace, Path.unlink)
@@ -967,7 +968,7 @@ def _stop_at(mp, n, exc=_Stop, only=""):
     def hit(p):
         if str(p).endswith(only) and not str(p).endswith((".tmp", ".lock")):
             seen["n"] += 1
-            if seen["n"] == n:
+            if seen["n"] == n or seen["n"] > n and exc is PermissionError:
                 seen["at"] = Path(p).name
                 raise exc(13, "in use", str(p))
     mp.setattr(os, "replace", lambda a, b, **k: (hit(b), rep(a, b, **k))[1])
