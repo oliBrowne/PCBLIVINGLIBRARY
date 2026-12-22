@@ -1,5 +1,7 @@
 """Code audit 2026-12-21, group bom-columns: which column of a BOM means what, and what counts as a part number.
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_bom_columns"""
+import contextlib
+import io
 import json
 
 from ecadlib import bom_triage as BT, librarian as L, release_check as RC
@@ -341,6 +343,60 @@ def test_a_markdown_table_reads_without_its_rule(tmp_path):
            "| C1, C2 | 2 | .1uF | 0603 |\n| R1 | 1 | 10k | 0603 |\n"
     lines, mapping = _read(tmp_path, text, "bom.md")
     assert [(l["designator"], l["value"]) for l in lines] == [("C1, C2", ".1uF"), ("R1", "10k")], (mapping, lines)
+
+
+def _said(tmp_path, text, name):
+    """(lines, mapping, what the terminal says)"""
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        lines, mapping = _read(tmp_path, text, name)
+    return lines, mapping, err.getvalue()
+
+
+@lite
+def test_every_markdown_table_is_read_by_its_own_header(tmp_path):
+    # d8d3c5f9ec: the table of rejected parts was read under the first table's headers, and its MMBT3904 released
+    main = ("# JLCPCB BOM\n\n## Locked LCSC (do not substitute without a decision)\n\n| Designator | MPN | LCSC | Notes |\n|---|---|---|---|\n"
+            "| U1 | `LM358DR` | C7950 | opamp, dual |\n| Q1 | 2N7002 | C8545 | |\n\n")
+    lines, m, said = _said(tmp_path, main + "## Rejected auto-matches (do not re-accept)\n\n| Designator | Bad match | Why |\n|---|---|---|\n"
+                           "| Q9 | MMBT3904 | wrong pinout |\n\n## THT\n\n| LCSC | Designator | Part |\n|---|---|---|\n| C2316 | J1 | B2B-XH-A |\n\n"
+                           "## Locked decisions\n\n| Decision | Choice |\n|---|---|\n| MCU | RP2040 |\n", "bom.md")
+    assert [(x["designator"], x["mpn"], x["lcsc"]) for x in lines] == [
+        ("U1", "LM358DR", "C7950"), ("Q1", "2N7002", "C8545"), ("J1", "B2B-XH-A", "C2316")], lines
+    assert "Rejected auto-matches" in said and "'Decision | Choice'" in said, said
+    for h in ["Do not use", "Not fitted", "Alternatives", "DNP parts", "Not in the BOM, and why", "Old parts (rev A)", "Substitutes",
+              "Rejected\n\n### Transistors"]:
+        lines, m, said = _said(tmp_path, main + f"## {h}\n\n| Ref | Part |\n|---|---|\n| Q9 | MMBT3904 |\n", "bom.md")
+        assert [x["designator"] for x in lines] == ["U1", "Q1"] and "was not read" in said, (h, lines, said)
+    for h in ["Connectors", "Power stage", "Passives (no substitution)", "Parts to place by hand"]:                  # the board's own
+        lines, m, said = _said(tmp_path, main + f"## {h}\n\n| Ref | Part |\n|---|---|\n| Q9 | MMBT3904 |\n", "bom.md")
+        assert [x["designator"] for x in lines] == ["U1", "Q1", "Q9"] and "not read" not in said, (h, lines, said)
+    # one table alone is what was given to read, whatever stands above it
+    lines, m, said = _said(tmp_path, "## Alternatives\n\n| Ref | Part |\n|---|---|\n| Q9 | MMBT3904 |\n", "bom.md")
+    assert [x["mpn"] for x in lines] == ["MMBT3904"], lines
+
+
+@lite
+def test_a_second_table_on_a_sheet_is_read_by_its_own_header(tmp_path):
+    first = "Designator,Qty,Value,Footprint\nR1,1,10k,0603\n"
+    lines, _, said = _said(tmp_path, first + "Designator,Value,Qty,Footprint\n\"R9,R10\",33k,2,0805\n", "bom.csv")
+    assert [(x["designator"], x["value"], x["qty"], x["footprint"]) for x in lines] == [("R1", "10k", "1", "0603"), ("R9,R10", "33k", "2", "0805")]
+    lines, _, said = _said(tmp_path, first + "Connectors,,,\nRef,Manufacturer Part Number,Manufacturer,\nJ1,B2B-XH-A,JST,\n", "bom.csv")
+    assert (lines[-1]["mpn"], lines[-1]["manufacturer"]) == ("B2B-XH-A", "JST"), lines
+    lines, _, said = _said(tmp_path, first + first + "R2,1,22k,0603\n", "bom.csv")                 # the same header again
+    assert [x["value"] for x in lines] == ["10k", "10k", "22k"] and not said, (lines, said)
+    lines, _, said = _said(tmp_path, first + "Not fitted:,,,\n" + first.replace("10k", "47k"), "bom.csv")
+    assert [x["value"] for x in lines] == ["10k"] and "'Not fitted:'" in said, (lines, said)
+
+
+@lite
+def test_a_markdown_rule_makes_the_bar_the_separator(tmp_path):
+    # 9fc2f7e5c0: a cell that quotes 'Comment,Designator,Footprint,...' made the comma the separator of the whole file
+    lines, _, said = _said(tmp_path, "| Check | Detail |\n|---|---|\n| Header | Comment,Designator,Footprint,JLCPCB Part # |\n\n"
+                           "| Designators | Value on the board | KiCad footprint |\n|:---|---:|---|\n| R1,R2 | **10k** | R_0603_1608Metric |\n", "v.md")
+    assert [(x["designator"], x["value"], x["footprint"]) for x in lines] == [("R1,R2", "10k", "R_0603_1608Metric")], (lines, said)
+    lines, _, _ = _said(tmp_path, "Designator,Value,Notes\nR1,10k,see | a | b\n---,---,---\nR2,22k,\n", "bom.csv")      # a CSV stays one
+    assert [x["value"] for x in lines] == ["10k", "22k"], lines
 
 
 @lite

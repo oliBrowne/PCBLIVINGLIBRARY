@@ -34,6 +34,7 @@ FIELDS = {   # canonical field -> header synonyms (normalised: lowercase, punctu
                "mounted", "place", "placed", "assemble", "assembled"],   # positive polarity: 'Stuff = No' is DNP
     "datasheet": ["datasheet", "data sheet", "datasheet url", "datasheet link"],
 }
+_FIELD_OF = {x: f for f, syns in FIELDS.items() for x in syns}
 DELIMS = (",", ";", "\t", "|")
 csv.field_size_limit(max(csv.field_size_limit(), 64 * 1024 * 1024))   # a long notes cell (> 128 KiB) is still a BOM
 
@@ -818,6 +819,9 @@ def _html_table_rows(p, text):
     return rows if len(rows) > 1 else None
 
 
+_MARKDOWN_RULE = re.compile(r"\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*|\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*")   # '|---|---|'
+
+
 def _read_csv(p, widths=None):
     """Tolerant CSV read: Altium ActiveBOM exports put title rows ('Bill of Materials;;;;;', a blank
     row) above a wider header, which pandas' sniffer chokes on. Rows may be ragged; they are padded. widths: a list
@@ -872,17 +876,17 @@ def _read_csv(p, widths=None):
     unwrapped = _unwrap_quoted_rows(lines)
     unwrap, lines = unwrapped is not lines, unwrapped
 
-    known = {x: f for f, syns in FIELDS.items() for x in syns}
-
     def score(d):                                                         # the most fields a row names (two or more: the
         rs = [r for r in csv.reader(lines[:HEADER_ROWS], delimiter=d) if len(r) > 1]     # BOM header), then the rows of
-        n = max((len({known.get(_hnorm(c)) for c in r if len(c) <= 80} - {None}) for r in rs), default=0)   # the
+        n = max((len({_FIELD_OF.get(_hnorm(c)) for c in r if len(c) <= 80} - {None}) for r in rs), default=0)   # the
         ws = [len(r) for r in rs[:30]]                                    # commonest width above 1: most first lines may
         common = max(set(ws), key=ws.count, default=0)                    # be notes, with commas of their own
         return (n if n > 1 else 0, ws.count(common), common)
 
     try:
-        delim = max(DELIMS, key=score)
+        bar = any(_MARKDOWN_RULE.fullmatch(ln) and len(map_headers(above.strip().split("|"))) > 1   # a BOM header above a
+                  for above, ln in zip(lines, lines[1:]))                 # '|---|' rule: the commas are the text's
+        delim = "|" if bar else max(DELIMS, key=score)
         rows, starts, rd, prev = [], [], csv.reader(lines, delimiter=delim), 0
         for r in rd:
             starts.append(prev)                                           # first physical line of the row
@@ -897,6 +901,8 @@ def _read_csv(p, widths=None):
     except csv.Error as e:                                                # not a ValueError: would be an 'internal error'
         raise ValueError(f"{p}: not a readable CSV ({e})") from e
     width = max(len(r) for r in rows)
+    if bar:                                                               # '`LM358DR`', '**10k**': Markdown's marks
+        rows = [[re.sub(r"`|\*\*", "", c) for c in r] for r in rows]
     rows = [[_one_line(c) for c in r] for r in rows]                                                 # 'RES 10k
     df = pd.DataFrame([r + [""] * (width - len(r)) for r in rows], dtype=str)                         # <newline>0603'
     df.attrs["text"] = True                                               # cells past the header are an unquoted comma
@@ -1264,13 +1270,14 @@ def _read_bom(path, columns=None, rules=None, root=None):
     _blank_long_cells(raw, {j: CELL_MAX_ANY for j in range(raw.shape[1])}, long_cells)
     if raw.empty or not raw.astype(str).apply(lambda c: c.str.strip()).ne("").any().any():
         raise ValueError(f"{p}: the BOM file is empty")
-    hdr_row = header_row(raw, columns)                            # the header may not be row 0
+    marked = _markdown_tables(raw, widths)
+    hdr_row = next((i for i, k in marked if _gives_parts(raw.iloc[i + 2:k], raw.iloc[i], columns)), None)
+    if hdr_row is None:
+        hdr_row = header_row(raw, columns)                        # the header may not be row 0
     headers = [str(h).strip() for h in raw.iloc[hdr_row]]
     two = _two_row_header(headers, list(raw.iloc[hdr_row + 1]) if hdr_row + 1 < len(raw) else [], columns)
     if two:                                                       # 'Manufacturer' merged over 'Name | Part Number'
         headers = two
-    df = raw.iloc[hdr_row + (2 if two else 1):].copy()
-    df.columns = headers
     mapping = apply_columns(map_headers(headers), headers, columns)
     if not {"designator", "mpn", "value"} & mapping.keys():
         raise NotABom(f"{p}: no BOM header found in the first {HEADER_ROWS} rows "
@@ -1278,7 +1285,22 @@ def _read_bom(path, columns=None, rules=None, root=None):
                       ("the file is not UTF-8 and its text looks garbled (Chinese, Japanese or Cyrillic?): save it as "
                        "'CSV UTF-8' and run again; or " if raw.attrs.get("garbled") else "") + "name a column MPN (or Manufacturer Part Number), Designator or Value; or map your headers in "
                       'ecadlib.toml, e.g. [bom.columns] mpn = "Part No"')
-    mapping = _by_contents(df, headers, mapping, columns)
+    lines, all_fields = [], {}
+    for at, end in _tables(p, raw, hdr_row, marked, columns):
+        own = at == hdr_row
+        got, fields = _read_table(p, raw, at, end, headers if own else [str(h).strip() for h in raw.iloc[at]], two if own else None,
+                                  columns, widths, shown, long_cells)
+        lines += got
+        all_fields = {**all_fields, **fields} if own else {**fields, **all_fields}   # (the main table's header names)
+    _warn_unmatched_columns(p, headers, columns)
+    return lines, all_fields
+
+
+def _read_table(p, raw, hdr_row, end, headers, two, columns, widths, shown, long_cells):
+    """(lines, mapping) of one table of a sheet: its header row, its rows up to end, its own columns."""
+    df = raw.iloc[hdr_row + (2 if two else 1):end].copy()
+    df.columns = headers
+    mapping = _by_contents(df, headers, apply_columns(map_headers(headers), headers, columns), columns)
     symbol_part = None                                          # the column of KiBoM's 'Part', when there is one
     if _part_is_designators(df, headers, mapping, columns):
         mapping["designator"] = mapping.pop("mpn")              # EAGLE's 'Part' column: R1, C1, U1
@@ -1298,8 +1320,93 @@ def _read_bom(path, columns=None, rules=None, root=None):
     named = _designation_column(df, headers, mapping)           # KiCad's PCB editor: the values under 'Designation'
     if named:
         mapping["value"] = named
-    _warn_unmatched_columns(p, headers, columns)
     return _check_rows(p, raw, df, headers, mapping, widths, hdr_row, two, shown, long_cells, symbol_part=symbol_part)
+
+
+# a heading over a table of parts that are not the board's: said of them anywhere in it, or as its subject (outside the
+# brackets: 'Locked LCSC (do not substitute without a decision)' is the board's own list)
+_NOT_THESE = re.compile(r"(?i)\b(?:reject\w*|(?:do|must|should) ?n[o']t (?:be )?(?:use|order|fit|place|populate|install|mount|buy)\w*|don'?t use|"
+                        r"not (?:used|fitted|populated|stuffed|installed|mounted|needed|required|recommended)|not (?:in|on|part of) (?:the |this )?"
+                        r"(?:bom|board|pcb)|un(?:used|fitted|populated)|dn[pfi]|do-not-\w+|removed|deleted|discarded|excluded|obsolete)\b")
+_OTHER_THAN_THESE = re.compile(r"(?i)\b(?:alternat\w*|alternativ\w*|substitut\w*|replacements?|equivalents?|second[- ]sources?|backup|"
+                               r"previous|former|old|superseded|chang(?:es?|ed)|change ?log|history)\b")
+
+
+def _markdown_tables(raw, widths):
+    """[(header row, end)] of the tables of a Markdown text: a row above a '|---|' rule, down to the first line without
+    a '|'. [] for any other sheet."""
+    if raw.attrs.get("delimiter") != "|":
+        return []
+    rows = [[str(c).strip() for c in r] for r in raw.itertuples(index=False)]
+    rule = [w > 1 and any(r) and all(re.fullmatch(r":?-{2,}:?", c) for c in r if c) for r, w in zip(rows, widths)]
+    return [(i, next((k for k in range(i + 2, len(rows)) if widths[k] < 2 or k + 1 < len(rows) and rule[k + 1]), len(rows)))
+            for i in range(len(rows) - 1) if rule[i + 1] and not rule[i] and widths[i] > 1]
+
+
+def _tables(p, raw, hdr_row, marked, columns=None):
+    """[(header row, end)] of the tables of a sheet that give parts, each to be read by its own header (review
+    2026-12-22: the rows of a further table were read under the first one's header, 'R9 | 33k | 2' as Value 2, and the
+    table 'Rejected auto-matches' of a Markdown file as parts). marked: a Markdown text's tables; in any other sheet a
+    BOM header under the first one starts another table (a repeat of the same header does not). A further table is left
+    out, and that is said, when its header or its cells name no parts (_gives_parts) or its heading says they are not
+    the board's."""
+    rows = [[str(c).strip() for c in r] for r in raw.itertuples(index=False)]
+    if hdr_row not in [i for i, _ in marked]:
+        marked, top = [], [_norm(c) for c in rows[hdr_row] if c]
+        heads = [hdr_row] + [i for i in range(hdr_row + 1, len(rows)) if _is_header(rows[i])
+                             and (_heading(rows, i, False) or [_norm(c) for c in rows[i] if c] != top)]
+    tables = marked or list(zip(heads, [*heads[1:], len(rows)]))
+    out, no_parts, not_these = [], [], []
+    for i, k in tables:
+        title = _heading(rows, i, bool(marked)) if len(tables) > 1 else ""
+        if title:
+            not_these.append((i, k, title))
+        elif i == hdr_row or _gives_parts(raw.iloc[i + 1 + bool(marked):k], rows[i], columns):
+            out.append((i, k))
+        else:
+            no_parts.append(" | ".join(c for c in rows[i] if c)[:50])
+    if not out:                                               # nothing but such a table: it is what was given to read
+        return [(i, k) for i, k, _ in not_these if i == hdr_row or _gives_parts(raw.iloc[i + 1 + bool(marked):k], rows[i], columns)]
+    for i, k, title in not_these:
+        print(f"  note: {p.name}: the table under {title[:60]!r} ({k - i - 1 - bool(marked)} rows) was not read: its heading "
+              "says its parts are not the board's", file=sys.stderr)
+    if no_parts:
+        print(f"  note: {p.name}: {len(no_parts)} more table(s) name no parts and were not read: "
+              + "; ".join(map(repr, no_parts[:3])) + (" ..." if len(no_parts) > 3 else ""), file=sys.stderr)
+    return out
+
+
+def _is_header(cells):
+    """A row of a sheet is the header of a table: two of its cells are fields' own names, one the designator or the MPN."""
+    found = {_FIELD_OF.get(_hnorm(c)) for c in cells if 0 < len(c) <= 40 and not re.search(r"\d", c)} - {None}
+    return len(found) > 1 and bool(found & {"designator", "mpn"})
+
+
+def _heading(rows, i, markdown):
+    """The heading over the table at row i that says its parts are not the board's ('Rejected', 'Not fitted',
+    'Alternatives'), or ''. In Markdown any '#' heading it stands under, else the one-cell row right above it."""
+    over = []
+    for r in rows[:i] if markdown else rows[max(i - 1, 0):i]:
+        text = " ".join(c for c in r if c)
+        m = re.match(r"(#+)\s", text)
+        if markdown and m:
+            over = [t for t in over if t[0] < len(m[1])] + [(len(m[1]), text.strip("# "))]
+        elif not markdown and sum(map(bool, r)) == 1:
+            over = [(1, text)]
+    return next((t for _, t in over if _NOT_THESE.search(t) or _OTHER_THAN_THESE.search(re.sub(r"\([^)]*\)?", " ", t))), "")
+
+
+def _gives_parts(df, headers, columns=None):
+    """A table names parts of the board: two of its headers are fields' own names (_is_header), or it has a column of
+    designators beside a value, part number, footprint or LCSC column, or one of part numbers or LCSC codes beside
+    another field."""
+    headers = [str(h).strip() for h in headers]
+    m = apply_columns(map_headers(headers), headers, columns)
+    share = lambda f, looks: (sum(map(looks, c)) / len(c) if (c := _texts(df, headers, m[f])) else 0) if f in m else 0
+    numbers = share("mpn", lambda c: len(c) > 3 and not no_part_number(c) and not _not_a_part_number(c)) or \
+        share("lcsc", lambda c: bool(_LCSC_CODE.fullmatch(c)))
+    return _is_header(headers) or numbers > 0 and len(m) > 1 or \
+        share("designator", _is_refs) >= 0.5 and bool(m.keys() & {"mpn", "value", "footprint", "lcsc"})
 
 
 def _reader_rows(p, lines, mapping):
