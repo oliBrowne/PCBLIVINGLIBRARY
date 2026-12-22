@@ -974,6 +974,28 @@ def _part_designator_column(df, headers, mapping, columns=None):
     return None
 
 
+def _designation_column(df, headers, mapping):
+    """The header 'Designation' when its cells are the parts' values ('100nF', 'STM32F103C8T6'): the PCB editor of KiCad
+    writes its BOM so (Id; Designator; Footprint; Quantity; Designation; Supplier and ref). Only with a column of
+    designators and no Value or Comment column, and only by its cells: two of three are a value or a name of up to three
+    words, and few are designators (in other files a sentence, or where the part sits). Else None. French 'Désignation'
+    is a description and is not looked at."""
+    if "value" in mapping or "designator" not in mapping:
+        return None
+    h = next((h for h in headers if _hnorm(h) == "designation" and h not in mapping.values()), None)
+    if h is None:
+        return None
+
+    def cells(x):
+        return [str(c).strip() for c in df.iloc[:, headers.index(x)] if str(c).strip()]
+
+    def refs(cs):
+        return sum(all(REF_PREFIX.fullmatch(t) for t in re.split(r"[\s,;]+", c.upper()) if t) for c in cs)
+    vals, des = cells(h), cells(mapping["designator"])
+    named = sum(parse_value(c) is not None or len(c.split()) <= 3 for c in vals)
+    return h if vals and 3 * named >= 2 * len(vals) and refs(vals) < 0.2 * len(vals) and refs(des) >= 0.5 * len(des) else None
+
+
 # Headers a designator list is found under when no header says 'Designator'. Strong: the header itself means "where on
 # the board" (Mouser/Digi-Key 'Customer #' / 'Customer Reference', OrCAD 'Component Name', 'Identifier', 'symbol').
 # Weak: 'Part' / 'Name' / 'Item' / a blank header, which just as often hold short part numbers (D882, M7), so their cells
@@ -1160,6 +1182,9 @@ def _read_bom(path, columns=None, rules=None, root=None):
         if found:
             mapping = {f: h for f, h in mapping.items() if h != found}
             mapping["designator"] = found
+    named = _designation_column(df, headers, mapping)           # KiCad's PCB editor: the values under 'Designation'
+    if named:
+        mapping["value"] = named
     _warn_unmatched_columns(p, headers, columns)
     col = {f: headers.index(h) for f, h in mapping.items()}       # by position: a BOM may repeat a header (a 2nd 'MPN')
     alt = _alternate_mpns(headers, col)                          # Altium 'Manufacturer Part Number 2' (+ its maker)

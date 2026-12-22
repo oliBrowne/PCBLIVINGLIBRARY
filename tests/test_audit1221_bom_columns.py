@@ -115,3 +115,36 @@ def test_a_number_in_an_unread_column_beside_kiboms_part_holds_the_line(tmp_path
         lines, _ = _read(tmp_path, "Part,References,Value,Footprint,PARTNO\n"
                                    f"{word},C1,100uF,C_1206_3216Metric,TAJA107K006RNJ\n")
         assert not lines[0].get("mpn") and "reads like a part number" in str(lines[0].get("bom_hold")), (word, lines)
+
+
+# ------------------------------------------------------------------ BOM-5 / U7: KiCad's PCB editor writes 'Designation'
+
+KPCB = '"Id";"Designator";"Footprint";"Quantity";"Designation";"Supplier and ref";\n'
+
+
+@lite
+def test_kicads_pcb_editor_bom_has_its_values_under_designation(tmp_path):
+    text = KPCB + ('1;"R1,R2";"R_0603_1608Metric";2;"10k";;;\n2;"C1";"C_0402_1005Metric";1;"100nF";;;\n'
+                   '3;"J1";"PinHeader_1x04_P2.54mm_Vertical";1;"Conn_01x04";;;\n4;"SW1";"SW_SPST";1;"Right angle Tact button";;;\n')
+    lines, mapping = _read(tmp_path, text)
+    assert mapping["value"] == "Designation" and [l["value"] for l in lines][:3] == ["10k", "100nF", "Conn_01x04"], (mapping, lines)
+    got = _plan(tmp_path, text)
+    ready = sorted((v[2], v[1], v[3]) for v in got.values() if v[0] == "ready")
+    assert ready == [("100nF", "", "C_0402_1005Metric"), ("10k", "", "R_0603_1608Metric")], got
+
+
+@lite
+def test_designation_is_the_value_only_when_it_holds_values(tmp_path):
+    for head, cells in [("On Board Designation", ["R1", "C1,C2", "U1"]),                    # 88ef3fbfe7: the designators
+                        ("Désignation", ["Résistance", "Condensateur", "Régulateur"]),      # French: a description
+                        ("Designation", ["R1", "C1", "U1"]),
+                        ("Designation", ["pull-up of the reset pin", "decoupling of U1, close to it", "the main 3.3 V supply here"])]:
+        rows = "".join(f'{r};1;0603;"{c}"\n' for r, c in zip(("R1", "C1", "U1"), cells))
+        lines, mapping = _read(tmp_path, f"Designator;Quantity;Footprint;{head}\n{rows}")
+        assert "value" not in mapping, (head, cells, mapping)
+    rows = "R1;1;0603;10k;4k7\nC1;1;0603;100nF;1uF\n"                                       # a Value column wins
+    for h in ("Value", "Val", "Comment"):
+        lines, mapping = _read(tmp_path, f"Designator;Quantity;Footprint;Designation;{h}\n{rows}")
+        assert mapping["value"] == h and [l["value"] for l in lines] == ["4k7", "1uF"], (mapping, lines)
+    lines, mapping = _read(tmp_path, "Reference;Designation;Vmag\nHD 95086;XO-5;7.4\nWASP-166;HR 472;9.4\nPSR B0633+17;WASP-63;8.1\n")
+    assert "value" not in mapping, mapping                                                  # a star catalogue
