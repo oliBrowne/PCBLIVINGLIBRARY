@@ -8,11 +8,17 @@ a minor release may change command-line options and file formats.
 ## [Unreleased]
 
 ### Fixed
+
 - Datasheet page picking: pages a read needs were left out for some makers. A body width in mils ("SOIC 208-mil"), a
   temperature or "to 5 V" is no longer taken for a pin count or package; Vishay's "Recommended Minimum Pads", Murata's
   and ROHM's dimension headings, Microchip's "/SS" package codes, and a land figure on the page after its text are
   found. On 179 labelled reads, those with every printed page in the first try go from 154 to 173, at the same page
   count (5.3 pages on average).
+- A right read of a part whose exposed pad is marked Do Not Connect (LTC2942-1) is no longer called incomplete for the
+  pin the symbol leaves out on purpose: it asked for another read, which costs money with an API key. A pad named for a
+  net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
+- A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
+  with that place left out: it stays a failed read.
 
 ## [0.4.2] - 2026-12-21
 
@@ -247,6 +253,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Saved datasheet answers survive an update.** Upgrading from 0.4.1 would have asked for (and billed) every datasheet
+  read again: the 12 December change to the reading instructions (#405) left only the answers from before 30 October
+  recognised. Every version whose answers still count is now listed (`datasheet.SCHEMA_HISTORY`), for paid reads and for
+  your assistant's, and a test fails when the instructions change and the new version is not added.
 - **A do-not-fit line gets a free read from your assistant** (#440). A line at quantity 0 skipped the datasheet read so
   no paid read was spent on it, which also skipped your assistant's free read: the ESP32-C3FH4 at quantity 0 was told
   a read would be listed and none ever was. A paid reader still skips it. A password-protected PDF handed to
