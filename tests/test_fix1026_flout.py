@@ -162,3 +162,16 @@ def test_a_respelt_line_never_takes_a_name_another_line_of_the_bom_holds():
     got, _ = _plan_names(_bom(("R7", "10k", "R_0603_1608Metric", "", "", "Resistor 10k 0603"),
                               ("R1,R2", "10K0") + R10K[2:]), items)
     assert got.get("RES-0603-10k") == "RC0603FR-0710KL" and len(got) == 2, got
+
+
+def test_a_part_keeps_its_name_when_its_part_number_is_typed():
+    """Audit 2026-12-22: the number LM358 typed beside the Value LM358 made it a new part, LM358-LM358, and the next run
+    named it LM358 again. (Only in a BOM with other lines that have no number, a plain resistor's or a connector's.)"""
+    none = ("U1", "LM358", "SOIC-8", "", "", "Dual op amp")
+    r = ("R1", "10k", "R_0603_1608Metric", "", "", "Resistor 10k 0603")
+    _, items = _plan_names(_bom(none, r))
+    got, now = _plan_names(_bom(("U1", "LM358", "SOIC-8", "", "LM358", "Dual op amp"), r), items)
+    assert got == {"LM358": "LM358", "RES-0603-10k": ""} == _plan_names(_bom(("U1", "LM358", "SOIC-8", "", "LM358", "Dual op amp"), r), now)[0], got
+    # a line that still has no number keeps the name; the new one with the number takes the suffixed one, as before
+    got, _ = _plan_names(_bom(("U2", "LM358", "SOIC-8", "", "LM358", "Dual op amp"), none, r), items)
+    assert got.get("LM358") == "" and got.get("LM358-LM358") == "LM358", got

@@ -823,6 +823,8 @@ a minor release may change command-line options and file formats.
 
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
   (the file with its key was gone before the old server was). The key now stays in place through the move.
+- A part keeps its name when you type the part number its Value already says. `LM358` typed beside the Value `LM358`
+  made it a new part, `LM358-LM358`, and the next run called it `LM358` again.
 
 ## [0.4.2] - 2026-12-21
 

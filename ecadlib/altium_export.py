@@ -488,10 +488,15 @@ def to_rows(lines, triage=None, rules=None, prior=None):
     made_from = {}                           # {part: [its places in lines]}
     # a name already in the plan stays with its part (SYS-1): when the part released under it is still in the BOM, a
     # line added above it with another MPN takes the suffixed name instead
-    present = {norm_mpn("" if placeholder_mpn(ln.get("mpn", "")) else ln.get("mpn", "")) for ln in lines}
+    number_of = lambda ln: norm_mpn("" if placeholder_mpn(ln.get("mpn", "")) else ln.get("mpn", ""))
+    present = {number_of(ln) for ln in lines}
     prior = {n: (p if isinstance(p, dict) else {"mpn": str(p or "")}) for n, p in (prior or {}).items()}
+    # a part made while the BOM gave no number, whose Value is the number a line gives now, is that part (audit 2026-12-22: a
+    # person who typed LM358 beside the Value LM358 got a part called LM358-LM358)
+    unnumbered = {norm_mpn(ln.get("value", "")) for ln in lines if not number_of(ln)}
+    now = lambda p: norm_mpn(p["mpn"]) or (v if (v := norm_mpn(p.get("value") or "")) in present and v not in unnumbered else "")
     # keyed folded, as Altium compares part numbers: a new 'RES-0603-10K' must not take a released 'RES-0603-10k' (R-B2-4)
-    reserved = {n.casefold(): (n, norm_mpn(p["mpn"])) for n, p in prior.items() if norm_mpn(p["mpn"]) in present}
+    reserved = {n.casefold(): (n, now(p)) for n, p in prior.items() if now(p) in present}
     for i, ln in enumerate(lines, 1):
         if ln.get("dnp") and not any(str(ln.get(f) or "").strip() for f in ("mpn", "value", "footprint", "lcsc",
                                                                            "libref", "description", "digikey")):
