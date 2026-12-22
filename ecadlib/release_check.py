@@ -828,9 +828,20 @@ def _check_item(item, base=".", rules=None):
                              "([release] mpn = \"hold\" holds the part instead)")
             elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
                     item.get("generic_hold"):                 # a no-MPN R / C whose BOM line is not understood whole
-                add("fields", f"{k} is empty: {item['generic_hold']}")     # (librarian.passive_kind): names the word
+                hold = item["generic_hold"]                   # (librarian.passive_kind): names the word
+                add("fields", f"{k}: {hold}" if hold.startswith("the part number cell") else f"{k} is empty: {hold}")
+            elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and item.get("mpn_cell"):
+                add("fields", f"{k}: the part number cell says {', '.join(repr(x[:60]) for x in item['mpn_cell'][:3])}, which "
+                              "is not read as a maker's part number: put the part's number in it; if it is the number, "
+                              "check the part and release it yourself")
             else:
-                add("fields", f"{k} is empty")
+                from .bom_triage import no_part_number
+                from .kicad_index import parse_value
+                v = str(par.get("Value") or "").strip()       # 'LM358DR' under Value and no part number: say so
+                typed = RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
+                    re.fullmatch(r"(?=.*[A-Za-z])(?=.*\d).{5,}", v) and parse_value(v) is None and not no_part_number(v)
+                add("fields", f"{k} is empty" + (f": the Value says {v[:60]!r}: if that is the part's number, put it in the "
+                                                 "part number column" if typed else ""))
     link = value_link_empty(item)
     if link:                                          # Comment '=Value' with no Value: the placed part shows nothing
         add("fields", f"{link} is empty: the part's Comment shows it ('={link}'), so the placed part would show no "

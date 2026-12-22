@@ -355,6 +355,17 @@ CODES = {
                         "Give each kind of part and each value its own line and each designator one line, then run again.",
                         [r"^verify: BOM line .+?: (?P<detail>(?:the designators .+? are of \d+ kinds|designator \S+ is on "
                          r"another line too).*)"]),
+    "bom.two_columns": ("Two columns of this BOM line do not say the same: {detail}.",
+                        "Keep the right one in the BOM, or name its column under bom.columns in ecadlib.toml, then run again.",
+                        [r"^verify: BOM line .+?: the BOM line's (?:Value|Footprint) names more than one (?:value|footprint): "
+                         r"(?P<detail>.+?)(?:: leave the right one.*)?$"]),
+    "bom.part_number_cell": ("The part number cell of this BOM line holds {typed}, which is not read as a maker's part number.",
+                             "Put the part's number in that cell, or empty it for a plain resistor or capacitor, then run "
+                             "again. If it is the part's number, check the part and release it yourself.",
+                             [r"^fields: [^:]+: the part number cell says (?P<typed>.+?), (?:which is n|but the footprint)"]),
+    "bom.number_in_value": ("The part number is empty, and the Value of this BOM line says {typed}.",
+                            "If that is the part's number, put it in the part number column, then run again.",
+                            [r"^fields: [^:]+ is empty: the Value says (?P<typed>.+?): if that"]),
     "fields.empty": ("{field} is empty.", "Fill in {field} on the BOM line or the part.",
                      [r"^fields: (?P<field>.+?) is empty"]),
     # parity (rule `parity`: the KiCad and Altium files of the part read back differently)

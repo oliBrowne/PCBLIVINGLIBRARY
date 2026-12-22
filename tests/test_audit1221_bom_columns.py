@@ -1,8 +1,11 @@
 """Code audit 2026-12-21, group bom-columns: which column of a BOM means what, and what counts as a part number.
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_bom_columns"""
+import contextlib
+import io
 import json
+import time
 
-from ecadlib import bom_triage as BT, librarian as L
+from ecadlib import bom_triage as BT, librarian as L, release_check as RC
 from tests.fixtures_lite import lite
 
 KIBOM = "Row,Description,Part,References,Value,Footprint,Quantity Per PCB,Status,Datasheet\n"
@@ -72,10 +75,43 @@ def test_a_part_with_a_word_as_its_number_is_held_as_with_an_empty_cell(tmp_path
         for cell in ["", ",", "unknown", "Digikey", "TRUE", "#N/A", "TBD?", "1206", "SMD", fp]:
             got = _plan(tmp_path, head + f"{ref},{val},{fp},{cell},{desc}\n")
             assert [v[:2] for v in got.values()] == [("held", "")], (ref, cell, got)
-            assert "Manufacturer Part Number is empty" in list(got.values())[0][4], (ref, cell, got)
+            said = repr(cell) if ref == "F1" and cell in ("1206", "SMD", fp) else "Manufacturer Part Number is empty"
+            assert said in list(got.values())[0][4], (ref, cell, got)      # what was typed is quoted
     # the plain resistor and capacitor beside them are generic parts: released, and with no word as their number
     got = _plan(tmp_path, head + "R1,10k,R_0603_1608Metric,R,Resistor\nC2,100nF,C_0603_1608Metric,SMD,Ceramic capacitor\n")
     assert sorted(v[:3] for v in got.values()) == [("ready", "", "100nF"), ("ready", "", "10k")], got
+
+
+@lite
+def test_a_word_in_the_part_number_cell_holds_and_is_quoted(tmp_path):
+    # review 2026-12-22: with a library reference on the line, 'Tantalum' was dropped with a note and the part released
+    # as a plain ceramic; a true number with no digit was held as "is empty"
+    head = "Designator,Value,Footprint,Manufacturer Part Number,LibRef\n"
+    held = {"C": ["Tantalum", "Trimmer", "Polymer", "Cap Pol1", "Array", "any tantalum", "1206", "same", "SOT-23"],
+            "R": ["Thermistor", "Potentiometer", "MELF", "Shunt", "Fuse", "ditto", "Capacitor"]}
+    plain = {"C": ["", "-", "n/a", "generic", "std", "Capacitor", "CAP", "C", "Device:C", "SMD", "0603", "#N/A", "ANY (within parameters)"],
+             "R": ["", "-", "N/A", "Generic", "standard", "RES", "Resistor", "Res1", "R_US", "unknown", "R0603"]}
+    lib = {"C": "CAP", "R": "RES"}
+    land = {"C": "C_0603_1608Metric", "R": "R_0603_1608Metric"}
+    for want, words in (("held", held), ("ready", plain)):
+        rows = {f"{k}{i}": (f"{k}{i}", f"{i}{'nF' if k == 'C' else 'k'}", land[k], w, lib[k])
+                for k, ws in words.items() for i, w in enumerate(ws, 11)}
+        got = {v[2]: v for v in _plan(tmp_path, head + "".join(",".join(r) + "\n" for r in rows.values())).values()}
+        for ref, value, _, word, _ in rows.values():
+            assert got[value][:2] == (want, ""), (ref, word, got[value])
+            assert want == "ready" or repr(word) in got[value][4] and ("any" in word or "is empty" not in got[value][4]), (ref, word, got[value])
+    # a second line of the same part says it: the first line's empty cell does not hide it
+    got = _plan(tmp_path, head + "C1,10uF,C_1206_3216Metric,,CAP\nC2,10uF,C_1206_3216Metric,Tantalum,CAP\n")
+    assert [v[0] for v in got.values()] == ["held"] and "'Tantalum'" in list(got.values())[0][4], got
+    # a true number with no digit: held, quoted; one with a digit is read
+    got = _plan(tmp_path, head + "J1,SMA,SMA_Edge,CON-SMA-EDGE-S,CONN\nU1,LDO,SOT-23-5,XC6206P332MR,LDO\n")
+    said = {v[1] or n: v for n, v in got.items()}
+    assert "'CON-SMA-EDGE-S'" in said["SMA"][4] and "Part Number is empty" not in said["SMA"][4], got
+    assert "XC6206P332MR" in said, got
+    # a fiducial needs no number: whatever is typed there does not hold it
+    item = {"name": "FID", "parameters": [], "description": "Fiducial", "symbol": {}, "footprint": {}, "mpn_cell": ["NOTAPART-Fiducial"]}
+    held = lambda i: [x for x in RC.check_item(i, tmp_path)[0] if "NOTAPART-Fiducial" in str(x)]
+    assert held(item) and not held({**item, "no_bom_part": "fiducial marker: copper only"}), RC.check_item(item, tmp_path)
 
 
 @lite
@@ -115,6 +151,83 @@ def test_a_number_in_an_unread_column_beside_kiboms_part_holds_the_line(tmp_path
         lines, _ = _read(tmp_path, "Part,References,Value,Footprint,PARTNO\n"
                                    f"{word},C1,100uF,C_1206_3216Metric,TAJA107K006RNJ\n")
         assert not lines[0].get("mpn") and "reads like a part number" in str(lines[0].get("bom_hold")), (word, lines)
+
+
+@lite
+def test_two_columns_for_one_field_that_disagree_hold_the_line(tmp_path):
+    # the first of the two was released with nothing said; 28015d7876 (Altium): Value 2.2uF, Comment 0.1uF on one line
+    pairs = [("Value", "Value"), ("Old Value", "New Value"), ("Value", "Value 2"), ("Original Value", "Value"), ("Value", "Was"),
+             ("Value Rev A", "Value Rev B"), ("Value", "Now"), ("Value", "Comment")]
+    for a, b in pairs:
+        text = f"Designator,{a},{b},Footprint,Description\nR1,10k,47k,0603,chip resistor\nR2,22k,22k,0603,chip resistor\n"
+        got = {v[2]: v for v in _plan(tmp_path, text).values()}
+        assert sorted(v[0] for v in got.values()) == ["held", "ready"] and got["22k"][0] == "ready", (a, b, got)
+        why = next(v for v in got.values() if v[0] == "held")[4]
+        assert "'10k'" in why and "'47k'" in why, (a, b, why)
+    for a, b in [("Footprint", "Footprint"), ("Old Footprint", "New Footprint")]:
+        got = _plan(tmp_path, f"Designator,Value,{a},{b}\nR1,10k,0402,0805\nR2,22k,0603,R_0603_1608Metric\n")
+        assert {v[2]: v[0] for v in got.values()} == {"10k": "held", "22k": "ready"}, (a, b, got)
+    # no other value: an empty cell, a count under 'Rev B', a rating or a remark under Comment, one part's two names; and a
+    # column the rules name
+    text = "Designator,Value,Rev B,Comment,Footprint\nR1,10k,1,1%,0603\nR2,22k,2,pull-up,0603\nC1,100nF,,16V,0402\n"
+    assert [v[0] for v in _plan(tmp_path, text).values()] == ["ready"] * 3
+    lines, _ = _read(tmp_path, "Designator,Value,Value 2,Footprint\nU1,LM358,LM358DR,SOIC-8\n")
+    assert not lines[0].get("bom_hold"), lines
+    # real files (246 lines were held for these): the second column says the same another way, or nothing about the land;
+    # WEBENCH's attributes are two fields; and two that do clash, from f16847a254 and 358b15c327
+    same = [("SOP65P490X110-8N", "VSSOP-8 Texas Instruments"), ("Capacitor_SMD:C_0402_1005Metric", "402"), ("DM3CS-SF", "None"),
+            ("USB_C_Receptacle_HRO_TYPE-C-31-M-12", "SMD"), ("QFN50P500X500X100-33N-D", "VQFN-32-EP(5x5)"), ("SOT-23-6", "SOT-23-6L"),
+            ("SOT-23", "SMD,2.9x1.3mm"), ("SOIC127P600X175-8N", "SOIC127P600X175-8L"), ("PinHeader_1x02_P2.54mm_Vertical", "-")]
+    clash = [("Inductor_SMD:L_0402_1005Metric", "SMD,4.5x4.1mm"), ("D_SOD-123", "SMA(DO-214AC)"), ("201", "0402"), ("SOIC-8", "SOT-23")]
+    for a, b in same + clash:
+        lines, _ = _read(tmp_path, f"Designator,Value,Package,PACKAGE\nX1,abc,{a},\"{b}\"\n")
+        assert bool(lines[0].get("bom_hold")) == ((a, b) in clash), (a, b, lines)
+    lines, _ = _read(tmp_path, "Part,Attribute 1 Value,Attribute 2 Value\nGRM188R71H104KA93D,100nF,0.28Ohm\nRC0603FR-0710KL,10k,1%\n")
+    assert not any(l.get("bom_hold") for l in lines), lines
+    lines, _ = _read(tmp_path, "Qty,Value,Device,Package,Parts,VALUE\n1,AP2112K-3.3V,AP2112K-3.3V,SOT23-5,VREG,3.3V\n"
+                               "1,1N4148WS,DIODE,SOD-323,D1,250mA/100V\n1,100R,R,0603,R1,33R\n")
+    assert [bool(l.get("bom_hold")) for l in lines] == [False, False, True], lines
+    (tmp_path / "b.csv").write_text("Designator,Old Value,New Value,Footprint\nR1,10k,47k,0603\n", encoding="utf-8")
+    lines, _ = BT.read_bom(tmp_path / "b.csv", columns={"value": "New Value"})
+    assert (lines[0]["value"], lines[0].get("bom_hold")) == ("47k", None), lines
+
+
+@lite
+def test_an_order_number_among_symbol_names_is_kept_or_named(tmp_path):
+    # KiBoM's 'Part' holds R and C, and here and there the order number: it was dropped and the part released without it
+    base = KIBOM + "1,Resistor,R,R1,1k,R_0603_1608Metric,1,,~\n2,Capacitor,C,C1,1uF,C_0603_1608Metric,1,,~\n"
+    good = [("R9", "RC0603FR-0722KL", "22k", "R_0603_1608Metric"), ("C9", "C0805C104K5RACTU", "100nF", "C_0805_2012Metric"),
+            ("C8", "GRM188R71C224KA01D", "0.22uF", "C_0603_1608Metric")]
+    for ref, number, value, land in good:
+        lines, _ = _read(tmp_path, base + f"3,x,{number},{ref},{value},{land},1,,~\n")
+        assert lines[2].get("mpn") == number and not lines[2].get("bom_hold"), (number, lines[2])
+    named = [("U1", "TPS7A2033PDBVR", "3V3 LDO", "SOT-23-5"), ("R9", "RC0603FR-0747KL", "4k7", "R_0603_1608Metric"),   # another value
+             ("R9", "RC0805FR-0722KL", "22k", "R_0603_1608Metric")]                                               # another size
+    for ref, number, value, land in named:
+        lines, _ = _read(tmp_path, base + f"3,x,{number},{ref},{value},{land},1,,~\n")
+        assert not lines[2].get("mpn") and number in str(lines[2].get("bom_hold")), (number, lines[2])
+    lines, _ = _read(tmp_path, base + "3,Buck converter,AOZ1280CI,U1,ME3121AM6G,SOT-23-6,1,,~\n")       # a symbol another part uses
+    assert not lines[2].get("mpn") and not lines[2].get("bom_hold"), lines[2]
+
+
+@lite
+def test_an_order_number_in_the_value_cell_is_the_part_number_or_is_named(tmp_path):
+    # 613 lines in 42 of 2,802 real files have it there: held as "Manufacturer Part Number is empty", or released without the number
+    head = "Designator,Value,Footprint,MPN\n"
+    got = _plan(tmp_path, head + "R1,RC0603FR-0722KL,R_0603_1608Metric,\nC1,0.1uF - CC0805KRX7R9BB104,C_0805_2012Metric,TBD\n"
+                                 "C2,1uF,C_0603_1608Metric,\nD1,BAT54S,SOT-23,\n")
+    ready = sorted((v[1], v[2], v[3]) for v in got.values() if v[0] == "ready")
+    assert ready == [("", "1uF", "C_0603_1608Metric"), ("CC0805KRX7R9BB104", "0.1uF", "C_0805_2012Metric"),
+                     ("RC0603FR-0722KL", "22kΩ", "R_0603_1608Metric")], got
+    assert "the Value says 'BAT54S'" in got["BAT54S"][4], got
+    for ref, value, land in [("R1", "RC0603FR-0722KL", "R_0402_1005Metric"), ("R1", "10k RC0603FR-0722KL", "R_0603_1608Metric"),
+                             ("C1", "0.1uF tantalum CC0805KRX7R9BB104", "C_0805_2012Metric"), ("C1", "RC0603FR-0722KL", "0603")]:
+        lines, _ = _read(tmp_path, head + f"{ref},{value},{land},\nR2,10k,R_0603_1608Metric,\n")
+        assert not lines[0].get("mpn") and lines[0]["value"] == value, lines      # another size, value, build or kind
+        got = _plan(tmp_path, head + f"{ref},{value},{land},\nR2,10k,R_0603_1608Metric,\n")
+        assert [v[2] for v in got.values() if v[0] == "ready"] == ["10k"], got
+    lines, _ = _read(tmp_path, head + "R1,RC0603FR-0722KL,R_0603_1608Metric,DNP\nR2,10k,R_0603_1608Metric,\n")
+    assert lines[0].get("mpn") != "RC0603FR-0722KL", lines                         # a mark in the cell stays read as one
 
 
 # ------------------------------------------------------------------ BOM-5 / U7: KiCad's PCB editor writes 'Designation'
@@ -160,9 +273,23 @@ def test_a_run_says_which_columns_it_read(tmp_path):
     L.run(bom, out=tmp_path / "lib", sources=["standard"], offline=True, cache=tmp_path / "cache", log=lambda m="", *a, **k: said.append(str(m)))
     said = [m for m in said if "columns" in m]
     assert len(said) == 1 and said[0].startswith("  BOM: ") and len(said[0]) < 300, said      # ("  BOM:": shown on a terminal)
-    for t in ("designator from Ref", "value from Comment", "quantity from Qty", "no part number or footprint column", "not read: Tolerance, PartNo, Unit Price"):
+    for t in ("designator from Ref", "value from Comment", "quantity from Qty", "no part number or footprint column", "used for checks only: Tolerance, PartNo, Unit Price"):
         assert t in said[0], (t, said)
     assert "Empty" not in said[0], said
+
+
+@lite
+def test_a_rescued_symbol_and_a_row_id_do_not_make_two_lines_different(tmp_path):
+    # 58c99ac0c4: 'C' beside 'C-RESCUE-..'; 999cdf9909: Id 22 beside 27. The same part, held as "described differently"
+    head = "Id,Designator,Value,Footprint,LibPart\n"
+    for a, b in [("Device:C", "SOLARMINIBAT01A-rescue:C-RESCUE-SOLARMINIBAT01A"), ("C", "C-SOLARMINIBAT01A-rescue"), ("C_Small", "Device:C")]:
+        got = _plan(tmp_path, head + f"22,C1,100nF,0603,{a}\n27,C2,100nF,0603,{b}\n")
+        assert [v[0] for v in got.values()] == ["ready"], (a, b, got)
+    for a, b in [("C", "CP-RESCUE-BOARD"), ("C", "C_Polarized-board-rescue")]:                  # another symbol, rescued or not
+        got = _plan(tmp_path, head + f"22,C1,100nF,0603,{a}\n27,C2,100nF,0603,{b}\n")
+        assert [v[0] for v in got.values()] == ["held"], (a, b, got)
+    got = _plan(tmp_path, "Id,Designator,Value,Footprint\nSM11,C1,100nF,0603\nSM12,C2,100nF,0603\n")      # a house number is no row number
+    assert [v[0] for v in got.values()] == ["held"], got
 
 
 @lite
@@ -246,6 +373,40 @@ def test_an_alternates_column_is_not_the_part_number(tmp_path):
     assert "manufacturer" not in mapping, mapping
 
 
+@lite
+def test_the_makers_number_column_stays_while_it_holds_one_number(tmp_path):
+    # review 2026-12-22: '-' or 'Generic' on the resistors above, and 'MMBT3904' of 'Part Name' was released for the
+    # MMBT3904LT1G of 'Mfg PN' (BAT54 for a BAT54S, two diodes in one body)
+    rows = "R1,10k,0603,{0},RES-10K-0603\nR2,1k,0603,{0},RES-1K-0603\nC1,100nF,0402,{0},CAP-100N-0402\nD1,Schottky,SOT-23,\"BAT54S,215\",BAT54\n"
+    for h in ["Mfg PN", "Manf PN", "Manf. Part No", "Maker Part Number", "Manufacturer Ref", "Mfr_PN"]:
+        for name in ["Part Name", "Part No", "Article Number", "Part"]:
+            for none in ["-", "Generic", "n/a"]:
+                lines, m = _read(tmp_path, f"Ref,Value,Footprint,{h},{name}\n" + rows.format(none))
+                assert m["mpn"] == h and lines[3]["mpn"] == "BAT54S,215", (h, name, none, m, lines)
+    # a column with no number at all still gives way to one with numbers
+    lines, m = _read(tmp_path, "Ref,Value,Footprint,Mfg PN,Part Number\nU1,LDO,SOT-23-5,-,XC6206P332MR\nU2,LDO,SOT-23-5,-,AP2112K-3.3TRG1\n")
+    assert m["mpn"] == "Part Number" and lines[0]["mpn"] == "XC6206P332MR", (m, lines)
+
+
+@lite
+def test_an_empty_lcsc_column_does_not_take_the_alternates(tmp_path):
+    lines, m = _read(tmp_path, "Ref,Value,Footprint,LCSC Part Number,Alternate LCSC Part Number\nR1,10k,0603,,C25804\nR2,1k,0603,,C21190\n")
+    assert m.get("lcsc") != "Alternate LCSC Part Number" and not any(x.get("lcsc") for x in lines), (m, lines)
+    lines, m = _read(tmp_path, "Ref,Value,Footprint,LCSC,LCSC Part Number\nR1,10k,0603,,C25804\n")     # an ordinary pair
+    assert [x.get("lcsc") for x in lines] == ["C25804"], (m, lines)
+
+
+@lite
+def test_an_old_or_another_part_number_is_not_the_part_number(tmp_path):
+    for h in ["Old Part Number", "Original Part Number", "Other Part Number", "Previous MPN", "Former Part Number"]:
+        lines, m = _read(tmp_path, f"Ref,Value,Footprint,{h},Manf PN\nU1,LDO,SOT-23-5,AP2112K-3.3TRG1,XC6206P332MR\n")
+        assert m["mpn"] == "Manf PN" and lines[0]["mpn"] == "XC6206P332MR", (h, m, lines)
+        lines, m = _read(tmp_path, f"Ref,Value,Footprint,{h}\nR1,10k,0603,ERA-3AEB103V\n")     # alone: said, and held
+        assert "mpn" not in m and "ERA-3AEB103V" in str(lines[0].get("bom_hold")), (h, m, lines)
+    lines, m = _read(tmp_path, "Ref,Value,Footprint,Original Manufacturer Part Number\nU1,LDO,SOT-23-5,XC6206P332MR\n")
+    assert lines[0]["mpn"] == "XC6206P332MR", (m, lines)                                        # the maker's own
+
+
 def test_a_column_of_money_is_not_the_value():
     for h in ("Insurance Value (pc)", "Value (USD)", "Total Value", "Customs Value", "Stock Value", "Order value"):       # f340671942
         assert "value" not in BT.map_headers(["Designator", h]), h
@@ -276,6 +437,81 @@ def test_a_markdown_table_reads_without_its_rule(tmp_path):
     assert [(l["designator"], l["value"]) for l in lines] == [("C1, C2", ".1uF"), ("R1", "10k")], (mapping, lines)
 
 
+def _said(tmp_path, text, name):
+    """(lines, mapping, what the terminal says)"""
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        lines, mapping = _read(tmp_path, text, name)
+    return lines, mapping, err.getvalue()
+
+
+@lite
+def test_every_markdown_table_is_read_by_its_own_header(tmp_path):
+    # d8d3c5f9ec: the table of rejected parts was read under the first table's headers, and its MMBT3904 released
+    main = ("# JLCPCB BOM\n\n## Locked LCSC (do not substitute without a decision)\n\n| Designator | MPN | LCSC | Notes |\n|---|---|---|---|\n"
+            "| U1 | `LM358DR` | C7950 | opamp, dual |\n| Q1 | 2N7002 | C8545 | |\n\n")
+    lines, m, said = _said(tmp_path, main + "## Rejected auto-matches (do not re-accept)\n\n| Designator | Bad match | Why |\n|---|---|---|\n"
+                           "| Q9 | MMBT3904 | wrong pinout |\n\n## THT\n\n| LCSC | Designator | Part |\n|---|---|---|\n| C2316 | J1 | B2B-XH-A |\n\n"
+                           "## Locked decisions\n\n| Decision | Choice |\n|---|---|\n| MCU | RP2040 |\n", "bom.md")
+    assert [(x["designator"], x["mpn"], x["lcsc"]) for x in lines] == [
+        ("U1", "LM358DR", "C7950"), ("Q1", "2N7002", "C8545"), ("J1", "B2B-XH-A", "C2316")], lines
+    assert "Rejected auto-matches" in said and "'Decision | Choice'" in said, said
+    for h in ["Do not use", "Not fitted", "Alternatives", "DNP parts", "Not in the BOM, and why", "Old parts (rev A)", "Substitutes",
+              "Rejected\n\n### Transistors"]:
+        lines, m, said = _said(tmp_path, main + f"## {h}\n\n| Ref | Part |\n|---|---|\n| Q9 | MMBT3904 |\n", "bom.md")
+        assert [x["designator"] for x in lines] == ["U1", "Q1"] and "was not read" in said, (h, lines, said)
+    for h in ["Connectors", "Power stage", "Passives (no substitution)", "Parts to place by hand"]:                  # the board's own
+        lines, m, said = _said(tmp_path, main + f"## {h}\n\n| Ref | Part |\n|---|---|\n| Q9 | MMBT3904 |\n", "bom.md")
+        assert [x["designator"] for x in lines] == ["U1", "Q1", "Q9"] and "not read" not in said, (h, lines, said)
+    # one table alone is what was given to read, whatever stands above it
+    lines, m, said = _said(tmp_path, "## Alternatives\n\n| Ref | Part |\n|---|---|\n| Q9 | MMBT3904 |\n", "bom.md")
+    assert [x["mpn"] for x in lines] == ["MMBT3904"], lines
+
+
+@lite
+def test_a_file_of_very_many_tables_is_refused_at_once(tmp_path):
+    table = "\n| Ref | Value | Footprint |\n|---|---|---|\n| R{0} | 10k | R_0603 |\n"
+    lines, _ = _read(tmp_path, "# Board\n" + "".join(table.format(i) for i in range(1, 13)), "bom.md")
+    assert [l["designator"] for l in lines] == [f"R{i}" for i in range(1, 13)], lines
+    start = time.process_time()
+    try:
+        _read(tmp_path, "# Board\n" + "".join(table.format(i) for i in range(1, 6000)), "bom.md")
+        raise AssertionError("6000 tables were read, each by its own header")
+    except ValueError as e:
+        assert "5999 tables in one file" in str(e), e
+    assert time.process_time() - start < 20
+
+
+@lite
+def test_a_second_table_on_a_sheet_is_read_by_its_own_header(tmp_path):
+    first = "Designator,Qty,Value,Footprint\nR1,1,10k,0603\n"
+    lines, _, said = _said(tmp_path, first + "Designator,Value,Qty,Footprint\n\"R9,R10\",33k,2,0805\n", "bom.csv")
+    assert [(x["designator"], x["value"], x["qty"], x["footprint"]) for x in lines] == [("R1", "10k", "1", "0603"), ("R9,R10", "33k", "2", "0805")]
+    lines, _, said = _said(tmp_path, first + "Connectors,,,\nRef,Manufacturer Part Number,Manufacturer,\nJ1,B2B-XH-A,JST,\n", "bom.csv")
+    assert (lines[-1]["mpn"], lines[-1]["manufacturer"]) == ("B2B-XH-A", "JST"), lines
+    lines, _, said = _said(tmp_path, first + first + "R2,1,22k,0603\n", "bom.csv")                 # the same header again
+    assert [x["value"] for x in lines] == ["10k", "10k", "22k"] and not said, (lines, said)
+    lines, _, said = _said(tmp_path, first + "Not fitted:,,,\n" + first.replace("10k", "47k"), "bom.csv")
+    assert [x["value"] for x in lines] == ["10k"] and "'Not fitted:'" in said, (lines, said)
+    # 212994967d: the blank attributes of a symbol ('RefDes', 'Value') made the row of U1 a header, and U2 and Y1 were lost
+    lines, _, said = _said(tmp_path, "Reference,Value,Qty,REFDES,VALUE\nR1,10k,1,,\nU1,TCAN1042DRQ1,1,RefDes,Value\nU2,LM393,1,,\n", "bom.csv")
+    assert [(x["designator"], x["value"], x.get("bom_hold")) for x in lines] == [("R1", "10k", None), ("U1", "TCAN1042DRQ1", None),
+                                                                                ("U2", "LM393", None)], (lines, said)
+    lines, _, said = _said(tmp_path, "Comment,Description,Designator,Footprint,LibRef\nKiCad-Logo,Desc,\"REF**,\",KiCad-Logo_5mm,LibRef\n"
+                                     "10k,Desc,\"R2,R1,\",R_0805_2012Metric,LibRef\n", "bom.csv")                  # 93b18f946a
+    assert (lines[-1]["value"], lines[-1]["footprint"]) == ("10k", "R_0805_2012Metric"), (lines, said)
+
+
+@lite
+def test_a_markdown_rule_makes_the_bar_the_separator(tmp_path):
+    # 9fc2f7e5c0: a cell that quotes 'Comment,Designator,Footprint,...' made the comma the separator of the whole file
+    lines, _, said = _said(tmp_path, "| Check | Detail |\n|---|---|\n| Header | Comment,Designator,Footprint,JLCPCB Part # |\n\n"
+                           "| Designators | Value on the board | KiCad footprint |\n|:---|---:|---|\n| R1,R2 | **10k** | R_0603_1608Metric |\n", "v.md")
+    assert [(x["designator"], x["value"], x["footprint"]) for x in lines] == [("R1,R2", "10k", "R_0603_1608Metric")], (lines, said)
+    lines, _, _ = _said(tmp_path, "Designator,Value,Notes\nR1,10k,see | a | b\n---,---,---\nR2,22k,\n", "bom.csv")      # a CSV stays one
+    assert [x["value"] for x in lines] == ["10k", "22k"], lines
+
+
 @lite
 def test_an_ordinary_files_separator_stays(tmp_path):
     for text in ("Designator,Value,Description\nR1,10k,RES; 1%; 0603\nR2,1k,RES; 1%; 0603\n",
@@ -298,6 +534,17 @@ def test_eagles_own_partlist_has_its_designators_under_part(tmp_path):
     assert (mapping["designator"], mapping["mpn"]) == ("Part", "MPN"), mapping
     lines, mapping = _read(tmp_path, "Part,Description,Device\nLM358DR,op amp,A1\nSTM32F103C8T6,MCU,A2\n")
     assert mapping["mpn"] == "Part", mapping
+
+
+@lite
+def test_part_beside_a_part_number_column_holds_the_designators(tmp_path):
+    # a04868de17: 'Part' (C1, C2 ...) beside 'Part#', and one slip in a Value (L3 1uF) threw the whole column out
+    rows = "".join(f"C{i},{i}nF,{i},CL10B{i}4KB8NNNC\n" for i in range(1, 9)) + "L1,68uH,1,SLF7045T-680\nL2,10uH,1,SLF7045T-100\nL3,1uF,1,SLF7045T-1R0\n"
+    lines, m = _read(tmp_path, "Part,Value,Amount,Part#\n" + rows)
+    assert (m.get("designator"), m.get("mpn")) == ("Part", "Part#") and [x["designator"] for x in lines][-3:] == ["L1", "L2", "L3"], (m, lines)
+    # shelf labels beside other kinds of values are no designators
+    lines, m = _read(tmp_path, "Loc,Value,Amount,Part#\nC3,10k,1,RC0603FR-0710KL\nC4,100nF,2,CL10B104KB8NNNC\nR1,1uF,3,CL10A105KB8NNNC\nR2,1k,1,RC0603FR-071KL\n")
+    assert "designator" not in m, m
 
 
 @lite

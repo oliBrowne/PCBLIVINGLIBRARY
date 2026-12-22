@@ -429,6 +429,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
             except ValueError:
                 pass
     holds, on, told = {}, {}, {}             # told: {part: {column: (cell, BOM line)}} of its lines with no MPN
+    typed = {}                               # {part: what its part number cells hold that is no part number}
     unread = {}                              # {part: [(BOM line, why it is no generic chip or None)]} of the same lines
     out, seen, renamed, same_value, canon, first, notes, unstorable = {}, {}, {}, {}, {}, {}, {}, {}
     # a name already in the plan stays with its part (SYS-1): when the part released under it is still in the BOM, a
@@ -554,6 +555,8 @@ def to_rows(lines, triage=None, rules=None, prior=None):
             if why:
                 holds.setdefault(pn, []).append(f"BOM line {des}: {why}")
         if not row["Manufacturer Part Number"]:
+            if ln.get("mpn_cell"):
+                typed.setdefault(pn, []).append(ln["mpn_cell"])
             # 2026-11-23 review (a6 finding 4): lines with no part number become one part on value and footprint
             # alone. Every other cell they have but designator and quantity, mapped to a field or not, has to say
             # the same (a Color column's red and green, Tolerance 1% and 5%, Voltage 16V and 50V, another maker,
@@ -670,6 +673,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
         df.attrs["kicad_fp"] = renamed
         df.attrs["unstorable"] = unstorable
         df.attrs["notes"] = notes               # {Part Number: [BOM conflicts, renamed characters]}
+        df.attrs["typed"] = {k: list(dict.fromkeys(v)) for k, v in typed.items()}
         df.attrs["holds"] = {k: list(dict.fromkeys(v)) for k, v in holds.items()}   # {Part Number: [BOM conflicts
         # that hold the part]}: altium365.plan -> item bom_holds -> release check
     return res

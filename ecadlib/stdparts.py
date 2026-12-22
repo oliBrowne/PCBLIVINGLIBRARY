@@ -967,6 +967,8 @@ def cell_hold(kind, role, header, cell, lands=()):
                  it must be the plain symbol of the kind and nothing more, once the row's own footprint name is taken
                  out of it (EAGLE's 'C-EUC0603' is symbol C-EU on package C0603). 'Device:CP', 'Res Adj1', 'Cap Var',
                  'Device:Thermistor_NTC' are other parts;
+      number:    what was typed as the part number and is none (bom_triage.drop_non_part_number): the plain name of
+                 the kind ('RES', 'Capacitor'), 'any ...' or the line's own size, and nothing more;
       maker:     the Manufacturer cell: a word or a series that says polarized ('AVX TAJ series');
       admin:     a column on how the part is bought or used (Function, Notes, Supplier): only the words of a
                  capacitor's + side and of another technology, not counts of elements ('RC filter', '4 pin header'),
@@ -985,10 +987,17 @@ def cell_hold(kind, role, header, cell, lands=()):
     if role == "footprint":
         word = multi_terminal(c) or polar(c) or ("CP" if kind == "C" and polar_size_prefix(c) else None)
         return f"the BOM line says {word!r} ({c[:60]!r}): not a plain two-pad chip {what}" if word else None
+    if role == "number":
+        size, sizes = chip_size(c, strict=True), {chip_size(x, strict=True) for x in lands} & set(IMPERIAL)
+        if size in IMPERIAL and sizes and size not in sizes:
+            return f"the part number cell says {c[:60]!r}, but the footprint is {'/'.join(sorted(sizes))}: the line names two sizes"
+        rest = re.sub(r"(?i)^\W*(?:any|generic|various|standard|std)(?![a-z])", " ", c)    # 'ANY (within parameters)'
+        if rest != c and not unread_words(rest, kind) or not cell_hold(kind, "symbol", header, c, lands):
+            return None
+        return f"the part number cell says {c[:60]!r}, which is no part number and more than the name of a plain {what}"
     if role == "symbol":
         from .altium_project import is_vault_id
-        # KiCad's rescued symbols ('proj-cache:R-RESCUE-proj', 'C-proj-rescue') are the symbol under the project's name
-        c0 = re.sub(r"(?i)-RESCUE-.*$|^(.{1,12}?)-.+-rescue$", r"\1", _strip_lib(c)) if re.search(r"(?i)-rescue", c) else c
+        c0 = _not_rescued(c)
         names = [c0]
         for land in sorted({_strip_lib(str(x or "")).strip() for x in lands} - {""}, key=len, reverse=True):
             if len(land) >= 4 and land.lower() in c0.lower():        # EAGLE: the device's name ends in its package's
@@ -1052,6 +1061,13 @@ def cell_hold(kind, role, header, cell, lands=()):
     return f"the BOM line says {word!r} ({header}: {c[:60]!r}): not a plain two-pad chip {what}" if word else None
 
 
+def _not_rescued(name):
+    """KiCad's rescued symbols ('proj-cache:R-RESCUE-proj', 'C-proj-rescue') by the symbol's own name: R, C."""
+    if not re.search(r"(?i)-rescue", str(name or "")):
+        return name
+    return re.sub(r"(?i)-RESCUE-.*$|^(.{1,12}?)-.+-rescue$", r"\1", _strip_lib(name))
+
+
 _SYMBOL_WORD = {"R": "r res resistor resc", "C": "c cap capacitor capc", "L": "l ind inductor"}   # (IPC's RESC / CAPC)
 _SYMBOL_PLAIN = set("small us eu device generic smd chip np semi ceramic nooutline".split())   # (Altium's 'Cap Semi',
 #                                                                         EAGLE's 'CAP_CERAMIC0805-NOOUTLINE')
@@ -1064,7 +1080,7 @@ def plain_symbol_name(text, kind):
     Round 3: a digit at the end is part of the name. Only Altium's numbered resistors are the same two-pin part
     ('Res1', 'Res2', 'Res3'); 'Cap2' is another drawing (used for electrolytics), 'C2' / 'CP1' / 'R2' are not known."""
     own = set(_SYMBOL_WORD.get(kind, "").split())
-    toks = [x for x in re.split(r"[\s_\-/.,;()]+", _camel(_strip_lib(text))) if x]
+    toks = [x for x in re.split(r"[\s_\-/.,;()]+", _camel(_strip_lib(_not_rescued(text)))) if x]
     if not own or not toks:
         return False
     word = lambda tok: re.sub(r"(?i)^(res)[1-3]$", r"\1", tok).lower() if kind == "R" else tok.lower()

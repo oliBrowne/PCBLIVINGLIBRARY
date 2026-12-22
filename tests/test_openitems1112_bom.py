@@ -60,7 +60,8 @@ def test_lines_with_one_part_number_may_describe_it_differently():
 def test_a_designator_on_the_lines_of_two_parts_is_said_on_both():
     p = plan([L("R3", "10k", "0603", "RC0603FR-0710KL", "RES 10K"), L("R3, R4", "1k", "0603", "RC0603FR-071KL", "RES 1K"),
               L("R5", "2k", "0603", "RC0603FR-072KL", "RES 2K")])
-    said = {n: [x for x in i.get("bom_notes") or [] if "R3" in x and "two parts" in x] for n, i in p.items()}
+    said = {n: [x for x in (i.get("bom_notes") or []) + (i.get("bom_holds") or []) if "R3" in x and
+                ("two parts" in x or "on another line too" in x)] for n, i in p.items()}     # (the hold says it: no note too)
     assert len(said) == 3 and sum(1 for v in said.values() if v) == 2, said
     assert not said[[n for n in p if "2k" in n][0]]
 
