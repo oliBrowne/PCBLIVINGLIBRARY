@@ -174,6 +174,44 @@ def test_a_part_worse_than_its_line_is_held_whole(tmp_path):
         assert _part(tmp_path, *args, **cells)[0] == "ready", (args, cells)
 
 
+# ------------------------------------------------------------------ 4. two sizes on one line
+
+IC = "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
+
+
+@lite
+def test_a_package_column_that_names_another_size_holds(tmp_path):
+    for title, cell in (("Package", "0402"), ("Size", "0402"), ("Case", "0402"), ("Case Size", "0805"), ("Package/Case", "0402 (1005 Metric)"), ("Pkg", "R0402"),
+                        ("Package", "402"), ("Package", "1005"), ("Case Code (Metric)", "1005"), ("Case (Metric / Imp.)", "2012"), ("Geh\u00e4use", "SMD 0402"),
+                        ("PackageSize", "1206"), ("Supplier Package", "0402"), ("Size", "3.2x1.6mm")):
+        status, why, *_ = _part(tmp_path, "R1", "10k", R, **{title: cell})
+        assert status == "held" and title in why and "0603" in why, (title, cell, status, why)
+    for title, cell in (("Package", "0603"), ("Package", "603"), ("Package", "1608"), ("Size", "0603 (1608 Metric)"), ("Package", "SMD"), ("Size", "1.6x0.8mm"), ("Case", "Chip"),
+                        ("Case Code (Metric)", "1608"), ("Case (Metric / Imp.)", "0603"), ("Package", ""), ("Package", "n/a"), ("Package Quantity", "1206"), ("Reel Size", "0805"),
+                        ("Alternate Package", "0402"), ("Package Height", "0.45mm")):
+        assert _part(tmp_path, "R1", "10k", R, **{title: cell})[0] == "ready", (title, cell)
+    for title, cell in (("Size / Dimension", "1.60mm L x 0.80mm W"), ("Package", "R_0603_1608Metric"), ("Package", "RES-0603")):
+        assert _part(tmp_path, "R1", "10k", R, "RC0603FR-0710KL", **{title: cell})[0] == "ready", (title, cell)
+    assert _part(tmp_path, "R1", "10k", "R_0201_0603Metric", **{"Case Code (Metric)": "0603", "Case Code (Imperial)": "0201"})[0] == "ready"
+    for ref, value, land, cell in (("C1", "100nF", "C_0603_1608Metric", "0805"), ("L1", "10uH", "L_0805_2012Metric", "0603"), ("D1", "Red", "LED_0603_1608Metric", "0805")):
+        status, why, *_ = _part(tmp_path, ref, value, land, Package=cell)
+        assert status == "held" and "'Package' says " + cell in why, (ref, why)
+    for cell in ("0805", "SOT-23", "SOT-23-6"):
+        status, why, *_ = _part(tmp_path, "R1", "10k", R, "RC0603FR-0710KL", Package=cell)
+        assert status == "held" and "'Package' says" in why and cell in why, why
+    status, why, *_ = _part(tmp_path, "U1", "LM358", IC, "LM358DR", Package="TSSOP-8")
+    assert "'Package' names" in why, why
+    for cell in ("SOIC-8", "SO-8", '8-SOIC (0.154", 3.90mm Width)', "SMD", "D"):
+        assert "Package'" not in _part(tmp_path, "U1", "LM358", IC, "LM358DR", Package=cell)[1], cell
+
+
+@lite
+def test_a_package_field_of_a_drawing_holds_too(tmp_path):
+    from tests.test_audit1221_schematic_inputs import R06, _held, _ready, part
+    _held(tmp_path, [part("R1", "10k", R06, {"Package": "0402"})], "'Package' says 0402")
+    _ready(tmp_path, [part("R1", "10k", R06, {"Package": "0603"})], ["RES-0603-10k"])             # put right: the next run releases it
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main

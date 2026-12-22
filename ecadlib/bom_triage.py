@@ -2608,6 +2608,25 @@ def _twin_differs(field, cell, other, header):
     return _values_differ(cell, other) and ("val" in _hnorm(header) or bool(re.search(r"[^\W\d_]", other)))
 
 
+_PACKAGE_HEADER = re.compile(r"\b(?:packages?|pkg|case|size|footprints?)\b")
+_NO_PACKAGE_HEADER = re.compile(r"\b(?:qty|quantit(?:y|ies)|count|min|minimum|reel|tape|tray|box|weight|height|power|lens|board|panel)\b")
+
+
+def package_cells(line):
+    """[(header, text)] of a line's cells under a second title for its package ('Package', 'Size', 'Case Code (Metric)'), a metric
+    size code as its inch code: a person wrote the package down twice, and the two may not agree (audit 2026-12-22)."""
+    out = []
+    for h, v in other_cells(line).items():
+        nh = _hnorm(_camel_header(h))
+        if not _PACKAGE_HEADER.search(nh) or _NO_PACKAGE_HEADER.search(nh) or _ALTERNATE_HEADER.search(nh):
+            continue
+        for cell in v.split(" | "):
+            cell = re.sub(r"^\s*(\d{3})\s*$", r"0\1", cell)                         # (Excel's 402)
+            read = metric_size(cell, h)[0] if metric_header(nh) else mixed_size(cell, h)[0] or (cell if not mixed_header(nh) else "")
+            out += [(h, read)] if read.strip() else []
+    return out
+
+
 def _packages_clash(a, b):
     """Two footprint cells of one line name two packages for sure: two the tool knows, or a chip size and a body in mm that
     is no chip's ('L_0402_1005Metric' and 'SMD,4.5x4.1mm'). Most second columns say the same another way or nothing
