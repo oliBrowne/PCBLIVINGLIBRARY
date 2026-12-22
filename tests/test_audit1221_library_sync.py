@@ -584,3 +584,162 @@ def test_a_part_in_a_table_the_locked_dblib_does_not_list_is_not_reported_added(
     out = S.sync(plan, lib)
     assert _actions(out)["RES-0603-10k"] == "up_to_date" and published("RES-0603-10k") and "warning" not in out, out
     assert "TableName=Resistors$" in (lib / "ecadlib.DbLib").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- X9, X10: record files lost, cut or damaged
+def _raises(fn, *words):
+    """fn() is refused in plain words (a StateError / ValueError naming what), not a crash."""
+    try:
+        fn()
+    except ValueError as e:
+        text = f"{e} {getattr(e, 'hint', '')}"
+        assert all(w in text for w in words), text
+        return text
+    raise AssertionError("not refused")
+
+
+@lite
+def test_x9_another_plans_kicad_library_is_not_replaced_when_the_record_of_its_writer_is_lost(tmp_path):
+    from ecadlib import kicad_export as KX, release_check as RC
+    from tests.test_release_check import make
+    quiet = lambda *a, **k: None
+    a, b, k = tmp_path / "a", tmp_path / "b", tmp_path / "k"
+    for d, name in ((a, "PART1"), (b, "PART2")):
+        d.mkdir()
+        it = make(d, name=name)
+        RC.apply([it], d)
+        (d / "plan.json").write_text(json.dumps([it]))
+    KX.export(a / "plan.json", k, "mylib", log=quiet)
+    owner, sym = k / ".ecadlib_owner.json", k / "mylib.kicad_sym"
+    whole, text = owner.read_text(), sym.read_text()
+    for damage, said in ((None, ("another plan folder", "--take-over")), (whole[:40], (".ecadlib_owner.json", "damaged")),
+                         ('{"claims": [["kicad-export:mylib", "x"]], "plans": {}}', (".ecadlib_owner.json",))):
+        owner.unlink() if damage is None else owner.write_text(damage)
+        _raises(lambda: KX.export(b / "plan.json", k, "mylib", log=quiet), *said)
+        assert sym.read_text() == text, damage
+        owner.write_text(whole)
+    owner.unlink()
+    assert not KX.export(a / "plan.json", k, "mylib", log=quiet)["errors"]            # its own plan goes on as before
+    owner.unlink()
+    KX.export(b / "plan.json", k, "mylib", log=quiet, take_over=True)                 # and the way out works
+    assert '(symbol "PART2"' in sym.read_text() and '(symbol "PART1"' not in sym.read_text()
+
+
+@lite
+def test_x10_a_damaged_workbook_or_record_is_named_with_what_to_do(tmp_path):
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    plan = _plan(d, [CAP(), RES()])
+    S.sync(plan, lib)
+    x, st = lib / "ecadlib.xlsx", lib / S.STATE
+    whole, rows = x.read_bytes(), _rows(lib)
+    for bad in (whole[:len(whole) // 2], b"", b"hello"):
+        x.write_bytes(bad)
+        _raises(lambda: S.sync(plan, lib), "ecadlib.xlsx", "damaged", "restore it from a backup")
+        assert x.read_bytes() == bad
+    x.unlink()                                                          # the way out the hint names
+    S.sync(plan, lib)
+    assert _rows(lib) == rows
+    record = st.read_text()
+    for bad in (record[:len(record) // 2], ""):
+        st.write_text(bad)
+        text = _raises(lambda: S.sync(plan, lib), S.STATE, "damaged")
+        assert "plan.json" not in text
+
+
+# ---------------------------------------------------------------- X12: a damaged released copy
+@lite
+def test_x12_a_damaged_released_copy_is_never_written_over_the_library_file(tmp_path):
+    from ecadlib import altium_lib as AL, ledger as LG
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    plan = _plan(d, [CAP(), RES()])
+    S.sync(plan, lib)
+    f = d / "models/PcbLib/R_0603_1608Metric.PcbLib"
+    good, lg = f.read_bytes(), LG.Ledger(d)
+    sha = LG.sha_bytes(good)
+    blob = lg._blob(sha)
+    assert blob.read_bytes() == good and lg.get_bytes(sha) == good
+    f.write_bytes((d / "models/PcbLib/C_0402_1005Metric.PcbLib").read_bytes())          # an edit the gate holds
+    edit = f.read_bytes()
+    for bad in (good[:len(good) // 2], b"", good.replace(b"R_0603", b"R_0604")):
+        blob.write_bytes(bad)
+        try:
+            S.sync(plan, lib)
+            raise AssertionError("the damaged copy was used")
+        except FileNotFoundError as e:                                      # (as a missing copy is)
+            assert sha in str(e) and "damaged" in str(e), e
+        assert f.read_bytes() == edit, "the damaged copy was written over the library file"
+    assert lg.put_bytes(good) == sha and lg.get_bytes(sha) == good                       # the right bytes heal it
+    S.sync(plan, lib)
+    assert f.read_bytes() == good and AL.read_pcblib(lib / "PcbLib/R_0603_1608Metric.PcbLib")
+
+
+# ---------------------------------------------------------------- X8: kicad-install
+def _kicad_settings(cfg):
+    from tests.test_kicad_install import _cfg
+    return _cfg(cfg, "9.0", "(sym_lib_table\n  (version 7)\n)\n", "(fp_lib_table\n  (version 7)\n)\n", {})
+
+
+def _table(d, name="sym-lib-table"):
+    from ecadlib import kicad_install as KI
+    return {n: uri for _, _, n, _, uri in KI._rows((d / name).read_text(encoding="utf-8"))}
+
+
+@lite
+def test_x8_two_libraries_installed_at_once_are_both_there(tmp_path, monkeypatch):
+    import threading
+    from ecadlib import kicad_install as KI
+    from tests.test_kicad_install import _env, _lib
+    d = _kicad_settings(tmp_path / "cfg")
+    a, b = _lib(tmp_path / "a", "liba"), _lib(tmp_path / "b", "libb")
+    quiet, other = lambda *x: None, []
+    put = lambda lib: KI.install(lib, environ=_env(tmp_path / "cfg"), templates=[], log=quiet)
+    real = KI._one
+
+    def one(*x, **k):                              # the first has read KiCad's tables and is about to write them
+        if not other:
+            other.append(threading.Thread(target=put, args=(b,)))
+            real_write = KI._write
+
+            def write(*w, **kw):
+                if len(other) == 1:
+                    other.append("started")
+                    other[0].start()
+                    other[0].join(1.5)             # (it finishes in this time, unless it waits for the first)
+                return real_write(*w, **kw)
+            monkeypatch.setattr(KI, "_write", write)
+        return real(*x, **k)
+    monkeypatch.setattr(KI, "_one", one)
+    put(a)
+    other[0].join(30)
+    for t in ("sym-lib-table", "fp-lib-table"):
+        assert {"liba", "libb"} <= set(_table(d, t)), _table(d, t)
+    vs = json.loads((d / "kicad_common.json").read_text())["environment"]["vars"]
+    assert {"ECADLIB_DIR_LIBA", "ECADLIB_DIR_LIBB"} <= set(vs), vs
+
+
+@lite
+def test_x8_two_similar_names_get_a_variable_each(tmp_path):
+    from ecadlib import kicad_install as KI
+    from tests.test_kicad_install import _env, _lib
+    d, env, said = _kicad_settings(tmp_path / "cfg"), _env(tmp_path / "cfg"), []
+    a = _lib(tmp_path / "a", "acme-parts", model="${ECADLIB_DIR_ACME_PARTS}/acme-parts.3dshapes/R.step")
+    b = _lib(tmp_path / "b", "acme_parts", model="${ECADLIB_DIR_ACME_PARTS}/acme_parts.3dshapes/R.step")
+    put = lambda lib, **k: KI.install(lib, environ=env, templates=[], log=lambda *x: None, **k)
+    where = lambda n: KI._common(d)[1]["environment"]["vars"].get(n)
+    assert put(a)["var"] == "ECADLIB_DIR_ACME_PARTS"
+    for _ in range(2):
+        rep = put(b)
+        assert rep["var"] != "ECADLIB_DIR_ACME_PARTS" and Path(where(rep["var"])) == b.resolve(), rep
+        assert Path(where("ECADLIB_DIR_ACME_PARTS")) == a.resolve(), "the first library's variable was moved"
+    assert rep["versions"]["9.0"]["status"] == "already installed"
+    assert any("--models-var " + rep["var"] in w for w in rep["warnings"]), rep["warnings"]     # its 3D paths name the other
+    tab = _table(d)
+    assert tab["acme-parts"].startswith("${ECADLIB_DIR_ACME_PARTS}/") and tab["acme_parts"].startswith(f"${{{rep['var']}}}/"), tab
+    assert KI.own_var("acme_parts", b, environ=env) == rep["var"] and KI.own_var("acme-parts", a, environ=env) == "ECADLIB_DIR_ACME_PARTS"
+    bad = put(b, var="ECADLIB_DIR_ACME_PARTS")                               # asked for by name: said, nothing broken
+    assert "acme-parts" in bad["versions"]["9.0"]["status"] and Path(where("ECADLIB_DIR_ACME_PARTS")) == a.resolve(), bad
+    put(b, uninstall=True)
+    assert set(_table(d)) >= {"acme-parts"} and "acme_parts" not in _table(d) and where(rep["var"]) is None
+    assert Path(where("ECADLIB_DIR_ACME_PARTS")) == a.resolve()

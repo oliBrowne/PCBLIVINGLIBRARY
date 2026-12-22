@@ -1179,6 +1179,16 @@ def _keep_aside(out, path, rel):
     return keep
 
 
+def _last_plan(out, lib):
+    """The plan folder the last export of library `lib` in `out` came from, from its kicad_export.json; None: not said."""
+    try:
+        rep = json.loads((Path(out) / "kicad_export.json").read_text(encoding="utf-8"))
+        rec = (rep.get("libraries") or {}).get(lib) or (rep if rep.get("library") == lib else {})
+        return Path(rec["plan"]).parent if rec.get("plan") else None
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
 def kept_parts(rep):
     """The held parts an export kept as exported before, with why: [{"name", "why"}] (dblib-sync: held_in_library)."""
     why = {s["part"]: s["why"].removeprefix("held: ") for s in rep.get("skipped") or []}
@@ -1250,7 +1260,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
                         f"(delete {lib}.kicad_sym and {lib}.pretty/ by hand if that is what you want)")
     from . import change_gate as CG          # change control (#105): a hand edit since the last writer is settled
     try:                                      # one plan folder's library per name and folder (R-FX15-4)
-        CG.claim_output(out, f"kicad-export:{lib}", plan_dir, take_over, what=f"the KiCad library {lib}")
+        CG.claim_output(out, f"kicad-export:{lib}", plan_dir, take_over, what=f"the KiCad library {lib}", last=_last_plan(out, lib))
     except CG.OutputTaken as e:
         raise PlanError(str(e)) from None
     guarded, _g = CG.publish_guard(plan, items, "kicad", rules=rules, log=log)   # first; a held change exports the
@@ -1812,8 +1822,8 @@ def main(argv=None):
                     "the 3D model paths use that variable. Close KiCad first; see `ecadlib kicad-install --help`")
     a = ap.parse_args(argv)
     if a.install and not a.models_var:
-        from .kicad_install import var_name
-        a.models_var = var_name(libname(a.name))
+        from .kicad_install import own_var
+        a.models_var = own_var(libname(a.name), a.out)
     fsutil.require_file(a.plan)                # before the HTTP cache folder is made
     try:
         rep = export(a.plan, a.out, a.name, a.include_held, a.lib, CachedHTTP(a.cache, offline=a.offline, timeout=60),
