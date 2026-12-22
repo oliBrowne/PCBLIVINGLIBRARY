@@ -21,8 +21,8 @@ read's own unresolved entries that are not advisory in "unresolved". With either
 checked standard land may be built in place of the read's pads (the librarian then asks built_from_read), and
 "self-checked" otherwise: the part waits for a person.
 
-Modes: off = nothing. auto (the default) = the standard table when the package is in it (and it compares at least two
-fields), otherwise the second read; only for parts whose footprint comes from this read. always = the second read for
+Modes: off = nothing. auto (the default) = the standard table when the BOM's or the part search's package is in it (and
+it compares at least two fields), otherwise the second read; only for parts whose footprint comes from this read. always = the second read for
 every datasheet part (also when the table matched, and when only the symbol is needed).
 
 Comparison is in code (compare()) with the tolerances in TOL: two numbers agree when they are within max(abs, rel x
@@ -36,7 +36,8 @@ the part's footprint is accepted and records "cross-checked" (status "agreed"); 
 no person's look only when its symbol is confirmed too (librarian.read_confirmed: the PDF's own pin table). A table entry found only by the read's OWN package name (the BOM names no package the table resolves) is not
 independent: it shows the read's numbers fit the read's name, which self_check already tests. That outcome is recorded
 as "self-checked" (status "self-checked"), is never counted as an agreement with a second source, and goes on the part's
-review items; auto mode does not add a paid second read for it (cross_check = "always" makes one). Disagree ->
+review items; auto mode then asks for the second read, which decides (2026-12-21: without it the part could only wait
+for a person). Disagree ->
 Held is raised: nothing is written to the library, both values go to the review (never averaged, never one picked).
 A check that could not be made (refusal, unparseable answer, nothing to compare) is recorded as "unchecked" and added
 to the part's review items; it does not hold the part."""
@@ -1461,7 +1462,9 @@ def run(reader, job, res, model):
         out = {"mode": mode, "status": "skipped", "why": "the footprint comes from another source", "checks": []}
         if first_pins:                                # the symbol is still the read's own: its names are unchecked
             out["pins"] = "unchecked"
-        return out
+            if getattr(reader, "assistant", None) is not None:   # your assistant's look at the pinout drawing is the
+                out["reads_release"] = reads_mode(reader.cfg) == "release"   # second agreeing read here (2026-12-12's
+        return out                                    # rule was left out for a part that needs only its symbol)
     first = critical(res["spec"])
     checks = [against_table(first, n, where) for where, n in
               standard_matches(job.get("bom_package", job.get("package")), res["spec"].get("name"),
@@ -1474,9 +1477,22 @@ def run(reader, job, res, model):
     land = land_printed(job, res)                     # a maker's two-pad land against its drawing's printed numbers
     if land:
         checks.append(land)
+    # an entry the read's own package name picked can hold the part but never release it (DS-13): with nothing else to
+    # confirm the read, the second read is asked, or the part could only ever wait for a person (2026-12-21)
+    settled = [c for c in strong if c["status"] != "agreed" or not _self(c)] or \
+        strong and [c for c in checks if c["status"] == "disagreed"]           # held already: nothing more to ask
     # a table has the package's common numbering, not the maker's: a read that placed its pins is always read again
-    if mode == "always" or not strong and not (land and land["status"] == "agreed") or first.get("sides"):
-        checks.append(second_read(reader, job, first, first_pins, model, **({"own_only": True} if filed else {})))
+    if mode == "always" or not settled and not (land and land["status"] == "agreed") or first.get("sides"):
+        from . import datasheet as D
+        try:
+            checks.append(second_read(reader, job, first, first_pins, model, **({"own_only": True} if filed else {})))
+        except D.DatasheetError as e:
+            # the API gave no answer: the part is retried next run. Not when a table entry agreed with the read: the
+            # part is then built and waits for a person, as "self-checked", the way it did without a second read
+            if mode == "always" or not strong or first.get("sides"):
+                raise
+            checks.append({"source": "second read", "against": "second read", "status": "unchecked", "why": str(e)[:200],
+                           "compared": [], "agreed": [], "disagreed": [], "not_compared": []})
     # a table check too weak to stand alone (one field, e.g. only the pin count of a pad-table entry) can hold a part
     # but cannot accept it: when the second read could not be made, the part stays unchecked
     standard = _settle_turn(checks) or _settle_tab(checks, res["spec"], first_pins, job.get("package"))
