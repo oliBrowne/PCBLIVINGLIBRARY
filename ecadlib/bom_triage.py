@@ -1080,9 +1080,10 @@ def _json_not_bom(p):
 
 def read_bom(path, columns=None, rules=None, root=None):
     """(lines, mapping) of a BOM file, a KiCad schematic / netlist or an Altium project (_read_bom), every line's
-    fields within the cell caps whatever read them (cap_lines)."""
+    fields within the cell caps whatever read them (cap_lines), and no Value that only repeats a designator."""
+    from .stdparts import drop_own_designators
     lines, mapping = _read_bom(path, columns, rules, root)
-    return cap_lines(lines), mapping
+    return drop_own_designators(cap_lines(lines)), mapping
 
 
 def _read_bom(path, columns=None, rules=None, root=None):
@@ -1110,6 +1111,7 @@ def _read_bom(path, columns=None, rules=None, root=None):
         raise _json_not_bom(p)
     widths = []                                                   # a CSV's cells per row, before padding
     raw = _read_excel(p, columns, widths, shown=True) if p.suffix.lower() in (".xlsx", ".xlsm", ".xls") else _read_csv(p, widths)
+    from .stdparts import UNIT_COLUMN, header_unit, thousands_point
     text_src = bool(raw.attrs.get("text"))
     raw = raw.fillna("")
     shown = {} if text_src else _take_shown(raw)                 # numbers whose Excel format shows a unit (B3)
@@ -1210,6 +1212,13 @@ def _read_bom(path, columns=None, rules=None, root=None):
                 else:
                     unshown.append(headers[j])
         d = {f: SS.unquote(cells[j]) for f, j in col.items()}     # "'=X" from our own reports
+        if d.get("value"):                                        # 'Value (kOhm)': the unit of a bare number ('Value' |
+            unit = next((c for h, c in zip(headers, cells) if UNIT_COLUMN.fullmatch(h.strip()) and c), "")    # 'Unit': held)
+            d["value"], said, hold = header_unit(d["value"], headers[col["value"]], d.get("designator", ""), unit)
+            hold = hold or decimal_comma and thousands_point(d["value"], d.get("designator", ""))   # '4.700' there: 4700 too
+            note += [x for x in (said, hold) if x]
+            if hold:
+                d["bom_hold"] = hold
         dated = [(headers[col[f]], d[f]) for f in ("value", "footprint", "mpn") if f in d and _DATE_CELL.fullmatch(d[f].strip())]
         if not d.get("mpn"):
             for jm, jf in alt:
@@ -1379,10 +1388,13 @@ def _read_bom(path, columns=None, rules=None, root=None):
                 d["bom_note"] = "; ".join(note)
                 d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
         kinds = set(_part_kinds(d.get("designator", "")).values())   # (round 2: the classes the tool files parts in)
-        if len(kinds) > 1 and not _has_part_number(d) and re.fullmatch(r"\d+(?:[.,]\d+)?", d.get("value", "").strip()):
+        val = d.get("value", "").strip()
+        if len(kinds) > 1 and val and not _has_part_number(d) and not re.fullmatch(r"(?i)0+(?:[.,]0+)?\s*(?:r|ohms?|[ΩΩω])", val):
             hold = (f"the designators {d['designator'][:60]} are of {len(kinds)} kinds ({', '.join(sorted(kinds))}) and "   # review
-                    f"the Value {d['value']} has no unit: whether it is ohms, picofarads or something else is not "  # 2026-12-06
-                    "known; give each kind its own line, or write the unit")       # (B5): the first designator decided
+                    + (f"the Value {d['value']} has no unit: whether it is ohms, picofarads or something else is not "  # 2026-12-06
+                       "known; give each kind its own line, or write the unit"         # (B5): the first designator decided
+                       if re.fullmatch(r"\d+(?:[.,]\d+)?", val) else                  # audit 2026-12-21: 'C1, C2, U3' 100n
+                       f"the line has no part number: the Value {val[:40]!r} fits one of them; give each kind its own line"))
             d["bom_note"] = "; ".join(x for x in (d.get("bom_note"), hold) if x)
             d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
         q = re.fullmatch(r"(\d+)(?:,0{1,2}|\.0+)", d.get("qty", ""))

@@ -63,16 +63,42 @@ _UNIT = r"((?i:ohms?|hz|[fhωvwa]))?(?![A-Za-z0-9])"   # optional unit, then the
 UNITS = {"o": "R", "ω": "R", "f": "F", "h": "H", "v": "V", "w": "W", "a": "A", "hz": "Hz"}
 
 
+# a multiplier and a unit written as words, or ohm misspelt: '10 kOm', '5.1 kR', '2.2 Megohm', '10 kilohm', '100
+# nanofarad'. Only words that can mean one thing ('kilo', 'MFD', 'mR' alone are left unread)
+_PREFIX_WORD = {"kilo": "k", "kil": "k", "meg": "M", "mega": "M", "milli": "m", "micro": "u", "nano": "n", "pico": "p"}
+_UNIT_WORDS = re.compile(
+    r"(?<=\d)\s*(?:(?P<word>(?i:kilo?|mega?|milli|micro|nano|pico))[\s-]?|(?P<letter>[kKMGmuµμnp])\s?)?"
+    r"(?:(?P<ohm>(?i:ohms?|oms?|omhs?|ohns?|onms?|ohmms?|ohhms?|ohmns?|ohoms?))|(?P<farad>(?i:farads?))|"
+    r"(?P<henry>(?i:henr(?:y|ys|ies))))(?![A-Za-z0-9])")
+_KILO_R = re.compile(r"(?<![\w.,])((?!0\d)\d{1,3}(?:[.,]\d{1,3})?\s*[kK])R(?![A-Za-z0-9])")   # '5.1 kR' (never 'MR': the
+                                                                  # fuse 0448.400MR; nor a size, '0402KR')
+
+
+def short_units(s):
+    """A text with its unit words in the short form split_value reads: '10 kOm' -> '10kΩ', '1 Meg' -> '1M', '100
+    nanofarad' -> '100nF', '5.1 kR' -> '5.1kΩ'."""
+    s = _UNIT_WORDS.sub(lambda m: (_PREFIX_WORD[m.group("word").lower()] if m.group("word") else m.group("letter") or "")
+                        + ("F" if m.group("farad") else "H" if m.group("henry") else "Ω"), _KILO_R.sub(r"\1Ω", str(s or "")))
+    return re.sub(r"(?i)(?<=\d)\s*mega?(?![A-Za-z])|(?<=\d)meg", "M", s)
+
+
 def split_value(s):
     """'100nF 50V' -> (1e-07, 'F', '50V'): the leading value in base units, its unit ('F', 'H', 'R' ohm, 'V', 'W', 'A',
-    'Hz', or '' when not stated) and the rest of the text; (None, '', text) when it does not start with a value."""
-    s = re.sub(r"(?i)(?<=\d)meg", "M", str(s or "").strip())
+    'Hz', or '' when not stated) and the rest of the text; (None, '', text) when it does not start with a value, or
+    when the word after the number begins with a multiplier that was not read ('10 kFoo' is not 10)."""
+    v, _, u, rest = read_value(s)
+    return v, u, rest
+
+
+def read_value(s):
+    """split_value with the multiplier it used: (value, multiplier letter or '', unit, rest)."""
+    s = short_units(str(s or "").strip())
     s = re.sub(r"^\.(?=\d)", "0.", s)                                # '.1uF'
     s = re.sub(r"^(\d+(?:[.,]\d+)?\s*)([UNP])(?=[FH](?![A-Za-z0-9]))", lambda m: m.group(1) + m.group(2).lower(), s)   # 10UF
     m = re.match(r"^R(\d+)\s*(?:Ω|ω|(?i:ohms?))?(?=\s|$)", s)          # R47 = 0.47 ohm (R005 = 5 milliohm); never
     if m:                                                               # 'R1,R2' (designators) or 'R5F104' (an MPN)
-        return float("0." + m.group(1)), "R", s[m.end():].strip()
-    m = re.match(r"^(\d+)([pnuµμmkKMGR])(\d+)" + _UNIT, s)          # 4k7 / 4R7 notation
+        return float("0." + m.group(1)), "R", "R", s[m.end():].strip()
+    m = re.match(r"^(\d+)([pnuµμmkKMGR])(\d+)" + _UNIT + "(?!%)", s)   # 4k7 / 4R7 notation ('10k1%' is 10k and 1%)
     if m:
         v, pre, u = float(f"{m.group(1)}.{m.group(3)}"), m.group(2), m.group(4)
     elif re.match(r"^(\d+)([VvWwAa])(\d+)(?![A-Za-z0-9])", s):        # 3V3 / 1A5 notation
@@ -82,11 +108,24 @@ def split_value(s):
         m = re.match(r"^(\d+(?:[.,]\d+)?)(?![.,]?\d)\s*([pnuµμmkKMGR]?)" + _UNIT, s)  # '4,7k' / '2,2µF': European
                                               # decimals; the number never stops short of its decimals (3.3V is not 3)
         if not m:
-            return None, "", s
+            return None, "", "", s
         v, pre, u = float(m.group(1).replace(",", ".")), m.group(2), m.group(3)
+        if not pre and not u and unread_multiplier(s):
+            return None, "", "", s
     v *= SI["r" if pre == "R" else pre]
     u = "R" if pre == "R" else UNITS.get((u or "").lower(), UNITS.get((u or "").lower()[:1], ""))
-    return v, u, s[m.end():].strip()
+    return v, pre, u, s[m.end():].strip()
+
+
+def unread_multiplier(s):
+    """The word after a value's number that begins with a multiplier letter and is neither read as one nor a word the
+    tool knows ('10 kFoo' -> 'kFoo', '4.7 k5%' -> 'k5%', '0.1 uF50V' -> 'uF50V'), else ''. '100 metal film', '47 KOA'
+    are 100 and 47."""
+    m = re.match(r"\s*\d+(?:[.,]\d+)?\s+(([pnuµμmkKMG][^\W\d_]*)[^\s,;/|()]*)", str(s or ""))
+    if not m:
+        return ""
+    from .stdparts import ordinary_word
+    return "" if ordinary_word(m.group(2)) else m.group(1)
 
 
 COMMA_3_RE = re.compile(r"\s*([1-9]\d{0,2}),(\d{3})(?![\d,.])")

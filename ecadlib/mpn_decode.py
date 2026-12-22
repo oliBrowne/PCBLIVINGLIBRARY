@@ -164,6 +164,7 @@ def fill_lines(lines):
     that reads as no value of the kind ('104', a rating) is left to the release check. -> the number of lines filled."""
     from . import release_check as RC
     from .librarian import passive_value
+    from .stdparts import undecided
     filled = 0
     for ln in lines:
         mpn = str(ln.get("mpn") or "").strip()
@@ -177,6 +178,8 @@ def fill_lines(lines):
             continue                                  # a designator of another kind (an R code on C1): not ours
         text, value = value_text(d), str(ln.get("value") or "").strip()
         cat = "Resistors" if d["kind"] == "R" else "Capacitors"
+        if undecided(value):
+            continue                                  # 'TBD' is no empty cell: the line is held (stdparts.value_hold)
         if not toks and not RC._filled(value):
             continue                                  # no designator: nothing filled from the code; but a Value
                                                       # there is still checked against it (2026-11-24 real BOM: a

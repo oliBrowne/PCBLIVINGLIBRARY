@@ -340,7 +340,9 @@ _BUILD_WORD = {
         r"trim|vari|adjust|tunab|tuning|potent|^poti?s?$|rheost|slide|rotar|encoder|wiper|"
         r"melf|axial|radial|leaded|through|thru|hole|snap|screw|stud|chassis|panel|^dis[ck]s?$|^cans?$|solder|^pads?$|"
         r"castell|wide|"
-        r"induct|ferrit|bead|choke|coil|^fus|therm|varis|diod|zener|schottk|resonat|sens|shunt|heater|connector"),
+        r"induct|ferrit|bead|choke|coil|^fus|therm|varis|diod|zener|schottk|resonat|sens|shunt|heater|connector|"
+        # 'temperature / voltage / light dependent resistor' (KiCad's own texts), 'heating resistor', 'varactor'
+        r"(?<!in)depend|(?<!un)abh(?:ä|ae)ng|heating|^heiz|termist|(?:hei(?:ß|ss)|kalt)leiter|varact"),
     # a + side, another capacitor technology
     "C": re.compile(
         r"tant|electrol|elektrol|elettrol|lytic|litic|elko|elco|elyt|^elect?$|pol|alum|niob|oscon|poscap|spcap|hybrid|solid|"
@@ -350,6 +352,8 @@ _BUILD_WORD = {
     "R": re.compile(r"wound|^wire|carbon|oxide|cement|foil|fusib|photo|strain|gau?ge"),
 }
 _BUILD_WORD["CP"] = _BUILD_WORD["C"]
+# 'negative temperature coefficient' is a thermistor; '100 ppm temperature coefficient' is a rating of any resistor
+_PTC_NTC = re.compile(r"(?i)(?<![a-z])(?:posi|nega)tiv\w*\s+(?:temp\w*\.?[\s-]+)?(?:temp\w*?)?[ck]oeff?\w*")
 # tantalum, electrolytic, polymer, solid, aluminium, niobium, polarity, + / - pole, array (resistor, capacitor),
 # network, thermistor, varistor, light-dependent, adjustable, variable, potentiometer, trimmer, through-hole,
 # leaded, axial, radial, wire-wound, cement, fuse, bead, inductor, coil, diode, film capacitor, mica, safety, super,
@@ -403,8 +407,11 @@ def unread_words(text, kind=None, footprint=False, strict=False):
     that is no word of a part's build (build_word), the words of a grammar, a designator, an order number, a standard
     ('IPC-7351'), a web address and a part number of the line's own kind (embedded_parts). A short word, a code and a
     lone letter must still be understood."""
+    from .kicad_index import short_units
     t = _strip_lib(text) if footprint else str(text or "")
     free = kind in ("R", "C", "CP") and not strict        # (inductors, LEDs, diodes, fuses: every word, as before)
+    if free and not footprint:                            # '10 ohn', '47 komh': the unit as split_value reads it
+        t = short_units(t)
     if footprint:                                         # 'MC_S6/SM/R_0603_IPC', 'My lib-import:0603-NO': the folders
         for sep in (":", "/", "\\"):                      # and the library before the name are no words of the land.
             head, _, tail = t.rpartition(sep)             # A folder's name is read all the same ('TANT/C_1206',
@@ -425,6 +432,8 @@ def unread_words(text, kind=None, footprint=False, strict=False):
     words = _PLAIN | _PLAIN_KIND.get(kind, set())
     out = []
     t = _NOT_SAID.sub(" ", t)
+    if free and _PTC_NTC.search(t):                       # 'negative temperature coefficient': a thermistor
+        out.append(_PTC_NTC.search(t).group(0))
     if kind in ("C", "CP") and _PLUS_MARK.search(t):      # '10uF +', '1206 (+)': the + side of a polarized capacitor,
         out.append("+")                                   # never part of a plain chip's text (round 2, C5)
     toks = [x for x in (tok.strip(".,").rstrip("*?!") if free else tok.strip(".,")
@@ -463,6 +472,13 @@ def _maker_words():
     return frozenset(w for names in MAKER_NAMES.values() for n in names for w in re.split(r"[ -]", n) if w.isascii())
 
 
+def ordinary_word(word):
+    """A plain word of a resistor's, capacitor's or inductor's text, or a maker's name ('metal', 'max', 'pull', 'KOA'):
+    a number before it is a number, and its first letter no multiplier (kicad_index.unread_multiplier)."""
+    w = str(word or "").lower()
+    return w in _PLAIN or w in _NO_BUILD or w in _maker_words() or any(w in v for v in _PLAIN_KIND.values())
+
+
 def _free_word(tok, toks, i, kind):
     """Round 3: a word of a resistor's or capacitor's text that says nothing about how the part is built (see
     _NO_BUILD above)."""
@@ -498,6 +514,193 @@ def value_names_size(value, kind=None):
     return any(re.search(r"[A-Za-z]", x) for x in rest)
 
 
+_TOL_VALUE = re.compile(r"(?:±|\+\s?/?\s?[-−–])\s*" + _NUM + r"\s?[pnuµμmkM]?(?:F|H|ohms?|[" + _OHM + r"R])?(?![A-Za-z0-9%])", re.I)
+_WATTS = re.compile(r"\d+\s?/\s?\d+\s?m?W(?:atts?)?(?![A-Za-z])|(?<![\w.,/])1\s?/\s?(?:2|4|8|10|16|20)(?![\w.,/])", re.I)   # '1/10W', '1/4'
+_BARE = re.compile(_NUM)
+_BETWEEN = re.compile(r"\.{2,}|[^\w\s.,%±+/\-]")             # '10k..22k', '10k→22k', '100n(1u)': no part of a number
+_LIST = r"\s*(?:,\s+|[;&|]|(?<![A-Za-z])(?:or|and|to|was|now)(?![A-Za-z])|[-=]+>|→|/)\s*"   # what stands between two values
+_BARE_PAIR = re.compile(r"(?<![\w.,/])(" + _NUM + r"(?:(?:[kKMRΩ]|ohms?)(?=\s*,)|(?:[kKMRΩ]|ohms?)?(?=" + _LIST + r")))(\s*,\s*|" + _LIST +
+                        r")(" + _NUM + r")(?=\s*(?:$|[;&|/)]|,(?!\d)))")
+# a number behind a value that is its tolerance or its watts ('100/5', '1k/0.25'), or a capacitor's volts ('47/50')
+_TOL_OR_WATTS = {.01, .02, .05, .063, .0625, .1, .125, .2, .25, .33, .4, .5, .75, 1, 2, 3, 5, 10, 20}
+_VOLTS = {4, 6.3, 10, 16, 20, 25, 35, 50, 63, 80, 100, 160, 200, 250, 400, 450, 500, 600, 630, 1000, 2000}
+
+
+def several_values(cat, value):
+    """The first two values of a resistor's, capacitor's or inductor's Value cell that are not the same one ('10nF,
+    1uF, 100nF' -> ('10nF', '1uF'), '10k/12k 1%', '5pF-100pF', '10k was 22k', '100 220'), or None. A tolerance ('4.7pF
+    ±0.25pF'), a rating, a chip size, a count ('3 x 22uF'), the same value written twice ('100nF (0.1uF)', '104
+    100nF'), a designator in a note, a part number, a bead's resistance and a thermistor's B constant are no second
+    value."""
+    from .kicad_index import short_units, split_value
+    from .librarian import passive_value
+    from .mpn_decode import _eia
+    kind = {"Resistors": "R", "Capacitors": "C", "Inductors": "L"}[cat]
+    t = _WATTS.sub(" ", _TOL_VALUE.sub(" ", short_units(value)))
+    t = re.sub(r"@\s*" + _NUM + r"\s*M(?:Hz)?(?![A-Za-z])", " ", t) if kind == "L" else embedded_parts(t, kind)[1]   # '@ 100M'
+
+    def read(tok, c=cat):
+        v = passive_value(tok, c)
+        return passive_value(tok.lower(), c) if v is None and c != "Resistors" else v      # '100N', '10U'
+
+    def bare(tok):                                        # what a number with no unit can be: ohms or a code ('103');
+        n = float(tok.replace(",", "."))                  # farads, microfarads, picofarads or a code ('0.1', '104')
+        code = _eia(tok) if re.fullmatch(r"\d{2,3}[1-9]", tok) else None      # ('100' is 100 ohm, not the code for 10)
+        return [n] + ([code] if code is not None else []) if kind == "R" else \
+            [n, n * 1e-6, n * 1e-12] + ([code * 1e-12] if code is not None else [])
+
+    def same(xs, ys):
+        return any(abs(a - b) <= 1e-6 * max(abs(a), abs(b), 1e-15) for a in xs for b in ys)
+    size = lambda tok: tok in IMPERIAL or tok in METRIC or "0" + tok in IMPERIAL
+    toks = [x for x in (tok.strip(".,") for tok in _SPLIT.split(_BETWEEN.sub(" ", _GLUE_UNIT.sub("", t)))) if x]
+    r47 = bool(re.match(r"R\d", t))                       # 'R47' is a value when the cell starts with one, else a designator
+    vals = [(x, read(x)) for i, x in enumerate(toks) if (r47 or not re.fullmatch(r"R\d+", x))
+            and not (i and re.fullmatch(r"[2-5]\d{3}[kK]", x))]                       # 'NTC 10k 3950K'
+    vals = [(x, v) for x, v in vals if v is not None]
+    if kind == "L" and not vals:                          # a bead's impedance; its resistance is under 5 ohm
+        vals = [(x, v) for x, v in ((x, read(x, "Resistors")) for x in toks) if v is not None and v >= 5]
+    for x, v in vals[1:]:
+        if not same([v], [vals[0][1]]):
+            return vals[0][0], x
+    if kind == "L" or not toks or re.match(r"\s*" + _NUM + r"\s*[x×*]", t):          # ('3 x 22uF': a count)
+        return None
+    if vals and _BARE.fullmatch(toks[0]) and not size(toks[0]):          # '120, 10k', '4 7uF', '5-100pF': the number
+        x, v = vals[0]                                                   # before the value is one more ('10-10k' is not)
+        if not same(bare(toks[0]), [v]) and split_value(toks[0])[0] != split_value(re.sub(r"[^\d.,].*", "", x))[0]:
+            return toks[0], x
+    pairs = [(m.group(1), m.group(3), "/" in m.group(2)) for m in _BARE_PAIR.finditer(t)]            # '100, 220', '10k or 22'
+    if re.fullmatch(r"\s*" + _NUM + r"(?:[\s\-]+" + _NUM + r")+\s*", _BETWEEN.sub(" ", t)):          # '100 220', '4 7', '100-220'
+        pairs += [(toks[0], x, True) for x in toks[1:]]
+    for a, b, rating in pairs:
+        n, mine = float(b.replace(",", ".")), bare(a) if _BARE.fullmatch(a) else [read(a)]
+        codes = all(re.fullmatch(r"\d\d[1-7]", x) for x in (a, b))                     # '104/103'
+        if size(a) or size(b) or same(mine, bare(b)) or vals and (kind == "C" or same(bare(b), [vals[0][1]])) or \
+                rating and n in (_TOL_OR_WATTS if kind == "R" else _VOLTS) and not codes:
+            continue
+        return a, b
+    return None
+
+
+def drop_own_designators(lines):
+    """A resistor's, capacitor's or inductor's Value that only repeats the line's own designators is a field nobody
+    filled: 'R2' on R2 is not 0.2 ohm (audit 2026-12-21; the part number cell has the same rule). It is emptied and the
+    line held, in place; 'R2 1%' on R2 can be either, so it is held as typed. 'R47' on R5 stays 0.47 ohm."""
+    from .bom_triage import _part_kinds, ref_keys
+    for ln in lines:
+        value, refs = (re.split(r"[\s,;/|]+", str(ln.get(f) or "").strip().upper()) for f in ("value", "designator"))
+        if set(_part_kinds(value[0])) & {"Resistors", "Capacitors", "Inductors"} and value[0] in {*refs, *ref_keys(ln.get("designator"))}:
+            alone = set(value) <= {*refs, *ref_keys(ln.get("designator"))}
+            ln["bom_hold"] = "; ".join(x for x in (ln.get("bom_hold"), (
+                f"the Value {str(ln['value'])[:40]!r} {'only repeats' if alone else 'begins with'} the line's designator, so it "
+                "is not clear as a value: write the part's value in the BOM")) if x)
+            if alone:
+                ln["value"] = ""
+    return lines
+
+
+_BARE_CELL = re.compile(r"\s*(\d+(?:[.,]\d+)?|[.,]\d+)(?=\s*(?:$|[/;(±]|,\s)|\s+(?:[^\s\d.,x×*]|\d[\d.,/]*\s*(?:%|m?[VWA](?![A-Za-z]))))")
+#                                                                        # '10', '10 1%', '0.1/50V'; not '4 7', '2 x 10'
+
+
+UNIT_COLUMN = re.compile(r"(?i)(?:val(?:ue)?[ _-]?)?(?:units?|multiplier)")               # a column beside the Value's
+
+
+def _header_units(header):
+    """The units a Value column's header names -> {kind letter: {unit as a cell writes it}}: 'Value (kOhm / uF)' ->
+    {'R': {'k'}, 'C': {'uF'}}. A lone multiplier letter only in brackets ('Value [k]', '(u)')."""
+    from .kicad_index import read_value
+    h, out = str(header or ""), {}
+    h = re.sub(r"(?i)(?<![A-Za-z])(k|m|u|µ|μ|n|p|kilo|mega?|milli|micro|nano|pico)[\s\-]+(?=(?:ohms?|[" + _OHM + r"]|f|h|farads?|henr(?:y|ys|ies))"
+               r"(?![A-Za-z]))", r"\1", h)                                    # 'k Ohm', 'micro-farad'
+    for m in re.finditer(r"[^\s()\[\]{}/,;:|_\-]+", h):
+        _, pre, unit, rest = read_value("1" + m.group(0))
+        lone = not unit and bool(re.search(r"[(\[{]\s*$", h[:m.start()]) and re.match(r"\s*[)\]}]", h[m.end():]))
+        if rest or unit not in ("R", "F", "H") and not (lone and pre) or m.group(0) == "R":
+            continue
+        for kind in {"R": "R", "F": "C", "H": "L"}.get(unit) or ("R" if pre in "kKMG" else "CL"):
+            out.setdefault(kind, set()).add(pre + ({"R": "Ω" if pre in ("", "m") else "", "F": "F", "H": "H"}.get(unit, "")))
+    return out
+
+
+def header_unit(value, header, designator, beside=""):
+    """A bare number in a Value column whose header names the unit ('Value (kOhm)' 10, 'Value [uF]' 0.1; audit
+    2026-12-21, BOM-6) -> (the value with it, a note, a hold). The unit was dropped and 10 built as 10 ohm. Held, as
+    typed: the header names no unit of the line's kind, or more than one, the cell is no plain number, or the unit is in
+    a column of its own (beside: that cell, 'Value' 10 | 'Unit' k), which was never read as the value's."""
+    from .bom_triage import _EXP, _part_kinds
+    from .kicad_index import read_value
+    units, text = _header_units(f"{header} ({beside})"), str(value or "").strip()
+    beside = beside if _header_units(f"({beside})") else ""                            # ('pcs' is a count's)
+    v, pre, unit, _ = read_value(text)
+    kinds = {k for k in ("R", "C", "L") if {"R": "Resistors", "C": "Capacitors", "L": "Inductors"}[k] in _part_kinds(designator)}
+    if not units or pre or unit or not (v or _EXP.fullmatch(text)) or str(designator or "").strip() and len(kinds) != 1:
+        return value, "", ""
+    mine = set().union(*(units.get(k, set()) for k in kinds or units))
+    m, one = _BARE_CELL.match(text), next(iter(mine), "")
+    code = one == "pF" and re.fullmatch(r"\d\d[3-9]", m.group(1) if m else "")         # 104 pF, or the code for 100 nF
+    if len(mine) == 1 and one not in ("F", "H") and m and not code and (one == "Ω" or not beside):
+        new = text if one == "Ω" else m.group(1) + one + text[m.end():]
+        return new, "" if one == "Ω" else f"Value {text} read as {new}: its unit is the column's ({str(header)[:40]!r})", ""
+    if beside:
+        return value, "", (f"the Value {text[:40]!r} has its unit in a column of its own ({str(beside)[:20]!r}): write the "
+                           "two together in the Value cell")
+    return value, "", (f"the Value {text[:40]!r} has no unit and its column ({str(header)[:40]!r}) does not say one that "
+                       "fits it: write the unit in the cell")
+
+
+def thousands_point(value, designator):
+    """Why a Value like '4.700' or '1.500 pF' in a file separated by ';' is held, or '': a spreadsheet with a decimal
+    comma writes such a file, and there a point before three digits is a thousands separator, so like '4,700' it reads
+    two ways (kicad_index.two_readings). Not on a line of another kind ('32.768' is a crystal)."""
+    from .bom_triage import _part_kinds
+    from .kicad_index import two_readings
+    v = str(value or "").strip()
+    both = two_readings(v.replace(".", ",", 1)) if re.match(r"\d{1,3}\.\d{3}(?!\d)", v) and not re.search(r"(?i)hz", v) else None
+    if not both or str(designator or "").strip() and not set(_part_kinds(designator)) & {"Resistors", "Capacitors", "Inductors"}:
+        return ""
+    return (f"the Value {v[:40]!r} reads two ways in a file separated by ';', {both[0]} or {both[1]}: a point there can be a "
+            "decimal or a thousands point; write it without the point")
+
+
+# a line that says itself that its value or part is still open: 'TBD', 'VALUE TO BE DETERMINED', 'select on test'. (No
+# mark: '10k?', a lost ohm sign in a real file; '; to be selected', a value whose maker is still open)
+_UNDECIDED = re.compile(r"(?i)(?<![A-Za-z0-9])(?:T\.?B\.?[ACD]|to be (?:determined|decided|defined|confirmed|specified|calculated)|"
+                        r"select(?:ed)?[ -](?:on|at|in|by|during)[ -]test(?:ing)?|not (?:yet )?(?:determined|decided|defined)|"
+                        r"undecided|undetermined)(?![A-Za-z0-9])")
+
+
+def undecided(text):
+    """The mark in a Value or description that says it is still open ('TBD', 'to be determined'), else ''."""
+    m = _UNDECIDED.search(str(text or ""))
+    return m.group(0) if m else ""
+
+
+def value_hold(cat, value, description=""):
+    """Why a BOM line's Value cell was not read whole (audit 2026-12-21), or None. Asked of every line, with a part
+    number (altium_export.to_rows) or without (generic_passive_hold). Any line: a Value or description that says it is
+    not decided. A resistor, capacitor or inductor: a number with a word after it that begins like a multiplier
+    nothing read ('10 kFoo', '0.1 uF50V'), or more than one value (several_values): only the first was ever read."""
+    from .kicad_index import parse_value, short_units, unread_multiplier
+    for name, text in (("Value", value), ("Description", description)):
+        mark = undecided(text)
+        if mark:
+            return (f"the BOM line's {name} {str(text).strip()[:60]!r} says {mark!r}: the value or the part is not "
+                    "decided; write the one it has")
+    if cat not in ("Resistors", "Capacitors", "Inductors"):
+        return None
+    text = short_units(value).strip()
+    said = f"the BOM line's Value {str(value).strip()[:60]!r}"
+    word = unread_multiplier(text) or (unread_multiplier(text.lower()) if cat != "Resistors" else "")   # '100 NFOO'
+    if word and parse_value(text) is None:
+        return (f"{said} has {word[:20]!r} after its number, which is not read as a multiplier and a unit: the value is "
+                "not known; write it like 10k, 4k7 or 100nF")
+    two = several_values(cat, value)
+    if two:
+        return (f"{said} names more than one value ({two[0]!r} and {two[1]!r}): one part has one value; write the one it "
+                "has, or give each value its own line")
+    return None
+
+
 def generic_passive_hold(cat, value="", description="", other=(), cells=()):
     """Why a resistor or capacitor line with NO part number is not released as a generic chip of its value and size
     (review 2026-11-23, 1.1), or None. Its Value and Description are read whole (unread_words): a word that names
@@ -512,6 +715,9 @@ def generic_passive_hold(cat, value="", description="", other=(), cells=()):
         return None
     what = "resistor" if kind == "R" else "capacitor"
     tail = "with no part number the part is not released as a generic one; give its part number"
+    why = value_hold(cat, value, description)
+    if why:
+        return why
     for name, text in (("Value", value), ("Description", description)):
         left = unread_words(text, kind)
         if left:
@@ -545,8 +751,8 @@ def generic_passive_hold(cat, value="", description="", other=(), cells=()):
 
 def _line_value(text, kind):
     """The value a Value cell states, in base units, or None: the first value word of it ('10k' of '10k 1% 0603')."""
-    from .kicad_index import parse_value
-    for tok in _SPLIT.split(_GLUE_UNIT.sub("", str(text or ""))):
+    from .kicad_index import parse_value, short_units
+    for tok in _SPLIT.split(_GLUE_UNIT.sub("", short_units(text))):
         tok = tok.strip(".,")
         if tok and (_VALUE_TOKEN.fullmatch(tok) or re.fullmatch(r"\d+(?:[.,]\d+)?", tok)):
             v, unit = parse_value(tok, with_unit=True)

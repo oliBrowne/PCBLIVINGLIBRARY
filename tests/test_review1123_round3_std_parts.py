@@ -38,12 +38,16 @@ def _status(plan):
 
 def _each(tmp_path, header, rows):
     """Every row alone under the header -> [(row, status, why, footprint source)]."""
+    return [(row, i["status"], _why(i), _fp(i)) for row, i in _items(tmp_path, header, rows)]
+
+
+def _items(tmp_path, header, rows):
+    """Every row alone under the header -> [(row, plan item)]."""
     out = []
     for n, row in enumerate(r for r in rows.strip().splitlines() if r.strip()):
         d = tmp_path / f"b{len(list(tmp_path.iterdir()))}_{n}"
         d.mkdir()
-        for i in _run(d, header + row + "\n").values():
-            out.append((row, i["status"], _why(i), _fp(i)))
+        out += [(row, i) for i in _run(d, header + row + "\n").values()]
     return out
 
 
@@ -595,8 +599,10 @@ def test_a_symbol_cell_that_names_a_chip_of_the_kind_or_a_rescued_symbol():
 
 @lite
 def test_ordinary_lines_of_real_boms_stay_ready(tmp_path):
-    got = _each(tmp_path, H, ORDINARY)
-    assert len(got) == 36 and all(s == "ready" for _, s, _, _ in got), [g for g in got if g[1] != "ready"]
+    got = _items(tmp_path, H, ORDINARY)
+    assert len(got) == 36 and all(i["status"] == "ready" for _, i in got), [(r, _why(i)) for r, i in got if i["status"] != "ready"]
+    said = {r.split(",")[0]: i["description"] for r, i in got}      # .. as the number they say (audit 2026-12-21, BOM-2:
+    assert said["R16"] == "RES 100kΩ 0603" and said["R17"] == "RES 1MΩ 0603", said   # they were built as 100 and 1 ohm)
     got = _each(tmp_path, H, ORDINARY_LANDS)
     assert len(got) == 8 and all(s == "ready" for _, s, _, _ in got), [g for g in got if g[1] != "ready"]
 

@@ -5731,13 +5731,13 @@ def passive_value(raw, cat):
     """A BOM value in the part type's own unit ('10kΩ', '100nF', '600R' is no inductance) or bare with a prefix only
     that type uses ('10k' resistor, '100n' cap, '4.7u' cap / inductor) -> float, else None: a bare number or EIA code
     ('104', '1002', '0.1') and another unit ('3.3V', '600R@100MHz' bead, '2A') are no value of it."""
-    from .kicad_index import parse_value
+    from .kicad_index import read_value
     if METRIC_SIZE_MARK.fullmatch(str(raw).strip()):   # '0603M', '1608M': a metric chip size, not 603 / 1608 megohm
         return None
-    v, u = parse_value(raw, with_unit=True)
-    unit, prefixes = OWN_UNIT[cat]
-    m = re.match(r"\d+(?:[.,]\d+)?\s*(\D)", raw)
-    return v if v is not None and (u == unit or not u and m and m.group(1) in prefixes) else None
+    v, used, u, _ = read_value(raw)
+    unit, prefixes = OWN_UNIT[cat]                     # (used: the multiplier the number was read with, never just the
+    return v if v is not None and (u == unit or not u and used and used in prefixes   # next letter: '10 kOm' was 10)
+                                   and str(raw)[:1].isdigit()) else None
 
 
 _BARE_OHMS = re.compile(r"(\d+(?:\.\d+)?)((?:\s*(?:±|\+/-)?\s*\d+(?:\.\d+)?\s*%)?(?:\s+\d+(?:/\d+|\.\d+)?\s*m?W)?)")

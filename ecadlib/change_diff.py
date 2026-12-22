@@ -238,7 +238,7 @@ def _identity(o, n, out):
         elif va != vb:
             _chg(out, "cosmetic", "identity", "value", va, vb, f"value written {_f(va)} -> {_f(vb)} (the same value)")
     elif _plain(va) != _plain(vb):
-        # a side ecadlib cannot read as a number (47kR, 1E4, 1uFd, C 1uF): the text is all there is to compare, so
+        # a side ecadlib cannot read as a number (1E4, 1uFd, C 1uF): the text is all there is to compare, so
         # any other text is another value, whatever the MPN says (an MPN can stay while the value field is retyped)
         _chg(out, "identity", "identity", "value", va, vb, f"value changed from {_f(va)} to {_f(vb)}"
              + (" (not read as a number, so compared as text)" if na is None or nb is None else ""))

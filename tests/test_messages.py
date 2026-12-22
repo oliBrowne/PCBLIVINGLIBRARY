@@ -58,6 +58,10 @@ EXAMPLES = {
     "height.out_of_range": "height: 3D height 2.10 mm outside 0.8-1.45 mm for ^SOT-23",
     "fields.no_datasheet": "fields: no datasheet link",
     "fields.no_description": "fields: Description is empty",
+    "bom.value_unclear": "fields: Manufacturer Part Number is empty: the BOM line's Value '10k, 22k' names more than one "
+                         "value ('10k' and '22k'): one part has one value; write the one it has, or give each value its own line",
+    "bom.designators": "verify: BOM line R1: designator R1 is on another line too, with the Value '22k' instead of '10k': one "
+                       "of the two lines is wrong; fix the BOM",
     "fields.empty": "fields: Manufacturer is empty",
     "parity.pad_count": "parity: footprint pad count: KiCad 8 / Altium 9",
     "parity.pad_missing": "parity: pad 3 missing: KiCad present / Altium missing (at (1, 2))",
