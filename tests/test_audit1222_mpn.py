@@ -182,6 +182,23 @@ def test_a_short_description_that_is_another_part_is_held_and_one_that_compares_
         assert not _hold(designator="U1", value=value, mpn=mpn, description=desc), (mpn, desc, _hold(designator="U1", value=value, mpn=mpn, description=desc))
 
 
+# ------------------------------------------------------------------ 5: an order code that says the value in clear
+
+def test_a_distributors_short_number_of_another_value_is_held():
+    for value, head, code, both in (
+            ("47R", "Digikey PN", "311-10.0KHRCT-ND", "10kΩ"), ("47R", "Digikey PN", "P10.0KHCT-ND", "10kΩ"), ("47R", "Digikey PN", "541-10.0KHCT-ND", "10kΩ"),
+            ("47R", "Digikey PN", "RHM10.0KHCT-ND", "10kΩ"), ("47R", "Mouser", "71-CRCW0402-10K-E3", "10kΩ"), ("47R", "Mouser", "652-CR0603FX-1002ELF", "10kΩ"),
+            ("1M", "Digikey PN", "311-100KLRTR-ND", "100kΩ"), ("10k", "Digikey PN", "P0.0JCT-ND", "0Ω"), ("4.7k", "Digikey", "311-47.0KHRDKR-ND", "47kΩ"),
+            ("100k", "Digikey", "311-100HRCT-ND", "100Ω")):
+        hold = _hold(designator="R1", value=value, footprint="R_0603_1608Metric", other_cells=f"{head}: {code} | Price: 0.10")
+        assert value in hold and both in hold and "one of the two is wrong" in hold, (value, code, hold)
+    for value, code in (("10k", "311-10.0KHRCT-ND"), ("10K 1%", "P10.0KHCT-ND"), ("0R", "P0.0JCT-ND"), ("0", "311-0.0ERTR-ND"), ("1M", "311-1.00MLRCT-ND"), ("100", "P100LCT-ND"),
+                        ("5k6", "P5.60KLCT-ND"), ("0.02R", "P0.02BVCT-ND"), ("10k", "71-CRCW0402-10K-E3"), ("10k", "652-CR0603FX-1002ELF"), ("1k", "71-CRCW0402-1.0K-E3"),
+                        ("16.23k", "P16.2KHCT-ND"), ("47R", "311-1088-1-ND"), ("47R", "296-1395-5-ND"), ("", "311-10.0KHRCT-ND"), ("TBD", "311-10.0KHRCT-ND")):
+        assert not _hold(designator="R1", value=value, footprint="R_0603_1608Metric", other_cells=f"Digikey PN: {code}"), (value, code)
+    assert not _hold(designator="C1", value="100nF", footprint="C_0603_1608Metric", other_cells="Digikey PN: 311-10.0KHRCT-ND")    # (read on R lines only)
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main

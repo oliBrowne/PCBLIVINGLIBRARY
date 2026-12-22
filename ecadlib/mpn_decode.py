@@ -535,8 +535,8 @@ def code_values(mpn, cat):
     text = re.sub(rf"^(\D*)(?:{_CHIP}){'' if ohm else '(?:[0-3][0-9](?![0-9R]))?'}", r"\1#", text)      # (a coil's 201610: its body)
     text = text if "#" in text else re.sub(rf"^(\D*)\d{{4,}}(?![\d{mark}])", r"\1#", text)
     rest = re.sub(r"^[^\d#]*\d+", lambda m: "#" * len(m[0]), text)       # (the first number may be a code, but does not show one)
-    forms = (rf"(?<![\dXYZ])\d{{1,3}}[{mark}]\d{{0,{4 if ohm else 2}}}", r"(?<![\dR])\d{3,4}" if ohm else r"(?<!\d)\d{3}", rf"[{mark}]\d{{2,4}}")
-    shown = next((m for f in forms if (m := re.search(rf"(?:{f})(?=[{'AR' * (cat == 'Beads')}BCDFGHJKMNSTVY]|X(?!\dR)|[^A-Z\d]|$)", rest))), None)
+    forms = (rf"(?<![\dXYZ.])\d{{1,3}}(?:\.\d+)?[{mark}]\d{{0,{4 if ohm else 2}}}", r"(?<![\dR])\d{3,4}" if ohm else r"(?<!\d)\d{3}", rf"[{mark}]\d{{2,4}}")
+    shown = next((m for f in forms if (m := re.search(rf"(?:{f})(?=[{dict(Beads='AR', Resistors='E').get(cat, '')}BCDFGHJKMNSTVY]|X(?!\dR)|[^A-Z\d]|$)", rest))), None)
     if not shown:
         return "", [], []
     return shown[0], _code_reads(text, shown.start(), cat), [v for i in range(len(text)) for v in _code_reads(text, i, cat)]
@@ -637,11 +637,15 @@ def words_clash(line):
     return ""
 
 
+# DigiKey's own numbers for chip resistors say the value in clear: Yageo's 311-10.0KHRCT-ND, Vishay's 541-, Panasonic's P, ROHM's RHM
+_DK_SHORT = re.compile(r"(?i)(?:P|RHM|311-|541-)(\d+(?:\.\d+)?)([KM]?)[A-Z]{1,3}(?:CT|TR|DKR)-ND")
+
+
 def order_code_clash(line):
     """Why a part number the codes do not read as it stands (a distributor's order code in a 'Digikey PN' column or in
     the MPN cell, the symbol's name) contradicts its line: without the distributor's ending or prefix the maker's code
-    reads as another value than the Value, another size than the footprint or a worse part than the line asks for. ''
-    when it agrees or no code reads it (the owner's decision: bom_triage.HOLD_ORDER_CODES; audit 2026-12-21, BOM-16 /
+    reads as another value than the Value, another size than the footprint or a worse part than the line asks for; or on a
+    resistor the value it says in clear is another (_DK_SHORT, Mouser's 71-CRCW0402-10K-E3). '' when it agrees or no code reads it (the owner's decision: bom_triage.HOLD_ORDER_CODES; audit 2026-12-21, BOM-16 /
     P7: RMCF0805JT10K0CT-ND beside a 47R on R_0603)."""
     from . import bom_triage as T, stdparts as SP
     value, land = str(line.get("value") or "").strip(), str(line.get("footprint") or "").strip()
@@ -650,6 +654,15 @@ def order_code_clash(line):
         for tok in T._PN_SPLIT.split(cell):
             core = re.sub(r"(?i)(?:CT|TR|DKR|-\d)?-ND$", "", tok)                              # DigiKey's ending
             d = decode(core) or decode(re.sub(r"^\d{2,3}-", "", core))                         # Mouser's 603-...
+            if not d and all(_on_kind("R", line.get("designator"))):
+                short, reads = _DK_SHORT.fullmatch(tok), value_reads(value, "Resistors")
+                ohms = float(short[1]) * {"K": 1e3, "M": 1e6}.get(short[2].upper(), 1) if short else 0
+                if short and reads and not any(abs(x - ohms) <= 0.01 * max(x, ohms) for x in reads):
+                    return (f"the cell under {head!r} holds {tok}, which is {value_text({'kind': 'R', 'value': ohms})}, not {value}: one "
+                            "of the two is wrong; fix the BOM line")
+                clash = code_clash(re.sub(r"^\d{2,3}-", "", tok), value, "Resistors") if re.match(r"\d{2,3}-[A-Z]", tok) and not tok.endswith("-ND") else ""
+                if clash:
+                    return clash.replace("the part number", f"under {head!r}", 1)
             if not d or not all(_on_kind(d["kind"], line.get("designator"))):
                 continue
             reads = value_reads(value, "Resistors" if d["kind"] == "R" else "Capacitors")
