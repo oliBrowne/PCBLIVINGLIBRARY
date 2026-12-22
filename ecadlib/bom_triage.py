@@ -2608,8 +2608,9 @@ def _twin_differs(field, cell, other, header):
     return _values_differ(cell, other) and ("val" in _hnorm(header) or bool(re.search(r"[^\W\d_]", other)))
 
 
-_PACKAGE_HEADER = re.compile(r"\b(?:packages?|pkg|case|size|footprints?)\b")
-_NO_PACKAGE_HEADER = re.compile(r"\b(?:qty|quantit(?:y|ies)|count|min|minimum|reel|tape|tray|box|weight|height|power|lens|board|panel)\b")
+_PACKAGE_HEADER = re.compile(r"\b(?:packages?|pkg|case|size|footprints?|outline|dimensions?|dimensioni|abmessung(?:en)?|baugro(?:ss|\u00df)e|taille|tamano)\b")
+_NO_PACKAGE_HEADER = re.compile(r"\b(?:qty|quantit(?:y|ies)|count|min|minimum|reel|tape|tray|box|weight|height|power|lens|board|panel|"
+                                r"(?:pcb|lot|batch|page|pack|order|file|font|sheet) size)\b")
 
 
 def package_cells(line):
@@ -2618,7 +2619,7 @@ def package_cells(line):
     out = []
     for h, v in other_cells(line).items():
         nh = _hnorm(_camel_header(h))
-        if not _PACKAGE_HEADER.search(nh) or _NO_PACKAGE_HEADER.search(nh) or _ALTERNATE_HEADER.search(nh):
+        if not _PACKAGE_HEADER.search(f"{nh} {_fold(h)}") or _NO_PACKAGE_HEADER.search(nh) or _ALTERNATE_HEADER.search(nh):
             continue
         for cell in v.split(" | "):
             cell = re.sub(r"^\s*(\d{3})\s*$", r"0\1", cell)                         # (Excel's 402)
@@ -3084,7 +3085,7 @@ def dnp_written(line):
 
 
 _DNP_WORD = rf"[(\[]?\s*(?:{DNP_MARK.pattern})\s*[)\]]?"
-_DNP_AFTER = re.compile(rf"(?i)(?:[\s,;_-]+{_DNP_WORD})+\s*$")
+_DNP_AFTER = re.compile(rf"(?i)(?:[\s,;/_-]+{_DNP_WORD})+\s*$")
 _DNP_BEFORE = re.compile(rf"(?i)^\s*{_DNP_WORD}[\s,;:_-]+(?=\d)")
 _LOST_SIGN = re.compile(r"(?<=\d|[kKMmRr])\s?\?(?=$|[\s,;/])")
 
@@ -3110,7 +3111,7 @@ def clean_marks(lines):
                 value = plain
         if value != str(ln.get("value") or ""):
             ln["value"] = value
-        maker = re.sub(r"^[\s*]+(?=\w)|(?<=\w)[\s*]+$", "", str(ln.get("manufacturer") or ""))
+        maker = re.sub(r"^[\s*]+(?=\w)|(?<=\w)\s*(?:\*+|\(\?+\))\s*$", "", str(ln.get("manufacturer") or ""))        # (YAGEO(??): its Chinese name lost)
         if maker != str(ln.get("manufacturer") or ""):
             ln["manufacturer"] = maker
         if dnp_only(ln.get("description")):                       # Notes: DNP, read as the description
@@ -3153,7 +3154,7 @@ PLACEHOLDER_MPN = re.compile(r"\s*(n/?a|none|tbd|tba|tbc|dnp|dnf|n\.?c\.?|generi
 
 
 # a Manufacturer cell that says the maker is not known
-_NO_MAKER = re.compile(r"(?i)\W*(?:unk|unknown|unspecified|(?:not|un)[ -]?(?:known|identified|specified)|unbekannt|nicht (?:bekannt|identifiziert)|inconnu|"
+_NO_MAKER = re.compile(r"(?i)\W*(?:n\. ?a|oem|unk|unknown(?: (?:manufacturer|maker|vendor|brand))?|unspecified|(?:not|un)[ -]?(?:known|identified|specified)|unbekannt|nicht (?:bekannt|identifiziert)|inconnu|"
                        r"desconocido|sconosciuto|desconhecido|onbekend|ok[\u00e4a]nd|(?:ej|inte) identifierad)\W*")
 
 

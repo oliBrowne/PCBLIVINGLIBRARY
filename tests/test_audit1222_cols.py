@@ -183,11 +183,12 @@ IC = "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
 def test_a_package_column_that_names_another_size_holds(tmp_path):
     for title, cell in (("Package", "0402"), ("Size", "0402"), ("Case", "0402"), ("Case Size", "0805"), ("Package/Case", "0402 (1005 Metric)"), ("Pkg", "R0402"),
                         ("Package", "402"), ("Package", "1005"), ("Case Code (Metric)", "1005"), ("Case (Metric / Imp.)", "2012"), ("Geh\u00e4use", "SMD 0402"),
-                        ("PackageSize", "1206"), ("Supplier Package", "0402"), ("Size", "3.2x1.6mm")):
+                        ("PackageSize", "1206"), ("Supplier Package", "0402"), ("Size", "3.2x1.6mm"),
+                        ("Baugr\u00f6\u00dfe", "0402"), ("Taille", "0402"), ("Tama\u00f1o", "0402"), ("Dimensions", "1.0x0.5mm"), ("PCB Footprint", "R0402")):
         status, why, *_ = _part(tmp_path, "R1", "10k", R, **{title: cell})
         assert status == "held" and title in why and "0603" in why, (title, cell, status, why)
     for title, cell in (("Package", "0603"), ("Package", "603"), ("Package", "1608"), ("Size", "0603 (1608 Metric)"), ("Package", "SMD"), ("Size", "1.6x0.8mm"), ("Case", "Chip"),
-                        ("Case Code (Metric)", "1608"), ("Case (Metric / Imp.)", "0603"), ("Package", ""), ("Package", "n/a"), ("Package Quantity", "1206"), ("Reel Size", "0805"),
+                        ("Case Code (Metric)", "1608"), ("Case (Metric / Imp.)", "0603"), ("Package", ""), ("Package", "n/a"), ("Package Quantity", "1206"), ("Reel Size", "0805"), ("PCB Size", "0402"), ("Lot Size", "0805"),
                         ("Alternate Package", "0402"), ("Package Height", "0.45mm")):
         assert _part(tmp_path, "R1", "10k", R, **{title: cell})[0] == "ready", (title, cell)
     for title, cell in (("Size / Dimension", "1.60mm L x 0.80mm W"), ("Package", "R_0603_1608Metric"), ("Package", "RES-0603")):
@@ -277,11 +278,12 @@ def test_a_line_that_names_another_kind_of_part_is_held_from_every_input(tmp_pat
 def test_marks_beside_a_value_or_a_maker_do_not_reach_the_part(tmp_path):
     head = "Designator|Value|Footprint|Manufacturer|Manufacturer Part Number"
     rows = [("44uF*", "Samsung"), ("100n DNP", "Samsung"), ("1k DNF DNF", "Yageo"), ("10k (DNP)", "Yageo"), ("DNP 15k", "Yageo"), ("4k7, not fitted", "Yageo"), ("AO3401A DNP", "AOS"), ("10k", "*Yageo"),
-            ("10k", "unknown"), ("10k", "Ej identifierad"), ("10k", "Unbekannt"), ("10k", "not identified"), ("DNP or 100n", "Acme"), ("0 Ohm (DNP for 4-wire)", "Acme"), ("DNP", "Yageo")]
+            ("10k/DNP", "YAGEO(??)"), ("10k", "unknown"), ("10k", "Ej identifierad"), ("10k", "Unbekannt"), ("10k", "not identified"), ("10k", "n.a."), ("DNP or 100n", "Acme"), ("0 Ohm (DNP for 4-wire)", "Acme"), ("DNP", "Yageo")]
     lines = _read(tmp_path, head, *(f"{'C' if 'n' in v[:5] or 'F' in v else 'R'}{i}|{v}|{R}|{m}|" for i, (v, m) in enumerate(rows, 1)))[0]
-    assert [x.get("value", "") for x in lines] == ["44uF", "100n", "1k", "10k", "15k", "4k7", "AO3401A", "10k", "10k", "10k", "10k", "10k", "DNP or 100n", "0 Ohm (DNP for 4-wire)", "DNP"]
-    assert [x.get("manufacturer", "") for x in lines] == ["Samsung", "Samsung"] + ["Yageo"] * 4 + ["AOS", "Yageo"] + [""] * 4 + ["Acme", "Acme", "Yageo"]
-    assert [bool(x.get("dnp")) for x in lines] == [False] + [True] * 6 + [False] * 5 + [True] * 3
+    assert [x.get("value", "") for x in lines] == ["44uF", "100n", "1k", "10k", "15k", "4k7", "AO3401A", "10k", "10k", "10k", "10k", "10k", "10k", "10k", "DNP or 100n",
+                                                    "0 Ohm (DNP for 4-wire)", "DNP"]
+    assert [x.get("manufacturer", "") for x in lines] == ["Samsung", "Samsung"] + ["Yageo"] * 4 + ["AOS", "Yageo", "YAGEO"] + [""] * 5 + ["Acme", "Acme", "Yageo"]
+    assert [bool(x.get("dnp")) for x in lines] == [False] + [True] * 6 + [False, True] + [False] * 5 + [True] * 3
 
 
 def test_a_question_mark_is_an_open_value_unless_it_is_a_lost_ohm_sign(tmp_path):
