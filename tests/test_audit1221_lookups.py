@@ -207,3 +207,71 @@ def test_an_endless_or_hanging_answer_is_given_up(tmp_path, monkeypatch):
     finally:
         stop.set()
         srv.shutdown()
+
+
+KEYS = {"digikey": ("DIGIKEY_CLIENT_ID", "DIGIKEY_CLIENT_SECRET"), "mouser": ("MOUSER_API_KEY",),
+        "nexar": ("NEXAR_CLIENT_ID", "NEXAR_CLIENT_SECRET")}
+
+
+def _main_with_keys(folder, monkeypatch, provider, answer):
+    """`ecadlib librarian` on three parts with one distributor's keys set and answer(url) for every request ->
+    (what the terminal shows, review.md)."""
+    import contextlib
+    import io
+    import requests
+    from ecadlib import part_lookup as S
+    folder.mkdir()
+    for name in KEYS[provider]:
+        monkeypatch.setenv(name, f"my-secret-{name}")
+    monkeypatch.setattr(S.MouserSourcing, "RATE_WAIT", 0)
+    monkeypatch.setattr(requests.Session, "request", lambda self, method, url, **k: answer(url))
+    with open(folder / "bom.csv", "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows([("Designator", "MPN", "Footprint"), *[(f"D{i}", f"XQ{i}4", "SMA") for i in (1, 2, 3)]])
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+        L.main([str(folder / "bom.csv"), "-o", str(folder / "lib"), "--sources", "standard", "--providers", provider,
+                "--rate", "0", "--cache", str(folder / "cache")])
+    for p in (folder / "lib").rglob("*"):
+        assert not p.is_file() or b"my-secret" not in p.read_bytes(), f"a key is written in {p.name}"
+    assert "my-secret" not in said.getvalue()
+    return said.getvalue(), (folder / "lib" / "review.md").read_text(encoding="utf-8")
+
+
+TOKEN = '{"access_token": "a-token", "expires_in": 600}'
+MOUSER_NO = '{"Errors": [{"Code": "Invalid", "Message": "Invalid unique identifier."}], "SearchResults": null}'
+
+
+@lite
+def test_a_rejected_key_is_said_once_on_the_screen_and_in_the_review(tmp_path, monkeypatch):
+    """A 401 to every request ended in '3 held' and named neither the distributor nor the key."""
+    for provider, name, answer in (("digikey", "DigiKey", lambda url: _Reply("{}", 401)),
+                                   ("nexar", "Nexar", lambda url: _Reply('{"error": "invalid_client"}', 400)),
+                                   ("mouser", "Mouser", lambda url: _Reply(MOUSER_NO))):
+        said, review = _main_with_keys(tmp_path / provider, monkeypatch, provider, answer)
+        for text in (said, review):
+            line = [x for x in text.splitlines() if "rejected your key" in x]
+            assert len(line) == 1 and name in line[0] and f"ecadlib keys check {provider}" in line[0], text[-1500:]
+        assert "fell back to a default" not in review
+
+
+@lite
+def test_only_a_refusal_of_the_key_blames_the_key(tmp_path, monkeypatch):
+    """A part nobody lists, a spent allowance, an outage and a request that cannot be read say nothing of the key."""
+    from ecadlib import fallbacks, httpcache as HC, part_lookup as S
+    for name in sum(KEYS.values(), ()):
+        monkeypatch.setenv(name, "my-secret")
+    monkeypatch.setattr(S.MouserSourcing, "RATE_WAIT", 0)
+    fallbacks.take()
+    for i, (provider, status, text, blamed) in enumerate((
+            *[(p, s, "{}", s in (401, 403)) for p in KEYS for s in (401, 403, 404, 429, 500, 400, 200)],
+            ("mouser", 200, MOUSER_NO, True),
+            ("mouser", 200, '{"Errors": [{"Code": "Invalid", "Message": "Invalid characters in the part number."}]}', False),
+            ("nexar", 200, '{"errors": [{"message": "The current user is not authorized to access this resource."}]}', True),
+            ("nexar", 200, '{"errors": [{"message": "You have exceeded your part limit of 0."}]}', False))):
+        http = HC.CachedHTTP(tmp_path / str(i), min_interval=0)
+        http.s.request = lambda method, url, **k: _Reply(TOKEN) if "token" in url else _Reply(text, status)
+        source = {"digikey": P.DigiKey, "mouser": P.Mouser, "nexar": P.Nexar}[provider](http)
+        for mpn in ("XQ14", "XQ24"):
+            source.lookup({"mpn": mpn})
+        said = fallbacks.take()
+        assert len(said) == blamed and "my-secret" not in str(said), f"{provider} {status} {text}: {said}"

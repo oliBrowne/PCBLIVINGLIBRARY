@@ -829,6 +829,10 @@ class _Official(Provider):
         try:
             info = self._client().part({"mpn": mpn, "manufacturer": (line.get("manufacturer") or "").strip(),
                                         "lcsc": (line.get("lcsc") or "").strip()})
+            if info.error:
+                from . import fallbacks, lookup_keys
+                if said := lookup_keys.refused(self.name, info.error):
+                    fallbacks.note(said)                   # once, on the terminal and in the run's review
             return from_part_info(info, res)
         except (ValueError, AttributeError, TypeError, KeyError) as e:   # an answer of an unexpected shape (a JSON
             res.error = f"unparseable response: {type(e).__name__}: {e}"[:200]   # list, say) is this source's error,
