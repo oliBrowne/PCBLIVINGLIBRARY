@@ -362,13 +362,14 @@ def find_model(models, kind, ref):
     return next((str(f) for f in (Path(m) / kind / f"{file_stem(ref)}.{kind}" for m in models) if f.exists()), None)
 
 
-def plan(lines, triage=None, models=None, root=None, rules=None, prior=None):
+def plan(lines, triage=None, models=None, root=None, rules=None, prior=None, made_from=None):
     """One release item per unique Part Number, reusing the DbLib row builder for parameters.
     models: a folder or a list of folders, each with SchLib/<Library Ref>.SchLib and PcbLib/<Footprint Ref>.PcbLib;
     symbol and footprint are looked up independently, first folder wins.
     rules (ecadlib.rules, loaded): part and footprint names, folders and default parameters; None keeps ecadlib's own.
     root overrides the rules' folder root.
-    prior: {name: MPN} of the plan so far (altium_export.prior_names): a released name stays with its part."""
+    prior: {name: MPN} of the plan so far (altium_export.prior_names): a released name stays with its part.
+    made_from: a dict to be filled with {name: the places in `lines` the part was made from}."""
     from . import rules as RU
     models = [models] if isinstance(models, (str, Path)) else list(models or [])
     items, names = [], set()
@@ -378,6 +379,8 @@ def plan(lines, triage=None, models=None, root=None, rules=None, prior=None):
             if row["Part Number"] in names:    # same MPN under two designator classes: one workspace item
                 continue
             names.add(row["Part Number"])
+            if made_from is not None:
+                made_from[row["Part Number"]] = list(df.attrs["made_from"][row["Part Number"]])
             sym = fp = None
             if models:
                 sym, fp = find_model(models, "SchLib", row["Library Ref"]), find_model(models, "PcbLib", row["Footprint Ref"])

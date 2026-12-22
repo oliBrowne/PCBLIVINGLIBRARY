@@ -297,6 +297,7 @@ def line_of_head(it, head):
     fields tell it from the line this item was built from: a cell that is not plainly the same is given as the
     revision's own text, so it counts as edited."""
     from .datasheet import lcsc_number
+    from .kicad_index import package_of
     out, old, fp = dict(it["built_from"]), head.get("item") or {}, it.get("footprint") or {}
 
     def par(x, name):
@@ -305,9 +306,13 @@ def line_of_head(it, head):
         if par(old, name).casefold() != par(it, name).casefold():
             out[k] = par(old, name)
     ref = str((old.get("footprint") or {}).get("ref") or "")
+    lib, _, land = str((head.get("source") or {}).get("footprint") or "").partition(":")
     if ref not in (fp.get("ref"), fp.get("bom_ref")):      # (KiCad's land under a name of its own, SOT-23_2: its KiCad name)
-        lib, _, land = str((head.get("source") or {}).get("footprint") or "").partition(":")
         out["footprint"] = land.split(":")[-1] if lib in ("kicad", "standard") else ref
+    elif lib in ("kicad", "standard") and not any(out.get(k) for k in ("mpn", "lcsc", "footprint")) and \
+            not package_of(out.get("value"), out.get("description")):
+        out["footprint"] = land.split(":")[-1]             # nothing on the line names a land or a part to look one up for: it
+        #                                                    was built on another line's (audit 2026-12-22)
     now, was = lcsc_number(ln=out), lcsc_number(old)
     if now and now != was:                     # (the BOM names none: a number the part search found is not the BOM's)
         out["lcsc"] = was or ""

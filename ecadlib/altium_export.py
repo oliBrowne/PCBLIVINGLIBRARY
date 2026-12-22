@@ -112,7 +112,9 @@ def _numbers(desc, cat, loose=False):
     text = re.sub(r"(?<![\w.,])\d{1,3}(?:,\d{3}){2,}(?![\d,])", lambda m: m.group(0).replace(",", ""), text)      # '1,000,000 OHM'
     if loose:                                             # '10 k', '22 r', '20 mOhm' (not '890/R')
         text = re.sub(r"(?<![\w.,])(\d+(?:[.,]\d+)?)\s+(k|m?r|mohms?)(?![A-Za-z\d])", r"\1\2", text, flags=re.I)
+    text = re.sub(r"(?i)(?<=[-_]\d)/(?=\d+W(?![A-Za-z\d]))", "\ue001", text)    # '10K-1%-1/16W' is one word, not '10K-1%-1' and '16W'
     for t in re.split(r"[\s;/()\[\]]+|(?<!\d),|,(?!\d)", text):
+        t = t.replace("\ue001", "/")
         while re.match(r"(?:\d{4,}|\D[^,]*),", t):
             head, _, t = t.partition(",")
             toks.append(head)
@@ -478,6 +480,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
     unread = {}                              # {part: [(BOM line, why it is no generic chip or None)]} of the same lines
     stated = {}                              # {part: [(header, text)]} (rules.stated)
     out, seen, renamed, same_value, canon, first, notes, unstorable = {}, {}, {}, {}, {}, {}, {}, {}
+    made_from = {}                           # {part: [its places in lines]}
     # a name already in the plan stays with its part (SYS-1): when the part released under it is still in the BOM, a
     # line added above it with another MPN takes the suffixed name instead
     present = {norm_mpn("" if placeholder_mpn(ln.get("mpn", "")) else ln.get("mpn", "")) for ln in lines}
@@ -561,6 +564,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
             if key:
                 canon[key] = pn
         pn = _safe_name(pn, bad)
+        made_from.setdefault(pn, []).append(i - 1)
         lib_ref = _safe_name(GENERIC_SYMBOL.get(cat) or (custom and mpn and RU.symbol_name(f, rules)) or mpn or pn, bad)
         kicad_fp = fp_ref = _safe_name(fp_ref, bad)
         if custom:
@@ -625,7 +629,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
             was, differ = told.setdefault(pn, {}), {}
             for k, v in mine.items():
                 v = flat(v)
-                if not v:
+                if not v or v in ("~", "-"):         # (KiCad writes '~' for no datasheet)
                     continue
                 old, odes = was.setdefault(k, (v, des))
                 if old.casefold() != v.casefold() and not (k == "Manufacturer" and same_maker(old, v)) and not (
@@ -722,6 +726,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
         df.attrs["unstorable"] = unstorable
         df.attrs["notes"] = notes               # {Part Number: [BOM conflicts, renamed characters]}
         df.attrs["stated"] = stated
+        df.attrs["made_from"] = made_from
         df.attrs["typed"] = {k: list(dict.fromkeys(v)) for k, v in typed.items()}
         df.attrs["holds"] = {k: list(dict.fromkeys(v)) for k, v in holds.items()}   # {Part Number: [BOM conflicts
         # that hold the part]}: altium365.plan -> item bom_holds -> release check

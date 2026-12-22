@@ -73,6 +73,8 @@ def plural(n, one, many=None):
 _PART = r"(?:.*?--part (?P<part>'[^']*'(?:\"'\"'[^']*')*|\"[^\"]+\"|[^`\s]+))?"   # a --part value, quoted as part_arg quotes it
 _CELL = r"(?:'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"      # a BOM cell as repr() quotes it
 _LINE = r"^verify: BOM lines? (?P<refs>.+?)"
+# what a line check says of another line of the part (librarian._of_line): that check's own sentence, with the line named
+_OF_LINE = re.compile(_LINE + r": (?P<said>.+)$", re.S)
 # a line with no part number the tool does not take for a plain chip: the release check's field reason, or the same said
 # of one of several lines that are one part (altium_export)
 _NO_NUMBER = (r"^(?:fields: .+? is empty: |verify: BOM line (?P<refs>.+?) is one of \d+ lines with no part number built "
@@ -1154,6 +1156,10 @@ def _read(reason):
         note, body = NOTES[m.group(1)], raw[:m.start()]
     for code, rx in _COMPILED:
         hit = rx.search(body)
+        if hit and code == "bom.fix_line" and (own := _OF_LINE.match(body)):
+            inner, v = _read(own["said"])[:2]
+            if inner.startswith("librarian."):
+                return inner, {**v, "refs": own["refs"], "of_line": True}, note, raw
         if hit:
             return code, {k: v for k, v in hit.groupdict().items() if v is not None}, note, raw
     return "other", {"detail": clean(re.sub(r"^[a-z0-9_]+: ", "", body))}, note, raw
@@ -1161,6 +1167,9 @@ def _read(reason):
 
 def _said(code, values, note, raw):
     text, fix = held(code, **values)
+    if values.get("of_line"):
+        refs = _refs(values["refs"])
+        text = f"BOM line{'s' * (values.get('lines', 1) > 1)}{' ' * bool(refs)}{refs}: {text}"
     return {"code": code, "text": clean(text), "fix": fix, "note": note, "raw": raw}
 
 
@@ -1234,7 +1243,7 @@ def explain_all(reasons, item=None):
     their designators. item: the plan item they are of, for a cause it knows (_because)."""
     got, lines = {}, {}
     for code, v, note, raw in map(_read, reasons or []):
-        key = (note, *held(code, **{**v, "refs": ""})) if code in ONE_LINE else raw         # (the sentence without its line)
+        key = (note, *held(code, **{**v, "refs": ""})) if code in ONE_LINE or v.get("of_line") else raw  # (the sentence without its line)
         got.setdefault(key, (code, v, note, raw))
         lines.setdefault(key, {})[v.get("refs", "")] = _one_by_one(v.get("refs", "").strip("?"))
     for key, refs in lines.items():

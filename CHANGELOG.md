@@ -770,6 +770,16 @@ a minor release may change command-line options and file formats.
 - A list may have a column for each kind of value (`Resistance (kOhm)`, `Capacitance (uF)`, `Inductance`). Before, only one of
   them was read, and none when the unit stood in the title: the other parts had no value, and 0.1 under `Capacitance (uF)`
   beside a 10 nF part number went out.
+- A part is built from its own BOM lines only. Before, its line was looked for by value in the whole BOM. A 10uF line without
+  a footprint took the 0603 footprint of another 10uF line and was released on it. In a BOM without a Value column no line was
+  found at all, so a word like `tantalum` in another column was never read.
+- Every line of a part is compared with it, not only the first. When two lines are one 0603 part and the second one says
+  "CAP 1uF 0805", the part is held and the message names the line ("BOM line C2").
+- After an update, a part that an older version released on another line's footprint is held, with the reason.
+- The page that lists the parts a saved footprint would be used for goes by each part's own line.
+- `Q-ty` and `Q'ty` are read as the quantity, and `~` (KiCad's empty datasheet) as an empty cell. Parts were held as "described
+  differently" because of them.
+- A value read from a description keeps its watts: "SMD RES 10K-1%-1/16W" gives 10K-1%-1/16W. Before, it gave 10K-1%-1.
 - 10nH on a coil whose number says 10 uH is held (SRN4018-100M). So is a mounting hole, fiducial or test point whose Value
   names another size than its footprint: M3 on `MountingHole_2.2mm_M2`.
 - `NC` behind a resistor's, capacitor's or coil's value ("10uF / 25V NC") is no part of the value.

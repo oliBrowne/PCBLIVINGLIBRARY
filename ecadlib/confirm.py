@@ -604,10 +604,12 @@ def _takers(root, name):
             with open(plan.with_name("triage.csv"), encoding="utf-8-sig", newline="") as fh:
                 rows = [r for r in csv.DictReader(fh) if not str(r.get("status") or "").startswith("dnp")]
             for it in items:
-                names = (state.get(it["name"]) or {}).get("names") or ["", "", ""]
+                st = state.get(it["name"]) or {}
+                names = st.get("names") or ["", "", ""]
                 par = {p.get("name"): str(p.get("value") or "") for p in it.get("parameters") or []}
                 mpn, val = par.get("Manufacturer Part Number", ""), par.get("Value", "")
-                row = next((r for r in rows if (r.get("mpn") == mpn if mpn else not r.get("mpn") and r.get("value") == val)), {})
+                row = (st.get("given") or {}).get("row") or next(       # its own line's row; an older ecadlib kept none
+                    (r for r in rows if (r.get("mpn") == mpn if mpn else not r.get("mpn") and r.get("value") == val)), {})
                 ln = {"footprint": str(names[1] or ""), "description": str(names[2] or ""), "value": val,
                       "designator": row.get("designator") or ""}
                 pkg = row.get("package") or package_of(ln["footprint"], ln["description"], val)

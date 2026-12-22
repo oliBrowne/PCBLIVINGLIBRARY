@@ -1324,31 +1324,41 @@ def _item_key(item):
     return (mpn, "") if mpn else ("", par.get("Value", ""))
 
 
-def _lines_by_key(lines, rows):
-    """{_line_key: (its lines, their triage rows)}, made once per run: _line_for then looks through a part's own lines
-    and not the whole BOM for every part."""
-    out = {}
-    for ln, row in zip(lines, rows):
-        own = out.setdefault(_line_key(ln), ([], []))
-        own[0].append(ln)
-        own[1].append(row)
-    return out
-
-
 def _line_for(item, lines, rows):
-    """The BOM line and triage row of a plan item: same MPN, else (no MPN) same value. Of several, the line whose
-    footprint is the item's wins (10k 0603 and 10k 0402 are two items with one value: a DNP 0402 line must never be
-    built from a fitted 0603 line's footprint), then a fitted line over a DNP one (R5 DNP and R1 share the MPN)."""
+    """The BOM line (and its triage row) a part is built from, of the lines the plan made it from (altium365.plan:
+    made_from): the one spelt as the part is, then the one whose footprint is the part's, then a fitted one over a DNP
+    one (R5 DNP and R1 share the MPN). Audit 2026-12-22: it was looked for by its value in the whole BOM, so a 10uF
+    line without a footprint was built, and released, on the 0603 land of another 10uF line, and in a BOM with no Value
+    column a part found no line at all (its Type 'tantalum' was never read)."""
     key, fp = _item_key(item), item.get("footprint") or {}
     want = {_name_key(str(x).split(":")[-1]) for x in (fp.get("kicad"), fp.get("bom_ref"), fp.get("ref")) if x}
     best, score = ({}, {}), None
     for ln, row in zip(lines, rows):
-        if _line_key(ln) == key:
-            fps = {_name_key(str(x).split(" ")[0].split(":")[-1]) for x in (ln.get("footprint"), row.get("local_footprint")) if x}
-            s = (bool(fps & want), not ln.get("dnp") and not str(row.get("status") or "").startswith("dnp"))
-            if score is None or s > score:
-                best, score = (ln, row), s
+        fps = {_name_key(str(x).split(" ")[0].split(":")[-1]) for x in (ln.get("footprint"), row.get("local_footprint")) if x}
+        s = (_line_key(ln) == key, bool(fps & want), not ln.get("dnp") and not str(row.get("status") or "").startswith("dnp"))
+        if score is None or s > score:
+            best, score = (ln, row), s
     return best
+
+
+def _other_lines(ln, lines, rows, told=None):
+    """[[line, row]] of a part's lines that say something no line before them says (first ln, the one it is built from): an
+    empty cell says nothing, nor do a designator, a quantity, a link and a column on how a part is bought. They go along as
+    ln["other_lines"], and line_clashes asks each. told: {_looked_up_by: what an earlier run's part search said}."""
+    from .bom_triage import admin_header, other_cells
+
+    def says(x):
+        cells = [(k, x.get(k)) for k in ("mpn", "value", "footprint", "manufacturer", "description", "lcsc", "libref")]
+        cells += [(f"column {h}", v) for h, v in other_cells(x).items() if not admin_header(h)]
+        return {(k, " ".join(str(v).split()).casefold()) for k, v in cells if str(v or "").strip()}
+    heard, out = says(ln), []
+    for x, row in zip(lines, rows):
+        mine = says(x)
+        if x is not ln and mine - heard:
+            heard |= mine
+            last = (told or {}).get(_looked_up_by(x))
+            out.append([_said(x), _said(_last_answer({"searched": last}, x, row)[0] if last else row)])
+    return out
 
 
 def sensor_hold(st, item, ln, row, kind):
@@ -2922,17 +2932,47 @@ def line_clashes(st, item, ln, row, kind, rerun=False):
     except Exception as e:                           # noqa: BLE001 -- on a re-run too: a check's own failure holds
         size = f"check: the chip size check could not read this line ({type(e).__name__}): check the part by hand"
     now = list(dict.fromkeys(c for c in [size] + _clashes(cst, item, ln, row, kind) if c))
+    others = _other_clashes(cst, item, ln, now)
     package_asked_once(st, now)
     if row.get("src_lcsc") or row.get("src_lcsc_mpn") and _passive(item) not in _KIND_WORD:
         st["lcsc_compared"] = ln.get("lcsc")            # (lcsc_unread: no "not compared" note, on a later run either)
     if row.get("src_lcsc_mpn"):
         st["lcsc_part"] = [ln.get("lcsc"), row["src_lcsc_mpn"], row.get("src_lcsc_package"), row.get("src_lcsc")]     # (lcsc_similar)
     st.setdefault("verify", [])
-    added = [c for c in now if c not in st["verify"]]
+    added = [c for c in now + others if c not in st["verify"]]
     st["verify"].extend(added)
-    if rerun and added:
-        st["rerun_clashes"] = added
-    return now
+    again = [c for c in added if rerun or c in others]       # (another line's always: the fingerprint holds none of its cells)
+    if again:
+        st["rerun_clashes"] = [*(st.get("rerun_clashes") or []), *again]
+    return now + others
+
+
+def _other_clashes(st, item, ln, now):
+    """The clashes of the part's other BOM lines (_other_lines) with what was built, each with its line's designators: a
+    part stands for every line it was made from, so one that would be held alone holds it (audit 2026-12-22: 'CAP 1uF
+    0805' on the second of two 0603 lines, or its Package column, was never read). now: what the first line says
+    already."""
+    out = []
+    for x, row in ln.get("other_lines") or ():
+        try:
+            it = _as_line(item, x)
+            said = [chip_size_clash(st, it, x, row), *_clashes(st, it, x, row, passive_kind(it, x, str(row.get("src_description") or "")))]
+        except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
+            said = [f"check: the line check could not read this line ({type(e).__name__}): check the part by hand"]
+        out += [_of_line(x, c) for c in said if c and c not in now]
+    return list(dict.fromkeys(out))
+
+
+def _as_line(item, x):
+    """The plan item with the description, value and maker of one of its other lines, as that line alone gives it."""
+    own = {"Value": x.get("value"), "Manufacturer": x.get("manufacturer")}
+    return dict(item, description=x.get("description") or "",
+                parameters=[dict(p, value=own.get(p["name"]) or p["value"]) for p in item.get("parameters", [])])
+
+
+def _of_line(x, clash):
+    des = " ".join(str(x.get("designator") or "?").split())
+    return f"BOM line {des if len(des) <= 40 else des[:40].rstrip(', ') + ' ...'}: {clash}"
 
 
 def checks_cut_short(st, had, src, e):
@@ -3277,6 +3317,8 @@ class Run:
         doubt = doubt or (None if any(str(v).startswith("footprint: the land built") for v in st["verify"]) else clash)
         if doubt and doubt not in st["verify"]:
             st["verify"].append(doubt)
+            if doubt == clash and ln.get("other_lines"):      # (another line's: asked again on every run, as line_clashes does)
+                st["rerun_clashes"] = [*(st.get("rerun_clashes") or []), doubt]
         self.library_symbol_check(st, item, ln, row)
         self._finish_found(st, row)
         if kind in ("NTC", "PTC", "VAR") and st["footprint"] and st["symbol"]:   # nothing else describes it (a BOM
@@ -3297,6 +3339,9 @@ class Run:
         try:
             text = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
             clash, note = own_land_clash(st, item, ln, row, kind, text)
+            for x, said in (ln.get("other_lines") or ()) if not clash else ():      # (every line of the part: _other_clashes)
+                other = own_land_clash(st, _as_line(item, x), x, said, kind, text)[0]
+                clash = clash or other and _of_line(x, other)
             way = own_direction_note(st, item, text, self.symbol_pins(st))
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             return f"check: the own footprint check could not read this line ({type(e).__name__}): check the part by hand"
@@ -9081,8 +9126,9 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     from .kicad_export import load_plan              # a plan.json here that is some other JSON: said, not built over
     old = {i["name"]: i for i in load_plan(plan_f)} if plan_f.exists() else {}
     from .altium_export import prior_names           # a part keeps its name when a line is added above it
+    made_from = {}
     items = A365.plan(lines, pd.DataFrame(rows, dtype=str).fillna("") if rows else None, rules=rules,
-                      prior=prior_names(old.values()))
+                      prior=prior_names(old.values()), made_from=made_from)
     from . import ds_assistant as DA
     from .approvals import plan_workspace
     theirs = DA.assistant_bom(bom, plan_workspace(plan_f))    # its datasheet links are the assistant's choice
@@ -9113,7 +9159,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         except D.DatasheetError:                   # no usable key or settings: the read itself says so, if one is needed
             pass
     owed |= second_read_owed(state, old, r.reader)
-    todo, own_lines, no_lines, asked = [], _lines_by_key(lines, rows), ([], []), {}
+    todo, asked = [], {}
+    own_lines = {n: ([lines[i] for i in at], [rows[i] for i in at]) for n, at in made_from.items()}
     from . import resolve as RV
     from . import fp_edit as FE                  # hand edits of pad tables (ecadlib fp-edit): one made since a part was
     try:                                         # built is what the person asked to have built
@@ -9122,8 +9169,15 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         edits = {}
     edit_of = lambda it: FE.for_part(edits, it["name"], _par(it).get("Manufacturer Part Number"))
     told = {k: rec["searched"] for rec in state.values() if rec.get("searched") and (b := built_from(rec)) and (k := _looked_up_by(b))}
+    for rec in state.values():                   # ... and of the numbers on a part's other lines
+        line = (rec.get("given") or {}).get("line") if isinstance(rec.get("given"), dict) else None
+        for x, was in line.get("other_lines") or () if isinstance(line, dict) else ():
+            if _looked_up_by(x):
+                told.setdefault(_looked_up_by(x), _searched(was))
     for it in items:
-        ln, row = _line_for(it, *own_lines.get(_item_key(it), no_lines))
+        ln, row = _line_for(it, *own_lines[it["name"]])
+        if others := _other_lines(ln, *own_lines[it["name"]], told=told):
+            ln = dict(ln, other_lines=others)
         if not it["footprint"]["ref"]:
             it["footprint"]["ref"] = AL.lib_name(it["name"])
         fpr, st, ref = _fingerprint(it, ln, row), state.get(it["name"]), it["symbol"]["ref"]
@@ -9247,7 +9301,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         # decisions people recorded while this run looked parts up (the web UI,
         old = _fresh_decisions(old, plan_f)    # `ecadlib approve`) are kept, not overwritten with the run's old copy
         for it in items:
-            apply_state(it, state[it["name"]], _line_for(it, *own_lines.get(_item_key(it), no_lines))[0])
+            apply_state(it, state[it["name"]], _line_for(it, *own_lines[it["name"]])[0])
             for k in DECISIONS:                                  # decisions people made survive re-runs
                 if old.get(it["name"], {}).get(k):
                     it[k] = old[it["name"]][k]

@@ -21,7 +21,7 @@ FIELDS = {   # canonical field -> header synonyms (normalised: lowercase, punctu
             "manufacturer part", "part number", "mfr no", "manufacturer pn", "pn", "mfr part no", "part"],
     "manufacturer": ["manufacturer", "mfr", "mfr name", "mfg", "maker", "brand", "vendor", "manufacturer name"],
     "lcsc": ["lcsc", "lcsc part", "lcsc part number", "lcsc part no", "lcsc pn", "jlcpcb part", "jlc part", "lcsc id"],
-    "qty": ["qty", "quantity", "count", "qnty", "amount", "pcs"],
+    "qty": ["qty", "quantity", "count", "qnty", "q ty", "amount", "pcs"],     # ('Q-ty', "Q'ty")
     "designator": ["designator", "designators", "reference", "references", "ref", "refdes", "ref des", "parts"],
     "value": ["value", "val", "comment"],
     "footprint": ["footprint", "package", "case", "package case", "pcb footprint",

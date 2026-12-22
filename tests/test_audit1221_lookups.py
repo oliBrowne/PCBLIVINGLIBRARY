@@ -1,7 +1,7 @@
 """Lookups: what the part search says of a part, what is kept of an answer, what is said of a rejected key, and the
 search of a part's BOM line (tester's findings of 2026-12-22).
 Run:  python3 -m tests.run_all test_audit1221_lookups"""
-import csv
+import contextlib, csv, io
 
 from ecadlib import librarian as L, providers as P, stdparts as SP
 from tests.fixtures_lite import lite
@@ -397,22 +397,26 @@ def test_twice_the_parts_is_not_four_times_the_line_search(tmp_path, monkeypatch
     assert got[1] < 2.5 * got[0], got
 
 
-def test_a_part_finds_the_line_it_found_in_the_whole_bom():
-    """The table gives the very line a walk through the whole BOM gives, whatever is empty, repeated or not fitted."""
+def test_a_part_is_paired_with_a_line_it_was_made_from():
+    """Whatever is empty, repeated, spelt another way or not fitted: never another part's line, never none."""
     import random
+    from ecadlib import altium365 as A365
     rnd, found = random.Random(1222), 0
-    mpns, values = ("", None, "N/A", "TBD", "A1", "a1", "A2"), ("", None, "10k", "N/A", "A1")
+    mpns, values = ("", None, "N/A", "TBD", "A1", "a1", "A-1", "A2"), ("", None, "10k", "10K", "N/A", "A1")
     lands = ("", None, "R_0603_1608Metric", "Resistor_SMD:R_0603_1608Metric", "R_0402_1005Metric (x)")
-    for _ in range(400):
-        lines = [{"mpn": rnd.choice(mpns), "value": rnd.choice(values), "footprint": rnd.choice(lands), "dnp": rnd.random() < .3}
-                 for _ in range(rnd.randint(0, 9))]
+    for _ in range(150):
+        lines = [{"designator": f"{rnd.choice('RCU')}{i}", "mpn": rnd.choice(mpns), "value": rnd.choice(values), "footprint": rnd.choice(lands),
+                  "dnp": rnd.random() < .3} for i in range(rnd.randint(1, 9))]
+        lines = [{k: v or "" for k, v in ln.items()} for ln in lines]
         rows = [{"local_footprint": rnd.choice(lands), "status": rnd.choice(("dnp (not fitted)", "unverified", None))} for _ in lines]
-        item = {"footprint": {"kicad": rnd.choice(lands), "ref": rnd.choice(lands)},
-                "parameters": [{"name": "Manufacturer Part Number", "value": rnd.choice(mpns)}, {"name": "Value", "value": rnd.choice(values)}]}
-        line, row = L._line_for(item, lines, rows)
-        own = L._lines_by_key(lines, rows).get(L._item_key(item), ([], []))
-        assert len(own[0]) < 2 or len({L._line_key(x) for x in own[0]}) == 1
-        got = L._line_for(item, *own)
-        assert (got[0] is line and got[1] is row) or got == (line, row) == ({}, {}), (item, lines)
-        found += bool(line)
-    assert found > 100
+        at = {}
+        with contextlib.redirect_stderr(io.StringIO()):
+            items = A365.plan(lines, made_from=at)
+        assert len(sum(at.values(), [])) == len(set(sum(at.values(), []))), at            # no line is two parts'
+        for item in items:
+            own = [lines[i] for i in at[item["name"]]], [rows[i] for i in at[item["name"]]]
+            line, row = L._line_for(item, *own)
+            n = next(i for i, ln in enumerate(own[0]) if ln is line)
+            assert own[1][n] is row, (item, lines)
+            found += len(own[0]) > 1
+    assert found > 50
