@@ -628,7 +628,7 @@ def test_an_array_or_a_four_terminal_part_on_ones_own_two_pad_land_is_held(tmp_p
         it = got[mpn]
         assert it["source"]["footprint"].startswith("local:saved:"), it["source"]
         assert (it["status"] == "ready") is ready, (mpn, it["hold_reasons"])
-        assert ready or [M.explain(h)["code"] for h in it["hold_reasons"]] == ["librarian.source_package_clash"], (mpn, it["hold_reasons"])
+        assert ready or [M.explain(h)["code"] for h in it["hold_reasons"]] == ["librarian.not_two_pads"], (mpn, it["hold_reasons"])
 
 
 @lite
