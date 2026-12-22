@@ -174,7 +174,7 @@ def test_altium_put_in_writes_the_library_folder_only_after_a_yes(tmp_path, monk
         assert isinstance(e, CF.NeedsPerson) and "altium_put_in" in str(e) and "dry run" not in str(e), e
         assert not ran and _files(lib) == before and not (menu / "jobs").exists(), ran
         text = "\n".join(CF.describe(e.request, ws.root))
-        assert str(lib) in text and ("uploads/b.csv" in text or "LM358DR by TI" in text), text
+        assert str(lib.resolve()) in text and ("uploads/b.csv" in text or "LM358DR by TI" in text), text
         person_confirms(ws.root)
         if "bom" in kw:                        # the BOM is another now: the yes was not for it
             bom.write_text("Designator,MPN\nU1,NE555P\n")

@@ -259,16 +259,18 @@ def test_the_written_entry_does_not_run_a_file_of_the_project_it_starts_in(tmp_p
 
 @lite
 def test_a_linked_config_stays_a_link_and_a_read_only_one_is_left(tmp_path, monkeypatch):
-    if os.name == "nt":
-        return
     _home(tmp_path, monkeypatch)
     dots, link = tmp_path / "dots", AS.codex_config()
     link.parent.mkdir(parents=True, exist_ok=True)
     dots.mkdir()
     (dots / "config.toml").write_text('model = "x"\n')
-    link.symlink_to(dots / "config.toml")
+    try:
+        link.symlink_to(dots / "config.toml")
+    except OSError:                            # Windows lets only some accounts make a link: the file itself then
+        monkeypatch.setattr(AS, "codex_config", lambda: dots / "config.toml")
+        link = None
     AS.apply("codex", tmp_path / "ws", AS.preview("codex", tmp_path / "ws")["digest"])
-    assert link.is_symlink() and "ecadlib" in (dots / "config.toml").read_text()
+    assert (link is None or link.is_symlink()) and "ecadlib" in (dots / "config.toml").read_text()
     (dots / "config.toml").write_text('model = "x"\n')
     (dots / "config.toml").chmod(0o444)
     try:
@@ -276,6 +278,8 @@ def test_a_linked_config_stays_a_link_and_a_read_only_one_is_left(tmp_path, monk
         raise AssertionError("written")
     except ValueError as e:
         assert "read-only" in str(e)
+    finally:
+        (dots / "config.toml").chmod(0o644)    # (so that Windows can delete the folder)
 
 
 def test_the_bundle_leaves_out_a_folder_claude_desktop_did_not_fill_in():
