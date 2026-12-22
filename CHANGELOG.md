@@ -14,6 +14,11 @@ a minor release may change command-line options and file formats.
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
 - A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
   with that place left out: it stays a failed read.
+- A power part is no longer held because the second datasheet read calls its metal tab by its place ("CASE", "TAB",
+  "mounting base") where the first names its net ("K"). The place is no name, so the pin names count as not checked
+  and wait for a person's look; a different net on the tab, or on any other pin, still holds the part.
+- A power part whose datasheet prints the land for its leads and its metal tab gets that land, also when the two reads
+  counted the tab differently; before, KiCad's standard tab land quietly took its place.
 
 ## [0.4.2] - 2026-12-21
 
