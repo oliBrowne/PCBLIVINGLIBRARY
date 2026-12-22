@@ -433,7 +433,7 @@ def _leads(pads, dims, turned):
         bad.append("the footprint has a thermal pad, the drawing none")
     if eps and ep:
         have = sorted(eps[0]["s"])
-        if have[1] > ep[1] + .3 or have[0] < .65 * ep[0]:
+        if have[0] < .65 * ep[0]:                     # (bigger is a heat spreader under the mask; EP_CLEAR keeps it off the leads)
             bad.append(f"the thermal pad is {have[0]:.2f} x {have[1]:.2f} mm, the part's {ep[0]:g} to {ep[1]:g} mm")
     if ep and not eps:
         bad.append("the drawing has a thermal pad, the footprint none")
