@@ -50,7 +50,7 @@ tab = 2), 78xx/79xx and LM317 in TO-220, 78Lxx in TO-92/SOT-89. Other parts get 
 The librarian records `source: standard:<Lib>:<Name>` (footprint) and `standard:<symbol kind>`; it tries this
 source after kicad and easyeda and before datasheet, and never replaces a symbol or footprint an earlier source or
 the user's own library already filled."""
-import argparse, functools, gzip, json, os, re, sys
+import argparse, functools, gzip, json, math, os, re, sys
 from pathlib import Path
 
 from . import footprint_gen as F
@@ -3052,7 +3052,7 @@ def resolve(texts, kind=None, mpn="", description="", value="", maker="", search
             and not says_unpolarized(description, value, cap_words(search), *texts):
         # round 3 (A8, the safe side while the owner is away): KiCad's own chip land name in the footprint cell
         # ('C_1206_3216Metric') no longer counts as the BOM saying unpolarized: a tantalum of a series no list knows
-        # (Vishay TMCM / T58, CA45) on that name was released as a ceramic. names_c_chip is kept for the reversal.
+        # (Vishay TMCM / T58, CA45) on that name was released as a ceramic.
         # review 2026-11-23 (1.12): the test is turned round. A list of polarized series always misses one (Vishay
         # TMCM / T58, AVX TACR, ROHM TCA ...), so a capacitor with a part number gets the unpolarized chip only when
         # something says it is ceramic: an MLCC code reads the whole number, or the line or the part search names a
