@@ -25,6 +25,51 @@ def test_pitch_in_the_description_against_the_lands_pitch():
     assert _clash("easyeda:C12345", "Header 2.00mm pitch", cat="Connectors") is None               # names no land
 
 
+def _cell(built, footprint, **line):
+    st = {"footprint": {"source": built}}
+    item = {"folder": "Components/Transistors", "parameters": [{"name": "Manufacturer Part Number", "value": "BC337"}]}
+    return L.land_text_clash(st, item, dict(line, footprint=footprint))
+
+
+def test_the_pitch_in_the_name_of_the_bom_s_footprint_against_the_land():
+    """audit 2026-12-22: a BC337 whose footprint was called TO-92-3_L4.8-W3.7-P2.54-R (leads formed to 2.54 mm) was released
+    with the holes of the straight TO-92, 1.27 mm apart, under the BOM's own footprint name."""
+    straight = "kicad:Package_TO_SOT_THT:TO-92_Inline"
+    got = _cell(straight, "easyeda2kicad:TO-92-3_L4.8-W3.7-P2.54-R")
+    assert got and "TO-92_Inline (1.27 mm pitch)" in got and "says 2.54 mm pitch" in got, got
+    assert _cell("standard:Package_TO_SOT_THT:TO-92_Inline", "TO-92-3_L4.8-W3.7-P2.54-R")
+    assert _cell("kicad:Package_DIP:DIP-8_W7.62mm", "SDIP-8_L9.8-W6.6-P1.78-LS7.6-BL")
+    assert _cell("kicad:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", "SO-8_L4.9-W3.9-P0.65-LS6.0-BL")
+    assert _cell("kicad:Package_QFP:LQFP-48_7x7mm_P0.5mm", "LQFP-48_L7.0-W7.0-P0.40-LS9.0-BL")
+    assert _cell("kicad:Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical", "PinHeader_1x04_P2.00mm_Vertical")
+    assert _cell(straight, "Q_TO92", other_cells="Package: TO-92-3_L4.8-W3.7-P2.54-R")         # another column's
+
+
+def test_a_footprint_name_s_pitch_that_is_the_land_s_own_holds_nothing():
+    """a package goes by the spacing of its leads or of the two on one side (SOT-23: 0.95 or 1.9), a DPAK by that of the
+    leads beside the one cut off; names round it (5.46 for a TO-247's 5.45)."""
+    for land, cells in (
+            ("Package_TO_SOT_THT:TO-92_Inline", ("TO-92-3_L4.9-W3.7-P1.27-L", "TO-92", "TO-92_Inline")),
+            ("Package_TO_SOT_SMD:SOT-23", ("SOT-23-3_L2.9-W1.3-P1.90-LS2.4-BR", "SOT-23-3_L2.9-W1.3-P0.95-LS2.4-BR", "SOT-23_P0_95")),
+            ("Package_TO_SOT_SMD:SOT-23-5", ("SOT-23-5_L3.0-W1.7-P0.95-LS2.8-BL",)),
+            ("Package_TO_SOT_SMD:SOT-89-3", ("SOT-89-3_L4.5-W2.5-P1.50-LS4.2-BR",)),
+            ("Package_TO_SOT_SMD:SOT-223-3_TabPin2", ("SOT-223-3_L6.5-W3.4-P2.30-LS7.0-BR",)),
+            ("Package_TO_SOT_SMD:SOT-883", ("SOT-883_L1.0-W0.6-P0.35-BR",)),
+            ("Package_TO_SOT_SMD:TO-252-2", ("TO-252-2_L6.6-W6.1-P4.57-LS9.9-BR", "DPAK-3_L6.5-W6.1-P2.28-LS9.9-BR")),
+            ("Package_TO_SOT_SMD:TO-252-3_TabPin2", ("TO-252-3_L6.5-W5.8-P4.57-LS9.9-BR", "TO-252-3_P2.29")),
+            ("Package_TO_SOT_SMD:TO-263-5_TabPin3", ("TO-263-5_L10.2-W8.9-P1.70-TL",)),
+            ("Package_TO_SOT_THT:TO-247-3_Vertical", ("TO-247AC-3_L15.9-W5.0-P5.46-L",)),
+            ("Package_DIP:DIP-8_W7.62mm", ("DIP-8_L9.8-W6.6-P2.54-LS7.6-BL", "DIP-8")),
+            ("Package_SO:QSOP-28_3.9x9.9mm_P0.635mm", ("QSOP-28_L9.9-W3.9-P0.64-LS6.0-BL",)),
+            ("Package_SO:Toshiba_SOIC-4-6_4.4x3.6mm_P1.27mm", ("Toshiba_SOIC-4-6_4.4x3.6mm_P1.27mm",)),     # (no pads 2 and 5)
+            ("LED_SMD:LED_0603_1608Metric", ("LED0603_P1.60",)),                # (two pads: not a row of leads)
+            ("Button_Switch_SMD:SW_SPST_TL3342", ("SW-SMD_4P-L5.1-W5.1-P3.70-LS6.5-TL",))):       # (no standard package)
+        for cell in cells:
+            assert _cell(f"kicad:{land}", cell) is None, (land, cell, _cell(f"kicad:{land}", cell))
+    assert _cell("local:Mine:TO-92_Inline", "TO-92-3_L4.8-W3.7-P2.54-R") is None          # (own pads: own_land_clash reads them)
+    assert _cell("easyeda:C328602", "TO-92-3_L4.8-W3.7-P2.54-R") is None                  # (EasyEDA's own land has that name)
+
+
 def test_body_size_in_the_description_against_a_chip_or_sized_land():
     got = _clash("kicad:Inductor_SMD:L_0402_1005Metric", "1.8A 110mΩ 4.7uH ±20% SMD,4.5x4.1mm Power Inductors ROHS",
                  mpn="IHLP1616BZER4R7M5A")

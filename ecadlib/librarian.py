@@ -2017,6 +2017,8 @@ _TEXT_DIMS = re.compile(rf"(?<![\d.])(?<!\d,)({_NUM})\s*[x×X*]\s*({_NUM})(?:\s*
 _NOT_BODY = re.compile(r"(?i)(?:pads?|lands?|lens|holes?|drill|cable|wire|tape|window|area)\W{0,3}$")
 _TEXT_PITCH = re.compile(rf"(?i)(?<![\d.])(?<!\d,)({_NUM})\s*mm[\s-]*(?:pitch|raster)(?!\W{{0,3}}(?:ribbon|cable|wire|row))|"
                          rf"(?:pitch|raster)\s*[:=]?\s*(?:of\s*)?({_NUM})\s*mm\b")
+# a footprint's own name gives it as P2.54mm (KiCad), P2.54 (EasyEDA) or P2_54 (Altium libraries)
+_NAME_PITCH = re.compile(r"(?<![A-Za-z0-9.])P(?:(\d{1,2}(?:\.\d{1,3})?)mm|(\d{1,2}[._]\d{2}|\d\.\d))(?![\dA-Za-z.])")
 _SERIES_ALIAS = {"PCC": ("ETQP",)}                    # Panasonic's PCC lands carry ETQP part numbers
 
 
@@ -2028,31 +2030,55 @@ def _near(a, b):
     return abs(a - b) <= max(0.12 * max(a, b), 0.35)
 
 
+def _lead_spacings(name):
+    """What the spacing of a standard land's leads can be called when its name does not say it, smallest first (TO-92_Inline:
+    1.27): from one lead to the next in a row, past the middle one where the tab carries its number too (a DPAK's is often
+    cut off), and half of that in a package of three (a SOT-23 goes by 1.9 and by 0.95). [] for a land of two pads (a
+    diode, a chip: no row) and one the table does not have."""
+    from . import easyeda_check as EK, stdparts as SP
+    pads = EK._standard(name) if name in SP.packages() else ()
+    numbers, gaps = [p[0] for p in pads], set()
+    if len(set(numbers)) < 3:
+        return []
+    for some in (pads, [p for p in pads if numbers.count(p[0]) == 1]):
+        for along, across in ((1, 2), (2, 1)):
+            for row in {round(p[across], 2) for p in some}:
+                at = sorted({round(p[along], 3) for p in some if round(p[across], 2) == row})
+                gaps |= {round(b - a, 3) for a, b in zip(at, at[1:])}
+    return sorted(gaps) + ([g / 2 for g in sorted(gaps)] if len(set(numbers)) == 3 else [])
+
+
 def land_text_clash(st, item, ln):
     """'footprint: ...' when the BOM line's own description or value contradicts the land its footprint names, or the
     land is one maker's series and the part number is another's (2026-12-06, ready parts of real BOMs checked against
     their makers' packages: a Phoenix 5.08 mm block on the P5.00mm land, a 4.5x4.1 mm power inductor on L_0402, a
     Coilcraft MSS7341 on Taiyo Yuden's NR-60xx land). Three narrow checks, each only where both sides say it in so
     many words (a correct part held is the cost of a wide one):
-    - pitch: 'N mm pitch' in the text against the land name's _PNmm (any of them; 0.05 mm apart or more; not a
-      ribbon cable's or a row's pitch);
+    - pitch: 'N mm pitch' in the text, or the one in the footprint's name (P2.54), against the land name's _PNmm (any of
+      them; 0.05 mm apart or more; not a ribbon cable's or a row's pitch); a standard land whose name gives none is asked
+      by its pads, about the footprint's name alone (_lead_spacings; audit 2026-12-22: a BC337 on
+      TO-92-3_L4.8-W3.7-P2.54-R was released with the 1.27 mm holes of the straight TO-92);
     - body: 'AxB mm' or 'AxBxC mm' in the text against a chip land's size (R_0603_1608Metric) or a generic inductor
       land's (L_10.4x10.4_H4.8): a clash only when no two of the text's numbers fit; a pad, hole or cable size is
       not a body. Packages, connectors, crystals and can capacitors are not judged (lead span, pin counts, heights);
     - series: an inductor land named L_<maker>_<series> against a part number that starts with letters and does not
       hold the series' letters (an order code that starts with a digit, Würth's or Murata's, is not judged)."""
     from . import stdparts as SP
+    from .bom_triage import package_cells
     built = _named_land(st.get("footprint"))
     if not built:
         return None
     texts = [str(t) for t in (ln.get("description"), ln.get("value")) if str(t or "").strip()]
-    pitches = [float(x) for x in re.findall(r"_P(\d+(?:\.\d+)?)mm", built)]
-    if pitches:
-        for t in texts:
-            said = [_f(a or b) for a, b in _TEXT_PITCH.findall(t)]
-            if said and not any(abs(x - p) < 0.05 for x in said for p in pitches):
-                return (f"footprint: the land built is {built} ({pitches[0]:.2f} mm pitch) but the BOM line says "
-                        f"{said[0]:.2f} mm pitch ({t[:60]!r}): check which part the line is")
+    pitches, near = [float(x) for x in re.findall(r"_P(\d+(?:\.\d+)?)mm", built)], 0.05
+    said = [(t, [_f(a or b) for a, b in _TEXT_PITCH.findall(t)]) for t in texts] if pitches else []
+    if not pitches and _land_source(st.get("footprint")) and not _own_named(st.get("footprint")):
+        pitches, near = _lead_spacings(built), 0.105                   # (a table land's pads may stand a tenth further out)
+    for cell in (SP._strip_lib(str(c or "")) for c in (ln.get("footprint"), *(c for _, c in package_cells(ln)))):
+        said.append((cell, [float((a or b).replace("_", ".")) for a, b in _NAME_PITCH.findall(cell)]))
+    for t, mm in said:
+        if mm and pitches and not any(abs(x - p) < near for x in mm for p in pitches):
+            return (f"footprint: the land built is {built} ({pitches[0]:.2f} mm pitch) but the BOM line says "
+                    f"{mm[0]:.2f} mm pitch ({t[:60]!r}): check which part the line is")
     body = []
     size = SP.chip_size(built, strict=True)
     if size and not str(size).startswith("conflict") and len(SP.IMP2MET.get(size, "")) == 4 and size != "3640":
