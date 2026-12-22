@@ -1145,8 +1145,8 @@ def _number_in_value(line):
 
 
 # Designators whose Value says something else than the part's number: what a resistor or capacitor is worth, what is plugged
-# into a connector ('J5 | BMP280' is a header for that module), a test point's net, a hole's screw, a holder's battery
-_VALUE_NAMES_NO_PART = frozenset("R C J P JP CN CON CONN XP XS TP H MH MP FID BT BAT".split())
+# into a connector or a socket ('J5 | BMP280' is a header for that module, XU1), a test point's net, a hole's screw, a holder's battery
+_VALUE_NAMES_NO_PART = frozenset("R C J P JP CN CON CONN XP XS XU XIC TP H MH MP FID BT BAT".split())
 _JEDEC = re.compile(r"(?i)[1-6]N\d{3,4}[A-Z]{0,3}(?:-[A-Z\d-]+)?")       # '1N4148W-7-F', '2n7002'
 _NUMBER_WORD = re.compile(r"[A-Za-z0-9](?:[-A-Za-z0-9./#+]*[A-Za-z0-9+])?(?:,\d{3})?")   # one word ('BAT54S,215' is Nexperia's)
 _LEFT_OPEN = re.compile(r"(?<=[^a-z])x+(?![a-z])|xx+|X{3,}|XX$")          # 'STM32G474RBTx', 'XC6206PxxxMR': an x for what is not said
@@ -2662,6 +2662,8 @@ def _order_code(t, dist_header=False, mouser=False):
             return "Mouser"
     return ""
 _PN_SPLIT = re.compile(r"[\s,;:/()\[\]{}|=\"'<>]+")
+_SCRIPT_EDGE = re.compile("(?<=[\u0400-\u04ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af])(?=[A-Za-z0-9])|"     # a number written into a sentence
+                          "(?<=[A-Za-z0-9])(?=[\u0400-\u04ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af])")      # with no spaces ('改用BSS138')
 _DIELECTRIC = r"(?:[XYZ]\d[A-Z]|C0G|COG|NP0|NPO|U2J|C0H|CH)"
 # one piece of a token that only describes the part: a word, a number, a number with a unit (50V, 100ppm, 1608Metric),
 # a value (4k7), a dielectric, a size given as AxB, a KiCad pitch / length (P2.54mm)
@@ -2913,7 +2915,7 @@ def _unread_part_number(header, cell, taken=(), elsewhere=(), mouser=False, make
     from .altium_project import is_vault_id
     if GENERIC_LIBREF.fullmatch(cell) and not re.search(r"\d{3}", cell) or KICAD_GENERIC.fullmatch(cell) or is_vault_id(cell):
         return None                                        # Altium's 'DesignItemId' Res1 / Cap Pol1 / CMP-1035-02800-1
-    cell = _WEB_WORD.sub(" ", cell)                        # a web address names no part of the line; what stands
+    cell = _SCRIPT_EDGE.sub(" ", _WEB_WORD.sub(" ", cell))   # a web address names no part of the line; what stands
     prose = len(cell.split()) >= 3                         # beside it may ('TAJA106K016RNJ see https://...')
     for tok in _PN_SPLIT.split(cell):
         t = tok.strip(".-_*#+!?")

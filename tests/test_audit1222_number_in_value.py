@@ -301,7 +301,7 @@ def test_the_kicad_window_s_list_does_not_say_a_read_number_was_typed(tmp_path, 
 
 @lite
 def test_a_place_whose_value_says_something_else_is_read_for_no_letter(tmp_path):
-    for ref in "R C J P JP CN CON CONN XP XS TP H MH MP FID BT BAT".split():
+    for ref in "R C J P JP CN CON CONN XP XS XU XIC TP H MH MP FID BT BAT".split():                       # (XU1: the socket of U1)
         lines, _ = _read(tmp_path, f"Designator,Value,Footprint\n{ref}1,BMP280,\n")
         assert "mpn" not in lines[0], (ref, lines)
 
@@ -312,6 +312,13 @@ def test_a_coil_s_description_is_compared_when_its_value_is_the_number(tmp_path)
         for said, held in (("Inductor 4.7uH 2A", True), ("Inductor 10uH 2A", False), ("Inductor", False)):
             one, = _plan(tmp_path, f"Designator,Value,Footprint,MPN,Description\nL1,{value},L_Bourns-SRN4018,{mpn},{said}\n").values()
             assert any("one of the two is wrong" in h for h in one["hold_reasons"]) == held, (value, mpn, said, one["hold_reasons"])
+
+
+@lite
+def test_a_number_written_into_a_chinese_remark_is_seen(tmp_path):
+    for remark, held in (("改用BSS138", True), ("替换为 BSS138W-7-F", True), ("与C1525相同", False), ("贴片", False), ("замена на BSS138LT1G", True)):
+        ln, = _lines(tmp_path, "Designator,Value,Footprint,描述,备注", f"Q1,2N7002,SOT-23,N-MOSFET,{remark}")
+        assert ("reads like a part number" in ln.get("bom_hold", "")) == held and bool(ln.get("mpn")) != held, (remark, ln)
 
 
 def test_a_listing_is_compared_with_the_description_when_the_value_is_the_number():
