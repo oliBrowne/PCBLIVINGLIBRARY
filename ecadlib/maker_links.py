@@ -46,7 +46,7 @@ _LOGIC = r"(?:DB|DC|DP|D|PW|BQ|BX|BZ|GM|GN|GS|GT|GV|GW|GX|GF)"
 def _nexperia(s):
     if re.match(_NXPS, s):
         return []
-    base = re.sub(r",\d{3}$", "", s)                   # the reel code: BSS138BK,215 -> BSS138BK
+    base = re.sub(r",\d{3}$|/.*$", "", s)              # the reel code: BSS138BK,215, BSS138AKA/LF1R
     m = re.fullmatch(rf"(74(?:(A?HC)T?|[A-Z]+))(\d[0-9A-Z]*?\d*A?){_LOGIC}?(?:[JHX]|(-Q100)[JHX]?)?", base)
     if m:
         family, joint, number, car = m.groups()
@@ -56,7 +56,7 @@ def _nexperia(s):
     m = re.match(rf"HEF4\d{{3}}B|NMUX\d+(?={_LOGIC}$)", base)    # HEF4051BT, NMUX1308PW
     if m:
         return [m.group()]
-    m = re.match(r"(BZ[VXT]\d{2,3}H?)-?[ABC]\d", base)    # a Zener is in its series' sheet: BZV55-B10 -> BZV55_SER
+    m = re.match(r"(BZ[VXT]\d{2,3}[HWJ]?)-?[ABC]\d", base)    # a Zener is in its series' sheet: BZV55-B10 -> BZV55_SER
     if m:
         return [m.group(1) + "_SER", base]
     return [base, re.sub(r"(?<=[A-Z0-9])[RXFJHZ]$", "", base)]   # its one-letter form: PMV16XNR, BUK7M10-40EX
@@ -88,6 +88,7 @@ def _onsemi(s):
     if re.match(r"(?:MC|LM|TL|UC)\d|NC[A-Z]|NC7|NL[ASUVX]|CAT|FS[AU]|FAN|FUSB|MAX", s):
         cut = re.sub(r"(?:DT|DW|DM|DB|D|M)?(?:T\d|TR|R2|RL)G$", "", s)
         return ([cut] if cut != s else []) + _chip(s, "DT|DW|DM|DB|D|P|N|MN|MU")
+    s = re.sub(r"-F\d{3}$", "", s)                     # Fairchild's packing: FDP075N15A-F102
     own, plain = re.sub(r"G$", "", s), re.sub(r"(?:T\d|TR|R2|RL)G$", "", s)
     # a part first sold on the bigger reel keeps it (mra4003t3), the others are in the small reel's file (mm5z4678t1)
     return [own, plain + "T1"] if re.search(r"T[2-5]G$", s) else [own, plain]
