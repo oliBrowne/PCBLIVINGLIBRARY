@@ -522,6 +522,11 @@ def to_rows(lines, triage=None, rules=None, prior=None):
             notes.setdefault(pn, []).extend(n for n in ln["bom_note"].split("; ") if "order number" in n)
         if ln.get("bom_hold"):                  # a row read_bom could not read as the header says (shifted cells)
             holds.setdefault(pn, []).append(f"BOM line {des}: {ln['bom_hold']}")
+        if row["Manufacturer Part Number"] or cat == "Inductors":   # a Value not read whole is a slip on a line with a
+            from . import stdparts as SP        # part number too (one with none: generic_passive_hold, below)
+            why = SP.value_hold(cat, ln.get("value", ""))
+            if why:
+                holds.setdefault(pn, []).append(f"BOM line {des}: {why}")
         if not row["Manufacturer Part Number"]:
             # 2026-11-23 review (a6 finding 4): lines with no part number become one part on value and footprint
             # alone. Every other cell they have but designator and quantity, mapped to a field or not, has to say

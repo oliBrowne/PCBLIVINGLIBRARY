@@ -403,8 +403,11 @@ def unread_words(text, kind=None, footprint=False, strict=False):
     that is no word of a part's build (build_word), the words of a grammar, a designator, an order number, a standard
     ('IPC-7351'), a web address and a part number of the line's own kind (embedded_parts). A short word, a code and a
     lone letter must still be understood."""
+    from .kicad_index import short_units
     t = _strip_lib(text) if footprint else str(text or "")
     free = kind in ("R", "C", "CP") and not strict        # (inductors, LEDs, diodes, fuses: every word, as before)
+    if free and not footprint:                            # '10 ohn', '47 komh': the unit as split_value reads it
+        t = short_units(t)
     if footprint:                                         # 'MC_S6/SM/R_0603_IPC', 'My lib-import:0603-NO': the folders
         for sep in (":", "/", "\\"):                      # and the library before the name are no words of the land.
             head, _, tail = t.rpartition(sep)             # A folder's name is read all the same ('TANT/C_1206',
@@ -463,6 +466,13 @@ def _maker_words():
     return frozenset(w for names in MAKER_NAMES.values() for n in names for w in re.split(r"[ -]", n) if w.isascii())
 
 
+def ordinary_word(word):
+    """A plain word of a resistor's, capacitor's or inductor's text, or a maker's name ('metal', 'max', 'pull', 'KOA'):
+    a number before it is a number, and its first letter no multiplier (kicad_index.unread_multiplier)."""
+    w = str(word or "").lower()
+    return w in _PLAIN or w in _NO_BUILD or w in _maker_words() or any(w in v for v in _PLAIN_KIND.values())
+
+
 def _free_word(tok, toks, i, kind):
     """Round 3: a word of a resistor's or capacitor's text that says nothing about how the part is built (see
     _NO_BUILD above)."""
@@ -498,6 +508,22 @@ def value_names_size(value, kind=None):
     return any(re.search(r"[A-Za-z]", x) for x in rest)
 
 
+def value_hold(cat, value):
+    """Why a resistor's, capacitor's or inductor's Value cell was not read whole (audit 2026-12-21), or None. Asked of
+    every such line, with a part number (altium_export.to_rows) or without (generic_passive_hold): a number with
+    a word after it that begins like a multiplier nothing read ('10 kFoo', '0.1 uF50V')."""
+    from .kicad_index import parse_value, short_units, unread_multiplier
+    if cat not in ("Resistors", "Capacitors", "Inductors"):
+        return None
+    text = short_units(value).strip()
+    said = f"the BOM line's Value {str(value).strip()[:60]!r}"
+    word = unread_multiplier(text) or (unread_multiplier(text.lower()) if cat != "Resistors" else "")   # '100 NFOO'
+    if word and parse_value(text) is None:
+        return (f"{said} has {word[:20]!r} after its number, which is not read as a multiplier and a unit: the value is "
+                "not known; write it like 10k, 4k7 or 100nF")
+    return None
+
+
 def generic_passive_hold(cat, value="", description="", other=(), cells=()):
     """Why a resistor or capacitor line with NO part number is not released as a generic chip of its value and size
     (review 2026-11-23, 1.1), or None. Its Value and Description are read whole (unread_words): a word that names
@@ -512,6 +538,9 @@ def generic_passive_hold(cat, value="", description="", other=(), cells=()):
         return None
     what = "resistor" if kind == "R" else "capacitor"
     tail = "with no part number the part is not released as a generic one; give its part number"
+    why = value_hold(cat, value)
+    if why:
+        return why
     for name, text in (("Value", value), ("Description", description)):
         left = unread_words(text, kind)
         if left:
@@ -545,8 +574,8 @@ def generic_passive_hold(cat, value="", description="", other=(), cells=()):
 
 def _line_value(text, kind):
     """The value a Value cell states, in base units, or None: the first value word of it ('10k' of '10k 1% 0603')."""
-    from .kicad_index import parse_value
-    for tok in _SPLIT.split(_GLUE_UNIT.sub("", str(text or ""))):
+    from .kicad_index import parse_value, short_units
+    for tok in _SPLIT.split(_GLUE_UNIT.sub("", short_units(text))):
         tok = tok.strip(".,")
         if tok and (_VALUE_TOKEN.fullmatch(tok) or re.fullmatch(r"\d+(?:[.,]\d+)?", tok)):
             v, unit = parse_value(tok, with_unit=True)
