@@ -131,7 +131,9 @@ def test_a_siblings_table_with_fewer_number_columns_is_seen(monkeypatch):
     # one table with a dash where the smaller package has no such pin (MCP73831): not a second table
     _page(monkeypatch, "PIN FUNCTION TABLES\nDFN SOT-23-5 Symbol\n1 4 VDD Supply\n2 \u2014 VDD Supply\n3 3 VBAT Battery\n"
                        "4 \u2014 VBAT Battery\n5 1 STAT Status\n6 2 VSS Ground\n8 5 PROG Current\n")
-    assert _status([(1, "STAT"), (2, "VSS"), (3, "VBAT"), (4, "VDD"), (5, "PROG")], 5) == "agreed"
+    five = [(1, "STAT"), (2, "VSS"), (3, "VBAT"), (4, "VDD"), (5, "PROG")]
+    ask = lambda *package: PS.check_pdf(b"%PDF", five, pin_count=5, package=package, blank=True)["status"]
+    assert ask("SOT-23-5") == "agreed" and ask() != "agreed" and ask("DFN-8-1EP_2x3mm") != "agreed"     # (whose column it is)
 
 
 @lite

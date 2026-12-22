@@ -1444,7 +1444,7 @@ def test_the_plain_agreement_when_its_guards_cannot_look(monkeypatch):
         real = getattr(PS, name)
         monkeypatch.setattr(PS, name, lambda *a, **k: 1 / 0)
         v = PS.check_pdf(b"%PDF", pins, part="X1")
-        assert v["status"] == "unchecked" and not v.get("doubt"), (name, v)
+        assert v["status"] == "unchecked" and v.get("doubt"), (name, v)      # (a doubt: the drawing route may not release it)
         monkeypatch.setattr(PS, name, real)
     monkeypatch.setattr(PS, "_part_bars", lambda *a: 1 / 0)
     assert PS.check_pdf(b"%PDF", pins)["status"] == "unchecked"

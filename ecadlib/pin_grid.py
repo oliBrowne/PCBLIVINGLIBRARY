@@ -670,15 +670,28 @@ _PINNISH = re.compile(r"(?i)\b(?:pins?|no|nos|number|balls?|bumps?|terminals?|le
 _NOT_PINS = re.compile(r"(?i)\b(?:notes?|bytes?|bits?|min|max|typ|units?|address|value|qty)\b")
 
 
-def _device_head(head, part):
-    """Does a column's heading name devices: True (this part among them: 'TPS2051B', "'F320" of C8051F320), False
-    (others only), None (no device named, or the part is not known)."""
-    p = re.sub(r"[^A-Z0-9]", "", str(part or "").upper())
-    said = {t.upper() for t in re.findall(r"(?<![A-Za-z0-9\-])[A-Za-z]{1,8}\d{2,}[A-Za-z0-9]*", head)
+def _head_devices(head):
+    """The device names a column's heading prints ('TPS2051B', 'F320' of "'F320"), a package's or a code aside."""
+    return {t.upper() for t in re.findall(r"(?<![A-Za-z0-9\-])[A-Za-z]{1,8}\d{2,}[A-Za-z0-9]*", head)
             if not PT._family(t) and not PT.package_words(t) and not PT._PACKAGE_COUNT.match(t.upper())}
+
+
+def _own_device(said, part):
+    """The one of the device names `said` that is this part's: the longest that begins its number (pin_sources.device_of:
+    of XPS2051 and XPS2051B, an XPS2051BDR is the second); where none does, the longest its number holds ('F320 of
+    C8051F320). None when no name is, or which one is not clear."""
+    from . import pin_sources as PS
+    p = re.sub(r"[^A-Z0-9]", "", str(part or "").upper())
+    plain = {t: re.sub(r"X+$", "", t) for t in said}
     if not p or not said:
         return None
-    return any(re.sub(r"X+$", "", t) in p for t in said)
+    if any(len(n) >= 3 and p.startswith(n) for n in plain.values()):
+        got = PS.device_of(sorted(set(plain.values())), part)
+        return next((t for t, n in plain.items() if n == got), None)
+    held = [t for t, n in plain.items() if len(n) >= 3 and re.search(re.escape(n) + r"(?!\d)", p)]
+    most = max((len(plain[t]) for t in held), default=0)
+    held = [t for t in held if len(plain[t]) == most]
+    return held[0] if len(held) == 1 else None
 
 
 _LEADED = {"SOT25": "SOT23", "SOT26": "SOT23", "SOT23-5": "SOT23", "SOT23-6": "SOT23"}     # makers' names for SOT-23 with 5 and 6 leads
@@ -693,7 +706,11 @@ def _mine(package):
 
 def _heads(t, k):
     """The package families a number column's heading names."""
-    words = (_NOTE.sub("", w) for w in re.split(r"[\s,/()]+", t["heads"][k]))
+    return _head_families(t["heads"][k])
+
+
+def _head_families(head):
+    words = (_NOTE.sub("", w) for w in re.split(r"[\s,/()]+", head))
     return {_LEADED.get(w.upper(), PT._family(w)) for w in words} - {""}
 
 
@@ -703,36 +720,96 @@ def _dashes_are_nc(t, k):
     return bool(left) and all(PT._NC_ROW.match(_name_text(r).strip(" .,;:")) for r in left)
 
 
+def _leads(package):
+    """The lead counts a part's package words give ('SOT-23-5' -> {5}, 'DFN-6-1EP_...' -> {6})."""
+    texts = [re.sub(r"\([^)]*\)", " ", str(p or "").split(":")[-1]).split("_") for p in package or ()]
+    return {int(n) for ts in texts for t in ts for _, n in PT.package_words(re.sub(r"-\d+EP\b", "", t)) if n}
+
+
+_COUNT = re.compile(r"(?i)(?<![\w.])(\d{1,3})[\s-]*(?:pins?|leads?|ld|balls?)\b")
+
+
+def column_is(head, part, package):
+    """Whose package a number column's heading names: True (this part's), False (another's only), None (it names none
+    that is known here: 'ADJ', 'YPB', no heading). By the package's name, by a TI package code ('DBV, DCK': the
+    code this part's number ends in, or one whose package is this part's), and never by another lead count
+    ('SOT-23-3' for a SOT-23-5)."""
+    from . import mpn_decode as MD, pin_sources as PS
+    head, leads = _NOTE.sub("", head), _leads(package)
+    counts = {int(n) for _, n in PT.package_words(head) if n} | {int(n) for n in _COUNT.findall(head)}
+    if leads and counts and not leads & counts:
+        return False
+    named, mine = _head_families(head), _mine(package)
+    if named & mine:
+        return True
+    if re.search(r"(?<![\w-])SOT(?![\w-])", head) and any(re.match(r"T?SOT", f) for f in mine):
+        return True                                    # ('WSON | SC70 | SOT': the SOT of the three)
+    codes = {w for w in re.split(r"[^A-Za-z0-9]+", head) if w in MD.TI_CODES}
+    own = MD._ti_code(re.sub(r"(?:G4|Q1)$", "", re.sub(r"[^A-Z0-9]", "", str(part or "").upper())))
+    if own in codes:
+        return True
+    for c in codes:                                    # (a code of two bodies, DGK's 'TSSOP, MSOP', says neither)
+        form = MD.TI_CODES[c]
+        for text in form.values() if isinstance(form, dict) else [form] if form else []:
+            body = PS._bodies(re.sub(r"\([^)]*\)", " ", text.replace("{n}-", "")))
+            if len(body) == 1 and body & PS._own_bodies(package):
+                return True
+    return False if named or codes else None
+
+
 def _own_columns(t, want, package, part=None):
     """The number columns of table t that may be this part's: ([k], a reason when none can be told). A column whose
-    heading names neither pins nor a package holds something else's numbers."""
-    mine, heads = _mine(package), [_heads(t, k) for k in range(len(t["heads"]))]
+    heading names neither pins nor a package holds something else's numbers. Of several columns only the one its heading
+    identifies, by this part's device name or its package: that a column holds exactly the read's numbers says which
+    column was read, not whose it is (review 2026-12-22: 'PIN XPS2051 | PIN XPS2051B', 'ADJ | FIXED', 'DRL | DRY').
+    Where every column gives every row the same numbers, whose is whose does not matter."""
+    heads, every = [_heads(t, k) for k in range(len(t["heads"]))], range(len(t["heads"]))
     if not any(heads) and (any(_NOT_PINS.search(h) for h in t["heads"]) or not any(_PINNISH.search(h) for h in t["heads"])):
         return [], ""
-    ours = [_device_head(h, part) for h in t["heads"]]
-    if False in ours:                                  # a column per device: only this part's
-        left = [k for k, o in enumerate(ours) if o] or [k for k, o in enumerate(ours) if o is None and len(ours) > 1]
-        same = [k for k in left if set(_column(t, k)[0]) == want]
-        return (same, "") if len(same) == 1 and (ours[same[0]] or heads[same[0]] & mine) else \
-            ([], "its number columns are headed for other devices")
-    full = [k for k in range(len(heads)) if want <= set(_column(t, k)[0])]
-    if len(heads) == 1:
-        if mine and heads[0] and not heads[0] & mine:
+    whose = [column_is(t["heads"][k], part, package) for k in every]
+    devices, left, by_device = [_head_devices(h) for h in t["heads"]], list(every), False
+    if any(devices) and (part or len(t["heads"]) > 1):  # a column per device: only this part's
+        own = _own_device(set().union(*devices), part)
+        left = [k for k in every if own in devices[k]] if own else [k for k in every if not devices[k] and whose[k]]
+        by_device = bool(own)
+        if not left:
+            return [], "its number columns are headed for other devices"
+    if len(t["heads"]) == 1:
+        if whose[0] is False and (package or part):
             return [], "its number column is headed for another package"
-        return full, ""
-    if mine and any(heads):
-        named = [k for k, h in enumerate(heads) if h & mine]
-        if len(named) == 1:
-            return [k for k in named if k in full], ""
-        if named:                                      # '80 LQFP', '64 LQFP': the one with this part's pin count
-            named = [k for k in named if set(_column(t, k)[0]) == want]
-            return (named, "") if len(named) == 1 else ([], "several of its columns name this part's package")
-        if all(heads):
-            return [], "none of its columns names this part's package"
-    same = [k for k in range(len(heads)) if set(_column(t, k)[0]) == want]
-    if len(same) == 1:
-        return same, ""
-    return [], "which of its number columns is this part's is not in the text" if len(same) > 1 else ""
+        return [k for k in left if want <= set(_column(t, k)[0])], ""
+    lists = [[numbers(r["nums"][k]) for r in t["rows"]] for k in left]
+    if all(x == lists[0] for x in lists) and any(whose[k] is not False for k in left):
+        return sorted((k for k in left if whose[k] is not False), key=lambda k: not whose[k])[:1], ""
+    mine = [k for k in left if whose[k]]
+    if not mine and by_device and len(left) == 1 and whose[left[0]] is None:
+        mine = left                                    # (one column of this device, and no word of a package)
+    if len(mine) > 1 and _leads(package):              # '80 LQFP', '64 LQFP': the one with this package's lead count
+        mine = [k for k in mine if len(_column(t, k)[0]) in _leads(package)]
+    if len(mine) == 1:
+        return [k for k in mine if want <= set(_column(t, k)[0])], ""
+    if mine:
+        return [], "several of its columns name this part's package"
+    if all(w is False for w in whose):
+        return [], "none of its columns names this part's package"
+    return [], "which of its number columns is this part's is not in the text"
+
+
+def own_column(pdf_bytes, page, cells, package, part=None):
+    """Do the ruled lines of the page's pin table tell that these pins were read in this part's column? cells: {(number,
+    name): the number cells of the pin's row, as the text reads them}. The column its heading identifies (_own_columns)
+    has every one of the numbers, each on a row of these very cells."""
+    try:
+        found = [t for t in tables(pdf_bytes) if page in t["pages"] and len(t["heads"]) > 1] if cells else []
+    except Exception:
+        return False
+    for t in found:
+        for k in _own_columns(t, {n for n, _ in cells}, package, part)[0]:
+            got = _column(t, k)[0]
+            row = lambda r: sorted(sorted(numbers(c)) for c in r["nums"] if numbers(c))
+            if all(any(row(r) == sorted(sorted(PT._numbers(c)) for c in seen) for r in got.get(n, ())) for (n, _), seen in cells.items()):
+                return True
+    return False
 
 
 _PAD_WORDS = r"(?:(?:exposed|thermal|die|cent(?:er|re))[\s-]+(?:(?:thermal|die|cent(?:er|re)|metal)\s+)?(?:pad(?:dle)?)|PowerPAD(?:TM|™)?|E-?PAD)"
@@ -811,10 +888,37 @@ def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None, p
     return {"status": "other", "why": why}
 
 
+def _merged(got, by, part):
+    """Why one name of the symbol stands on rows that print different names, or None. A name matched by its class (VDD
+    for the row's VCC) is one pin's other spelling: not two pins' ('V+' for the rows V+ and VCC), nor one the column
+    prints on another row, nor one whose class the column has two names of."""
+    rows = {n: _pick(rs, part) for n, rs in got.items()}
+    said = {n: {PT.norm_name(s) for q in (r, _opened(r)) if q for s in _spelt(q)} for n, r in rows.items() if r}
+    for n, printed in said.items():
+        nm = by[n][0]
+        want = PT.norm_name(nm)
+        if not want or PT.NC.match(nm) or want in printed or want in PT.TERMINAL or want in PT.TERMINAL_ALT:
+            continue
+        kind, sign = PT.loose_class(want), _signed_rail(want)
+        if not any(kind and PT.loose_class(p) == kind or sign and _signed_rail(p) == sign for p in printed):
+            continue                                   # not matched by its class: compared letter for letter
+        for m, other in said.items():
+            if m == n or other & printed:
+                continue
+            if want in other or PT.norm_name(by[m][0]) == want:
+                return f"it names pin {n} {_name_text(rows[n])} and pin {m} {_name_text(rows[m])}, and the symbol has {nm} for pin {n}"
+            if not by[m][0] and kind in ("pos", "neg") and any(PT.loose_class(p) == kind for p in other):
+                return f"it has two supply names, {_name_text(rows[n])} on pin {n} and {_name_text(rows[m])} on pin {m}, and the symbol {nm} only"
+    return None
+
+
 def _against(t, k, got, pads, by, ep, pins, part, drawn, nets=None, blank=True):
     from . import pin_sources as PS
     from .eval.score import active_low
     names = list(dict.fromkeys(nm for _, nm in pins))
+    held = _merged(got, by, part)
+    if held:
+        return {"status": "differs", "why": held}
     first = lambda nm: PT.norm_name(nm.split("/")[0])
     names_once = lambda nm: sum(first(o) == first(nm) for _, o in pins) == 1     # ('VDD' for 'VDD' over 'IO' beside a VDD: no)
     partly = set()
@@ -901,12 +1005,16 @@ def check(pdf_bytes, pins, part=None, package=(), blank=True, pin_count=None):
                 f"{other[1]['why']}"} if other else None
     t, got = agreed
     held = _barred_elsewhere(pdf_bytes, t, pins)
+    own = _own_device(set().union(*map(_head_devices, t["heads"])), part) if len(t["heads"]) > 1 else None
+    if own and own in _head_devices(got["head"]) and re.sub(r"[^A-Z0-9]", "", str(part).upper()).startswith(own) \
+            and PS._variant_unsaid(own, part, PT.page_texts(pdf_bytes), package):
+        held = f"its {own} column agrees, but the PDF does not say what the letters after {own} in {part} stand for"
     if held:
         return {"status": "unchecked", "doubt": True, "page": t["page"], "why": held}
     pages = f" (pages {t['pages'][0]} to {t['pages'][-1]})" if len(t["pages"]) > 1 else ""
     head = f", its '{got['head'][:40]}' column" if len(t["heads"]) > 1 else ""
     return {"status": "agreed", "page": t["page"], "pages": t["pages"], "column": got["column"], "pins": len({str(n) for n, nm in pins if str(nm or "").strip()}),
-            "where": f"ruled pin table{pages}{head}", "above": t["title"], "via": VIA}
+            "where": f"ruled pin table{pages}{head}", "above": t["title"], "head": got["head"] if len(t["heads"]) > 1 else "", "via": VIA}
 
 
 def _barred_elsewhere(pdf_bytes, t, pins):
