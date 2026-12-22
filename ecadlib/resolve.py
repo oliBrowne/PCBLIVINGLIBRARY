@@ -273,7 +273,9 @@ def _numbers(item):
     out = {}
     for t, own in texts:
         t = str(t or "").strip()
-        if len(norm_mpn(t)) >= 4 and re.search(r"[A-Za-z]", t) and re.search(r"\d", t) and (
+        if own and t == mpn and len(re.sub(r"\D", "", t)) >= 6:           # digits only: 61300811121, 282834-2
+            out.setdefault(t, own)
+        elif len(norm_mpn(t)) >= 4 and re.search(r"[A-Za-z]", t) and re.search(r"\d", t) and (
                 split_value(t)[0] is None or re.fullmatch(r"(?i)\d+n\d{3,}[a-z]*", t)):      # (1n4148, 2n7002: no nanofarads)
             if own and t in whole or not re.search(r"(?i)\d ?mm$|^\d+metric$|^[PLWHDT]?[\d.]+(?:x[\d.]+)*$|^L[\d.]+-W", t) \
                     and not _packages(t, diode=True):
@@ -429,6 +431,8 @@ def _name_scores(item, kind, src):
                                                                                 for w in yes):       # own words, no number
             if kind == "symbol" and all(re.fullmatch(r"GND\d+", w) for w in no) or c == cls == "J" and len(yes) >= 3:
                 s, why = s + 5 + len(yes) / 2 - len(no), why + ["the BOM line says " + " ".join(yes)]
+        if not s and kind == "footprint" and len(yes) > 1 and not no and any(re.search(r"[A-Za-z]{3}", w) for w in yes):
+            s, why = 5 + len(yes) / 2, ["the BOM line says " + " ".join(yes)]          # (every word: Heatsink_38x38mm)
         have = {k: v for k, v in (("grid", {f"{int(x)}x{int(y)}" for x, y in GRID.findall(name)} if c == "J" else ()),
                                   ("pitch", mm(name))) if v}
         pitch = pitches[c == "J"]

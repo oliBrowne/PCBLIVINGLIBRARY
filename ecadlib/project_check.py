@@ -72,7 +72,8 @@ def sheet_files(root):
             sub = props.get("Sheetfile") or props.get("Sheet file")
             if not sub:
                 continue
-            from .altium_project import _find_file, network_path
+            from .altium_project import _find_file
+            from .fsutil import network_path
             if network_path(sub, f.parent.absolute()):
                 raise ProjectError(f"{f.name}: sub-sheet {sub!r} is on a network path, which a schematic may not choose: "
                                    f"not opened; copy it next to {f.name} and set the sheet's file to "

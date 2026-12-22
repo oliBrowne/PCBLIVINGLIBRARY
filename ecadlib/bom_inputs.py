@@ -16,6 +16,7 @@ from pathlib import Path, PureWindowsPath
 from xml.etree import ElementTree as ET
 
 from . import sexpr
+from .fsutil import network_path
 
 STD = {"Reference": "designator", "Value": "value", "Footprint": "footprint", "Datasheet": "datasheet",
        "Description": "description"}
@@ -234,7 +235,7 @@ def read_kicad_sch(path, columns=None, root=None):
             sub = props.get("Sheetfile") or props.get("Sheet file")
             if not sub:
                 continue
-            from .altium_project import _find_file, network_path
+            from .altium_project import _find_file
             if network_path(sub, file.parent.absolute()):
                 raise ValueError(f"{path.name}: sub-sheet {sub!r} (sheet {props.get('Sheetname', '?')!r}) is on a network "
                                  f"path, which a schematic may not choose: not opened; copy it next to {file.name} and "

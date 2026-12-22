@@ -1284,13 +1284,14 @@ def not_the_persons(path):
     """Where the links of the BOM at `path` come from when the person did not choose them, else "": one an assistant
     uploaded (Workspace.save_upload over MCP), or a table ecadlib wrote in its workspace (export-parts: an assistant's
     and a part search's links are in it too). Its table of the person's own Altium project is theirs (project_bom).
-    casefold: a Mac opens uploads/x-assistant as uploads/X-ASSISTANT too."""
+    casefold: a Mac opens reports/x.csv as REPORTS/X.CSV too."""
+    from . import ds_assistant as DA
     p = Path(path).resolve()
-    if re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}-assistant", p.parent.name.casefold()):
-        return "BOM (uploaded by an assistant)"
+    if DA.assistant_bom(p):                    # (its mark: ds_assistant.mark_bom)
+        return DA.BOM_LINK
     ws = next((d for d in p.parents if (d / "uploads").is_dir() and (d / "altium_models").is_dir()), p.parent)
     top, name = p.relative_to(ws).parts[0].casefold(), p.stem.casefold()
-    project = top == "reports" and name.startswith("project_") and not name.endswith("-assistant")
+    project = top == "reports" and name.startswith("project_")
     return "BOM (a table ecadlib wrote)" if re.fullmatch(FOLDERS, top) and not project else ""
 
 
@@ -3263,13 +3264,15 @@ def local_footprint(index, ln, pkg, sym_fp=""):
         pkg, cls.group(0) if cls else "", hint=f"{cell} {ln.get('description', '')}", **skip)
 
 
-def triage(lines, index, provs, http, shared=None):
+def triage(lines, index, provs, http, shared=None, progress=None):
     """shared: {line number in `lines` (1-based): designator-on-two-lines note}, for a caller that triages a BOM a line
     at a time (the web UI and MCP report progress per line) and so must work them out on the whole BOM; None = from
-    `lines`."""
+    `lines`. progress(done, total, label) is called before each line (and may raise to stop)."""
     rows = []
     dup = shared_designators(lines) if shared is None else shared
     for i, ln in enumerate(lines, 1):
+        if progress:
+            progress(i - 1, len(lines), ln.get("mpn") or ln.get("value") or ln.get("designator", ""))
         if ln.get("dnp"):
             rows.append({"line": i, "designator": ln.get("designator", ""), "qty": ln.get("qty", ""),
                          "mpn": ln.get("mpn", ""), "manufacturer": ln.get("manufacturer", ""), "lcsc": ln.get("lcsc", ""),

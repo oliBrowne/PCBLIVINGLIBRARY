@@ -19,7 +19,7 @@ def _ws_with_rules(tmp_path, monkeypatch, workspace=None):
     plan.write_text("[]", encoding="utf-8")
     seen = []
     monkeypatch.setattr(Workspace, "_altium365_push",
-                        lambda self, bom, url, dry_run, lib_plan: seen.append((url, dry_run)) or {"ok": True})
+                        lambda self, bom, url, dry_run, lib_plan, rules, agreed=None: seen.append((url, dry_run)) or {"ok": True})
     return ws, seen
 
 

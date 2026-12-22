@@ -4034,21 +4034,29 @@ class Run:
             if own[1].endswith(ASSISTANT_PDFS):    # what it confirms waits for a person unless ecadlib got it itself
                 from . import ds_assistant as DA
                 ask = DA.unvouched(DA.root(self.out), own[1].split(" in your assistant's ")[0], own[0], st.get("maker"),
-                                   [u for u, _ in D.datasheet_urls(item, ln, row, st["found"])])
+                                   DA.own_links(D.datasheet_urls(item, ln, row, st["found"])), mpn)
                 if ask and ask not in st.setdefault("verify", []):
                     st["verify"].append(ask)
             return own
         urls = D.datasheet_urls(item, ln, row, st["found"])   # (--offline: the PDF store reads its cache only)
         if not urls:
             return None, None
-        linked = []
+        linked, data = [], None
         for url, where in urls[:self.PDF_LINKS]:
             try:
-                data, _ = self.pdfs().fetch(url, where, part=mpn, handoff=False, mpn=mpn)
-                return data, url
+                data, prov = self.pdfs().fetch(url, where, part=mpn, handoff=False, mpn=mpn)
+                prov = dict(prov, where=where)
+                break
             except Exception as e:                 # a refused or broken link: the next one
                 linked.append({"url": url, "where": where, "error": str(e)})
-        return self.archived_pdf(mpn, linked)
+        if data is None:
+            data, url = self.archived_pdf(mpn, linked)
+            prov = {"where": dict(urls).get(url), "archived": {"of": url}}
+        from . import ds_assistant as DA
+        ask = data is not None and DA.bom_link(prov, st.get("maker") or (ln or {}).get("manufacturer"), data, mpn)
+        if ask and ask not in st.setdefault("verify", []):
+            st["verify"].append(ask)
+        return data, url
 
     def package_pdf(self, item, ln, row, st):
         """The PDF package_unconfirmed asks: the very one the land was read from, else this part's (datasheet_pdf)."""
@@ -7208,13 +7216,14 @@ def handoff_says(reader, progress):
 def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_index=False, allow=(), offline=False,
         cache="out/http_cache", rate=0.5, providers=None, http=None, api_key=None, log=print, gen_step=True,
         rules=None, user=None, datasheet_batch=False, reader=None, progress=None, reason="",
-        generated=()):
+        generated=(), lookup=None):
     """Whole pipeline; returns the plan items. datasheet_batch: parts that reach the datasheet source are read as one
     Message Batch after every other source ran (reader: a ready datasheet.Reader, e.g. for --no-wait / --estimate). refresh: None = resume, [] = redo all, [names] = redo those.
     rules: library rules (a loaded dict or a path); None uses the ecadlib.toml found from `out` (defaults when none).
     sources: None = the rules' [sources] order. user: who gives the --allow (default: approvals.identity()); reason:
     why (recorded with the user in the ledger: release_check.record_allow).
-    progress: a term.Progress-like object (start(name) / done(name, status, detail)) for the per-part line."""
+    progress: a term.Progress-like object (start(name) / done(name, status, detail)) for the per-part line.
+    lookup: progress(done, total, label), called before each line is looked up; raising there stops the run."""
     out = Path(out)
     rules = RU.resolve(rules, out)
     lines, mapping = T.read_bom(bom, RU.bom_columns(rules))       # first: an unreadable BOM writes nothing
@@ -7251,7 +7260,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     index = KiCadIndex(libs, generated=generated)    # generated: those of libs that are the workspace's own footprints
     from . import plugins as PL                      # providers: None = [providers] order, else P.DEFAULT_ORDER
     provs = [c(http) for c in PL.select(providers, rules, default=P.DEFAULT_ORDER)]
-    rows = T.triage(lines, index, provs, http)
+    rows = T.triage(lines, index, provs, http, **({"progress": lookup} if lookup else {}))
     T.write_reports(rows, mapping, provs, http, out / "triage", bom)
     t_build = time.time()
     TI.record(out, "triage", t_run, t_build, new_run=True, bom=Path(bom).name, lines=len(lines))
@@ -7263,6 +7272,12 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     from .altium_export import prior_names           # a part keeps its name when a line is added above it
     items = A365.plan(lines, pd.DataFrame(rows, dtype=str).fillna("") if rows else None, rules=rules,
                       prior=prior_names(old.values()))
+    from . import ds_assistant as DA
+    from .approvals import plan_workspace
+    theirs = DA.assistant_bom(bom, plan_workspace(plan_f))    # its datasheet links are the assistant's choice
+    DA.mark_bom(plan_f, theirs)                      # (approvals._policy_elsewhere)
+    for it in items if theirs else ():               # (datasheet.datasheet_urls)
+        it["bom_from"] = "assistant"
     from . import change_gate as CG                  # change control: released parts are compared with their ledger head
     gate = CG.Guard(out, "librarian", rules=rules, user=user, log=log)
     gate.begin(list(old.values()))
@@ -7300,11 +7315,13 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         own_symbol_ref(it, ln, str(row.get("src_description") or ""))   # before a resumed part is skipped: the same
         #                                                                 Library Ref as when built
         redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed
+        was = old.get(it["name"]) or {}             # (a part only change control holds waits for a person, not for a build)
         if not redo and st and st.get("key") == fpr and _done(st, out) and (why := built_anew(st, ln, index) or (
-                "its pads were edited by hand" if FE.unbuilt(edit_of(it), st) else "")):
+                "its pads were edited by hand" if FE.unbuilt(edit_of(it), st) else "") or (
+                "a BOM of yours gives its datasheet link now" if not theirs and was.get("status") == "held" and any(
+                    DA.LINK_LINE in str(x) for k in ("verify", "review") for x in st.get(k) or ()) else "")):
             log(f"  {it['name']}: {why}: built again")
             redo = True
-        was = old.get(it["name"]) or {}             # (a part only change control holds waits for a person, not for a build)
         held = bool(st) and was.get("status") == "held" and \
             not all(str(h).startswith(RC.CHANGE_HOLD) for h in was.get("hold_reasons") or [""])
         answered = held and never and heard         # built while the part search failed

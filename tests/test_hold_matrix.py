@@ -698,6 +698,7 @@ PADS = "a whole run holds such a read earlier, as datasheet.read_held (rows abov
 LATER = "said when a plan uses the files of a run that did not release them: tests/test_audit1221_held_parts_out.py"
 NEEDS_SHEET = "needs a data sheet that draws such a package: "
 OPEN_PR = "came with a pull request that was open when this table was written: its own tests cover it"
+ASSISTANT = "needs a datasheet or a link an assistant gave: tests/test_mcp_evidence_1222.py, tests/test_mcp_handed_pdf_1222.py"
 NO_ROW_YET = {
     "padtable.no_pin1": PADS, "padtable.overlap": PADS, "padtable.duplicate": PADS, "padtable.symbol_waits": PADS,
     "padtable.other": PADS,
@@ -740,15 +741,15 @@ NO_ROW_YET = {
     "approval.changed": "said by the push to Altium 365: tests/test_approvals.py",
     "dedupe.duplicate": "a status of its own, duplicate: tests/test_dedupe.py",
     "plan.old_status": "read from an old plan, not built: tests/test_fix1026_exports.py",
-    "datasheet.handed_over": OPEN_PR, "ds.assistant_pdf": OPEN_PR, "librarian.assistant_pick": OPEN_PR,
+    "datasheet.handed_over": ASSISTANT, "ds.assistant_pdf": ASSISTANT, "datasheet.assistant_link": ASSISTANT,
+    "ds.assistant_link": ASSISTANT, "datasheet.sibling": ASSISTANT,
+    "librarian.assistant_pick": "needs a choice over MCP: tests/test_mcp_choice_1222.py",
     "datasheet.land_in_notes": "needs a read whose notes give the maker's land: tests/test_land_in_notes_1222.py",
     "datasheet.other_maker": OPEN_PR, "ds.other_maker": OPEN_PR, "librarian.symbol_hidden": OPEN_PR, "librarian.symbol_pins": OPEN_PR,
-    "datasheet.assistant_link": OPEN_PR, "datasheet.sibling": OPEN_PR, "ds.assistant_link": OPEN_PR,
 }
 # codes of changes on their way, which this ecadlib may not have yet: a row for one waits until it has it. Empty this set
 # when they are all in
-COMING = {"datasheet.other_maker", "ds.other_maker", "librarian.symbol_hidden", "librarian.symbol_pins", "datasheet.assistant_link",
-          "datasheet.sibling", "ds.assistant_link"}
+COMING = {"datasheet.other_maker", "ds.other_maker", "librarian.symbol_hidden", "librarian.symbol_pins"}
 
 
 def failures(check, args):

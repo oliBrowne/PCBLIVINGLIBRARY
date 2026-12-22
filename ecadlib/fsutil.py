@@ -8,7 +8,7 @@ On Windows a rename over a file that another process has open (the web UI readin
 search indexer) fails with PermissionError for as long as it is open, where the old in-place write worked: replace()
 retries for a few seconds before giving up."""
 import contextlib, json, os, re, threading, time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 
 class StateError(ValueError):
@@ -189,6 +189,17 @@ def read_ini_text(path):
         return data.decode("cp1252"), "cp1252"
     except UnicodeDecodeError:
         return data.decode("latin-1"), "latin-1"      # any byte, written back unchanged
+
+
+def network_path(p, base=""):
+    """Whether p names another computer's share (\\\\host\\share, //host/share, file://host/...). Only looked at, never
+    opened: on Windows even asking whether such a file exists offers this person's sign-in to that computer, so a project
+    somebody else made must not choose it (audit 2026-12-21, SEC-7). Not the share that project was itself opened from
+    (base: the folder the file naming p is in, absolute)."""
+    s = str(p or "").strip()
+    share = PureWindowsPath(s).drive.casefold()
+    return bool(re.match(r"[\\/]{2}|[\\/]\?\?[\\/]|file:[\\/]{2}[^\\/]|file:[\\/]{4}", s, re.I)) and \
+        not (share and share == PureWindowsPath(str(base)).drive.casefold())
 
 
 _HELD = threading.local()                # plan.lock folders this thread holds (plan_lock is re-entrant per thread)

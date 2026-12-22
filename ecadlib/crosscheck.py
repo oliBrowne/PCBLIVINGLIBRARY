@@ -1350,7 +1350,9 @@ def second_read(reader, job, first, first_pins, model, own_only=False, scope="re
     lists before they are compared. A ball the one read names and the other does not is still a disagreement."""
     from . import datasheet as D
     cm = (reader.cfg.get("cross_check_model") or "").strip() or model
-    rec = {"source": "second read", "against": f"second read ({cm})", "model": cm}
+    own = getattr(reader, "assistant", None) is not None        # reader = "assistant": no model is asked
+    rec = {"source": "second read", "against": f"second read ({'your assistant' if own else cm})",
+           "model": "assistant" if own else cm}
     if own_only:
         first_pins = [(n, s) for n, s in first_pins or () if not D._named_as_ball(n, s)]
 
@@ -1378,8 +1380,10 @@ def second_read(reader, job, first, first_pins, model, own_only=False, scope="re
     except Unavailable as e:
         rec.update(status="unchecked", why=str(e), compared=[], agreed=[], disagreed=[], not_compared=[])
         return rec
-    if via == "assistant":                            # reader = "assistant": no model was asked
+    if via == "assistant":
         rec.update(against="second read (your assistant)", model="assistant")
+    elif own:                                         # (a model's answer, cached before your assistant took over)
+        rec.update(against=f"second read ({cm})", model=cm)
     rec.update(got, pages=note, via=via)
     if instr:
         rec["embedded_instructions"] = instr[:5]

@@ -472,9 +472,12 @@ def validate(raw, where="ecadlib.toml"):
         _err(where, "footprint.density", f"= {fp['density']!r}: must be L, N or M (IPC-7351 least / nominal / most)")
     for k, v in (raw.get("layers") or {}).items():
         try:
-            layer_id(v)
+            i = layer_id(v)
         except ValueError as e:
             _err(where, f"layers.{k}", f"= {v!r}: {e}")
+        if i not in DRAWING_LAYERS and (k, i) != ("courtyard", NAMED_LAYERS["keepout"]):
+            _err(where, f"layers.{k}", f"= {v!r}: a drawing goes on an overlay or a mechanical layer (TopOverlay, "
+                                       "Mechanical1 to Mechanical16), not on copper, paste or solder mask")
     for s in (raw.get("sources") or {}).get("order", []):
         if s not in SOURCES:
             _err(where, "sources.order", f"has {s!r}: sources are {', '.join(SOURCES)}")
@@ -651,6 +654,7 @@ def is_default(rules, section, key=None):
 # ------------------------------------------------------------------ layers
 NAMED_LAYERS = {"topoverlay": 33, "bottomoverlay": 34, "toppaste": 35, "bottompaste": 36, "topsolder": 37, "bottomsolder": 38,
                 "toplayer": 1, "bottomlayer": 32, "keepout": 56}
+DRAWING_LAYERS = {33, 34, *range(57, 73)}      # what [layers] may name: drawn on copper, paste or mask, it is in the board
 
 
 def layer_id(name):

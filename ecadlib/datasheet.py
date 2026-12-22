@@ -4733,7 +4733,10 @@ def datasheet_urls(item=None, ln=None, row=None, found=None):
     """Datasheet links to try, best first, each with where it came from: the BOM's datasheet column, the link an official
     part API gave in triage (Nexar / DigiKey / Mouser), the plan's
     ComponentLink2URL / Datasheet, one a source found (KiCad symbol Datasheet property, EasyEDA lcsc.url),
-    LCSC's datasheet URL pattern for the part's LCSC number, then the maker's own URL pattern (MAKER_URLS)."""
+    LCSC's datasheet URL pattern for the part's LCSC number, then the maker's own URL pattern (MAKER_URLS).
+    A link only a BOM uploaded over MCP gives (item["bom_from"], librarian.run) says so (ds_assistant.BOM_LINK), and
+    comes after the others when it is on neither the maker's nor a distributor's site."""
+    from . import ds_assistant as DA
     par = {p["name"]: p["value"] for p in (item or {}).get("parameters", [])}
     fd = (found or {}).get("datasheet") or ("", "")
     cands = [((ln or {}).get("datasheet"), (ln or {}).get("datasheet_from") or OWN_LINK[0]), ((row or {}).get("src_datasheet"), f"{(row or {}).get('src') or 'part source'} datasheet link"),
@@ -4747,6 +4750,12 @@ def datasheet_urls(item=None, ln=None, row=None, found=None):
     mpn = (ln or {}).get("mpn") or par.get("Manufacturer Part Number") or (row or {}).get("mpn") or (row or {}).get("src_mpn")
     maker = (ln or {}).get("manufacturer") or par.get("Manufacturer") or (row or {}).get("manufacturer")
     cands += maker_urls(mpn, maker, [str(u or "").strip() for u, _ in cands])
+    if (item or {}).get("bom_from") == "assistant":    # (the plan's own two parameters hold the BOM's link as well)
+        same = lambda u: api_url(clean_url(u))
+        bom = ("BOM", DA.BOM_LINK, "BOM (a table ecadlib wrote)", "LCSC datasheet link", "plan Datasheet")
+        known = {same(u): w for u, w in reversed(cands) if u and w not in bom}     # another source gives this link too: its
+        cands = [(u, known.get(same(u), DA.BOM_LINK) if w in bom else w) for u, w in cands]
+        cands.sort(key=lambda c: c[1] == DA.BOM_LINK and not DA.vouched_site(clean_url(c[0]), maker))
     out, seen = [], set()
     for u, w in cands:
         u = clean_url(u)
@@ -6833,7 +6842,7 @@ class Reader:
                 # the file's name alone (review 2026-11-23: another part's PDF under this part's name was read, and the
                 # land text, the pin table and the second read all then agreed with that same wrong PDF)
                 bad = self._not_this_part(data, mpn or part)
-                ask = DA.unvouched(self.assistant, prov["local"], data, maker, [u for u, _ in urls])
+                ask = DA.unvouched(self.assistant, prov["local"], data, maker, DA.own_links(urls), mpn or part)
                 if ask and not bad:
                     prov["handed_over"] = ask
                 if bad and bad[0] == "other":         # a notice or certificate: nothing of the part to read
@@ -6929,6 +6938,10 @@ class Reader:
                     lv, why = DR.levels(texts, self.page_budget, part, package, n, self._page_marks(data, src_hash))
             sent = sorted({p for L in lv if isinstance(L, list) for p in L}) or (list(range(1, n + 1)) if n and n <= 40 else [])
             tables = DR.dim_tables(data, sent, texts) if texts and sent and not pages else None
+        from . import ds_assistant as DA
+        ask = data is not None and not prov.get("local") and DA.bom_link(prov, maker, data, mpn or part)
+        if ask:
+            prov["bom_link"] = ask
         prov["attempts"] = attempts
         if note:                                      # said where the person is told to save the PDF (refused_line)
             prov["folder_note"] = note
@@ -7619,6 +7632,8 @@ class Reader:
                                                 "no other link gave a PDF") + "): check it is this part's datasheet"))
         if job["prov"].get("handed_over"):
             res["needs_review"].append(coded("ds.assistant_pdf", job["prov"]["handed_over"]))
+        if job["prov"].get("bom_link"):
+            res["needs_review"].append(coded("ds.assistant_link", job["prov"]["bom_link"]))
         if job["prov"].get("local") and re.search(r"\((?:a family datasheet|named for another part number)", str(job["prov"].get("where"))):
             res["needs_review"].append(coded("ds.from_folder", f"datasheet from your folder: {job['prov']['where']}; "
                                              "check it covers this part"))

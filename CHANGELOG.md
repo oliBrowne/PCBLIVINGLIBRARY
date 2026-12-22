@@ -7,6 +7,74 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Security
+
+- Over MCP, a symbol or footprint your assistant picks (`choose_part`) no longer releases a held part: the part is
+  built with it and waits until you release it or pick that half yourself, also after a re-run. Any candidate could be
+  put on a part never released before, and the part went ready.
+- Your assistant's second read can no longer be edited to agree once it was compared and disagreed (the same for a pin
+  drawing read). A corrected first read gets one new second read instead.
+- A part read from a datasheet PDF your assistant handed over (`put_datasheet`, or a file it saved) waits for you to
+  check the PDF, unless ecadlib downloaded it itself from the part's own link or its maker's site.
+- One yes on the ecadlib page now starts one call over MCP, also when two calls or two servers use it at the same
+  moment (a paid run could start twice). At most 50 requests wait for you in a workspace; after that the assistant is
+  told to wait for your answers.
+- Your yes to a paid read asked for over MCP names the parts and pays for those only. It used to pay for a read of
+  other parts of the same BOM up to the same amount.
+- MCP `altium_put_in` asks you on the ecadlib page before it writes your Altium library folder. It wrote the parts
+  there first, and Altium's own question came after. The ecadlib menu in Altium works as before.
+- MCP `save_rules` asks you on the ecadlib page before it saves a changed BOM column map (`[bom.columns]`): another
+  column for the part number could release a held part. The page shows the old and the new columns.
+- MCP `save_rules` no longer takes a parameter default that would give every part a datasheet link, a part number or a
+  maker, also when a rename in `[parameters.names]` makes it one: that released a part read from the wrong datasheet.
+- `[layers]` in `ecadlib.toml` takes only overlay and mechanical layers (KeepOut too for the courtyard). A drawing on
+  copper, paste or solder mask is now an error when the file is read; it used to end up in the board.
+- The question before an assistant's footprint is saved lists each pad's number and place and every value the footprint
+  was made from. A land with its pad numbers turned by one place used to read the same as the right one. A 3D model on
+  a network path (`\\host\share`) is refused over MCP.
+- MCP `altium_dblib_sync`: a confined server (the default over HTTP) reads and writes a library folder only inside the
+  workspace or a `--lib` folder; the question names the Windows folder (`win_dir`) the `.DbLib` will point to; a
+  network share there is refused.
+- MCP file arguments, and file names inside a project in the workspace, that point to another computer
+  (`\\host\share`, `//host/share`) are refused before anything asks for the file: Windows would offer that computer
+  your sign-in. A network folder you gave the server yourself (`--workspace`, `--lib`) still works.
+- The datasheet's text in `assistant_read` stands between markers made new for each answer, so a line planted in a PDF
+  can no longer end the block and read as instructions.
+- Two texts said that parts wait for your sign-off when no rule asks for one (the `bom_to_library` prompt and the
+  Claude Desktop bundle's description). They now say when a part waits for you.
+- The ecadlib dialog in Altium says when your AI assistant built the job that waits (rebuild the menu to get it).
+- "Add to Claude Code" on the setup page never runs a `claude` program found in the current folder, only one on PATH.
+- The same for a datasheet link in a BOM your assistant uploaded (`upload_bom`): such a link is trusted only when it is on
+  the maker's or a distributor's site (not its forum), or a part search or KiCad gives the same one. Otherwise the part waits for you. A
+  BOM you upload on the page or give by its path works as before. A table ecadlib
+  wrote in the workspace counts as your assistant's too when your assistant runs it as a BOM.
+- A datasheet your assistant chose (`put_datasheet`, or a link to the maker's site in a BOM it uploaded) that is headed by
+  a sibling part's number waits for you, also when it came from the maker's site.
+- A rejection is no longer lost when the part's line leaves the BOM for one run, or the BOM is uploaded under another
+  name: it holds the same part (part number and maker) in every BOM of the workspace until the person who rejected it
+  approves, and the hold says which BOM's library it was recorded in. In a BOM your assistant uploaded, another maker's
+  name or a packing tail (`/NOPB`) does not make it another part. Approvals and releases do not carry over.
+- An `approvals.json` in the workspace folder now covers every BOM of the workspace. When a BOM your assistant uploaded
+  has no sign-off policy but another BOM of the workspace has one, its parts wait and say how to settle it, so a BOM
+  uploaded under a new name no longer goes round the policy. Your own BOMs are not affected.
+- A yes to an install, a library sync, an export of held parts or a column map stays good when the call fails midway
+  (Altium had the file open): the same call needs no second answer. A yes to a paid run is used up either way.
+- Merging duplicates on the page or over MCP (`find_duplicates`) leaves a held part's files alone: pointed at another
+  part's file, a part held for its own one (missing, or failing a check) went ready.
+- MCP `altium365_push` asks you on the ecadlib page before each real push to Altium 365, showing the workspace, the
+  parts it sends and the parts left out. It sends only the parts you saw. It used to push on the assistant's word. The
+  ecadlib menu in Altium and the command line work as before.
+- Links and file names hidden in a project, plan or library somebody sent you no longer make ecadlib read, copy or
+  overwrite your own files: the export or the workspace stops and names the file.
+- Python files lying in a project's folder are not run when the Altium or KiCad menu or your assistant starts ecadlib,
+  and Claude Code, Codex and Windows' own `cmd.exe` are never looked up in the current folder.
+- A datasheet link you did not write into a BOM yourself (from a part search, an assistant, a table ecadlib wrote) is
+  refused when it points into your own network, also in the spellings that got past the check before.
+- Your Mouser key, your sign-ins and the page's own key are not sent on to another server by a redirect, and the page's key
+  goes only to a program that proves it is your own ecadlib. `ecadlib keys` never prints a word that may be the key.
+- The commands ecadlib prints for you to copy treat a file or folder name as one word, so a name somebody else gave a
+  folder cannot run in your shell.
+
 ### Changed
 
 - **The website shows what really happens.** The front page now has the numbers of the 21 December live run (81 of 110
@@ -24,16 +92,31 @@ a minor release may change command-line options and file formats.
   and any word beside the package's name that ecadlib does not know ("SMA, flat leads", "SOIC-8 EIAJ").
 - **The website's opening animation is 30 % shorter**: 6 screens of scrolling on a laptop, not 8.5. The first and last
   screen and the moves between the beats lost the most, the six steps about a fifth.
-
-### Security
-
-- Over MCP, a symbol or footprint your assistant picks (`choose_part`) no longer releases a held part: the part is
-  built with it and waits until you release it or pick that half yourself, also after a re-run. Any candidate could be
-  put on a part never released before, and the part went ready.
-- Your assistant's second read can no longer be edited to agree once it was compared and disagreed (the same for a pin
-  drawing read). A corrected first read gets one new second read instead.
-- A part read from a datasheet PDF your assistant handed over (`put_datasheet`, or a file it saved) waits for you to
-  check the PDF, unless ecadlib downloaded it itself from the part's own link or its maker's site.
+- **The advice on a held part works, and is the same everywhere.** The page, the release check, `ecadlib review`, your
+  assistant and the Altium and KiCad windows now give one cause and one next step for a hold, in the same words. A
+  column of values read as part numbers, an order number, a cell that holds the whole line and a package KiCad has under
+  a near name each get their own sentence. "Release it anyway" is offered only where that is a right answer: not for a
+  part without a symbol or footprint, nor where pins and pads do not match.
+- With "No AI" set in ecadlib's settings no folder and no assistant's tool asks for paid reads any more; a folder whose
+  `ecadlib.toml` had no `[ai]` section did.
+- The last traces of the shared store of checked parts are gone. `[store]` in `ecadlib.toml`, or `"store"` in
+  `[sources] order`, is refused like any unknown name (0.4.2 still let it pass with a note). No release ever had the store.
+- The accuracy gate fails when a part that was held is now released, not only when a right part goes wrong, and the
+  scoreboard builds 22 made-up wrong parts and fails when one is released. Every reason that can hold a part has a test
+  with a good part that has just that wrong, or says which other test covers it.
+- **A held part leaves by no way.** The files of a librarian run leave only through the run's own `plan.json`, in every
+  command, on the page and over MCP. `altium-pkg` on a run's folder or its `models/` packs that plan: held parts stay out
+  and are listed with the reason. `altium365 plan --models` is for your own libraries; on a run or a copy of its files it
+  names the push command, and its `--unchecked` is gone. Library files ecadlib wrote that no run vouches for (older plans,
+  copies) are held until you release the part by name: `ecadlib release-check PLAN --allow PART --reason "why"`. An
+  Altium 365 release needs a librarian run for the BOM.
+- **`dblib-sync` changes only its own cells in the parts workbook.** Your sheets, columns, notes, pictures, formulas and
+  labels stay as they are (the whole workbook used to be written anew). A part that changes category takes your cells
+  along, and a dated copy is kept before text of yours is written over.
+- A part that was delivered and is held now is named by every sync and package, with what to do about the copy that is
+  still in the library.
+- Libraries from older versions sync again. A part whose Altium copper an older version drew wrongly is held, with the
+  commands that renew it.
 
 ### Fixed
 
@@ -298,6 +381,36 @@ a minor release may change command-line options and file formats.
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
 - A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
   with that place left out: it stays a failed read.
+- Over MCP (stdio), a ping, the tool list or a quick call is answered at once while a slow call runs. Each used to wait
+  behind it for up to 45 seconds, and a client could give up on the server. Calls sent together now run together, so a
+  script that needs one call's result for the next must wait for it.
+- Over MCP, a call that changes a BOM another call is changing waits its turn (up to `--wait` seconds) and then runs,
+  instead of being refused at once. Your assistant can save its answer to a datasheet read while a run goes on.
+- An answer over the MCP server's `--max-chars` is now always whole JSON: one page of its long list, with `cut` saying how
+  many of how many are shown and how to get the rest (`job_status` with the job's id and `offset`; nothing runs again).
+  On a 998-part BOM most lists were cut into broken JSON, and parts after the cut looked absent. `held_parts`,
+  `approval_status`, `release_check`, `triage_bom`, `datasheet_estimate`, `cross_checks` and `parity` take `offset` and
+  `limit` too.
+- The MCP server's instructions fit in 2 KB (they were 3.5 KB, and some clients cut the end off), with the rules on money,
+  approval and data first. Details moved to the descriptions of the tools they are about.
+- A wrong BOM path is said as that ("BOM not found", with the BOMs of the workspace), not as "no librarian plan".
+- `assistant_reads` lists a second read that was not used (the first read's pad table copied, another part's answer) in
+  `not_built`, with why and what to do. It used to say that nothing waits.
+- `assistant_reads`, `librarian_run` and `release_check` name the parts that only your assistant's own two reads confirm
+  (`released_on_your_reads`), so you can look at them. `needs_person` now counts the parts that wait for you (held or
+  waiting for a sign-off); ready parts with a note are in `ready_with_notes`.
+- A second read your assistant still owes is called "second read (your assistant)" in a part's notes, not by a model's name.
+  Its request says that the answer has no page numbers and no null, and a read's `package_hint` is empty when it was
+  only the part's own name.
+- `edit_footprint` says which way x and y go (y down, as in KiCad), and the footprint candidates of a part no longer
+  start with a heatsink, a mounting hole or a test point unless the part's own words name one.
+- "Add to Claude Desktop / Claude Code / Codex" starts the installed `ecadlib` command, not `python -m ecadlib`: in a
+  project folder with a file such as `requests.py`, that file ran and the server did not start.
+- A librarian run over MCP or on the page can be stopped, and shows which part it is on, while the BOM is being looked up.
+- The Claude Desktop extension no longer makes a folder named `${DOCUMENTS}` when its workspace was left unset, a settings
+  file that is a link stays one, and a read-only settings file is left alone.
+- Two libraries installed into KiCad at the same moment (`ecadlib kicad-install`, MCP `kicad_install`) both stay: one
+  could overwrite the other's entry and both said installed.
 - CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
   macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
 - Claude Opus 5.6 and Fable 5.2 have a price, so a dollar limit works on them instead of refusing every read. When one
@@ -313,6 +426,23 @@ a minor release may change command-line options and file formats.
   listing ties the part number to that package. Maker part numbers of 4, 5, 8 or 9 digits (Würth, Molex, Keystone) are no
   longer taken for a chip size and let through. A package code no longer confirms a land with another lead count than
   the listing's. A listing confirms by its measurements too (SMD cans, crystals), and either KiCad land of SOT-223.
+- `ecadlib project check BOARD.PrjPcb` works. It stopped with an internal error since the first day.
+- Makers' datasheets download again on a company network, a VPN or behind a proxy that gives internet sites private
+  addresses. To tell such a network from your own, ecadlib also looks up the address of `www.iana.org`.
+- A second board's datasheet batch no longer replaces the first board's library: it gets a folder of its own.
+- A BOM with a very long file name gets its folder and report instead of an error, and a PDF page of any size is drawn
+  within about 1 GB of memory.
+- A run says when the JLCPCB / LCSC search did not answer, and when part numbers stand in the Value column.
+- Curved, cut and slanted pads reach Altium as the copper they are in KiCad, and so do the copper round an unplated hole,
+  uneven circles, and shifted or smaller mask and paste openings. What cannot be written for Altium (copper text, curves
+  and zones, a pad with another shape on its back, a piece of a pad that does not reach it) holds the part.
+- A drawn symbol whose pins changed places among themselves, or a ball map that is mirrored, turned or has two balls
+  exchanged, is held. A small change of the paste ratio only gives a note. Raspberry Pi Pico footprints are released again.
+- A row of the BOM that names nothing no longer stops the whole library from being delivered.
+- A sync that was stopped midway is finished by the next one. A newer footprint reaches a library Altium built also when
+  its `.ecadstate` file is gone. A column heading with a line break or a `|` no longer damages the `.DbLib`, and a
+  damaged one is repaired.
+- A librarian's `plan.json` is no longer written over by another command, and a second plan in its folder is refused.
 
 ## [0.4.2] - 2026-12-21
 

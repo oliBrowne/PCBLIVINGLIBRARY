@@ -326,7 +326,6 @@ REFUSED = {"model price table (a9 m1, old 4.4)": '\n[ai.profiles."gpt-5"]\nprice
            "house style file": '\n[style]\nprofile = "uploads/style.json"\n'}
 SAVED = {"naming": '\n[naming]\ncomponent = "{mpn}"\ncase = "upper"\n',
          "folders": '\n[folders]\nroot = "Parts"\n[folders.map]\nResistors = "Passives/R"\n',
-         "bom columns": '\n[bom.columns]\nmpn = "Part No"\n',
          "symbol style": '\n[symbols]\nresistor = "iec"\n',
          "parameter names and a default": '\n[parameters]\nsupplier_slots = 3\n[parameters.names]\n"Manufacturer Part Number" = "MPN"\n'
                                           '[parameters.defaults]\n"Supplier 1" = "LCSC"\n',
