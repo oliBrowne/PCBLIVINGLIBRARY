@@ -2014,7 +2014,7 @@ class Run:
         try:
             v = self.maker_drawings(st, item, ln, row, mpn, land, *([job or {}] if read else []))
             if "lands" in v:
-                v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), v)
+                v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), v, named=not read)
         except D.AssistantPending as e:
             v = {"status": "waiting", "why": [str(e)]}
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part

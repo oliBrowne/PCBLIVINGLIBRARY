@@ -140,6 +140,30 @@ cross_check_model = ""      # "" = the model that made the first read
 - The single-read CLI (`ecadlib datasheet PDF --part`) is not cross-checked; the librarian and the eval are.
 - Workspace `cross_checks(bom)` and MCP tool `cross_checks` list agreed / disagreed / unchecked parts of a librarian plan.
 
+**Pads against the maker's drawing.** Two reads can make the same mistake, and a KiCad footprint picked by its name
+was never compared with the datasheet. So before a part is released, one more look (`ecadlib.drawing_read`) gets pictures
+of the pages that draw the land and the package, the part number and the package name, and nothing about the pads that were
+built. It copies each printed dimension with what it measures. `ecadlib.drawing_check` then compares them in code.
+
+| The drawing says | Pads built from a read | KiCad footprint picked by name |
+|---|---|---|
+| the pads are the maker's printed copper | released | released |
+| every lead lies on its pad, no land printed | released | released |
+| every lead lies on its pad, the printed land differs | **held** | released |
+| a lead misses its pad, or another number of pads | **held** | **held** |
+| the printed land differs, leads could not be compared | **held** | **held** when more than 0.3 mm away, or when the distance is not known; else released with a warning |
+| nothing to compare (no key, no PDF, no drawing) | **held** | released with a warning |
+
+```toml
+[datasheet]
+pad_drawing_check = "auto"  # "auto" (default) | "off"
+```
+
+- It is one more request for each part it applies to, with up to 5 page pictures. It is cached, and it counts against `max_cost_usd`. A part
+  that something else already holds is not asked about.
+- It does not cover chip resistor and capacitor sizes, footprints from the built-in tables of standard packages, or leads
+  that go through the board. It does not compare which pin is on which pad: the pin checks do that.
+
 **Repeatable runs.** `[ai] temperature = "auto"` (default) sends `temperature 0` (plus a fixed `seed` on
 OpenAI-compatible endpoints) only to models known to accept it. Recent Claude models (Opus 5.x / 4.7+, Sonnet 5.x)
 and reasoning models (gpt-5, o-series, `*reasoner*`) get no sampling parameters, so **a default Claude request is

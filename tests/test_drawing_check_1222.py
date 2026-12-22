@@ -356,6 +356,25 @@ def test_rows_of_unequal_length_need_their_pins_compared(monkeypatch):
     assert land_drawn(monkeypatch, [], pads=qfn(), spec=dict(spec, pin_count=16))[1] == 1
 
 
+def test_a_land_page_gives_a_named_footprint_the_pitch_and_thermal_pad_its_outline_leaves_out():
+    land = dict(SOIC_LAND, dims=SOIC_LAND["dims"][:3] + [dim("centres", H, 5.0)])         # (other copper than the footprint's)
+    read = lambda land, out: {"status": "read", "lands": [land], "outlines": [out]}
+    no_pitch = without(SOIC_LEADS, 3)
+    named = DC.verdict(soic(), read(land, no_pitch), named=True)
+    assert (named["status"], named["land"]) == ("leads", "differs")
+    assert DC.verdict(soic(), read(land, no_pitch))["status"] == "unproven"               # never for pads built from a read
+    assert DC.verdict(soic(pitch=1.0), read(land, no_pitch), named=True)["status"] == "differs"
+    for bad in (dict(land, for_part="unclear"), dict(land, generic=True), dict(land, unit="in"),
+                dict(land, dims=land["dims"] + [dim("pitch", H, 2.54)])):                 # not surely this part's one pitch
+        assert DC.verdict(soic(), read(bad, no_pitch), named=True)["leads"] == "unproven", bad
+    ep = dict(land, pads_drawn=9, dims=land["dims"] + [dim("exposed_size", H, 2.0), dim("exposed_size", V, 3.0)])
+    out = dict(SOIC_LEADS, pads_drawn=9)
+    assert DC.verdict(soic(ep=(2, 3)), read(ep, out), named=True)["status"] == "leads"
+    assert DC.verdict(soic(ep=(2, 3)), read(ep, out))["status"] == "differs"
+    assert DC.verdict(soic(ep=(1, 1.5)), read(ep, out), named=True)["status"] == "differs"   # a thermal pad far too small
+    assert DC.verdict(soic(ep=(2, 3)), read(dict(land, pads_drawn=9), out), named=True)["status"] == "differs"
+
+
 if __name__ == "__main__":
     import sys
     from tests import run_all

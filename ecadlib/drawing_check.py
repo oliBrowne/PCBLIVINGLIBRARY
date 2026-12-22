@@ -486,6 +486,25 @@ def _whole(found):
     return out
 
 
+def _from_lands(outlines, lands):
+    """This part's outline drawings with the pitch and the thermal pad's size its land drawing prints and they do not (Sensirion
+    gives the centre pad on the land only). Only for a footprint taken by its name, which the land did not make. A land in
+    another unit, a series' land, one not said to be this part's, or one with two pitches gives nothing."""
+    out = []
+    for d in outlines:
+        have, dims = {x.get("kind") for x in d.get("dims") or ()}, list(d.get("dims") or ())
+        for o in lands if d.get("for_part") == "yes" else ():
+            if o.get("for_part") != "yes" or o.get("generic") or o.get("unit") != d.get("unit"):
+                continue
+            pitch = [x for x in o.get("dims") or () if x.get("kind") == "pitch"]
+            if "lead_pitch" not in have and len({(x.get("value"), x.get("min"), x.get("max")) for x in pitch}) == 1:
+                dims.append(dict(pitch[0], kind="lead_pitch", axis=None))
+            if "exposed_size" not in have:
+                dims += [x for x in o.get("dims") or () if x.get("kind") == "exposed_size"]
+        out.append(dict(d, dims=dims))
+    return out
+
+
 def _judge(pads, found, one):
     """The best answer the drawings `found` give, its page, and whether that drawing says it is this part's and shows every pad: a drawing that is for this part settles it; one that does
     not say whose it is, only when it is the only one there."""
@@ -501,7 +520,7 @@ def _judge(pads, found, one):
     return best
 
 
-def verdict(pads, drawings):
+def verdict(pads, drawings, named=False):
     """What the maker's drawings (drawing_read.read) say of these pads -> {"status", "why", "page", "land", "leads"}:
 
     maker     the pads are the maker's own printed copper
@@ -512,12 +531,14 @@ def verdict(pads, drawings):
 
     "land" and "leads" say what each kind of drawing gave on its own (agrees | differs | unproven | None: none printed);
     "own" (with maker): the pages say this drawing is this part's and it shows every pad, not a series with a broken row.
-    "off" how far in mm the pads are from the printed land, at the dimension they are farthest from (None: not said)."""
+    "off" how far in mm the pads are from the printed land, at the dimension they are farthest from (None: not said).
+    named: the footprint was taken by its name, not built from a read of this datasheet (_from_lands)."""
     if drawings.get("status") != "read":
         return {"status": "waiting" if drawings.get("status") == "waiting" else "none",
                 "why": [str(drawings.get("why") or "no drawing")], "page": None, "land": None, "leads": None, "off": None}
     land, lp, own = _judge(pads, drawings.get("lands") or [], check)
-    leads, ep, _ = _judge(pads, drawings.get("outlines") or [], check_leads)
+    outlines = drawings.get("outlines") or []
+    leads, ep, _ = _judge(pads, _from_lands(outlines, drawings.get("lands") or []) if named else outlines, check_leads)
     out = {"land": land and land["status"], "leads": leads and leads["status"], "off": (land or {}).get("off")}
     if out["land"] == "agrees":
         return dict(out, status="maker", why=[], page=lp, own=own)
