@@ -13,8 +13,12 @@ def lines(t, pitch):
     return [r for r in review if r.startswith("pitch:")]
 
 
+def test_a_header_built_from_its_pitch_alone_keeps_the_cap():
+    assert lines("pin_header", 5.08)                  # a 5.00 series read as its 5.08 sister (tests/test_attack_1222)
+
+
 def test_a_5_08_pitch_is_fine_for_a_through_hole_family():
-    for t in ("pin_header", "connector", "custom"):
+    for t in ("connector", "custom"):
         assert not lines(t, 5.08), t
         assert lines(t, 10.16), t                     # (others stay flagged: tests/test_unresolved_notes_1206)
         assert lines(t, 6.0), t                       # no real pitch: still a unit slip

@@ -2591,8 +2591,11 @@ def _lead_numbers(spec):
 
 
 # 5.08 mm = 0.2 in, a real through-hole pitch (bridge rectifiers KBU / GBU, terminal blocks): the only one past 5 mm that
-# passes: a 6.0 header, a 6.5 buzzer, a 7.5 terminal block or 12.7 (0.5 in as mm) stay flagged for a person to check the unit
+# passes: a 6.0 header, a 6.5 buzzer, a 7.5 terminal block or 12.7 (0.5 in as mm) stay flagged for a person to check the unit.
+# Not for a pin_header: its pads are built from the pitch and the pin count alone and nothing else in the read bears the
+# pitch out, so a 5.00 mm series read as its 5.08 mm sister would go out with nobody's look (a pad table or a case does)
 WIDE_PITCH = (5.08,)
+WIDE_PITCH_TYPES = ("connector", "custom")
 
 
 def sanity(spec, review, evidence=""):
@@ -2629,7 +2632,7 @@ def sanity(spec, review, evidence=""):
     bl = g("body_length")
     if bl and bl[2] < 0.35:
         review.append(f"body_length: {bl[2]} mm is implausibly small (inch values labelled mm?)")
-    if e is not None and not 0.2 <= e <= 5 and not (t in NO_BODY and any(abs(e - b) < 0.006 for b in WIDE_PITCH)):
+    if e is not None and not 0.2 <= e <= 5 and not (t in WIDE_PITCH_TYPES and any(abs(e - b) < 0.006 for b in WIDE_PITCH)):
         review.append(f"pitch: {e} mm is implausible (unit mislabelled?)")
     b = g("terminal_width")
     review.extend(_body_and_lead(spec, t, bl, g("body_width"), b))
@@ -3188,6 +3191,31 @@ def ep_number(spec, ext, review):
         spec["exposed_pad"] = dict(ep, number=nxt)
         review.append(f"exposed_pad: numbered {nxt} from the pin table (the leads are {', '.join(sorted(leads, key=int))},"
                       f" so pin_count + 1 = {n + 1} is a lead); check the thermal pad's number on the drawing")
+
+
+def tab_on_wrong_lead(spec, pins, review):
+    """A power package's tab under the number of a lead it is not joined to (SOT-223, TO-252, TO-263, SOT-89: the tab is
+    one piece of metal with the middle lead): with an odd row of leads on the side away from the tab and the tab under
+    another lead's number, on another net than the middle lead's, the tab's copper would join the wrong net. AP1117-18
+    with its VOUT tab read as pin 1 (GND) was released on a second read, which is not asked for the tab's number
+    (attack test 2026-12-22). A number of its own (4, 5, 6) or a row with the middle lead cut says nothing here."""
+    tab = spec.get("tab") if isinstance(spec.get("tab"), dict) else {}
+    if spec.get("package_type") != "gullwing" or tab.get("number") in (None, ""):
+        return
+    rows = [p for p in _listed(spec) if isinstance(p.get("offset"), (int, float)) and not isinstance(p.get("offset"), bool)]
+    row = [str(p.get("number")) for p in sorted(rows, key=lambda p: p["offset"])]
+    if len(row) < 3 or not len(row) % 2 or len({p.get("side") for p in rows}) != 1 or rows[0].get("side") == tab.get("side", "R"):
+        return
+    from .eval.score import norm_name
+    mid, no = row[len(row) // 2], str(tab["number"])
+    if no == mid or no not in row or abs(sorted(p["offset"] for p in rows)[len(row) // 2]) > 0.2:
+        return
+    net = {str(p.get("num")): norm_name(p.get("name")) for p in pins or [] if isinstance(p, dict)}
+    if net.get(no) and net.get(no) == net.get(mid):
+        return
+    said = {str(p.get("num")): p.get("name") for p in pins or [] if isinstance(p, dict)}
+    review.append(f"tab: numbered {no} ({said.get(no) or 'no name'}), but the middle lead, the one a tab is joined to, is "
+                  f"{mid} ({said.get(mid) or 'no name'}), which is implausible: check the tab's number on the drawing")
 
 
 def merge_pins(spec, pins, review):
@@ -4249,6 +4277,7 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
     rows_unread(spec, review)
     grid_from_balls(spec, ext, review)
     ep_number(spec, ext, review)
+    tab_on_wrong_lead(spec, ext["pins"], review)
     invented = copper_invented(spec, ext.get("notes"))
     if invented and not DR_rule_sized(spec) and not standard_dip_holes(spec) and invented not in (spec.get("unresolved") or []):
         spec["unresolved"] = list(spec.get("unresolved") or []) + [invented]
