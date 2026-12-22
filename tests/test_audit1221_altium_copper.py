@@ -204,6 +204,20 @@ def test_a_curve_that_does_not_touch_its_anchor_holds(tmp_path):
 
 
 @lite
+def test_a_circle_is_drawn_by_its_width(tmp_path):
+    """KiCad takes a circle's first size, whatever the second says: for a pad, a plated one, and a custom pad's round anchor."""
+    lay, bar = '(layers "F.Cu" "F.Paste" "F.Mask")', _poly(0, -0.2, 2, 0.2)
+    for pad, want in ((f'(pad "1" smd circle (at 0 0) (size 1 1.6) {lay})', math.pi * 0.25),
+                      (f'(pad "1" smd circle (at 0 0 30) (size 1.6 1) {lay})', math.pi * 0.64),
+                      ('(pad "1" thru_hole circle (at 0 0) (size 1.4 2) (drill 0.8) (layers "*.Cu" "*.Mask"))', math.pi * 0.49),
+                      (_custom("1", "0 0", bar, size="1.6 0.6"), math.pi * 0.64 + 0.4 * 1.2),
+                      (_custom("1", "0 0", bar, size="0.6 1.6"), math.pi * 0.09 + 0.4 * 1.7)):
+        assert abs(_shape(tmp_path, pad)[0] - want) < 0.02, (pad, _shape(tmp_path, pad)[0], want)
+        app = AL.read_pcblib(AL.write_pcblib(tmp_path / "A.PcbLib", [AL.footprint_from_kicad(_fp(pad))]))[0]           # the app's way in
+        assert abs(_copper(app)[0] - want) < 0.02, pad
+
+
+@lite
 def test_shape_offset_moves_the_whole_shape(tmp_path):
     lay = '(layers "F.Cu" "F.Paste" "F.Mask")'
     a, cells = _shape(tmp_path, f'(pad "1" smd trapezoid (at 0 0 90) (size 1 1) (rect_delta 0.2 0) (drill (offset 2 0)) {lay})')

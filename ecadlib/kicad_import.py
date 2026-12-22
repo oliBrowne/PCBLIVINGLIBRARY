@@ -531,7 +531,8 @@ def _cut_outline(p, shape, w, h):
 def inherit_margins(t):
     """KiCad's footprint-level (solder_mask_margin X) / (solder_paste_margin X) / (solder_paste_margin_ratio X, once
     solder_paste_ratio) apply to every pad that has none of its own: copied onto those pads (in place), so the pad
-    conversions (and parity) see them."""
+    conversions (and parity) see them. And a circle is as high as it is wide: KiCad draws it, also as a custom pad's anchor,
+    by its width alone."""
     for keys in (("solder_mask_margin",), ("solder_paste_margin",), ("solder_paste_margin_ratio", "solder_paste_ratio")):
         fpv = next((c for c in t[2:] if isinstance(c, list) and c and c[0] in keys), None) if isinstance(t, list) else None
         if fpv is None or len(fpv) < 2:
@@ -539,6 +540,10 @@ def inherit_margins(t):
         for p in sexpr.find(t, "pad"):
             if sexpr.first(p, keys[0]) is None:
                 p.append([keys[0], fpv[1]])
+    for p in sexpr.find(t, "pad") if isinstance(t, list) else ():
+        size, anchor = sexpr.first(p, "size"), (sexpr.first(sexpr.first(p, "options") or [], "anchor") or [None, "circle"])[1]
+        if size and "circle" in (p[3], p[3] == "custom" and anchor):
+            size[2:] = [size[1]]
     return t
 
 
