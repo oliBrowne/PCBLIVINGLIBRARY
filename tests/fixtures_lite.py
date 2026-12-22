@@ -2,7 +2,7 @@
     @lite
     def test_x(tmp_path, monkeypatch): ...
 The wrapper takes no arguments, so pytest and tests.run_all both call it as is."""
-import contextlib, inspect, os, shutil, stat, tempfile
+import contextlib, functools, inspect, os, shutil, stat, tempfile
 from pathlib import Path
 
 _MISSING = object()
@@ -52,6 +52,20 @@ def lite(fn):
             _close(_SCOPES.pop())
             rmtree(home)
     run.__name__, run.__doc__, run.__module__ = fn.__name__, fn.__doc__, fn.__module__
+    return run
+
+
+def no_scan(fn):
+    """For a test that stands made-up page texts in for a PDF's (data b"%PDF"): there are no pages to look at, so
+    pin_sources.scanned, which asks whether a page is a scan and refuses what it cannot open, says that none is."""
+    @functools.wraps(fn)
+    def run(*args, **kw):
+        from ecadlib import pin_sources as PS
+        real, PS.scanned = PS.scanned, lambda data, pages: None
+        try:
+            return fn(*args, **kw)
+        finally:
+            PS.scanned = real
     return run
 
 

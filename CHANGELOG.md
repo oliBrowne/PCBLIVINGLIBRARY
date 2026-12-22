@@ -387,6 +387,9 @@ a minor release may change command-line options and file formats.
   - a pin list or paragraphs headed for another package ("PIN FUNCTIONS (SC-70)" for a SOT-23 part), or written about a
     sister device, confirm nothing; a table with several number columns confirms only through the column headed for this
     package or device;
+  - a pin table stored column by column keeps its title too: one titled for a sister device confirms nothing, also when
+    the title reads "Pin description of X" or is in Chinese;
+  - a scanned page's text (what OCR read from the picture) can object to a read's pins but never confirms them;
   - one supply name on two pins the datasheet names differently, and a fixed regulator given the adjustable one's pins;
   - a SIM or SD card socket never gets the microSD symbol because the BOM names a microSD land;
   - a battery holder, buzzer or diode whose + and - (or P and N) are exchanged between its symbol and its footprint;

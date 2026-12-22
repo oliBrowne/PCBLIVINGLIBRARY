@@ -5,6 +5,7 @@ first). Each has the inputs that must hold and the ordinary ones that must stay 
 Run:  python3 -m tests.test_review1123_round2_pin_checks"""
 from ecadlib import librarian as L
 from ecadlib import pin_text as PT
+from tests.fixtures_lite import no_scan
 from tests.test_review1123_pin_checks import BUCK, BUCK_PINS, ROW, SO8, SO8_ROW, Run, pdf, read, state
 
 # ------------------------------------------------------------------ C2: the other package, however it is spelt
@@ -123,6 +124,7 @@ def test_a_pin_called_nc_with_no_recognised_row_is_not_confirmed():
     assert v["status"] == "unchecked" and "pin 5" in v["why"] and "pin 3" not in v["why"], v
 
 
+@no_scan
 def test_a_read_whose_nc_pin_has_no_recognised_row_is_not_released():
     real = PT.check_pdf
     try:

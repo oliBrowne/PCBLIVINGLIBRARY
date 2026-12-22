@@ -1705,6 +1705,11 @@ def _held(pdf_bytes, v, pins, part, plain=False, package=()):
                 "why": f"page {v.get('page')}'s table agrees, but its title names other devices than {part}"}
     pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()]
     texts = PT.page_texts(pdf_bytes)
+    if part and not v.get("above"):                    # a table read as a drawing, by where its words stand: no heading of its own
+        titles = [_other_titles(str(texts.get(p) or "").splitlines(), part) for p in _pages(v)]
+        if any(titles) and all(all(t.values()) for t in titles if t):
+            return {"status": "unchecked", "page": v.get("page"), "doubt": True, "refused": True,
+                    "why": f"page {v.get('page')}'s pins agree, but the page's pin table is titled for other devices than {part}"}
     here = "\n".join(str(texts.get(p) or "") for p in _pages(v))
     why = _another_package(v, pins, package, here)
     if why:
@@ -1809,7 +1814,54 @@ def check_library(pdf_bytes, pins, part=None, package=()):
     return _stands(pdf_bytes, v, pins, part, package) if pdf_bytes and v.get("status") == "agreed" else v
 
 
+SCAN_AREA = 0.7           # a picture over this much of a page is the page itself, scanned
+
+
+def scanned(pdf_bytes, pages):
+    """The first of these pages that is a scan with the words OCR read laid over it: one picture covers it, and most of its
+    characters are invisible or lie under the picture. None when none is, or the PDF cannot be opened."""
+    import pypdfium2 as pdfium
+    import pypdfium2.raw as raw
+    doc = pdfium.PdfDocument(pdf_bytes)
+    try:
+        for p in pages:
+            page = doc[p - 1]
+            w, h = page.get_size()
+            hidden = seen = 0
+            picture = False
+            for o in page.get_objects(max_depth=4):
+                if o.type == raw.FPDF_PAGEOBJ_IMAGE:
+                    x0, y0, x1, y1 = o.get_bounds()
+                    if (min(x1, w) - max(x0, 0)) * (min(y1, h) - max(y0, 0)) >= SCAN_AREA * w * h:
+                        picture, hidden, seen = True, hidden + seen, 0           # (what was drawn before it is under it)
+                elif o.type == raw.FPDF_PAGEOBJ_TEXT:
+                    if raw.FPDFTextObj_GetTextRenderMode(o) == raw.FPDF_TEXTRENDERMODE_INVISIBLE:
+                        hidden += 1
+                    else:
+                        seen += 1
+            if picture and hidden > seen:
+                return p
+        return None
+    finally:
+        doc.close()
+
+
 def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False, description=None):
+    """What the PDF's text says of a datasheet read's pins (_check_pdf). On a scanned page the text is what OCR made of the
+    picture, the bar over a name is not in it, and the reader was given the same words: it may object to a read, but its
+    agreement is no second look (stress test 2026-12-22: 21 of 26 reads that followed a wrong OCR text went out)."""
+    v = _check_pdf(pdf_bytes, pins, pin_count, part, package, blank, description)
+    if not pdf_bytes or v.get("status") != "agreed":
+        return v
+    try:
+        page = scanned(pdf_bytes, _pages(v))
+    except Exception:                                  # (a page that cannot be looked at confirms nothing)
+        page = _pages(v)[0]
+    return {"status": "unchecked", "page": page, "why": f"page {page} is a scan: its text is what OCR read from the "
+            "picture, no separate proof of the pin names"} if page else v
+
+
+def _check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False, description=None):
     """pin_text.check_pdf, then the further readers of this module where it found no pin table (see the module doc).
     pin_text's own agreement passes the guards a further reader's passes (_held: a table titled for another device,
     the marks on one function of a name); refused there, it is 'unchecked' (with a doubt when the page prints a mark

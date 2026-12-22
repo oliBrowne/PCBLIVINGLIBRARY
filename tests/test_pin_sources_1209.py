@@ -4,7 +4,7 @@ shown with the wrong symbols it must NOT confirm. The small PDFs are written her
 texts are the shapes of real datasheets' text layers (24AA02E48, EMC2101, MCP6001, PSoC 4200 ...)."""
 import functools
 from ecadlib import pin_sources as PS, pin_text as PT
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, no_scan
 
 
 def _has_pdfium():
@@ -222,6 +222,7 @@ def test_cells_come_apart_at_gaps_and_letters_stay_together():
 
 
 @lite
+@no_scan
 def test_only_an_agreement_of_a_further_reader_counts(monkeypatch):
     """The plain check's doubt or disagreement always stands (no further reader is asked). A further reader's own
     disagreement or doubt is never a 'disagreed'; by itself it changes nothing: the plain verdict stands word for
@@ -900,6 +901,7 @@ def test_pin_paragraphs_one_unread_entry_or_an_unknown_device_refuses_the_page()
 
 
 @lite
+@no_scan
 def test_a_pin_list_titled_for_another_device_is_not_confirmed(monkeypatch):
     """The pin-table title over a list ('Pin Descriptions: XYZ1234B') is carried into the table the list is read as,
     so that a list titled for other devices is refused as a table is (_another_devices)."""
@@ -1004,6 +1006,7 @@ def test_a_whole_drawings_disagreement_stands_with_an_exposed_pad(monkeypatch):
 
 
 @lite
+@no_scan
 def test_a_part_read_drawing_does_not_hide_the_pin_list(monkeypatch):
     false = {"status": "disagreed", "page": 2, "why": "page 2 prints GND=4, GND=8 with other numbers"}
     monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: dict(false))
@@ -1063,6 +1066,7 @@ UCC12 = [("1", "IN+"), ("2", "GND"), ("3", "VDD"), ("4", "OUT"), ("5", "GND"), (
 
 
 @lite
+@no_scan
 def test_a_further_readers_table_titled_for_another_device_is_not_confirmed(monkeypatch):
     """Two devices' tables on one page, their pin names different: a read that took the other device's table fits it
     name for name. The table's own title says whose it is."""
@@ -1112,6 +1116,7 @@ def _crystal_on(monkeypatch, texts, runs=None):
 
 
 @lite
+@no_scan
 def test_a_crystals_note_on_its_cover_pads_confirms_the_read(monkeypatch):
     """'#2 and #4 are connected to the cover' (the note broken over two stored lines): 2 and 4 are ground, and the
     two pads left are the crystal's. The read must say exactly that."""
@@ -1132,6 +1137,7 @@ def test_a_crystals_note_on_its_cover_pads_confirms_the_read(monkeypatch):
 
 
 @lite
+@no_scan
 def test_a_four_pad_crystals_note_counts_only_on_a_sheet_numbered_as_the_land(monkeypatch):
     """'#2 and #4 are connected to the cover' is said in the SHEET's pad numbers. The land's are #4 #3 over #1 #2 seen
     from the top (KiCad's four-pad crystal lands): a sheet that shows another numbering, or none as text, confirms
@@ -1152,6 +1158,7 @@ def test_a_four_pad_crystals_note_counts_only_on_a_sheet_numbered_as_the_land(mo
 
 
 @lite
+@no_scan
 def test_a_crystals_floating_pads_and_named_crystal_pads(monkeypatch):
     check = _crystal_on(monkeypatch, {2: "Electrode Arrangement\nPin 2 and 3 are not connected \nto the GND (Floating)"})
     assert PS.crystal_pads(b"%PDF", 4)[0] == {1: "x", 2: "nc", 3: "nc", 4: "x"}                    # what the text says
@@ -1197,6 +1204,7 @@ def test_what_a_crystals_text_does_not_settle_confirms_nothing(monkeypatch):
 
 
 @lite
+@no_scan
 def test_a_crystals_text_and_another_reader_that_say_different_things_confirm_nothing(monkeypatch):
     """The note says pads 2 and 4 are the cover's; a numbered list under a pin heading says the crystal is on pads 1
     and 2 (another model's). Whichever the read took, one reader agrees and the other says otherwise."""
@@ -1220,6 +1228,7 @@ def test_a_crystals_text_and_another_reader_that_say_different_things_confirm_no
 
 
 @lite
+@no_scan
 def test_a_description_from_a_search_with_several_makers_does_not_make_a_crystal(monkeypatch):
     """The crystal reader is asked only for a part the part search's description calls a crystal. When the search
     listed the part number under several makers that description may be another maker's part (as its case text may:
@@ -1242,6 +1251,7 @@ RES = [("1", "Input"), ("2", "GND"), ("3", "Output")]
 
 
 @lite
+@no_scan
 def test_a_resonators_terminal_list_confirms_the_read(monkeypatch):
     """Murata: '（１）入力 Input （２）アース GND （３）出力 Output' in full-width forms with the Japanese word between."""
     check = _crystal_on(monkeypatch, {3: RESONATOR})
@@ -1268,6 +1278,7 @@ HOT13 = [("1", "HOT"), ("2", "GND"), ("3", "HOT"), ("4", "GND")]
 
 
 @lite
+@no_scan
 def test_a_connection_drawings_labels_confirm_the_read(monkeypatch):
     """Kyocera 'CONNECTION (TOP VIEW)': GND and HOT printed beside #4 #3 #1 #2 of the drawing."""
     check = _crystal_on(monkeypatch, {1: "CONNECTION\n(TOP VIEW)"}, CONNECTION)
@@ -1417,6 +1428,7 @@ def test_the_plain_checks_agreement_with_a_table_titled_for_another_device_is_re
 
 
 @lite
+@no_scan
 def test_the_plain_agreement_when_its_guards_cannot_look(monkeypatch):
     """pin_text compared each whole name's bar with what it could read; where the page's bars cannot be read here
     (stand-in bytes, a reader that breaks) its agreement on one-function names stands as main gives it. A name of
