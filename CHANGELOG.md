@@ -804,6 +804,25 @@ a minor release may change command-line options and file formats.
   not ask for one.
 - `parity pair` says which file is the wrong kind when a symbol library is given for a footprint library.
 
+- Pads built from the maker's recommended land are released only when something compared that land: the drawing's
+  printed numbers, or the second read, which is now asked to copy the land drawing too. Before, two reads that agreed
+  on the package released it, so a pad centre read at twice its value could go out (code audit of 2026-12-21).
+- A datasheet part whose own package name picked the standard table entry it was checked against could never be
+  released: no second read was asked. It is asked now, and it decides. With an API key this is one more small read for
+  such a part, and for a part with the maker's land ([datasheet] cross_check = "off" makes none).
+- With your assistant as the reader, a part that needs only its symbol from the datasheet is released when the pinout
+  drawing agrees with it, as a part that needs both already was. The agreement was thrown away before.
+- The second read's copy of the maker's land is compared with every pad built, a power package's tab and the thermal pad
+  too, and with the pad numbers the drawing prints. A thermal pad of another size than the one built, or a land that
+  fits only a quarter turn round where the body does not bear that out, waits for a person. A land that sizes only the
+  tab, or a thermal pad other than the exposed pad's own size, waits too.
+- Two agreeing reads no longer release a footprint when the BOM, the part search or the maker's ordering code names
+  another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
+- A part built while the API failed on its second read is asked again on the next runs (five at most, then with
+  `--refresh`). It counted as finished before and waited for a person for good.
+- While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
+  (the file with its key was gone before the old server was). The key now stays in place through the move.
+
 ## [0.4.2] - 2026-12-21
 
 The first release since 0.4.1, with four weeks of work from `main` (150 changes merged, PRs #281 to #441). It is
