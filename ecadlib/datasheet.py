@@ -7530,7 +7530,7 @@ class Reader:
         to max_cost_usd. Never sent by your assistant's reads: nothing shows which model answered."""
         from . import two_reads as TR
         model = str(self.cfg.get("second_model") or "").strip()
-        if not model or self.assistant is not None:
+        if not model or self.assistant is not None or (res.get("sidecar") or {}).get("via") == "assistant":
             return None
         out = lambda why: {"status": "unchecked", "why": [why], "model": model}
         side = res.get("sidecar") or {}

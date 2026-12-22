@@ -4136,7 +4136,8 @@ class Run:
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
                                  plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None)
         if not checked:                               # held on the read: another model reads the same pages, whole
-            checked = self.second_model_agrees(st, res, job, got, drawn.get("v"))
+            checked = self.second_model_agrees(st, res, job, got,
+                                               lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)))
         unmarked = checked and polarity_unmarked(st.get("symbol"), res, got)
         if unmarked:
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
@@ -4178,15 +4179,20 @@ class Run:
         """Why a held read may be released: [datasheet] second_model built the same part from the same pages and neither
         read says it guessed (Reader.second_opinion), and second_release = "release". Else None; what the second model
         said is in the plan's record either way. It stands in for a source that says nothing, never against one: not
-        when the PDF's own text or its pinout drawing (drawn) names the pins otherwise, not when the PDF or its drawing
+        when the PDF's own text, or its pinout drawing (drawn(), looked at when the text says nothing), names the pins
+        otherwise or is still waiting, nor when the cross-check disagreed, not when the PDF or its drawing
         may not be this part's, and not for a footprint other than the one the two reads agree on."""
         ask = getattr(self.reader, "second_opinion", None)
         if ask is None or not (self.reader.cfg.get("second_model") or "").strip() or \
                 any(unsure_read(r) and not WORD_ONLY.fullmatch(str(r)) for r in res.get("needs_review") or ()):
             return None
+        if (res.get("cross_check") or {}).get("status") == "disagreed":
+            return None
+        against = lambda x: x.get("status") in ("disagreed", "waiting") or x.get("doubt")
         said = pins_in_text(res, job)
-        contrary = next((w for w, x in (("the PDF's text", said), ("the pinout drawing", drawn or {}))
-                         if x.get("status") == "disagreed" or x.get("doubt")), None)
+        contrary = "the PDF's text" if against(said) else None
+        if not contrary and "symbol" in got and drawn is not None and said.get("status") != "agreed" and against(drawn() or {}):
+            contrary = "the pinout drawing"
         if contrary:
             st["tried"].append(f"second model: not asked, {contrary} does not agree with the read")
             return None

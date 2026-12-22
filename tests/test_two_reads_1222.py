@@ -143,6 +143,19 @@ def test_guesses_in_other_words():
         assert status(read("a", ROW, pins, ["No pin numbers are printed."]), read("b", ROW, pins)) == "unchecked", name
 
 
+def test_another_thing_the_read_chose_is_a_guess_whatever_the_names():
+    for note in ("Pin names are not printed; the usual pinout was assumed.", "Top or bottom view is not stated; top assumed.",
+                 "Pitch is not dimensioned; 0.95 mm assumed.", "The pad size was chosen from the lead width.",
+                 "Hole size inferred from the lead."):
+        assert status(read("a", notes=[note]), read("b", notes=[note])) == "unchecked", note
+
+
+def test_the_same_words_in_another_order_are_not_the_same_name():
+    for x, y in (("A (B)", "B (A)"), ("EN", "EN*"), ("CLK", "C\u0304LK")):
+        pins = lambda s: [("1", s), ("2", "S"), ("3", "D")]
+        assert status(read("a", pins=pins(x)), read("b", pins=pins(y))) == "disagreed", x
+
+
 def test_names_excuse_unprinted_numbers_only_when_the_whole_part_is_the_reads():
     note = "Pin numbers are not printed; numbered 1=G, 2=S, 3=D by position in the top view."
     a, b = read("a", notes=[note]), read("b", notes=[note])

@@ -13,7 +13,7 @@ Agreed needs all of this, and anything short of it says why:
   convention, so agreeing on a guess proves nothing (FTSH-105, a header whose page prints no pin 1; 2026-12-22)
   neither read says a name is printed with a bar over it and then lists the name without one (bars_in_notes)
 
-Measured 2026-12-22 on 187 parts read by two Claude models: 93 agreed, and none of them had a wrong pin or a pad in a
+Measured 2026-12-22 on 187 parts read by two Claude models: 88 agreed, and none of them had a wrong pin or a pad in a
 wrong place when checked against the datasheet or KiCad's part. The notes are free text, so the words that tell a guess
 are wide: a needless hold is the price."""
 import re
@@ -36,6 +36,11 @@ _TURNED = re.compile(
     rf"|\b(?:orientation|polarity|cathode|anode|positive|negative|plus)\b[^.;]{{0,50}}?(?:{_NOT_PRINTED}|\b{_ASSUMED}|\bunknown\b)"
     rf"|(?:{_NOT_PRINTED}|\b{_ASSUMED})[^.;]{{0,30}}\b(?:orientation|polarity|cathode|anode)\b"
     r"|\bpolarity must come\b|\bno \+/- mark|\+ (?:is )?(?:taken|assumed)")
+# anything else a pad or a pin stands on that the read chose: names or numbers by position do not excuse it
+_CHOSEN = r"(?:assum|infer|guess|arbitrar|presum|chosen|chose|usual|typical pinout|not certain|unsure|unclear)\w*"
+_FACT = (r"(?:names?|pin-?outs?|functions?|assignments?|views?|top|bottom|pitch|spacing|holes?|drills?|pads?|lands?|copper|"
+         r"footprint|package|variant|mirror\w*)")
+_FACTS = re.compile(rf"(?i)\b{_CHOSEN}(?:[^.]|\.\d){{0,60}}\b{_FACT}\b|\b{_FACT}\b(?:[^.]|\.\d){{0,60}}\b{_CHOSEN}")
 _NO_POLARITY = re.compile(r"(?i)\bnon[- ]?polar|\bno polarity\b|\bnot (?:\w+ or )?polari[sz]ed\b|\bunpolari[sz]ed\b")
 _BAR = re.compile(r"(?i)\b(?:over|under)?-?bars?\b|\boverbars?\b|\boverlin(?:e|es|ed)\b|\boverscor\w*|\bmacron\b|\bline (?:above|over)\b")
 _HIGH = re.compile(r"(?i)\bactive[- ]high\b|\blogic high\b|\bno (?:over)?bar\b|\bwithout (?:an? )?(?:over)?bar\b")
@@ -57,7 +62,8 @@ def guesses(read, strict=False):
     does no harm where every pin has a printed name (G, S and D by their places) or the part has two equal ends.
     strict: only half the part comes from the read, so the other half's pin numbers are somebody else's: names help no
     more."""
-    pins, notes, out = list(read.get("pins") or ()), _notes(read), []
+    pins, notes = list(read.get("pins") or ()), _notes(read)
+    out = [f"the read chose something the page leaves open: {n[:160]}" for n in notes if _FACTS.search(n)][:1]
     named = bool(pins) and all(_real_name(n, s) for n, s in pins) and not strict
     equal_ends = len(pins) == 1 or len(pins) == 2 and any(_NO_POLARITY.search(n) for n in notes) and \
         not any(re.search(r"(?i)[ak+\-]|cath|anod", str(s or "")) for _, s in pins)
@@ -67,7 +73,7 @@ def guesses(read, strict=False):
     numbers = [n for n in notes if _NUMBERS.search(n)]
     if turned:
         out.append(f"the read chose how the part is turned: {turned[0][:160]}")
-    elif numbers and not named:
+    elif numbers and not named and not out:
         out.append(f"the read numbered the pins itself: {numbers[0][:160]}")
     return out
 
@@ -146,14 +152,18 @@ def same_copper(a, b):
 
 def same_names(a, b):
     """What crosscheck.compare_pins leaves open between two pin lists -> [text]: a name only one read gives, + and - (it
-    normalises both away) and a leading N that only one read has (EN, NEN)."""
+    normalises both away), a mark or a leading N that only one read has (EN, NEN), and one name's words in another order."""
     from . import crosscheck as CC
     out, other = [], {str(n): str(s or "").strip() for n, s in b}
     plain = lambda s: re.sub(r"[^A-Z0-9+\-~]", "", s.upper().replace("\u2212", "-").replace("\u223c", "~"))
+    tokens = lambda s: [t for t in re.split(r"[^A-Z0-9+\-~]+", s.upper()) if t]
+    star = lambda s: bool(re.search(r"[*\u0304\u0305\u033f]", s))
     for n, s in a:
         x, y = str(s or "").strip(), other.get(str(n), "")
         if _real_name(n, x) != _real_name(n, y):
             out.append(f"pin {n}: only one read names it ({x or 'blank'} / {y or 'blank'})")
+        elif tokens(x) != tokens(y) and sorted(tokens(x)) == sorted(tokens(y)) or star(x) != star(y):
+            out.append(f"pin {n}: {x} / {y}")         # "GND (S)" and "S (GND)": which is the pin's own name?
         elif (not CC.norm_pin_name(x) or not CC.norm_pin_name(y)) and plain(x) != plain(y):
             out.append(f"pin {n}: {x} / {y}")
         elif plain(x) != plain(y) and re.sub(r"[+\-~]", "", plain(x)) in ("N" + re.sub(r"[+\-~]", "", plain(y)),) or \

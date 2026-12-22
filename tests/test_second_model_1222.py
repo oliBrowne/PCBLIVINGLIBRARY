@@ -86,7 +86,7 @@ def ask(reader, review=(), text=None, drawn=None, got=("footprint", "symbol"), b
     run.reader, st = reader, {"tried": [], "land_text": built, "footprint": {"source": source}}
     old, L.pins_in_text = L.pins_in_text, lambda res, job: text or {"status": "unchecked"}
     try:
-        return run.second_model_agrees(st, {"needs_review": list(review)}, {}, list(got), drawn), st["tried"]
+        return run.second_model_agrees(st, {"needs_review": list(review)}, {}, list(got), drawn and (lambda: drawn)), st["tried"]
     finally:
         L.pins_in_text = old
 
@@ -103,7 +103,7 @@ def test_released_only_when_agreed_and_told_to():
 
 def test_never_against_a_source_that_says_otherwise():                 # review 2026-12-22: both reads wrong alike
     for kw in ({"text": {"status": "disagreed"}}, {"text": {"status": "unchecked", "doubt": "two tables"}},
-               {"drawn": {"status": "disagreed", "why": "3 NC, 4 EN"}}):
+               {"drawn": {"status": "disagreed", "why": "3 NC, 4 EN"}}, {"drawn": {"status": "waiting"}}):
         s = Stub("agreed", "release", land=LAND)
         assert ask(s, **kw)[0] is None and not s.asked, kw             # nor is a read bought
     s = Stub("agreed", "release", land=LAND)

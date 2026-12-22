@@ -145,9 +145,9 @@ cross_check_model = ""      # "" = the model that made the first read
   the same model never count, and the second model is not asked where the PDF's own text or its pinout drawing names the
   pins otherwise. `second_release = "show"` (the default) only says so next to the part; `"release"` lets
   the part go out. A PDF that may not be the part's own always waits for a person. It is one more full read for each held
-  part, within `max_cost_usd`; it is not available when your assistant does the reading. On 22 December 2026, 93 of 187
-  parts read by two Claude models passed this check. Checked against the datasheet pages (60, by a third Claude read)
-  or KiCad's part and the maker's land (33), none had a wrong pin or a pad in a wrong place; one land left out a strip
+  part, within `max_cost_usd`; it is not available when your assistant does the reading. On 22 December 2026, 88 of 187
+  parts read by two Claude models passed this check. Checked against the datasheet pages (59, by a third Claude read)
+  or KiCad's part and the maker's land (29), none had a wrong pin or a pad in a wrong place; one land left out a strip
   of copper the maker draws.
 
 ```toml
