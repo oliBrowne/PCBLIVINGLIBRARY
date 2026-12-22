@@ -184,8 +184,9 @@ def test_two_columns_for_one_field_that_disagree_hold_the_line(tmp_path):
         assert bool(lines[0].get("bom_hold")) == ((a, b) in clash), (a, b, lines)
     lines, _ = _read(tmp_path, "Part,Attribute 1 Value,Attribute 2 Value\nGRM188R71H104KA93D,100nF,0.28Ohm\nRC0603FR-0710KL,10k,1%\n")
     assert not any(l.get("bom_hold") for l in lines), lines
-    lines, _ = _read(tmp_path, "Qty,Value,Device,Package,Parts,VALUE\n1,AP2112K-3.3V,AP2112K-3.3V,SOT23-5,VREG,3.3V\n1,100R,R,0603,R1,33R\n")
-    assert [bool(l.get("bom_hold")) for l in lines] == [False, True], lines
+    lines, _ = _read(tmp_path, "Qty,Value,Device,Package,Parts,VALUE\n1,AP2112K-3.3V,AP2112K-3.3V,SOT23-5,VREG,3.3V\n"
+                               "1,1N4148WS,DIODE,SOD-323,D1,250mA/100V\n1,100R,R,0603,R1,33R\n")
+    assert [bool(l.get("bom_hold")) for l in lines] == [False, False, True], lines
     (tmp_path / "b.csv").write_text("Designator,Old Value,New Value,Footprint\nR1,10k,47k,0603\n", encoding="utf-8")
     lines, _ = BT.read_bom(tmp_path / "b.csv", columns={"value": "New Value"})
     assert (lines[0]["value"], lines[0].get("bom_hold")) == ("47k", None), lines
@@ -496,6 +497,9 @@ def test_a_second_table_on_a_sheet_is_read_by_its_own_header(tmp_path):
     lines, _, said = _said(tmp_path, "Reference,Value,Qty,REFDES,VALUE\nR1,10k,1,,\nU1,TCAN1042DRQ1,1,RefDes,Value\nU2,LM393,1,,\n", "bom.csv")
     assert [(x["designator"], x["value"], x.get("bom_hold")) for x in lines] == [("R1", "10k", None), ("U1", "TCAN1042DRQ1", None),
                                                                                 ("U2", "LM393", None)], (lines, said)
+    lines, _, said = _said(tmp_path, "Comment,Description,Designator,Footprint,LibRef\nKiCad-Logo,Desc,\"REF**,\",KiCad-Logo_5mm,LibRef\n"
+                                     "10k,Desc,\"R2,R1,\",R_0805_2012Metric,LibRef\n", "bom.csv")                  # 93b18f946a
+    assert (lines[-1]["value"], lines[-1]["footprint"]) == ("10k", "R_0805_2012Metric"), (lines, said)
 
 
 @lite

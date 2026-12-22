@@ -1411,10 +1411,13 @@ def _tables(p, raw, hdr_row, marked, columns=None):
 
 
 def _is_header(cells):
-    """A row of a sheet is the header of a table: two of its cells are fields' own names, one the designator or the MPN, and
-    none is a part's designator or a bare number (212994967d: the row of U1 has 'RefDes' and 'Value' as its attributes)."""
-    found = {_FIELD_OF.get(_hnorm(c)) for c in cells if 0 < len(c) <= 40 and not re.search(r"\d", c)} - {None}
-    return len(found) > 1 and bool(found & {"designator", "mpn"}) and not any(c.isdigit() or _is_refs(c) for c in cells)
+    """A row of a sheet is the header of a table: two of its cells (a quarter at least) are fields' own names, one the
+    designator or the MPN, and none is a part's designator or a bare number. Real part rows hold such names too: 'RefDes' and
+    'Value' as a symbol's blank attributes (212994967d), KiCad's 'REF**' and 'Val**', 'LibRef' (93b18f946a)."""
+    cells = [c for c in cells if c]
+    found = {_FIELD_OF.get(_hnorm(c)) for c in cells if len(c) <= 40 and not re.search(r"\d|\*\*", c)} - {None}
+    return len(found) >= max(2, len(cells) / 4) and bool(found & {"designator", "mpn"}) and \
+        not any(c.isdigit() or _is_refs(c) for c in cells)
 
 
 def _headings(rows, markdown):
@@ -2441,8 +2444,10 @@ def _twin_differs(field, cell, other, header):
     if _norm(header) == "comment":                                # Altium: Value 2.2uF, Comment 0.1uF ('28015d7876': the
         return bool(_VALUE_ONLY.fullmatch(other.strip())) and _values_differ(cell, other)     # drawing shows the Comment)
     a, b = parse_value(cell), parse_value(other)
-    if a is None or b is None:                                    # names: 'LM358' and 'LM358DR', or 'AP2112K-3.3V' and
-        a, b = (re.sub(r"[\W_]+", "", x).casefold() for x in (cell, other))      # '3.3V', are no two parts
+    if (a is None) != (b is None):                                # a name and its rating: '1N4148WS' and '250mA/100V'
+        return False
+    if a is None:                                                 # two names: 'LM358' and 'LM358DR' are one part
+        a, b = (re.sub(r"[\W_]+", "", x).casefold() for x in (cell, other))
         return not (a in b or b in a) and "val" in _hnorm(header)
     return _values_differ(cell, other) and ("val" in _hnorm(header) or bool(re.search(r"[^\W\d_]", other)))
 
