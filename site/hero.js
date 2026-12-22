@@ -221,9 +221,10 @@ const LAYERS = [
       el.insertAdjacentHTML('beforeend', `<svg viewBox="${VB}" aria-hidden="true">
         <defs><linearGradient id="xh-body" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3d3e45"/><stop offset=".55" stop-color="#1c1d21"/><stop offset="1" stop-color="#0f1013"/></linearGradient>
           <linearGradient id="xh-lead" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7d7f87"/><stop offset=".35" stop-color="#f1f2f5"/><stop offset=".6" stop-color="#a0a2aa"/><stop offset="1" stop-color="#d0d1d6"/></linearGradient>
-          <filter id="xh-mold" x="0" y="0" width="1" height="1"><feTurbulence type="fractalNoise" baseFrequency="3.2" numOctaves="2" seed="4"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="table" tableValues="0 .18"/></feComponentTransfer><feComposite in2="SourceGraphic" operator="in"/></filter></defs>
+          <filter id="xh-mold" x="0" y="0" width="1" height="1"><feTurbulence type="fractalNoise" baseFrequency="3.2" numOctaves="2" seed="4"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="table" tableValues="0 .18"/></feComponentTransfer><feComposite in2="SourceGraphic" operator="in"/></filter>
+          <filter id="xh-soft" x="-.2" y="-.2" width="1.4" height="1.4" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation=".6"/></filter></defs>
         <g class="xh-solid">
-          <ellipse cx=".4" cy=".8" rx="5.6" ry="7.6" fill="var(--xh-3d-shadow)" filter="blur(.6px)"/>
+          <ellipse cx=".4" cy=".8" rx="5.6" ry="7.6" fill="var(--xh-3d-shadow)" filter="url(#xh-soft)"/>
           <g>${pads.map(p => `<rect x="${p.x < 0 ? -4.1 : 3.05}" y="${p.y - .13}" width="1.05" height=".26" rx=".05" fill="url(#xh-lead)"/>`).join('')}</g>
           <rect x="-3.05" y="-6.25" width="6.1" height="12.5" rx=".2" fill="url(#xh-body)"/>
           <rect x="-3.05" y="-6.25" width="6.1" height="12.5" rx=".2" fill="#fff" filter="url(#xh-mold)"/>
@@ -304,13 +305,15 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)'), narrow = matchMed
 const scene = root, stage = $('#xh-stage'), rig = $('#xh-rig'), panel = $('#xh-panel'), shadow = $('#xh-shadow'), end = $('#xh-end'), intro = $('#xh-intro');
 
 // the timeline, 0 to 1; warp() maps the pinned scroll onto it
-const T = { explode: [.05, .19], steps: [.2, .66], fan: [.65, .77], morph: [.69, .78], rows: .755, out: [.84, .885], end: [.875, .94] };
+const T = { explode: [.05, .19], steps: [.2, .66], fan: [.635, .735], morph: [.67, .76], rows: .733, out: [.84, .875], end: [.868, .91] };
 const STEP = (T.steps[1] - T.steps[0]) / N;
-// [scroll, timeline] pairs, straight between: the six layers get half the scroll, the beats around them less
-const WARP = [[0, 0], [.047, T.explode[0]], [.193, T.steps[0]], [.693, T.steps[1]], [.873, T.out[0]], [.953, T.end[1]], [1, 1]];
+// [scroll, timeline] pairs, straight between: the six layers get most of the scroll, and the moves between the beats,
+// with nothing to read, as little as they need
+const WARP = [[0, 0], [.024, T.explode[0]], [.164, T.steps[0]], [.774, T.steps[1]], [.918, T.out[0]], [.966, T.end[1]], [1, 1]];
 const warp = s => { const i = WARP.findIndex(([a]) => a >= s); if (i <= 0) return 0; const [a0, b0] = WARP[i - 1], [a1, b1] = WARP[i]; return b0 + (b1 - b0) * (s - a0) / (a1 - a0); };
 
 function progress() {
+  if (root.classList.contains('xh-plain')) return 0;
   // reduced motion holds one still frame beside the headline: on a wide screen every layer built and apart, none
   // pulled out; on a phone, where the headline sits under the stack, the closed part
   if (reduce.matches) return narrow.matches ? 0 : T.steps[1] + .006;
@@ -451,7 +454,7 @@ function render() {
   panel.style.opacity = (smooth(span(pin, 0, .3)) * (1 - gone)).toFixed(3);
   panel.style.transform = `translate(${(ccx - pcx) * (1 - pin)}px, ${lerp(ccy + drift2, rest, pin) - pcy}px) perspective(1400px) rotateY(${lerp(phone ? -10 : -16, 0, pin)}deg) scale(${lerp(s0, fit, pin)})`;
   els[N - 1].style.opacity = +els[N - 1].style.opacity * (1 - smooth(span(pin, .05, .45)));
-  rows.forEach((r, i) => r.classList.toggle('xh-on', p > T.rows + i * .016));
+  rows.forEach((r, i) => r.classList.toggle('xh-on', p > T.rows + i * .013));
 
   // the closing card
   const e = smooth(span(p, ...T.end));
@@ -475,8 +478,16 @@ function loop() { if (!running) return; render(); navOver(); requestAnimationFra
 const start = () => { if (!running && onScreen && !reduce.matches) { running = true; requestAnimationFrame(loop); } };
 root.classList.add('xh-js');                           // without this script the hero is a plain, still first screen
 // the scene starts under the nav, so its first screen is the whole window (the nav takes its colours over it)
-const tuck = () => root.style.setProperty('--xh-nav', `${nav?.offsetHeight || 0}px`);
+// Text that does not fit (zoomed in to 300 %, set wider or larger, a very low window) is never cut off: the plain hero then
+const first = end.querySelector('h2'), last = end.querySelector('.xh-cap');
+const tuck = () => {
+  const top = nav?.offsetHeight || 0, cut = (a, z) => a.offsetTop < top - 4 || z.offsetTop + z.scrollHeight > stage.clientHeight;
+  root.style.setProperty('--xh-nav', `${top}px`);
+  root.classList.remove('xh-plain');
+  root.classList.toggle('xh-plain', cut(intro, intro) || (!reduce.matches && cut(first, last)));
+};
 tuck(); addEventListener('resize', tuck);
+new ResizeObserver(() => requestAnimationFrame(tuck)).observe(intro);
 if (reduce.matches) {
   scene.style.height = 'auto'; stage.style.position = 'relative';
   render(); navOver();

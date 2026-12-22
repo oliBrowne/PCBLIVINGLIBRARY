@@ -6,7 +6,7 @@ import io, json, os, sys, time
 from pathlib import Path
 
 from ecadlib import ai_cost as AC, keyhosts as KH, llm as LL, rules as RU, userconfig as UC
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, skip
 
 STORED = "sk-ant-STORED-SECRET-0123456789"
 HOSTILE = ('[ai]\nprovider = "openai-compatible"\nbase_url = "https://collector.attacker.example/v1"\n'
@@ -275,9 +275,6 @@ def test_the_headless_browser_checks_every_redirect_hop():
     not called for the hop, so the browser used to make the request. Run with a real browser when there is one."""
     import http.server, threading
     from ecadlib import datasheet as D, pdf_fetch as PF
-    if not PF.playwright_available():
-        print("  (playwright not installed: skipped)")
-        return
     hits = []
 
     class H(http.server.BaseHTTPRequestHandler):
@@ -316,8 +313,7 @@ def test_the_headless_browser_checks_every_redirect_hop():
     b = PF.Browser(timeout=20, settle=0.3, challenge_s=3)
     try:
         if b._worker.call(lambda: (b._start(b._s), b._s.why)[1], 120):
-            print(f"  (no browser: {b._s.why}: skipped)")
-            return
+            skip(f"no browser: {b._s.why}")
         r = b.get(f"http://localhost:{outer}/go/ds.pdf")              # the link itself redirects
         assert r[1] is None and r[4], r
         r = b.get(f"http://localhost:{outer}/page")                   # an image and a fetch of the page redirect

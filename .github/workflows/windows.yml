@@ -9,13 +9,21 @@ name: windows
 # (Settings > Secrets and variables > Actions; docs/code-signing.md says where each value comes from):
 #   variables  AZURE_SIGNING_ENDPOINT (e.g. https://weu.codesigning.azure.net/), AZURE_SIGNING_ACCOUNT, AZURE_SIGNING_PROFILE
 #   secrets    AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET
-# Then both .exe files and the installer are signed and timestamped, and the build checks the signatures.
+# Then both .exe files and the installer of a release (a v* tag, called by release.yml) are signed and timestamped, and the
+# build checks the signatures. Nothing else is signed: a branch or a pull request must not come out as a signed installer.
 on:
   pull_request:
   push:
     branches: [main]
   workflow_dispatch:
   workflow_call:
+    secrets:                       # release.yml hands these on: a called workflow gets no secret by itself
+      AZURE_TENANT_ID:
+        required: false
+      AZURE_CLIENT_ID:
+        required: false
+      AZURE_CLIENT_SECRET:
+        required: false
 
 permissions:
   contents: read
@@ -28,6 +36,7 @@ concurrency:
 jobs:
   tests:
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -57,13 +66,14 @@ jobs:
         env:
           SOURCE_DATE_EPOCH: "1791936000"
           PYTHONUTF8: "1"
-        run: python -m tests.run_all
+        run: python -m tests.run_all -j auto --max-skips 54      # (tests.yml says what the number is)
 
   pip-install:
     # What a Windows user who types `pip install ecadlib` gets: the wheel in a clean venv, then the first commands from
     # the README (demo, init, doctor, librarian on their own BOM, status) from outside the checkout. No PYTHONUTF8 here
     # (the test job sets it), so a print a Windows console can't encode fails this job.
     runs-on: windows-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -89,6 +99,9 @@ jobs:
 
   installer:
     runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      SIGN: ${{ vars.AZURE_SIGNING_ACCOUNT != '' && startsWith(github.ref, 'refs/tags/v') }}
     defaults:
       run:
         shell: pwsh
@@ -106,7 +119,7 @@ jobs:
           pyinstaller --noconfirm installer/windows/ecadlib.spec
           Get-ChildItem dist/ecadlib -Filter *.exe
       - name: Sign the app (Azure Artifact Signing)
-        if: vars.AZURE_SIGNING_ACCOUNT != ''
+        if: env.SIGN == 'true'
         uses: azure/artifact-signing-action@v2
         with:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -165,7 +178,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           Get-ChildItem dist -Filter ecadlib-setup-*.exe | Format-Table Name, Length
       - name: Sign the installer (Azure Artifact Signing)
-        if: vars.AZURE_SIGNING_ACCOUNT != ''
+        if: env.SIGN == 'true'
         uses: azure/artifact-signing-action@v2
         with:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -180,7 +193,7 @@ jobs:
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
       - name: Check the signatures
-        if: vars.AZURE_SIGNING_ACCOUNT != ''
+        if: env.SIGN == 'true'
         run: |
           $files = @(Get-ChildItem dist -Filter ecadlib-setup-*.exe) + @(Get-ChildItem dist\ecadlib -Filter *.exe)
           foreach ($f in $files) {

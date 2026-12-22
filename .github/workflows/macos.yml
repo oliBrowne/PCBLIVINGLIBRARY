@@ -22,6 +22,7 @@ concurrency:
 jobs:
   tests:
     runs-on: macos-latest
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,10 +35,11 @@ jobs:
       - name: Run all tests (offline; no secrets needed)
         env:
           SOURCE_DATE_EPOCH: "1791936000"
-        run: python -m tests.run_all
+        run: python -m tests.run_all -j auto --max-skips 50      # (tests.yml says what the number is)
 
   install:
     runs-on: macos-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

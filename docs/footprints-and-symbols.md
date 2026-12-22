@@ -281,7 +281,10 @@ top or bottom view, body size, pad size, pin count, pin numbers and pin names. T
   **fail**.
 * An unclear or missing check gives **doubt**. So do a refusal, `max_tokens`, malformed or off-schema output, and
   datasheet text addressed to an AI.
-* **pass** needs a real answer in which every required check matches.
+* **pass** needs a real answer that says so, in which each required check matches or is called "not applicable". Only
+  the pad count, the pin count and the pin numbers can never be "not applicable". What the answer called so was not
+  compared and is not in the list of findings: when pin 1, the numbering or the pitch is missing there, compare it
+  yourself. The verdict releases nothing: the release check does not read it.
 * With no API key the verdict is **skipped**, but the pictures are still written.
 
 The call goes through the datasheet reader's `Client`, which handles the key, retries and the request log. The log

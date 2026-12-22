@@ -6,6 +6,7 @@ from pathlib import Path
 from ecadlib import altium365 as A, bom_triage as T, lifecycle as L
 from ecadlib.httpcache import CachedHTTP, Response
 from tests.rules_fixtures import bom_dblib
+from tests.fixtures_lite import skip
 
 
 def test_normalisation_table():
@@ -185,7 +186,7 @@ def _schema():
 def test_queries_match_nexar_schema():
     schema = _schema()
     if not schema:
-        print("skip test_queries_match_nexar_schema (pip install graphql-core)"); return
+        skip("graphql-core not installed")
     from graphql import parse, validate
     for q in (L.NexarSupply.QUERY, L.Q_LIBRARY, L.Q_FIND_PARAMS):
         errs = validate(schema, parse(q))
@@ -206,7 +207,7 @@ def test_a365_update_dry_run_matches_schema():
     assert req["query"] == A.M_UPDATE_PARAMS and req["variables"]["input"]["replaceExisting"] is False
     schema = _schema()
     if not schema:
-        print("skip schema half of test_a365_update_dry_run_matches_schema (pip install graphql-core)"); return
+        skip("graphql-core not installed (the checks before this ran)")
     from graphql import parse, validate
     from graphql.execution.values import get_variable_values
     doc = parse(req["query"])
