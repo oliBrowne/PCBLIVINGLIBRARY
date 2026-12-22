@@ -388,9 +388,9 @@ CODES = {
                                "Check which part the BOM line is, then fix its value or description.",
                                [r"^(?:verify: )?value: Value (?P<value>.+?) is spelled with a \w+ prefix but the part "
                                 r"is filed under (?P<cat>\w+)"]),
-    "librarian.value_clash": ("The Value {value} does not match the value in the {where}.",
+    "librarian.value_clash": ("The BOM line's value {value} does not match the value in the {where}.",
                               "Check which value the part is, then fix the BOM's value or description.",
-                              [r"^(?:verify: )?value: Value (?P<value>.+?) but the (?P<where>BOM description|"
+                              [r"^(?:verify: )?value: (?:Value|the BOM description says) (?P<value>.+?) but the (?P<where>BOM description|"
                                r"part search description(?: of the line's LCSC number \S+)?) .* names another value"]),
     "mpn_decode.line_clash": ("The BOM line {refs} contradicts itself: {what}.",
                               "Check which of the two is right, fix the BOM line, then run again.",

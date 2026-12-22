@@ -314,6 +314,18 @@ def test_a_coil_s_description_is_compared_when_its_value_is_the_number(tmp_path)
             assert any("one of the two is wrong" in h for h in one["hold_reasons"]) == held, (value, mpn, said, one["hold_reasons"])
 
 
+def test_a_listing_is_compared_with_the_description_when_the_value_is_the_number():
+    """The part search answered, so the number's own code was not asked, and the Value names no value to compare with the listing."""
+    par = [{"name": n, "value": "SRN4018-100M"} for n in ("Manufacturer Part Number", "Value")]
+    for said, listed, held in (("Inductor 4.7uH 2A", "FIXED IND 10UH 1.5A", True), ("Inductor 10uH", "FIXED IND 10UH 1.5A", False), ("Inductor", "FIXED IND 10UH 1.5A", False),
+                               ("Inductor 4.7uH", "", True)):
+        item, ln = {"folder": "Lib/Inductors", "parameters": par}, {"designator": "L1", "value": "SRN4018-100M", "mpn": "SRN4018-100M", "description": said}
+        why = L.value_clash(item, ln, {"src_description": listed}) or L.value_unchecked(item, {"found": {"description": (listed, "part search")}}, ln)
+        assert bool(why) == held, (said, listed, why)
+        by_name = dict(ln, mpn="744043100", value="744043100")                                             # (a number no code reads)
+        assert bool(L.value_clash(dict(item, parameters=[dict(p, value="744043100") for p in par]), by_name, {"src_description": listed})) == (held and bool(listed))
+
+
 def test_a_transistor_s_symbol_of_the_other_polarity_is_compared_with_the_part_s_text():
     """A line with no Value or Description that says it: its symbol does (Q_PNP_BEC beside an MMBT3904)."""
     row = {"src_description": "TRANS NPN 40V 0.2A SOT23-3"}

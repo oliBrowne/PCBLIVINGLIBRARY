@@ -2607,12 +2607,15 @@ def value_clash(item, ln, row):
     """'value: ...' when a resistor's, capacitor's or inductor's (ferrite bead's) Value names another value than the
     BOM's description or the part search's description names (Value 22uH on a 'FIXED IND 2.2UH' part, a 10 nF part
     number whose part search says 1000PF): one of the two is a slip, so a person says which. A description naming
-    no value of the kind, or the Value among those it names, is no clash."""
+    no value of the kind, or the Value among those it names, is no clash. A Value that is the part number itself names no
+    value: the one its description names is compared with the part search's."""
     from .altium_export import description_values
     cat = str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1]
     if cat not in ("Resistors", "Capacitors", "Inductors"):
         return None
-    value = str(_par(item).get("Value") or "").strip()
+    value, says = str(_par(item).get("Value") or "").strip(), "Value"
+    if value and T.norm_mpn(value) == T.norm_mpn(ln.get("mpn")):
+        value, says = next(iter(description_values(ln.get("description"), cat).values()), ""), "the BOM description says"
     if not value:
         return None
     cats = (cat, "Resistors") if cat == "Inductors" else (cat,)        # a bead's value is its impedance
@@ -2652,7 +2655,7 @@ def value_clash(item, ln, row):
         said = {(c, float(v)) for (c, v) in description_values(text, cat, loose=bool(of_part))}
         same = [v for c, v in said if c == have[0]]
         if same and not any(abs(v - r) <= 1e-6 * max(abs(v), abs(r), 1e-15) for v in same for r in readings):
-            return (f"value: Value {value} but the {w} {str(text)[:60]!r} names another value: one of the two is a "
+            return (f"value: {says} {value} but the {w} {str(text)[:60]!r} names another value: one of the two is a "
                     "slip; check which value the part is")
     return None
 
@@ -8909,7 +8912,7 @@ def value_unchecked(item, st, ln):
     itself = T.norm_mpn(mpn) == T.norm_mpn(value)      # (the Value is the number: the value its description names is compared)
     if itself and not (value := next(iter(description_values(ln.get("description"), cat).values()), "")):
         return None
-    if description_values((st.get("found", {}).get("description") or ("",))[0], cat):     # value_clash compared it
+    if not itself and description_values((st.get("found", {}).get("description") or ("",))[0], cat):     # value_clash compared it
         return None
     fixed = cat != "Resistors" or MD._on_kind("R", ln.get("designator"))[1]               # (RV1: a potentiometer's number has other codes)
     if "one of the two is wrong" in str(ln.get("bom_hold") or ""):                          # ('Samsung CL10B104KB8NNNC': said already)
