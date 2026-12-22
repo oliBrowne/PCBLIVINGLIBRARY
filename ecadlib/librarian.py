@@ -8656,7 +8656,9 @@ def passive_value(raw, cat):
 
 
 _BARE_OHMS = re.compile(r"(\d+(?:\.\d+)?)((?:\s*(?:±|\+/-)?\s*\d+(?:\.\d+)?\s*%)?(?:\s+\d+(?:/\d+|\.\d+)?\s*m?W)?)")
-_OHM_STYLE = re.compile(r"\d+(?:[.,]\d+)?\s*[kKM]\d*\s*(?:Ω|[Oo]hms?)?(?:\s*(?:±|\+/-)?\s*\d+(?:\.\d+)?\s*%)?")
+# a resistance written in no chip code's way: '10k', '4k7', '220R', '100 Ω' (an R inside is a code's too: '4R7', '49R9')
+_OHM_STYLE = re.compile(r"(\d+(?:[.,]\d+)?\s*(?:[kKM]\d*\s*(?:[Ω\u2126]|[Oo]hms?)?|[rR]|[Ω\u2126]|[Oo]hms?))"
+                        r"(?:\s*(?:±|\+/-)?\s*\d+(?:\.\d+)?\s*%)?")
 _R_REF = re.compile(r"R\d{1,5}")
 _UNIT_HEADER = re.compile(r"(?i)ohm|Ω|\bk\b|\bM\b|unit|resist|multipl|\bval(?:ue)?\b|[(\[]")
 from .stdparts import IMPERIAL as _IMPERIAL
@@ -8690,17 +8692,26 @@ def bare_ohms(raw, ohm_style=False):
     return None
 
 
+def _no_ohms(digits):
+    """A three- to five-digit Value that shows its list does not write plain ohms: a chip size ('0603'), or a number that
+    is no resistance as it stands but one as a chip code ('103', '472', '1002'). '400' and '660' are neither: an odd
+    value somebody typed says nothing about the others (589 real lists, 2026-12-22: ten such values, no code at all)."""
+    from .mpn_decode import _eia
+    return digits in _IMPERIAL or not _e_series(digits) and _e_series(str(_eia(digits) or 0))
+
+
 def mark_plain_ohms(lines, value_header=""):
     """Sets ln['plain_ohms'] (ohms) on the BOM lines whose plain-number Value is read as a resistance (bare_ohms),
     which passive_description then describes. Only a line whose every designator is R<number>, and only when nothing
     on the BOM says the number may mean something else:
     - the Value header or another column of the line names a unit or a second value ('Value (kOhm)', a 'Unit' or
-      'Resistance' column): the number is not the whole value;
+      'Resistance' column; not a price's or a stock's: 'Unit Price (USD)'): the number is not the whole value;
     - the line has a part number that mpn_decode does not read, or reads as another value (a '22' on a 22k part);
     - the line's description names another resistance;
     - any other line of the same Value, footprint and part number (they are built as one part) fails one of these.
-    A three- or four-digit number counts only on a BOM that writes two or more of its resistors with k / M ('10k',
-    '4k7') and holds no chip code or chip size as a resistor Value ('103', '4702', '0603')."""
+    A three- or four-digit number counts only when the line's part number says the same resistance, or on a BOM that
+    writes two or more of its resistors in a way that is no code ('10k', '4k7', '220R', '49.9', '22') and holds no chip
+    code or chip size as a resistor Value (_no_ohms)."""
     from . import mpn_decode as MD
     from .altium_export import description_agrees
     if re.search(r"(?i)ohm|Ω|\bk\b|\bM\b|unit|[(\[]", str(value_header or "")):
@@ -8713,19 +8724,22 @@ def mark_plain_ohms(lines, value_header=""):
         return str(ln.get("value") or "").strip()
     rs = [ln for ln in lines if refs(ln) and all(_R_REF.fullmatch(t) for t in refs(ln))]
     values = [val(ln) for ln in rs]
-    style = sum(1 for v in values if _OHM_STYLE.fullmatch(v)) >= 2 and not any(
-        re.fullmatch(r"\d{3,5}", v) and v.strip("0") and (v in _IMPERIAL or not _e_series(v)) for v in values)
+    def shows(v):
+        m = _OHM_STYLE.fullmatch(v)
+        return bool(re.search("[1-9]", m.group(1)) if m else bare_ohms(v))       # ('0R', '0': the same in every style)
+    style = sum(map(shows, values)) >= 2 and not any(
+        re.fullmatch(r"\d{3,5}", v) and v.strip("0") and _no_ohms(v) for v in values)
 
     def reads(ln):
-        v = bare_ohms(val(ln), style)
+        mpn = str(ln.get("mpn") or "").strip()
+        v = bare_ohms(val(ln), style or bool(mpn))                    # (the number below says which reading is right)
         if v is None or ln not in rs:
             return None
-        mpn = str(ln.get("mpn") or "").strip()
         if mpn:
             d = MD.decode(mpn)
             if not d or d.get("kind") != "R" or d.get("value") is None or abs(d["value"] - v) > 0.011 * max(abs(d["value"]), abs(v)):
                 return None
-        if any(_UNIT_HEADER.search(str(h)) for h in T.other_cells(ln)):
+        if any(_UNIT_HEADER.search(str(h)) and not T.admin_header(h) for h in T.other_cells(ln)):
             return None
         if description_agrees(ln.get("description"), "Resistors", v) is False:
             return None

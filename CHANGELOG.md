@@ -154,6 +154,10 @@ a minor release may change command-line options and file formats.
 - A line whose other cells name another part than its number is held, whether the number was typed or read: a P-channel
   transistor's symbol on a 2N7002, a DigiKey code of an SS8550 beside an SS8050, `5V` in the description of an
   AMS1117-3.3, a coil described with another value than its number's code.
+- More resistors whose Value is a plain number are read as ohms. A price or stock column (`Unit Price (USD)`) no longer
+  stops it, a part number that says the same resistance settles it, `220R`, `49.9` and `22` on other lines count as much
+  as `10k` does, and an odd value (`400`) no longer makes the whole list one of chip codes; `472` still does. Where
+  `220` stays open, the reason now says so: 220 ohm, or 22 ohm by the code printed on the part; write 220R or 22R.
 
 ### Removed
 

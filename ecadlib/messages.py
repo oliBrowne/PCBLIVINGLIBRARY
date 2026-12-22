@@ -961,6 +961,8 @@ BECAUSE = {"files.no_symbol": ("There is no symbol yet: without a part number th
                                "Add the part number to the BOM line, then run again; or pick a symbol yourself."),
            "fields.no_description": ("The description is empty: without a part number none can be looked up.",
                                      "Add the part number to the BOM line, then run again; or type a description there."),
+           "a bare number": ("The Value {value} can mean {value} ohm or, as the code printed on a chip resistor, {code} ohm.",
+                             "Write it with its unit in the Value column, {value}R or {written}, then run again."),
            "bom.unread_column": ("{line} no part number and no value, but {its} column {col} holds {cell}. ecadlib does not read "
                                  "that column.",
                                  "If that column holds your values, rename it to Value[ (or put value = {named} under "
@@ -1215,6 +1217,15 @@ def _package_name(text):
     return bool(SP.chip_size(text) or any(SP.named_package(text)) or any(SP.ic_package(text, defaults=False)))
 
 
+def _open_number(item):
+    """(value, ohms by the chip code) of a resistor whose Value is three or four digits and that has no description ('220':
+    220 ohm, or the code for 22 ohm; librarian.mark_plain_ohms); ('', None) for any other part."""
+    from .mpn_decode import _eia
+    value = _field(item, "Value")
+    ohms = _eia(value) if re.fullmatch(r"[1-9]\d{2,3}", value) else None
+    return (value, ohms) if ohms and str((item or {}).get("folder") or "").endswith("Resistors") else ("", None)
+
+
 def _because(e, v, bare, item):
     """An explained reason (v: its values) with the cause that the part's other reasons (bare: it has no part number) or
     its plan item know (BECAUSE, BY_ORDER)."""
@@ -1238,6 +1249,10 @@ def _because(e, v, bare, item):
         values = _derive(code, dict(v))
     elif code == "fields.no_value" and _field(item, "Value"):       # (TBD: the placed part does not show it)
         values = {"value": repr(_field(item, "Value"))}
+    elif code == "fields.no_description" and (n := _open_number(item))[0]:
+        n, ohms = n
+        k = next((f"{ohms / size:g}{u}" for u, size in (("M", 10 ** 6), ("k", 10 ** 3)) if ohms >= size), "")
+        code, values = "a bare number", {"value": n, "code": k or ohms, "written": k or f"{ohms}R"}
     elif code not in ("files.no_symbol", "fields.no_description") or not bare:
         return e
     text, fix = BECAUSE[code]

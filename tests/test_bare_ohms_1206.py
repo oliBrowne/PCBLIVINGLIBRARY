@@ -131,3 +131,52 @@ def test_unit_style_needs_two_plain_resistors_written_with_k_or_m(tmp_path):
         sub.mkdir()
         plan = _by_value(_run(sub, HEAD + "".join(f"{ln},{FP}\n" for ln in first.split("\n")) + f"R2,220,{FP}\nR3,100,{FP}\n"))
         assert plan["220"]["status"] == "held" and plan["100"]["status"] == "held", (first, plan["220"]["hold_reasons"])
+
+
+# ---- 2026-12-22, on 589 real lists: 118 parts were held only for an empty description, 60 of them resistors written as
+# a plain number. Of the 47 three- and four-digit ones with a part number that says the value, 46 were ohms, none a code.
+@lite
+def test_a_price_or_stock_column_says_nothing_about_the_number(tmp_path):
+    head = "Designator,Value,Footprint,MOQ,Unit Price (USD),Total Cost (USD),Stock (units)\n"
+    rows = "".join(f"{ref},{v},{FP},100,0.0040,0.40,5000\n" for ref, v in (("R1", "10k"), ("R2", "5.1k"), ("R3", "22"), ("R4", "100")))
+    plan = _by_value(_run(tmp_path, head + rows))
+    assert {v: (plan[v]["status"], plan[v]["description"]) for v in ("22", "100")} == {
+        "22": ("ready", "RES 22Ω 0402"), "100": ("ready", "RES 100Ω 0402")}, plan
+
+
+@lite
+def test_the_part_number_that_says_the_same_settles_the_number(tmp_path):
+    head = "Designator,Value,Footprint,MPN,Manufacturer\n"
+    fp = "R_0603_1608Metric"
+    plan = _by_value(_run(tmp_path, head + f"R1,100,{fp},0603WAF1000T5E,UNI-ROYAL\nR2,220,{fp},RC0603FR-0722RL,Yageo\n"))
+    assert (plan["100"]["status"], plan["100"]["description"]) == ("ready", "RES 100Ω 0603"), plan["100"]["hold_reasons"]
+    assert plan["220"]["status"] == "held" and "220Ω" not in plan["220"]["description"], plan["220"]    # 22 ohm by its number
+
+
+@lite
+def test_a_list_that_writes_ohms_in_any_plain_way_is_read_so(tmp_path):
+    for k, (first, want) in enumerate((("R1,49.9\nR2,27.4", "ready"), ("R1,5k1\nR2,220R", "ready"), ("R1,82\nR2,4.7 \u2126", "ready"),
+                                       ("R1,22", "held"), ("R1,0\nR2,0R", "held"), ("R1,0.25\nR2,0.5", "held"),   # nothing, or powers
+                                       ("R1,4R7\nR2,49R9", "held"),        # the R of a chip code: 1000 is 100 ohm beside them
+                                       ("R1,49.9\nR2,27.4\nR5,472", "held"))):                                # 472: codes
+        sub = tmp_path / str(k)
+        sub.mkdir()
+        plan = _by_value(_run(sub, HEAD + "".join(f"{ln},{FP}\n" for ln in first.split("\n")) + f"R3,100,{FP}\n"))
+        assert plan["100"]["status"] == want, (first, plan["100"]["description"], plan["100"]["hold_reasons"])
+
+
+@lite
+def test_a_number_that_is_no_resistance_and_no_code_either_does_not_make_the_list_one_of_codes(tmp_path):
+    plan = _by_value(_run(tmp_path, HEAD + f"R1,10k,{FP}\nR2,4k7,{FP}\nR3,400,{FP}\nR4,390,{FP}\nR5,226,{FP}\n"))
+    assert {v: plan[v]["status"] for v in ("390", "226", "400")} == {"390": "ready", "226": "ready", "400": "held"}, plan
+
+
+@lite
+def test_the_hold_on_an_open_number_says_how_to_write_it(tmp_path):
+    from ecadlib import messages as MSG
+    plan = _by_value(_run(tmp_path, HEAD + f"R1,220,{FP}\nR2,4700,{FP}\nR3,103,{FP}\n"))
+    for value, two in (("220", ("220 ohm", "22 ohm", "220R or 22R")), ("4700", ("4700 ohm", "470 ohm", "4700R or 470R")),
+                       ("103", ("103 ohm", "10k ohm", "103R or 10k,"))):
+        it = plan[value]
+        said = MSG.explain_all(it["hold_reasons"], it)
+        assert it["status"] == "held" and len(said) == 1 and all(w in said[0]["text"] + said[0]["fix"] for w in two), said
