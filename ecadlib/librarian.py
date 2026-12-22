@@ -7247,11 +7247,17 @@ NOT_THIS_PART = re.compile(r"does not seem to name|found by a web search|package
 PINOUT_FILE = re.compile(r"^the pins came from the maker's pin-out file ")
 # ...except the one difference set aside that leaves no doubt about the part: a two-terminal read built from the maker's
 # whole land, called chip on one side and molded on the other, with its pin count and body agreed (crosscheck._label_only),
-# or its body measured with and without the metal ends, with its pads, pin count and width agreed (crosscheck._body_ends)
-WORD_ONLY = re.compile(r"cross-check agreed once a difference was set aside: (?:package type read (?:chip|molded), other "
-                       r"source (?:chip|molded): a word only|body length read [\d.]+ mm, other source [\d.]+ mm: with and "
-                       r"without the metal ends), the pads are built from the maker's land; check it on the "
-                       r"drawing")
+# or its body measured with and without the metal ends, with its pads, pin count and width agreed (crosscheck._body_ends);
+# or a power package's tab counted as a pin on one side only, with everything else agreed and the land a checked table's
+# that the drawing's leads, tab and body name on their own (crosscheck._settle_tab, stdparts.identify_tab)
+TAB_COUNT = (r"(?:(?:pin count \d vs \d|exposed pad none vs yes): only how the tab is counted differs, and the read "
+             r"names the checked tab land [\w.-]+ \([^;()]*\), so the footprint is built from it|pin count read \d, second read "
+             r"\d: the second read left the tab \(pin \d\) out of its count, and both reads list the same pin numbers, the "
+             r"tab's included)")
+WORD_ONLY = re.compile(r"cross-check agreed once a difference was set aside: (?:" + TAB_COUNT + r"|(?:package type read "
+                       r"(?:chip|molded), other source (?:chip|molded): a word only|body length read [\d.]+ mm, other source "
+                       r"[\d.]+ mm: with and without the metal ends), the pads are built from the maker's land); "
+                       r"check it on the drawing")
 
 
 # A review line the reader coded (ecadlib.holds) is sorted by its code whatever its words say; an uncoded one (read

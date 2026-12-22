@@ -634,6 +634,9 @@ a minor release may change command-line options and file formats.
 - A held datasheet read now says what to check: the package, the pads or the pin names, and why nothing separate confirmed
   them ("the pads: the drawing could not be read in full (lead span)", "the pin names: ... the pinout drawing has not been
   read yet"). Before, the line only said to compare the read with the PDF. It changes no release and asks no model.
+- A power package whose metal tab one read counts as a pin and the other does not (4 or 3 pins in SOT-223), or that the
+  drawing calls "mb", is built on the land that numbers the tab as the drawing does, and that difference alone no longer
+  asks a person to confirm the datasheet is this part's (LM317DCYR, BUK9Y4R4-40E). The tab's name still has to agree.
 
 ## [0.4.2] - 2026-12-21
 

@@ -1878,6 +1878,20 @@ def _tab_left_out(first, second, first_pins, pins, extra):
     return tab in {str(n) for n, _ in first_pins} and tab in {str(n) for n, _ in pins}
 
 
+TAB_LETTERS = re.compile(r"mb|tab|case", re.I)         # what a drawing prints for the tab instead of a number
+
+
+def _tab_by_number(first, first_pins, pins):
+    """The second read's pins with a tab it lists by the drawing's letters ('mb', Nexperia's mounting base: BUK9Y4R4)
+    under the first read's own number for the tab, so their names are compared like any other pin's. Only one such pin,
+    and only when the second read has no other pin the first one lacks."""
+    tab, lettered = first.get("own_tab"), [n for n, _ in pins or [] if TAB_LETTERS.fullmatch(str(n).strip())]
+    known = {str(n) for n, _ in first_pins or []}
+    if not tab or tab not in known or len(lettered) != 1 or {str(n) for n, _ in pins if n != lettered[0]} != known - {tab}:
+        return pins
+    return [(tab if n == lettered[0] else n, x) for n, x in pins]
+
+
 TERMINAL_BLOCK = re.compile(r"\bterm(?:inal)?\.? ?(?:blocks?|blk)\b", re.I)
 
 
@@ -1902,6 +1916,7 @@ def none_named(checks):
 
 def against_read(first, second, first_pins, pins):
     """compare() with the second read's numbers, then its pin list -> the check record (no source fields)."""
+    pins = _tab_by_number(first, first_pins, pins)
     ep = ep_numbers(first, second, first_pins, pins) if first_pins and pins else None
     tab = first.get("own_tab")
     extra = compare_pins(first_pins, pins, ep, tab) if first_pins and pins else []
