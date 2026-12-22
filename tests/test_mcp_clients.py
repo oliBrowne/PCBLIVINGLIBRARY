@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ecadlib import mcp_server as M, mcp_http as H
 from ecadlib.app import Workspace
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, skip
 
 REPO = Path(__file__).resolve().parent.parent
 BOM = str(REPO / "examples" / "sample_bom.csv")
@@ -274,7 +274,7 @@ def test_http_transport_token_origin_and_confinement():
     """Streamable HTTP (the xAI API's remote MCP tool cannot start a local process): bearer token required, a web
     page's Origin refused, notifications get 202, GET 405, and file arguments outside the workspace are refused."""
     with tempfile.TemporaryDirectory() as d:
-        ws = Workspace(Path(d) / "w")
+        ws = Workspace(Path(d) / "w", offline=True)
         ws.mcp_options = M.Options(confine=True)
         auth = {"Authorization": "Bearer s3cret"}
         init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}
@@ -327,8 +327,7 @@ def _sdk():
 def test_official_mcp_sdk_clients_stdio_and_http():
     """The reference MCP client (the Python SDK that much tooling builds on) over stdio and Streamable HTTP."""
     if not _sdk():
-        print("skip  the mcp SDK is not installed")
-        return
+        skip("the mcp SDK is not installed")
     import asyncio
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client

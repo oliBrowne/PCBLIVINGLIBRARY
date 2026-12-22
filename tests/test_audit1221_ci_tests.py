@@ -2,7 +2,7 @@
 processes with the same result as in one, a failing, crashing or hanging file is red either way, a test that cannot run
 says so, no test waits out a real minute, reaches the internet or leaves a workspace in the checkout.
 Run:  python3 -m tests.run_all test_audit1221_ci_tests"""
-import os, re, shutil, subprocess, sys, tempfile, time
+import ast, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 from tests.fixtures_lite import lite
@@ -93,3 +93,49 @@ def test_a_thread_left_hanging_at_the_end_is_red(tmp_path):
     text = "import threading, time\ndef test_x(): threading.Thread(target=time.sleep, args=(90,)).start()\n"
     rc, lines = suite(tmp_path, {**GOOD, "test_b": text}, "-j", "2", "--limit", "3")
     assert rc == 1 and "ok    test_b.test_x" in lines and any("did not end as it should" in l for l in lines), lines
+
+
+# ---------------------------------------------------------------- T16: no test reaches the internet
+@lite
+def test_no_host_but_this_computer_is_reached_here_or_in_a_child(tmp_path):
+    """Names are not looked up and addresses not connected to; this computer answers as always. In the run itself and in
+    a Python it starts, also one whose PYTHONPATH the test set (it keeps the guard's folder)."""
+    code = ("import errno, socket, sys\n"
+            "srv = socket.create_server(('127.0.0.1', 0)); port = srv.getsockname()[1]\n"
+            "for h in ('localhost', '127.0.0.1'): socket.create_connection((h, port), 5).close()\n"
+            "assert socket.getaddrinfo('10.0.0.5', 80)[0][4][0] == '10.0.0.5'\n"
+            "for go in (lambda: socket.create_connection(('jlcpcb.com', 443), 5), lambda: socket.getaddrinfo('easyeda.com', 443)):\n"
+            "    try: go(); sys.exit('a name was looked up')\n"
+            "    except socket.gaierror as e: assert 'no test reaches the internet' in str(e), e\n"
+            "s = socket.socket(); s.settimeout(5)\n"
+            "try: s.connect(('192.0.2.1', 80)); sys.exit('connected')\n"
+            "except OSError as e: assert e.errno == errno.ENETUNREACH and 'no test reaches' in str(e), e\n"
+            "assert s.connect_ex(('192.0.2.1', 80)) == errno.ENETUNREACH\n")
+    exec(code, {})
+    for env in (None, dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT), os.environ["PYTHONPATH"]]))):
+        r = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0, r.stderr[-1500:]
+    assert not [k for k in os.environ if k.upper() in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")]     # (a proxy would be asked instead)
+    lost = [f"{p.name}: {l.strip()}" for p in sorted((ROOT / "tests").glob("test_*.py")) for l in p.read_text(encoding="utf-8").splitlines()
+            if re.search(r"""PYTHONPATH["']?\s*[=:]\s*str\((ROOT|REPO)\)""", l)]
+    assert not lost, f"these children lose the guard: keep os.environ['PYTHONPATH'] behind the checkout: {lost}"
+
+
+# ---------------------------------------------------------------- T14: no workspace left in the checkout
+@lite
+def test_no_test_leaves_a_workspace_where_the_run_was_started(tmp_path, monkeypatch):
+    """`ecadlib init` without --workspace makes ./ecadlib_workspace, and ecadlib then prefers it in every later run there.
+    The runner is red when one appears."""
+    from tests import test_rules_infer as RI
+    monkeypatch.chdir(tmp_path)
+    RI.test_split_evidence_asks_one_question()
+    RI.test_init_never_overwrites_without_confirmation()
+    RI.test_init_prints_a_numeric_setting()
+    assert os.listdir(tmp_path) == []
+    d = tmp_path / "mini"
+    d.mkdir()
+    text = "import os\ndef test_x(): os.mkdir('ecadlib_workspace')\n"
+    for args in ((), ("-j", "2")):
+        rc, lines = suite(d, {**GOOD, "test_b": text}, *args)
+        assert rc == 1 and lines[-2:] == ["failed:", "  ecadlib_workspace"], lines
+        (d / "ecadlib_workspace").rmdir()

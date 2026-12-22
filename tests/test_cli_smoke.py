@@ -68,7 +68,7 @@ CASES = [
     (["approve", "{out}/lib/plan.json", "status"], (0,)),
     (["confirm", "--workspace", "{out}/ws"], (0,)),                             # nothing is waiting: says so
     (["dedupe", "{out}/lib/plan.json", "-o", "{out}/dedupe"], (0,)),
-    (["datasheet", "estimate", "{out}/lib/plan.json"], (0, 1, 2)),
+    (["datasheet", "estimate", "{out}/lib/plan.json", "--offline", "--cache", "{out}/cache"], (0, 1, 2)),
     (["step-gen", "{pkg}/package_specs/SOIC-8_3.9x4.9mm_P1.27mm.json", "-o", "{out}/soic.step"], (0,)),
     (["step-gen", "--check", "{out}/soic.step"], (0,)),
     (["upkeep", "{in}/bom.csv", "--offline", "--cache", "{out}/cache", "-o", "{out}/upk", "--state", "{out}/upkstate",

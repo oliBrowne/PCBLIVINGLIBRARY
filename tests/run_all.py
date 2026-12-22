@@ -163,7 +163,13 @@ def main(argv=None):
             rows = here(files, a, lambda *row: print(json.dumps(row), file=f, flush=True))
         code = int(any(r[0] == "FAIL" for r in rows))
     else:
-        code = report(split(files, n, a) if n > 1 else here(files, a), a, time.time() - t0)
+        stray = HERE.parent / "ecadlib_workspace"            # where ecadlib works when no --workspace is given
+        had = stray.exists()
+        rows = split(files, n, a) if n > 1 else here(files, a)
+        if stray.exists() and not had:                      # the next run, and a developer's ecadlib, would work in it
+            rows.append(("FAIL", stray.name, "a test left this folder in the checkout: give it --workspace or in_dir(d)", 0.0))
+            print(failed(*rows[-1][1:3]), end="")
+        code = report(rows, a, time.time() - t0)
     if argv is None:                    # run as a program: a thread a test left running can hang the end of it too
         watch(a.limit)
     return code

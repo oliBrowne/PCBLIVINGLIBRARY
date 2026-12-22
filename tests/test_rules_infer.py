@@ -9,6 +9,7 @@ from pathlib import Path
 from ecadlib import altium365 as A, altium_lib as AL, bom_triage as T, mcp_server as M, rules as RU, rules_infer as I
 from ecadlib.app import Workspace
 from tests import rules_fixtures as RF
+from tests.fixtures_lite import in_dir
 from tests.test_ui import serve, wait_job
 
 BOM = ("Designator,Qty,Value,Footprint,Manufacturer,MPN,Description\n"
@@ -75,7 +76,7 @@ def _mixed(d):
 
 
 def test_split_evidence_asks_one_question():
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory() as d, in_dir(d):          # init makes ./ecadlib_workspace: not in the checkout
         lib = _mixed(Path(d) / "lib")
         prop = I.propose([lib])
         q = {x["key"]: x for x in prop["questions"]}
@@ -97,7 +98,7 @@ def test_split_evidence_asks_one_question():
 
 
 def test_init_never_overwrites_without_confirmation():
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory() as d, in_dir(d):          # init makes ./ecadlib_workspace: not in the checkout
         paths, _ = RF.style_glued_dblib(Path(d) / "lib")
         out = Path(d) / "ecadlib.toml"
         out.write_text("# mine\n[footprint]\ndensity = \"L\"\n")
@@ -250,7 +251,7 @@ def test_init_prints_a_numeric_setting():
     src = Path(__file__).parent / "fixtures" / "e2e" / "kicad" / "kicad-symbols" / "MCU_ST_STM32F1.kicad_symdir"
     chain, _ = K.load_symbol(str(src / "STM32F103C8Tx.kicad_sym"), None)
     sym = K.convert_symbol(chain, "STM32F103C8T6", "LQFP-48", [], None, [])
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory() as d, in_dir(d):          # init makes ./ecadlib_workspace: not in the checkout
         AL.write_schlib(Path(d) / "MCU.SchLib", [sym])
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
