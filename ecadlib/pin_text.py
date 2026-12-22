@@ -1220,7 +1220,9 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
             best = (page, named, "the numbers are in different columns of the table (a mix of packages?)")
             continue
         if len(per) >= 3 and len(miss) * 3 <= len(per):  # most pins right, a few printed with other numbers: a real
-            return {"status": "disagreed", "page": page,      # difference, not a page that only mentions the names
+            tied = _ep_pin(list(pins), pin_count)            # difference, not a page that only mentions the names
+            tied = tied and miss == [f"{tied[1]}={tied[0]}"] and sum(nm == tied[1] for _, nm in pins) > 1
+            return {"status": "disagreed", "page": page, **({"pad": True} if tied else {}),    # (pad: by_lines)
                     "why": f"page {page} prints {', '.join(miss[:4])} with other numbers"}
         best = (page, named, f"page {page}: {', '.join(miss[:4])} not printed with that number")
     if agreed is None:                                 # a table that runs over two pages: read as one
@@ -1853,17 +1855,19 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
 def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False, pin_count=None):
     """A text verdict `v` and what the pin table says read by its ruled lines (ecadlib.pin_grid): that reader is asked
     when the text settled nothing and has no doubt, or doubts only which number column is this part's (check's
-    'columns'): there its agreement counts when it stands on that same table's page, with the column picked. Its own
-    doubt is one, whatever the text said."""
-    if v.get("status") != "unchecked" or v.get("doubt") and not v.get("columns"):
+    'columns'), or found nothing against the read but the exposed pad's own number, its name being a lead's too ('pad':
+    'GND 4, connect the exposed pad to pin 4'): there its agreement counts when it stands on that same table's page.
+    Its own doubt is one, whatever the text said."""
+    only = v.get("columns") or v.get("pad")
+    if v.get("status") == "agreed" or (v.get("doubt") or v.get("status") == "disagreed") and not only:
         return v
     from . import pin_grid
     w = pin_grid.check(pdf_bytes, pins, part, package, blank, pin_count)
-    if not w or w["status"] == "agreed" and v.get("columns") and v.get("page") not in w["pages"]:
+    if not w or w["status"] == "agreed" and only and v.get("page") not in w["pages"]:
         return v
-    if w["status"] == "agreed" or w.get("doubt") and not v.get("doubt"):
+    if w["status"] == "agreed" or w.get("doubt") and not only:
         return w
-    return v if v.get("doubt") else dict(v, why=f"{v.get('why')}; {w['why']}")
+    return v if only else dict(v, why=f"{v.get('why')}; {w['why']}")
 
 
 def bar_rows(pdf_bytes, pages):

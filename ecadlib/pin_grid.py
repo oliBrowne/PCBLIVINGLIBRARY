@@ -338,11 +338,15 @@ def _page_tables(words, across, up, page=0):
         for l, r in nums:                              # every cell over the column, up to the table's own top
             lo, hi = l if l is not None else -1, r if r is not None else 9999
             left, right = (lambda at: at[0] if at[0] is not None else -1), (lambda at: at[1] if at[1] is not None else 9999)
-            ups = [at for at in cells if at[2] >= top - NEAR and left(at) <= lo + NEAR and right(at) >= hi - NEAR
-                   and left(at) >= all_left - NEAR and right(at) <= all_right + NEAR]     # (a title runs across it all)
+            ups = [at for at in cells if at[2] >= top - NEAR and left(at) <= lo + NEAR and right(at) >= hi - NEAR]
             said, edge = [], top
             for at in sorted(ups, key=lambda at: at[2]):
                 if abs(at[2] - edge) <= GAP:
+                    if left(at) < all_left - NEAR or right(at) > all_right + NEAR:       # a title runs across it all, and so
+                        if at[2] - top > NEAR or at[3] - at[2] > 2 * GAP + 16:           # may a line under the heading
+                            break                                                        # ('Left side of the chip')
+                        edge = at[3]
+                        continue
                     said.insert(0, text[at])
                     edge = at[3]
             heads.append(" ".join(said))
@@ -481,7 +485,8 @@ def _name_text(row):
 def _spelt(row):
     """The names a row's name cell may spell: as printed, and without a footnote's mark."""
     s, (pad, own) = _name_text(row), _pad_words(row)
-    return [s] + ([_NOTE.sub("", s)] if _NOTE.search(s) else []) + ([own] if pad and own else [])
+    lines = ["".join(w["text"] for w in ln) for ln in row["name"]]       # a function a line: 'P0.00' over 'XL1'
+    return [s] + (["/".join(lines)] if len(lines) > 1 else []) + ([_NOTE.sub("", s)] if _NOTE.search(s) else []) + ([own] if pad and own else [])
 
 
 def _for_part(row, part):
@@ -533,6 +538,22 @@ def same_name(want, row, loose, names, signed=True):
     return False
 
 
+def _some_functions(want, row):
+    """Does a library symbol name some of the functions a pin's cell prints a line each, the first one first and each
+    marked as printed ('P0.14' for 'P0.14' over 'TRACEDATA[3]', 'P0.21/~{RESET}' for 'P0.21' over 'nRESET')? A
+    function it leaves out has no mark."""
+    from . import pin_sources as PS
+    if len(row["name"]) < 2:
+        return False
+    words = [(w["x0"], w["text"], w["barred"], w["over"]) for k, ln in enumerate(row["name"])
+             for w in ([{"x0": 0, "text": "/", "barred": False, "over": ()}] if k else []) + ln]
+    seen, mine = PS._run_parts(words)[1], PS._name_parts(want)
+    same = lambda a, b: b[1] is not None and a[1] == b[1] and (a[0] == b[0] or a[1] and b[0] == "N" + a[0])
+    left = [b for b in seen if not any(same(a, b) for a in mine)]
+    return bool(mine and seen) and same(mine[0], seen[0]) and all(any(same(a, b) for b in seen) for a in mine) \
+        and not any(b[1] is not False for b in left)
+
+
 def _marks(want, row, names):
     """The active-low marks of the row's printed name against the symbol's, function by function: None when they
     are the same; 'lost' when the page marks one the symbol does not; 'more' when the symbol marks one the page does
@@ -542,7 +563,7 @@ def _marks(want, row, names):
     if _NOTE.search(words[-1][1]) and _NOTE.sub("", words[-1][1]):
         t = _NOTE.sub("", words[-1][1])
         words[-1] = (words[-1][0], t, words[-1][2], tuple(words[-1][3])[:len(t)])
-    if not any(w[2] or any(w[3]) for w in words) and "".join(w[1] for w in words) == re.sub(r"\s+", "", want):
+    if not any(w[2] or any(w[3]) for w in words) and re.sub(r"\s+", "", want) in ("".join(w[1] for w in words), _spelt(row)[1] if len(row["name"]) > 1 else None):
         return None                                    # the very same characters ('/RST/C2CK'), and no bar drawn
     mine, seen = PS._name_parts(want, names), PS._run_parts(words)[1]
     if len(mine) != len(seen):
@@ -637,11 +658,29 @@ def _device_head(head, part):
     return any(re.sub(r"X+$", "", t) in p for t in said)
 
 
+_LEADED = {"SOT25": "SOT23", "SOT26": "SOT23", "SOT23-5": "SOT23", "SOT23-6": "SOT23"}     # makers' names for SOT-23 with 5 and 6 leads
+
+
+def _mine(package):
+    return PT.package_families(re.sub(r"-\d+EP(?![A-Za-z0-9])", "", str(p or "")) for p in package or ())
+
+
+def _heads(t, k):
+    """The package families a number column's heading names."""
+    words = (_NOTE.sub("", w) for w in re.split(r"[\s,/()]+", t["heads"][k]))
+    return {_LEADED.get(w.upper(), PT._family(w)) for w in words} - {""}
+
+
+def _dashes_are_nc(t, k):
+    """Has column k a dash, and only on rows of no-connects?"""
+    left = [r for r in t["rows"] if numbers(r["nums"][k]) == []]
+    return bool(left) and all(PT._NC_ROW.match(_name_text(r).strip(" .,;:")) for r in left)
+
+
 def _own_columns(t, want, package, part=None):
     """The number columns of table t that may be this part's: ([k], a reason when none can be told). A column whose
     heading names neither pins nor a package holds something else's numbers."""
-    mine = PT.package_families(package)
-    heads = [{f for f in (PT._family(_NOTE.sub("", w)) for w in re.split(r"[\s,/()]+", h)) if f} for h in t["heads"]]
+    mine, heads = _mine(package), [_heads(t, k) for k in range(len(t["heads"]))]
     if not any(heads) and (any(_NOT_PINS.search(h) for h in t["heads"]) or not any(_PINNISH.search(h) for h in t["heads"])):
         return [], ""
     ours = [_device_head(h, part) for h in t["heads"]]
@@ -672,6 +711,7 @@ def _own_columns(t, want, package, part=None):
 
 _PAD_WORDS = r"(?:(?:exposed|thermal|die|cent(?:er|re))[\s-]+(?:(?:thermal|die|cent(?:er|re)|metal)\s+)?(?:pad(?:dle)?)|PowerPAD(?:TM|™)?|E-?PAD)"
 _PAD_TO = re.compile(r"(?i)" + _PAD_WORDS + r"\b(?:(?!\bnot\b|\bor\b)[^.;:]){0,80}?\b(?:connect|solder|tie|short)\w*\b(?:(?!\bnot\b)[^.;:]){0,40}?\bto\s+([^.;:]{1,60})"
+                     r"|(?<!not )\b(?:connect|solder|tie)\s+(?:the\s+)?" + _PAD_WORDS + r"\s+(?:directly\s+)?to\s+([^.;:]{1,60})"
                      r"|\bconnected\s+to\s+both\s+(?:the\s+)?([^.;:]{1,20}?)\s+pins?\s+and\s+(?:the\s+)?" + _PAD_WORDS)
 
 
@@ -685,7 +725,7 @@ def pad_nets(texts, pins):
     out = set()
     for t in texts:
         for m in _PAD_TO.finditer(re.sub(r"\s+", " ", str(t or ""))):
-            for w in _by_name(m.group(1) or m.group(2), pins).split():
+            for w in _by_name(next(g for g in m.groups() if g), pins).split():
                 n = PT.norm_name(w.strip("(),"))
                 if n in norm:
                     out.add(n)
@@ -718,9 +758,15 @@ def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None, p
     if families and not any(re.search("BGA|CSP|LGA", f) for f in families) and not all(n.isdigit() for n in by):
         return {"status": "other"}                     # balls on a package with none
     tries = [set(by)] + ([set(by) - {ep[0]}] if ep else [])
+    idle = {n for n, v in by.items() if PT.NC.match(v[0])}
+    if idle and len(by) - len(idle) > 2:
+        tries.append(set(by) - idle)
     why = ""
     for want in tries:
         ks, said = _own_columns(t, want, package, part)
+        if idle and not idle & want:                   # a no-connect with a dash for its number: only in this package's
+            ks = [k for k in ks if _heads(t, k) & _mine(package) and _dashes_are_nc(t, k)       # own column, with no other
+                  and drawn and drawn([(n, by[n][0]) for n in idle])]                 # row left out and the pin drawn as one
         why = why or said
         for k in ks:
             got, pads = _column(t, k)
@@ -728,16 +774,19 @@ def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None, p
                 continue
             if t["unclear"]:
                 return {"status": "differs", "why": "some of its rows cannot be told apart"}
-            pad = ep if want != set(by) else None
+            pad = ep if want == set(by) - {ep and ep[0]} else None
             tab = lambda r: re.match(r"(?i)\W*(?:mb|mounting|tab)\b", r["nums"][k]) and PT.norm_name(_pad_words(r)[1]) in called
             if not pad and not all(tab(r) for r in pads):                # (a D2PAK's tab is its pin 2: 'mb D' beside '2 D')
                 return {"status": "other", "why": "it prints an exposed pad, and the symbol has no pin for it"}
-            return _against(t, k, got, pads, by, pad, pins, part, drawn, nets)
+            return _against(t, k, got, pads, by, pad, pins, part, drawn, nets, blank)
     return {"status": "other", "why": why}
 
 
-def _against(t, k, got, pads, by, ep, pins, part, drawn, nets=None):
+def _against(t, k, got, pads, by, ep, pins, part, drawn, nets=None, blank=True):
     names = list(dict.fromkeys(nm for _, nm in pins))
+    first = lambda nm: PT.norm_name(nm.split("/")[0])
+    names_once = lambda nm: sum(first(o) == first(nm) for _, o in pins) == 1     # ('VDD' for 'VDD' over 'IO' beside a VDD: no)
+    partly = set()
     loose, wrong, lost, more, ranged = PT.loose_names(pins), [], [], [], []
     for n in sorted(got, key=lambda x: (len(x), x)):
         nm, row = by[n][0], _pick(got[n], part)
@@ -753,10 +802,12 @@ def _against(t, k, got, pads, by, ep, pins, part, drawn, nets=None):
                 wrong.append((n, nm, series[n]))
             ranged.append((n, nm))
             continue
-        if not same_name(nm, row, loose, names):
+        if not same_name(nm, row, loose, names) and not (not blank and _some_functions(nm, row) and names_once(nm)):
             wrong.append((n, nm, _name_text(row)))
             continue
-        m = None if PT.NC.match(nm) else _marks(nm, row, names)
+        if not same_name(nm, row, loose, names):
+            partly.add(nm)
+        m = None if PT.NC.match(nm) or nm in partly else _marks(nm, row, names)
         if m:
             (lost if m == "lost" else more).append((n, nm))
         if PT.NC.match(nm) and PT._TIE.search(row["say"]) and not PT._NOT_TIE.search(row["say"]):
