@@ -949,12 +949,12 @@ def generic_passive(item):
     #   (a value read, a name with no gap, every word of the line understood)
 
 
-def publish_problems(item, base=".", rules=None, policy=None):
+def publish_problems(item, base=".", rules=None, policy=None, warned=None):
     """Why a publisher (altium365 push, dblib-sync / altium-pkg, kicad-export) must not send this part's files: the
     release check run again now, on the files as they are, less the failures the item's --allow covers. [] = it may
     go. A plan's `status` alone is never enough: `altium365 plan --models`, a triage plan or a hand edit can say
     `ready` for a part nothing checked, and a file can change after its check. rules: loaded (RU.resolve) once by
-    the caller."""
+    the caller. warned: a list that takes (name, the check's warnings), for parity.paste_note."""
     st = item.get("status", "ready")
     if st not in PUBLISHABLE:                  # a status no writer gives a releasable part ('draft', 'Ready', 'duplicate')
         if st == "duplicate":
@@ -962,7 +962,9 @@ def publish_problems(item, base=".", rules=None, policy=None):
         if st == "awaiting_approval":          # it passed: what it waits for is a person, not another check
             return ["awaiting approval"]
         return [f"status: {st!r} is not ready: run ecadlib release-check on the plan"]
-    fails, _, _ = check_item(item, base, rules)
+    fails, warns, _ = check_item(item, base, rules)
+    if warned is not None:
+        warned.append((item.get("name"), warns))
     covered = set(allow_of(item, base).get("failures", []))   # only a release-anyway the ledger records (2026-11-23)
     out = [m for m in (f"{r}: {m}" for r, m in fails) if m not in covered or m.startswith(UNFIXABLE)]
     if out and (item.get("allow") or {}).get("failures") and not allow_of(item, base):
@@ -1330,6 +1332,9 @@ def print_result(rows, plan, stem, t=None):
             for k, e in enumerate(why):
                 table += ([["", "", e["text"]]] if k else []) + [["", "", f"fix: {e['fix']}"]]
     t.table(table)
+    from .parity import paste_note
+    if less := paste_note((r["name"], [r["warnings"]]) for r in rows if r["status"] == "ready"):
+        t.note(*less)
     held = [r["name"] for r in rows if r["status"] == "held"]
     from .cliutil import shell_word
     qp = shell_word(plan)                            # a folder with a space stays one word when pasted

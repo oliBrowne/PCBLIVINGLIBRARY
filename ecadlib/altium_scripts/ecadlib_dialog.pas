@@ -857,7 +857,7 @@ Begin
         ShowRelease;
     End
     Else If Second = 'log' Then
-        RunApplication('notepad.exe "' + Job + '\log.txt"')
+        RunApplication(System32('notepad.exe') + ' "' + Job + '\log.txt"')
     Else If (Second = 'background') And (Phase = 'run') Then
         KeepWorking
     Else If Phase <> 'run' Then

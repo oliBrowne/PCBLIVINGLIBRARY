@@ -482,6 +482,9 @@ row("librarian.source_package_clash", QFN_LAND, "the part search lists a 3.5 x 3
     search={"src_description": "IC REG BUCK 16-VQFN (3.5x3.5)", "src_package": "", "src_package_device": ""})
 row("librarian.read_land_clash", SOIC, "its own datasheet says pitch 1.2 mm, the land has 1.27",
     also=["verify.datasheet_read"], read={"package": {"pitch": TD.dim("e", None, 1.2, None, "mm", 1, "D0008A")}})
+row("datasheet.failed", SOIC, "its read fits SOIC-8 by pins, pitch and body and has another lead span, and nothing is cross-checked",
+    bom={"Footprint": "", "Description": "Op amp dual"}, search={"src_package": "", "src_description": "IC OPAMP GP 2 CIRCUIT"},
+    rules={"datasheet": {"cross_check": "off"}}, read={"package": {"lead_span": TD.dim("E", 0.29, 0.3, 0.31, "in", 1, "D0008A")}})
 row("datasheet.sides_unlike_standard", READ_LAND, "its pins stand 5-3-5-3 on the sides, the land's 4-4-4-4",
     read={"package": {"pin_sides": FIVE_THREE}})
 row("crosscheck.disagree", QFN, "the second read finds another pitch", note=["xcheck.disagreed"],

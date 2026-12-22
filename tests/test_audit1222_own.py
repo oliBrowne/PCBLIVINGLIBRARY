@@ -1,10 +1,11 @@
 """Audit 2026-12-21, holes a wrong part could still be released through, the person's own files first: an own footprint
 is compared with the package the line names by its pads and not by its name (SEC-21).
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1222_own"""
-import re
+import contextlib, io, json, re
 
-from ecadlib import altium_lib as AL, change_diff as CD, change_gate as CG, fingerprint as FP, footprint_check as FC, \
-    footprint_rules as FR, librarian as L, rules as RU, stdparts as SP
+from ecadlib import altium_forms as AF, altium_lib as AL, altium_menu as AM, change_cli as CC, change_diff as CD, \
+    change_gate as CG, cliutil as CU, fingerprint as FP, footprint_check as FC, footprint_rules as FR, fp_edit as FE, \
+    librarian as L, parity as PY, parts_export as PE, release_check as RC, rules as RU, stdparts as SP, term as TM
 from tests import test_hold_matrix as HM
 from tests.fixtures_lite import lite
 
@@ -329,6 +330,95 @@ def test_right_small_grids_and_sockets_with_an_a_and_a_b_side_stay():
         pads = [(f"A{n}", 0.5 * k, 0) for k, n in enumerate(side)] + [(f"B{n}", 0.5 * k, 1.5) for k, n in enumerate(side[::-1])]
         text = f'(footprint "{name}" (layer "F.Cu") ' + " ".join(f'(pad "{n}" {pad.format(x, y)} (layers "*.Cu" "*.Mask"))' for n, x, y in pads) + ")"
         assert not [m for _, rule, m in FC.check(text) if "disagree" in m], name
+
+
+# ------------------------------------------------------------------ small faults: SEC-10, X15, X16
+def test_the_altium_scripts_start_windows_programs_with_their_folder():
+    """A bare name is looked for in the current folder first: the project's, where a wscript.exe can lie."""
+    assert AM.system32({"SystemRoot": "D:\\WINNT\\"}, windows=True) == "D:\\WINNT\\System32"
+    for odd in ({}, {"SystemRoot": ""}, {"SystemRoot": "\\\\server\\x"}, {"SystemRoot": 'C:\\a" b'}, {"SystemRoot": "Windows"}):
+        assert AM.system32(odd, windows=True) == AM.SYSTEM32, odd
+    assert AM.system32({"SystemRoot": "D:\\WINNT"}, windows=False) == AM.SYSTEM32
+    assert f"\r\nsystem32={AM.system32()}\r\n" in AM.ini_text()
+    text = AM.pas_text() + AF.dialog_pas_text()
+    assert text.count("System32('") == 3 and not re.findall(r"(?<!System32\()'\w+\.exe", text)
+    assert "Setting('system32', '" + AM.SYSTEM32 + "')" in text
+    assert AM.script_command_line("X\\", "J", folder="D:\\W").startswith('D:\\W\\wscript.exe //B')
+
+
+def _said(main, *argv):
+    """(exit code, what is printed) of a command, its errors in the words of the command line (cliutil.friendly)."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        try:
+            code = main([str(a) for a in argv])
+        except SystemExit as e:
+            code = e.code
+        except Exception as e:
+            known = CU.friendly(e)
+            assert known, f"an internal error: {type(e).__name__}: {e}"
+            code = print(known[0]) or known[2]
+    return code, out.getvalue()
+
+
+@lite
+def test_a_damaged_file_is_named_and_is_no_internal_error(tmp_path, monkeypatch):
+    text = _land("R_0603_1608Metric")
+    AL.write_pcblib(tmp_path / "a.PcbLib", [AL.footprint_from_kicad(text)])
+    for name, content, why in (("empty", "", "it is empty"), ("cut", text[:len(text) // 2], "unclosed"), ("word", "hello world", "no footprint"),
+                               ("plan", "[{}]", "a.kicad_mod")):
+        (tmp_path / "a.kicad_mod").write_text(content, encoding="utf-8")
+        code, said = _said(PY.main, "pair", tmp_path / "a.kicad_mod", tmp_path / "a.PcbLib")
+        assert code == 2 and why in said and "a.kicad_mod" in said, (name, code, said)
+    (tmp_path / "a.kicad_mod").write_text(text, encoding="utf-8")
+    assert _said(PY.main, "pair", tmp_path / "a.kicad_mod", tmp_path / "a.PcbLib") == (0, "match\n")
+    plan = tmp_path / "plan.json"
+    for half in ("symbol", "footprint"):
+        plan.write_text(json.dumps([{"name": "A", "parameters": [], "status": "ready", "symbol": {}, "footprint": {}, half: "R"}]), encoding="utf-8")
+        for main, argv in ((CC.main, ("show", plan, "A")), (CC.main, ("status", plan)), (PE.main, (plan, "-o", tmp_path / "x.csv"))):
+            code, said = _said(main, *argv)
+            assert code == 2 and f'A: "{half}" must be an object' in said, (argv, code, said)
+    plan.write_text('[{"name": "A", "sym', encoding="utf-8")
+    for argv in (("status", plan), ("status", tmp_path), ("show", plan, "A")):
+        code, said = _said(CC.main, *argv)
+        assert code == 2 and "not valid JSON: cut short or damaged" in said and "no held changes" not in said, (argv, code, said)
+    plan.unlink()
+    assert _said(CC.main, "status", plan)[0] == 2
+    plan.write_text("[]", encoding="utf-8")                      # a library with no part yet is no fault
+    assert _said(CC.main, "status", plan)[0] == 0
+
+
+@lite
+def test_same_net_takes_only_pads_that_are_there(tmp_path, monkeypatch):
+    (tmp_path / "plan.json").write_text('[{"name": "J1"}]', encoding="utf-8")
+    pads = [{"number": n, "x": i, "y": 0, "w": 0.5, "h": 0.5} for i, n in enumerate(("1", "2", "T", ""))]
+    got = {"spec": {"name": "J", "package_type": "custom", "pad_table": {"unit": "mm", "pads": pads}}, "symbol": {"pins": []}}
+    do = lambda cmd, **kw: FE.edit(tmp_path / "plan.json", "J1", cmd, got=got, **kw)["J1"]
+    for group in ("1,ZZ9", "1,2,3", "t,1"):
+        try:
+            do("same-net", groups=[group])
+        except ValueError as e:
+            assert "J1 has no pad" in str(e) and "its pads: 1, 2, T)" in str(e), e
+        else:
+            raise AssertionError(f"{group}: saved")
+    assert do("same-net", groups=["1,2"])["same_net"] == [["1", "2"]]
+    assert do("rename", pairs=["T=3"])["rename"] == {"T": "3"}
+    assert do("same-net", groups=["1,3"])["same_net"] == [["1", "2"], ["1", "3"]]      # its new name
+
+
+@lite
+def test_the_ready_parts_with_less_paste_in_altium_are_counted_at_the_end(tmp_path, monkeypatch):
+    """A library written before 2026-12-21 has no paste on plated holes: only the release check's report said so."""
+    old = f"footprint paste openings of pads: KiCad 4 / Altium 0 ({PY.OLD_PASTE}: build the part again to get it)"
+    assert PY.paste_note([("A", []), ("B", ["parity: a 3D model on one side only"])]) is None
+    assert PY.paste_note([("A", [f"parity: {old}"]), ("B", [])])[0].startswith("1 ready part has less solder paste")
+    said = PY.paste_note((f"P{i}", [old]) for i in range(7))[0]
+    assert said.startswith("7 ready parts have less") and said.endswith("P0, P1, P2, P3, P4 ...")
+    rows = [{"name": n, "status": st, "result": st, "failures": "", "warnings": w} for n, st, w in (
+        ("J1", "ready", f"parity: {old}"), ("J2", "held", f"parity: {old}"), ("R1", "ready", ""))]
+    out = io.StringIO()
+    RC.print_result(rows, tmp_path / "plan.json", tmp_path / "release_check", TM.Term(stream=out))
+    assert "1 ready part has less solder paste" in " ".join(out.getvalue().split()), out.getvalue()
 
 
 if __name__ == "__main__":
