@@ -258,8 +258,9 @@ the change is matched on what its stored fingerprint recorded.
 - **altium-pkg from a folder**: a librarian run's folder, its `models/` or a package made from it means the run's
   `plan.json`: that plan is packaged, so a held part's libraries, an edited copy and a library no part uses stay out, and
   what stayed out is listed with the reason. A folder that has a run's files among others is refused, naming the run's
-  plan. A folder of ecadlib-made files (a DbLib sync record, `.ecadbuild` or `.ecadstate` files) whose library is not
-  known, such as a plain copy of a library's `models/`, is refused too. Name its plan with `--plan PLAN` (that plan is
+  plan. A folder of ecadlib-made files whose library is not known, such as a plain copy of a library's `models/`, is
+  refused too (ecadlib knows a file it wrote, also without the `.ecadbuild` file beside it, until Altium has saved
+  it). Name its plan with `--plan PLAN` (that plan is
   then packaged), or pass `--unchecked` to package the files as they are; the output and ALTIUM_README.txt then say that
   they were not checked.
 - **A second plan in a run's folder**: a copy of `plan.json` under another name, or an `altium365 plan` saved there, is

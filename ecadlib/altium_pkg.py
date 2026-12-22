@@ -1,7 +1,7 @@
 """Hand the library to Altium Designer: an integrated-library package (.LibPkg) and an install script project.
 
     ecadlib altium-pkg out/librarian/plan.json --out D:/libs/ecadlib [--name ecadlib] [--win-dir D:\\libs\\ecadlib]
-    ecadlib altium-pkg out/altium_models --out out/altium_pkg      # any folder of .SchLib / .PcbLib (+ .DbLib)
+    ecadlib altium-pkg my_libs --out out/altium_pkg                # a folder of your own .SchLib / .PcbLib (+ .DbLib)
 
 A librarian run's folder, its models/ or a package made from it means the run's plan.json, and that is what is packed:
 only the parts the release check let go, the others listed with why (ecadlib.held_out). A folder of your own libraries is
@@ -575,7 +575,7 @@ def main(argv=None):
         description="Altium hand-off folder: .LibPkg (compile to .IntLib), install script project, DbLib (from a plan)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="examples:\n  ecadlib altium-pkg out/librarian/plan.json --out out/altium_pkg --name mylib\n"
-               "  ecadlib altium-pkg out/altium_models --out out/altium_pkg\n"
+               "  ecadlib altium-pkg my_libs --out out/altium_pkg\n"
                "then in Altium: open <name>_Install.PrjScr and run InstallDatabaseLibrary, or open <name>.LibPkg and compile it")
     ap.add_argument("src", help="librarian plan.json or its folder (only the released parts are packed), or a folder "
                                 "with your own .SchLib / .PcbLib files (and a .DbLib)")

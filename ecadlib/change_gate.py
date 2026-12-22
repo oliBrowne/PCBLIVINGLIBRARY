@@ -83,11 +83,11 @@ WRITERS = {
     "kicad-dblib": {"mode": "publish", "module": "ecadlib.kicad_dblib", "what": "KiCad database library (with or without --export)"},
     "export-parts": {"mode": "publish", "module": "ecadlib.parts_export", "what": "parts table for PLM / ERP (CLI, web UI, MCP)"},
     "plugin-export": {"mode": "publish", "module": "ecadlib.plugins", "what": "exporter plugins (CLI, web UI, MCP)"},
-    # packagers: from a plan through kicad-export / dblib-sync; from a folder only what matches the released revisions
+    # packagers: from a plan through kicad-export / dblib-sync
     "kicad-pcm": {"mode": "publish", "module": "ecadlib.kicad_pcm", "what": "KiCad PCM package (a plan, or a kicad-export folder "
                   "checked against its kicad_export.json)"},
     "altium-pkg": {"mode": "publish", "module": "ecadlib.altium_pkg", "what": "Altium hand-off folder (a plan through dblib-sync, "
-                   "or a folder checked against the library's released revisions)"},
+                   "or a folder of your own libraries)"},
 }
 # Modules that call the Altium / KiCad file writers but never replace a released part: they write new files, the
 # workspace model pool, test material or files a person names on the command line. The coverage test accepts these.
