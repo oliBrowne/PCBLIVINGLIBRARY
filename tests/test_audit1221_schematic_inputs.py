@@ -17,8 +17,8 @@ TANTALUM = "T491A106K010AT"               # KEMET, 10 uF 10 V: never the ceramic
 
 
 # ---------------------------------------------------------------- one list of parts as every input
-def part(ref, value, land, fields=None, symbol=None):
-    return {"ref": ref, "value": value, "land": land, "fields": dict(fields or {}),
+def part(ref, value, land, fields=None, symbol=None, dnp=False):
+    return {"ref": ref, "value": value, "land": land, "fields": dict(fields or {}), "dnp": dnp,
             "symbol": symbol or {"R": "Device:R", "C": "Device:C"}.get(ref[0], "Device:R")}
 
 
@@ -27,9 +27,10 @@ def as_csv(d, parts):
     p = d / "bom.csv"
     with open(p, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["Reference", "Value", "Footprint", "LibPart"] + names)
+        mark = any(x["dnp"] for x in parts)
+        w.writerow(["Reference", "Value", "Footprint", "LibPart"] + ["Do not populate"] * mark + names)
         for x in parts:
-            w.writerow([x["ref"], x["value"], x["land"], x["symbol"]] + [x["fields"].get(n, "") for n in names])
+            w.writerow([x["ref"], x["value"], x["land"], x["symbol"]] + ["x" * x["dnp"]] * mark + [x["fields"].get(n, "") for n in names])
     return p
 
 
@@ -38,7 +39,7 @@ def as_kicad_sch(d, parts):
     out = []
     for i, x in enumerate(parts):
         props = {"Reference": x["ref"], "Value": x["value"], "Footprint": x["land"], "Datasheet": "~", **x["fields"]}
-        out.append(f'(symbol (lib_id {q(x["symbol"])}) (at 10 10 0) (unit 1) (in_bom yes) (on_board yes) (uuid "0000000{i}")'
+        out.append(f'(symbol (lib_id {q(x["symbol"])}) (at 10 10 0) (unit 1) (in_bom yes) (on_board yes) (dnp {"yes" if x["dnp"] else "no"}) (uuid "0000000{i}")'
                    + "".join(f"(property {q(k)} {q(v)} (at 0 0 0))" for k, v in props.items()) + ")")
     p = d / "board.kicad_sch"
     p.write_text('(kicad_sch (version 20230121) (generator eeschema) (uuid "root") (paper "A4") (lib_symbols) '
@@ -52,7 +53,8 @@ def as_xml(d, parts):
         lib, _, name = x["symbol"].partition(":")
         fields = "".join(f"<field name={quoteattr(k)}>{escape(v)}</field>" for k, v in x["fields"].items())
         out.append(f'<comp ref="{x["ref"]}"><value>{escape(x["value"])}</value><footprint>{x["land"]}</footprint>'
-                   f'<fields>{fields}</fields><libsource lib="{lib}" part="{name}" description=""/></comp>')
+                   f'<fields>{fields}</fields><libsource lib="{lib}" part="{name}" description=""/>'
+                   + '<property name="dnp"/>' * x["dnp"] + "</comp>")
     p = d / "netlist.xml"
     p.write_text('<?xml version="1.0" encoding="UTF-8"?><export version="E"><components>' + "".join(out)
                  + "</components></export>", encoding="utf-8")
@@ -66,7 +68,7 @@ def as_net(d, parts):
         lib, _, name = x["symbol"].partition(":")
         fields = " ".join(f"(field (name {q(k)}) {q(v)})" for k, v in x["fields"].items())
         out.append(f'(comp (ref {q(x["ref"])}) (value {q(x["value"])}) (footprint {q(x["land"])}) (fields {fields}) '
-                   f"(libsource (lib {q(lib)}) (part {q(name)}) (description \"\")))")
+                   f"(libsource (lib {q(lib)}) (part {q(name)}) (description \"\"))" + '(property (name "dnp"))' * x["dnp"] + ")")
     p = d / "board.net"
     p.write_text('(export (version "E") (components ' + " ".join(out) + "))", encoding="utf-8")
     return p
@@ -77,8 +79,8 @@ ALTIUM_SYMBOL = {"Device:R": "Res1", "Device:C": "Cap"}
 
 def as_schdoc(d, parts, name="board.SchDoc"):
     return write_schdoc(d / name, [
-        comp(x["ref"], ALTIUM_SYMBOL.get(x["symbol"], x["symbol"].split(":")[-1]), f"UID{i:05d}", list(x["fields"].items()),
-             [x["land"].split(":")[-1]], lib="Miscellaneous Devices.IntLib", comment=x["value"]) for i, x in enumerate(parts)])
+        comp(x["ref"], ALTIUM_SYMBOL.get(x["symbol"], x["symbol"].split(":")[-1]), f"UID{i:05d}",
+             list(x["fields"].items()) + [("DNP", "yes")] * x["dnp"], [x["land"].split(":")[-1]], lib="Miscellaneous Devices.IntLib", comment=x["value"]) for i, x in enumerate(parts)])
 
 
 SCHEMATICS = (as_kicad_sch, as_xml, as_net, as_schdoc)
@@ -148,6 +150,21 @@ def test_a_part_number_field_that_holds_no_part_number_stays_held(tmp_path):
     _held(tmp_path, [part("C1", "1uF", C12, {"MPN": "10uF"})], "one of the two is wrong")
     for text in ("", "N/A", "TBD", "-"):                                  # no part number yet: the plain chip, as before
         _ready(tmp_path, [part("R1", "10k", R06, {"MPN": text})], ["RES-0603-10k"])
+
+
+@lite
+def test_a_part_that_is_not_fitted_is_held_for_its_part_number_field_too(tmp_path, monkeypatch):
+    two = "GRM31CR61A106KA01L, T491A106K010AT"                           # a ceramic and a tantalum in one field
+    for text in (two, "399-3685-1-ND"):
+        _held(tmp_path, [part("C1", "10uF", C12, {"MPN": text}, dnp=True)], "the part number field holds", SCHEMATICS)
+    for text in ("", "N/A", "DNP", "(DNP)", "NF", "not fitted", "RC0603FR-0710KL", "RC0603FR-0710KL (DNP)", "RC0603FR-0710KL DNP"):
+        _ready(tmp_path, [part("R1", "10k", R06, {"MPN": text}, dnp=True)], ["RES-0603-10k"], SCHEMATICS)
+    as_schdoc(tmp_path, [part("C1", "10uF", C12, {"MPN": two}), part("R1", "10k", R06)], "main.SchDoc")
+    p = _project(tmp_path, "main.SchDoc", extra="\n[ProjectVariant1]\nDescription=Lite\nVariationCount=2\n"
+                 "Variation1=Designator=C1|UniqueId=\\UID00000|Kind=1\nVariation2=Designator=R1|UniqueId=\\UID00001|Kind=1\n")
+    monkeypatch.setenv("ECADLIB_VARIANT", "Lite")                         # Altium's own way to say it
+    assert [(ln["designator"], ln["dnp"], "the part number field holds" in ln.get("bom_hold", "")) for ln in _read(p)] == [
+        ("C1", True, True), ("R1", True, False)]
 
 
 @lite

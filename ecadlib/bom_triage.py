@@ -1301,7 +1301,9 @@ def _reader_rows(p, lines, mapping):
     parameter name: text}) the unread columns those would be in a CSV of the same parts. The reader's own keys
     (altium_*, a hold, a note) stay on the line.
     A part number field the checks read otherwise than it is typed ('311-10.0KHRCT-ND', 'A, B', '10uF') holds the
-    line: on a sheet the column's other cells show what the column is, a symbol's field is one person's text."""
+    line: on a sheet the column's other cells show what the column is, a symbol's field is one person's text. So it
+    does on a line that is not fitted, whose part is built and released all the same; only the mark that says so
+    ('DNP', 'X (DNP)') is no part number read otherwise."""
     import pandas as pd
     from .kicad_index import norm_mpn
     cells = [ln.pop("cells", None) or {} for ln in cap_lines(lines)]
@@ -1315,8 +1317,9 @@ def _reader_rows(p, lines, mapping):
     read, mapping = _check_rows(p, df, df, headers, mapping, long_cells=long_cells, sheet=False)
     out = []
     for ln, d in zip(lines, read, strict=True):
-        typed, now = ln.get("mpn", ""), d.get("mpn", "")
-        if typed and norm_mpn(typed) != norm_mpn(now) and not d.get("dnp"):
+        typed, now = _MPN_DNP.sub("", ln.get("mpn", "")), d.get("mpn", "")
+        if (typed and norm_mpn(typed) != norm_mpn(now)
+                and not (DNP_MARK.fullmatch(typed) or DNP_SHORT.fullmatch(typed))):
             d["bom_hold"] = "; ".join(x for x in (d.get("bom_hold"), (
                 f"the part number field holds {typed[:80]!r}, which was read as {now!r}: put the maker's part number "
                 "alone in it" if now else
