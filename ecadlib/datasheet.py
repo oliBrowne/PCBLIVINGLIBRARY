@@ -7524,9 +7524,9 @@ class Reader:
             raise e
         return res
 
-    def second_opinion(self, job, res):
+    def second_opinion(self, job, res, strict=False):
         """The same pages read whole by [datasheet] second_model, against this read (ecadlib.two_reads) -> its verdict
-        {status, why, model}, or None when no second model is set. One request a part, cached like any answer and held
+        {status, why, model, land: this read's own, package: the standard one both name}, or None when no second model is set. One request a part, cached like any answer and held
         to max_cost_usd. Never sent by your assistant's reads: nothing shows which model answered."""
         from . import two_reads as TR
         model = str(self.cfg.get("second_model") or "").strip()
@@ -7535,7 +7535,7 @@ class Reader:
         out = lambda why: {"status": "unchecked", "why": [why], "model": model}
         side = res.get("sidecar") or {}
         first = str(side.get("model_served") or side.get("model") or "")
-        if base_model(first) == base_model(model):
+        if TR.model_id(first) == TR.model_id(model):
             return out(f"the first read is by {model} already")
         if side.get("pinout_file"):
             return out("the pins came from the maker's pin-out file, which a read of the datasheet does not check")
@@ -7545,6 +7545,8 @@ class Reader:
             j.pop("rung")                             # one request, no route of its own: no wider pages, no other model
             rec = self.results.get(j["key"])
             if rec is None:
+                if self.offline or self.estimate_only or getattr(self, "cached_only", False) or not self._can_send(model):
+                    return out("no second read: nothing is sent in this run, and none is saved")
                 self._guard_cost([dict(j, sync=True)])
                 with logging_to(self.log_file, self.say):
                     msg = self._ask(j)
@@ -7557,9 +7559,23 @@ class Reader:
                 self._release(j.get("key"))
             return out(f"no second read: {str(e)[:200]}")
         served = str((rec["message"] or {}).get("model") or model)
-        if base_model(served) == base_model(first):   # (a declined request is answered by a fallback model)
+        if TR.model_id(served) == TR.model_id(first):   # (a declined request is answered by a fallback model)
             return out(f"the second read was answered by {served}, the first read's model")
-        return dict(TR.judge(TR.of_result(res, first), TR.of_result(got, served)), model=served)
+        a = TR.of_result(res, first)
+        from . import stdparts as SP
+        known = list(side.get("package_from_pdf") or [])
+        std = {SP.identify(r["spec"], known[0] if len(known) == 1 else None)[0] for r in (res, got)}
+        return dict(TR.judge(a, TR.of_result(got, served), strict), model=served, land=a["land"],
+                    package=std.pop() if len(std) == 1 else None)
+
+    def _can_send(self, model):
+        """A key is there for this model's endpoint (the Claude key for a Claude model), as _send_fn takes it."""
+        from . import llm as LL
+        ep = self.info(model)["ep"]
+        if ep["provider"] == "anthropic" and ep.get("preset") != "bedrock" and self.ep["provider"] == "anthropic" \
+                and self.ep.get("preset") != "bedrock":
+            return bool(self.key)
+        return bool(LL.key_for(ep))
 
     def check_message(self, job, model, headers, body, key, pages_sent=None):
         """The answer to a cross-check's second read (ecadlib.crosscheck): from the result cache, else one request

@@ -98,3 +98,65 @@ def test_a_bar_the_notes_name_and_the_pins_lost():                  # MCP4131: b
     # G and its barred twin (AM26LS31CN); an enable the note says is active high after all (TPS2051B)
     assert T.bars_in_notes([("4", "G"), ("12", "~{G}")], ["Pin 12 is G with an overbar."]) == {}
     assert T.bars_in_notes([("4", "EN")], ["EN is drawn with an overbar; the note says all enables are active high."]) == {}
+
+
+# ---------------------------------------------------------------- review 2026-12-22
+def test_names_crosscheck_leaves_open_are_compared():
+    two = ROW[:2]
+    assert status(read("a", two, [("1", "+"), ("2", "-")]), read("b", two, [("1", "-"), ("2", "+")])) == "disagreed"
+    a, b = [("1", "+"), ("2", "~"), ("3", "~"), ("4", "-")], [("1", "~"), ("2", "+"), ("3", "-"), ("4", "~")]
+    assert status(read("a", ROW, a), read("b", ROW, b)) == "disagreed"
+    assert status(read("a", ROW, a), read("b", ROW, a)) == "agreed"
+    for other in ([("1", "1"), ("2", "2"), ("3", "3")], [("1", ""), ("2", ""), ("3", "")]):
+        assert status(read("a"), read("b", pins=other)) == "disagreed"     # a name only one read gives
+    assert T.same_names([("1", "EN")], [("1", "NEN")]) and not T.same_names([("1", "EN")], [("1", "EN")])
+
+
+def test_one_model_under_two_names_is_one_model():
+    for other in ("claude-opus-5-5-20261001", "openrouter:anthropic/claude-opus-5.5", "claude:claude-opus-5-5",
+                  "us.anthropic.claude-opus-5-5-v1:0", "claude-opus-5-5@20261001", "Claude-Opus-5-5", "claude-opus-5-5-latest"):
+        assert status(read("claude-opus-5-5"), read(other)) == "unchecked", other
+    assert status(read("claude-opus-5-5"), read("claude-sonnet-5-6")) == "agreed"
+    assert status(read("claude-opus-5-5"), read("claude-opus-5-6")) == "agreed"
+    assert T.model_id("gpt-5-2026-01-01") == T.model_id("openai:gpt-5") != T.model_id("gpt-5-mini")
+
+
+def test_a_hole_or_a_pad_a_little_off_is_another_reading():
+    names = [(str(i), f"A{i}") for i in range(1, 5)]
+    for i, d in ((5, 0.2), (3, 0.14), (2, 0.2)):
+        other = [tuple(v + d if k == i and (i != 2 or r[0] == "1") else v for k, v in enumerate(r)) for r in ROW]
+        assert status(read("a", ROW, names), read("b", other, names)) == "disagreed", i
+
+
+def test_guesses_in_other_words():
+    num, two = [(str(i), str(i)) for i in range(1, 5)], ROW[:2]
+    for note in ("Pin numbers aren't printed; numbered left to right.", "The drawing doesn't number the pins.",
+                 "Pin numbering is not specified; standard left-to-right used.", "Pins are unnumbered in the drawing.",
+                 "I assumed pin 1 is at the left.", "Pin 1 location is not indicated; assigned to the left end.",
+                 "Pin 1 position assumed at the left; the header is not keyed or polarized.", "Pin 1 is arbitrary."):
+        assert status(read("a", ROW, num, [note]), read("b", ROW, num)) == "unchecked", note
+    for note in ("Cathode end is not marked in the drawing; cathode assumed at pin 1.", "Polarity isn't marked; + taken as pin 1.",
+                 "Pin 1 assumed to be the positive terminal. The case itself is not polarized."):
+        assert status(read("a", two, [("1", "K"), ("2", "A")], [note]), read("b", two, [("1", "K"), ("2", "A")])) == "unchecked", note
+    for name in ("P{}", "Contact {}", "Circuit {}"):                   # a number under a word is no name
+        pins = [(str(i), name.format(i)) for i in range(1, 5)]
+        assert status(read("a", ROW, pins, ["No pin numbers are printed."]), read("b", ROW, pins)) == "unchecked", name
+
+
+def test_names_excuse_unprinted_numbers_only_when_the_whole_part_is_the_reads():
+    note = "Pin numbers are not printed; numbered 1=G, 2=S, 3=D by position in the top view."
+    a, b = read("a", notes=[note]), read("b", notes=[note])
+    assert T.judge(a, b)["status"] == "agreed" and T.judge(a, b, strict=True)["status"] == "unchecked"
+
+
+def test_bars_in_other_words():
+    pins = [("1", "CS"), ("2", "SCK"), ("3", "EN"), ("4", "RESET")]
+    for note, want in (("CS is printed with an overscore.", {"1"}), ("Pin 1 is printed with an overbar.", {"1"}),
+                       ("CS has a line above it.", {"1"}), ("CS has an overbar; EN is active high.", {"1"}),
+                       ("Names of pins 1 and 4 carry overbars in the figure.", {"1", "4"})):
+        assert set(T.bars_in_notes(pins, [note])) == want, note
+
+
+def test_a_read_that_doubts_itself_proves_nothing():
+    for k, v in (("hold", "held: pads overlap"), ("unresolved", ["pitch"]), ("unsure", ["instruction-like text"])):
+        assert T.judge(read("a"), dict(read("b"), **{k: v}))["status"] == "unchecked", k

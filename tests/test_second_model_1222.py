@@ -1,8 +1,9 @@
 """[datasheet] second_model: a held read is read again whole by another model, and released only when second_release says so."""
-import copy, tempfile
+import tempfile
 
 from ecadlib import datasheet as D, librarian as L, rules as RU
 from tests import test_crosscheck as TC, test_datasheet_batch as TB
+from tests.test_two_reads_1222 import SOT, land
 
 OPUS, SONNET = "claude-opus-5-5", "claude-sonnet-5-6"
 
@@ -65,36 +66,77 @@ def test_the_cost_cap_holds_the_second_read_too():
 
 
 class Stub:
-    def __init__(self, status, release, model=SONNET):
+    def __init__(self, status, release, model=SONNET, land="A", package=None):
         self.cfg, self.asked, self.status = {"second_model": model, "second_release": release}, 0, status
+        self.land, self.package, self.strict = land, package, None
 
-    def second_opinion(self, job, res):
-        self.asked += 1
+    def second_opinion(self, job, res, strict=False):
+        self.asked, self.strict = self.asked + 1, strict
         if self.status == "boom":
             raise RuntimeError("x")
-        return {"status": self.status, "why": ["a and b built the same"], "model": SONNET}
+        return {"status": self.status, "why": ["a and b built the same"], "model": SONNET, "land": self.land,
+                "package": self.package}
 
 
-def released(reader, review=()):
+LAND, OTHER = land(SOT), land([("1", -1.3, 0.95, 1.0, 0.6, 0), *SOT[1:]])
+
+
+def ask(reader, review=(), text=None, drawn=None, got=("footprint", "symbol"), built=LAND, source="datasheet:x"):
     run = L.Run.__new__(L.Run)
-    run.reader, st = reader, {"tried": []}
-    return run.second_model_agrees(st, {"needs_review": list(review)}, {}), st["tried"]
+    run.reader, st = reader, {"tried": [], "land_text": built, "footprint": {"source": source}}
+    old, L.pins_in_text = L.pins_in_text, lambda res, job: text or {"status": "unchecked"}
+    try:
+        return run.second_model_agrees(st, {"needs_review": list(review)}, {}, list(got), drawn), st["tried"]
+    finally:
+        L.pins_in_text = old
 
 
 def test_released_only_when_agreed_and_told_to():
-    assert released(Stub("agreed", "release"))[0]
-    why, tried = released(Stub("agreed", "show"))
-    assert why is None and "second model" in tried[0]                  # said, nothing released
+    assert ask(Stub("agreed", "release", land=LAND))[0]
+    why, tried = ask(Stub("agreed", "show", land=LAND))
+    assert why is None and "second model" in tried[0] and "agreed" in tried[0]       # said, nothing released
     for s in ("disagreed", "unchecked", "boom"):
-        assert released(Stub(s, "release"))[0] is None
-    s = Stub("agreed", "release", model="")
-    assert released(s)[0] is None and not s.asked
+        assert ask(Stub(s, "release", land=LAND))[0] is None
+    s = Stub("agreed", "release", model="", land=LAND)
+    assert ask(s)[0] is None and not s.asked
 
 
-def test_never_for_a_pdf_that_may_be_another_parts():
-    s = Stub("agreed", "release")
+def test_never_against_a_source_that_says_otherwise():                 # review 2026-12-22: both reads wrong alike
+    for kw in ({"text": {"status": "disagreed"}}, {"text": {"status": "unchecked", "doubt": "two tables"}},
+               {"drawn": {"status": "disagreed", "why": "3 NC, 4 EN"}}):
+        s = Stub("agreed", "release", land=LAND)
+        assert ask(s, **kw)[0] is None and not s.asked, kw             # nor is a read bought
+    s = Stub("agreed", "release", land=LAND)
     line = "the PDF at x doesn't mention TESTPART (no other link gave a PDF): check it is this part's datasheet"
-    assert released(s, [D.coded("ds.unnamed", line)])[0] is None and not s.asked   # nor is a read bought
+    assert ask(s, [D.coded("ds.unnamed", line)])[0] is None and not s.asked
+
+
+def test_the_footprint_that_goes_out_is_the_one_both_reads_give():
+    assert ask(Stub("agreed", "release", land=LAND), built=OTHER)[0] is None
+    assert ask(Stub("agreed", "release", land=LAND), built=None)[0] is None
+    std = "standard:Package_TO_SOT_SMD:SOT-23-5"                       # or the standard package both reads identify
+    assert ask(Stub("agreed", "release", land=LAND, package="SOT-23-5"), built=OTHER, source=std)[0]
+    assert ask(Stub("agreed", "release", land=LAND, package="SOT-23-6"), built=OTHER, source=std)[0] is None
+
+
+def test_half_a_read_is_judged_strictly():
+    for got, strict in ((("footprint", "symbol"), False), (("footprint",), True), (("symbol",), True)):
+        s = Stub("agreed", "release", land=LAND)
+        ask(s, got=got)
+        assert s.strict is strict, got
+
+
+def test_nothing_is_sent_offline_or_without_a_key():
+    for k, v in (("offline", True), ("cached_only", True), ("estimate_only", True), ("key", None)):
+        with tempfile.TemporaryDirectory() as d:
+            api = TC.API(lambda kind, m, b: TC.first())
+            with TB.patched(api):
+                rd = TC.reader(d, rules())
+                job = rd.job("TESTPART", [(TC.URL, "BOM")], TC.QFN)
+                res = rd.read_now(job)
+                setattr(rd, k, v)
+                got = rd.second_opinion(job, res)
+            assert got["status"] == "unchecked" and len(api.sent) == 1, (k, got)
 
 
 def test_off_by_default_and_the_settings_are_checked():
