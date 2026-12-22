@@ -326,6 +326,17 @@ def review_plan(plan, a, t, inp, interactive):
     return len(held), still, stopped
 
 
+def not_out(plan, part=None):
+    """What review has no entry for though no export takes it: ([(name, why)] of the parts plan.json calls ready that fail
+    the release check as it is now (a newer ecadlib checks more, a file changed), [names waiting for sign-off])."""
+    from . import approvals as AP, release_check as RC, resolve as R, rules as RU
+    base = Path(plan).parent
+    rules, policy = RU.resolve(None, base), AP.load_policy(base)
+    items = [i for i in R._load_plan(plan) if part in (None, i["name"])]
+    late = [(i["name"], RC.publish_problems(i, base, rules, policy=policy)) for i in items if i.get("status") in RC.PUBLISHABLE]
+    return [(n, why) for n, why in late if why], [i["name"] for i in items if i.get("status") == "awaiting_approval"]
+
+
 def main(argv=None, inp=input):
     ap = argparse.ArgumentParser(prog="ecadlib review", description="go through held parts one at a time: why it is "
                                  "held in plain words, pick a candidate, release anyway, open the datasheet")
@@ -351,16 +362,32 @@ def main(argv=None, inp=input):
     tty = inp is not input or (sys.stdin is not None and sys.stdin.isatty())   # tests pass their own inp
     interactive = tty and not a.yes
     total = still = 0
-    again = []
+    again, more, late = [], [], 0
     for plan in plans:
         n, s, stopped = review_plan(plan, a, t, inp, interactive)
         total, still = total + n, still + s
         again += [run_again(plan)] if s else []
         if stopped:
             break
+        fails, waiting = not_out(plan, a.part)
+        late += len(fails)
+        if fails:
+            t.write(t.bold(f"{plan}: {M.plural(len(fails), 'part')} released before {'fails' if len(fails) == 1 else 'fail'} the "
+                           "release check now, so no export takes " + ("it" if len(fails) == 1 else "them")))
+            for name, why in fails:
+                t.write(f"  {name}")
+                for e in M.explain_all(why):
+                    t.write(f"    {e['text']}")
+                    t.write(f"    fix: {e['fix']}")
+            more.append((f"ecadlib release-check {shell_word(plan)}", "marks them held; then run ecadlib review again"))
+        if waiting:
+            more.append((f"ecadlib approve {shell_word(plan)} status", "the parts waiting for sign-off"))
+    if late and not total:
+        t.summary(f"{M.plural(late, 'part')} to look at", next=more)
+        return 2
     if not total:
         t.summary(f"Nothing is held{' for ' + a.part if a.part else ''}: every part is ready or waiting for sign-off.",
-                  next=[(f"ecadlib status --workspace {shell_word(a.workspace)}" if not a.plan else f"ecadlib release-check {shell_word(plans[0])}", "")])
+                  next=more or [(f"ecadlib status --workspace {shell_word(a.workspace)}" if not a.plan else f"ecadlib release-check {shell_word(plans[0])}", "")])
         return 0
     done = total - still
     head = (f"{M.plural(total, 'held part')} reviewed: {done} fixed, {still} still held" if interactive
@@ -370,8 +397,8 @@ def main(argv=None, inp=input):
     nxt += [(c, "after you correct the BOM; add the options you used the first time") for c in again[:2] if c]
     if done:
         nxt.append((f"ecadlib release-check {shell_word(plans[0])}", "check the whole library again"))
-    t.summary(head, next=nxt)
-    return 2 if still else 0
+    t.summary(head, next=nxt + more)
+    return 2 if still or late else 0
 
 
 if __name__ == "__main__":

@@ -166,6 +166,18 @@ def write_bytes_atomic(path, data):
     return path
 
 
+def dated_copy(path, name, today=None):
+    """A copy of `path` beside it before it is changed -> its path. name(day, n): the copy's file name, n = 1, 2, ...
+    until one is free. Whole or not there at all: a full disk leaves no copy cut short that looks like a good one."""
+    import datetime, shutil
+    path, n, day = Path(path), 1, (today or datetime.date.today()).isoformat()
+    while (to := path.with_name(name(day, n))).exists():
+        n += 1
+    write_bytes_atomic(to, path.read_bytes())
+    shutil.copystat(path, to)
+    return to
+
+
 def read_ini_text(path):
     """An INI file Altium saved (.PrjPcb, .DbLib) -> (text, encoding to write it back in): Altium saves them as ANSI
     (cp1252), UTF-8 (with or without BOM) or UTF-16; reading every one as UTF-8 would turn "Müller" into replacement

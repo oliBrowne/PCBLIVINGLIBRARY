@@ -124,6 +124,11 @@ def used(plan, rules=None):
     return out
 
 
+def status_of(skipped):
+    """"held" or "awaiting_approval" for one entry of kicad-export's "skipped" list ({"part", "why"})."""
+    return "awaiting_approval" if str(skipped.get("why")).startswith("awaiting_approval") else "held"
+
+
 def next_steps(plan, left):
     """What a person does for the parts that stay -> [(command, what for)]. left: their statuses."""
     from .cliutil import shell_word

@@ -303,6 +303,11 @@ def open_tables(xlsx, own=lambda sheet, heading: heading in COLUMNS):
     except OSError:
         raise
     except Exception as e:
+        if not isinstance(xlsx, bytes) and Path(xlsx).read_bytes()[:4] == b"\xd0\xcf\x11\xe0":    # whole, but no .xlsx inside
+            err = FS.StateError(f"{xlsx}: the parts workbook cannot be read: it opens only with a password, or it is an old .xls")
+            err.hint = ("open it in Excel and save it as .xlsx without a password (File > Info > Protect Workbook > Encrypt "
+                        "with Password, empty the box), then sync again")
+            raise err from e
         err = FS.StateError(f"{xlsx}: the parts workbook cannot be read, it is damaged or no .xlsx file ({e})")
         err.hint = ("restore it from a backup or version control; or move it out of the folder and sync again, which writes "
                     "ecadlib's rows anew (sheets and columns added by hand are only in the old file)")
@@ -1752,7 +1757,7 @@ def main(argv=None):
     except ValueError as e:                        # a wrong --name, a library folder that isn't ecadlib's kind
         from .cliutil import refuse
         sys.exit(refuse("dblib-sync", e, "check the plan and --to / --name (`ecadlib dblib-sync -h`)"))
-    from . import messages as M, term as TM
+    from . import held_out as HO, messages as M, term as TM
     from .cliutil import shell_word
     t = TM.Term()
     rows = []
@@ -1790,7 +1795,7 @@ def main(argv=None):
               + (f"; removed {', '.join(out['removed'])}" if out["removed"] else ""),
               written=written,
               next=[(f"ecadlib dblib-sync {shell_word(a.plan)} --to {shell_word(a.to)}", "write it for real")] if a.dry_run else
-              ([(f"ecadlib review {shell_word(a.plan)}", "the held parts")] if any(r["action"] == "held" for r in out["results"]) else []))
+              HO.next_steps(a.plan, ["held" if r["action"] == "held" else r["detail"] for r in out["results"]]))
     if a.out:
         Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         from .fsutil import write_text_atomic

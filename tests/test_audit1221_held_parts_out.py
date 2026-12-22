@@ -678,3 +678,132 @@ def test_altium_files_step_says_how_the_parts_themselves_go(tmp_path):
     page = (Path(M.__file__).parent / "ui/static/index.html").read_text(encoding="utf-8")
     assert "esc(r.next)" in page and "to place the parts, use Export DbLib or Altium 365" in page
     assert "exist" not in next(t for t in M.TOOLS if t["name"] == "altium365_plan")["description"]
+
+
+# ------------------------------------------------------------------ released before, fails the release check now (review 6, B)
+URL, WHY_NOW = "https://mine.365.altium.com", "parity: F.Cu copper extent: KiCad 1 / Altium 2"
+
+
+def _fails_now(monkeypatch):
+    from ecadlib import release_check as RC
+    monkeypatch.setattr(RC, "publish_problems", lambda *a, **k: [WHY_NOW])
+
+
+def _in_365(tmp_path, monkeypatch):
+    """A workspace whose one part is released in Altium 365: (it, its BOM, the cloud)."""
+    from ecadlib import altium365 as A
+    from tests.test_change_control import FakeA365
+
+    class Cloud(FakeA365):
+        def update_params(self, cid, params, note, replace=False):
+            self.calls.append(("update_params", cid))
+            return cid
+    (tmp_path / "ecadlib.toml").write_text(f'[altium365]\nworkspace = "{URL}"\n', encoding="utf-8")
+    ws, rel = _workspace(tmp_path, run=False, bom=HEAD + GOOD)
+    _quiet(ws.librarian_run, rel, ["standard"])
+    cloud = Cloud()
+    monkeypatch.setattr(A, "Nexar", type("Nexar", (), {"__new__": lambda cls, *a: cloud}))
+    monkeypatch.setenv("NEXAR_TOKEN", "t")
+    first = _quiet(ws.altium365_push, rel, URL, dry_run=False)[0]
+    assert [r["action"] for r in first["results"]] == ["release"], first
+    cloud.calls.clear()
+    return ws, rel, cloud
+
+
+@lite
+def test_a_part_altium_365_has_that_fails_the_check_now_is_not_called_up_to_date(tmp_path, monkeypatch):
+    from ecadlib import altium365 as A
+    ws, rel, cloud = _in_365(tmp_path, monkeypatch)
+    _fails_now(monkeypatch)
+    got = _quiet(ws.altium365_push, rel, URL, dry_run=False)[0]["results"][0]
+    assert got["action"] == "skip" and WHY_NOW in got["detail"] and "still in the workspace" in got["still_there"], got
+    assert "still in the workspace" in " ".join(A.explain(got))
+    ask = _quiet(ws.altium365_question, rel, URL)[0]
+    assert not ask["parts"] and not ask["there"], ask
+    assert WHY_NOW in ask["left_out"][0]["why"] and "still in the workspace" in ask["left_out"][0]["why"], ask
+    assert not cloud.calls
+
+
+@lite
+def test_a_part_altium_365_has_that_fails_the_check_now_gets_no_parameters(tmp_path, monkeypatch):
+    from ecadlib import altium365 as A
+    ws, rel, cloud = _in_365(tmp_path, monkeypatch)
+    plan = _folder(ws, rel) / "plan.json"
+    items = _items(plan)
+    items[0]["parameters"].append({"name": "Shelf", "value": "A7"})
+    would = A.push(json.loads(json.dumps(items)), cloud, URL, folder=plan.parent, rehearse=[])
+    assert would[0]["action"] == "update_parameters", would             # what it gets while it passes
+    _fails_now(monkeypatch)
+    got = A.push(items, cloud, URL, folder=plan.parent)
+    assert got[0]["action"] == "skip" and not cloud.calls, (got, cloud.calls)
+
+
+@lite
+def test_review_names_a_ready_part_that_fails_the_check_now(tmp_path, monkeypatch):
+    """`ecadlib review PLAN` is what every export and sync names for a part it leaves out, so it says something of each one,
+    also of a part plan.json still calls ready (a newer ecadlib checks more)."""
+    from ecadlib import review_cli as RV
+    ws, rel = _workspace(tmp_path, run=False, bom=HEAD + GOOD)
+    _quiet(ws.librarian_run, rel, ["standard"])
+    plan = _folder(ws, rel) / "plan.json"
+    before = plan.read_bytes()
+    code, text = _quiet(RV.main, [str(plan), "--yes"])
+    assert code == 0 and "Nothing is held" in text, text
+    _fails_now(monkeypatch)
+    code, text = _quiet(RV.main, [str(plan), "--yes"])
+    assert code == 2 and RELEASED in text and "Nothing is held" not in text and "ecadlib release-check" in text, text
+    assert plan.read_bytes() == before                                  # --yes only prints
+
+
+@lite
+def test_review_names_the_way_for_a_part_that_waits_for_sign_off(tmp_path):
+    from ecadlib import approvals as AP, review_cli as RV
+    ws, rel = _workspace(tmp_path, run=False, bom=HEAD + GOOD)
+    _quiet(ws.librarian_run, rel, ["standard"])
+    plan = _folder(ws, rel) / "plan.json"
+    _quiet(AP.main, [str(plan), "reject", "--part", RELEASED, "-m", "wrong land", "--user", "Ann <a@x.com>"])
+    code, text = _quiet(RV.main, [str(plan), "--yes"])
+    assert code == 0 and "ecadlib approve" in text and " status" in text, text
+
+
+@lite
+def test_native_build_of_a_copy_says_that_nothing_says_what_is_released(tmp_path):
+    from ecadlib import altium_dblib_sync as DS, altium_native as AN
+    ws, rel = _workspace(tmp_path / "ws")
+    run = _folder(ws, rel)
+    shutil.copytree(run / "models", tmp_path / "copy")
+    _quiet(DS.sync, run / "plan.json", tmp_path / "db")
+    for folder, said in ((tmp_path / "copy", True), (tmp_path / "db", False), (run / "models", False)):
+        code, text = _quiet(AN.main, ["write", str(folder)])
+        assert code == 0 and ("nothing says which" in text) == said, (folder, text)
+
+
+@lite
+def test_a_kicad_package_names_what_stays_out_and_is_never_empty(tmp_path):
+    """Review 6 (B, F5): `ecadlib kicad-pcm PLAN` left held parts out without a word, and with every part held it wrote a
+    package with nothing in it, exit code 0."""
+    from ecadlib import kicad_pcm as PCM
+    ws, rel = _workspace(tmp_path / "ws")
+    plan = _folder(ws, rel) / "plan.json"
+    code, text = _quiet(PCM.main, [str(plan), "-o", str(tmp_path / "z")])
+    assert code in (None, 0) and "left out" in text and HOLDS in text and "ecadlib review" in text, text
+    ws, rel = _workspace(tmp_path / "held", run=False, bom=HEAD + HELD)
+    _quiet(ws.librarian_run, rel, ["standard"])
+    plan, z = _folder(ws, rel) / "plan.json", tmp_path / "z2"
+    said = _refused(PCM.build, plan, z)
+    assert "nothing to package" in said and HOLDS in said and not list(z.glob("*.zip")), said
+    code, text = _quiet(PCM.main, [str(plan), "-o", str(z)])
+    assert code not in (None, 0) and "nothing to package" in text and "ecadlib review" in text and not list(z.glob("*.zip")), text
+
+
+@lite
+def test_a_part_waiting_for_sign_off_gets_its_own_next_step(tmp_path):
+    """Review 6 (B, F6): the export named `ecadlib review` for it, which had no question about it."""
+    from ecadlib import altium_dblib_sync as DS, approvals as AP, kicad_export as KX, kicad_pcm as PCM
+    ws, rel = _workspace(tmp_path / "ws", run=False, bom=HEAD + GOOD)
+    _quiet(ws.librarian_run, rel, ["standard"])
+    plan = _folder(ws, rel) / "plan.json"
+    _quiet(AP.main, [str(plan), "reject", "--part", RELEASED, "-m", "wrong land", "--user", "Ann <a@x.com>"])
+    for main, to in ((KX.main, "-o"), (PCM.main, "-o"), (DS.main, "--to")):
+        text = _quiet(main, [str(plan), to, str(tmp_path / main.__module__)])[1]
+        assert f"ecadlib approve {plan} status" in text and "ecadlib review" not in text, (main.__module__, text)

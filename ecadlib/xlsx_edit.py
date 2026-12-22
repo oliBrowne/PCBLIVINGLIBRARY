@@ -2,10 +2,10 @@
 ecadlib writes the cells of its own rows into the XML of the .xlsx and leaves everything else in the file as it is. A program
 that reads a whole workbook and writes it anew loses what it does not know (a picture in a cell, a sparkline, a sensitivity
 label) and the results of the formulas, which are all Altium sees of them (audit 2026-12-21, X3; review 2026-12-22)."""
-import bisect, datetime, html, io, itertools, posixpath, re, shutil, zipfile
+import bisect, html, io, itertools, posixpath, re, zipfile
 from pathlib import Path
 
-from .fsutil import StateError
+from .fsutil import StateError, dated_copy
 
 ROWS, COLS = 1048576, 16384
 MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -501,9 +501,5 @@ def update(book, tables, sheets, was, text=str):
 
 def keep_copy(path, today=None):
     """A dated copy of the workbook beside it, before it is changed -> its path."""
-    path, n = Path(path), 1
-    day = (today or datetime.date.today()).isoformat()
-    while (to := path.with_name(f"{path.stem} before {day}{f' ({n})' if n > 1 else ''}{path.suffix}")).exists():
-        n += 1
-    shutil.copy2(path, to)
-    return to
+    path = Path(path)
+    return dated_copy(path, lambda day, n: f"{path.stem} before {day}{f' ({n})' if n > 1 else ''}{path.suffix}", today)
