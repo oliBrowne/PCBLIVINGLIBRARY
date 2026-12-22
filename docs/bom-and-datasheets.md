@@ -296,7 +296,7 @@ Values or LCSC numbers gives one line for each, and the part is held as it is fo
 fitted, 2 alternate part, matched by UniqueId) and parameter variations are applied with `--variant`; a parameter such as
 `DNP = Yes`, `Fitted = No` or `Populate = 0` makes a part not fitted, as that column of a CSV does. Graphical, Net Tie
 (No BOM) and Standard (No BOM) components are left out; a multi-part component counts once. A sheet used by `REPEAT` or by
-several sheet symbols is counted once per channel, up to 2,000 channels of one sheet and 50,000 components in channels
+several sheet symbols is counted once per channel, up to 50,000 channels of one sheet and 50,000 components in channels
 for one project; more is refused with the sheet and the count (`MAX_CHANNELS`, `MAX_COPIES`). A document or device
 sheet the project names on a network path (`\\server\share\...`) is not opened, with a warning: the first look at such a
 path signs in to that server with your Windows account, and the project may be somebody else's. The share the project itself

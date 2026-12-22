@@ -446,6 +446,13 @@ _LAST_RESORT = {("manufacturer", "vendor"), ("description", "notes")}
 HEADER_FITS = 0.72                      # the lowest score with which a header is read as a field
 
 
+@functools.lru_cache(maxsize=65536)
+def _alike(header, name):
+    """How alike a header and a column name are, 0 to 1. Kept: an Altium project asks again for every set of parameter
+    names its components have."""
+    return difflib.SequenceMatcher(None, header, name).ratio()
+
+
 def _header_scores(headers, threshold=HEADER_FITS):
     """[(score, field, header)] for every header and field, best first: a tie goes by the order of the columns."""
     dist = {nj for nj, _ in _supplier_pairs(headers)}            # 'Vendor' beside 'Vendor Part Number': a distributor
@@ -483,7 +490,7 @@ def _header_scores(headers, threshold=HEADER_FITS):
                     sc = 0.0                                             # a short word is not a typo of another:
                                                                          # 'Mount' (SMD/THT) is not 'Amount'
                 else:
-                    sc = difflib.SequenceMatcher(None, nh, s).ratio() * 0.95
+                    sc = _alike(nh, s) * 0.95
                 best = max(best, sc)
             if f == "qty" and re.search(r"\b(total|build|order|extended|ext|package|pkg|reel|moq|spq|min|minimum|"
                                         r"stock|available|on hand)\b", nh):

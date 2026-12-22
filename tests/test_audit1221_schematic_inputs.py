@@ -401,6 +401,18 @@ def test_a_huge_repeat_count_is_refused_at_once(tmp_path):
     write_schdoc(tmp_path / "low.SchDoc", [], symbols=[("REPEAT(C,1,200)", "chan.SchDoc")])
     prj, why = _load(_project(tmp_path, "top.SchDoc", "mid.SchDoc", "low.SchDoc", "chan.SchDoc"))
     assert prj is None and "REPEAT" in why, why
+    # under an empty range it makes no channel, and no list of their names either
+    import tracemalloc
+    write_schdoc(tmp_path / "top.SchDoc", [], symbols=[("REPEAT(A,2,1)", "mid.SchDoc")])
+    write_schdoc(tmp_path / "mid.SchDoc", [], symbols=[("REPEAT(CH,1,1000000)", "chan.SchDoc")])
+    p = _project(tmp_path, "top.SchDoc", "mid.SchDoc", "chan.SchDoc")
+    tracemalloc.start()
+    try:
+        prj, why = _load(p)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert prj and why == "" and peak < 20e6, (why, peak)
 
 
 @lite
@@ -414,12 +426,49 @@ def test_many_parts_in_many_channels_are_refused_too(tmp_path):
 @lite
 def test_ordinary_channels_are_all_counted(tmp_path):
     as_schdoc(tmp_path, [part("R1", "10k", R06), part("C1", "100nF", C06)], "chan.SchDoc")
-    write_schdoc(tmp_path / "top.SchDoc", [], symbols=[("REPEAT(A,1,8)", "mid.SchDoc")])
-    write_schdoc(tmp_path / "mid.SchDoc", [], symbols=[("REPEAT(B,1,64)", "chan.SchDoc")])
-    lines = _read(_project(tmp_path, "top.SchDoc", "mid.SchDoc", "chan.SchDoc"))
-    assert sorted((ln["value"], ln["qty"]) for ln in lines) == [("100nF", "512"), ("10k", "512")], lines
+    for cards, channels, each in ((8, 64, "512"), (16, 128, "2048")):
+        write_schdoc(tmp_path / "top.SchDoc", [], symbols=[(f"REPEAT(A,1,{cards})", "mid.SchDoc")])
+        write_schdoc(tmp_path / "mid.SchDoc", [], symbols=[(f"REPEAT(B,1,{channels})", "chan.SchDoc")])
+        lines = _read(_project(tmp_path, "top.SchDoc", "mid.SchDoc", "chan.SchDoc"))
+        assert sorted((ln["value"], ln["qty"]) for ln in lines) == [("100nF", each), ("10k", each)], lines
     write_schdoc(tmp_path / "top.SchDoc", [], symbols=[("REPEAT(CH,4,1)", "chan.SchDoc")])            # an empty range
     assert _load(_project(tmp_path, "top.SchDoc", "chan.SchDoc"))[1] == ""                          # as before
+
+
+@lite
+def test_sheets_used_twice_at_every_level_are_gone_through_once(tmp_path):
+    class Sheets(list):
+        looks = 0
+
+        def __iter__(self):
+            self.looks += 1
+            assert self.looks < 1000, "the work doubles at every level"
+            return super().__iter__()
+
+    def paths(levels, repeat):               # L0 has two symbols of L1, L1 two of L2 ...
+        read = Sheets({"path": f"L{i}.SchDoc", "sheet_symbols": [{"name": f"S{k}", "file": f"L{i + 1}.SchDoc", "repeat": repeat}
+                                                                for k in range(2)] if i < levels else []}
+                      for i in range(levels + 1))
+        return AP._channel_paths(read[-1], read)
+    assert paths(60, ("A", 2, 1)) == []      # an empty range: nothing is counted, so no limit ever stopped it
+    got = paths(12, None)
+    assert len(got) == len(set(got)) == 4096 and got[0] == ("S0",) * 12, (len(got), got[:2])
+    try:
+        paths(60, None)
+        raise AssertionError("2 to the power of 60 channels")
+    except ValueError as e:
+        assert "channels of one sheet" in str(e), e
+
+
+@lite
+def test_a_header_is_compared_with_a_column_name_once(tmp_path, monkeypatch):
+    import difflib
+    real, asked = difflib.SequenceMatcher, []
+    monkeypatch.setattr(difflib, "SequenceMatcher", lambda *a, **k: asked.append(a) or real(*a, **k))
+    names = [f"Quorl Zeft {i}" for i in range(12)]          # an Altium project scores the names of every set of
+    for i in range(10):                                     # parameters its components have
+        BT.map_headers(names[i:i + 3])
+    assert asked and len(asked) == len(set(asked)), (len(asked), len(set(asked)))
 
 
 # ---------------------------------------------------------------- SEC-7: a network path inside a project file

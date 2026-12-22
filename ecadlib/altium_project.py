@@ -71,8 +71,8 @@ VALUE_PARAMS = ["Value"]
 REPEAT_RE = re.compile(r"\s*repeat\s*\(\s*([^,()]*?)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", re.I)
 CHANNEL_FORMAT = "$Component_$RoomName"           # Altium's default channel designator format (Project Options > Multi-Channel)
 DEVICE_SHEETS_ENV = "ECADLIB_DEVICE_SHEETS"       # extra folders to look for device sheets in (os.pathsep between them)
-MAX_CHANNELS = 2000                               # channels of one sheet, REPEAT counts multiplied down the hierarchy, and
-MAX_COPIES = 50000                                # components all channels of a project make: far above any real board;
+MAX_CHANNELS = 50000                              # channels of one sheet and the sheets above it (REPEAT counts multiplied),
+MAX_COPIES = 50000                                # and components all channels of a project make: far above any real board;
                                                   # REPEAT(CH,1,20000000) filled the memory (audit 2026-12-21, SEC-23)
 
 
@@ -649,24 +649,32 @@ def looks_like_mpn(s):
     return not VALUE_RE.match(s)
 
 
-def _channel_paths(sheet, read, seen=()):
-    """Room-name paths of every instance of a sheet: () for a top sheet; one entry per channel otherwise."""
+def _channel_paths(sheet, read, seen=(), memo=None):
+    """Room-name paths of every instance of a sheet: () for a top sheet; one entry per channel otherwise. memo: the
+    paths of the sheets above it already worked out, each once (two symbols of one sheet, level after level, doubled
+    the work each time, and with an empty range, REPEAT(A,2,1), no count ever stopped it)."""
+    memo = {} if memo is None else memo
     name = Path(sheet["path"]).name.lower()
+    if name in memo:
+        return memo[name]
     parents = [(p, sym) for p in read for sym in p.get("sheet_symbols", [])
                if PureWindowsPath(sym["file"]).name.lower() == name and p is not sheet]
     if not parents or name in seen:
         return [()]
     out = []
     for p, sym in parents:
-        above = _channel_paths(p, read, seen + (name,))
+        above = _channel_paths(p, read, seen + (name,), memo)
         n = len(out) + len(above) * (max(sym["repeat"][2] - sym["repeat"][1] + 1, 0) if sym["repeat"] else 1)
-        if n > MAX_CHANNELS:                          # counted before any of them is made
+        if n + sum(map(len, memo.values())) > MAX_CHANNELS:   # counted before any of them is made
             raise ValueError(f"{Path(sheet['path']).name} is used {n:,} times (sheet symbol {sym['name'][:60]!r} on "
                              f"{Path(p['path']).name}); at most {MAX_CHANNELS:,} channels of one sheet are read: check "
                              "the REPEAT counts of the sheet symbols")
+        if not above:                                 # under an empty range: none, whatever its own count
+            continue
         rooms = ([f"{sym['repeat'][0]}{i}" for i in range(sym["repeat"][1], sym["repeat"][2] + 1)] if sym["repeat"]
                  else [sym["name"] or PureWindowsPath(sym["file"]).stem])
         out += [pp + (r,) for pp in above for r in rooms]
+    memo[name] = out
     return out
 
 
