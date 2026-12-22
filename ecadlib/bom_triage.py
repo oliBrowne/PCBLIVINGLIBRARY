@@ -535,6 +535,8 @@ def _header_scores(headers, threshold=HEADER_FITS):
                 best *= 0.5                                              # 'LCSC Part Number' is not the MPN
             if f == "lcsc" and not re.search(r"\b(lcsc|jlc|jlcpcb)", nh):
                 best *= 0.5                                              # nor is a bare 'Part Number' an LCSC code
+            if f == "lcsc" and re.search(r"\b(price|cost|usd|eur|gbp)\b", nh):
+                best = 0.0                                               # 'JLCPCB Price' is money
             if f == "mpn" and re.search(r"\b(supplier|distributor|digi ?key|mouser|farnell|newark|arrow|tme|vendor)\b", nh):
                 best *= 0.5                                              # nor is a distributor's order code
             if f == "manufacturer" and re.search(r"\b(part|pn|number|no|ref|reference)\b", nh):
@@ -1568,11 +1570,11 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
     hlen = max((j + 1 for j, h in enumerate(headers) if h), default=0)
     hwidth = max(widths[hdr_row:hdr_row + (2 if two else 1)]) if widths else 0   # the header row's own cells: Excel
                                                                   # saves an unnamed notes column as 'Footprint,'
-    suppliers = _supplier_pairs(headers)
-    caps = {j: CELL_MAX for pair in list(alt) + list(suppliers) for j in pair if j is not None}
+    caps = {j: CELL_MAX for pair in list(alt) + _supplier_pairs(headers) for j in pair if j is not None}
     caps.update({comment: CELL_MAX} if comment is not None else {})
     caps.update({j: CELL_MAX_BY_FIELD.get(f, CELL_MAX) for f, j in col.items() if sheet or f != "designator"})
     _blank_long_cells(df, caps, long_cells)                       # before any column is searched (the scans below too)
+    numbers = _lcsc_columns(df, headers, col)
     maker_mpn = "mpn" in col and "manufacturer" not in col and bool(_MAKER_MPN_HEADER.fullmatch(str(headers[col["mpn"]]).strip()))
     metric_fp = "footprint" in col and metric_header(_hnorm(headers[col["footprint"]]))
     mixed_fp = "footprint" in col and mixed_header(_hnorm(headers[col["footprint"]]))   # 'Case (Metric / Imp.)'
@@ -1721,12 +1723,14 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                                                               # left are shifted too: held, never built from them
         if all(_norm(cells[j]) == _norm(headers[j]) for j in col.values()):
             continue                                              # the header again (BOMs pasted together, page breaks)
-        if suppliers and not d.get("lcsc"):                       # Altium: Supplier 1 = LCSC, Supplier Part Number 1
-            for nj, pj in suppliers:
-                if re.fullmatch(r"(lcsc|jlc|jlcpcb)(\s*(com|electronics|assembly))?", _norm(cells[nj])) and \
-                        re.fullmatch(r"C\d+", cells[pj], re.I):
-                    d["lcsc"] = cells[pj]
-                    mapping.setdefault("lcsc", f"{headers[pj]} (where {headers[nj]} is LCSC)")
+        shop = None                                               # the column its LCSC number was read from
+        if not d.get("lcsc") and not shifted:                     # Altium: Supplier 1 = LCSC, Supplier Part Number 1
+            for pj, nj, sure in numbers:
+                who = _norm(cells[nj]) if nj is not None else ""
+                if _LCSC_NUMBER.fullmatch(cells[pj]) and (_LCSC_SHOP.fullmatch(who) if who else sure) \
+                        and cells[pj].upper() not in re.split(r"[\s,;]+", str(d.get("designator") or "").upper()):
+                    d["lcsc"], shop = cells[pj], pj
+                    mapping.setdefault("lcsc", headers[pj] + (f" (where {headers[nj]} is LCSC)" if who else ""))
                     break
         if d.get("manufacturer") and placeholder_mpn(d["manufacturer"]) and not dnp_only(d["manufacturer"]):
             d.pop("manufacturer")                                 # 'ANY' / 'Generic' / 'N/A' names no maker
@@ -1898,7 +1902,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
             if str(shown.get((idx, j)) or "").endswith("%"):
                 cells[j] = shown[(idx, j)]
         rest = "" if shifted else " | ".join(f"{headers[j]}: {SS.unquote(cells[j])[:SAID_CELL_MAX]}" for j in others
-                                             if j < len(cells) and cells[j])
+                                             if j < len(cells) and cells[j] and j != shop)
         if rest:                                                  # what the line says in columns no field reads
             d["other_cells"] = rest                               # (altium_export.to_rows compares them)
         cut = [] if shifted else [headers[j] for j in others if j < len(cells) and len(SS.unquote(cells[j])) > SAID_CELL_MAX]
@@ -2183,6 +2187,40 @@ def _say_unread_designators(p, df, headers, used, read):
         if len(new) >= 2:
             print(f"  note: {p.name}: column {j + 1} ({_one_line(h) or 'no header'}) holds {len(new)} designators that no "
                   f"line of the BOM has ({', '.join(sorted(new)[:3])} ...) and was not read: a second table or list?", file=sys.stderr)
+
+
+_LCSC_NUMBER = re.compile(r"(?i)C\d{2,9}")
+_LCSC_SHOP = re.compile(r"(?:(?:lcsc|szlcsc|jlc|jlcpcb|jlpcb)(?: (?:com|electronics|assembly))?(?: |$))+")   # on _norm: 'JLCPCB/LCSC'
+
+
+def _lcsc_columns(df, headers, col):
+    """[(column, the column with its supplier's name or None, True when title and cells alone say so)] of the unread columns
+    of LCSC numbers under a title that is none of FIELDS['lcsc'] (audit 2026-12-22, P5: EasyEDA's 'Supplier Part' C25804 beside
+    'Supplier' LCSC, 'Distributor code', 'JLCPCB #', 'jlc_pn'). C and digits alone is no LCSC number: C12 is a capacitor of
+    the board, C001, C002 a house's own count. So a column of the board's designators is left, and one whose numbers lie close
+    together (LCSC's are scattered over millions), unless its title is the shop's or the line names the shop beside it."""
+    names, out = {}, []
+    for j, h in enumerate(headers):
+        m = re.fullmatch(r"(?:supplier|vendor|distributor)(?: name)?\s*(\d*)", _hnorm(h))
+        if m:
+            names.setdefault(m.group(1), j)
+    refs = {t for c in (df.iloc[:, col["designator"]] if "designator" in col else ()) for t in re.split(r"[\s,;]+", str(c).upper())}
+    for j, h in enumerate(headers):
+        nh = _hnorm(_camel_header(h))
+        shop, sold = re.search(r"\b(?:lcsc|szlcsc|jlc|jlcpcb|jlpcb)\b", nh), re.search(r"\b(?:supplier|vendor|distributor)\b", nh)
+        cells = [c for c in (str(x).strip().upper() for x in df.iloc[:, j]) if re.search(r"\w", c)] \
+            if j not in col.values() and (shop or sold or nh == "id") and not _ALTERNATE_HEADER.search(nh) else []
+        codes = [c for c in cells if _LCSC_NUMBER.fullmatch(c)]
+        if not codes or 2 * sum(c in refs for c in codes) >= len(codes):
+            continue
+        n = sorted({int(c[1:]) for c in codes})
+        close = len(n) >= 3 and n[-1] - n[0] < 20 * len(n)
+        if close and n[-1] < 1000:
+            continue
+        sure = not close and 10 * sum(len(c) > 4 for c in codes) >= 9 * len(cells)
+        if shop or sold or sure and len(n) >= 3:
+            out.append((j, None if shop else names.get(re.search(r"\d*$", nh).group()), bool(shop or sure)))
+    return out
 
 
 def _supplier_pairs(headers):
