@@ -795,15 +795,15 @@ def _pad_copper(fp):
 
 
 def _approx_boxes(k, a):
-    """[(copper side, box)] of the KiCad pads the converter approximates (chamfer, trapezoid, a curved custom pad as
-    its bounding rectangle), each with the Altium pad of its number (the approximation as written): copper
-    differences inside only these boxes are that approximation (R-FX9-1)."""
+    """[(copper side, box)] of the KiCad pads the converter approximates (chamfer, trapezoid), each with the Altium pad
+    of its number (the approximation as written): copper differences inside only these boxes are that approximation
+    (R-FX9-1). A curved custom pad is not one of them: a ring written as a solid square is other copper (X17)."""
     def box(p):
         o = p.get("outline")
         return _bbox(_rot_pts(p["x"], p["y"], p["w"], p["h"], p["rot"]) + ([(o[0], o[1]), (o[2], o[3])] if o else []))
     out = []
     for p in k["pads"]:
-        if p.get("approx") and p.get("side") in ("F", "B", "THT"):
+        if p.get("approx") and p["shape"] != "custom" and p.get("side") in ("F", "B", "THT"):
             b = box(p)
             for q in a["pads"]:
                 if q.get("num") == p.get("num") and q.get("side") == p.get("side") and _overlap(box(q), b, TOL["outline"]):

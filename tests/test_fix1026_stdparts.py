@@ -615,12 +615,11 @@ def test_parity_lost_copper_next_to_a_chamfered_pad_is_an_error(tmp_path):
 
 
 @lite
-def test_parity_curved_custom_pad_approximation_stays_a_warning(tmp_path):
-    """Inside the approximated pad's own box the copper difference is the documented approximation."""
+def test_parity_curved_custom_pad_approximation_is_an_error(tmp_path):
+    """A curved pad written as its bounding rectangle is other copper (audit 2026-12-21, X17)."""
     from ecadlib import parity as P
     t = _fp(_CURVED)
-    diffs = P.footprint_pair(t, _pcblib(tmp_path, t))
-    assert _errors(diffs) == [], diffs
+    assert any("F.Cu copper" in m for m in _errors(P.footprint_pair(t, _pcblib(tmp_path, t))))
     t2 = _fp(_CURVED, _FREE)                               # ... but not a lost polygon elsewhere
     assert any("F.Cu copper" in m for m in _errors(P.footprint_pair(t2, _pcblib(tmp_path, t2, lambda f: f.update(regions=[])))))
 
