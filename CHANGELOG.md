@@ -147,9 +147,13 @@ a minor release may change command-line options and file formats.
   stands under Value or Comment, and every chip, diode and transistor of them was held (402 of 585 real lists). A Value
   that is a part number written in full (`STM32F103C8T6`, `2N7002`, `AMS1117-3.3`) is now that line's part number, with
   every check a typed one gets, and the review says so. Not a connector's (`J5 | BMP280` is a header for that module), nor
-  a number with an x for what is not said (`STM32G474RBTx`): those are held as before, the second with a clearer reason.
-  `[bom.columns] mpn = "Value"` reads connectors from that column too, and it stays the Value. A part you released before
-  stays as you released it.
+  a number with an x for what is not said (`STM32G474RBTx`) or a name that more than one part has (`AMS1117`, which comes
+  in several voltages): those are held as before, the last two with a clearer reason. `[bom.columns] mpn = "Value"` reads
+  connectors from that column too, and it stays the Value. A part you released before stays as you released it, unless
+  another column of its line gives a longer or another number.
+- A line whose other cells name another part than its number is held, whether the number was typed or read: a P-channel
+  transistor's symbol on a 2N7002, a DigiKey code of an SS8550 beside an SS8050, `5V` in the description of an
+  AMS1117-3.3, a coil described with another value than its number's code.
 
 ### Removed
 

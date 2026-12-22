@@ -564,6 +564,10 @@ CODES = {
                         "open: another x is another part.",
                         "Put the whole part number in the part number column (STM32G474RBT6, not STM32G474RBTx), then run again.",
                         [r"^fields: [^:]+ is empty: the Value says (?P<typed>.+?): the x stands"]),
+    "bom.name_of_several": ("The BOM line gives no part number, and its {col} {mpn} is the name of more than one part: {why}.",
+                            "Put the whole part number in the part number column (AMS1117-3.3, not AMS1117), then run again.",
+                            [r"^(?:verify: )?part number: the BOM line gives none, and its (?P<col>.+?) (?P<mpn>\S+) is the name of more than "
+                             r"one part \((?P<why>.+)\): put the whole"]),
     "fields.empty": ("{field} is empty.", "Fill in {field} on the BOM line or the part.",
                      [r"^fields: (?P<field>.+?) is empty(?!:)"]),
     "fields.empty_why": ("{field} is empty: {why}.", "Fill in {field} on the BOM line, then run again.",

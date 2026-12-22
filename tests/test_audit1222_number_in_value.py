@@ -148,3 +148,187 @@ def test_a_project_s_parts_are_found_in_the_library_by_that_number(tmp_path):
     (tmp_path / "used.csv").write_text("Comment,Designator,Footprint\n1N4148W,D1,SOD-123\nBAT54S,D2,SOT-23\n", encoding="utf-8")
     res = PJ.scan(tmp_path / "used.csv", tmp_path / "lib")
     assert res["parts"]["1N4148W"]["designators"] == ["D1"] and res["not_in_library"] == ["BAT54S"], res
+
+
+# --- what two fresh reviewers found in the rule (2026-12-22): the older checks compare the number with the Value, and here the two are
+# one cell, so the line's other cells are asked -------------------------------------------------------------------------------------
+
+def _lines(tmp_path, head, *rows, **k):
+    lines, _ = _read(tmp_path, "\n".join((head, *rows)) + "\n", **k)
+    MD.fill_lines(lines)                                             # (as librarian.run does)
+    return lines
+
+
+@lite
+def test_an_order_code_that_names_another_part_holds_the_line(tmp_path):
+    """OBike.csv of the 589 real lists: an SS8050 (NPN) ordered as MMSS8550-H-TP (PNP) went ready. Typed numbers did too."""
+    for head, number, code in [("Digikey PN", "SS8050", "MMSS8550-H-TPMSCT-ND"), ("Digikey PN", "BSS138", "BSS84LT1GOSCT-ND"),
+                               ("Digi-Key Part Number", "BAT54C", "BAT54S-FDICT-ND"), ("Mouser", "BSS138", "863-BSS84LT1G"),
+                               ("Digikey", "AP22816BKEWT-7", "31-AP22816AKEWT-7CT-ND"), ("Mouser", "STM32F103C8T6", "511-STM32F030C8T6")]:
+        for mpn in ("", number):
+            ln, = _lines(tmp_path, f"Reference,Value,Footprint,MPN,{head}", f"Q1,{number},SOT-23,{mpn},{code}")
+            assert f"the part number {number} and the order code {code} name two different parts" in ln.get("bom_hold", ""), (code, mpn, ln)
+    ln, = _lines(tmp_path, "Reference,Value,Footprint,Mouser", "U1,NE555D,SOIC-8,595-LM393DR")     # (another maker's letters: only a read number)
+    assert "the order code 595-LM393DR name two" in ln.get("bom_hold", ""), ln
+    for head, number, code in [("Digikey PN", "SS8050", "MMSS8050-H-TPMSCT-ND"), ("Digikey PN", "1N5819WS", "5399-1N5819WSCT-ND"),
+                               ("Digikey PN", "STM32L072CBT6", "497-17503-ND"), ("Mouser", "MCP6001-OT", "579-MCP6001T-E/OT"),
+                               ("Mouser", "TMC2130-LA", "700-TMC2130LA"), ("Digikey PN", "BC847C", "BC847B-FDICT-ND"), ("Digikey PN", "ABM8-272-T3", "X1018-ND"),
+                               ("Newark", "SN74LVC2G14DCKR", "76C4204"), ("Digikey PN", "BAT760-7", "BAT760DICT-ND"), ("Digikey PN", "0287020.PXCN", "F4201-ND"),
+                               ("Digikey PN", "BAT85", "BAT85S-TAPCT-ND")]:
+        for mpn in ("", number):                                     # the same part, another grade of it, or DigiKey's own code for it
+            ln, = _lines(tmp_path, f"Reference,Value,Footprint,MPN,{head}", f"Q1,{number},SOT-23,{mpn},{code}")
+            assert not ln.get("bom_hold") or not T.value_number(number)[0], (code, mpn, ln)
+
+
+@lite
+def test_the_description_s_output_voltage_is_compared_with_the_number(tmp_path):
+    head = "Comment,Description,Designator,Footprint,MPN"
+    for number, desc in [("AMS1117-5.0", "LDO regulator 3.3V 1A"), ("LP2985-3.3", "150mA LDO regulator 5.0V"), ("LM2596S-5.0", "Buck regulator 3V3 3A"),
+                         ("AMS1117-3.3", "LDO 1,8 V 1A"), ("BZX84C5V1", "Zener 3.3V")]:
+        for mpn in ("", number):
+            ln, = _lines(tmp_path, head, f'{number},"{desc}",U1,SOT-223,{mpn}')
+            assert "one of the two is wrong" in ln.get("bom_hold", ""), (number, desc, ln)
+    for number, desc in [("AMS1117-3.3", "LDO regulator 3.3V 1A"), ("AMS1117-3.3", "LDO 5V to 3.3V"), ("AMS1117-3.3", "LDO regulator 1A"), ("AMS1117-1.8", "LDO 1,8 V 1A"),
+                         ("LP2985-3.3", "150mA 16V regulator"), ("AMS1117-3.3", "1A LDO, dropout 1.3V, 15V max"), ("AMS1117-5.0", "LDO, 1.1V dropout"),
+                         ("LM2596S-12", "Buck 4.5V - 40V input 3A"), ("AMS1117-3.3", "LDO, input 4.75V to 12V"), ("LP2985-3.3", "LDO Vin 5V")]:
+        ln, = _lines(tmp_path, head, f'{number},"{desc}",U1,SOT-223,{number}')
+        assert not ln.get("bom_hold"), (number, desc, ln)
+
+
+@lite
+def test_a_symbol_of_the_other_polarity_or_pair_holds_the_line(tmp_path):
+    """A schematic drawn with a P-channel symbol and an N-channel's number is wired for one of the two."""
+    for number, symbol in [("2N7002", "BSS84"), ("BSS138", "Transistor_FET:Q_PMOS_GSD"), ("MMBT3904", "Transistor_BJT:MMBT3906"), ("BC857", "Q_NPN_BEC"),
+                           ("BAT54C", "Diode:BAT54S"), ("BAV99", "Diode:BAV70")]:
+        for mpn in ("", number):
+            ln, = _lines(tmp_path, "Reference,Value,Footprint,MPN,Cmp name", f"Q1,{number},SOT-23,{mpn},{symbol}")
+            assert f"the symbol {symbol} and the part number {number} name two different parts" in ln.get("bom_hold", ""), (number, symbol, ln)
+    for number, symbol in [("2N7002", "BSS138"), ("BSS138", "Q_NMOS_GSD"), ("AO3400A", "2N7002"), ("BAT54C", "BAT54C"), ("BAT60JFILM", "Diode:BAT60A"),
+                           ("BAT54S", "BAT54S-7-F"), ("MMBT3906", "Q_PNP_BEC"), ("MAX3232CDR", "MAX232"), ("BC847BPN", "Q_NPN_PNP_BCE"), ("2N3904", "Q_NPN_EBC")]:
+        ln, = _lines(tmp_path, "Reference,Value,Footprint,Cmp name", f"Q1,{number},SOT-23,{symbol}")     # a stand-in with the same pins
+        assert not ln.get("bom_hold"), (number, symbol, ln)
+
+
+def _kicad_plan(tmp_path, text, names, land="SOT-223-3_TabPin2", lib="Regulator_Linear"):
+    """A run in which KiCad has these symbols, all on one land."""
+    from unittest import mock
+    from ecadlib import stdparts as SP
+    from tests import test_librarian as TL
+    symbols = {f"{lib}:{n}": TL.ksym(n, ["1", "2", "3"], "U", f"Package_TO_SOT_SMD:{land}", "~", "1A Low Dropout regulator") for n in names}
+    with mock.patch.dict(TL.FOOTS, {f"Package_TO_SOT_SMD:{land}": SP.build(land)[0]}):
+        http = TL.FakeHTTP({}, symbols)
+    return TL.run(tmp_path, http=http, sources=["kicad", "standard"], bom=text)[0]
+
+
+@lite
+def test_a_name_that_is_several_parts_is_asked_for_the_whole_number(tmp_path):
+    """'AMS1117' under Value is every voltage of it; KiCad's symbol of that name is the adjustable one's, with another pin 1."""
+    three = ("AMS1117", "AMS1117-3.3", "AMS1117-5.0")
+    one, = _kicad_plan(tmp_path, "Designator,Value,Footprint\nU1,AMS1117,SOT-223-3_TabPin2\n", three).values()
+    assert one["status"] == "held" and "is the name of more than one part (KiCad has AMS1117-3.3, AMS1117-5.0" in " ".join(one["hold_reasons"]), one
+    for line in ("U1,AMS1117-3.3,SOT-223-3_TabPin2,", "U1,AMS1117,SOT-223-3_TabPin2,AMS1117"):          # the whole number; a typed one
+        one, = _kicad_plan(tmp_path, f"Designator,Value,Footprint,MPN\n{line}\n", three).values()
+        assert "more than one part" not in " ".join(one["hold_reasons"]), (line, one["hold_reasons"])
+
+
+def test_what_a_name_leaves_open():
+    lib = L.KiCadLibrary.__new__(L.KiCadLibrary)
+    lib.symbols = {"AMS1117": ["Regulator_Linear"], "AMS1117-3.3": ["Regulator_Linear"], "TJA1042T": ["Interface_CAN_LIN"],
+                   "TJA1042T-3": ["Interface_CAN_LIN"], "BZX84Cxx": ["Diode"]}
+    for name, ref, said, left in [
+            ("AMS1117", "Regulator_Linear:AMS1117", "", True), ("AMS1117-3.3", "Regulator_Linear:AMS1117-3.3", "", False),
+            ("TJA1042T", "Interface_CAN_LIN:TJA1042T", "", False), ("BZX84C", "Diode:BZX84Cxx", "", True),
+            ("BZX84C5V1", "Diode:BZX84Cxx", "", False), ("SG-210STF", "Oscillator:SG-210STF", "", True),
+            ("SG-210STF", "Oscillator:SG-210STF", "SPXO 25MHz", False), ("G5LE-1", "Relay:G5LE-1", "Relay SPDT 10A", True),
+            ("G5LE-1", "Relay:G5LE-1", "Coil: 5VDC", False), ("G2RL-1", "Relay:G2RL-1", "Omron relay, SPDT, 250VAC 12A", True),
+            ("ECS-2520MV-160-CN-TR", "Oscillator:ECS-2520MV-xxx-xx", "", False), ("SG-8002CA", "Oscillator:SG-8002CA", "Clock Oscillator 1 to 125 MHz", True)]:
+        assert bool(lib.left_open(name, ref, said)) == left, (name, said, lib.left_open(name, ref, said))
+    assert not lib.left_open("Si5351C-B-GM", "Oscillator:Si5351C-B-GM", "", "I2C Programmable Any-Frequency CMOS Clock Generator")
+    assert not lib.left_open("MAX7375AXR805", "Oscillator:MAX7375AXR805", "", "Silicon Clock Oscillator 8MHz, SC-70-3")
+
+
+@lite
+def test_two_lines_of_one_name_that_say_two_things_are_not_one_part(tmp_path):
+    """U1 AMS1117 3.3 V and U2 AMS1117 5 V were one released part: with a number typed on neither, their other cells say it."""
+    for head, a, b in [("Voltage", "3.3V", "5V"), ("Description", "diode 3V3", "diode 5V1"), ("Freq", "12MHz", "25 MHz")]:
+        for other, held in ((b, True), (a, False), ("", False)):
+            one, = _plan(tmp_path, f"Designator,Value,Footprint,{head}\nD1,1N4148W,D_SOD-123,{a}\nD2,1N4148W,D_SOD-123,{other}\n").values()
+            assert any("described differently" in h for h in one["hold_reasons"]) == held, (head, other, one["hold_reasons"])
+
+
+@lite
+def test_two_released_parts_of_one_value_stay_two(tmp_path, monkeypatch):
+    bom, rule = "Designator,Value,Footprint\nD1,1N4148W,D_SOD-123\nD2,1N4148W,D_SOD-323\n", T._name_in_value
+    monkeypatch.setattr(T, "_name_in_value", lambda *a: "")                 # as before the rule: released by hand
+    before = {n: i["status"] for n, i in _plan(tmp_path, bom, allow=["1N4148W", "1N4148W-D_SOD-323"]).items()}
+    assert before == {"1N4148W": "ready", "1N4148W-D_SOD-323": "ready"}
+    monkeypatch.setattr(T, "_name_in_value", rule)
+    for _ in range(2):
+        assert {n: i["status"] for n, i in _plan(tmp_path, bom).items()} == before
+
+
+@lite
+def test_the_review_names_no_part_that_kept_its_empty_number(tmp_path, monkeypatch):
+    bom, rule = "Designator,Value,Footprint\nD1,1N4148W,D_SOD-123\nD2,SS34,D_SMA\n", T._name_in_value
+    monkeypatch.setattr(T, "_name_in_value", lambda *a: "")
+    _plan(tmp_path, bom, allow=["SS34"])
+    monkeypatch.setattr(T, "_name_in_value", rule)
+    _plan(tmp_path, bom)
+    review = (tmp_path / "lib" / "review.md").read_text(encoding="utf-8")
+    assert "ecadlib took the name under Value or Comment as the number (1N4148W)" in review, review
+
+
+@lite
+def test_one_column_named_for_both_is_read_as_both(tmp_path):
+    text = "Ref,Value,New Value,Package\nR1,47k,10k,0603\nJ1,USB4105,USB4105-GF-A,\n"
+    for columns in ({"value": "New Value", "mpn": "New Value"}, {"mpn": "New Value", "value": "New Value"}):
+        lines, _ = _read(tmp_path, text, columns=columns)
+        assert [(ln.get("value"), ln.get("mpn", "")) for ln in lines] == [("10k", ""), ("USB4105-GF-A", "USB4105-GF-A")], (columns, lines)
+
+
+@lite
+def test_the_kicad_window_s_list_does_not_say_a_read_number_was_typed(tmp_path, monkeypatch):
+    from ecadlib import altium_menu as AM, kicad_menu as KM
+    from tests.test_bughunt_boma import _sch, _sym
+    fp = "Package_TO_SOT_SMD:SOT-223-3_TabPin2"
+    (tmp_path / "b.kicad_sch").write_text(_sch(_sym("U1", "AMS1117", "Regulator_Linear:AMS1117", fp=fp) + _sym("U2", "AMS1117-3.3", "Regulator_Linear:AMS1117-3.3", fp=fp)))
+    monkeypatch.setattr(AM, "fill", lambda *a, **k: {"message": "filled."})
+    for _ in range(2):                                               # (a second time: the same two rows)
+        KM.fill({"workspace": str(tmp_path), "library": str(tmp_path / "lib")}, tmp_path / "b.kicad_sch")
+        lines, _ = T.read_bom(tmp_path / AM.MENU_BOM)
+        assert [(ln["designator"], ln.get("mpn"), ln.get("mpn_from")) for ln in lines] == [("U1", "AMS1117", "Value"), ("U2", "AMS1117-3.3", "Value")], lines
+
+
+@lite
+def test_a_place_whose_value_says_something_else_is_read_for_no_letter(tmp_path):
+    for ref in "R C J P JP CN CON CONN XP XS TP H MH MP FID BT BAT".split():
+        lines, _ = _read(tmp_path, f"Designator,Value,Footprint\n{ref}1,BMP280,\n")
+        assert "mpn" not in lines[0], (ref, lines)
+
+
+@lite
+def test_a_coil_s_description_is_compared_when_its_value_is_the_number(tmp_path):
+    for value, mpn in (("SRN4018-100M", ""), ("SRN4018-100M", "SRN4018-100M"), ("", "SRN4018-100M")):
+        for said, held in (("Inductor 4.7uH 2A", True), ("Inductor 10uH 2A", False), ("Inductor", False)):
+            one, = _plan(tmp_path, f"Designator,Value,Footprint,MPN,Description\nL1,{value},L_Bourns-SRN4018,{mpn},{said}\n").values()
+            assert any("one of the two is wrong" in h for h in one["hold_reasons"]) == held, (value, mpn, said, one["hold_reasons"])
+
+
+def test_a_transistor_s_symbol_of_the_other_polarity_is_compared_with_the_part_s_text():
+    """A line with no Value or Description that says it: its symbol does (Q_PNP_BEC beside an MMBT3904)."""
+    row = {"src_description": "TRANS NPN 40V 0.2A SOT23-3"}
+    for cells, held in (({"LibRef": "Q_PNP_BEC"}, True), ({"LibRef": "Q_NPN_BEC"}, False), ({"LibRef": "Q_NPN_PNP_Dual"}, False), ({"Symbol": "Device:Q_PNP_BEC"}, True),
+                        ({"Remark": "PNP"}, False)):
+        ln = {"designator": "Q1", "value": "X1", "mpn": "X1", "libref": cells.get("LibRef", ""), "other_cells": {k: v for k, v in cells.items() if k != "LibRef"}}
+        assert bool(L.words_clash({}, {}, ln, row)) == held, (cells, L.words_clash({}, {}, ln, row))
+    zener = {"designator": "D1", "value": "X1", "mpn": "X1", "libref": "D_Schottky"}                       # (any other kind: a stand-in with the same pins)
+    assert not L.words_clash({}, {}, zener, {"src_description": "DIODE ZENER 5.1V 300MW SOT23"})
+
+
+@lite
+def test_the_project_s_part_list_reads_the_columns_the_library_s_rules_name(tmp_path):
+    from ecadlib import project_check as PJ
+    _plan(tmp_path, "Designator,Value,Footprint\nD1,1N4148W,D_SOD-123\n")
+    (tmp_path / "lib" / "ecadlib.toml").write_text('[bom.columns]\nmpn = "Our name"\n', encoding="utf-8")
+    (tmp_path / "used.csv").write_text("Designator,Value,Our name\nD7,x,1N4148W\n", encoding="utf-8")
+    assert PJ.scan(tmp_path / "used.csv", tmp_path / "lib")["parts"]["1N4148W"]["designators"] == ["D7"]

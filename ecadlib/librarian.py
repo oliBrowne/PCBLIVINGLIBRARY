@@ -417,6 +417,22 @@ class KiCadLibrary:
                     f", the logic maker's prefix '{logic.group(1).upper()}' left off"
         return None, None
 
+    def left_open(self, name, ref, said="", drawn=""):
+        """What a name read from the Value leaves open about the part, or "": KiCad has it with each output voltage too (its
+        AMS1117 is the adjustable one, beside AMS1117-3.3), it stops where the symbol's name has x's (BZX84C of BZX84Cxx), or
+        it is an oscillator's or a relay's and the line (said) gives no frequency or coil voltage (SG-210STF, G5LE-1).
+        drawn: KiCad's own text on an oscillator can say its frequency (MAX7375AXR805) or that it has none (Si5351A)."""
+        lib, _, sym = str(ref).partition(":")
+        kin = sorted(n for n in self.symbols if re.fullmatch(re.escape(name) + r"-\d{1,2}\.\d{1,3}", n, re.I))
+        if kin:
+            return f"KiCad has {', '.join(kin[:3])} too, one for each voltage"
+        if "xx" in sym:
+            return f"{sym} has a code in the place of the x's" if norm_mpn(re.sub(r"x+", "", sym)) == norm_mpn(name) else ""
+        if lib == "Oscillator" and not re.search(r"(?i)(?<!to )(?<![\d.])\d[\d.]* ?[kM]?Hz|\bI2C\b", f"{name} {said} {drawn}"):
+            return "the line gives no frequency"
+        coil = r"(?i)(?<![\d.])(?!(?:28|30) ?V)\d{1,2}(?:\.\d)? ?V(?! ?AC)|DC ?\d"           # (250VAC / 30VDC: its contacts')
+        return "the line gives no coil voltage" if lib == "Relay" and not re.search(coil, f"{name} {said}") else ""
+
     def tagged_names(self):
         """{normalised MPN: [('Lib:Name', tag)]} for the KiCad symbols named after a part number and the package
         they are drawn for, '<MPN>_<package>' (LD1117S33TR_SOT223, ...): the tag names a package as a word
@@ -2774,17 +2790,19 @@ def words_clash(st, item, ln, row):
     """'part kind: ...' when the BOM line and the part its number names say opposite things: a PNP beside an MMBT3904, a
     P-channel beside an AO3400A, a GREEN beside a red LED, a Value of 3V3 beside a 1.8 V regulator (second reader,
     2026-12-22). What the part is: the part search's text, the text of the line's own LCSC number, the KiCad symbol of
-    this very number. A cell or a text that names both of a pair settles nothing."""
+    this very number. A cell or a text that names both of a pair settles nothing. The symbol the line names (Q_NPN_BEC) is read
+    for the transistor's polarity only: it is often one drawn for another part of the same pins."""
     value, cells = str(ln.get("value") or "").strip(), [str(ln.get(k) or "") for k in ("value", "description")]
     alone = re.sub(r"[_+/;±]|,(?!\d)", " ", _BY_VOLT.sub(" ", value)).strip()      # ('5,1V': a decimal comma)
     asked = _volts_of(alone) if re.fullmatch(rf"{_VOLT.pattern}(?: ?DC)?", alone) else set()
     if asked & {float(f"{a}.{b or 0}") for a, b in re.findall(r"(\d+)V(\d?)", str(ln.get("mpn") or "").upper())}:
         asked = set()                              # the part number itself says it: MMBZ12VAL is a 12 V TVS of 8.5 V standoff
+    drawn = [cell for role, _, cell in T.line_cells(ln) if role == "symbol"]
     texts = [("part search description", (row or {}).get("src_description")), (_lcsc_words(ln), (row or {}).get("src_lcsc"))]
     texts += [(f"text of {src}", t) for t, src in ((st.get("found") or {}).get(k) or ("", "") for k in ("description", "kicad_description"))
               if str(src).startswith("KiCad symbol ")]
     for where, text in ((w, str(t)) for w, t in texts if t):
-        for said, group in ((c, g) for c in cells for g in _ONE_OF):
+        for said, group in ((c, g) for own, gs in ((cells, _ONE_OF), (drawn, _ONE_OF[:2])) for c in own for g in gs):
             a, b = ([w for w, rx in group if rx.search(t)] for t in (said, text))
             if len(a) == len(b) == 1 and a != b:
                 return f"part kind: the BOM line says {a[0]} but the {where} {text[:60]!r} says {b[0]}: check the part number"
@@ -3621,6 +3639,11 @@ class Run:
                 if other:
                     st["verify"].append(f"symbol {sym_ref} matched by {how}, but the MPN also fits {other}, whose "
                                         f"pinout differs (check the variant)")
+            left = lib.left_open(mpn, sym_ref, f"{ln.get('description') or ''} {ln.get('other_cells') or ''}",
+                                 props.get("Description") or "") if own and ln.get("mpn_from") else ""
+            if left:
+                st["verify"].append(f"part number: the BOM line gives none, and its {ln['mpn_from']} {mpn} is the name of more than one "
+                                    f"part ({left}): put the whole part number in the part number column")
         elif not st["symbol"]:
             st["tried"].append(f"kicad: no symbol named like {mpn or '(no MPN)'}")
         if st["footprint"]:
@@ -8881,8 +8904,10 @@ def value_unchecked(item, st, ln):
     from .altium_export import description_values
     cat, par = str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1], _par(item)
     mpn, value = str(par.get("Manufacturer Part Number") or "").strip(), str(par.get("Value") or "").strip()
-    if cat not in _KIND_WORD or not mpn or T.placeholder_mpn(mpn) or not RC._filled(value) or MD.decode(mpn) \
-            or T.norm_mpn(mpn) == T.norm_mpn(value):
+    if cat not in _KIND_WORD or not mpn or T.placeholder_mpn(mpn) or not RC._filled(value) or MD.decode(mpn):
+        return None
+    itself = T.norm_mpn(mpn) == T.norm_mpn(value)      # (the Value is the number: the value its description names is compared)
+    if itself and not (value := next(iter(description_values(ln.get("description"), cat).values()), "")):
         return None
     if description_values((st.get("found", {}).get("description") or ("",))[0], cat):     # value_clash compared it
         return None
@@ -8890,7 +8915,9 @@ def value_unchecked(item, st, ln):
     if "one of the two is wrong" in str(ln.get("bom_hold") or ""):                          # ('Samsung CL10B104KB8NNNC': said already)
         return None
     if fixed and (clash := MD.code_clash(mpn, value, cat)):
-        return f"BOM line {ln.get('designator') or '?'}: {clash}"
+        return f"BOM line {ln.get('designator') or '?'}: {clash.replace('Value', 'the description says', 1) if itself else clash}"
+    if itself:
+        return None
     return f"value not checked against the part number: nothing the tool reads says which value {mpn} is"
 
 
@@ -9129,6 +9156,11 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     out.mkdir(parents=True, exist_ok=True)
     from . import migrate as MG, rebuild as LK           # versioned files (backed up, migrated) and library.lock.json
     MG.open_folder(out, log=log)
+    plan_f = out / "plan.json"
+    from .kicad_export import load_plan              # a plan.json here that is some other JSON: said, not built over
+    old = {i["name"]: i for i in load_plan(plan_f)} if plan_f.exists() else {}
+    from .altium_export import keep_apart, prior_names   # a part keeps its name when a line is added above it
+    keep_apart(lines, old.values())
     sources = list(sources) if sources is not None else list(rules["sources"]["order"])
     if not P.unofficial_allowed(rules) and "easyeda" in sources:
         sources.remove("easyeda")                      # [providers] unofficial = false: no undocumented endpoints
@@ -9158,12 +9190,9 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     T.write_reports(rows, mapping, provs, http, out / "triage", bom)
     t_build = time.time()
     TI.record(out, "triage", t_run, t_build, new_run=True, bom=Path(bom).name, lines=len(lines))
-    state_f, plan_f = out / "librarian_state.json", out / "plan.json"
+    state_f = out / "librarian_state.json"
     from .fsutil import build_record                 # cut short / null / a part's record that is a number: said, exit 2
     state = build_record(out)
-    from .kicad_export import load_plan              # a plan.json here that is some other JSON: said, not built over
-    old = {i["name"]: i for i in load_plan(plan_f)} if plan_f.exists() else {}
-    from .altium_export import prior_names           # a part keeps its name when a line is added above it
     made_from = {}
     items = A365.plan(lines, pd.DataFrame(rows, dtype=str).fillna("") if rows else None, rules=rules,
                       prior=prior_names(old.values()), made_from=made_from)

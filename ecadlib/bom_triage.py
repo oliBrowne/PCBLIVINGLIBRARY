@@ -1154,7 +1154,8 @@ _KIND_PIECE = re.compile(                                                 # a pi
     r"(?i)leds?|diodes?|zener|schottky|tvs|mosfets?|[np]mos|[np]?fet|transistor|npn|pnp|bjt|igbt|triac|crystal|xtal|osc|resonator|"
     r"ldo|buck|boost|opamp|mcu|cpu|flash|eeprom|sensor|module|board|switch|button|relay|fuse|buzzer|antenna|header|hdr|conn|socket|"
     r"jack|plug|display|oled|lcd|tft|motor|servo|pins?|pads?|smd|smt|tht|red|green|blue|white|yellow|orange|amber|rgbw?|[sd]p[sd]t\w*|[a-z]{7,}|"
-    r"C\d{5,9}|(?:tp|jp|rj|cn|vr|ls|fb|sw|led|zd|dz|ldo|usb|ic|dip|tvs|key|btn|osc)\d{1,3}|(?-i:[A-Z]?[a-z]{3,})")
+    r"C\d{5,9}|(?:tp|jp|rj|cn|vr|ls|fb|sw|led|zd|dz|ldo|usb|ic|dip|tvs|key|btn|osc)\d{1,3}|typec\d+p|(?:ntc|ptc|mov)\d+(?:[kmr]\d*|m?[av])?|"
+    r"dn[pfi]|(?-i:[A-Z]?[a-z]{3,})")
 _WORTH_PIECE = re.compile(                                                # ... or that gives a rating, a frequency or a measurement
     r"(?i)\d+(?:[.,]\d+)?(?:[kMG]?Hz|[mk]?[VW]|[mk]A|\d?A|mA?h|mm|mil|ohm)|\d+(?:[.,]\d+)?(?:x\d+(?:[.,]\d+)?){1,2}(?:mm)?|"
     r"[A-DW]?\d{1,4}[kM]\d{0,2}|\d{1,2}V\d{1,2}")
@@ -1363,9 +1364,10 @@ def apply_columns(mapping, headers, columns):
     for f, want in (columns or {}).items():
         wants = [want] if isinstance(want, str) else list(want)
         h = next((h for w in wants for h in headers if _norm(h) == _norm(w)), None)
-        if h is not None:                       # (mpn = "Value": that column holds the part numbers too, and stays the Value)
-            both = f == "mpn" and mapping.get("value") == h and "value" not in columns
-            mapping = {k: v for k, v in mapping.items() if v != h or both and k == "value"}
+        if h is not None:                       # (mpn = "Value": that column holds the part numbers too, and stays the Value;
+            twin = {"mpn": "value", "value": "mpn"}.get(f)                     # so does one the rules name for both)
+            both = mapping.get(twin) == h and (columns.get(twin) == want or f == "mpn" and "value" not in columns)
+            mapping = {k: v for k, v in mapping.items() if v != h or both and k == twin}
             mapping[f] = h
     return mapping
 
@@ -1925,7 +1927,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
             extra = _number_in_value(d)
             if extra:
                 note.append(extra)
-        own = "" if shifted or re.search(r"[^\W_]", typed + (d.get("mpn") or "")) else _name_in_value(d, named)
+        own = "" if re.search(r"[^\W_]", typed + (d.get("mpn") or "")) else _name_in_value(d, named)
         if not shifted and (own or not _has_part_number(d)):
             # review 2026-12-06 (B1): the line ends with no part number (never there, a placeholder, the designator, a
             # value that was moved out). A part number in a column no field reads, whatever its header, holds the

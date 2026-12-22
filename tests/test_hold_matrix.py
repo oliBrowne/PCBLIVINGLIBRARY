@@ -298,6 +298,9 @@ EIGHT = [str(i) for i in range(1, 9)]
 
 row("bom.number_in_value", KICAD, "no part number, and the Value of a connector is one: it may be what is plugged in",
     also=["files.no_symbol"], bom={"Designator": "J1", "MPN": ""})
+row("bom.name_of_several", SS34, "no part number, and KiCad has the Value's name with each voltage too", bom={"MPN": ""},
+    also=["librarian.symbol_match"], kicad={n: TL.ksym(n.split(":")[1], ["1", "2"], "D", "Diode_SMD:D_SMA", "", "Schottky diode")
+                                            for n in ("Diode:SS34", "Diode:SS34-3.3")})
 row("footprint.not_in_altium", SS34, "copper on the back of the land, which the .PcbLib would not have", also=["parity.copper"],
     lands={"Diode_SMD:D_SMA": SP.build("D_SMA")[0].rstrip()[:-1] + '(fp_poly (pts (xy -1 1) (xy 1 1) (xy 1 2) (xy -1 2)) '
            '(stroke (width 0) (type solid)) (fill solid) (layer "B.Cu"))\n)\n'})

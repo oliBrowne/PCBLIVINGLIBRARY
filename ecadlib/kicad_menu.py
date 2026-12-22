@@ -257,7 +257,7 @@ def fill(cfg, project, progress=None):
             continue
         AM.add_to_parts(cfg["workspace"], ln["mpn"], ln.get("manufacturer", ""), value=ln.get("value", ""),
                         footprint=ln.get("footprint", ""), designator=ln.get("designator", ""), lcsc=ln.get("lcsc", ""),
-                        datasheet=ln.get("datasheet", ""))
+                        datasheet=ln.get("datasheet", ""), read=ln.get("mpn_from"))
     res = AM.fill(cfg, Path(cfg["workspace"]) / AM.MENU_BOM, progress=progress)
     if skipped:
         from . import messages as M

@@ -1029,11 +1029,12 @@ def add_to_parts(ws_root, mpn, manufacturer="", **hints):
     from . import sheetsafe as SS
     rows = [{k: SS.unquote(v) for k, v in r.items()} for r in csv.DictReader(bom.open(encoding="utf-8", newline=""))] \
         if bom.is_file() else []
-    new = {"Mfr. Part #": mpn, "Manufacturer": (manufacturer or "").strip(), "Value": hints.get("value") or "",
+    # read: the schematic gives no number and its Value is one (bom_triage._name_in_value): this list says no more than it does
+    new = {"Mfr. Part #": "" if hints.get("read") else mpn, "Manufacturer": (manufacturer or "").strip(), "Value": hints.get("value") or "",
            "Footprint": hints.get("footprint") or "", "LCSC Part Number": hints.get("lcsc") or "",
            "Description": hints.get("description") or "", "Datasheet": hints.get("datasheet") or "",
            "Designator": hints.get("designator") or ""}
-    row = next((r for r in rows if r.get("Mfr. Part #", "").strip().upper() == mpn.upper()), None)
+    row = next((r for r in rows if (r.get("Mfr. Part #", "").strip() or r.get("Value", "").strip()).upper() == mpn.upper()), None)
     if row is None:
         row = {"Qty": "1"}
         rows.append(row)

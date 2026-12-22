@@ -741,7 +741,7 @@ def _point_schematic(tree, nick, sym_new, fps):
 # ---------------------------------------------------------------- scan: the library's usage index
 def scan(path, library, variant=None):
     """Which parts of an ecadlib library (its plan.json folder) a project or BOM uses -> the usage index row."""
-    from . import altium365 as A365, bom_triage as BT, dedupe as DD, ledger as LG
+    from . import altium365 as A365, bom_triage as BT, dedupe as DD, ledger as LG, rules as RU
     folder = CG.lib_folder(library)
     items = CG.read_plan(folder)
     if not items:
@@ -750,7 +750,7 @@ def scan(path, library, variant=None):
     if src.is_dir() or src.suffix.lower() in (".kicad_pro", ".kicad_pcb"):
         kp = kicad_paths(src)
         src = kp["sch"] or kp["pcb"]          # a KiCad project's parts are its schematic's (a board alone: the board's)
-    lines = board_bom(src) if src.suffix.lower() == ".kicad_pcb" else BT.read_bom(str(src))[0]
+    lines = board_bom(src) if src.suffix.lower() == ".kicad_pcb" else BT.read_bom(str(src), RU.bom_columns(RU.resolve(None, folder)))[0]
     by_mpn = {}
     for it in items:
         for m in (A365.mpn_of(it), it.get("name") or ""):     # its MPN parameter, and its name (often the MPN too)

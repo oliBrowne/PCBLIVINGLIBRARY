@@ -110,6 +110,8 @@ EXAMPLES = {
     "bom.part_number_cell": "fields: Manufacturer Part Number: the part number cell says 'Tantalum', which is no part number and "
                             "more than the name of a plain capacitor; with no part number the part is not released as a generic "
                             "one; give its part number",
+    "bom.name_of_several": "part number: the BOM line gives none, and its Value AMS1117 is the name of more than one part (KiCad has "
+                           "AMS1117-1.5, AMS1117-1.8, AMS1117-2.5 too, one for each voltage): put the whole part number in the part number column",
     "bom.number_open": "fields: Manufacturer Part Number is empty: the Value says 'STM32G474RBTx': the x stands for what is left open "
                        "(another x is another part): put the whole part number in the part number column",
     "bom.number_in_value": "fields: Manufacturer Part Number is empty: the Value says 'LM358DR': if that is the part's number, "
@@ -551,7 +553,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 59, "datasheet.py": 13,
+    "librarian.py": 60, "datasheet.py": 13,
 }
 
 
