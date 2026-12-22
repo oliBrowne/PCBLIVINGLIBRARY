@@ -4582,6 +4582,17 @@ def _fingerprint(item, ln, row):
                        ln.get("footprint"), ln.get("datasheet"), row.get("local_symbol"), row.get("local_footprint")])
 
 
+def built_from(st):
+    """The BOM cells a part was built from, read from its fingerprint (st["key"]) -> {"mpn", "lcsc", "value",
+    "footprint", "datasheet"}, or None: change control compares them with the released revision's."""
+    try:
+        cells = json.loads(st.get("key") or "null")
+    except ValueError:
+        return None
+    return {k: str(v or "").strip() for k, v in zip(("mpn", "lcsc", "value", "footprint", "datasheet"), cells[2:7])} \
+        if isinstance(cells, list) and len(cells) == 9 else None
+
+
 BUILD_REV = 5              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
 #                            4: EasyEDA asked last, so a part held on EasyEDA is built again from the other sources;
 #                            5: EasyEDA's land refused for a lead a held read lists, and asked after a batch read)
@@ -4901,6 +4912,10 @@ def apply_state(item, st, ln):
                 if st[k].get("name") and st[k].get("renamed_from") == was:     # another footprint has the BOM's name
                     item[k]["bom_ref"], item[k]["ref"] = was, st[k]["name"]
     item["source"] = {k: (st.get(k) or {}).get("source") for k in ("symbol", "footprint")}
+    if (cells := built_from(st)):                      # the BOM line it was built from (change control)
+        item["built_from"] = cells
+    else:
+        item.pop("built_from", None)
     store_block(item, st)
     par, fields = _par(item), {}
     if ln.get("datasheet", "").startswith("http"):

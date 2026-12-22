@@ -7,9 +7,11 @@ from unittest import mock
 
 import requests
 
-from ecadlib import datasheet as D, librarian as L, plugins as PL, providers as P, stdparts as SP, userconfig as UC
+from ecadlib import altium_lib as AL, change_cli as CC, change_gate as CG, datasheet as D, ledger as LG, librarian as L
+from ecadlib import plugins as PL, providers as P, stdparts as SP, userconfig as UC
 from ecadlib.app import Workspace
-from tests import test_crosscheck as TC, test_datasheet as TD, test_datasheet_batch as TB
+from tests import test_change_control as CH, test_crosscheck as TC, test_datasheet as TD, test_datasheet_batch as TB
+from tests import test_rebuild_keeps_release_1201 as RB
 from tests.fixtures_lite import lite
 
 URL = "https://maker.example/ds.pdf"
@@ -237,3 +239,127 @@ def test_the_symbols_other_land_is_said_once():
         run.sources_done(st, it, ln, {}, None)
     assert len(st["verify"]) == 1 and "the symbol's Footprint property is" in st["verify"][0], st["verify"]
     assert st["given"] == {"line": ln, "row": {}}
+
+
+# ---------------------------------------------------------------- REL-4: a corrected BOM line never gets the old land back
+TSSOP = BUCK.replace("QFN-16", "TSSOP-16")
+
+
+def test_a_package_corrected_in_the_bom_never_brings_the_old_land_back():
+    with app(BUCK, BUCK_PDF, TC.first(), None, TC.check_answer()) as a:
+        a.click()
+        it = a.read()
+        assert it["status"] == "ready" and it["footprint"]["ref"] == "QFN-16", _holds(it)
+        a.bom_line(TSSOP)                                       # the person corrects the package, and runs the free pass
+        for _ in range(2):                                      # and runs it again
+            it = a.click()
+            assert it["status"] == "held" and not it["footprint"]["file"] and not it["source"]["footprint"], it["footprint"]
+            assert "the BOM line changed (QFN-16 -> TSSOP-16) and this run could not build the part again" in _holds(it), _holds(it)
+        assert a.asked["parts"] == 1                            # and the app still offers to read it
+        CG.Guard(a.out, "hand-edit").finish(items := [it])      # a publisher's own look keeps it held, said once
+        assert items[0]["status"] == "held" and _holds(items[0]).count("the BOM line changed") == 1, _holds(items[0])
+        a.bom_line(BUCK)                                        # the line put back: the released revision is this line's
+        it = a.click()
+        assert it["status"] == "ready" and it["footprint"]["ref"] == "QFN-16", _holds(it)
+        assert str(it["source"]["footprint"]).startswith("datasheet:") and str(it["source"]["symbol"]).startswith("datasheet:")
+        assert "the BOM line changed" not in _holds(it)
+
+
+def _demo(tmp_path, monkeypatch=None):
+    """A released AO3401A (test_rebuild_keeps_release_1201's), built from a BOM line with its footprint SOT-23."""
+    plan, lib = CH.demo()
+    RB._run(lib, lambda l, its: (RB._sym(l, "desc A"), CH.item(its, RB.P).update(built_from=dict(LINE), source=dict(FROM))),
+            chosen_by=CH.ANN)
+    head = LG.Ledger(lib).head(RB.P)
+    assert head["built_from"] == LINE and head["source"]["footprint"] == FROM["footprint"], head.get("built_from")
+    return lib
+
+
+LINE = {"mpn": "AO3401A", "lcsc": "", "value": "AO3401A", "footprint": "SOT-23", "datasheet": "https://x.example/a.pdf"}
+FROM = {"symbol": "datasheet:https://x.example/a.pdf", "footprint": "kicad:Package_TO_SOT_SMD:SOT-23"}
+
+
+def _lose_symbol(line, tried="needs datasheet reader (no API key): ds.pdf (link)", ref=None):
+    def write(lib, items):
+        it = CH.item(items, RB.P)
+        it["symbol"] = {"ref": it["symbol"]["ref"], "file": None}
+        it["source"] = {"symbol": None, "footprint": "standard:Package_TO_SOT_SMD:SOT-323_SC-70"}
+        it.setdefault("librarian", {})["tried"] = [tried]
+        it["built_from"] = line
+        if ref:
+            it["footprint"] = dict(it["footprint"], ref=ref)
+    return write
+
+
+@lite
+def test_the_same_bom_line_without_a_key_keeps_the_released_part(tmp_path, monkeypatch):
+    # what #323 was made for: a run that reads nothing never un-releases a good part, however often it runs
+    lib = _demo(tmp_path)
+    for _ in range(3):
+        _, items = RB._run(lib, _lose_symbol(dict(LINE)))
+        it = CH.item(items, RB.P)
+        assert it["status"] == "ready" and it["symbol"]["file"] and it["source"] == FROM, (it["status"], it["source"], _holds(it))
+        assert LG.Ledger(lib).proposal(RB.P) is None and it["built_from"] == LINE
+
+
+@lite
+def test_an_edited_bom_line_that_could_not_be_built_again_is_held(tmp_path, monkeypatch):
+    for cell, new in (("footprint", "SOT-323"), ("mpn", "AO3400A"), ("value", "2N7002"), ("lcsc", "C15127"),
+                      ("datasheet", "https://x.example/b.pdf")):
+        lib = _demo(tmp_path)
+        for tried in ("needs datasheet reader (no API key): ds.pdf (link)", "cross-check (auto): disagreed: package type"):
+            _, items = RB._run(lib, _lose_symbol(dict(LINE, **{cell: new}), tried))
+            it = CH.item(items, RB.P)
+            assert it["status"] == "held" and not it["symbol"]["file"], (cell, it["status"], it["symbol"])
+            assert f"the BOM line changed ({LINE[cell] or 'empty'} -> {new})" in _holds(it), (cell, _holds(it))
+            assert it["source"]["footprint"].endswith("SOT-323_SC-70") and LG.Ledger(lib).proposal(RB.P) is None, it["source"]
+
+
+@lite
+def test_a_revision_an_older_ecadlib_released_is_compared_by_its_own_fields(tmp_path, monkeypatch):
+    plan, lib = CH.demo()
+    f = lib / "library.ledger.jsonl"                            # as from before this ecadlib: no "built_from" on it
+    rows = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]
+    f.write_text("".join(json.dumps({k: v for k, v in r.items() if k != "built_from"}, sort_keys=True) + "\n" for r in rows),
+                 encoding="utf-8")
+    head = LG.Ledger(lib).head(RB.P)
+    was = {p["name"]: p["value"] for p in head["item"]["parameters"]}
+    line = {"mpn": was["Manufacturer Part Number"], "lcsc": was["Supplier Part Number 1"], "value": was.get("Value", ""),
+            "footprint": "sot23 as the BOM wrote it", "datasheet": ""}
+    _, items = RB._run(lib, _lose_symbol(line))
+    assert CH.item(items, RB.P)["status"] == "ready", _holds(CH.item(items, RB.P))
+    _, items = RB._run(lib, _lose_symbol(dict(line, footprint="SOT-323"), ref="SOT-323"))
+    it = CH.item(items, RB.P)
+    assert it["status"] == "held" and f"({head['item']['footprint']['ref']} -> SOT-323)" in _holds(it), _holds(it)
+
+
+@lite
+def test_a_cell_written_another_way_that_builds_the_same_part_keeps_it_released(tmp_path, monkeypatch):
+    lib = _demo(tmp_path)
+    again = dict(LINE, footprint="TO-236")                      # the same land, built again as the released revision
+    RB._run(lib, lambda l, its: CH.item(its, RB.P).update(built_from=dict(again)))
+    n = len(LG.Ledger(lib).history(RB.P))
+    RB._run(lib, lambda l, its: CH.item(its, RB.P).update(built_from=dict(again)))
+    assert len(LG.Ledger(lib).history(RB.P)) == n               # recorded once
+    for line in (again, LINE):
+        _, items = RB._run(lib, _lose_symbol(dict(line)))
+        assert CH.item(items, RB.P)["status"] == "ready", (line, _holds(CH.item(items, RB.P)))
+
+
+@lite
+def test_a_held_change_puts_the_source_back_and_an_approval_takes_the_new_one(tmp_path, monkeypatch):
+    lib = _demo(tmp_path)
+    new = {"symbol": "easyeda:C1", "footprint": "kicad:Package_TO_SOT_SMD:SOT-23"}
+
+    def rebuild(l, items):
+        it = CH.item(items, RB.P)
+        AL.write_schlib(l / it["symbol"]["file"], [AL.ic_symbol(it["symbol"]["ref"], [dict(p, name=p["name"] + "1") for p in RB.PINS],
+                                                                RB.DESC, "Q?", it["footprint"]["ref"])])
+        it.update(source=dict(new), built_from=dict(LINE, value="AO3401A-2"))
+    _, items = RB._run(lib, rebuild)
+    it = CH.item(items, RB.P)
+    assert it["change"]["state"] == "held" and it["source"] == FROM and it["built_from"] == LINE, (it.get("change"), it["source"])
+    CC.approve(lib / "plan.json", [RB.P], who=CH.ANN, comment="checked")
+    it = CH.item(CH.items_of(lib / "plan.json"), RB.P)
+    assert it["source"] == new and it["built_from"]["value"] == "AO3401A-2", (it["source"], it["built_from"])
+    assert LG.Ledger(lib).head(RB.P)["built_from"]["value"] == "AO3401A-2"

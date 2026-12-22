@@ -14,7 +14,12 @@ not settle the library before it reads it. A writer that builds released parts a
 web UI's Redo all, `rebuild LIB` in place) first settles what is on disk, so a hand edit is held (its bytes kept in
 the blob store, a `hold` ledger line) before the rebuild overwrites it. When a librarian run builds no
 symbol or no footprint for a released part (the datasheet read failed this time), it keeps the released files instead of
-holding a change that removes them. When it builds the released revision again, it clears its own held change for that
+holding a change that removes them. That holds only while the BOM line is the one the revision was built from (its part
+number, LCSC number, value, footprint and datasheet cells, `built_from` on the ledger line and the plan item). When a
+person corrected the line, say SOT-23 to SOT-323, and the run cannot build the part again, the released land is the wrong
+one, so it is not put back: the part is held with "the BOM line changed (SOT-23 -> SOT-323) and this run could not build
+the part again", and stays open for the next run or the app's AI read. Files put back always bring their `source` back
+too. When it builds the released revision again, it clears its own held change for that
 part (a `superseded` ledger line), so an old held change does not wait for an approval that would change nothing.
 
 ## What counts as a change

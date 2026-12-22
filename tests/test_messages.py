@@ -210,6 +210,8 @@ EXAMPLES = {
     "librarian.value_two_ways": "verify: value 4,700pF reads two ways: 4.7pF or 4700pF; write it without the comma",
     "approval.waiting": "awaiting approval: 1 approval from role librarian",
     "approval.changed": "changed since the release check: run release-check again",
+    "change.bom_edited": "verify: change: the BOM line changed (SOT-23 -> SOT-323) and this run could not build the part "
+                         "again (no symbol): read its datasheet, or put the BOM line back; released r1 is the old line's part",
     "change.held": "change control: new part with the MPN of released RES-0603-10k r1 (pad 1 moved 0.2 mm in x); a person "
                    "approves it: ecadlib part show",
     "dedupe.duplicate": "duplicate of R_10k_0603 (dedupe)",

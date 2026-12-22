@@ -567,6 +567,11 @@ CODES = {
                        r"record agreed with it)|shared store\b|footprint: the BOM names \S+(?: \(\d+ pins\))? but the "
                        r"shared store's record)"]),
     # any other `verify` note, after the specific ones above (some of them come as verify notes too)
+    "change.bom_edited": ("The BOM line of this released part changed ({said}), and this run could not build it again.",
+                          "Read its datasheet (Read with AI, or run again with a key), or put the BOM line back. The released "
+                          "version is the old line's part, so it is not used here.",
+                          [r"^(?:verify: )?change: the BOM line changed \((?P<said>.+)\) and this run could not build the "
+                           r"part again"]),
     "verify.other": ("A person has to check this part first: {detail}.", "Check it, then release it anyway if it is right.",
                      [r"^verify: (?P<detail>.+)"]),
     # sign-off, duplicates, Altium 365
