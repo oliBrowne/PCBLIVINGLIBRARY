@@ -680,6 +680,22 @@ def test_a_hole_that_gets_or_loses_its_copper_is_a_change(tmp_path):
         assert CD.diff(b, copy.deepcopy(b)) == []
 
 
+@lite
+def test_a_pad_with_an_unplated_hole_at_its_centre_can_be_compared(tmp_path):
+    """MEMS microphones (ICS-43434, IM69D130). A hole has no pad size, and sorting None beside numbers stopped every publisher."""
+    from ecadlib import change_diff as CD
+    hole, square = _np("circle", "0.5 0.5", "0.5", layers='"*.Mask"'), '(pad "3" smd rect (at 0 0) (size 1.625 1.625) (layers "F.Cu" "F.Mask"))'
+    turned = _custom("3", "0.6625 0 90", '(gr_circle (center 0 -0.6625) (end 0.6625 -0.6625) (width 0.3) (fill no))', '"F.Cu" "F.Mask"')
+    for pad, middle in ((square, True), (turned, False), (_PORT[0], False)):
+        text = _fp(*_PINS, pad, hole)
+        rec = _read_back(tmp_path, text)
+        assert _errors(PY.footprint_pair(text, rec)) == [] and ((2000, 2000) in _copper(rec)[1]) == middle, pad
+        for a in (_finger(text), _finger(file=tmp_path / "X.PcbLib")):
+            b = copy.deepcopy(a)
+            b["hashes"] = {}                                         # another field changed: the pads are compared
+            assert not [c for c in CD.diff(a, b) if c["area"] == "footprint"], pad
+
+
 # ---------------------------------------------------------------- T15: a ball map that is not the package's is held where the grid can show it
 def _grid(n, names=None, half=False):
     """An n x n ball grid as ecadlib builds it, its balls renamed; half: every second row shifted by half a pitch."""
