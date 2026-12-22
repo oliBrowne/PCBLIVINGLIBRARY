@@ -19,7 +19,7 @@ from pathlib import Path
 import pandas as pd
 
 from . import bom_triage as T, footprint_gen as F, providers as P, rules as RU, sexpr
-from .fsutil import portable_stem, report_file, write_text_atomic
+from .fsutil import portable_stem, report_file, short_stem, write_text_atomic
 from .httpcache import CachedHTTP
 from .kicad_index import KiCadIndex
 from . import userconfig as UC
@@ -148,7 +148,7 @@ class Workspace:
                     or (self.root / "reports" / f"triage_{old}.csv").is_file()):
                 return old
             return f"{bom_path.stem}@{bom_path.suffix.lstrip('.').lower()}"
-        return f"{bom_path.stem}_{h}"
+        return f"{short_stem(bom_path.stem)}_{h}"
 
     def _triage_csv(self, bom_path):
         return self.root / "reports" / f"triage_{self._key(bom_path)}.csv"

@@ -516,6 +516,31 @@ def test_u10_the_second_board_gets_its_own_folder_without_init(tmp_path):
 
 
 @lite
+def test_u10_a_bom_with_a_very_long_name_gets_its_folder_and_its_report(tmp_path):
+    import os
+    from ecadlib import bom_triage as T, firstrun as FR, librarian as L
+    from ecadlib.app import Workspace
+    here, size = os.getcwd(), lambda name: len(os.fsencode(name))
+    long = ["部" * 82 + end for end in ("", "a")]                   # 246 bytes; with .csv 250 of the 255 a file name holds
+    with mock.patch.dict(os.environ, {"ECADLIB_HOME": str(tmp_path / "home"), "ECADLIB_WORKSPACE": "", "ECADLIB_CONFIG": ""}):
+        os.chdir(tmp_path)
+        try:
+            for name in ("first", *long):
+                Path(f"{name}.csv").write_text("Designator,Value,Footprint,Quantity\nR1,10k,0603,1\n", encoding="utf-8")
+                assert _run(L.main, [f"{name}.csv", "--sources", "standard", "--providers", "", "--offline"])[0] == 0
+            made = [d.name for d in Path("out").iterdir() if (d / "plan.json").is_file()]
+            assert len(made) == 3 and max(map(size, made)) < 230, made                  # two long names stay two
+            Path("ws").mkdir()
+            with mock.patch.dict(os.environ, {"ECADLIB_WORKSPACE": "ws"}):
+                _run(T.main, [f"{long[0]}.csv", "--offline"])
+            (report,) = Path("ws/reports").glob("triage_*.csv")
+            assert size(report.name) < 230 and FR.bom_stem("board rev2.csv") == "board_rev2"
+            assert size(Workspace("ws", [], providers=[], offline=True)._key(Path(f"{long[0]}.csv"))) < 230
+        finally:
+            os.chdir(here)
+
+
+@lite
 def test_u10_datasheet_batch_of_a_second_bom_leaves_the_first_library_alone(tmp_path):
     import os
     from ecadlib import datasheet as D, firstrun as FR, librarian as L
