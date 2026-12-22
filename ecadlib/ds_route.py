@@ -26,7 +26,6 @@ from .holds import HARD, NO_EP, TOO_FAR, code_of
 CACHE_READ = {"claude-opus-5-5": 0.20, "claude-sonnet-5-5": 0.20, "claude-sonnet-5-6": 0.10, "claude-fable-5-1": 0.25}
 LONG_PROMPT = {"claude-haiku-5-5": (100_000, (0.50, 2.50))}
 LADDER = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
-ROUTES = ("single", "ladder")
 
 # ---------------------------------------------------------------- page picking
 _DASH = str.maketrans({"−": "-", "–": "-", "—": "-", " ": " ", "µ": "u", "μ": "u"})   # "µTFBGA36" (ST) is uTFBGA

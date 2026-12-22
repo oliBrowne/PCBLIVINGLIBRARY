@@ -1176,7 +1176,3 @@ def of_files(*paths, part=None, params=None):
                 props.pop(k, None)
     return build(part or (sym or {}).get("name") or (land or {}).get("name") or "", sym, land, art, model,
                  props if params is None else params, "+".join(sorted(tool)))
-
-
-def short(h, n=10):
-    return (h or "")[:n]

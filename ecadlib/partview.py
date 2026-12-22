@@ -29,11 +29,6 @@ def reason(raw):
 
 
 # ------------------------------------------------------------------ cross-check, parity, datasheet, cost
-def _num(s):
-    m = re.match(r"\s*(-?\d+(?:\.\d+)?)", str(s))
-    return m and m.group(1)
-
-
 def cross_check(rec, sidecar=None):
     """Plan item cross_check {status, summary} (+ the read's sidecar, when written) -> what the panel shows:
     {status, label, rows: [{field, label, first, second, against, page}], summary}."""

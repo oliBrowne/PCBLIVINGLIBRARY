@@ -37,8 +37,6 @@ from . import change_diff as CD, change_gate as CG, fingerprint as FP, ledger as
 from .holds import CHANGE_HOLD
 from .cliutil import shell_word as q             # a folder with a space, SM04B-SRSS-TB(LF)(SN): one word each
 
-CLASS_MARK = {"identity": "ID", "electrical": "EL", "geometry-major": "G+", "geometry-minor": "g-", "cosmetic": "c "}
-
 
 def _plan_path(p):
     p = Path(p or ".")

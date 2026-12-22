@@ -2416,7 +2416,6 @@ DNP_SHORT = re.compile(r"[\s(\[]*(n\s*/\s*f|n\.\s*f\.?|nf|np|n\s*/\s*p|nm|n\s*/\
                                                                   # 'NF' is DNP, '100 NF' / '10uF NP' are values
 _FITTED_WORDS = re.compile(r"(fit|fitted|populated?|install(ed)?|place(d)?|mount(ed)?|stuff(ed)?|assembled?|ok|"
                            r"n a|na|none|default|fitted default)")
-_SET_WORDS = re.compile(r"(x|y|yes|1|true|t|on|set|checked)")
 _CLEAR_WORDS = re.compile(r"(|0|n|no|false|f|off)")
 
 
@@ -2454,11 +2453,6 @@ def dnp_cell(v, column="dnp"):
     if _CLEAR_WORDS.fullmatch(n) or _FITTED_WORDS.fullmatch(n):
         return False
     return True                                                  # 'x', 'yes', '*', a check mark: marked
-
-
-def _yes(v):
-    """A DNP-column cell is set (kept for older callers; see dnp_cell)."""
-    return dnp_cell(v, "dnp")
 
 
 GENERIC_LIBREF = re.compile(r"(res(istor)?|cap(acitor)?|ind(uctor)?|led|diode|zener|schottky|fuse|bead|ferrite|"

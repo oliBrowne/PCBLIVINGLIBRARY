@@ -24,9 +24,6 @@ from .httpcache import CachedHTTP
 from .kicad_index import KiCadIndex
 from . import userconfig as UC
 
-STATUS_ORDER = ["needs_footprint_generation", "unverified (source unreachable)", "easyeda_footprint_only",
-                "available_easyeda", "in_library (generated footprint)", "in_library"]
-
 
 UPLOAD_DIR = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")      # the folder save_upload makes for each upload
 WIN_DEVICE = re.compile(r"(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?")   # Windows device names, any suffix
