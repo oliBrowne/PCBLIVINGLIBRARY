@@ -148,11 +148,6 @@ H = ["Designator", "Qty", "Value", "Footprint", "MPN"]
 
 @lite
 def test_bom4_hidden_sheets_and_columns_and_split_sheets(tmp_path):
-    try:
-        import openpyxl  # noqa: F401
-    except ImportError:
-        print("  (openpyxl not installed; skipped)")
-        return
     a = _xlsx(tmp_path / "a.xlsx", [("OLD", [H, ["R1", 1, "1k", "R_0603", "OLD-PART"]]),
                                     ("BOM", [H, ["R1", 1, "10k", "R_0603", "NEW1"], ["R2", 1, "10k", "R_0603", "NEW2"]])],
               hidden_sheets=("OLD",))
@@ -171,10 +166,6 @@ def test_bom9_header_below_title_block_and_blank_rows(tmp_path):
     f = tmp_path / "t.csv"
     f.write_text("\n".join(",".join(map(str, r)) for r in rows) + "\n")
     assert T.read_bom(f)[0][0]["mpn"] == "RC1"
-    try:
-        import openpyxl  # noqa: F401
-    except ImportError:
-        return
     x = _xlsx(tmp_path / "t.xlsx", [("S", rows)])
     assert T.read_bom(x)[0][0]["mpn"] == "RC1"
 

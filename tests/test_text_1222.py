@@ -4,7 +4,7 @@ wrong twins: swapped pins, a lost or added bar, the other package's column, a pa
 made up."""
 from ecadlib import pin_grid as G
 from ecadlib import pin_text as PT
-from tests.test_pin_sources_1209 import _has_pdfium, _pdf
+from tests.test_pin_sources_1209 import _pdf
 
 SIZE, LINE = 9, 12
 
@@ -62,8 +62,6 @@ def _simple(rows=ROWS, heads=("NAME", "PIN NO.", "DESCRIPTION"), **kw):
 
 
 def test_a_list_and_a_name_that_wrap_in_their_cells():
-    if not _has_pdfium():
-        return
     page = _simple()
     assert _status(PINS, page) == "agreed"
     for wrong in (_swap(PINS, "4", "6"), _swap(PINS, "7", "8"), _swap(PINS, "2", "3"), _rename(PINS, "4", "~{EN}"),
@@ -72,8 +70,6 @@ def test_a_list_and_a_name_that_wrap_in_their_cells():
 
 
 def test_a_bar_in_the_table_is_compared():
-    if not _has_pdfium():
-        return
     page = _simple([(r[0].replace("EN", "~EN") if r[0] == "EN" else r[0], *r[1:]) for r in ROWS])
     assert _status(_rename(PINS, "4", "~{EN}"), page) == "agreed"
     v = G.check(_pdf(page), PINS)
@@ -88,8 +84,6 @@ QFN = [(r[2], r[0]) for r in TWO]
 
 
 def test_the_column_of_this_parts_package_only():
-    if not _has_pdfium():
-        return
     page = _grid(("NAME", "PIN #\n(HTSSOP)", "PIN #\n(QFN)", "DESCRIPTION"), TWO, WIDE)
     ts, qfn = ("HTSSOP-6-1EP_4.4x5mm_P0.65mm",), ("QFN-6_3x3mm",)
     assert _status(SOIC, page, package=ts) == "agreed" and _status(QFN, page, package=qfn) == "agreed"
@@ -99,8 +93,6 @@ def test_the_column_of_this_parts_package_only():
 
 
 def test_the_column_of_this_device_only():
-    if not _has_pdfium():
-        return
     page = _grid(("NAME", "PIN NO.\nABC1234", "PIN NO.\nABC1235", "DESCRIPTION"), TWO, WIDE)
     assert _status(SOIC, page, part="ABC1234DR", package=("SOIC-6",)) == "agreed"
     assert _status(QFN, page, part="ABC1234DR", package=("SOIC-6",)) != "agreed"
@@ -113,8 +105,6 @@ SOT5 = [("1", "VIN"), ("2", "GND"), ("3", "EN"), ("4", "NC"), ("5", "VOUT")]
 
 
 def test_a_no_connect_with_a_dash_in_the_packages_own_column():
-    if not _has_pdfium():
-        return
     page = _grid(("NAME", "PIN NO.\nSOT25", "PIN NO.\nSO-8", "DESCRIPTION"), SOT, WIDE)
     drawn, kw = [(300, 200, 9, "4"), (312, 200, 9, "NC")], {"package": ("SOT-23-5",)}
     assert _status(SOT5, page + drawn, **kw) == "agreed"
@@ -133,8 +123,6 @@ MCU = [("1", "DEC"), ("2", "P0.00/XL1"), ("3", "P0.01/XL2"), ("4", "P0.02"), ("5
 
 
 def test_a_table_over_two_pages_with_a_line_under_the_first_heading():
-    if not _has_pdfium():
-        return
     pages = (_simple(FUNCTIONS[:4], ("NAME", "PIN", "TEXT"), before=("Left side of chip",)),
              _simple(FUNCTIONS[4:], ("NAME", "PIN", "TEXT")))
     assert _status(MCU, *pages, blank=False) == "agreed"
@@ -147,8 +135,6 @@ def test_a_table_over_two_pages_with_a_line_under_the_first_heading():
 
 
 def test_part_of_a_wrapped_name_beside_the_same_name():
-    if not _has_pdfium():
-        return
     rows = [("VDD\nIO", "1", "IO supply"), ("VDD", "2", "Supply"), ("GND", "3", "Ground"), ("EN", "4", "Enable")]
     pins = [("1", "VDD"), ("2", "VDD"), ("3", "GND"), ("4", "EN")]
     assert _status(pins, _simple(rows), blank=False) != "agreed"
@@ -161,8 +147,6 @@ PADDED = [("1", "BS"), ("2", "IN"), ("3", "SW"), ("4", "GND"), ("5", "FB"), ("6"
 
 
 def test_a_pad_tied_to_a_numbered_pin():
-    if not _has_pdfium():
-        return
     page = _simple(PAD)
     assert _status(PADDED, page) == "agreed"
     v = PT.check_pdf(_pdf(page), PADDED)               # the line reader sees GND at 4 only: 'other numbers'
@@ -177,8 +161,6 @@ def test_a_pad_tied_to_a_numbered_pin():
 
 
 def test_a_printed_pad_the_symbol_has_no_pin_for():
-    if not _has_pdfium():
-        return
     page = _simple(PAD[:3] + [("GND", "4", "Ground")] + PAD[4:] + [("PowerPAD", "-", "Connect to GND")])
     assert _status(PADDED[:-1], page) != "agreed"
     assert _status(PADDED, page) == "agreed"
@@ -186,8 +168,6 @@ def test_a_printed_pad_the_symbol_has_no_pin_for():
 
 
 def test_a_tab_that_is_a_numbered_pins_net():
-    if not _has_pdfium():
-        return
     rows = [("S", "1, 2, 3", "source"), ("G", "4", "gate"), ("D", "mb", "mounting base; connected to drain")]
     pins = [("1", "S"), ("2", "S"), ("3", "S"), ("4", "G"), ("5", "D")]
     page = _simple(rows, ("Symbol", "Pin", "Description"))
@@ -197,8 +177,6 @@ def test_a_tab_that_is_a_numbered_pins_net():
 
 
 def test_a_range_of_names_needs_each_name_beside_its_number():
-    if not _has_pdfium():
-        return
     rows = [("VCC", "1", "Supply"), ("DIG0-DIG3", "2, 3, 5, 6", "Digits"), ("GND", "4", "Ground")]
     rising = [("1", "VCC"), ("2", "DIG0"), ("3", "DIG1"), ("4", "GND"), ("5", "DIG2"), ("6", "DIG3")]
     page = _simple(rows)
@@ -210,8 +188,6 @@ def test_a_range_of_names_needs_each_name_beside_its_number():
 
 
 def test_a_reserved_pin_is_not_a_no_connect():
-    if not _has_pdfium():
-        return
     rows = ROWS[:3] + [("RESERVED", "6", "Factory use"), ("NC", "7", "No connection"), ROWS[-1]]
     pins = _rename(_rename(PINS, "6", "RESERVED"), "7", "NC")
     assert _status(pins, _simple(rows)) == "agreed"
@@ -221,8 +197,6 @@ def test_a_reserved_pin_is_not_a_no_connect():
 
 
 def test_another_whole_table_that_differs_is_a_doubt():
-    if not _has_pdfium():
-        return
     other = [("FB", "4", "Feedback") if r[0] == "EN" else ("EN", "6", "Enable") if r[0] == "FB" else r for r in ROWS]
     v = G.check(_pdf(_simple(), _simple(other)), PINS)
     assert v["status"] == "unchecked" and v["doubt"], v
@@ -230,14 +204,10 @@ def test_another_whole_table_that_differs_is_a_doubt():
 
 
 def test_the_packages_pin_count_must_fit():
-    if not _has_pdfium():
-        return
     assert _status(PINS, _simple(), pin_count=8) == "agreed" and _status(PINS, _simple(), pin_count=16) != "agreed"
 
 
 def test_a_signed_rails_other_spelling():
-    if not _has_pdfium():
-        return
     rows = [("V+", "1", "Pump"), ("V-", "2", "Pump"), ("VCC", "3", "Supply"), ("GND", "4", "Ground"), ("T1IN", "5", "In")]
     pins = [("1", "VS+"), ("2", "VS-"), ("3", "VCC"), ("4", "GND"), ("5", "T1IN")]
     assert _status(pins, _simple(rows)) == "agreed"
@@ -256,8 +226,6 @@ def test_a_range_whose_drawing_has_another_order():
 
 
 def test_a_pad_sentence_that_is_another_packages():
-    if not _has_pdfium():
-        return
     rows = [("VOUT", "5", "4", "Output"), ("NC", "4", "5, 6", "No connection"), ("EN", "3", "1", "Enable"), ("VIN", "1", "3", "Supply"),
             ("GND", "2", "2", "Ground. The exposed pad must be soldered to GND.")]
     page = _grid(("NAME", "PIN NO.\nSOT-23-5", "PIN NO.\nWDFN-6", "DESCRIPTION"), rows, (80, 60, 60, 300))
@@ -274,8 +242,6 @@ FLASH_ROWS = [("1", "/CS", "Select"), ("2", "DO (IO1)", "Data"), ("3", "/WP (IO2
 
 
 def test_a_second_function_in_brackets_or_behind_or():
-    if not _has_pdfium():
-        return
     page = _grid(("PIN NO.", "PIN NAME", "FUNCTION"), FLASH_ROWS, (60, 130, 200))
     assert _status(FLASH, page) == "agreed"
     for n, name in (("2", "DO/IO_{2}"), ("3", "WP/IO_{2}"), ("3", "~{WP}/~{IO2}"), ("5", "~{DI}/IO_{0}"),

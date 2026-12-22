@@ -72,12 +72,6 @@ def test_every_built_footprint_parses_with_ecadlibs_own_reader():
 
 
 def test_exported_symbols_and_footprints_parse_with_ecadlibs_own_reader():
-    from ecadlib import altium_lib as AL
-    try:
-        AL.olefile_module()
-    except ModuleNotFoundError:
-        print("      (olefile not installed: the KiCad export reads the .SchLib / .PcbLib; skipped)")
-        return
     _, root = _run()
     out, rep = _export(root)
     t = sexpr.parse((out / "lib.kicad_sym").read_text(encoding="utf-8"))

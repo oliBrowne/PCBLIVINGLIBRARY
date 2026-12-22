@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from ecadlib import altium_lib as AL, altium_pkg as AP, footprint_gen as F, kicad_export as X, kicad_pcm as KP, sexpr
-from tests.fixtures_lite import clean_all, scratch
+from tests.fixtures_lite import clean_all, scratch, skip
 
 ROOT = Path(__file__).parent.parent
 _PLAN = {}
@@ -133,7 +133,7 @@ def _schema():
 def test_pcm_metadata_validates_against_kicad_schema():
     schema = _schema()
     if not schema:
-        return print("      (KiCad's pcm.v1.schema.json or jsonschema not installed: skipped)")
+        skip("KiCad's pcm.v1.schema.json not installed")
     _, exp, _ = _export(False)
     out = exp.parent / "pcm"
     rep = KP.build(exp, out, base_url="https://example.com/kicad", schema=schema, log=lambda *a: None)
@@ -454,8 +454,7 @@ def test_altium_pkg_through_a_symlinked_folder():
     try:
         os.symlink(real, link, target_is_directory=True)
     except (OSError, NotImplementedError):
-        print("  (no symlinks here: skipped)")
-        return
+        skip("no symlinks here")
     rep = AP.build(plan.parent / "models", link / "pkg", log=lambda *a: None)
     assert rep["problems"] == [] and all(not d.startswith("..") for d in rep["documents"]), rep["documents"][:2]
 

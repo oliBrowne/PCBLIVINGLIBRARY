@@ -603,7 +603,7 @@ def test_ds37_unknown_size_url_pdf_is_not_priced_on_a_silent_30_page_guess():
             except D.DatasheetError as e:
                 assert "BIGPART is unknown" in str(e) and "600-page request limit" in str(e) and "--yes" in str(e), e
             assert not api.of("/v1/messages"), api.calls                       # nothing paid was sent
-            yes = D.Reader(d, d, key=KEY, http=PdfHTTP({}), batch=False, log=None, yes=True,
+            yes = D.Reader(d, d, key=KEY, http=PdfHTTP({}), batch=False, log=None, yes=True, sleep=lambda s: None,
                            rules={"datasheet": {"max_cost_usd": 3.0}})
             yes._guard_cost([yes.job("BIGPART", [(url, "BOM")], "SOIC-8")])    # --yes: the person confirmed it
 

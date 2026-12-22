@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ecadlib import bom_triage as T, datasheet as D, ds_route as R, part_lookup as PL, providers as P
 from tests.test_ds_route import pdf_lines
+from tests.fixtures_lite import skip
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -47,8 +48,7 @@ def test_the_nexar_query_asks_for_document_collections_and_matches_the_schema():
     try:
         from graphql import build_schema, parse, validate
     except ImportError:
-        print("skip schema check (pip install graphql-core)")
-        return
+        skip("graphql-core not installed")
     schema = build_schema((ROOT / "tests" / "nexar" / "schema.graphql").read_text(), assume_valid_sdl=True)
     for q in (PL.NexarSourcing.Q_PART, PL.NexarSourcing.Q_PART_ALT, PL.NexarSourcing.Q_SEARCH):
         errs = validate(schema, parse(q))
@@ -217,8 +217,7 @@ def test_pdfplumber_reads_the_addendum_table_by_column():
     try:
         import pdfplumber  # noqa: F401
     except ImportError:
-        print("skip (pip install pdfplumber)")
-        return
+        skip("pdfplumber not installed")
     data = table_pdf([["Orderable Device", "Status", "Package Type", "Package Drawing", "Pins"],
                       ["TPS26600PWPR", "ACTIVE", "HTSSOP", "PWP", "16"],
                       ["TPS26600RGER", "ACTIVE", "VQFN", "RGE", "24"]])
@@ -257,8 +256,7 @@ def test_pdfplumber_reads_ti_s_newer_package_pins_column():
     try:
         import pdfplumber  # noqa: F401
     except ImportError:
-        print("skip (pip install pdfplumber)")
-        return
+        skip("pdfplumber not installed")
     data = table_pdf([["Orderable part number", "Status", "Material type", "Package | Pins", "Package qty"],
                       ["BQ25750RRVR", "Active", "Production", "VQFN (RRV) | 36", "3000 | LARGE"],
                       ["BQ25750RRVR.A", "Active", "Production", "VQFN (RRV) | 36", "3000 | LARGE"]])

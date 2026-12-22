@@ -11,7 +11,7 @@ from pathlib import Path
 
 from ecadlib import datasheet as D, pdf_fetch as PF, rules as RU
 from tests import test_crosscheck as TC, test_datasheet_batch as TB
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, skip
 
 PDF = TC.pdf3()                                       # SYNTHETIC 3-page text PDF naming TESTPART
 
@@ -577,7 +577,7 @@ def test_handoff_errors_never_name_a_folder_on_this_machine(tmp_path):
 @lite
 def test_linux_downloads_folder_follows_xdg(tmp_path, monkeypatch):
     if sys.platform in ("win32", "darwin"):
-        return
+        skip("runs on Linux only")
     (tmp_path / "Téléchargements").mkdir()
     (tmp_path / "cfg").mkdir()
     (tmp_path / "cfg" / "user-dirs.dirs").write_text('XDG_DESKTOP_DIR="$HOME/Bureau"\nXDG_DOWNLOAD_DIR="$HOME/Téléchargements"\n',
@@ -733,9 +733,6 @@ def test_browser_headers_pass_a_user_agent_check_only():
 
 
 def test_impersonate_passes_a_user_agent_check():
-    if not PF.impersonate_available():
-        print("  (curl_cffi not installed: skipped)")
-        return
     srv, base = site()
     imp = PF.Impersonate(timeout=20)
     try:
@@ -748,22 +745,16 @@ def test_impersonate_passes_a_user_agent_check():
 
 
 def _browser(**kw):
-    if not PF.playwright_available():
-        print("  (playwright not installed: skipped)")
-        return None
     b = PF.Browser(**{"timeout": 20, "settle": 0.3, "challenge_s": 8, **kw})
     r = b._worker.call(lambda: (b._start(b._s), b._s.why)[1], 120)
     if r:
-        print(f"  (no browser: {r}: skipped)")
         b.close()
-        return None
+        skip(f"no browser: {r}")
     return b
 
 
 def test_a_headless_browser_runs_the_site_scripts_and_keeps_the_pdf():
     b = _browser(allow_local=True)
-    if b is None:
-        return
     srv, base = site()
     try:
         assert PF.headers_get(f"{base}/js/ds.pdf")[0] == 403
@@ -785,8 +776,6 @@ def test_a_headless_browser_runs_the_site_scripts_and_keeps_the_pdf():
 
 def test_a_site_that_stops_sending_is_given_up_and_the_browser_carries_on():
     b = _browser(allow_local=True, timeout=4)
-    if b is None:
-        return
     srv, base = site()
     try:
         for path in ("/stall/ds.pdf", "/stallinline/ds.pdf"):        # a download, then a PDF shown inline
@@ -801,8 +790,6 @@ def test_a_site_that_stops_sending_is_given_up_and_the_browser_carries_on():
 
 def test_a_browser_that_died_is_started_again():
     b = _browser(allow_local=True)
-    if b is None:
-        return
     srv, base = site()
     try:
         assert b.get(base + "/ua/ds.pdf")[:2] == (200, PDF)
@@ -816,8 +803,6 @@ def test_a_browser_that_died_is_started_again():
 
 def test_a_download_from_another_host_and_a_big_one():
     b = _browser(allow_local=True)
-    if b is None:
-        return
     srv, base = site()
     try:
         for _ in range(2):                                          # the second time on a fresh page of a warm site
@@ -832,8 +817,6 @@ def test_a_download_from_another_host_and_a_big_one():
 
 def test_the_browser_stops_its_own_copy_while_the_page_fetches_the_pdf():
     b = _browser(allow_local=True)
-    if b is None:
-        return
     srv, base = site()
     try:
         for path in ("/slow/ds.pdf", "/slowinline/ds.pdf"):       # a download, then a PDF the viewer would show
@@ -857,8 +840,6 @@ def test_the_browser_stops_its_own_copy_while_the_page_fetches_the_pdf():
 
 def test_a_site_with_a_service_worker_never_answers_the_blank_page():
     b = _browser(allow_local=True, settle=1.0)
-    if b is None:
-        return
     srv, base = site(SwSite)
     try:
         for name in ("a", "b", "c"):                                # each a fresh page on a site with a worker
@@ -873,8 +854,6 @@ def test_a_site_with_a_service_worker_never_answers_the_blank_page():
 
 def test_a_dead_driver_is_started_again_and_an_abandoned_call_stops_its_browser():
     b = _browser(allow_local=True, timeout=20)
-    if b is None:
-        return
     srv, base = site()
     try:
         assert b.get(f"{base}/ua/ds.pdf")[:2] == (200, PDF)
@@ -897,8 +876,6 @@ def test_a_dead_driver_is_started_again_and_an_abandoned_call_stops_its_browser(
 
 @lite
 def test_a_missing_driver_is_one_note(monkeypatch):
-    if not PF.playwright_available():
-        return
     from playwright._impl import _driver
     monkeypatch.setattr(_driver, "compute_driver_executable", lambda: ("/nonexistent/node", "/nonexistent/cli.js"))
     b = PF.Browser(timeout=5)
@@ -975,8 +952,6 @@ def test_the_program_exits_at_once_even_with_a_call_left_behind():
 
 def test_the_browser_never_opens_this_machine_from_a_link():
     b = _browser()                                                  # the shipped setting: local addresses blocked
-    if b is None:
-        return
     srv, base = site()
     try:
         t0 = time.monotonic()
@@ -992,8 +967,6 @@ def test_the_browser_never_opens_this_machine_from_a_link():
 def test_the_whole_chain_against_the_local_site(tmp_path, monkeypatch):
     """PdfStore with the shipped "auto" chain, its local-address guard lifted for the test site only."""
     b = _browser(allow_local=True)
-    if b is None:
-        return
     srv, base = site()
     monkeypatch.setattr(D, "unsafe_download", lambda url, public=False: None)
     try:
