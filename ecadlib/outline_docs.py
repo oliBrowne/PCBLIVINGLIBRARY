@@ -39,6 +39,11 @@ HEADER_BACK = 12          # lines above a table row its column header ("OUTLINE 
 BACK = 3                # lines above a number its package name may be on (Maxim: name, package code, outline number)
 MAX_DOCS = 2
 CAPTION_ONLY = 400                                       # characters: a drawing page's caption, header and footer
+# a page of little text captioned as a picture of a circuit board ("Figure 16. Printed Circuit Board for DFN Device",
+# MC33063MNTXG) is no drawing of the package, unless it also says an outline, dimensions or a land
+BOARD_PICTURE = re.compile(r"\b(?:printed\s+circuit|evaluation|demo(?:nstration)?)\s+boards?\b", re.I)
+MAY_DRAW = re.compile(r"outline|dimension|mechanical|drawing|details|\bcase\b|\bland\b|footprint|\bpads?\b|\bmm\b|"
+                      r"\binch(?:es)?\b|recommended|mounting|solder", re.I)
 
 
 def _has_drawing(texts, rows):
@@ -48,6 +53,12 @@ def _has_drawing(texts, rows):
         if DR.TABLE["drawing"].search(t) and DR.DIM_SYMS.search(t) and not r["other"] and not r["toc"]:
             return True
     return False
+
+
+def _board_picture(text):
+    """Is this page only a picture of a circuit board (its caption says so and nothing on it names a drawing)?"""
+    t = DR.norm_text(text).strip()
+    return len(t) <= CAPTION_ONLY and bool(BOARD_PICTURE.search(t)) and not MAY_DRAW.search(t)
 
 
 def drawing_missing(texts, part=None, package=None):
@@ -63,7 +74,7 @@ def drawing_missing(texts, part=None, package=None):
     if refs(texts, part, package):                    # it names the drawing's document instead of printing it
         return True
     for i, (t, r) in enumerate(zip(texts, rows)):
-        if r["toc"] or r["noise"]:
+        if r["toc"] or r["noise"] or _board_picture(t):
             continue
         if r["blank"] and i > 0:
             return False
