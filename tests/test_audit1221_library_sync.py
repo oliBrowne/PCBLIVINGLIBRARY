@@ -467,6 +467,8 @@ def test_r1_a_dated_copy_is_kept_when_the_plan_writes_over_what_a_person_wrote(t
     lib.rename(d / "moved")                                                          # ecadlib still knows its own cells
     out = S.sync(_plan(d, [R1(Tolerance="1%"), dict(R1("R2"), description="other words"), R1("R3")]), d / "moved")
     assert _actions(out)["R2"] == "updated" and "warning" not in out, out
+    out = S.sync(_plan(d, [R1("r1", Tolerance="5%"), R1("R2"), R1("R3")]), d / "moved")    # nor is its own text under the old name
+    assert _actions(out)["r1"] == "updated" and "warning" not in out, out
 
 
 @lite
@@ -675,20 +677,20 @@ def test_r3_a_cell_of_ecadlibs_typed_anew_in_excel_is_text_again(tmp_path):
     """Entering =Value or 0402 again makes a formula or a number of it, and Altium's Excel connection then gives nothing for it."""
     d, lib = tmp_path, tmp_path / "lib"
     _models(d)
-    plan = _plan(d, [R1(Tolerance="5"), R1("R2", "Special", Tolerance="5")])
-    S.sync(plan, lib)
+    S.sync(_plan(d, [R1(Tolerance="5"), R1("R2", "Special", Tolerance="5")]), lib)
     _edit(lib, _add_column("Resistors", "Stock", [1200]))
 
     def again(wb):
         for ws in wb.worksheets:
             head = {c.value: c.column_letter for c in ws[1]}
             ws[f"{head['Comment']}2"], ws[f"{head['Tolerance']}2"] = "=Value", 5
-    _edit(lib, again)
-    out = S.sync(_plan(d, [R1(Tolerance="5"), R1("R2", Tolerance="5")]), lib)           # (R2 changes its category as well)
-    assert _actions(out) == {"R1": "updated", "R2": "updated"} and "warning" not in out, out
-    cells = [{h.value: (c.value, c.data_type) for h, c in zip(ws[1], r)} for ws in _book(lib).worksheets for r in ws.iter_rows(min_row=2)]
-    assert len(cells) == 2 and all((c["Comment"][0], c["Tolerance"]) == ("=Value", ("5", "s")) for c in cells) and cells[0]["Stock"] == (1200, "n"), cells
-    assert '<f>' not in _parts(lib / "ecadlib.xlsx")["xl/worksheets/sheet1.xml"].decode() and S.sync(d / "plan.json", lib)["written"] == []
+    for moved in (False, True):                          # (and once R2 changes its category as well)
+        _edit(lib, again)
+        out = S.sync(_plan(d, [R1(Tolerance="5"), R1("R2", "Resistors" if moved else "Special", Tolerance="5")]), lib)
+        assert _actions(out) == {"R1": "updated", "R2": "updated"} and "warning" not in out, out
+        cells = [{h.value: (c.value, c.data_type) for h, c in zip(ws[1], r)} for ws in _book(lib).worksheets for r in ws.iter_rows(min_row=2)]
+        assert len(cells) == 2 and all((c["Comment"][0], c["Tolerance"]) == ("=Value", ("5", "s")) for c in cells) and cells[0]["Stock"] == (1200, "n")
+        assert not any(b"<f>" in b for p, b in _parts(lib / "ecadlib.xlsx").items() if "/sheet" in p) and S.sync(d / "plan.json", lib)["written"] == []
 
 
 @lite

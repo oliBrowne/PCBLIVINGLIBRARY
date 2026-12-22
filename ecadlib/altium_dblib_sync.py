@@ -1058,12 +1058,12 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
 
     def wrote(pn):
         """{column, case-folded: the texts ecadlib wrote there for part pn}, one per revision released by the plans whose row
-        it is. Any other text in its cells is a person's, as far as is known."""
+        it is, under the name the row has too (SS34, renamed to ss34). Any other text in its cells is a person's, as far as is known."""
         if pn not in wrote_:
             wrote_[pn] = {}
             for lg in [own_lg, *(LG.Ledger(f) for f in map(folder_of, other_plans(pn)) if f is not None)]:
-                for e in lg.releases(pn) if lg is not None and lg.exists() else ():
-                    for c, v in plan_row({**(e.get("item") or {}), "name": pn}, rules).items():
+                for n in {pn, there.get(_pk(pn), {}).get("Part Number") or pn} if lg is not None and lg.exists() else ():
+                    for c, v in (x for e in lg.releases(n) for x in plan_row({**(e.get("item") or {}), "name": n}, rules).items()):
                         wrote_[pn].setdefault(c.casefold(), set()).add(v)
         return wrote_[pn]
 
@@ -1482,7 +1482,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         return {**st, "writers": wr} if wr["rows"] or wr["files"] else st
 
     st_bytes = lambda st: (json.dumps(st, indent=1) + "\n").encode("utf-8")
-    table_changes = bool(tables) and (tables != old or not xlsx.exists())
+    table_changes = bool(tables) and (tables != old or bool(row_changed) or not xlsx.exists())    # (a number is equal to its text)
     if (table_changes or doomed) and not dry_run:
         to.mkdir(parents=True, exist_ok=True)       # first the record of what is about to be: all that was and will be
         new = managed_rows - rows_before[0]         # ecadlib's, so nothing of it is taken for a person's after a stop
