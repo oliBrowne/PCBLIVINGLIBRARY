@@ -105,6 +105,11 @@ def test_u9_the_words_of_the_most_common_reasons():
     text, _ = say("verify: symbol A:B1 matched by name with KiCad x wildcards, but the MPN also fits A:B2, whose pinout differs "
                   "(check the variant)")
     assert "A:B2" in text and "other pins" in text, text                  # the other symbol is still named
+    assert say("verify: symbol A:B1x matched by name with KiCad x wildcards")[0] == ("The symbol A:B1x covers several versions of "
+                                                                                     "this part.")
+    text, _ = say("verify: footprint Resistor_SMD:R_0603_1608Metric chosen by shortest KiCad name starting with "
+                  "'Resistors_SMD:R_0603': compare with the datasheet land pattern")
+    assert text.endswith("it is the shortest KiCad name that starts with 'R_0603'."), text       # not with the BOM's library
 
 
 def test_u9_the_second_half_of_a_reason_is_kept():
@@ -170,7 +175,7 @@ def test_u9_the_review_says_an_equal_reason_once_at_the_top():
         assert out.count(said) == 1 and out.count(nxt) == 1, out.count(said)
         assert out.index(said) < out.index("Held: fix these first (41)")       # before the parts
     top = md.split("## Held: fix these first (41)")[0]
-    assert "40 parts" in top and "P0, P1, P2" in top, top
+    assert "## Reasons shared by three or more parts" in top and "40 parts" in top and "P0, P1, P2" in top, top
     own = md.split("### P7 (held)")[1].split("### P8")[0]
     assert "Symbol pin 9 has no pad on the footprint." in own and "reasons 1 and 2" in own, own    # its own, and which shared
     alone = md.split("### Q1 (held)")[1]

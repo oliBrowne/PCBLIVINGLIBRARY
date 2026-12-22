@@ -144,7 +144,7 @@ def review_doc(items, bom=""):
                 "meta": v["meta"], "tried": v["tried"] if files else [], "datasheet": v["datasheet"]}
     sections = []
     if shared:
-        sections.append({"id": "why", "title": "What holds three or more parts, most parts first",
+        sections.append({"id": "why", "title": "Reasons shared by three or more parts",
                          "intro": "Each reason is said once, here. The parts further down name it by its number.",
                          "reasons": list(shared.values())})
     if held:

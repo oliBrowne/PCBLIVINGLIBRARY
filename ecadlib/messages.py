@@ -805,10 +805,10 @@ def _match_words(code, how):
     if code == "librarian.symbol_match":
         return (f"fits this part number, but so does {also['other']}, which has other pins" if also else
                 f"was found by the start of the part number. The ending {end['end']} is not in its name and can mean "
-                "other pins" if end else f"was matched by {how}")
-    short = re.match(r"shortest KiCad name starting with (?P<said>.+)", how)
+                "other pins" if end else "covers several versions of this part" if "x wildcards" in how else f"was matched by {how}")
+    short = re.match(r"shortest KiCad name starting with '(?:[^':]*:)?(?P<said>[^']*)'", how)      # (not the BOM's library)
     named = re.match(r"footprint named after (?P<what>.+)", how)
-    return (f"it is the shortest KiCad name that starts with {short['said']}" if short else
+    return (f"it is the shortest KiCad name that starts with '{short['said']}'" if short else
             f"KiCad named it after {named['what'].replace('the MPN', 'the part number')}" if named else f"it was found by {how}")
 
 
