@@ -236,6 +236,86 @@ def test_a_drawing_that_is_not_the_only_one_marks_the_land_but_does_not_hold_it(
         assert L.land_drawing_off({"cross_check": {"checks": [record]}}, got) == held
 
 
+# ------------------------------------------------------------------ the polarity mark of a land copied from a pad table (REL-7)
+def led_land(*pads, polarized=True, kind="custom"):
+    from ecadlib import footprint_gen as F
+    table = {"unit": "mm", "view": "top", "y_axis": "down", "origin": "center", "pads": [
+        dict(zip(("number", "x", "y", "w", "h"), p), **({"role": "mount"} if p[0] == "MP" else {})) for p in pads]}
+    return F.build({"name": "LX2835", "package_type": kind, "body_length": 3.5, "body_width": 2.8, "height_max": 0.8, "pin_count": 2,
+                    "polarized": polarized, "pad_table": table})[0]
+
+
+UNEQUAL = (("1", -1.0, 0, 1.2, 2.0), ("2", 0.9, 0, 1.9, 2.0))
+
+
+def test_a_polarized_land_from_a_pad_table_has_the_mark_of_the_other_lands():
+    import re
+    silk = lambda t: [tuple(float(v) for v in re.findall(r"-?[\d.]+", " ".join(re.findall(r"\((?:start|end) ([^)]*)\)", ln))))
+                      for ln in t.splitlines() if '"F.SilkS"' in ln and "fp_line" in ln]
+    t = led_land(*UNEQUAL)
+    assert ' polarized ' in re.search(r'\(tags "([^"]*)"', t).group(1)
+    assert silk(t) == [(-1.86, -1.51, -1.86, 1.51), (-1.86, -1.51, 1.86, -1.51), (-1.86, 1.51, 1.86, 1.51)]     # closed at pad 1's end
+    upright = silk(led_land(("1", 0, -1.4, 2.0, 1.0), ("2", 0, 1.4, 2.0, 1.0)))
+    assert upright[0] == (-1.51, -2.16, 1.51, -2.16) and {ln[1] for ln in upright[1:]} == {-2.16}, upright          # above pad 1
+    for ln in silk(led_land(("1", -2.6, 0, 1.6, 3.2), ("2", 2.6, 0, 1.6, 3.2))):                                       # 0.2 mm off the pads
+        assert ln[0] <= -3.66 or min(abs(ln[1]), abs(ln[3])) >= 1.86, ln
+    mounts = (("MP", 0, 2.6, 1.5, 2.0), ("MP", 0, -2.6, 1.5, 2.0))                                                  # (a can's feet)
+    can = led_land(*UNEQUAL, *mounts)
+    assert " polarized " in can and len(silk(can)) == 5 and silk(can)[0] == (-1.86, -1.51, -1.86, 1.51), silk(can)
+    assert not [ln for ln in silk(can) if ln[1] == ln[3] and min(ln[0], ln[2]) < 0.8 and max(ln[0], ln[2]) > -0.8], silk(can)
+    foot = led_land(*UNEQUAL, ("MP", -2.0, 0, 0.6, 1.0))                                                            # one where the mark goes
+    assert " polarized " not in foot
+    plain = led_land(*UNEQUAL, polarized=False)                                                                      # as before
+    assert "polarized" not in plain and len(silk(plain)) > 3 and "fp_poly" in [ln for ln in plain.splitlines() if "F.SilkS" in ln][-1]
+
+
+def test_the_mark_releases_the_right_way_round_and_no_other():
+    from ecadlib import footprint_rules as FR
+    marked, plain = led_land(*UNEQUAL), led_land(*UNEQUAL, polarized=False)
+
+    def errors(land, one, two, device):
+        return " | ".join(m for level, _, m in FR.check(land, symbol_pins={"1": one, "2": two}, device=device, source={
+            "symbol": "datasheet:u", "footprint": "datasheet:u"}) if level == "error")
+    for one, two, device in (("Cathode", "Anode", "diode"), ("K", "A", None), ("-", "+", "diode"), ("+", "-", "capacitor"), ("LED K", "LED A", "diode")):
+        assert errors(marked, one, two, device) == "", (one, two, device)
+        assert FR.UNMARKED in errors(plain, one, two, device), (one, two, device)
+    for one, two, device in (("Anode", "Cathode", "diode"), ("A", "K", None), ("+", "-", "diode"), ("-", "+", "capacitor"), ("LED A", "LED K", "diode")):
+        assert "placed backwards" in errors(marked, one, two, device), (one, two, device)
+    # + and - on a part nothing calls a diode or a capacitor, and a capacitor's P and N, do not say what the mark means
+    for one, two, device in (("+", "-", None), ("-", "+", None), ("N", "P", "capacitor"), ("P", "N", None)):
+        assert FR.UNMARKED in errors(marked, one, two, device), (one, two, device)
+    battery = led_land(*UNEQUAL, kind="connector")                                    # a battery holder's + and - as well
+    assert " polarized " in battery and FR.UNMARKED in errors(battery, "+", "-", None)
+
+
+@lite
+def test_a_right_led_on_a_pad_table_land_is_ready_and_a_reversed_one_held(tmp_path):
+    import json
+    from ecadlib import datasheet as D
+    from tests import test_datasheet as TD, test_hold_matrix as HM
+    form = D.output_schema()["properties"]["package"]["properties"]["pad_table"]["anyOf"][0]["properties"]
+    pad = next(o["items"]["properties"] for o in form["pads"].get("anyOf", [form["pads"]]) if "items" in o)
+    pads = [{"number": n, "x": x, "y": 0, "w": w, "h": h} for n, x, _, w, h in UNEQUAL]
+    table = {"unit": "mm", "view": "top", "y_axis": "down", "origin": "center", "pads": pads}
+    asked = {**dict.fromkeys(form), **table, "arrays": [], "keepouts": [],            # every field the reader's form asks for
+             "pads": [{**dict.fromkeys(pad), **p} for p in pads]}
+
+    def led(one, two):
+        names = [TD.pin("1", one, "passive"), TD.pin("2", two, "passive", "right")]
+        read = HM.merge(HM.two_pins("LED 2835", (3.5, 2.8), (1.2, 2.0, 2.0)), {"pins": names, "package": {
+            "package_type": "custom", "polarized": True, "land": None, "pad_table": asked}})
+        item, _ = HM.run({"bom": {"Designator": "D1", "Value": "White", "MPN": "LX2835W", "Manufacturer": "ACME", "Datasheet": HM.URL,
+                                  "Description": "LED white 2835 SMD"}, "sources": ["datasheet"], "read": read,
+                          "second": {"package": {"pad_table": None, "pad_table_json": json.dumps(table)}},
+                          "search": {"src_package": "2-SMD, No Lead", "src_description": "LED WHITE 2835", "src_manufacturer": "ACME"},
+                          "pdf": [["LX2835W white LED data sheet"], ["Pin Functions", "PIN NAME", f"1 {one}", f"2 {two}"]]})
+        return item["status"], " | ".join(item.get("hold_reasons") or [])
+    status, holds = led("Cathode", "Anode")
+    assert status == "ready", holds
+    status, holds = led("Anode", "Cathode")
+    assert status == "held" and "placed backwards" in holds, holds
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main

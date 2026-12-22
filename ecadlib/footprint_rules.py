@@ -1240,7 +1240,10 @@ def _pinmap_rules(s, pins, add, land, device, source=None):
     kicad = sym.startswith("kicad:") and bool(source.get("pair")) and fp == f"kicad:{source['pair']}"
     pair = kicad or sym == fp and sym.startswith("easyeda:") or sym.startswith("local:") and fp.startswith("local:")
     numbered = fp.startswith(("kicad:", "standard:")) and NUMBERED_LEADS.match(fp.split(":", 1)[1])
-    if source and not pair and not numbered and "polarized" not in words or \
+    # the mark at pad 1 is a cathode's or a +: on a land from a pad table it answers only names that say anode or cathode,
+    # or + and - on a part known for a diode or a capacitor
+    marked = "polarized" in words and not (drawn and words[0] in ("custom", "connector") and polar[1] != "anode" and (letter or not device))
+    if source and not pair and not numbered and not marked or \
             drawn and not letter and (unmarked or two_term and "polarized" not in words):
         add("error", "pinmap", f"{says}, but {UNMARKED} (no polarity mark, and no KiCad diode, LED or polarized-capacitor "
                                "land): the part could be placed backwards")
