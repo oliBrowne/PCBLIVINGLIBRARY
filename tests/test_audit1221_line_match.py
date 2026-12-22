@@ -432,7 +432,9 @@ def test_every_line_hold_is_told_in_plain_words():
 JLC = {"C25804": ("0603WAF1002T5E", "0603", "-55℃~+155℃ 100mW 10kΩ 75V Thick Film Resistor ±1% ±100ppm/℃ 0603 Chip Resistor - Surface Mount ROHS"),
        "C17888": ("1206W4F0000T5E", "1206", "-55℃~+155℃ 0Ω 200V 250mW Thick Film Resistor ±1% ±800ppm/℃ 1206 Chip Resistor - Surface Mount ROHS"),
        "C1525": ("CL05B104KO5NNNC", "0402", "100nF 16V X7R ±10% 0402 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS"),
-       "C15525": ("CL05A106MQ5NUNC", "0402", "10uF 6.3V X5R ±20% 0402 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS")}
+       "C15525": ("CL05A106MQ5NUNC", "0402", "10uF 6.3V X5R ±20% 0402 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS"),
+       "C16133": ("TAJB107K006RNJ", "CASE-B-3528-21(mm)", "-55℃~+125℃ 1.7Ω@100kHz 100uF 6.3V ±10% CASE-B-3528-21(mm) Tantalum Capacitors ROHS"),
+       "C7171": ("TAJA106K016RNJ", "CASE-A-3216-18(mm)", "-55℃~+125℃ 3Ω@100kHz 10uF 16V ±10% CASE-A-3216-18(mm) Tantalum Capacitors ROHS")}
 
 
 class _Shop:
@@ -506,13 +508,16 @@ def test_an_lcsc_number_that_is_another_part_is_held_and_named(tmp_path):
         dict(Reference="R2", Value="0R", Footprint=R4, Description="Jumper 0402", LCSC="C17888"),                    # a 1206
         dict(Reference="R3", Value="22R", Footprint=R4, Description="Series resistor", LCSC="C1525"),                # a capacitor
         dict(Reference="C1", Value="10uF 16V", Footprint=F4, Description="Bulk capacitor", LCSC="C15525"),           # 6.3 V
+        dict(Reference="C3", Value="100uF 6.3V", Footprint=F12, Description="Bulk capacitor", LCSC="C16133"),        # case B, no 1206
+        dict(Reference="C4", Value="10uF", Footprint=F12, Description="Bulk capacitor", LCSC="C7171"),               # case A is 3216
         dict(Reference="R4", Value="10k", Footprint=R6, Description="Pull-up resistor", LCSC="C25804"),
         dict(Reference="C2", Value="100nF", Footprint=F4, Description="Decoupling capacitor", LCSC="C1525")], http=_Shop())
     _held(got["100k"], "Value 100k", "C25804", "10kΩ")
     _held(got["0R"], "0402", "C17888", "1206")
     _held(got["22R"], "Resistors", "C1525", "capacitor")
     _held(got["10uF 16V"], "16 V", "C15525", "6.3 V")
-    _ready(got["10k"], got["100nF"])
+    _held(got["100uF 6.3V"], "1206", "C16133", "tantalum case 3528")
+    _ready(got["10k"], got["100nF"], got["10uF"])
     assert not [n for i in got.values() for n in i["librarian"]["review"] if "not compared" in n]
 
 

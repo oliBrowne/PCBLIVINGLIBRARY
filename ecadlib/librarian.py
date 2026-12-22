@@ -1061,6 +1061,9 @@ def package_clash(st, item, ln, row, kind):
             said = SP.chip_size(t)
             if said and str(said).startswith("conflict"):
                 continue
+            tant = set() if said else _tant_cases(t)          # a case-B tantalum's listing on a 1206 chip land
+            if len(tant) == 1 and _TANT_IMPERIAL.get(chip) not in tant:
+                said = f"tantalum case {min(tant)}"
             if said and said != chip:
                 return (f"footprint: the land built is {chip} ({built}) but the {w} says {said} ({t[:60]!r}): "
                         "check which size the part is")
