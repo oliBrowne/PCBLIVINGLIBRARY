@@ -5,7 +5,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote
 
-from ecadlib import mcp_server as M
+from ecadlib import altium_lib as AL, mcp_server as M
 from ecadlib.app import Workspace
 from ecadlib.ui.server import make_handler
 
@@ -55,8 +55,8 @@ def test_workspace_flow():
         ws.approve_footprint(SPEC("C_0402_1005Metric"))
         assert quiet(ws.triage, rel)["counts"].get("in_library", 0) > before    # approved footprints found on re-check
 
-        m = quiet(ws.build_altium_models, rel)
-        assert {"Resistor", "Capacitor"} <= set(m["symbols"]) and "R_0603_1608Metric" in m["footprints"], m
+        for sym in (AL.resistor_symbol(), AL.capacitor_symbol()):       # symbols saved in the workspace's own pool
+            AL.write_schlib(ws.models / "SchLib" / f"{sym['name']}.SchLib", [sym])
         p = ws.altium365_plan(rel)
         ready = {i["name"] for i in p["items"] if i["status"] == "ready"}
         assert {"RES-0603-10k", "CAP-0402-100nF"} <= ready and p["total"] == 14, ready
@@ -192,7 +192,6 @@ def test_ui_server():
             st, e = call("POST", "/api/footprint/preview", {"spec": {"name": "x", "package_type": "qfn"}})
             assert st == 400 and e["error"], e
             # Altium actions
-            assert call("POST", "/api/altium/models", {"bom": bom})[0] == 200
             st, p = call("POST", "/api/altium365/plan", {"bom": bom})
             assert st == 200 and p["total"] == 14, p
             st, r = call("POST", "/api/altium365/push", {"bom": bom, "dry_run": True})
@@ -221,7 +220,7 @@ def test_mcp():
         call = lambda i, name, args: M.handle(ws, {"jsonrpc": "2.0", "id": i, "method": "tools/call",
                                                     "params": {"name": name, "arguments": args}})
         names = [x["name"] for x in M.handle(ws, {"id": 1, "method": "tools/list"})["result"]["tools"]]
-        assert {"triage_bom", "approve_footprint", "altium365_plan", "altium365_push", "build_altium_models"} <= set(names)
+        assert {"triage_bom", "approve_footprint", "altium365_plan", "altium365_push"} <= set(names)
         bom = str(Path("examples/sample_bom.csv").resolve())
         r = json.loads(quiet(call, 2, "triage_bom", {"bom": bom, "summary_only": True})["result"]["content"][0]["text"])
         assert "rows" not in r and len(r["needs_work"]) == sum(v for k, v in r["counts"].items() if not k.startswith(("in_library", "dnp"))), r
@@ -259,6 +258,8 @@ def test_mcp_stdio_and_cli():
                             "--providers", "digikey"], input="\n".join(map(json.dumps, msgs)) + "\nnot json\n",
                            capture_output=True, text=True, timeout=120)
         out = [json.loads(l) for l in p.stdout.splitlines()]                  # stdout must be pure JSON-RPC
+        assert out[0]["id"] == 1 and len(out) == 3, out         # (the bad line is answered while the call runs)
+        out.sort(key=lambda o: o.get("id") or 9)
         assert [o.get("id") for o in out] == [1, 2, None], out
         assert out[1]["result"]["isError"] is False and out[2]["error"]["code"] == -32700, out
     p = subprocess.run([sys.executable, "-m", "ecadlib", "--version"], capture_output=True, text=True)

@@ -102,5 +102,5 @@ def test_the_download_way_past_makers_bot_checks_is_a_core_dependency():
     text = (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8")
     deps = re.search(r"^dependencies = \[(.*?)^keywords", text, re.S | re.M).group(1)
     assert '"curl_cffi"' in deps, deps
-    # ... and the headless browser (Playwright drives the installed Edge / Chrome): no download way needs a second command
-    assert '"playwright>=1.57"' in deps, deps
+    # ... and no remote control for a browser: 167 MB that got 1 of 71 datasheets in October, 2 in December (cut 2026-12-22)
+    assert "playwright" not in deps.lower(), deps

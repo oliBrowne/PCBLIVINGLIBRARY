@@ -2139,6 +2139,7 @@ class Run:
             doubt = f"check: the package check could not read this line ({type(e).__name__}): check the part by hand"
         if doubt and doubt not in st["verify"]:
             st["verify"].append(doubt)
+        self.library_symbol_check(st, item, ln, row)
         self._finish_found(st, row)
         if kind in ("NTC", "PTC", "VAR") and st["footprint"] and st["symbol"]:   # nothing else describes it (a BOM
             from . import stdparts as SP                    # line with only the MPN, no part search): what it is and
@@ -2147,6 +2148,50 @@ class Run:
             if size and not str(size).startswith("conflict"):
                 st["found"].setdefault("description", (f"{what}, {size}", "the part number's series and the land built"))
         return st
+
+    def library_symbol_check(self, st, item, ln, row):
+        """KiCad's own symbol for this part (taken by its name, asked nothing before 2026-12-22) held against the maker's
+        pin table (ecadlib.symbol_check: the PDF's text, no model, no cost): a pin the datasheet clearly names otherwise
+        holds the part, with the pin and both names. The PDF is downloaded for it when none is on hand (free; 4 of 54
+        released chips carried a wrong pin of KiCad's own, 2026-12-22: check_only_pdf); with none to be had nothing
+        changes but a note. A pin the symbol hides as not
+        connected under a port pin's own name ('NC/PA9') holds with no PDF. Nothing found, no PDF, a table that is not
+        read: as before. A symbol a person picked, and one variant_agrees confirmed against the PDF, are not asked."""
+        from . import symbol_check as SC
+        rec = st.get("symbol") or {}
+        ref = str(rec.get("source") or "")
+        if not ref.startswith("kicad:") or ref.startswith("kicad:Device:") or rec.get("chosen") or rec.get("chosen_by"):
+            return
+        ref, mpn = ref[len("kicad:"):], _par(item).get("Manufacturer Part Number", "")
+        try:
+            pins = SC.drawn_pins(K.load_symbol(ref, self.http)[0])
+            hidden = SC.hidden_signals(pins)
+            if hidden:                                 # (said again below, better, when the datasheet names them)
+                st["verify"].append(f"symbol {ref} hides {', '.join(f'pin {n} ({nm})' for n, nm in hidden[:6])} as not "
+                                    "connected, though its name is a port pin's: check the pins against the datasheet")
+            if len([1 for p in pins if p[1] and p[3] is False]) < SC.LEAST or \
+                    any(t.startswith(f"kicad: {ref} for ") and " confirmed: " in t for t in st["tried"]):
+                if not any(t.startswith(f"kicad: {ref} for ") and " confirmed: " in t for t in st["tried"]):
+                    st["tried"].append(f"kicad: {ref}: not compared with the datasheet: it names fewer than {SC.LEAST} "
+                                       "pins, too few to know its pin table by")
+                return                                 # (or confirmed against the PDF already)
+            data, link = self.check_only_pdf(item, ln, row, st, mpn)
+            if not data:
+                st["tried"].append(f"kicad: {ref}: not compared with the datasheet: {link}")
+                return
+            got = SC.check_pdf(data, pins)
+        except Exception as e:                         # noqa: BLE001 -- a check that breaks says nothing of the symbol
+            st["tried"].append(f"kicad: {ref}: its pins were not compared with the datasheet ({type(e).__name__}: {e})")
+            return
+        if got["status"] == "contradicted":
+            if {n for n, _ in hidden} <= {p[0] for p in got["pins"]}:
+                st["verify"] = [v for v in st["verify"] if not v.startswith(f"symbol {ref} hides ")]
+            st["verify"].append(f"symbol {ref} differs from the maker's pin table (page {got['pins'][0][3]} of {link}): "
+                                f"{SC.said(got['pins'])}: check the pins against the datasheet")
+        else:
+            st["tried"].append(f"kicad: {ref}: " + (
+                f"nothing in the maker's pin table contradicts it ({got['agree']} of {got['named']} named pins read and "
+                f"alike, {link})" if got["status"] == "agreed" else f"not compared with the datasheet: {got['why']}"))
 
     @staticmethod
     def _finish_found(st, row):
@@ -3438,7 +3483,7 @@ class Run:
             if own[1].endswith(ASSISTANT_PDFS):    # what it confirms waits for a person unless ecadlib got it itself
                 from . import ds_assistant as DA
                 ask = DA.unvouched(DA.root(self.out), own[1].split(" in your assistant's ")[0], own[0], st.get("maker"),
-                                   [u for u, _ in D.datasheet_urls(item, ln, row, st["found"])])
+                                   DA.own_links(D.datasheet_urls(item, ln, row, st["found"])), mpn)
                 if ask and ask not in st.setdefault("verify", []):
                     st["verify"].append(ask)
             return own
@@ -3447,14 +3492,61 @@ class Run:
             return None, None
         if getattr(self, "_pdfs", None) is None:
             self._pdfs = D.PdfStore(Path(self._kicad_args[0] or self.out / "cache").parent, self.http, download="auto")
-        linked = []
+        linked, data = [], None
         for url, where in urls[:self.PDF_LINKS]:
             try:
-                data, _ = self._pdfs.fetch(url, where, part=mpn, handoff=False, mpn=mpn)
-                return data, url
+                data, prov = self._pdfs.fetch(url, where, part=mpn, handoff=False, mpn=mpn)
+                prov = dict(prov, where=where)
+                break
             except Exception as e:                 # a refused or broken link: the next one
                 linked.append({"url": url, "where": where, "error": str(e)})
-        return self.archived_pdf(mpn, linked)
+        if data is None:
+            data, url = self.archived_pdf(mpn, linked)
+            prov = {"where": dict(urls).get(url), "archived": {"of": url}}
+        from . import ds_assistant as DA
+        ask = data is not None and DA.bom_link(prov, st.get("maker") or (ln or {}).get("manufacturer"), data, mpn)
+        if ask and ask not in st.setdefault("verify", []):
+            st["verify"].append(ask)
+        return data, url
+
+    def check_only_pdf(self, item, ln, row, st, mpn):
+        """This MPN's datasheet PDF for a check that can only hold the part (library_symbol_check) -> (bytes, link) or
+        (None, why there is none). One on hand first: the part's own file (a PDF an assistant saved is not vouched for
+        here: what is only looked at for a contradiction confirms nothing), then a link downloaded before. Else it is
+        downloaded, the [datasheet] download ways, in little time (datasheet.QuickStore) - not offline, and not for a
+        part that is held for another reason or has no land yet, which nobody gets unseen anyway."""
+        own = self.own_pdf(mpn)
+        if own[0] is not None:
+            return own
+        urls = D.datasheet_urls(item, ln, row, st["found"])[:self.PDF_LINKS]
+        if not urls:
+            return None, "no datasheet link known"
+        store = self.__dict__.get("_quick")
+        if store is None:
+            cfg = getattr(getattr(self, "reader", None), "cfg", None) or D.settings(getattr(self, "rules", None))
+            cache = Path(self._kicad_args[0] or self.out / "cache").parent
+            store = self._quick = D.QuickStore(cache, self.http, download=D.download_ways(cfg))
+            self._on_hand = D.PdfStore(cache, self.http, offline=True)
+        for url, where in urls:
+            try:
+                return self._on_hand.fetch(url, where, part=mpn, handoff=False, mpn=mpn)[0], url
+            except Exception:                          # noqa: BLE001 -- not downloaded before, or another part's
+                pass
+        if store.offline:
+            return None, "no PDF of it on this computer (offline)"
+        if st["verify"] or "footprint" in st and not st["footprint"]:
+            return None, "no PDF of it on this computer, and the part is held anyway (none was downloaded for this check)"
+        for other in (getattr(self, "_pdfs", None), getattr(getattr(self, "reader", None), "store", None)):
+            for host in getattr(other, "gave_up", None) or ():
+                store.dead.setdefault(host, "it did not answer earlier in this run")
+        store.budget()
+        why = ""
+        for url, where in urls:
+            try:
+                return store.fetch(url, where, part=mpn, handoff=False, mpn=mpn)[0], url
+            except Exception as e:                     # noqa: BLE001 -- a refused or broken link: the next one
+                why = why or str(e)
+        return None, f"no PDF from its links ({why[:200]})"
 
     def package_pdf(self, item, ln, row, st):
         """The PDF package_unconfirmed asks: the very one the land was read from, else this part's (datasheet_pdf)."""
@@ -4316,6 +4408,8 @@ class Run:
         cc = res.get("cross_check")
         if cc:
             st["cross_check"] = cross_check_state(cc)
+            if CC.no_answer(cc):                      # asked again by the next runs (second_read_owed)
+                st["second_read"] = {"no_answer": 1}
             st["tried"].append(f"cross-check ({cc['mode']}): {cc['status']}: {CC.summary_line(cc)}")
         if url:                                       # (a PDF from the [datasheet] folder of a line with no link has none)
             st["found"].setdefault("datasheet", (url, f"datasheet reader ({where})"))
@@ -5917,6 +6011,22 @@ def _built_now(st, rules):
     return bw.get("ecadlib") == __version__ and st.get("build_rev") == BUILD_REV and bw.get("rules_sha256") == rules_hash(rules)
 
 
+SECOND_READ_RUNS = 5        # runs that ask for a second read the API never answered; then only --refresh does
+
+
+def second_read_owed(state, old, reader):
+    """Names of the held parts built while the API gave no answer to their cross-check's second read (an HTTP 400, 429 or
+    5xx, no connection): the next run builds them again, which asks for that read alone (the first read and every answer
+    given are cached). Without it the part counted as finished and waited for a person for good (review 2026-12-22). At
+    most SECOND_READ_RUNS runs in a row ask; none without a key, offline or for an estimate; never a part a person or
+    another check has since made ready."""
+    if reader is None or not getattr(reader, "key", None) or getattr(reader, "offline", False) or \
+            getattr(reader, "estimate_only", False):
+        return set()
+    return {n for n, st in (state or {}).items() if isinstance(st, dict) and (old.get(n) or {}).get("status") == "held"
+            and 0 < ((st.get("second_read") or {}).get("no_answer") or 0) < SECOND_READ_RUNS}
+
+
 def _done(st, out):
     return all(st.get(k) and (Path(out) / st[k]["file"]).exists() for k in ("symbol", "footprint"))
 
@@ -6372,13 +6482,14 @@ def handoff_says(reader, progress):
 def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_index=False, allow=(), offline=False,
         cache="out/http_cache", rate=0.5, providers=None, http=None, api_key=None, log=print, gen_step=True,
         rules=None, user=None, datasheet_batch=False, reader=None, progress=None, reason="",
-        generated=()):
+        generated=(), lookup=None):
     """Whole pipeline; returns the plan items. datasheet_batch: parts that reach the datasheet source are read as one
     Message Batch after every other source ran (reader: a ready datasheet.Reader, e.g. for --no-wait / --estimate). refresh: None = resume, [] = redo all, [names] = redo those.
     rules: library rules (a loaded dict or a path); None uses the ecadlib.toml found from `out` (defaults when none).
     sources: None = the rules' [sources] order. user: who gives the --allow (default: approvals.identity()); reason:
     why (recorded with the user in the ledger: release_check.record_allow).
     progress: a term.Progress-like object (start(name) / done(name, status, detail)) for the per-part line.
+    lookup: progress(done, total, label), called before each line is looked up; raising there stops the run.
     "store" in `sources` (the shared store, removed on 2026-12-15) is left out with a note; a part an older ecadlib
     built from it is held (store_holds)."""
     out = Path(out)
@@ -6424,7 +6535,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     index = KiCadIndex(libs, generated=generated)    # generated: those of libs that are the workspace's own footprints
     from . import plugins as PL                      # providers: None = [providers] order, else P.DEFAULT_ORDER
     provs = [c(http) for c in PL.select(providers, rules, default=P.DEFAULT_ORDER)]
-    rows = T.triage(lines, index, provs, http)
+    rows = T.triage(lines, index, provs, http, **({"progress": lookup} if lookup else {}))
     T.write_reports(rows, mapping, provs, http, out / "triage", bom)
     t_build = time.time()
     TI.record(out, "triage", t_run, t_build, new_run=True, bom=Path(bom).name, lines=len(lines))
@@ -6436,6 +6547,12 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     from .altium_export import prior_names           # a part keeps its name when a line is added above it
     items = A365.plan(lines, pd.DataFrame(rows, dtype=str).fillna("") if rows else None, rules=rules,
                       prior=prior_names(old.values()))
+    from . import ds_assistant as DA
+    from .approvals import plan_workspace
+    theirs = DA.assistant_bom(bom, plan_workspace(plan_f))    # its datasheet links are the assistant's choice
+    DA.mark_bom(plan_f, theirs)                      # (approvals._policy_elsewhere)
+    for it in items if theirs else ():               # (datasheet.datasheet_urls)
+        it["bom_from"] = "assistant"
     from . import change_gate as CG                  # change control: released parts are compared with their ledger head
     gate = CG.Guard(out, "librarian", rules=rules, user=user, log=log)
     gate.begin(list(old.values()))
@@ -6451,6 +6568,14 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         from . import ds_assistant as DA         # answer was never used: the part was skipped as done, 2026-12-01)
         owed = (DA.answered(reader.assistant, state) | DA.still_waiting(reader.assistant, state)
                 | DA.forget_replaced(reader.assistant, reader.results))
+    unanswered = {n: st["second_read"]["no_answer"] for n, st in state.items()
+                  if isinstance(st, dict) and (st.get("second_read") or {}).get("no_answer")}
+    if unanswered and r.reader is None and "datasheet" in sources and not offline:   # (made as src_datasheet makes it)
+        try:
+            r.reader = D.Reader(r.out, Path(r._kicad_args[0] or r.out / "cache").parent, r.api_key, r.rules, r.http)
+        except D.DatasheetError:                   # no usable key or settings: the read itself says so, if one is needed
+            pass
+    owed |= second_read_owed(state, old, r.reader)
     todo = []
     for it in items:
         ln, row = _line_for(it, lines, rows)
@@ -6460,6 +6585,9 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         own_symbol_ref(it, ln, str(row.get("src_description") or ""))   # before a resumed part is skipped: the same
         #                                                                 Library Ref as when built
         redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed
+        if st and not theirs and (old.get(it["name"]) or {}).get("status") == "held" and any(
+                DA.LINK_LINE in str(x) for k in ("verify", "review") for x in st.get(k) or ()):
+            redo = True                              # held for its link's origin, and a person's BOM now gives the link
         stale = bool(st) and (old.get(it["name"]) or {}).get("status") == "held" and not _built_now(st, rules)
         if stale and st.get("key") == fpr and _done(st, out) and not redo:
             bw = st.get("built_with") or {}
@@ -6521,6 +6649,10 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             save_state()
         raise
     r.flush_datasheets(log, record=rec)        # --datasheet-batch: one batch for every part that got this far
+    for it, *_ in todo:                        # how many runs in a row the API gave the second read no answer
+        got = state[it["name"]].get("second_read")
+        if got and it["name"] in unanswered and not (refresh is not None and (not refresh or it["name"] in refresh)):
+            got["no_answer"] = unanswered[it["name"]] + 1
     for st in state.values():                  # (a read's flagged items an older ecadlib kept for a store agreement)
         if isinstance(st, dict):
             st.pop("read_review", None)

@@ -280,7 +280,7 @@ def test_a_bom_line_with_no_link_is_read_from_the_folder():
         assert "datasheet: no datasheet URL known" not in tried, tried
         assert any(t.startswith("datasheet reader (DSPART1.pdf in the datasheet folder): footprint, symbol")
                    for t in tried), tried
-        assert items["DSPART1"]["footprint"].get("file") and not [u for u in http.fetched if "example.com" in u]
+        assert items["DSPART1"]["footprint"].get("file") and "https://example.com/ds.pdf" not in http.fetched
         assert any("compare with DSPART1.pdf in the datasheet folder" in h for h in items["DSPART1"]["hold_reasons"])
         lock = json.loads((Path(d) / "out" / "library.lock.json").read_text())
         assert "datasheet" not in lock["parts"]["DSPART1"], lock["parts"]["DSPART1"]   # no link: no other part's read
@@ -475,7 +475,7 @@ def test_a_run_again_shows_the_advice_for_the_folder_as_it_is_now():
     with tempfile.TemporaryDirectory() as d:
         TL.run(d, http=TB.PdfHTTP({}), bom=TL.BOM)            # no key: DSPART1 stays open
         f = Path(d) / "pdfs"
-        rules = {"datasheet": {"folder": str(f)}}
+        rules = {"datasheet": {"folder": str(f), "cross_check": "off"}}   # the first read is at issue here
         it, lines, shown, bad = run(d, rules)                  # the folder is not there yet
         assert len(lines) == 1 and shown[0]["fix"].startswith("Your datasheet folder (pdfs) does not exist"), (lines, shown)
         f.mkdir()                                              # made, and what the browser gave saved in it

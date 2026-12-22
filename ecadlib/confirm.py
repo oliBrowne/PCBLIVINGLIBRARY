@@ -14,13 +14,18 @@ arguments: it could write its own approval. Now such a call only asks:
                                          datasheet footprint are your check from the datasheet (`ecadlib fp-edit`);
                                          the page saves the edit as you.
   writing outside the workspace          the same (kicad_install: KiCad's own library tables and path variable;
-  (kicad_install, altium_dblib_sync)     altium_dblib_sync: your Altium DbLib folder): the call runs only as a dry run
-                                         that lists every file it would write; the page shows that list, and your yes
+  (kicad_install, altium_dblib_sync,     altium_dblib_sync: your Altium DbLib folder): the call runs only as a dry run
+   altium_put_in)                        that lists every file it would write; the page shows that list, and your yes
                                          lets that very change run once, for a day (any other is asked again).
+                                         altium_put_in has no dry run: the page names the part or BOM and the folder.
   a footprint or symbol saved into the   the same (approve_footprint, preview_symbol save; review 2026-12-06 M1): the
   workspace library                      librarian takes a workspace footprint ahead of KiCad's library and the
                                          standard table, so what an assistant generated is saved only on your yes;
                                          the page shows the name, the pads and which BOM lines would take it.
+  the BOM's column map (save_rules)      the same: [bom.columns] says which cell is the part number, so the page shows
+                                         the old and the new map and your yes lets that map be saved, once.
+  a push to Altium 365                   the page shows the workspace, the parts that would be sent and the parts left
+  (altium365_push)                       out; your yes lets that push run, once.
   a paid run (ai_read, datasheet_batch,  runs at once only within a cap you set yourself on the setup page (settings.json
   house_style_guide, visual_check,       mcp_max_cost_usd; never a rules file, which may have come with someone else's
   apply_house_style ai)                  project); otherwise the page shows the quote and grants that amount once, for a
@@ -50,12 +55,16 @@ from pathlib import Path
 
 REQUESTS = "confirm"                           # <workspace>/confirm/<id>.json
 GRANTS = "confirmed"                           # <user settings folder>/confirmed/<id>.json
-KINDS = ("release_anyway", "approve_part", "spend", "export_held", "footprint_edit", "save_footprint", "save_symbol", "install")
+KINDS = ("release_anyway", "approve_part", "spend", "export_held", "footprint_edit", "save_footprint", "save_symbol", "install", "bom_columns",
+         "a365_push")
 PLAN_KINDS = ("release_anyway", "approve_part", "export_held", "footprint_edit")   # they name a plan of the workspace
 STAMPED = ("release_anyway", "approve_part", "export_held")   # bound to the content of the parts they name (stamps)
 VALID_S = 24 * 3600                            # a request, and a granted amount, lapse after a day
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I: read out and typed by a person
 _CALLER = contextvars.ContextVar("ecadlib_confirm_caller", default=None)   # {"tool": name} while an MCP tool call runs
+
+
+_TAKEN = contextvars.ContextVar("ecadlib_confirm_taken", default=None)     # the grants this MCP tool call used up
 
 
 class NeedsPerson(ValueError):
@@ -73,10 +82,15 @@ def over_mcp(tool):
 
     @contextlib.contextmanager
     def cm():
-        tok = _CALLER.set({"tool": str(tool)})
+        tok, taken = _CALLER.set({"tool": str(tool)}), _TAKEN.set([])
         try:
             yield
+        except BaseException:                  # the write the person allowed was not done: their yes still stands
+            for f in _TAKEN.get():
+                _give_back(f)
+            raise
         finally:
+            _TAKEN.reset(taken)
             _CALLER.reset(tok)
     return cm()
 
@@ -142,6 +156,7 @@ def pending(ws_root):
     return sorted(out, key=lambda r: str(r.get("asked_at")))
 
 
+MAX_WAITING = 50                               # requests of one workspace waiting at once: more is a flood nobody reads
 MAX_TEXT = 500                                 # a comment, a role, a name: longer is not a request, it is a page
 
 
@@ -182,7 +197,12 @@ def request(ws_root, kind, key, show, tool=None):
     given, so an id they were told never comes to mean something else) -> the request. key: what a grant is bound
     to; show: what the person is shown."""
     _refuse_odd(key)
-    ws_root = Path(ws_root).resolve()
+    from .fsutil import computer_lock
+    with computer_lock("confirm"):             # two calls asking the same thing at once: one request, and no more than the limit
+        return _request(Path(ws_root).resolve(), kind, key, show, tool)
+
+
+def _request(ws_root, kind, key, show, tool):
     dg = _digest(kind, key)
     waiting = pending(ws_root)
     old = next((r for r in waiting if r.get("digest") == dg), None)
@@ -195,6 +215,11 @@ def request(ws_root, kind, key, show, tool=None):
             if r.get("kind") == kind and r.get("digest") != dg and \
                     {k: v for k, v in r["key"].items() if k != "stamps"} == bare:
                 _drop(ws_root, r["id"])
+    if not old and len(waiting := pending(ws_root)) >= MAX_WAITING:
+        raise ValueError(f"not asked: {len(waiting)} requests already wait for the user's answer in this workspace, and "
+                         "no more are taken until some are answered. Do not ask for anything else now: tell the user "
+                         "to answer them on the ecadlib page (Waiting for your answer), wait for that, then call this "
+                         "again")
     rid = old["id"] if old else "".join(secrets.choice(_ALPHABET) for _ in range(6))
     r = {"id": rid, "kind": kind, "digest": dg, "key": key, "show": show, "workspace": str(ws_root),
          "tool": tool or (caller() or {}).get("tool") or "", "asked_at": _now().isoformat(timespec="seconds")}
@@ -258,6 +283,14 @@ def _drop(ws_root, rid):
         pass
 
 
+def _answered(ws_root, rid):
+    """Drop a request the person answered, never while the same question is being asked again (request): that wrote the
+    answered one back under its id, and a second yes to it did nothing."""
+    from .fsutil import computer_lock
+    with computer_lock("confirm"):
+        _drop(ws_root, rid)
+
+
 # ---------------------------------------------------------------- grants (written only where the person answers)
 def _grant_spend(r, who, usd):
     g = {"id": r["id"], "kind": "spend", "digest": r["digest"], "workspace": r["workspace"], "by": who,
@@ -268,8 +301,10 @@ def _grant_spend(r, who, usd):
     return g
 
 
-def _spend_grant(ws_root, digest, kind="spend"):
-    """The person's unused grant, not older than a day, for this workspace and question, or None."""
+def _take_grant(ws_root, digest, kind="spend", fits=None):
+    """The person's unused grant for this workspace and question, not older than a day, now used up; or None. One yes is
+    one call, also when two calls (threads, or two server processes) come at the same moment: a grant is taken by
+    making <id>.used beside it, which only one of them can (review 2026-12-06, S9). fits: a test the grant must pass."""
     try:
         files = sorted(grants_dir().glob("*.json"))
     except OSError:
@@ -277,9 +312,25 @@ def _spend_grant(ws_root, digest, kind="spend"):
     for f in files:
         g = _read(f)
         if g and g.get("kind") == kind and g.get("digest") == digest and not g.get("used_at") \
-                and g.get("workspace") == str(Path(ws_root).resolve()) and _fresh(g.get("at")):
-            return f, g
+                and g.get("workspace") == str(Path(ws_root).resolve()) and _fresh(g.get("at")) and (not fits or fits(g)):
+            try:
+                os.close(os.open(f.with_suffix(".used"), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            except FileExistsError:
+                continue                       # another call took it
+            g["used_at"] = _now().isoformat(timespec="seconds")
+            _write(f, g)
+            if kind != "spend" and _TAKEN.get() is not None:   # (a paid run that failed may have cost money: its yes is used)
+                _TAKEN.get().append(f)
+            return g
     return None
+
+
+def _give_back(f):
+    """A yes whose call failed (Altium had the library open): unused again, so the same call needs no second answer."""
+    g = _read(f)
+    if g:
+        _write(f, dict(g, used_at=None))
+        f.with_suffix(".used").unlink(missing_ok=True)
 
 
 CAP_SETTING = "mcp_max_cost_usd"               # settings.json: what an assistant may start over MCP with no one asked
@@ -314,16 +365,12 @@ def spend(ws_root, q, asked_usd, what):
     tool = (caller() or {}).get("tool") or "a paid step"
     if asked_usd is None and q["price_known"]:   # no amount at all: the quote first, in ai_cost.approve's words
         raise ValueError(f"approve the cost first: about {AC.money(q['usd'])}, at most {AC.money(AC.up(q['usd_max']))}")
-    key = {"tool": tool, "what": str(what)}
-    hit = _spend_grant(ws_root, _digest("spend", key))
-    if hit:
-        f, g = hit
-        fits = g.get("price_unknown_ok") if not q["price_known"] else \
-            isinstance(g.get("approved_usd"), (int, float)) and q["usd_max"] <= g["approved_usd"] + AC.TOLERANCE
-        if fits:
-            g["used_at"] = _now().isoformat(timespec="seconds")       # one run per grant
-            _write(f, g)
-            return g.get("approved_usd"), bool(g.get("over_limit_ok")), bool(g.get("price_unknown_ok"))
+    names = sorted(map(str, q.get("names") or []))       # the parts the quote is for: a yes to read one pays for no other
+    key = {"tool": tool, "what": str(what), "names": names}
+    g = _take_grant(ws_root, _digest("spend", key), fits=lambda g: g.get("price_unknown_ok") if not q["price_known"] else
+                    isinstance(g.get("approved_usd"), (int, float)) and q["usd_max"] <= g["approved_usd"] + AC.TOLERANCE)
+    if g:                                      # one run per grant
+        return g.get("approved_usd"), bool(g.get("over_limit_ok")), bool(g.get("price_unknown_ok"))
     cap = own_cap()
     if cap and q["price_known"] and not q["over_limit"] and q["usd_max"] <= cap + AC.TOLERANCE:
         try:                                   # the person's own cap, set on their setup page: the run may start under it
@@ -334,7 +381,7 @@ def spend(ws_root, q, asked_usd, what):
     r = request(ws_root, "spend", key, {"text": q.get("text") or "", "model": q.get("model"), "parts": q.get("parts"),
                                         "usd_max": q.get("usd_max"), "approve_usd": q.get("approve_usd"),
                                         "price_known": bool(q["price_known"]), "over_limit": bool(q["over_limit"]),
-                                        "what": str(what)}, tool)
+                                        "what": str(what), "names": names}, tool)
     cost = f"at most {AC.money(q['approve_usd'])}" if q["price_known"] else "a cost ecadlib cannot estimate"
     raise NeedsPerson(f"Not started: {tool} costs money ({cost}) and the amount an assistant passes is not the "
                       f"person's yes. Show them the quote and ask them to approve it themselves on the ecadlib page "
@@ -372,12 +419,8 @@ def held_export(ws_root, plan, bom, tool, held):
     the KiCad export also writes, marked held, a part that fails its own export check only with include_held."""
     held = sorted(held)
     key = {"tool": str(tool), "plan": str(plan), "parts": held, "stamps": stamps(plan, held)}   # (S2: an OK given
-    hit = _spend_grant(ws_root, _digest("export_held", key), "export_held")   # for what a part was is not one for what it is)
-    if hit:
-        f, g = hit
-        g["used_at"] = _now().isoformat(timespec="seconds")       # one call per OK
-        _write(f, g)
-        return None
+    if _take_grant(ws_root, _digest("export_held", key), "export_held"):      # for what a part was is not one for what it is)
+        return None                            # one call per OK
     r = request(ws_root, "export_held", key, dict(key, bom=str(bom)), tool)
     now = f"{', '.join(held)} {'is' if len(held) == 1 else 'are'} held" if held else "include_held was asked for"
     raise NeedsPerson(f"Not written: {now}, and writing held parts "
@@ -386,24 +429,81 @@ def held_export(ws_root, plan, bom, tool, held):
                       f"or call {tool} without include_held. Then call {tool} again.", r)
 
 
-def ask_install(ws_root, tool, key, show):
-    """kicad_install / altium_dblib_sync over MCP, not a dry run: a write outside the workspace (KiCad's own settings,
+def ask_install(ws_root, tool, key, show, dry_run=True):
+    """kicad_install / altium_dblib_sync over MCP, not a dry run, and altium_put_in: a write outside the workspace (KiCad's own settings,
     the person's DbLib folder) is the person's decision. key: what their yes is bound to (the files the dry run
     listed and what goes into them); show: what the page shows them ({"what", "writes", "removes", "also",
-    "left_out"}). Their yes on the page (a grant, used once, for a day) for exactly this change lets the call run;
+    "left_out"}); dry_run: the tool has one the assistant can show them. Their yes on the page (a grant, used once, for a day) for exactly this change lets the call run;
     otherwise the request is written down and NeedsPerson raised. -> None when it may run."""
-    hit = _spend_grant(ws_root, _digest("install", key), "install")
-    if hit:
-        f, g = hit
-        g["used_at"] = _now().isoformat(timespec="seconds")       # one call per yes
-        _write(f, g)
-        return None
+    if _take_grant(ws_root, _digest("install", key), "install"):
+        return None                            # one call per yes
     r = request(ws_root, "install", key, dict(show, tool=str(tool)), tool)
     raise NeedsPerson(f"Not written: {tool} changes files outside the workspace ({plain(show.get('what') or '')}), "
-                      "which is the person's decision: an assistant cannot make it. Show them the dry run (what it "
-                      f"adds or changes, and which parts it leaves out) and ask them to answer request {r['id']} on "
+                      "which is the person's decision: an assistant cannot make it. " +
+                      ("Show them the dry run (what it adds or changes, and which parts it leaves out) and ask them"
+                       if dry_run else "Ask them") + f" to answer request {r['id']} on "
                       f"the ecadlib page (Waiting for your answer; `{how(ws_root, r)}` shows it). Then call {tool} "
                       "again with the same arguments: it runs once, and only the change they saw.", r)
+
+
+def ask_push(ws_root, q):
+    """altium365_push over MCP, not a dry run: what goes into the person's Altium 365 workspace is their decision, each
+    time (Oliver 2026-12-22). q: app.altium365_question's answer (the workspace, the parts and what happens to each,
+    the parts left out, a digest of the requests and the files). Their yes on the page (a grant, used once, for a day)
+    for exactly this lets the call run; otherwise the request is written down and NeedsPerson raised. -> None when it may run."""
+    key = {k: q[k] for k in ("workspace", "parts", "transition", "digest")}
+    if _take_grant(ws_root, _digest("a365_push", key), "a365_push"):
+        return None                            # one call per yes
+    r = request(ws_root, "a365_push", key, dict(key, left_out=q["left_out"]), "altium365_push")
+    raise NeedsPerson(f"Not pushed: sending {_n_parts(q['parts'])} to the Altium 365 workspace {plain(q['workspace'])} is "
+                      "the person's decision: an assistant cannot make it. Show them the dry run (the parts it sends and "
+                      f"the ones it leaves out) and ask them to answer request {r['id']} on the ecadlib page (Waiting "
+                      f"for your answer; `{how(ws_root, r)}` shows it). Then call altium365_push again with the same "
+                      "arguments: it runs once, and sends only the parts they saw.", r)
+
+
+def askable(name):
+    """Whether a part's name can stand in a question: one line of plain text of a sane length (_refuse_odd)."""
+    try:
+        _refuse_odd(str(name))
+    except ValueError:
+        return False
+    return True
+
+
+def yes_is_used():
+    """The call the person allowed has begun to change something outside this computer: its yes is not given back when
+    it fails later (over_mcp), so the same yes never makes a second push."""
+    if _TAKEN.get() is not None:
+        _TAKEN.get().clear()
+
+
+PUSH_WORDS = (("release", "New there:"), ("new_revision", "Released again as a new revision (the drawing changed):"),
+              ("update_parameters", "Already there, their parameters are updated:"))
+
+
+def _n_parts(parts):
+    return f"{len(parts)} part{'s' if len(parts) != 1 else ''}"
+
+
+def ask_columns(ws_root, old, new):
+    """save_rules over MCP with another [bom.columns] than the rules in force: which cell is the part number, the
+    description or the footprint decides what is held, so the person says yes to the map (a grant, used once, for a
+    day); otherwise the request is written down and NeedsPerson raised. -> None when it may be saved."""
+    key = {"columns": new, "now": old}
+    if _take_grant(ws_root, _digest("bom_columns", key), "bom_columns"):
+        return None
+    r = request(ws_root, "bom_columns", key, dict(key))
+    raise NeedsPerson("Not saved: this text changes the BOM column map ([bom.columns]), which decides which cell is the "
+                      "part number, the description and the footprint, so it is the person's decision. Show them the "
+                      f"change and ask them to answer request {r['id']} on the ecadlib page (Waiting for your answer; "
+                      f"`{how(ws_root, r)}` shows it). Then call save_rules again with the same text.", r)
+
+
+def _column_words(v):
+    """The BOM header(s) of one [bom.columns] field, as the page says them."""
+    v = [v] if isinstance(v, (str, int, float)) else v
+    return ", ".join(f'"{x}"' for x in v) if v else "found by ecadlib"
 
 
 def ask_footprint_edit(ws_root, plan, bom, part, cmd, value):
@@ -514,6 +614,22 @@ def _takers(root, name):
     return out
 
 
+def _at(v):
+    return f"{round(v, 2) + 0.0:g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else "?"
+
+
+def _values(v, at=""):
+    """Every value of a footprint spec as "key = value", so nothing a yes saves goes unsaid."""
+    if isinstance(v, dict) and v:
+        for k, x in v.items():
+            yield from _values(x, f"{at}.{k}" if at else str(k))
+    elif isinstance(v, list) and any(isinstance(x, (dict, list)) for x in v):
+        for i, x in enumerate(v, 1):
+            yield f"{at}[{i}]: " + ", ".join(_values(x)) if isinstance(x, dict) else f"{at}[{i}] = {x}"
+    elif at != "name":                         # (the name is in the first line)
+        yield f"{at} = {v}"
+
+
 def _footprint_lines(s, root=None):
     """What the person is shown of a footprint to save: the facts recorded when it was asked, and, as they are when
     the page shows it, whether the workspace has one of that name and which parts of its plans would take it."""
@@ -526,6 +642,19 @@ def _footprint_lines(s, root=None):
            + (f", land span {' x '.join(_mm(x) for x in span)} mm (toe to toe)" if span else "")
            + (f", body {' x '.join(_mm(x) for x in body)} mm" if body else "")
            + (f", {f['type']} package" if f.get("type") else "")]
+    pads = f.get("pad_list") if isinstance(f.get("pad_list"), list) else []
+    if pads:                                   # (audit 2026-12-21, SEC-4: every pad one number on read as the right land)
+        out.append("  Pad numbers and centres (x, y in mm, seen from the top, y up). Compare them with the datasheet's "
+                   "drawing:")
+        said = [f"{n} ({_at(x)}, {_at(y)})" for n, x, y in pads[:PADS_SHOWN]]
+        out += ["    " + "  ".join(said[i:i + 6]) for i in range(0, len(said), 6)]
+        if len(pads) > PADS_SHOWN:
+            out.append(f"    and {len(pads) - PADS_SHOWN} more")
+    out.append("  Made from these values" + (f" at density {s['density']}" if s.get("density") else "") + ":")
+    vals = list(_values(s.get("spec")))
+    out += [f"    {v}" for v in vals[:VALUES_SHOWN]]
+    if len(vals) > VALUES_SHOWN:
+        out.append(f"    and {len(vals) - VALUES_SHOWN} more values")
     there = f.get("in_workspace")
     if root is not None:
         try:
@@ -558,6 +687,8 @@ def _footprint_lines(s, root=None):
 
 
 TAKERS_SHOWN = 30                              # parts listed on the page; the rest are counted
+PADS_SHOWN = 120                               # pads of a footprint listed on the page; the rest are counted
+VALUES_SHOWN = 200                             # values of its spec listed on the page; the rest are counted
 PINS_SHOWN = 100                               # pins of a symbol listed on the page; the rest are counted
 
 
@@ -667,6 +798,27 @@ def describe(r, root=None):
         if s.get("left_out"):
             lines.append("  Left out:")
             lines += [f"    {x.get('name')}: {x.get('why')}" if isinstance(x, dict) else f"    {x}" for x in s["left_out"]]
+    elif r["kind"] == "a365_push":
+        lines.append(f"Publish {_n_parts(s['parts'])} to Altium 365, asked by your assistant ({r.get('tool') or 'MCP'})")
+        lines.append(f"  Workspace: {s['workspace']}")
+        words = dict(PUSH_WORDS)
+        for a in [*words, *sorted({x["action"] for x in s["parts"]} - set(words))]:
+            names = [x["name"] for x in s["parts"] if x["action"] == a]
+            lines += [f"  {words.get(a, a)}", *(f"    {n}" for n in names)] if names else []
+        if s.get("transition"):
+            lines.append(f"  New revisions of parts already there are then moved to: {s['transition']}")
+        lines.append("  Everyone who uses that workspace sees them. A released revision stays in its history.")
+        if s.get("left_out"):
+            lines.append("  Left out, nothing is sent for them:")
+            lines += [f"    {x['name']}: {x['why']}" for x in s["left_out"]]
+    elif r["kind"] == "bom_columns":
+        new, now = s.get("columns") or {}, s.get("now") or {}
+        lines.append(f"Change which BOM columns ecadlib reads ([bom.columns] in ecadlib.toml), asked by your assistant "
+                     f"({r.get('tool') or 'MCP'}):")
+        lines += [f"  {k}: {_column_words(new.get(k))} (now {_column_words(now.get(k))})"
+                  for k in sorted({*new, *now}) if new.get(k) != now.get(k)]
+        lines.append("  A wrong column can release a wrong part: check the headers against your BOM. It holds for every "
+                     "BOM of this workspace.")
     elif r["kind"] == "approve_part":
         lines.append(f"Sign-off, asked by your assistant ({r.get('tool') or 'MCP'}): {s.get('decision')} {s.get('part')}"
                      + (f" as {s['role']}" if s.get("role") else "") + (f", comment: {s['comment']}" if s.get("comment") else ""))
@@ -674,6 +826,7 @@ def describe(r, root=None):
     else:
         lines.append(f"A paid step, asked by your assistant ({r.get('tool') or 'MCP'}) for {s.get('what')}:")
         lines += [f"  {t}" for t in str(s.get("text") or "").splitlines() or [""]]
+        lines += [f"  Parts: {', '.join(_names(s['names']))}"] if s.get("names") else []
     if stale:                                  # (S2) a yes would be refused: say so where the person reads
         lines.append(f"  {', '.join(stale)} {CHANGED}")
     return [plain(x) for line in lines for x in str(line).split("\n")]
@@ -695,6 +848,10 @@ def asks(r, who):
         return f"record {d} of {plain(s.get('part'))}" + (f" (role {plain(s['role'])})" if s.get("role") else "") + f" as {plain(who)}"
     if r["kind"] == "footprint_edit":
         return f"save the footprint edit ({_edit_words(s.get('edit'), s.get('value'))}) for {plain(s.get('part'))} as {plain(who)}"
+    if r["kind"] == "bom_columns":
+        return f"allow {plain(r.get('tool') or 'save_rules')} to save these BOM columns, once"
+    if r["kind"] == "a365_push":
+        return f"allow altium365_push to publish these {_n_parts(s['parts'])} to {plain(s['workspace'])}, once"
     if r["kind"] == "install":
         n, m = len(s.get("writes") or []), len(s.get("removes") or [])
         return (f"allow {plain(r.get('tool') or 'the tool')} to make this change outside the workspace ({n} "
@@ -828,7 +985,7 @@ def grant(ws_root, rid, user=None, reason="", log=print, seen=None, ws=None):
                 by=AP.identity(user, cwd=ws_root))
         result = {"part": s["part"], "saved": _edit_words(s["edit"], v)}
         log(f"  saved: ask your assistant to run the librarian on {s['part']} again to build it")
-    elif r["kind"] in ("export_held", "install"):          # a grant the tool checks against its own dry run again
+    elif r["kind"] in ("export_held", "install", "bom_columns", "a365_push"):   # a grant the tool checks against its own dry run again
         g = {"id": r["id"], "kind": r["kind"], "digest": r["digest"], "workspace": r["workspace"],
              "by": AP.identity(user, cwd=ws_root), "at": _now().isoformat(timespec="seconds"), "used_at": None}
         _write(grants_dir() / f"{r['id']}.json", g)
@@ -840,7 +997,7 @@ def grant(ws_root, rid, user=None, reason="", log=print, seen=None, ws=None):
         result = {"approved_usd": usd, "valid_until": (_now() + datetime.timedelta(seconds=VALID_S)).isoformat(timespec="seconds"),
                   "by": g["by"]}
         log(f"  granted once, for a day: ask your assistant to call {r.get('tool') or 'the tool'} again")
-    _drop(ws_root, r["id"])
+    _answered(ws_root, r["id"])
     return {"id": r["id"], "kind": r["kind"], "result": result}
 
 
@@ -866,7 +1023,7 @@ def _save(ws, root, r, who, log):
                                  "must replace a library one is saved by you, in the footprint generator of the "
                                  "ecadlib page")
             now, was = ws.footprint_facts(k["spec"], k.get("density") or None), r["show"].get("facts") or {}
-            if not isinstance(was, dict) or any(_plain_json(now.get(x)) != _plain_json(was.get(x)) for x in ("pads", "pitch", "span", "body", "type", "exposed_pad")):
+            if not isinstance(was, dict) or any(_plain_json(now.get(x)) != _plain_json(was.get(x)) for x in ("pads", "pitch", "span", "body", "type", "exposed_pad", "pad_list")):
                 raise ValueError(f"request {r['id']} would not build the footprint it shows: not saved")
             res = ws.approve_footprint(k["spec"], k.get("density") or None, bool(k.get("overwrite")))
             out = {"name": res["name"], "files": res["files"], "warnings": res["warnings"], "by": who}
@@ -893,7 +1050,7 @@ def refuse(ws_root, rid):
     r = next((x for x in pending(ws_root) if x["id"] == rid), None) if rid else None
     if not r:
         raise ValueError(f"no request {rid or ''} is waiting in {ws_root} (it was answered, or is older than a day)")
-    _drop(ws_root, r["id"])
+    _answered(ws_root, r["id"])
     return {"id": r["id"], "kind": r["kind"], "result": "refused"}
 
 

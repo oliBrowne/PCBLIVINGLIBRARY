@@ -82,7 +82,11 @@ EXAMPLES = {
     "datasheet.not_downloaded": "the PDF was not downloaded here (sent as a URL): its content was not validated locally",
     "crosscheck.agreeing_reads": "datasheet read: released on two agreeing reads by your assistant, not checked by a person: compare it with the datasheet when you can ([datasheet] agreeing_reads = \"hold\" waits for your look instead)",
     "crosscheck.tie_break": "cross-check agreed once a difference was set aside: package type read custom, other source connector: a word only, the pads are built as the read lists them; check it on the drawing",
+    "datasheet.sibling": "the datasheet TPS62130RGTR.pdf was handed over by your assistant: check it is this part's datasheet: the "
+                         "PDF's running header names TPS62140, not TPS62130RGTR: it is a sibling part's datasheet",
     "datasheet.handed_over": "the datasheet LTC4060EDHC.pdf was handed over by your assistant (from https://x.example/a.pdf): check it is this part's datasheet from the maker",
+    "datasheet.assistant_link": "the datasheet link came from the BOM your assistant uploaded: check it is this part's "
+                                "datasheet from the maker (https://x.example/a.pdf is not on the maker's or a distributor's site)",
     "datasheet.unnamed": "the PDF at https://x/a.pdf doesn't mention LTC4060EDHC (no other link gave a PDF): check it is this part's datasheet",
     "datasheet.searched": "datasheet found by a web search, billed to your API key (cost.jsonl: web search), because no "
                           "link gave a PDF: check it is this part's current datasheet; [datasheet] web_search = false "
@@ -162,6 +166,11 @@ EXAMPLES = {
     "datasheet.failed": "datasheet reader: failed (HTTP 500)",
     "librarian.lcsc_mismatch": "LCSC C123 is BSS84, not BSS138: fix the BOM's LCSC number",
     "librarian.footprint_guess": "footprint SOT-23 chosen by name: compare with the datasheet land pattern",
+    "librarian.symbol_pins": "symbol MCU_ST_STM32G0:STM32G0B1KETxN differs from the maker's pin table (page 52 of "
+                             "https://www.st.com/resource/en/datasheet/stm32g0b1ke.pdf): pin 20 is VDD in the symbol and "
+                             "VDDIO2 in the datasheet: check the pins against the datasheet",
+    "librarian.symbol_hidden": "symbol MCU_ST_STM32G0:STM32G070RBTx hides pin 37 (NC/PA9), pin 42 (NC/PA10) as not connected, "
+                               "though its name is a port pin's: check the pins against the datasheet",
     "librarian.symbol_match": "symbol Q_NMOS_GSD matched by the BOM's value",
     "librarian.other_makers_land": "footprint Diode_SMD:D_SMA: KiCad's symbol is Vishay's part, and digikey gives onsemi's "
                                    "SS34 as 'DO-214AB, SMC': compare with the datasheet",
@@ -424,7 +433,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 46, "datasheet.py": 12,
+    "librarian.py": 49, "datasheet.py": 13,
 }
 
 
