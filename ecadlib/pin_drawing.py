@@ -397,6 +397,10 @@ def same_pin(kind, num, a, b, names=((), ())):
         return xtal_role(num, a) is not None and xtal_role(num, a) == xtal_role(num, b)
     if kind in ("mosfet", "bjt", "diode") and role(a) and role(a) == role(b):
         return True
+    if str(a or "").split() and str(a).split() == str(b or "").split():
+        return True                            # the same words on both sides, letter for letter (BCV61's 'collector TR1':
+        #                                        _one_of below took it for a list of functions that pin 1, 'collector
+        #                                        TR2; base TR1 and TR2', lists too, and called it a difference)
     if str(b or "").strip() and role(b) == "NC" and role(a) == "NC":   # (a blank label confirms nothing: review 2026-11-25, r3 F6, a symbol's
         return True                            # NC on the part's EN pin agreed with an unlabelled terminal)
     # the same name with the active-low mark on one side only (Q vs ~{Q}, EN vs ~{EN}) is the pin's sense inverted:

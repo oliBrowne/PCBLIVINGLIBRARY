@@ -127,3 +127,13 @@ def test_the_drawing_read_compares_a_ball_grid_ball_by_ball():
     assert ask(GRID, dict(rd, title="6-Ball WLCSP TSSOP-6")) == "unchecked"
     twice = dict(rd, terminals=terms[:5] + [dict(terms[5], number="A1")])
     assert ask(GRID, twice) == "unchecked"
+
+
+def test_the_same_words_on_both_sides_are_no_difference():
+    # BCV61: pin 2 'collector TR1' and the drawing's 'collector TR1', beside pin 1's 'collector TR2; base TR1 and TR2'
+    pins = [("1", "collector TR2; base TR1 and TR2"), ("2", "collector TR1"), ("3", "emitter TR1"), ("4", "emitter TR2")]
+    assert PD.compare("dual", pins, dict(pins)) == []
+    swapped = dict(pins, **{"3": "emitter TR2", "4": "emitter TR1"})
+    assert [n for n, _, _ in PD.compare("dual", pins, swapped)] == ["3", "4"]
+    assert not PD.same_pin("other", "2", "EN", "~{EN}", (["EN", "GND"], ["~{EN}", "GND"]))
+    assert not PD.same_pin("other", "2", "", "", (["", "GND"], ["", "GND"]))
