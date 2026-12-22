@@ -1436,7 +1436,15 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                 data = text.encode(db_enc)
             except UnicodeEncodeError:                # a new table / column name the ANSI code page can't hold
                 data = text.encode("utf-8-sig")
-            put(lib.name, data=data)
+            if not put(lib.name, data=data):
+                # Altium shows the tables the .DbLib lists: a part in a sheet it does not list yet is not in the library
+                listed = {table_key(_kv(b).get("TableName", "")) for n, b in _sections(cur_text) if re.fullmatch(r"Table\d+", n)}
+                for r in results:
+                    if r.get("kind", "part") == "part" and r["action"] in ("added", "updated", "up_to_date") \
+                            and table_key(r["table"]) not in listed:
+                        r["action"], r["detail"] = "error", "; ".join(filter(None, [
+                            f"{lib.name} is open in Altium, so its new table {r['table']} is not in it and Altium does not show "
+                            "this part yet: close it there and sync again", r.get("detail")]))
         cur_text = text
     db = next((s for s in _sections(cur_text) if s[0] == "DatabaseLinks"), ["", []])
     url = url or _kv(db[1]).get("SVNRepositoryURL") or None      # the one already in the file

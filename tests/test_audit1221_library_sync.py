@@ -564,3 +564,23 @@ def test_x5_altium_pkg_from_a_folder_keeps_a_dated_copy_when_nothing_says_whose_
     assert len(kept) == 1 and copies[0].name in kept[0], kept
     PKG.collect(tmp_path / "models", out, kept)
     assert len(list(f.parent.glob("*.bak"))) == 1
+
+
+# ---------------------------------------------------------------- older item: the .DbLib is open in Altium
+@lite
+def test_a_part_in_a_table_the_locked_dblib_does_not_list_is_not_reported_added(tmp_path, monkeypatch):
+    from ecadlib import ledger as LG
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    S.sync(_plan(d, [CAP()]), lib)
+    plan = _plan(d, [CAP(Description="new"), RES(), _item("CAP-2", "Capacitors", "Capacitor", "C_0402_1005Metric", Value="1u")])
+    _stop_at(monkeypatch, 1, PermissionError, only="ecadlib.DbLib")
+    code, text = _cli(S.main, plan, "--to", lib)
+    monkeypatch.undo()
+    assert code and "ecadlib.DbLib is open in Altium" in text and "1 error" in text, (code, text)
+    published = lambda pn: any(e.get("event") == "publish" for e in LG.Ledger(d).history(pn))
+    # the parts of a table Altium already shows are in the library; the one of the new table is not, nor recorded so
+    assert published("CAP-2") and not published("RES-0603-10k")
+    out = S.sync(plan, lib)
+    assert _actions(out)["RES-0603-10k"] == "up_to_date" and published("RES-0603-10k") and "warning" not in out, out
+    assert "TableName=Resistors$" in (lib / "ecadlib.DbLib").read_text(encoding="utf-8")
