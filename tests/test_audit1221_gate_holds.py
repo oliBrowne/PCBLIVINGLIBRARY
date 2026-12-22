@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from ecadlib import librarian as L, release_check as RC
-from ecadlib.eval import bait as B, gate as G, runner as R, scoreboard as SB
+from ecadlib.eval import bait as B, gate as G, runner as R, score as S, scoreboard as SB
 from tests.fixtures_lite import lite
 
 
@@ -238,11 +238,11 @@ def test_the_answer_key_says_where_every_entry_was_read():
     assert parts["J2"]["footprint"]["truth"] == "unverified"
 
 
-def _scored(truth, pads, pins):
+def _score_item(truth, pads, pins):
     mine = {"pads": pads, "courtyard": [], "layers": {"no_copper": [], "no_mask": [], "stray_copper": 0}}
     with mock.patch.object(SB, "built_footprint", lambda lib, item: (Path("x.kicad_mod"), mine)), \
             mock.patch.object(SB, "built_pins", lambda lib, item: pins):
-        return SB.outcome(SB.score_item(Path("."), {}, truth), True)
+        return SB.score_item(Path("."), {}, truth)
 
 
 def test_the_right_angle_connector_is_right_on_its_own_land_and_wrong_on_the_vertical_ones():
@@ -250,10 +250,62 @@ def test_the_right_angle_connector_is_right_on_its_own_land_and_wrong_on_the_ver
     row = lambda y, w, h, drill=0.0: [[str(i + 1), 1.25 * i, y, w, h, drill] for i in range(6)]
     pins = [(str(i), str(i)) for i in range(1, 7)]
     smt = row(3.3, 0.7, 1.8) + [["MP", x, 0.0, 1.6, 2.2, 0.0] for x in (3.125 - 5.475, 3.125 + 5.475)]
-    assert _scored(t, smt, pins + [("MP", "MP")]) == "released_right"
-    assert _scored(t, row(0.0, 0.9, 1.4, 0.6), pins) == "released_wrong"               # KiCad's DF13-06P-1.25DSA
+    assert SB.outcome(_score_item(t, smt, pins + [("MP", "MP")]), True) == "released_right"
+    assert SB.outcome(_score_item(t, row(0.0, 0.9, 1.4, 0.6), pins), True) == "released_wrong"               # KiCad's DF13-06P-1.25DSA
     mirrored = [[str(7 - int(n)) if n != "MP" else n, *at] for n, *at in smt]
-    assert _scored(t, mirrored, pins + [("MP", "MP")]) == "released_wrong"
+    assert SB.outcome(_score_item(t, mirrored, pins + [("MP", "MP")]), True) == "released_wrong"
     with open(SB.load()["bom"], encoding="utf-8") as f:
         line, = [ln for ln in f if ln.startswith("J2,")]
     assert "right-angle" in line and "SMT" in line and "through-hole" not in line, line
+
+
+# ---------------------------------------------------------------- T7: "right" says what it leaves open about the names
+KICAD = [(str(i), n) for i, n in enumerate("VIN GND EN FB SW BOOT SS PG COMP RT".split(), 1)]
+
+
+def _names(ours, kicad):
+    fields = S.score_symbol(ours, kicad)
+    return S.verdict(fields), S.names_words(*map(len, S.names_open(fields))), S.names_open(fields)
+
+
+def test_right_says_how_many_names_differ_and_how_many_nothing_checked():
+    assert _names(KICAD, KICAD) == (True, "", ([], []))
+    two = [(n, nm + "_X9" if n in ("3", "4") else nm) for n, nm in KICAD]                # 2 of 10 invented: right, as before
+    ok, words, (differ, _) = _names(two, KICAD)
+    assert ok and words == ", 2 names differ" and differ == ["3: 'EN_X9' vs 'EN'", "4: 'FB_X9' vs 'FB'"], differ
+    ok, words, _ = _names([(n, nm + "_X9" if n in ("3", "4", "5") else nm) for n, nm in KICAD], KICAD)
+    assert not ok and words == ", 3 names differ"                                        # the rule itself is unchanged
+    swap = dict(KICAD, **{"1": "GND", "2": "VIN"})
+    assert not _names(list(swap.items()), KICAD)[0]
+    unnamed = [(n, "~" if n in ("3", "4") else nm) for n, nm in KICAD]                   # KiCad leaves pins 3 and 4 unnamed
+    assert _names(KICAD, unnamed) == (True, ", 2 names not checked", ([], ["3", "4"]))
+    connector = [(str(i), f"Pin_{i}") for i in range(1, 4)]                              # and here every pin
+    assert _names([("1", "WRONG"), ("2", "Pin_2"), ("3", "3")], connector) == (True, ", 1 name not checked", ([], ["1"]))
+    assert _names(connector, connector) == (True, "", ([], []))
+
+
+def test_the_reports_say_it_beside_right():
+    rows = [_row("qfn-A", "ready"), _row("qfn-B", "held"), _row("qfn-C", "held", ok=False)]
+    for r, open_ in zip(rows, ({"differ": ["3: 'X' vs 'EN'"]}, {}, {"differ": ["1: 'X' vs 'Y'"]})):
+        r["fields"] = {"symbol_pins": {"ok": True, "error": "", **({"names_not_checked": ["7", "8"]} if r["id"] == "qfn-B" else {})},
+                       "symbol_names": {"ok": r["pass"], "error": "", **open_}}
+    s = R.summarize(rows)
+    assert s["pin_names"] == {"differ": {"qfn-A": 1}, "not_checked": {"qfn-B": 2}}, s    # (a wrong part says it in its error)
+    line = R.names_line(s)
+    assert line == ("Pin names of right parts that differ from KiCad's (up to 20 % of a part's names may): 1 in 1 part. "
+                    "Pin names of right parts on pins KiCad leaves unnamed (not checked): 2 in 1 part."), line
+    rep = dict(_gate_rep(qfn_A="ready"), summary=R.summarize(rows))
+    base = G.baseline(rep)
+    assert line in _printed(G.print_result, rep, base, G.check(rep, base))
+    sb = _sb_rep(U1="released_right", U2="released_right", U3="held_wrong")
+    for r, d, u in zip(sb["parts"], (["3: 'X' vs 'EN'"] * 2, [], ["x"]), ([], ["7"], [])):
+        r.update(names_differ=d, names_not_checked=u)
+    text = SB.table(sb)
+    assert "released, right, 2 names differ" in text and "released, right, 1 name not checked" in text, text
+    assert "held, read wrong  " in text, text
+
+
+def test_the_scoreboard_keeps_the_names_of_every_scored_part():
+    t = {"footprint": {"truth": "none"}, "symbol": {"truth": "kicad", "pins": KICAD}}
+    sc = _score_item(t, [], [(n, "X" if n == "3" else nm) for n, nm in KICAD])
+    assert sc["right"] and S.names_open(sc["fields"]) == (["3: 'X' vs 'EN'"], []), sc

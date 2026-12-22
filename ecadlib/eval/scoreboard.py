@@ -22,10 +22,11 @@ Each part's built footprint and symbol are scored against its truth (realparts/<
   * unverified: no KiCad footprint of the part; written from the datasheet by the assistant and marked so;
   * none: not scored.
 Right means, with score.py's tolerances (score.TOL): the same pad count and numbering; every pad centre within 0.05 mm
-and size within 10 % (drill within 0.05 mm) after the best shift (and quarter turn) of the whole footprint; the pitch
+and size within 0.10 mm (drill within 0.05 mm) after the best shift (and quarter turn) of the whole footprint; the pitch
 within 0.01 mm; pin 1 where KiCad's is (a mirror image fails); the symbol's pin numbers the same and, where the truth
-names pins, 80 % of the names the same with none on the wrong pin. Courtyard, origin and a turn of the whole footprint
-are reported, not scored (a courtyard is house style; a turned footprint is placed turned).
+names pins, 80 % of the names the same with none on the wrong pin. The names that differ all the same are said ("right,
+2 names differ"), and so are the names on pins KiCad leaves unnamed ("not checked"). Courtyard, origin and a turn of
+the whole footprint are reported, not scored (a courtyard is house style; a turned footprint is placed turned).
 
 Outcomes, part by part (released = nothing holds it but a missing optional Python package, e.g. olefile):
   released and right | released and WRONG (the costly one) | held, read right (a false hold) |
@@ -330,9 +331,11 @@ def rows_of(data, root, a, b):
         rel = released(it)
         cc = it.get("cross_check") or {}
         defect, _ = _holds(it)
+        differ, unchecked = S.names_open(sc["fields"])
         lf = parser_load(sc["kicad_mod"]) if sc["kicad_mod"] else ""
         rows.append({"ref": ref, "mpn": mpn, "read": bool(p), "outcome": outcome(sc, rel), "right": sc["right"],
-                     "right_by": sc.get("right_by", ""), "errors": sc["errors"], "status": it.get("status", ""), "released": rel,
+                     "right_by": sc.get("right_by", ""), "errors": sc["errors"], "names_differ": differ,
+                     "names_not_checked": unchecked, "status": it.get("status", ""), "released": rel,
                      "source": ((it.get("source") or {}).get("footprint") or "none").split(":")[0],
                      "released_on": cc.get("released_on") or "", "cross_check": cc.get("status") or "",
                      "second_read": second_read(it, p), "holds": defect,
@@ -431,12 +434,13 @@ def _rw(v):
 # ---------------------------------------------------------------- terminal
 def table(rep):
     head = ["ref", "part", "built from", "outcome", "2nd read", "1st read alone", "why"]
+    names = lambda r: S.names_words(len(r.get("names_differ") or ()), len(r.get("names_not_checked") or ())) if r["right"] else ""
     rows = []
     for r in rep["parts"]:
         fr = r["first_read"]
         why = r["errors"][0] if r["errors"] else ("; ".join(h.split(":")[0] + ": " + h.split(":", 1)[1].strip()[:50]
                                                              for h in r["holds"][:1]) if r["holds"] else "")
-        rows.append([r["ref"], r["mpn"][:22], r["source"], WORDS[r["outcome"]] + (" *" if r["right_by"] == "maker land" else ""),
+        rows.append([r["ref"], r["mpn"][:22], r["source"], WORDS[r["outcome"]] + (" *" if r["right_by"] == "maker land" else "") + names(r),
                      r["second_read"] + (" (released on 2 reads)" if r["released"] and r["released_on"] == "agreeing reads" else ""),
                      "-" if fr is None else (_rw(fr["right"]) + (" *" if fr.get("right_by") == "maker land" else "")) if fr["built"] else "not built",
                      why[:70]])
@@ -459,6 +463,11 @@ def summary_lines(rep):
            f"  * right by the datasheet's own recommended land (KiCad's differs): {', '.join(t['right_by_maker_land']) or 'none'}",
            f"  truth: KiCad library {t['truth']['kicad']}, unverified (from the datasheet) {t['truth']['unverified']}, "
            f"none {t['truth']['none']}"]
+    right = [r for r in rep["parts"] if r["right"]]
+    for key, what in (("names_differ", "pin names of right parts that differ from KiCad's (up to 20 % may)"),
+                      ("names_not_checked", "pin names of right parts on pins KiCad leaves unnamed (not checked)")):
+        got = [f"{r['ref']} {len(r[key])}" for r in right if r.get(key)]
+        out.append(f"  {what}: {', '.join(got) or 'none'}")
     if t["parser_load_failures"]:
         out.append("  built footprints that do not load: " + "; ".join(t["parser_load_failures"]))
     return out

@@ -429,6 +429,8 @@ def print_result(rep, base, res, t=None):
                      f"{f['pass']}/{f['cases']}", f"{100 * (f['rate'] or 0):.1f} %", t.dim(f"baseline {100 * (b['rate'] or 0):.1f} %")])
     if not t.quiet:
         t.table(rows, right=(2, 3))
+    if R.names_line(rep["summary"]):
+        t.write("  " + R.names_line(rep["summary"]))
     t.detail(f"  network requests (all refused, as they should be): {rep['meta'].get('network_requests', '?')}")
     if res["newly_held"]:
         t.write("  " + NOW_HELD.format(n=len(res["newly_held"]), names=", ".join(res["newly_held"])))
