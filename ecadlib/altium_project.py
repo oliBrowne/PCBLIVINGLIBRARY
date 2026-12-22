@@ -30,7 +30,8 @@ What is read
             A component with no MPN parameter whose Comment reads as a part number (STM32F101T6U6A, not 10k / 100nF)
             gets the Comment as its MPN (mpn_source Comment, a warning, a triage note).
             Parameters are found by the built-in and house names first, then as a CSV's headers are ('Mfr PN'), the
-            [bom] columns included; what no BOM field reads stays with the component (cells) for the line checks.
+            [bom] columns included; what no BOM field reads stays with the component (cells) for the line checks. One
+            that says the part is not fitted (DNP = Yes, Fitted = No, Populate = 0) makes it so, as the variant does.
   .BomDoc   ActiveBOM document. Its layout is not published and no sample was available: the reader is tolerant
             (INI sections or |KEY=VALUE| lines with designator / item id + manufacturer part number / supplier
             fields; the first solution is the chosen one, the rest become alternates) and says when it found nothing.
@@ -70,8 +71,8 @@ VALUE_PARAMS = ["Value"]
 REPEAT_RE = re.compile(r"\s*repeat\s*\(\s*([^,()]*?)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", re.I)
 CHANNEL_FORMAT = "$Component_$RoomName"           # Altium's default channel designator format (Project Options > Multi-Channel)
 DEVICE_SHEETS_ENV = "ECADLIB_DEVICE_SHEETS"       # extra folders to look for device sheets in (os.pathsep between them)
-MAX_CHANNELS = 2000                               # channels of one sheet, REPEAT counts multiplied down the hierarchy, and
-MAX_COPIES = 50000                                # components all channels of a project make: far above any real board;
+MAX_CHANNELS = 50000                              # channels of one sheet and the sheets above it (REPEAT counts multiplied),
+MAX_COPIES = 50000                                # and components all channels of a project make: far above any real board;
                                                   # REPEAT(CH,1,20000000) filled the memory (audit 2026-12-21, SEC-23)
 
 
@@ -225,7 +226,7 @@ DERIVED = (("mpn", "Manufacturer Part Number", MPN_PARAMS), ("manufacturer", "Ma
            ("supplier", "Supplier 1", ["Supplier 1", "Supplier"]),
            ("supplier_pn", "Supplier Part Number 1", ["Supplier Part Number 1", "Supplier Part Number"]),
            ("lifecycle", "Lifecycle Status", LIFECYCLE_PARAMS), ("value", "Value", VALUE_PARAMS))
-DERIVED_FIELDS = ("comment", "cells") + tuple(f for f, _, _ in DERIVED)
+DERIVED_FIELDS = ("comment", "cells", "dnp") + tuple(f for f, _, _ in DERIVED)
 # what Altium's own libraries say about the library entry (its revision, publisher, links): nothing about the part
 LIBRARY_PARAM = re.compile(r"(?i)LatestRevision(?:Date|Note)|Publish(?:ed|er)|PackageVersion|"
                            r"ComponentLink\d+(?:Description|URL)|Designator")
@@ -237,16 +238,17 @@ def _by_header(names, columns):
     rules' [bom] columns included. names: a component's parameter names; columns: ((field, header or headers), ...)."""
     from .bom_inputs import field_map
     return field_map(names, dict(columns), std=("Comment", "Description", "Designator", "Footprint", "Value"),
-                     skip=("qty", "designator", "value", "footprint", "libref", "description", "dnp", "fitted"))
+                     skip=("qty", "designator", "value", "footprint", "libref", "description"))
 
 
 def _derive(params, rules=None):
     """Parameters -> every field derived from them (MPN, maker, LCSC, datasheet, supplier, supplier PN, lifecycle,
     value, comment), with the house parameter names from rules ([parameters] names) first and the names a CSV header
-    would be read by (_by_header) last; cells: what the parameters no BOM field reads say ({name: text}).
+    would be read by (_by_header) last; cells: what the parameters no BOM field reads say ({name: text}); dnp: a
+    'DNP' or 'Fitted' parameter, read as that column of a CSV is, says the part is not fitted.
     read_schdoc and apply_variant both use it, so a variant's parameter change re-derives the same fields the same
     way."""
-    from .bom_triage import _not_a_part_number, placeholder_mpn
+    from .bom_triage import _not_a_part_number, dnp_cell, placeholder_mpn
     names = {f: _param_names(canon, defaults, rules) for f, canon, defaults in DERIVED}
     cols = {f: v if isinstance(v, str) else tuple(v) for f, v in (((rules or {}).get("bom") or {}).get("columns") or {}).items()}
     more = _by_header(tuple(sorted(params)), tuple(cols.items()))
@@ -266,6 +268,9 @@ def _derive(params, rules=None):
             break
     # (the supplier and life cycle columns of a CSV are read into no field of a line either)
     read = {(n.lower(), out[f]) for f in ("mpn", "manufacturer", "lcsc", "datasheet", "value") for n in names[f]} | {("comment", out["value"])}
+    marks = {f: _ci(params, more.get(f, [])) for f in ("dnp", "fitted")}
+    out["dnp"] = any(dnp_cell(v, f) for f, v in marks.items())
+    read |= {(n.lower(), v) for f, v in marks.items() for n in more.get(f, ())}
     said = ((k, str(_resolve(v, params) or "").strip()) for k, v in params.items())
     out["cells"] = {k: v for k, v in said if v not in ("", "*") and (k.lower(), v) not in read and not LIBRARY_PARAM.fullmatch(k)}
     return out
@@ -554,7 +559,8 @@ def load_project(path, rules=None, root=None):
     away = lambda m: network_path(m, Path(proj["path"]).parent.absolute())
     net = "is on a network path, which a project file may not choose: not opened"
     warnings += [f"{Path(proj['path']).name}: document {m} " + (f"{net}, its components are NOT in this BOM. Fix: copy it "
-                 "next to the project" if away(m) else "not found") for m in proj["missing"]]
+                 f"next to the project and point its entry at the copy (DocumentPath={PureWindowsPath(m).name})"
+                 if away(m) else "not found") for m in proj["missing"]]
     warnings += [f"{Path(proj['path']).name}: device sheet {m} " + (f"{net}, and " if away(m) else "") +
                  "not found (looked next to the project and in Altium's device "
                  f"sheet folders; its components are NOT in this BOM). Fix: put the sheet there or add its folder to "
@@ -644,24 +650,32 @@ def looks_like_mpn(s):
     return not VALUE_RE.match(s)
 
 
-def _channel_paths(sheet, read, seen=()):
-    """Room-name paths of every instance of a sheet: () for a top sheet; one entry per channel otherwise."""
+def _channel_paths(sheet, read, seen=(), memo=None):
+    """Room-name paths of every instance of a sheet: () for a top sheet; one entry per channel otherwise. memo: the
+    paths of the sheets above it already worked out, each once (two symbols of one sheet, level after level, doubled
+    the work each time, and with an empty range, REPEAT(A,2,1), no count ever stopped it)."""
+    memo = {} if memo is None else memo
     name = Path(sheet["path"]).name.lower()
+    if name in memo:
+        return memo[name]
     parents = [(p, sym) for p in read for sym in p.get("sheet_symbols", [])
                if PureWindowsPath(sym["file"]).name.lower() == name and p is not sheet]
     if not parents or name in seen:
         return [()]
     out = []
     for p, sym in parents:
-        above = _channel_paths(p, read, seen + (name,))
+        above = _channel_paths(p, read, seen + (name,), memo)
         n = len(out) + len(above) * (max(sym["repeat"][2] - sym["repeat"][1] + 1, 0) if sym["repeat"] else 1)
-        if n > MAX_CHANNELS:                          # counted before any of them is made
+        if n + sum(map(len, memo.values())) > MAX_CHANNELS:   # counted before any of them is made
             raise ValueError(f"{Path(sheet['path']).name} is used {n:,} times (sheet symbol {sym['name'][:60]!r} on "
-                             f"{Path(p['path']).name}); at most {MAX_CHANNELS:,} channels of one sheet are read: check "
-                             "the REPEAT counts of the sheet symbols")
+                             f"{Path(p['path']).name}); at most {MAX_CHANNELS:,} channels of one sheet and the "
+                             "sheets above it are read: check the REPEAT counts of the sheet symbols")
+        if not above:                                 # under an empty range: none, whatever its own count
+            continue
         rooms = ([f"{sym['repeat'][0]}{i}" for i in range(sym["repeat"][1], sym["repeat"][2] + 1)] if sym["repeat"]
                  else [sym["name"] or PureWindowsPath(sym["file"]).stem])
         out += [pp + (r,) for pp in above for r in rooms]
+    memo[name] = out
     return out
 
 
@@ -805,6 +819,7 @@ def apply_variant(comps, variant, rules=None):
                     c["mpn"] = c["comment"].strip() if looks_like_mpn(c["comment"]) else ""
                     c["mpn_source"] = "Comment" if c["mpn"] else ""
                 c["variant_note"] = (c["variant_note"] + "; parameters changed").strip("; ")
+        c["fitted"] = c["fitted"] and not c["dnp"]
         out.append(c)
     return out
 
@@ -905,7 +920,7 @@ LINE_FIELDS = ("designator", "qty", "mpn", "manufacturer", "value", "footprint",
 MAPPING = {"designator": "Designator (RECORD=34)", "qty": "count of designators", "mpn": "MPN parameter / ActiveBOM / DbLib DesignItemId",
            "manufacturer": "Manufacturer parameter", "value": "Comment / Value parameter", "footprint": "current PCB model (RECORD=45)",
            "description": "ComponentDescription", "libref": "LibReference", "lcsc": "LCSC parameter", "datasheet": "Datasheet / ComponentLink",
-           "dnp": "variant (Kind=1) / component kind"}
+           "dnp": "variant (Kind=1) / DNP or Fitted parameter"}
 
 
 def bom_lines(path, variant=None, rules=None, root=None, columns=None):

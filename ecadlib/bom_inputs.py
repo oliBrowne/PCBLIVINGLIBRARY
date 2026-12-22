@@ -12,7 +12,7 @@ came from}. Custom fields (MPN, "Mfr Part #", LCSC, ...) are matched with bom_tr
 columns, exactly like CSV headers; read_bom then puts the lines through the checks a CSV's rows get. Like KiCad's own
 BOM, power symbols (#PWR, #FLG) and symbols marked "exclude from BOM" are left out; "Do not populate" becomes dnp."""
 import re, sys, zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from xml.etree import ElementTree as ET
 
 from . import sexpr
@@ -237,7 +237,8 @@ def read_kicad_sch(path, columns=None, root=None):
             from .altium_project import _find_file, network_path
             if network_path(sub, file.parent.absolute()):
                 raise ValueError(f"{path.name}: sub-sheet {sub!r} (sheet {props.get('Sheetname', '?')!r}) is on a network "
-                                 "path, which a schematic may not choose: not opened; copy it next to the schematic")
+                                 f"path, which a schematic may not choose: not opened; copy it next to {file.name} and "
+                                 f"set the sheet's file to {PureWindowsPath(sub).name!r}")
             target = (file.parent / sub)
             if not target.is_file():                           # drawn on Windows / macOS: the case may differ
                 target = _find_file(file.parent, sub) or target

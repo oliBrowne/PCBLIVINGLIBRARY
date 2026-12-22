@@ -446,6 +446,13 @@ _LAST_RESORT = {("manufacturer", "vendor"), ("description", "notes")}
 HEADER_FITS = 0.72                      # the lowest score with which a header is read as a field
 
 
+@functools.lru_cache(maxsize=65536)
+def _alike(header, name):
+    """How alike a header and a column name are, 0 to 1. Kept: an Altium project asks again for every set of parameter
+    names its components have."""
+    return difflib.SequenceMatcher(None, header, name).ratio()
+
+
 def _header_scores(headers, threshold=HEADER_FITS):
     """[(score, field, header)] for every header and field, best first: a tie goes by the order of the columns."""
     dist = {nj for nj, _ in _supplier_pairs(headers)}            # 'Vendor' beside 'Vendor Part Number': a distributor
@@ -483,7 +490,7 @@ def _header_scores(headers, threshold=HEADER_FITS):
                     sc = 0.0                                             # a short word is not a typo of another:
                                                                          # 'Mount' (SMD/THT) is not 'Amount'
                 else:
-                    sc = difflib.SequenceMatcher(None, nh, s).ratio() * 0.95
+                    sc = _alike(nh, s) * 0.95
                 best = max(best, sc)
             if f == "qty" and re.search(r"\b(total|build|order|extended|ext|package|pkg|reel|moq|spq|min|minimum|"
                                         r"stock|available|on hand)\b", nh):
@@ -1301,7 +1308,9 @@ def _reader_rows(p, lines, mapping):
     parameter name: text}) the unread columns those would be in a CSV of the same parts. The reader's own keys
     (altium_*, a hold, a note) stay on the line.
     A part number field the checks read otherwise than it is typed ('311-10.0KHRCT-ND', 'A, B', '10uF') holds the
-    line: on a sheet the column's other cells show what the column is, a symbol's field is one person's text."""
+    line: on a sheet the column's other cells show what the column is, a symbol's field is one person's text. So it
+    does on a line that is not fitted, whose part is built and released all the same; only the mark that says so
+    ('DNP', 'X (DNP)') is no part number read otherwise."""
     import pandas as pd
     from .kicad_index import norm_mpn
     cells = [ln.pop("cells", None) or {} for ln in cap_lines(lines)]
@@ -1315,8 +1324,9 @@ def _reader_rows(p, lines, mapping):
     read, mapping = _check_rows(p, df, df, headers, mapping, long_cells=long_cells, sheet=False)
     out = []
     for ln, d in zip(lines, read, strict=True):
-        typed, now = ln.get("mpn", ""), d.get("mpn", "")
-        if typed and norm_mpn(typed) != norm_mpn(now) and not d.get("dnp"):
+        typed, now = _MPN_DNP.sub("", ln.get("mpn", "")), d.get("mpn", "")
+        if (typed and norm_mpn(typed) != norm_mpn(now)
+                and not (DNP_MARK.fullmatch(typed) or DNP_SHORT.fullmatch(typed))):
             d["bom_hold"] = "; ".join(x for x in (d.get("bom_hold"), (
                 f"the part number field holds {typed[:80]!r}, which was read as {now!r}: put the maker's part number "
                 "alone in it" if now else
@@ -2223,6 +2233,8 @@ _REF_LIKE = re.compile(r"[A-Za-z]{1,5}\d{1,4}[A-Za-z]?")          # 'R12', 'U3A'
 _STANDARD_WORD = re.compile(r"(?i)(?:AEC-?Q\d+|UL-?\d+\w*(?:-\w+)?|IPC-?\w+|MIL-\w+(?:-\w+)*|ISO-?\d+\w*|IEC-?\d+\w*(?:-\d+)*|"
                             r"EN-?\d+\w*(?:-\d+)*|JESD-?\w+|EIA-?\w+|RoHS\w*|REACH\w*|USB\d(?:\.\d)?\w?|IP\d\d\w?)")
 _DATE_WORD = re.compile(r"(?i)\d{1,2}[-.][a-z]{3,9}[-.]\d{2,4}|[a-z]{3,9}[-.]\d{1,2}[-.]\d{2,4}|\d{4}-\d{2}-\d{2}t[\d.:+-]*z?")
+_RAIL_WORD = re.compile(r"(?i)[AD]?V(?:DD|CC|EE|BAT|BUS|SYS|IO|REF|IN|OUT)[A-Z]{0,3}_?\d{1,2}[PV]\d{1,2}[A-Z]{0,3}"
+                        r"(?:_[A-Z]+\d?)*")                       # a supply's name with its voltage: 'VDD3P3_RTC'
 _UUID_WORD = re.compile(r"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}")
 
 
@@ -2301,8 +2313,8 @@ def _unread_part_number(header, cell, taken=(), elsewhere=(), mouser=False, make
     token is asked:
       * any column: _part_number_shape (6+ characters, 2 letters, 2 digits, no value / size / package), or 8+ digits
         and nothing else (Wurth 865080540001); never a describing token (_spec_token with real units: 'X7R-50V',
-        'RES-0603-10K'), a standard ('AEC-Q200'), a file name, a date or a UUID, nor, in a cell of three or more
-        words, a designator, pin or signal (_ref_token: 'see U12-pin4 and AN4545');
+        'RES-0603-10K'), a standard ('AEC-Q200'), a supply's name ('VDD3P3'), a file name, a date or a UUID,
+        nor, in a cell of three or more words, a designator, pin or signal (_ref_token: 'see U12-pin4 and AN4545');
       * a column whose header names a part or order number (_PN_HEADER; also a distributor's name, 'IPN',
         '...nummer'): also a code of 4+ characters with a letter and a digit ('T491A'), digits with dashes or
         dots (6+ digits: '100-00123'), and 5+ digits alone.
@@ -2337,7 +2349,7 @@ def _unread_part_number(header, cell, taken=(), elsewhere=(), mouser=False, make
         if len(t) < 4 or len(t) > 60 or t.upper() in taken:
             continue
         if _UUID_WORD.fullmatch(t) or _DATE_WORD.fullmatch(t) or _STANDARD_WORD.fullmatch(t) or _FILE_WORD.fullmatch(t) \
-                or _LCSC_CODE.fullmatch(t):
+                or _LCSC_CODE.fullmatch(t) or _RAIL_WORD.fullmatch(t):
             continue
         if _order_code(t, dist_header, mouser) and not HOLD_ORDER_CODES:
             continue
