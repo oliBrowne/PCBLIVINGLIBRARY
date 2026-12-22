@@ -2773,6 +2773,7 @@ def triage(lines, index, provs, http, shared=None):
                 if not src_refused and not foreign and r.found and not r.error and r.mpn and not isinstance(prov, P.EasyEDA) \
                         and _same(r.mpn, ln.get("mpn") or work.get("mpn", "")):   # this exact part's case text, refused:
                     src_refused = _case_refused(getattr(r, "package", ""), rdesc)[:80]   # never the same as none
+                # (a bare 'SMB' has no digit: it stays only until a later source gives the full case text)
                 if not re.search(r"\d", src_pkg) and not foreign and r.found and not r.error and r.mpn and (case := _case_text(
                         getattr(r, "package", "") or slash_case(rdesc, r.mpn), rdesc)) and (not src_pkg or re.search(r"\d", case)) \
                         and _same(r.mpn, ln.get("mpn") or work.get("mpn", "")):   # this exact part's case, never a
