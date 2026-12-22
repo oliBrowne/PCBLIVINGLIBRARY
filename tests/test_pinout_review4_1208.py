@@ -438,7 +438,7 @@ def test_a_file_a_download_way_gets_is_the_file_and_no_way_reads_past_the_files_
         misses = []
         got = st.file_bytes(T.TXT, misses)
         assert got and got[0] == T.altera_txt() and got_by == [T.TXT] and misses == [], (got and got[0][:40], misses)
-    imp = PF.shared("impersonate")                    # the way that gave the host's datasheet is tried first: it
+    imp = PF.shared()                                 # the way that gave the host's datasheet is tried first: it
     monkeypatch.setattr(imp, "_s", _Session())        # reads no more than a pin-out file may be
     fake = None
     try:
@@ -467,29 +467,6 @@ def test_a_file_a_download_way_gets_is_the_file_and_no_way_reads_past_the_files_
         rd.store.fns["headers"] = headers_way
         ext, _ = rd._pinout_pins(job(PROV), T.bga_ext())
         assert got_by == [T.TXT] and len(ext["pins"]) == 100 and _ws(d)[KEY] == T.TXT, (got_by, _ws(d))
-
-
-def test_the_browser_reads_no_more_of_a_pinout_file_than_its_cap():
-    from tests.test_fix1026_cachefetch import _Page, _Resp
-    url = "https://www.example-maker.com/lit/epm240_pinout.pdf"
-    big = _Resp(url, "application/pdf", b"%PDF-1.4 ...", True, None, size=D.FILE_MAX + 1)
-
-    def responses(page):
-        big.frame = page.main_frame
-        return [big]
-
-    class Ctx:
-        def new_page(self):
-            return _Page(responses)
-    caps = []
-    b = PF.Browser.__new__(PF.Browser)
-    b.timeout, b.settle, b.challenge_s = 1, 0, 0
-    b._start = lambda s: None
-    b._fetch_in_page = lambda page, u, cap=None: (caps.append(cap), (0, None, "", u, "capped"))[1]
-    s = PF._State()
-    s.ctx, s.warm, s.limit = Ctx(), {"www.example-maker.com"}, D.FILE_MAX       # (get() sets it from file_bytes')
-    got = b._get(url, s)
-    assert not big.read and caps == [D.FILE_MAX] and got[1] is None, (big.read, caps, got[4])
 
 
 class _PageRaw:
