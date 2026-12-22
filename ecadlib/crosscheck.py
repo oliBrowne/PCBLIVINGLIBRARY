@@ -1927,7 +1927,10 @@ def run(reader, job, res, model):
     # agreeing reads, flagged as not checked by a person ([datasheet] agreeing_reads = "release", the default;
     # "hold" keeps the decision of 2026-12-01). The status stays what it was: the record says why it is released.
     mine = [c for c in checks if c.get("same_pages") == ASSISTANT_SAME]
-    if mine and status in ("self-checked", "unchecked") and reads_mode(reader.cfg) == "release":
+    # ("agreed" for a checked standard land only, with a number of the read's own pads left open: the same two reads may
+    # settle that number, for the case that the read's own pads are built after all: built_from_read)
+    if mine and reads_mode(reader.cfg) == "release" and \
+            (status in ("self-checked", "unchecked") or out.get("uncompared") or out.get("unresolved")):
         for c in mine:
             c.pop("same_pages")
         try:
