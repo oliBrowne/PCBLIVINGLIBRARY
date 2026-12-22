@@ -8,10 +8,11 @@ from unittest import mock
 import requests
 
 from ecadlib import altium_lib as AL, change_cli as CC, change_gate as CG, datasheet as D, footprint_rules as FR
-from ecadlib import fp_edit as FE, ledger as LG, librarian as L, plugins as PL, providers as P, stdparts as SP, userconfig as UC
+from ecadlib import fp_edit as FE, ledger as LG, librarian as L, plugins as PL, providers as P, release_check as RC
+from ecadlib import stdparts as SP, userconfig as UC
 from ecadlib.app import Workspace
 from tests import test_change_control as CH, test_crosscheck as TC, test_datasheet as TD, test_datasheet_batch as TB
-from tests import test_footprint_rulebook as RK, test_rebuild_keeps_release_1201 as RB
+from tests import test_footprint_rulebook as RK, test_rebuild_keeps_release_1201 as RB, test_release_check as RG
 from tests.fixtures_lite import lite
 
 URL = "https://maker.example/ds.pdf"
@@ -411,6 +412,19 @@ def test_a_land_that_marks_no_end_holds_a_part_with_two_named_ends():
         assert not _pinmap(plain, pins, known=False)                       # `ecadlib footprint check FILE`: no source known
     for pins in (("", ""), ("~", "~"), ("1", "2"), ("A1", "A2")):          # a resistor, a fuse, a two-way TVS
         assert not _pinmap(plain, pins, land=chip), pins
+
+
+def test_a_plan_with_no_source_is_not_asked_for_a_polarity_mark():
+    """`altium365 plan` on a person's own folder: both halves are theirs, made for one another, and it records no source."""
+    with tempfile.TemporaryDirectory() as d:
+        item = RG.make(d, kmod=_named("D_SOD-123", "SOD-123"), fp_name="SOD-123")
+        AL.write_schlib(Path(d) / item["symbol"]["file"], [AL.ic_symbol(
+            item["symbol"]["ref"], [{"num": n, "name": e, "type": "passive", "side": "left"} for n, e in (("1", "K"), ("2", "A"))],
+            footprint="SOD-123")])
+        said = lambda source: [m for _, m in RC.check_item(dict(item, source=source), d)[0] if "pinmap" in m]
+        assert not said({}) and not said(None)
+        assert not said({"symbol": "kicad:Diode:B130LAW", "footprint": "standard:Diode_SMD:D_SOD-123"})
+        assert "nothing says which end" in said({"symbol": "kicad:Diode:B130LAW", "footprint": "easyeda:C1"})[0]
 
 
 def test_the_polarity_text_a_land_prints_is_read():

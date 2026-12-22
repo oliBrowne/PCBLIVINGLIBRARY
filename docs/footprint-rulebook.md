@@ -238,8 +238,9 @@ polarity text the land prints (K, A, + or - on the silkscreen or the fab outline
 
 When a two-pin symbol names its ends (A and K, + and -) and nothing says which end pad 1 is, the part is held: an LED on a
 resistor's land, or a land drawn from a datasheet read with no polarity mark. Not asked: a symbol and land from one
-EasyEDA component or both from your own library (made for one another), and a KiCad package or connector land, whose
-pads carry the maker's own lead numbers (TO-220-2).
+EasyEDA component or both from your own library (made for one another), a KiCad package or connector land, whose
+pads carry the maker's own lead numbers (TO-220-2), and a plan that does not say where its parts came from
+(`ecadlib altium365 plan` on a folder of your own libraries).
 
 ## Altium
 

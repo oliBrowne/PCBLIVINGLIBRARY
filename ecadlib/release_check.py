@@ -724,7 +724,7 @@ def _check_item(item, base=".", rules=None):
         if kmod and text is not None:          # the rule book (footprint_rules): naming, layers, type, pin map ...
             try:
                 book = FR.check(text, filename=kmod.name, symbol_pins=pin_names if syms else None, geometry=False,
-                                source=item.get("source") or {})
+                                source=item.get("source") or None)    # (`altium365 plan` on a folder: none)
             except Exception as e:             # a rule-book crash must not hide the other rules, nor pass the part
                 book = []
                 add("files", unchecked(f"the footprint rule book ({kmod.name})", e))
