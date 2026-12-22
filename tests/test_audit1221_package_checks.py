@@ -416,7 +416,7 @@ def _read_run(tmp_path, line, addendum=""):
     from tests import test_crosscheck as TC, test_datasheet as TD, test_datasheet_batch as TB, test_librarian as TL
     url = "https://maker.example/ds.pdf"
     pins = "Pin Functions\nPIN NAME DESCRIPTION\n" + "\n".join(f"{p['num']} {p['name']} function" for p in TD.GOOD["pins"])
-    pdf = _pdf([f"{line.split(',')[5]} 3 A buck converter\nAvailable in 16-pin VQFN (RGT) and TSSOP (PW)\n"
+    pdf = _pdf([f"{line.split(',')[2]} 3 A buck converter\nAvailable in 16-pin VQFN (RGT) and TSSOP (PW)\n"
                 "RGT (VQFN, 16) 3.00 mm x 3.00 mm\nPW (TSSOP, 16) 5.00 mm x 4.40 mm", pins,
                 "RGT0016C VQFN - 1 mm max height package outline\n16 pins 0.5 pitch 3.0 x 3.0 exposed pad 1.68 x 1.68"] +
                ([addendum] if addendum else []))
@@ -434,6 +434,7 @@ def _read_run(tmp_path, line, addendum=""):
 TABLE = ("PACKAGE OPTION ADDENDUM\nOrderable Device Status Package Type Package Drawing Pins Package Qty\n"
          "TPS99130PWR ACTIVE TSSOP PW 16 2000 RoHS & Green NIPDAU Level-1-260C-UNLIM -40 to 125 99130\n"
          "TPS99130RGTR ACTIVE VQFN RGT 16 3000 RoHS & Green NIPDAU Level-2-260C-1 YEAR -40 to 125 9130")
+ROW = "\nTPS99130RGTR 16-pin VQFN exposed pad (3 mm x 3 mm)"
 
 
 @lite
@@ -443,8 +444,10 @@ def test_a_read_of_another_packages_page_is_never_released(tmp_path):
             ("U1,1,XYZ500,QFN-16,ACME,XYZ500X,Buck converter TSSOP-16", "", "BOM description names a 16-pin TSSOP"),
             ("U1,1,XYZ500,TSSOP-16,ACME,XYZ500X,Buck converter", "", "BOM footprint names a 16-pin TSSOP"),
             ("U1,1,TPS99130,QFN-16,ACME,TPS99130PWR,Buck converter", TABLE, "ordering table (page 4)"),
-            ("U1,1,TPS99130,QFN-16,ACME,TPS99130RGTR,Buck converter QFN-16", TABLE, ""),
-            ("U1,1,TPS62130,QFN-16,Texas Instruments,TPS62130RGTR,Buck converter 16-VQFN", TABLE.replace("TPS99", "TPS62"), ""),
+            ("U1,1,TPS99130,QFN-16,ACME,TPS99130RGTR,Buck converter QFN-16", TABLE + ROW, ""),
+            ("U1,1,TPS62130,QFN-16,Texas Instruments,TPS62130RGTR,Buck converter 16-VQFN", (TABLE + ROW).replace("TPS99", "TPS62"), ""),
+            # (the ordering table's own row says neither the size nor the thermal pad: it cannot tell this land from another VQFN-16's)
+            ("U1,1,TPS99130,QFN-16,ACME,TPS99130RGTR,Buck converter QFN-16", TABLE, "only this BOM says which package"),
             # (its sheet names two packages and lists this number under neither: the read is the BOM's word alone)
             ("U1,1,TPS62130,QFN-16,Texas Instruments,TPS62130RGTR,Buck converter 16-VQFN", "", "only this BOM says which package"))):
         d = tmp_path / str(i)
@@ -885,9 +888,8 @@ def test_the_apps_second_step_asks_the_datasheet_it_has_already_downloaded():
     # it looked in a folder of its own, asked the maker's site again, and held a part its sheet confirms: no network here
     from tests import test_audit1221_app_route as A, test_crosscheck as TC
     pins = "Pin Functions\nPIN NAME DESCRIPTION\n" + "\n".join(f"{p['num']} {p['name']} function" for p in A.TD.GOOD["pins"])
-    for says, status in (("in a 16-pin VQFN (3 mm x 3 mm) package\nThe exposed pad is ground", "ready"),
-                         ("in a 16-pin TSSOP package", "held")):
-        pdf = A._pdf("XYZ500PW buck converter " + says, pins, "Package outline")
+    for says, status in (("16-pin VQFN exposed pad (3 mm x 3 mm)", "ready"), ("16-pin TSSOP", "held")):
+        pdf = A._pdf("Buck converter\nOrdering information\nXYZ500PW " + says, pins, "Package outline")
         with A.app(A.BUCK, pdf, TC.first(), None, TC.check_answer()) as a:          # no listing: only the sheet can say it
             a.click()
             it = a.read()
