@@ -91,3 +91,16 @@ def test_a_page_that_says_it_draws_this_parts_pinout():
             assert bool(PD.not_alone(look, [1])) is held, (extra, share, strokes)
     finally:
         PD._strokes = old
+
+
+def test_a_caption_over_several_lines_names_every_device_it_prints():
+    """TI's newer sheets print one caption for both grades ('Figure 4-1. SN54XY125 J or W Package, / SN74XY125 D or PW
+    Package / (Top View)'): it is the second one's drawing too (SN74AHCT125PWR, held for the first name)."""
+    two = ["Figure 4-1. XY1235 J or W Package,", "XY1234 D, N, or PW Package", "(Top View)"]
+    mine = lambda lines, y, dy: [(t, 260, y - dy * i) for i, t in enumerate(lines)]
+    for y, dy in ((650, 12), (536, 12)):               # over the outline, and under it as those sheets print it
+        page = lambda lines: pdf([drawn(NAMES, title="") + mine(lines, y, dy), plain("Notes")])
+        assert ask(page(two), NAMES)["status"] == "agreed", y
+        assert ask(page([two[0].rstrip(","), two[2]]), NAMES)["status"] == "unchecked", y
+    lines = ["Pins", *two, "1", "Figure 4-2. XY1235 FK Package, (Top View)"]
+    assert PD._captions(lines) == {3: " ".join(two)}

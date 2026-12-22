@@ -536,6 +536,7 @@ def _heading_of(text, part, packages, title, labels=(), known=0, beside=""):
 
 
 HEADED = 100.0               # a name farther than this (pt) from an outline is no heading of it
+LINE_APART = 14.0            # two lines of one heading stand at most this far (pt) apart
 
 
 def _side_of(names, boxes):
@@ -544,6 +545,19 @@ def _side_of(names, boxes):
     near = lambda b, up: any(_from_box(b, ln) <= HEADED and (ln[3] > b[3] if up else ln[3] < b[1]) for ln in names)
     up, down = sum(near(b, True) for b in boxes), sum(near(b, False) for b in boxes)
     return (up > down) - (up < down)
+
+
+def _captions(lines):
+    """{place: caption} of a figure's caption printed over two to four lines that ends in the view alone ('Figure 4-1.
+    SN54XY125 J or W Package, / SN74XY125 D, DB or PW Package / (Top View)'): what the last line heads is named in the
+    others. place: the last line's."""
+    out = {}
+    for i, x in enumerate(lines):
+        if VIEW.search(x) and not re.search(r"[A-Za-z0-9]", VIEW.sub(" ", x)):
+            start = next((j for j in range(i - 1, max(i - 4, -1), -1) if re.match(_NUMBERED, lines[j], re.I)), None)
+            if start is not None and not any(VIEW.search(q) for q in lines[start:i]):
+                out[i] = " ".join(lines[start:i + 1])
+    return out
 
 
 def another_name(look, part, packages, page_list, drawn=(), labels=()):
@@ -564,8 +578,10 @@ def another_name(look, part, packages, page_list, drawn=(), labels=()):
         for p in ps:
             lines = [" ".join(x.split()) for x in text(p).splitlines()]
             heads = {x for rx in (PIN_TITLE, VIEW) for x in titles(text(p), rx)}
-            here = [_heading_of(x, part, packages, True, known=_device_names(text(p), part)[0], beside=before)
-                    for before, x in zip([""] + lines, lines) if x in heads]
+            whole = _captions(lines)
+            here = [_heading_of(whole.get(i, x), part, packages, True, known=_device_names(text(p), part)[0],
+                                beside="" if i in whole else before)
+                    for i, (before, x) in enumerate(zip([""] + lines, lines)) if x in heads]
             here = [h[what] for h in here if what in h]
             if here and what == "package":            # ('5-Pin SOT' beside 'Pin SC70 Top View')
                 here += [None for x in lines if _name_line(x) and _packages_in(x) and not another_package(x, packages)]
@@ -597,7 +613,7 @@ def another_name(look, part, packages, page_list, drawn=(), labels=()):
             near = sorted((far(box, ln), said[what] or "") for ln, said in names if what in said
                           and _from_box(box, ln) <= HEADED and not any(far(b, ln) < far(box, ln) - 0.5 for b in every))
             # (names a line apart are one heading's lines, and one that names this part is enough)
-            x = "" if any(not q[1] and q[0] <= near[0][0] + 10 for q in near) else near[0][1] if near else by_pages([page], what)
+            x = "" if any(not q[1] and q[0] <= near[0][0] + LINE_APART for q in near) else near[0][1] if near else by_pages([page], what)
             if x and not why:
                 why = say(what, x)
         whys.append(why)
