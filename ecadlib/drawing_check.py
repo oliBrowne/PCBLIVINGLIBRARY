@@ -307,7 +307,7 @@ def check(pads, drawing):
     n = drawing.get("pads_drawn")
     if not pads:
         return {"status": "unproven", "why": ["the footprint has no pads"]}
-    if n and n != len(pads):
+    if n and n != len(pads) and not drawing.get("generic"):
         return {"status": "differs", "why": [f"the drawing shows {n} pads, the footprint has {len(pads)}"]}
     best = None
     for turned in (False, True):
@@ -317,7 +317,7 @@ def check(pads, drawing):
     _, _, turned, differ, unsure = best
     if differ:
         return {"status": "differs", "why": [_said(d, pads, turned) for d in differ]}
-    if unsure or not n:
+    if unsure or not n and not drawing.get("generic"):
         return {"status": "unproven", "why": unsure or ["how many pads the drawing shows"]}
     return {"status": "agrees", "why": []}
 
@@ -327,6 +327,8 @@ TIP, HEEL, SIDE = 0.05, 0.12, 0.06    # mm a lead at the worst end of its tolera
 # how far a pad runs past the nominal lead at its outer end, inner end and both sides together, at most: a much bigger pad is
 # another package's. Of 72 KiCad lands that fit their maker's leads (2026-12-22) the largest are 0.7 (0.92 for a can's 2.6 mm
 # terminals), 0.79 and 0.95 mm
+TOE, INWARD = 0.25, 1.6               # with no printed foot length: the pad must run this far inward of the shortest lead's tip,
+                                      # and no more than INWARD beyond that
 TOE_MAX, HEEL_MAX, SIDE_MAX = 0.75, 0.85, 1.0
 EP_CLEAR = 0.1                        # mm between the board's thermal pad and the nearest lead's inner end
 
@@ -374,11 +376,13 @@ def _spacing(row, ax, dims, width):
 
 
 def _leads(pads, dims, turned):
+    """-> (how many pads a printed span reaches, what is wrong, what is open), the drawing as printed or turned."""
     bad, open_, names = [], [], ("horizontal", "vertical")
     leads, eps = [p for p in pads if not p["ep"]], [p for p in pads if p["ep"]]
     if any(any(p["hole"]) for p in leads):
-        return [], ["leads that go through the board"]
-    any_width, any_foot, seen = _range(dims, "lead_width"), _range(dims, "lead_length"), set()
+        return 0, [], ["leads that go through the board"]
+    dims = [d for d in dims if d.get("kind") != "lead_length" or d.get("value") is not None or d.get("max") is not None]
+    any_width, any_foot, seen = _range(dims, "lead_width"), _range(dims, "lead_length"), set()    # ("0.2 MIN": no length)
     drawn = lambda a: names[1 - a if turned else a]
     for ax in (0, 1):
         span = _range(dims, "lead_span", drawn(ax))
@@ -396,12 +400,14 @@ def _leads(pads, dims, turned):
             end, start = abs(p["c"][ax]) + p["s"][ax] / 2, abs(p["c"][ax]) - p["s"][ax] / 2
             if span[1] / 2 > end + TIP:
                 bad.append(f"the longest lead ends {span[1] / 2:.2f} mm from the middle, its pad {end:.2f} mm")
+            if not foot and not start + TOE <= span[0] / 2 <= start + TOE + INWARD:
+                open_.append("the length of a lead on the board")
             if span[0] / 2 < start + min((foot or (.2, .2))[0], .2):
                 bad.append(f"the shortest lead ends {span[0] / 2:.2f} mm from the middle, its pad starts at {start:.2f} mm")
             elif foot and span[0] / 2 - foot[1] < start - HEEL and span[1] / 2 - foot[0] < start - HEEL:
                 bad.append(f"the lead's foot starts {span[1] / 2 - foot[0]:.2f} mm from the middle, its pad {start:.2f} mm")
             middle = sum(span) / 4
-            if end - middle > max(TOE_MAX, .4 * sum(foot or (0, 0)) / 2) or end < middle - .01:
+            if end - middle > max(TOE_MAX, .4 * sum(foot or (0, 0)) / 2) or end < middle - TIP:
                 bad.append(f"the pad ends {end - middle:.2f} mm past the lead")
             if foot and middle - sum(foot) / 2 - start > HEEL_MAX:
                 bad.append(f"the pad starts {middle - sum(foot) / 2 - start:.2f} mm inside the lead's foot")
@@ -426,8 +432,6 @@ def _leads(pads, dims, turned):
         open_.append("the leads' overall span" if not seen else "a span for every row of leads")
     if not any_width:
         open_.append("the leads' width")
-    if not any_foot:
-        open_.append("the length of a lead on the board")
     ep = _range(dims, "exposed_size")
     if eps and not ep:
         bad.append("the footprint has a thermal pad, the drawing none")
@@ -437,7 +441,7 @@ def _leads(pads, dims, turned):
             bad.append(f"the thermal pad is {have[0]:.2f} x {have[1]:.2f} mm, the part's {ep[0]:g} to {ep[1]:g} mm")
     if ep and not eps:
         bad.append("the drawing has a thermal pad, the footprint none")
-    return list(dict.fromkeys(bad)), list(dict.fromkeys(open_))
+    return len(seen), list(dict.fromkeys(bad)), list(dict.fromkeys(open_))
 
 
 def check_leads(pads, drawing):
@@ -445,10 +449,52 @@ def check_leads(pads, drawing):
     that is not the maker's own (KiCad's, a standard one): it may draw longer or shorter pads and still be right. Same
     answers as `check`; "agrees" says the leads fit, not that the copper is the maker's."""
     n = drawing.get("pads_drawn")
-    if not pads or not n:
+    if not pads or not n and not drawing.get("generic"):
         return {"status": "unproven", "why": ["how many leads the drawing shows" if pads else "the footprint has no pads"]}
-    if n != len(pads):
+    if n != len(pads) and not drawing.get("generic"):
         return {"status": "differs", "why": [f"the drawing shows {n} leads and pads, the footprint has {len(pads)}"]}
     got = [_leads(pads, drawing.get("dims") or [], t) for t in (False, True)]
-    bad, open_ = min(got, key=lambda g: (len(g[0]), len(g[1])))
+    # the way round whose printed spans reach the most pads: the other one has nothing to say, which is not "no fault"
+    _, bad, open_ = min(got, key=lambda g: (bool(g[1] or g[2]), -g[0], len(g[1]), len(g[2])))
     return {"status": "differs" if bad else "unproven" if open_ else "agrees", "why": bad or open_}
+
+
+def _judge(pads, found, one):
+    """The best answer the drawings `found` give, and its page: a drawing that is for this part settles it; one that does
+    not say whose it is, only when it is the only one there."""
+    mine = [d for d in found if d.get("for_part") == "yes"]
+    rest = [d for d in found if d.get("for_part") not in ("yes", "no")]
+    got = [(one(pads, in_mm(d)), d.get("page")) for d in mine or rest if d.get("dims")]
+    if not got:
+        return None, None
+    best = min(got, key=lambda g: ("agrees", "differs", "unproven").index(g[0]["status"]))
+    if not mine and (len(rest) > 1 or best[0]["status"] == "differs"):   # another package's, for all it says
+        return {"status": "unproven", "why": ["the page does not say which drawing is this part's"]}, best[1]
+    return best
+
+
+def verdict(pads, drawings):
+    """What the maker's drawings (drawing_read.read) say of these pads -> {"status", "why", "page", "land", "leads"}:
+
+    maker     the pads are the maker's own printed copper
+    leads     every lead of the maker's package drawing lies on its pad (the copper is not the maker's, or none is printed)
+    differs   a lead stands off its pad, or the pads or the thermal pad are not as many
+    unproven  something was drawn, but not enough to show either
+    none      nothing was compared (no key, no PDF, no drawing): never a pass. "waiting": your assistant's answer is due
+
+    "land" and "leads" say what each kind of drawing gave on its own (agrees | differs | unproven | None: none printed)."""
+    if drawings.get("status") != "read":
+        return {"status": "waiting" if drawings.get("status") == "waiting" else "none",
+                "why": [str(drawings.get("why") or "no drawing")], "page": None, "land": None, "leads": None}
+    land, lp = _judge(pads, drawings.get("lands") or [], check)
+    leads, ep = _judge(pads, drawings.get("outlines") or [], check_leads)
+    out = {"land": land and land["status"], "leads": leads and leads["status"]}
+    if out["land"] == "agrees":
+        return dict(out, status="maker", why=[], page=lp)
+    if out["leads"] == "agrees":
+        return dict(out, status="leads", why=land["why"] if land else [], page=ep)
+    if out["leads"] == "differs":
+        return dict(out, status="differs", why=leads["why"], page=ep)
+    if land or leads:
+        return dict(out, status="unproven", why=(land or leads)["why"], page=lp if land else ep)
+    return dict(out, status="none", why=["the pages show neither the maker's land nor the package's leads"], page=None)
