@@ -526,6 +526,7 @@ def build(src, out, name="ecadlib", win_dir=None, rules=None, log=print, native=
                         check=["altium-pkg:folder"])
         res = DS.sync(src, out, "dblib", name, win_dir=win_dir, rules=rules)
         rep["sync"] = DS.summary(res)
+        rep["held_in_library"] = res.get("held_in_library") or []    # held now, delivered before: still in the DbLib
         bad = [r for r in res["results"] if r["action"] == "error"]
         rep["sync_errors"] = [f"{r['name']}: {r['detail']}" for r in bad]
         rep["recheck"] = {r["name"]: "held: " + r["detail"] for r in res["results"] if r.get("recheck")}   # held by the check again
@@ -654,6 +655,9 @@ def main(argv=None):
     if rep.get("unchecked"):
         t.note("--unchecked: these libraries were packaged as they are, not checked against any released revision",
                "package the library's plan.json (or pass --plan) for a checked package")
+    if rep.get("held_in_library"):
+        from .altium_dblib_sync import data_file_name, print_held
+        print_held(t, rep["held_in_library"], f"{a.name}.DbLib", f"{data_file_name(a.name)}.xlsx", a.src)
     if rep["sync"]:
         t.detail(f"  database library: {rep['sync']}")
     t.summary(f"{len(rep['documents'])} Altium libraries packed ({M.plural(rep['symbols'], 'symbol')}, "

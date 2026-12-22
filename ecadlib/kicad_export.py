@@ -1179,6 +1179,13 @@ def _keep_aside(out, path, rel):
     return keep
 
 
+def kept_parts(rep):
+    """The held parts an export kept as exported before, with why: [{"name", "why"}] (dblib-sync: held_in_library)."""
+    why = {s["part"]: s["why"].removeprefix("held: ") for s in rep.get("skipped") or []}
+    return [{"name": k["part"], "why": [why.get(k["part"], "see its review")]} for k in rep.get("kept") or []
+            if isinstance(k, dict) and k.get("part")]
+
+
 def _lib_record(rep):
     """What a later export (and kicad-dblib) needs of one library's export: the files written with their sha256, the
     parts with their symbol / footprint, the footprints, the plan it came from, whether it holds KiCad library content
@@ -1360,7 +1367,8 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         rep["kicad_content"] |= bool(mine.get("kicad_content")) or any(
             item_origin(it, k).startswith("kicad:") for k in ("symbol", "footprint"))
         rep["warnings"].append(f"{it['name']}: held ({'; '.join(why)}); the version exported before stays in {lib} "
-                               f"until it passes the check again{note}")
+                               f"until it passes the check again{note} (to take it out, delete {lib}.kicad_sym here and "
+                               "export again)")
         return True
 
     def fp_source(it, fpn, fnotes):

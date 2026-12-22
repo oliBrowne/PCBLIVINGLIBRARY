@@ -17,7 +17,8 @@ Folder layout (one entry per model file, the altium_lib / altium365 convention):
 Per plan item, like `altium365 push`: `held` items (release_check) are left exactly as they are; items without
 both models are `skipped`; a `ready` item is checked again here (release_check.publish_problems) and is `held` when
 its files fail the check; otherwise the row is `added`, `updated` (row fields or a model file changed) or
-`up_to_date`. Row updates merge: columns added by hand in the sheet survive, plan values win, the plan's
+`up_to_date`. A part that is not released now while an earlier run delivered its row is named with why it is held and
+how to release it or take it out (`held_in_library`): it can still be placed, and taking it out is the owner's decision. Row updates merge: columns added by hand in the sheet survive, plan values win, the plan's
 `cleared` fields are blanked. Rows and model files no longer in the plan are reported (`not_in_plan`) and only
 deleted with --prune, and only if this tool wrote them. Unchanged files are not rewritten. Model files written
 are read back with altium_lib's readers and must contain the Library Ref / Footprint Ref the row names.
@@ -915,27 +916,42 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                     "plan, or sync this plan into a library folder of its own")
         return None
 
+    def ours(pn):                                       # ecadlib's row: in the state file, or (that file lost) one this
+        return managed(pn) or (own_lg is not None and own_lg.published(pn, pub_target) is not None)    # plan published
+    still_in = []                                       # parts not released now whose row an earlier run delivered (X2)
+
+    def left_out(res, action, reasons):
+        """The part of `res` is not synced (held, or not ready). A row an earlier run delivered for it stays as it is,
+        with its files, as taking a part out of a library is the owner's decision: it is named, never passed over."""
+        res["action"], res["detail"] = action, "; ".join(reasons)
+        t = where.get(_pk(res["name"]))
+        if t is None:
+            return
+        res["table"] = t
+        if ours(res["name"]):
+            still_in.append({"name": res["name"], "table": t, "why": list(reasons)})
+            theirs = sorted(writers_of(res["name"]) - {me})
+            if theirs and me not in writers_of(res["name"]):       # delivered by another plan, which may have it released
+                still_in[-1]["from"] = plans_text(theirs)
+
     for it in items:
         t0 = sheets.get(id(it)) or table_of(it)             # Excel sheet names ignore case: Passives = passives
         res = {"name": it["name"], "action": "", "detail": "", "table": next((k for k in tables if table_key(k) == table_key(t0)), t0)}
         results.append(res)
         if it.get("status") == "held":
-            res["action"], res["detail"] = "held", "; ".join(it.get("hold_reasons") or ["release check"])
-            if _pk(it["name"]) in where:
-                res["table"] = where[_pk(it["name"])]
+            left_out(res, "held", it.get("hold_reasons") or ["release check"])
             continue
         if it.get("status") != "ready":
-            res["action"], res["detail"] = "skipped", it.get("status") or "not ready"
+            left_out(res, "skipped", [it.get("status") or "not ready"])
             continue
         missing = [k for k, _, _ in KINDS if not ((it.get(k) or {}).get("file") and (it.get(k) or {}).get("ref"))]
         if missing:                                         # "items without both models are skipped"
-            res["action"], res["detail"] = "skipped", "no " + " / ".join(missing) + " model"
+            left_out(res, "skipped", ["no " + " / ".join(missing) + " model"])
             continue
         why = RC.publish_problems(it, base, rules)          # the release check again, on the files copied now
         if why:
-            res["action"], res["detail"], res["recheck"] = "held", "; ".join(why), why
-            if _pk(it["name"]) in where:
-                res["table"] = where[_pk(it["name"])]
+            left_out(res, "held", why)
+            res["recheck"] = why
             continue
         if _CTRL.search(it["name"]):
             res["action"], res["detail"] = "error", "the part name has a control character (a line break or tab copied " \
@@ -947,10 +963,8 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
             continue
         seen[it["name"].casefold()] = it["name"]
         theirs = find(it["name"], where[_pk(it["name"])]) if _pk(it["name"]) in where else None
-        if (theirs is not None and not take_over_rows and not managed(it["name"]) and _pk(it["name"]) not in freed
-                and not (own_lg is not None and own_lg.published(it["name"], pub_target))):
-            # a row someone typed into the table: not ecadlib's to rewrite, move, mark as its own or (later) prune.
-            # ecadlib's own: a row in the state file, or (the state file lost) one this plan's ledger published here
+        if theirs is not None and not take_over_rows and _pk(it["name"]) not in freed and not ours(it["name"]):
+            # a row someone typed into the table: not ecadlib's to rewrite, move, mark as its own or (later) prune
             res["action"], res["table"] = "error", where[_pk(it["name"])]
             res["detail"] = (f"a row with the Part Number {theirs.get('Part Number')} is already in the sheet "
                              f"{res['table']} and ecadlib did not write it: the row is left as it is and this part is "
@@ -1211,7 +1225,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     tables = {t: v for t, v in tables.items() if v[1] or table_key(t) in had}  # never create an empty sheet
 
     # parts table, DbLib file, state: only rewritten when their content changes
-    out = {"results": results, "written": written, "removed": removed, "dblib": str(lib), "mode": mode,
+    out = {"results": results, "written": written, "removed": removed, "dblib": str(lib), "xlsx": str(xlsx), "mode": mode,
            "dry_run": dry_run}
     locked = []                                         # the table / DbLib files another program held open
     def put(rel, text=None, writer=None, data=None):
@@ -1306,10 +1320,42 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
               **({"writers": state["writers"]} if state.get("writers") else {})}:
         put(STATE, json.dumps(st, indent=1) + "\n")
     out["svn_url"] = url
+    if still_in:                                    # said on every run until it is released or its row is gone
+        out["held_in_library"] = still_in
+        head, lines, how = held_lines(still_in, lib, xlsx, plan if isinstance(plan, (str, Path)) else None)
+        out["held_note"] = f"{head}: {' '.join(lines)} {how[0].upper()}{how[1:]}."
+        out["warning"] = "; ".join(filter(None, [out.get("warning"), out["held_note"]]))
     if not dry_run:
         done = {r["name"] for r in results if r.get("action") in ("added", "updated", "up_to_date")}
         CG.record_publish(base, items, f"{mode}:{CG.project_key(base, to)}", ok=lambda it: it["name"] in done)
     return out
+
+
+def held_lines(parts, lib, xlsx, plan=None):
+    """What to say about parts that are not released now while the version an earlier run delivered is still in the
+    library (out["held_in_library"]) -> (headline, [a line per part], the way out)."""
+    from . import messages as M
+    from .cliutil import shell_word
+    n = len(parts)
+    head = (f"{M.plural(n, 'part')} {'is' if n == 1 else 'are'} held now, but the version delivered before is still in "
+            f"{Path(lib).name}, where it can be placed")
+    lines = [f"{p['name']} (sheet {p['table']}): " + " ".join(e["text"] for e in M.explain_all([M.STATUS.get(w, w) for w in p["why"]]))
+             + (f" The row there was released from another plan folder ({p['from']})." if p.get("from") else "")
+             for p in parts]
+    plan = f"`ecadlib review {shell_word(plan)}`" if plan else "`ecadlib review`"
+    return head, lines, (
+        f"nothing was taken out, that is your decision. To release a part, go through it with {plan} and sync again. To "
+        f"take one out, delete its row in {Path(xlsx).name} (placed parts lose their library link) and sync again; with "
+        "--prune the model files no other row uses go too")
+
+
+def print_held(t, parts, lib, xlsx, plan=None):
+    """held_lines on a terminal (term.Term t): a line per part, then the way out."""
+    head, lines, how = held_lines(parts, lib, xlsx, plan)
+    t.note(head + ":")
+    for ln in lines:
+        t.wrap(ln, 4)
+    t.wrap(f"fix: {how}", 2)
 
 
 def _drawing(path, d, ref):
@@ -1334,7 +1380,9 @@ def summary(out):
     n = {}
     for r in out["results"]:
         n[r["action"]] = n.get(r["action"], 0) + 1
-    return ", ".join(f"{v} {k}" for k, v in sorted(n.items()))
+    still = len(out.get("held_in_library") or [])
+    return ", ".join(f"{v} {k}" for k, v in sorted(n.items())) + (
+        f"; {still} held now but still in the library from before" if still else "")
 
 
 def main(argv=None):
@@ -1381,8 +1429,12 @@ def main(argv=None):
             detail = ""
         rows.append([t.status(st, r["action"]), r["table"], r["name"], detail])
     t.table(rows)
-    if out.get("warning"):
-        t.note(M.clean(out["warning"]), None)
+    still = out.get("held_in_library") or []
+    warning = (out.get("warning") or "").removesuffix(out.get("held_note") or "").removesuffix("; ")
+    if warning:
+        t.note(M.clean(warning), None)
+    if still:
+        print_held(t, still, out["dblib"], out["xlsx"], a.plan)
     if a.dry_run and not t.quiet:
         t.wrap("would write " + (", ".join(out["written"]) or "nothing"), 0)
     if a.svn and not a.dry_run:

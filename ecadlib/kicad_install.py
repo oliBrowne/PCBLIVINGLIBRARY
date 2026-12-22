@@ -297,6 +297,18 @@ def library(lib_dir, name=None):
     return d, lib
 
 
+def held_parts(folder, lib):
+    """(the names of the parts of an exported library that kicad-export left in it while they are held: exported
+    before, or written with --include-held; the plan it came from), read from its kicad_export.json; ([], "") without one."""
+    try:
+        rep = json.loads((Path(folder) / "kicad_export.json").read_text(encoding="utf-8"))
+        rec = (rep.get("libraries") or {}).get(lib) or (rep if rep.get("library") == lib else {})
+        names = [p["part"] for p in (rec.get("kept") or []) + [p for p in rec.get("parts") or [] if p.get("held")]]
+        return sorted(set(names)), str(rec.get("plan") or "")
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return [], ""
+
+
 def model_paths(folder, lib):
     """{footprint: [model paths]} of the library's footprints."""
     out = {}
@@ -344,6 +356,12 @@ def install(lib_dir, name=None, kicad=None, var=None, dry_run=False, uninstall=F
         except ValueError as e:
             v["status"] = f"not changed: {e}"
     if not uninstall and folder.is_dir():
+        held, plan = held_parts(folder, lib)
+        if held:                               # held now, but in the library KiCad gets: said, as kicad-export says it
+            from .cliutil import shell_word
+            rep["warnings"].append(f"held now, but still in this library from before: {', '.join(held)}. `ecadlib review"
+                                   f"{' ' + shell_word(plan) if plan else ''}` says why each is held and releases it; to "
+                                   f"take them out, delete {lib}.kicad_sym here and run kicad-export again")
         paths = [m for ms in model_paths(folder, lib).values() for m in ms]
         if any(m.startswith("${KIPRJMOD}") for m in paths):
             rep["warnings"].append(f"the footprints' 3D models point at ${{KIPRJMOD}}/..., which only resolves inside the "
