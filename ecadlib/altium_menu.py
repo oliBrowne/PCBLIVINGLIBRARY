@@ -2087,10 +2087,37 @@ def _put_in_outcome(job, w):
                        "again with this job.")
 
 
+def _ask_put_in(ws, cfg, req, bom):
+    """An assistant's job builds into the person's Altium library folder, and a DbLib Altium already has shows the new
+    parts at once: their yes on the ecadlib page (confirm.ask_install) comes before the job is made. Bound to the part
+    number or the BOM's content, the library's name and its folder."""
+    from . import confirm as CF
+    if not CF.caller():
+        return
+    import hashlib
+    lib, name = Path(cfg["library"]).resolve(), cfg["name"]
+    writes = [f"{name}.DbLib", f"{name}.csv", f"{name}.xlsx", "SchLib/*", "PcbLib/*", f"{name}.LibPkg", f"{name}_Install.*",
+              f"{name}_build.*"]
+    what = f"the part {req['mpn']}" + (f" by {req['manufacturer']}" if req.get("manufacturer") else "") if req.get("mpn") \
+        else f"the parts of {bom}"
+    CF.ask_install(ws.root, "altium_put_in",
+                   {"tool": "altium_put_in", "to": str(lib), "name": name, "mpn": req.get("mpn") or "",
+                    "manufacturer": req.get("manufacturer") or "", "bom": bom, "writes": writes,
+                    "bom_sha256": hashlib.sha256(Path(req["project"]).read_bytes()).hexdigest() if bom else ""},
+                   {"what": f"Put {what} into the Altium library {name} in {lib}", "writes": [str(lib / w) for w in writes],
+                    "also": ["ecadlib looks the parts up and builds them after your yes. Only parts that pass its checks "
+                             "go in; held parts stay out.",
+                             "Also in that folder: ALTIUM_README.txt, NOTICE.txt, altium_pkg.json, ecadlib_sync.json, "
+                             ".ecadlib_owner.json and the lock file .ecadlib/sync.lock.",
+                             "If Altium already uses this library, it shows the new parts at once. Altium asks you "
+                             "again before it installs the library."]}, dry_run=False)
+
+
 def put_in(ws, mpn="", bom="", manufacturer="", job="", nt=None, settings=None, run=None, wake_fn=None, now=None):
     """MCP altium_put_in: hand a part (mpn: the dialog's add-part) or a BOM in the MCP workspace (bom: its fill) to the
     Altium running on this PC, through the installed ecadlib menu's own job mechanism. The job runs here as `run-job`
-    runs it (the menu's workspace and library folder, no paid model); when Altium has something to install, the job
+    runs it (the menu's workspace and library folder, no paid model), only after the person's yes on the ecadlib page
+    (_ask_put_in: it writes their library folder); when Altium has something to install, the job
     is left as Keep working leaves it and wake asks the running Altium to run FinishBackgroundJob, which asks the
     person before it builds and installs anything. job= asks Altium again about a job this made. Windows only; never
     starts Altium, never releases to Altium 365, never installs a library from Python. -> {"status", "message", ...}."""
@@ -2139,6 +2166,7 @@ def put_in(ws, mpn="", bom="", manufacturer="", job="", nt=None, settings=None, 
             if not p.is_file():
                 raise ValueError(f"bom {bom[:80]!r}: no such file in the workspace")
             req.update(title="Fill the library", project=str(p))
+        _ask_put_in(ws, cfg, req, bom)
         d = _new_job(here, now)
         write_result(d / "request.ini", req, section="request")      # UTF-16 with a BOM, as TIniFile reads it
         res = run(d)

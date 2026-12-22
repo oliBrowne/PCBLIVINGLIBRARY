@@ -45,6 +45,7 @@ import argparse, csv, json, os, re, struct, sys
 from pathlib import Path, PureWindowsPath
 
 from . import sheetsafe as SS
+from .fsutil import network_path
 
 try:
     from . import rules as RU
@@ -353,11 +354,13 @@ def read_prjpcb(path, root=None):
             variants.append({"name": d.get("Description") or name, "unique_id": d.get("UniqueId", ""),
                              "allow_fabrication": d.get("AllowFabrication", "") == "1", "variations": vs, "param_variations": pvs})
     sch, bom, missing, dev_missing = [], [], [], []
+    # an uploaded project's \\host\share\x.SchDoc is outside: said without asking that computer (Windows would sign in to it)
+    elsewhere = lambda rel: root is not None and network_path(rel)
     for rel in docs:
         ext = PureWindowsPath(rel).suffix.lower()
         if ext not in SCH_EXT + BOM_EXT:
             continue
-        f = _inside(_find_file(path.parent, rel), root)
+        f = None if elsewhere(rel) else _inside(_find_file(path.parent, rel), root)
         if f is None:
             missing.append(rel)
         elif not any(Path(f).resolve() == Path(x).resolve() for x in sch + bom):   # listed twice (X.SchDoc, .\x.schdoc):
@@ -365,7 +368,7 @@ def read_prjpcb(path, root=None):
     for rel in devs:
         if PureWindowsPath(rel).suffix.lower() not in SCH_EXT:
             continue
-        f = _inside(find_device_sheet(path.parent, rel, [] if root is not None else None), root)
+        f = None if elsewhere(rel) else _inside(find_device_sheet(path.parent, rel, [] if root is not None else None), root)
         if f is None:
             dev_missing.append(rel)
         elif not any(Path(f).resolve() == Path(x).resolve() for x in sch):
@@ -859,10 +862,10 @@ def write_bom_csv(groups, out, variants=()):
 
 
 # ---------------------------------------------------------------- where-used
-def find_projects(dirs):
+def find_projects(dirs, root=None):
     """Every .PrjPcb under dirs; loose .SchDoc files (not listed by a project and with no .PrjPcb in their folder or
-    the folders above it, up to the scanned one) count as one-sheet projects."""
-    found, loose, claimed = [], [], set()
+    the folders above it, up to the scanned one) count as one-sheet projects. root: as load_project's, for a project in it."""
+    found, loose, claimed, fence = [], [], set(), root
     for d in dirs:
         d = Path(d)
         if d.is_file():
@@ -877,7 +880,7 @@ def find_projects(dirs):
                 found.append(p)
                 prj_dirs.add(p.parent.resolve())
                 try:
-                    claimed |= {Path(s).resolve() for s in read_prjpcb(p)["schdocs"]}
+                    claimed |= {Path(s).resolve() for s in read_prjpcb(p, _inside(p, fence) and fence)["schdocs"]}
                 except (OSError, ValueError):
                     pass
         root = d.resolve()
@@ -933,7 +936,7 @@ def where_used(dirs, part=None, plan=None, libs=(), a365=None, lifecycle=None, r
     from .kicad_index import norm_mpn
     from .lifecycle import SEVERITY, normalise
     projects, warnings, parts = [], [], {}
-    for f in find_projects(dirs):
+    for f in find_projects(dirs, root):
         try:
             prj = load_project(f, rules, root if _inside(f, root) else None)    # a project in root stays in it
         except Exception as e:

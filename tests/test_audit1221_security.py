@@ -584,7 +584,7 @@ def test_a_table_ecadlib_wrote_does_not_make_somebody_elses_link_the_persons(tmp
     """What ecadlib writes in its workspace, given back to it as a BOM. export_parts puts the links of an assistant's BOM and
     of a part search in one table; the Altium menu fills the library from project_bom's table of the person's own project."""
     import base64, requests
-    from ecadlib import bom_triage as T, datasheet as D
+    from ecadlib import bom_triage as T, datasheet as D, ds_assistant as DA
     from ecadlib.app import Workspace
     from tests.test_altium_project import comp, write_schdoc
     monkeypatch.setattr(requests.sessions.Session, "send",
@@ -605,11 +605,13 @@ def test_a_table_ecadlib_wrote_does_not_make_somebody_elses_link_the_persons(tmp
     up = _run_over_mcp(ws, "upload_bom", {"filename": "board.SchDoc", "content_base64": base64.b64encode(sheet.read_bytes()).decode()})["bom"]
     assert theirs(ws.project_bom(str(sheet))["csv"]) and theirs(_run_over_mcp(ws, "project_bom", {"project": str(sheet)})["csv"])
     assert not theirs(ws.project_bom(up)["csv"]) and not theirs(_run_over_mcp(ws, "project_bom", {"project": up})["csv"])
-    # the person's own files, wherever they lie; and a Mac's other spelling of an assistant's folder
+    # the person's own files, wherever they lie; a Mac's other spelling of a folder; and a file marked as an assistant's
     for own, f in ((True, "a.csv"), (True, "uploads/a.csv"), (True, "uploads/20260101-000000-abcdef/a.csv"), (True, "boards/reports/a.csv"),
-                   (False, "uploads/20260101-000000-ABCDEF-Assistant/a.csv"), (False, "Reports/parts_a.csv"), (False, "librarian/a/triage.csv")):
+                   (False, "uploads/20260101-000000-abcdef/b.csv"), (False, "Reports/parts_a.csv"), (False, "librarian/a/triage.csv")):
         (ws.root / f).parent.mkdir(parents=True, exist_ok=True)
         (ws.root / f).write_text(bom, encoding="utf-8")
+        if f.endswith("b.csv"):
+            DA.mark_bom(ws.root / f)
         assert theirs(f) == own, f
 
 
