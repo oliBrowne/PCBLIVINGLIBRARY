@@ -45,7 +45,7 @@ one the first read built, so a part this check cannot judge is no worse off than
 """
 import base64, hashlib, json, re
 
-from .crosscheck import names_agree, numbered, Unavailable, PORT_BIT
+from .crosscheck import names_agree, numbered, Unavailable, MINUS, PORT_BIT
 
 MODES = ("auto", "off")
 MAX_PAGES = 3
@@ -1381,6 +1381,15 @@ def _wanted(mapping, pins, named):
     return out, names, kept
 
 
+def _signed(name):
+    """eval.score.norm_name(), with the minus sign that begins or ends a name kept: norm_name() drops it, so an op
+    amp's -IN was looked for as IN and its V- as V, and any 'input' of the page was a copy of it."""
+    from .eval.score import norm_name
+    s = str(name or "").strip().translate(MINUS)
+    n = norm_name(s)
+    return n + "-" if n and len(s) > 1 and (s[0] == "-") != (s[-1] == "-") else n
+
+
 def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False, trace=None, pins=None,
                  bars_of=None):
     """None when the PDF's own text layer places the drawing's names by their pin numbers, else why not. The page's
@@ -1412,11 +1421,11 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     from .eval.score import norm_name, WORDS
     n = len(mapping)
     first = lambda s: re.split(r"[\s\[(]", str(s).strip())[0]
-    named = {num: {norm_name(first(s)), norm_name(first(s).rsplit("_", 1)[0])} for num, s in mapping.items()
+    named = {num: {_signed(first(s)), _signed(first(s).rsplit("_", 1)[0])} for num, s in mapping.items()
              if str(s or "").strip() and not numbered(num, s)}     # "PC14-OSC32_IN": the "_IN" may be its own word
     # a multi-function label ("(PCINT3/XTAL1/CLKI/OC1B/ADC3) PB3"): the functions no other pin's label lists, each a
     # word of its own in the text layer (the label as a whole is none)
-    alts = {num: {norm_name(x) for x in _alternates(s)} - {""} for num, s in mapping.items() if num in named}
+    alts = {num: {_signed(x) for x in _alternates(s)} - {""} for num, s in mapping.items() if num in named}
     owns = {}
     for num, mine in alts.items():
         if len(mine) > 1:
@@ -1435,7 +1444,7 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
         bars_of = PO.page_bars if words_of is None else (lambda data, page: {})
     confirmed, conflict, partial, doubt, stray, unread = None, None, None, None, None, None
     for page in page_list:
-        raw = (words_of or page_words)(data, page)
+        raw = [(str(w[0]).translate(MINUS), *w[1:]) for w in (words_of or page_words)(data, page)]
         numw = [w for w in raw if w[0].isdecimal() and int(w[0]) >= 1]
         nums = [w[:3] for w in numw]
         whole = whole_drawings(nums, n, dual, quad)
@@ -1460,11 +1469,11 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
         for w in spans:
             if w[0].isdecimal():
                 continue
-            word, funcs = norm_name(w[0]), None
+            word, funcs = _signed(w[0]), None
             # a word that spells a pin out ('Ground' for GND). Written with a capital it is that pin's word through
             # the punctuation glued to it too ('Input,', '(Ground)', 'Output:': the name reader keeps the comma, so
             # the word was no pin word at all); read that way it may only object (second review 2026-12-09)
-            spelled = WORDS.get(plain(w[0]))
+            spelled = None if word.endswith("-") else WORDS.get(plain(w[0]))
             capital = spelled is not None and next((c.isupper() for c in w[0] if c.isalpha()), False)
             through = capital and word != spelled
             if through:
@@ -1475,7 +1484,7 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                     if num not in owns:
                         continue
                     if funcs is None:                  # "(PCINT3/XTAL1/CLKI/OC1B/ADC3)": one word, its own functions
-                        funcs = {norm_name(a) for a in _alternates(w[0])}
+                        funcs = {_signed(a) for a in _alternates(w[0])}
                     if not owns[num] & funcs:
                         continue
                 elif spelled is not None and (through or plain(w[0]) not in spelt[num]):
