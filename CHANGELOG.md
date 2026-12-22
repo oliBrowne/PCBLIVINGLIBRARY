@@ -461,6 +461,10 @@ a minor release may change command-line options and file formats.
   taken as missing. Both now try again.
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
   (the file with its key was gone before the old server was). The key now stays in place through the move.
+- A KiCad symbol matched by its name and a suffix no longer brings its sister part's footprint: when the datasheet's
+  ordering table lists the two part numbers with different outline numbers or drawing codes, the part is held and the line
+  names both (NXP PCA9306DP is SOT505-1, PCA9306DP1 is SOT505-2, 0.9 mm narrower; the part search calls both "8-TSSOP", so
+  PCA9306DP1,125 was released on the wrong one). A suffix that the table gives no other package holds nothing.
 
 ## [0.4.2] - 2026-12-21
 
