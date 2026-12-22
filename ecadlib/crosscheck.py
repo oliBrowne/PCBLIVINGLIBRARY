@@ -2159,7 +2159,12 @@ def report_md(rec):
             out.append("")
         if c.get("agreed"):
             out.append(f"  agreed: {', '.join(LABEL.get(f, f) for f in c['agreed'])}{_turned(c)}")
-        out += [f"  set aside: {t}" for t in c.get("tie_breaks") or []]
+        out += [f"  set aside: {t}" for t in c.get("tie_breaks") or []] + [f"  note: {t}" for t in c.get("notes") or []]
+        if c.get("pads_by_place"):
+            out.append(f"  note: the land drawing's pads were compared by place ({c['pads_by_place']})")
+        if c.get("pads_unnumbered"):
+            out.append("  note: the second read gives every pad the same place and size, but the land drawing prints no "
+                       "pad numbers, so which pad is which pin was not compared")
     out += pins
     open_ = rec.get("uncompared") or rec.get("unresolved")
     if open_:

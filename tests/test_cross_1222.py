@@ -315,3 +315,13 @@ def test_a_name_that_contradicts_the_reads_own_tab_picks_no_table():
     assert any(c["source"] == "standard table" for c in cc["checks"]), cc
     cc, _ = run(SOT, pins, ans)
     assert not any(c["source"] == "standard table" for c in cc["checks"]), cc
+
+
+def test_the_review_says_what_was_compared_by_place_and_what_was_not():
+    choke = dict(IND, pin_count=4, pad_table=FOUR, body_length=2.0, body_width=1.2)
+    dims = {"body_length": 2.0, "body_width": 1.2}
+    cc, _ = run(choke, (), lambda pads: message("custom", 4, dims, (), blank(FOUR)))
+    assert "which pad is which pin was not compared" in "\n".join(CC.report_md(cc))
+    cc, _ = run(IND, (), lambda pads: message("chip", 2, IND_DIMS, (), two(1.075, 1.15, 3.3, ("", ""))))
+    text = "\n".join(CC.report_md(cc))
+    assert "compared by place" in text and "a word only, every pad agrees" in text, text
