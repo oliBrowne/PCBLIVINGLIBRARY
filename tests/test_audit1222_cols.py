@@ -4,7 +4,7 @@ Plain functions, no pytest needed: python3 -m tests.run_all test_audit1222_cols"
 import csv
 import io
 
-from ecadlib import bom_triage as T
+from ecadlib import bom_triage as T, librarian as L, mpn_decode as MD
 from tests.fixtures_lite import lite
 from tests.test_audit1221_bom_values import C, R, _run, _why
 
@@ -96,6 +96,82 @@ def test_a_part_with_a_body_size_as_its_number_is_held_as_with_an_empty_cell(tmp
     assert _part(tmp_path, "R1", "10k", R, "0603")[0] == _part(tmp_path, "R1", "10k", R, "1.6x0.8mm")[0] == "ready"
     assert _part(tmp_path, "R1", "10k", R, "RC0603FR-0710KL")[0] == "ready"
     assert _part(tmp_path, "C1", "10uF", "C_0805_2012Metric", "CL21A106KQCLNNC")[2]["Manufacturer Part Number"] == "CL21A106KQCLNNC"
+
+
+# ------------------------------------------------------------------ 3. a rating or a power, whatever its title
+
+WEAK = "CL21A106KQCLNNC"                                       # 10 uF 6.3 V X5R 0805
+C0805 = "C_0805_2012Metric"
+
+
+def _asks(kind, value, mpn="", desc="", land="", **cells):
+    """The hold of one line, by its part number's code (mpn_decode.fill_lines) or by its size (librarian.rating_clash)."""
+    ln = {"designator": f"{kind}1", "value": value, "mpn": mpn, "description": desc, "footprint": land,
+          "other_cells": " | ".join(f"{k}: {v}" for k, v in cells.items())}
+    MD.fill_lines([ln])
+    folder = {"R": "Components/Resistors", "C": "Components/Capacitors"}[kind]
+    item = {"folder": folder, "parameters": [{"name": "Manufacturer Part Number", "value": mpn}]}
+    return ln.get("bom_hold") or L.rating_clash(item, ln, {}, {"footprint": {"source": f"standard:Resistor_SMD:{land}"}}) or ""
+
+
+def test_a_voltage_or_a_dielectric_is_a_rating_under_any_title():
+    for title in ("Vdc", "V", "VDC", "Vmax", "Max V", "V_max", "Vrated", "Umax", "Spannung", "Nennspannung", "Tension", "Tensi\u00f3n", "Voltaje", "WV",
+                  "Spec", "Comments", "Parameter 3", "\u8010\u538b"):
+        for cell in ("50V", "50 V", "50VDC", "50 WV", "must be 50V", "min. 50 V", "\u226550V", "at least 50V", "50V or higher", "50V X5R 20%",
+                     "50 volts minimum", "Vmin=50V", "use 50V"):
+            why = _asks("C", "10uF", WEAK, **{title: cell})
+            assert "50 V" in why and "6.3 V" in why and title in why, (title, cell, why)
+        for cell in ("6.3V", "6V3", "4V", "X5R", "6.3V X5R 20%", "", "-", "n/a", "see note", "3.3V rail"):
+            assert not _asks("C", "10uF", WEAK, **{title: cell}), (title, cell)
+    for cell in ("VDD_12V", "next to the 50V rail", "replaces the 50V part", "50V tolerant input", "C5 is the 50V one"):       # a note about something else
+        assert not _asks("C", "10uF", WEAK, Comments=cell), cell
+    for title in ("Vdc", "V", "Vmax", "Umax", "Spannung", "Tension"):                  # a bare number there is volts
+        assert "50 V" in _asks("C", "10uF", WEAK, **{title: "50"}) and not _asks("C", "10uF", WEAK, **{title: "6.3"}), title
+    for title in ("TC", "Type", "Material", "Spec", "Dielektrikum"):
+        assert "X7R" in _asks("C", "10uF", WEAK, **{title: "X7R"}) and not _asks("C", "10uF", WEAK, **{title: "Y5V"}), title
+    for value in ("10uF 50WV", "10u 50V", "10u 50", "10uF/50", "10uF 50VDC"):
+        assert "50 V" in _asks("C", value, WEAK), value
+    for value in ("10uF 6.3WV", "10u 10", "10uF 20", "10u 5", "10uF 0805", "10uF", "10u/6.3"):
+        assert not _asks("C", value, WEAK), value
+    for title, cell in (("Old Voltage", "50"), ("Alternate", "50V"), ("Qty per 100", "50"), ("Rail", "12V"), ("Net", "12V"), ("Net1", "12V"), ("Hardware V", "50")):
+        assert not _asks("C", "10uF", WEAK, **{title: cell}), title                     # another part's, the circuit's, or no rating
+
+
+def test_a_power_the_resistor_does_not_have_is_held():
+    small = "RC0603FR-0710KL"
+    for value, cells in (("10k 1W", {}), ("10k/1W", {}), ("10k_1W", {}), ("10k", {"P(W)": "1"}), ("10k", {"Rated Power": "1"}), ("10k, 1/2W", {}), ("10k 0,25W", {}), ("10k 500mW", {}), ("10k", {"Power": "1W"}), ("10k", {"Power": "1"}),
+                         ("10k", {"Power (mW)": "500"}), ("10k", {"Wattage": "1/4"}), ("10k", {"Watt": "0.25"}), ("10k", {"Leistung": "0,5 W"}), ("10k", {"Spec": "1W"}),
+                         ("10k", {"P": "1/2W"}), ("10k", {"Comments": "must be 1W"})):
+        why = _asks("R", value, small, land=R, **cells)
+        assert " W " in why and "0.1 W" in why and small in why, (value, cells, why)
+    for value, cells in (("10k 0.1W", {}), ("10k", {"Power": "0.1W"}), ("10k", {"Power": "1/10W"}), ("10k", {"Power": "100mW"}), ("10k", {"Power": "0.1W, 1/10W"}),
+                         ("10k", {"Power (mW)": "63"}), ("10k", {"Power": "0.1"}), ("10k", {"Function": "gate of the 5W LED"}), ("10k", {"Comments": "0.02W used"}),
+                         ("10k", {"Power": "yes"}), ("10k", {"Power supply": "12"}), ("10k", {"Low power": "1"}), ("10k", {"W": "1"})):
+        assert not _asks("R", value, small, land=R, **cells), (value, cells)
+    for mpn, value, power in (("ERJ-PA3J103V", "10k", "1/4W"), ("CRCW080522R0FKEAHP", "22R", "0.5W"), ("RC2512FK-7W100RL", "100R", "2W"), ("ERJ-2RKF1002X", "10k", "0.1W"),
+                              ("CRCW2512200RFKEGHP", "200R", "1.5W"), ("ERJ-8CWFR020V", "20mR", "1W"), ("0603WAF1002T5E", "10k", "0.1W"), ("RC0402FR-0710KL", "10k", "0.0625W")):
+        assert not _asks("R", value, mpn, Power=power), (mpn, power)
+    for value, land, power in (("10k", R, "5W"), ("10k", R, "1W"), ("10k", "R_0402_1005Metric", "1W"), ("0R1", "R_0805_2012Metric", "2W"), ("10R", "R_1206_3216Metric", "2.4W")):
+        why = _asks("R", f"{value} {power}", land=land)
+        assert power[:-1] + " W" in why and land.split("_")[1] in why, (land, power, why)
+        assert _asks("R", value, land=land, Power=power), (land, power)
+    assert "5 W" in _asks("R", "10k 5W", "XYZ1234567", land=R) and not _asks("R", "10k 0.6W", "XYZ1234567", land=R)      # a number no code reads
+    for value, land, power in (("10k", R, "1/4W"), ("10R", "R_0402_1005Metric", "0.25W"), ("2mR", "R_2512_6332Metric", "3W"), ("1k", "R_2512_6332Metric", "2W"),
+                               ("50mR", "R_1206_3216Metric", "1W"), ("10k", "R_0805_2012Metric", "1/2W"), ("10k", "R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal", "5W"),
+                               ("10k", "R_0402_1005Metric", "R1/4W")):
+        assert not _asks("R", value, land=land, Power=power), (land, power)
+    assert not _asks("R", "10k", land=R, desc="Series resistor for the 5W LED") and _asks("R", "10k", land=R, desc="RES 10K 5W 5%")
+
+
+@lite
+def test_a_part_worse_than_its_line_is_held_whole(tmp_path):
+    for args, cells, want in ((("C1", "10uF", C0805, WEAK), {"Vdc": "50V"}, "6.3 V"), (("C1", "10uF 50WV", C0805, WEAK), {}, "6.3 V"), (("C1", "10uF", C0805, WEAK), {"Material": "X7R"}, "X5R"),
+                              (("R1", "10k 1W", R, "RC0603FR-0710KL"), {}, "0.1 W"), (("R1", "10k 5W", R, ""), {}, "0603"), (("R1", "10k", R, ""), {"Power": "1W"}, "0603")):
+        status, why, *_ = _part(tmp_path, *args, **cells)
+        assert status == "held" and want in why, (args, cells, why)
+    for args, cells in ((("C1", "10uF", C0805, WEAK), {"Vdc": "6.3V", "TC": "X5R"}), (("R1", "10k 0.1W", R, "RC0603FR-0710KL"), {}), (("R1", "10k", R, ""), {"Power": "1/10W"}),
+                        (("R1", "10k 1/4W", "R_1206_3216Metric", ""), {})):
+        assert _part(tmp_path, *args, **cells)[0] == "ready", (args, cells)
 
 
 if __name__ == "__main__":

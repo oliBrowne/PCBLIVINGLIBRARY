@@ -387,6 +387,10 @@ CODES = {
                                "Pick a part that is rated as the line asks, or fix the BOM line.",
                                [r"^(?:verify: )?rating: .+? asks for (?P<ask>.+?) but the part search's part \(.*\) is "
                                 r"(?P<have>.+?): the part is worse than the line asks for"]),
+    "librarian.size_power": ("The BOM line asks for {ask}, but the best chip resistor of size {size} is {have}.",
+                             "Check the size and the power of the resistor, then fix the BOM line or give its part number.",
+                             [r"^(?:verify: )?rating: .+? asks for (?P<ask>.+?) but the best chip resistor of its size (?P<size>\d+) is "
+                              r"(?P<have>.+?): the part is worse than the line asks for"]),
     "librarian.kind_word_clash": ("The part is filed under {cat}, but the {where} calls it a {said}.",
                                   "Check which part the BOM line is, then fix its value or description.",
                                   [r"^(?:verify: )?part kind: filed under (?P<cat>\w+) but the (?P<where>BOM description|part "

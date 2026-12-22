@@ -226,23 +226,69 @@ NAMES_A_VALUE = {
 }
 
 
-# a column that states a rating by its header: its cell is asked of the part as the Value and the description are
-_RATING_HEADER = re.compile(r"(?<![a-z])(?:volt\w*|rating|rated|tol|tolerance|dielectric|temp\w* (?:char|coef)\w*|tempco)(?![a-z])")
+# a column that states a rating by its header (as bom_triage._fold writes it): its cell is asked of the part as the Value
+# and the description are. Any other column's is when it holds a rating and nothing else (_only_a_rating)
+_VOLT_HEADER = r"volt\w*|\w*spannung|tension\w*|^(?:(?:max|min|rated|nom|work\w*|dc) ?)?(?:v|u|wv) ?(?:dc|ac|max|min|nom|rated|r|n)?(?: v)?$"
+_WATT_HEADER = (r"^(?:(?:max|min|rated|nom\w*) ?)?(?:power|pwr|watt\w*|p(?= m? ?w$)|\w*leistung|puissance|potencia|potenza)"
+                r"(?: (?:rat\w+|diss\w*|max|nom\w*|m|m?w|watts?))*$")                      # (not 'Power supply', 'Low power')
+_RATING_HEADER = re.compile(rf"(?<![a-z])(?:{_VOLT_HEADER}|{_WATT_HEADER}|rating|rated|tol|toler\w*|dielectric|temp\w* (?:char|coef)\w*|tempco)(?![a-z])")
+_WATTS = re.compile(r"(?i)(?<![A-Za-z\d.,])(?<!\d/)(?<!\d/ )(?:(\d+) ?[/\u2044] ?)?(\d+(?:[.,]\d+)?) ?(m?)W(?:atts?)?(?![\w/])")   # 1/4W, 250 mW, 10/2.4W
+# the watts of a chip resistor by its size: an ordinary one, the best film chip sold, the best of all (metal strip, made
+# below 1 ohm, and ceramics of their own). An 0402 is sold as 1/16 W and as 0.1 W, and lists mix the two: 0.1
+CHIP_WATTS = {"0201": (.05, .1, .2), "0402": (.1, .25, .5), "0603": (.1, .4, 1), "0805": (.125, .65, 1.5), "1206": (.25, 1, 3),
+              "1210": (.5, 1.5, 3), "2010": (.75, 1.5, 3), "2512": (1, 3, 7)}
+# the series with the ordinary power of their size. UNI-ROYAL writes the power in the number (0603WAF1002T5E: A is 0.1 W)
+_ORDINARY = re.compile(r"(?:RC|AC|AF)\d{4}[A-Z]{2}-(?:07|10|13)|RT\d{4}[A-Z]{3}(?:07|10|13)|RC\d{4}[BDFGJ]\w+CS$|CRCW(?!.*HP$)|RMCF|CR\d{4}-|MCR|"
+                       r"ERJ-?(?:1G|2G|2R|3G|3E|6G|6E|8G|8E|14[NY]|1T)")
+_ROYAL_WATTS = {"M": .05, "G": .1, "A": .1, "8": .125, "4": .25, "2": .5}
+
+
+def chip_watts(mpn, part):
+    """The watts of the chip resistor a part number names (part: its decode), None when its series is none of the ordinary ones."""
+    mpn = str(mpn or "").strip().upper()
+    if not part.get("value"):                                     # a jumper has none
+        return None
+    royal = re.match(r"\d{4}W([MGA842])", mpn)
+    if royal:
+        return _ROYAL_WATTS[royal.group(1)]
+    return CHIP_WATTS[part["size"]][0] if _ORDINARY.match(mpn) and part.get("size") in CHIP_WATTS else None
+
+
+# a title that names a place in the circuit: '12V' under Net is the net's voltage, no rating of the part
+_CIRCUIT_HEADER = re.compile(r"\b(?:net|rail|signal|node|function|circuit|sheet|block|section|group|module|page)s?\d*\b")
+# the words a note asks for a rating with ('must be 50V', 'min. 50 V or higher')
+_ASKING = frozenset("must should has have to be min minimum at least rated rating or higher more better above needs need required use only type "
+                    "volts volt voltage dc ac working wv vmin vmax watts watt power dielectric".split())
+
+
+def _only_a_rating(cell, kind):
+    """The cell holds a capacitor's voltage or dielectric, or a resistor's power, and nothing that says it is about something
+    else than the part ('50V', 'X7R 10%', 'must be 50V'; not '3.3V rail'): a rating whatever its title (audit 2026-12-22, P2)."""
+    from . import stdparts as SP
+    says = ratings_in(cell, "", kind)
+    toks = [x.strip(".,<>=\u2265!") for x in SP._SPLIT.split(SP._GLUE_UNIT.sub("", str(cell)))]
+    return bool(says.get("watts") if kind == "R" else says["volts"] or says["diel"]) and all(
+        not x or SP._UNDERSTOOD.fullmatch(x) or x.lower() in _ASKING or re.fullmatch(r"(?i)\d+(?:[.,]\d+)?WV(?:DC)?", x) for x in toks)
 
 
 def ratings_in(text, header="", kind="C"):
     """{"volts": the lowest voltage, "tol": the widest tolerance in percent, "diel": the lowest ceramic class} a text
-    names, each only when it names one ('10uF 6V3 X5R +-10%'); a bare number or letter under a Voltage / Tolerance header is one."""
+    names, each only when it names one ('10uF 6V3 X5R +-10%'), and for a resistor "watts", the lowest power; a bare number or
+    letter under a Voltage / Tolerance / Power header is one."""
+    from .bom_triage import _camel_header, _fold
     from .change_diff import electrical_facts, unpack
     text, head = str(text or "").strip(), str(header or "").lower()
+    title = _fold(_camel_header(header))
+    if kind == "R" and re.search(rf"(?<![a-z])(?:{_WATT_HEADER})(?![a-z])", title) and re.fullmatch(r"\d+(?:[.,]\d+)?(?: ?/ ?\d+)?", text):
+        text += "mW" if re.search(r"(?<![a-z])mw(?![a-z])", head) else "W"
     if re.fullmatch(r"[±+\-/ ]*\d+(?:[.,]\d+)?", text):
         n = float(re.sub(r"[^\d.]", "", text.replace(",", ".")))
-        if "volt" in head:
+        if re.search(rf"(?<![a-z])(?:{_VOLT_HEADER})", title):
             text += "V"
         elif re.search(r"(?<![a-z])tol", head):       # Excel stores 5% as 0.05; a resistor's 0.1, 0.25 and 0.5 are percents
             text = f"{n * 100 if 0 < n < 1 and '%' not in head and not (kind == 'R' and n in (0.1, 0.25, 0.5)) else n:g}%"
     text = re.sub(r"(?i)(?<![a-z\d.,])(\d+)v(\d{1,3})(?![a-z\d%])", r"\1.\2V", unpack(text))      # 6V3, not '50V10%' or '50V0603'
-    text = re.sub(r"(?i)(\d\s*k?)v(?:olts?)?(?=(?:dc|ac)?(?![a-z\d]))", r"\1V", text)            # 50v, 16 volts
+    text = re.sub(r"(?i)(\d\s*k?)(?:v(?:olts?)?|w\.?v)(?=(?:dc|ac)?(?![a-z\d]))", r"\1V", text)    # 50v, 16 volts, 50WV
     facts = electrical_facts(text)
     volts, tols = [v for v, u in facts if u == "V" and v > 0], [v for v, u in facts if u == "%" and v > 0]
     if re.search(r"\+\s*80\s*%?\s*[/,~]?\s*[-\u2212]\s*20", text):
@@ -251,20 +297,33 @@ def ratings_in(text, header="", kind="C"):
         tols = [(TOL_R if kind == "R" else TOL_C)[text.upper()]]
     words = [SAME_DIELECTRIC.get(w, w) for w in re.findall(r"[A-Z0-9]+", text.upper())]
     named = [DIELECTRICS.index(w) for w in words if w in DIELECTRICS]
-    return {"volts": min(volts, default=None), "tol": max(tols, default=None), "diel": DIELECTRICS[min(named)] if named else None}
+    out = {"volts": min(volts, default=None), "tol": max(tols, default=None), "diel": DIELECTRICS[min(named)] if named else None}
+    if kind == "R":
+        own = re.split(r"(?i)\b(?:for|f\u00fcr|pour|para|per)\b", text)[0]            # 'resistor for the 5W LED': the LED's
+        said = [(float(a or 0), float(b.replace(",", ".")), 1e-3 if m else 1) for a, b, m in _WATTS.findall(own)]
+        out["watts"] = min(((a / b if 0 < a < b and b % 1 == 0 else b) * unit for a, b, unit in said if b), default=None)
+    return out
 
 
 def worse_than_line(line, part, kind, who):
     """"Value '10uF 50V' asks for 50 V but <who> is 6.3 V ..." when a cell of a BOM line (Value, description, a rating
-    column) asks for more than the part is: a higher voltage, a tighter tolerance, a more stable dielectric. part:
-    {"volts", "tol", "diel"}, None where not known. A better part than the line asks for, or a cell that says
-    nothing, is no clash (audit 2026-12-21, P2). -> the sentence, or ''."""
-    from .bom_triage import other_cells
-    cells = [("Value", "", line.get("value")), ("the description", "", line.get("description"))]
-    cells += [(f"the column {h!r}", h, c) for h, v in other_cells(line).items() for c in v.split(" | ")
-              if _RATING_HEADER.search(re.sub(r"[_\W]+", " ", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", h)).lower())]
+    column, a cell that is a rating and nothing else) asks for more than the part is: a higher voltage, a tighter tolerance, a
+    more stable dielectric, more watts. part: {"volts", "tol", "diel", "watts"}, None where not known. A better part than the
+    line asks for, or a cell that says nothing, is no clash (audit 2026-12-21, P2). -> the sentence, or ''."""
+    from .bom_triage import _ALTERNATE_HEADER, _camel_header, _fold, other_cells
+    from .stdparts import _TOL_OR_WATTS, _VOLTS
+    value = str(line.get("value") or "")
+    bare = re.fullmatch(r"\s*\d+(?:[.,]\d+)?\s*[pnuµμ]F?\s*[ /]\s*(\d+(?:[.,]\d+)?)\s*", value) if kind == "C" else None    # '10u 50'
+    cells = [("Value", "", value + "V" if bare and float(bare.group(1).replace(",", ".")) in _VOLTS - _TOL_OR_WATTS else value),
+             ("the description", "", line.get("description"))]
+    for h, v in other_cells(line).items():
+        head = _fold(_camel_header(h))
+        cells += [(f"the column {h!r}", h, c) for c in v.split(" | ") if not _ALTERNATE_HEADER.search(head)
+                  and (_RATING_HEADER.search(head) or not _CIRCUIT_HEADER.search(head) and _only_a_rating(c, kind))]
     for where, head, cell in cells:
         ask, short = ratings_in(cell, head, kind), []
+        if ask.get("watts") and part.get("watts") and part["watts"] < ask["watts"] * 0.98:       # (63 mW is 1/16 W)
+            short.append((f"{ask['watts']:g} W", f"{part['watts']:g} W"))
         if ask["volts"] and part.get("volts") and part["volts"] < ask["volts"] * 0.999:
             short.append((f"{ask['volts']:g} V", f"{part['volts']:g} V"))
         if ask["tol"] and part.get("tol") and part["tol"] > ask["tol"] * 1.001:
@@ -272,6 +331,7 @@ def worse_than_line(line, part, kind, who):
         if ask["diel"] and part.get("diel") and DIELECTRICS.index(part["diel"]) < DIELECTRICS.index(ask["diel"]):
             short.append((ask["diel"], part["diel"]))
         if short:
+            cell = value if where == "Value" else cell
             return (f"{where} {str(cell).strip()[:60]!r} asks for {' and '.join(a for a, _ in short)} but {who} is "
                     f"{' and '.join(b for _, b in short)}: the part is worse than the line asks for; fix the BOM line")
     return ""
@@ -548,7 +608,7 @@ def fill_lines(lines):
                 _hold(ln, f"{toks[0]} with Value {value}, but the part number {mpn} is a {text} {what} by its {d['series']} "
                           "code: check which part the line is, then fix the BOM line")
             continue                                  # (a 0 ohm link in place of L1 or D1 is nobody's slip)
-        worse = worse_than_line(ln, d, d["kind"], f"the part number {mpn}, by its {d['series']} code,")
+        worse = worse_than_line(ln, dict(d, watts=chip_watts(mpn, d)), d["kind"], f"the part number {mpn}, by its {d['series']} code,")
         if worse:
             _hold(ln, worse)
         text, value = value_text(d), str(ln.get("value") or "").strip()

@@ -1918,7 +1918,7 @@ def _clashes(st, item, ln, row, kind):
                           ("part words", words_clash, (st, item, ln, row)),
                           ("land size", land_text_clash, (st, item, ln)),
                           ("mounting", mounting_clash, (st, item, ln, row)),
-                          ("value", value_clash, (item, ln, row)), ("rating", rating_clash, (item, ln, row)),
+                          ("value", value_clash, (item, ln, row)), ("rating", rating_clash, (item, ln, row, st)),
                           ("maker", maker_clash, (ln, row)), ("LCSC number", lcsc_clash, (item, ln, row))):
         try:
             out.append(f(*args))
@@ -2407,11 +2407,13 @@ def value_clash(item, ln, row):
     return None
 
 
-def rating_clash(item, ln, row):
-    """'rating: ...' when the part search lists the part with a lower voltage, a wider tolerance or a lower dielectric
-    than the BOM line asks for (audit 2026-12-21, P2: 'CAP CER 10UF 6.3V X5R' on a line that says 50 V was released).
+def rating_clash(item, ln, row, st=None):
+    """'rating: ...' when the part search lists the part with a lower voltage, a wider tolerance, a lower dielectric or less
+    power than the BOM line asks for (audit 2026-12-21, P2: 'CAP CER 10UF 6.3V X5R' on a line that says 50 V was released),
+    or the line asks a chip resistor for more watts than its size is sold with ('10k 5W' on an 0603, audit 2026-12-22).
     What the part number's own code says is compared for every line in mpn_decode.fill_lines."""
     from . import mpn_decode as MD
+    from . import stdparts as SP
     kind = {"Resistors": "R", "Capacitors": "C"}.get(str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1])
     if not kind:
         return None
@@ -2420,10 +2422,18 @@ def rating_clash(item, ln, row):
     told = code if "the part is worse than the line asks for" in str(ln.get("bom_hold") or "") else {}   # held by its code
     parts = [({k: fields[k] or listed[k] for k in listed if not code.get(k)}, text[:60] or row.get("src_ratings")),
              ({k: v for k, v in MD.ratings_in(row.get("src_lcsc"), kind=kind).items() if v != told.get(k)}, f"LCSC {ln.get('lcsc')}: {str(row.get('src_lcsc') or '')[:60]}")]
+    ohms = passive_value(str(ln.get("value") or "").split(" ")[0], "Resistors") if kind == "R" else None
     for part, words in parts:
-        if kind == "R" and passive_value(str(ln.get("value") or "").split(" ")[0], "Resistors") == 0:
-            part["tol"] = None                           # a jumper has no tolerance
+        if ohms == 0:
+            part["tol"] = part["watts"] = None           # a jumper has no tolerance
         worse = MD.worse_than_line(ln, part, kind, f"the part search's part ({words})")
+        if worse:
+            return f"rating: {worse}"
+    size = SP.chip_size(_named_land((st or {}).get("footprint")), strict=True) if ohms else None
+    if size in MD.CHIP_WATTS and not MD.chip_watts(ln.get("mpn"), code):
+        number = str(_par(item).get("Manufacturer Part Number") or "").strip()
+        best = MD.CHIP_WATTS[size][2 if ohms < 1 or number else 1]           # (a number can be a special series')
+        worse = MD.worse_than_line(ln, {"watts": best}, kind, f"the best chip resistor of its size {size}")
         if worse:
             return f"rating: {worse}"
     return None
