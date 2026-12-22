@@ -561,7 +561,8 @@ def verdict(pads, drawings, named=False):
 
     "land" and "leads" say what each kind of drawing gave on its own (agrees | differs | unproven | None: none printed);
     "own" (with maker and leads): the pages say this drawing is this part's, it shows every pad (not a series with a broken
-    row), and every other land or outline said to be this part's agrees too, and with maker no outline differs.
+    row), and every other land or outline said to be this part's agrees too; with maker: no outline
+    differs, and of two or more all agree (a single one that settles nothing is let pass).
     "turned" (with maker): more pads on two sides than on the others, and they fit only with the drawing turned by 90 degrees.
     "off" how far in mm the pads are from the printed land, at the dimension they are farthest from (None: not said).
     named: the footprint was taken by its name, not built from a read of this datasheet (_from_lands)."""
@@ -573,8 +574,10 @@ def verdict(pads, drawings, named=False):
     leads, ep, own_leads = _judge(pads, _from_lands(outlines, drawings.get("lands") or []) if named else outlines, check_leads)
     out = {"land": land and land["status"], "leads": leads and leads["status"], "off": (land or {}).get("off")}
     if out["land"] == "agrees":
-        return dict(out, status="maker", why=[], page=lp, own=own and out["leads"] != "differs",
-                    turned=bool(land.get("turned")) and _uneven(pads))
+        said = [check_leads(pads, in_mm(d))["status"] for d in _whole([d for d in outlines if d.get("for_part") == "yes"])]
+        return dict(out, status="maker", why=[], page=lp, turned=bool(land.get("turned")) and _uneven(pads),
+                    # one outline that settles nothing is common; beside a second one it may be another package's
+                    own=own and "differs" not in (*said, out["leads"]) and (len(said) < 2 or set(said) == {"agrees"}))
     counts = [d.get("pads_drawn") for d in drawings.get("lands") or [] if d.get("for_part") == "yes" and not d.get("generic")]
     if counts and all(n and n != len(pads) for n in counts):   # the maker solders another number of pads, however the leads fit
         return dict(out, status="differs", why=land["why"] if land else [f"the maker's land has {counts[0]} pads, the footprint "

@@ -425,6 +425,14 @@ def test_another_land_that_says_nothing_or_an_outline_that_differs_is_no_agreeme
         assert DC.verdict(built, seen(lands=[other, small]))["own"] is False, other
     assert DC.verdict(built, seen(lands=[small], outlines=[SOIC_LEADS]))["own"] is False    # one land, another package's leads
     assert DC.verdict(soic(), seen(lands=[SOIC_LAND], outlines=[SOIC_LEADS]))["own"] is True
+    msop = dict(SOIC_LEADS, dims=[dim("lead_span", H, None, 4.7, 5.1), dim("lead_width", V, None, .22, .38),
+                                  dim("lead_length", H, None, .4, .8), dim("lead_pitch", V, .65)])
+    assert DC.verdict(built, seen(lands=[small], outlines=[msop]))["own"] is True
+    for both in ([msop, SOIC_LEADS], [SOIC_LEADS, msop]):                               # one outline fits, the other does not
+        assert DC.verdict(built, seen(lands=[small], outlines=both))["own"] is False
+    blank = dict(SOIC_LEADS, dims=[])
+    assert DC.verdict(built, seen(lands=[small], outlines=[msop, without(SOIC_LEADS, 0)]))["own"] is False   # hardly readable
+    assert DC.verdict(built, seen(lands=[small], outlines=[blank]))["own"] is True      # (limit: alone, it settles nothing)
 
 
 def test_leads_do_not_stand_in_for_a_printed_land_that_was_not_read():
