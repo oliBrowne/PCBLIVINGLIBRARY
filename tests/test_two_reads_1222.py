@@ -19,7 +19,7 @@ ROW = [(str(i + 1), 2.0 * i, 0, 1.2, 1.7, 0.8) for i in range(4)]
 
 
 def read(model="a", pads=SOT, pins=GSD, notes=(), box=(-3, -3, 3, 3)):
-    return {"model": model, "land": land(pads, box), "pins": pins, "notes": list(notes)}
+    return {"model": model, "land": land(pads, box), "pins": pins, "notes": list(notes), "sizes": None}
 
 
 def status(a, b):

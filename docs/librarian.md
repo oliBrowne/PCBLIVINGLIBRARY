@@ -141,14 +141,16 @@ cross_check_model = ""      # "" = the model that made the first read
 - **A second model for held parts** (`second_model`, off by default). A part held only because nothing independent
   confirmed its read is read again, whole, by another model from the same pages (`two_reads.py`). It counts as agreed
   only when both build the same pads, holes and outline and the same pins with the same active-low marks, and neither
-  says in its notes that it chose something the page does not print (pin numbers, which end is positive). Two reads by
+  says in its notes that it chose something the page does not print (pin numbers, which end is positive). Every pad and
+  hole size a read gives must also stand in the PDF's text, all on one page, so a part whose land drawing is a picture
+  stays held. A pin's name may say nothing the other read does not. Two reads by
   the same model never count, and the second model is not asked where the PDF's own text or its pinout drawing names the
   pins otherwise. `second_release = "show"` (the default) only says so next to the part; `"release"` lets
   the part go out. A PDF that may not be the part's own always waits for a person. It is one more full read for each held
-  part, within `max_cost_usd`; it is not available when your assistant does the reading. On 22 December 2026, 88 of 187
-  parts read by two Claude models passed this check. Checked against the datasheet pages (59, by a third Claude read)
-  or KiCad's part and the maker's land (29), none had a wrong pin or a pad in a wrong place; one land left out a strip
-  of copper the maker draws.
+  part, within `max_cost_usd`; it is not available when your assistant does the reading. On 22 December 2026, 63 of 187
+  parts read by two Claude models passed this check. Checked against the datasheet pages (by a third Claude read) or
+  KiCad's part and the maker's land, none had a wrong pin or a pad in a wrong place. That is too few parts to promise
+  that none ever will: two models can still make the same mistake.
 
 ```toml
 [datasheet]

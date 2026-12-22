@@ -7528,7 +7528,7 @@ class Reader:
         """The same pages read whole by [datasheet] second_model, against this read (ecadlib.two_reads) -> its verdict
         {status, why, model, land: this read's own, package: the standard one both name}, or None when no second model is set. One request a part, cached like any answer and held
         to max_cost_usd. Never sent by your assistant's reads: nothing shows which model answered."""
-        from . import two_reads as TR
+        from . import pin_text as PT, two_reads as TR
         model = str(self.cfg.get("second_model") or "").strip()
         if not model or self.assistant is not None or (res.get("sidecar") or {}).get("via") == "assistant":
             return None
@@ -7561,11 +7561,12 @@ class Reader:
         served = str((rec["message"] or {}).get("model") or model)
         if TR.model_id(served) == TR.model_id(first):   # (a declined request is answered by a fallback model)
             return out(f"the second read was answered by {served}, the first read's model")
-        a = TR.of_result(res, first)
+        pages = PT.page_texts(job.get("data") or b"", limit=400)
+        a = TR.of_result(res, first, pages)
         from . import stdparts as SP
         known = list(side.get("package_from_pdf") or [])
         std = {SP.identify(r["spec"], known[0] if len(known) == 1 else None)[0] for r in (res, got)}
-        return dict(TR.judge(a, TR.of_result(got, served), strict), model=served, land=a["land"],
+        return dict(TR.judge(a, TR.of_result(got, served, pages), strict), model=served, land=a["land"],
                     package=std.pop() if len(std) == 1 else None)
 
     def _can_send(self, model):
