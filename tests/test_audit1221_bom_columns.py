@@ -245,3 +245,36 @@ def test_a_column_of_money_is_not_the_value():
         assert "value" not in BT.map_headers(["Designator", h]), h
     for h in ("Value", "Val", "Component Value", "Part Value", "Value (ohm)", "Nominal Value", "Comment"):
         assert BT.map_headers(["Designator", h]).get("value") == h, h
+
+
+# ------------------------------------------------------------------ BOM-12: the separator under notes
+
+NOTES = "".join(f"Note {n}: check the {w} before the board goes out\n" for n, w in enumerate(["jumper", "crystal", "USB plug", "fuse", "wiring"] * 5))
+
+
+@lite
+def test_the_separator_is_found_under_a_page_of_notes(tmp_path):
+    for sep in ("\t", "|", ";", ","):
+        body = "\n".join(sep.join(r) for r in (["Designator", "Value", "Package", "Quantity"], ["R1", "10k", "0603", "1"], ["C1", "100nF", "0402", "1"]))
+        for notes in (NOTES, NOTES.replace(":", ",")):                         # (a comma in every note: two "cells" a line)
+            lines, mapping = _read(tmp_path, notes + body + "\n", "bom.txt")
+            assert set(mapping) == {"designator", "value", "footprint", "qty"} and [l["designator"] for l in lines] == ["R1", "C1"], (sep, mapping, lines)
+            assert [l["footprint"] for l in lines] == ["0603", "0402"], (sep, lines)
+
+
+@lite
+def test_a_markdown_table_reads_without_its_rule(tmp_path):
+    text = "# Annotated BOM\n\n" + NOTES + "\n| Designator | Quantity | Value | Footprint |\n| ---------- | :------: | ----- |---:|\n" \
+           "| C1, C2 | 2 | .1uF | 0603 |\n| R1 | 1 | 10k | 0603 |\n"
+    lines, mapping = _read(tmp_path, text, "bom.md")
+    assert [(l["designator"], l["value"]) for l in lines] == [("C1, C2", ".1uF"), ("R1", "10k")], (mapping, lines)
+
+
+@lite
+def test_an_ordinary_files_separator_stays(tmp_path):
+    for text in ("Designator,Value,Description\nR1,10k,RES; 1%; 0603\nR2,1k,RES; 1%; 0603\n",
+                 "Designator;Value;Description\nR1;4,7k;RES 1%, 0603\nR2;1,5k;RES 1%, 0603\n",
+                 'Designator\tValue\tDescription\n"R1, R2, R3"\t10k\tRES, 1%, 0603\n"R4, R5, R6"\t1k\tRES, 1%, 0603\n',
+                 "Comment,Designator,Footprint\n100nF,C1|C2|C3,0402\n1uF,C4|C5|C6,0402\n10k,R1|R2|R3,0402\n"):
+        lines, mapping = _read(tmp_path, text)
+        assert {"designator", "value"} <= set(mapping) and lines[0]["value"] in ("10k", "4,7k", "100nF"), (text, mapping, lines)

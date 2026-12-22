@@ -863,10 +863,14 @@ def _read_csv(p, widths=None):
     unwrapped = _unwrap_quoted_rows(lines)
     unwrap, lines = unwrapped is not lines, unwrapped
 
-    def score(d):                                                         # rows sharing the commonest width > 1
-        ws = [len(r) for r in csv.reader(lines[:30], delimiter=d)]
-        common = max(set(ws), key=ws.count)
-        return (ws.count(common) if common > 1 else 0, common)
+    known = {x: f for f, syns in FIELDS.items() for x in syns}
+
+    def score(d):                                                         # the most fields a row names (two or more: the
+        rs = [r for r in csv.reader(lines[:HEADER_ROWS], delimiter=d) if len(r) > 1]     # BOM header), then the rows of
+        n = max((len({known.get(_hnorm(c)) for c in r if len(c) <= 80} - {None}) for r in rs), default=0)   # the
+        ws = [len(r) for r in rs[:30]]                                    # commonest width above 1: most first lines may
+        common = max(set(ws), key=ws.count, default=0)                    # be notes, with commas of their own
+        return (n if n > 1 else 0, ws.count(common), common)
 
     try:
         delim = max(DELIMS, key=score)
@@ -1394,8 +1398,8 @@ def _read_bom(path, columns=None, rules=None, root=None):
         elif d.get("footprint") and _pair_size(d["footprint"], "") is not None:   # '0603/0201' in any column
             d["footprint"], extra = _pair_size(d["footprint"], headers[col["footprint"]])
             note += extra
-        if not any(d.values()):
-            continue
+        if not any(d.values()) or all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):   # (the rule under the header
+            continue                                                                         # of a Markdown table)
         if shifted:
             for f in ("mpn", "footprint", "lcsc", "manufacturer", "libref", "datasheet"):
                 d.pop(f, None)
