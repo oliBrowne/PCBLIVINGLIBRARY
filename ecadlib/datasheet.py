@@ -3655,14 +3655,15 @@ def std_pads(spec, rep):
         std = SP.build(name)[1].get("pads") or []
         ref = {str(p["num"]): p for p in std}
         mine = {str(p["num"]): p for p in rep.get("pads") or []}
-        if _same_holes(std, rep.get("pads")):         # the maker's rings on the package's holes
-            return None
         if not ref or set(ref) != set(mine) or len(ref) != len(std) or _tab_land(std) or _tab_land(rep.get("pads") or []):
             return None
         mine = SP.as_drawn(name, mine)                # a through-hole land is KiCad's from pad 1: the read's from there too
         pin1 = (SP.packages()[name].get("pad_table") or {}).get("footprint_origin") == "pin1" and len(ref) > 1
         rows = [Counter(round(p[c], 3) for p in std) for c in ("x", "y")]
         rows = pin1 and any(len(r) == 2 and min(r.values()) >= 2 for r in rows)   # two rows of two pads or more: a DIP
+
+        if not rows and _same_holes(std, rep.get("pads")):    # the maker's rings on the package's holes, in one row
+            return None
 
         def toward(k):                                # the axis from the land's pad k to its nearest other pad
             a = ref[k]
@@ -3783,11 +3784,11 @@ def _pitch_shift(spec, name_pitch):
 
 def _body_turned(spec, named):
     """A no-lead body built the other way round than the read's own package name states it: 'LGA-14_3x2.5mm' read with
-    body_length 2.5 and body_width 3.0, the drawing's letters L and W copied as they stand. The name's first number is
-    the side across the left and right rows (all 45 oblong no-lead lands of the standard table have it so), which is
-    body_length here, and a body turned 90 degrees under its pads puts every row at the wrong distance: each number is
-    right on its own, both of an assistant's reads copy the same letters, and rows of 4 and 3 pads fit either way
-    (LSM6DSOX 2026-12-22). -> the line, or None. A near-square body (under 0.2 mm) moves no pad past its lead."""
+    body_length 2.5 and body_width 3.0, the drawing's letters L and W copied as they stand. KiCad's names put the side
+    across the left and right rows (body_length here) first, but a read may copy the maker's own title, which need not
+    ('2mm x 3mm DFN' for a body 3 across its rows: LTC2942-1, read right), so this is said and is no fault of the read:
+    crosscheck.body_axes_open holds a body that would fit its pins turned a quarter until the land drawing or another
+    source settles it. -> the line, or None. A near-square body (under 0.2 mm) moves no pad past its lead."""
     L, W = _nom(spec.get("body_length")), _nom(spec.get("body_width"))
     if spec.get("package_type") != "qfn" or not named or not L or not W or spec.get("pad_table") \
             or F.lead_land(spec):                     # (the maker's land places the pads, not the body)
@@ -3796,8 +3797,8 @@ def _body_turned(spec, named):
     if min(abs(L - W), abs(named[0] - named[1])) < 0.2 or not (near(L, named[1]) and near(W, named[0])):
         return None
     return (f"name {spec.get('name')} says the body is {named[0]:g} mm across the left and right pads and {named[1]:g} mm "
-            f"along them, the read gives {L:g} across and {W:g} along: {TOO_FAR} as they stand (the body would lie turned 90 "
-            "degrees under its pads; check which side the drawing puts the left and right pads on)")
+            f"along them, the read gives {L:g} across and {W:g} along: check which side the drawing puts the left and right "
+            "pads on")
 
 
 def self_check(spec, ext, review, package=None):
@@ -3851,7 +3852,7 @@ def self_check(spec, ext, review, package=None):
             + (f": {TOO_FAR} (another row of the table, or a unit?)" if far else ""), "ds.too_far" if far else None)
     turned = _body_turned(spec, f["body"])
     if turned:
-        add(turned, "ds.too_far")
+        info.append(turned)
     coil = bool(INDUCTOR.search(f"{spec.get('name') or ''} {spec.get('description') or ''} "
                                 f"{ext.get('symbol_description') or ''}"))
     if f["code_body"] and len(body) == 2 and all(f["code_body"]) and _far_body(f["code_body"], body, coil):

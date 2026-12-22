@@ -166,8 +166,16 @@ def test_review_1209_a_dip_pad_grown_toward_its_neighbours_or_shrunk_is_still_he
     to247 = T.table("TO-247-3_Vertical", [{"number": str(i + 1), "x": 5.45 * (i - 1), "y": 0.0} for i in range(3)],
                     {"type": "tht", "drill": 1.4, "d": 2.5}, body={"x1": -8.0, "y1": -3.0, "x2": 8.0, "y2": 2.0},
                     pitch=5.45)
-    got = D.std_pads(to247, F.build(to247)[1])   # KiCad's 2.5 x 4.5 mm pads: a 2.5 mm round one is short across
-    assert got and got[1] == "it is 2.50 x 2.50 mm, the package's is 2.50 x 4.50 mm", got
+    # KiCad's 2.5 x 4.5 mm pads: a maker's 2.5 mm rings on the same three holes are the same package's (2026-12-22),
+    # on holes elsewhere, or with next to no copper round them, they are not
+    assert D.std_pads(to247, F.build(to247)[1]) is None
+    for change in ({"d": 1.5}, {"drill": 0.8}):
+        t = copy.deepcopy(to247)
+        t["pad_table"]["default_pad"].update(change)
+        assert D.std_pads(t, F.build(t)[1]), change
+    moved_hole = copy.deepcopy(to247)
+    moved_hole["pad_table"]["pads"][2]["x"] += 0.7
+    assert D.std_pads(moved_hole, F.build(moved_hole)[1])
 
 
 def test_review_1209_a_surface_mount_land_is_compared_in_both_sides_as_before():

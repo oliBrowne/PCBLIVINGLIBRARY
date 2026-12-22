@@ -107,8 +107,7 @@ def critical(spec):
     exposed pad the way footprint_gen.build lays it (orient_ep): the check compares what would be built."""
     from . import footprint_gen as FG
     unbuildable = other_way_unbuildable(spec)
-    as_read = spec.get("exposed_pad")
-    spec, moved = FG.orient_ep(spec)
+    spec = FG.orient_ep(spec)[0]
     ep = spec.get("exposed_pad")
     ep = ep if isinstance(ep, dict) else {}
     out = {"name": spec.get("name"), "package_type": spec.get("package_type"),
@@ -116,7 +115,6 @@ def critical(spec):
     for k in ("pitch", "body_length", "body_width", "lead_span") + TERMINAL:
         out[k] = _val(spec.get(k))
     out["ep_length"], out["ep_width"] = _val(ep.get("length")), _val(ep.get("width"))
-    out["ep_as_read"] = (_val(as_read.get("length")), _val(as_read.get("width"))) if moved else None
     out["build"] = build_fields(spec)
     from . import datasheet as D
     tab = spec.get("tab") if isinstance(spec.get("tab"), dict) else {}   # SOT-223-3_TabPin2: the tab is pin 2 again
@@ -785,24 +783,6 @@ def polar_part(job, res):
     return SP.says_polarized(*said) or any(POLAR_PART.search(drop.sub(" ", t)) for t in said)
 
 
-def _ep_alike(first, second):
-    """The builder turned one read's exposed pad to clear its terminals (footprint_gen.orient_ep) and not the other's,
-    which gave no terminal length to judge by (LD39050PU33R: D2 2.365 x E2 1.625 printed and read so by both). When
-    both reads gave body and pad in the same order, our own turn is the only difference: it is applied to both. A pad
-    the second read gives the other way round, or with the body the other way round, is compared as it is."""
-    a, b = first.get("ep_as_read"), second.get("ep_as_read")
-    if bool(a) == bool(b):
-        return first, second
-    raw = a or b
-    other = second if a else first
-    both = {"ep_length": raw[0], "ep_width": raw[1]}
-    if None in raw or _turns(both, other, "ep_length", "ep_width", False) != {0} or \
-            0 not in (_turns(first, second, "body_length", "body_width", False) or ()):
-        return first, second
-    turned = dict(other, ep_length=other["ep_width"], ep_width=other["ep_length"])
-    return (first, turned) if a else (turned, second)
-
-
 DRAWN = ("custom", "connector")     # one builder (footprint_adv._table): the pads the read lists, as listed
 
 
@@ -896,8 +876,6 @@ def compare(first, second, kind="read", tab_left_out=False):
     both reads have the same pins, the tab's included (_tab_left_out)."""
     rec = {"compared": [], "agreed": [], "disagreed": [], "not_compared": []}
     table = kind == "table"
-    if not table:
-        first, second = _ep_alike(first, second)
     turned = _turn(first, second, table)
     swap = {k: p for w, pair in PAIRS if w in turned for k, p in (pair, pair[::-1])}
 

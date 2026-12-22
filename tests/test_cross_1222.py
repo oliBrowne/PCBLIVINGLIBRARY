@@ -269,13 +269,15 @@ def test_a_body_length_without_the_terminals_builds_nothing_once_the_pads_agree(
     assert compare(ihlp, dict(second, body_length=7.4))["status"] == "disagreed"             # longer than the read's
 
 
-def test_our_own_turn_of_the_exposed_pad_is_applied_to_both_reads():
+def test_our_own_turn_of_the_exposed_pad_is_not_applied_to_a_second_read_that_gives_no_terminal():
+    # the turn rests on the first read's terminal length alone (tests/test_pin_text_rows_1206, review B)
     dfn = {"package_type": "qfn", "name": "DFN-6", "pin_count": 6, "pitch": 0.95, "body_length": 3.0, "body_width": 3.0,
            "terminal_length": 0.4, "terminal_width": 0.34, "pins_left_right": 3, "pins_top_bottom": 0,
            "exposed_pad": {"length": 2.365, "width": 1.625}}
     second = {k: v for k, v in dfn.items() if not k.startswith("terminal")}
     c = compare(dfn, second)
-    assert c["status"] == "agreed" and {"ep_length", "ep_width"} <= set(c["agreed"]), c
+    assert c["status"] == "disagreed", c
+    assert compare(dfn, dfn)["status"] == "agreed"                                                             # it gave one
     assert compare(dfn, dict(second, exposed_pad={"length": 1.625, "width": 2.365}))["status"] == "agreed"   # as built
     assert compare(dfn, dict(second, exposed_pad={"length": 2.365, "width": 1.2}))["status"] == "disagreed"
     # body and pad both the other way round (LTC2942-1): still a difference

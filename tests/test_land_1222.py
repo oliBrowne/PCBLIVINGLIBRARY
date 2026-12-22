@@ -17,14 +17,17 @@ def _qfn(name, x, y, lr=4, tb=3, **more):
 
 def _turned(spec):
     out = []
-    D.self_check(spec, {"pins": []}, out)
-    return [r for r in out if "turned 90" in r]
+    info = D.self_check(spec, {"pins": []}, out)
+    assert not [r for r in out if "which side the drawing" in r]                # (never a fault of the read by itself)
+    return [r for r in info if "which side the drawing" in r]
 
 
-def test_a_body_copied_by_the_drawings_letters_and_so_turned_under_its_pads_is_held():
-    [line] = _turned(_qfn("LGA-14_3x2.5mm_P0.5mm", 2.5, 3.0))
-    assert TOO_FAR in line and H.code_of(line) == "ds.too_far"
-    assert _turned(_qfn("DFN-8_2x3mm_P0.5mm", 3.0, 2.0, 4, 0))                  # two rows: the same slip
+def test_a_body_copied_by_the_drawings_letters_and_so_turned_under_its_pads_waits_for_another_source():
+    from ecadlib import crosscheck as CC
+    for s in (_qfn("LGA-14_3x2.5mm_P0.5mm", 2.5, 3.0), _qfn("DFN-8_2x3mm_P0.5mm", 3.0, 2.0, 4, 0)):
+        # said, not refused: a maker's own title may put the sides the other way round (LTC2942-1's '2mm x 3mm')
+        assert len(_turned(s)) == 1
+        assert "body_axes" in CC.build_fields(s), s["name"]                     # what holds it until the land is compared
 
 
 def test_a_body_the_way_its_name_states_it_or_square_or_on_the_makers_land_is_not():
