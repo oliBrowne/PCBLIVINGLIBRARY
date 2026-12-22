@@ -911,8 +911,20 @@ def _home(tmp_path):
     return home / "id_rsa", home / ".profile"
 
 
+def _link(monkeypatch, target, f):
+    """f is a link to target; for a Windows account that may not make one, a copy whose real name is said to be target's."""
+    if f.is_file():
+        f.unlink()
+    try:
+        os.symlink(target, f, target_is_directory=target.is_dir())
+    except OSError:
+        f.mkdir() if target.is_dir() else f.write_bytes(target.read_bytes())
+        real = os.path.realpath
+        monkeypatch.setattr(os.path, "realpath", lambda p, **kw: real(str(p).replace(str(f), str(target)), **kw))
+
+
 @lite
-def test_a_library_somebody_else_made_cannot_copy_or_write_the_persons_files(tmp_path):
+def test_a_library_somebody_else_made_cannot_copy_or_write_the_persons_files(tmp_path, monkeypatch):
     """A plan and a ledger come with any library someone shares, and both name files. With ~/.ssh/id_rsa as a part's symbol,
     the next export put a copy of the key into the project; with ~/.profile as the released symbol it wrote the stranger's
     text there."""
@@ -921,7 +933,7 @@ def test_a_library_somebody_else_made_cannot_copy_or_write_the_persons_files(tmp
     key, profile = _home(tmp_path)
     for how in ("plan", "released file", "3D model", "stored file", "git", "recipe"):
         plan, lib = demo()
-        items, lg = items_of(plan), LG.Ledger(lib)
+        items, lg, recipe = items_of(plan), LG.Ledger(lib), lib / "models/SchLib/AO3401A.SchLib.ecadbuild"
         it, rows = item(items, "AO3401A"), [dict(e) for e in lg.lines()]
         evil = lg.put_bytes(b"echo planted")
         for sym in (e["files"]["symbol"] for e in rows if e.get("part") == "AO3401A" and e.get("files")):
@@ -934,10 +946,7 @@ def test_a_library_somebody_else_made_cannot_copy_or_write_the_persons_files(tmp
         if how == "plan":
             it["symbol"]["file"] = str(key)
         elif how == "recipe":
-            recipe = lib / "models/SchLib/AO3401A.SchLib.ecadbuild"
-            recipe.unlink()
-            with contextlib.suppress(OSError):    # (Windows may not let a test make a link)
-                os.symlink(key, recipe)
+            _link(monkeypatch, key, recipe)
         else:
             write_symbol(lib, it, SWAPPED)
         said = None
@@ -947,7 +956,7 @@ def test_a_library_somebody_else_made_cannot_copy_or_write_the_persons_files(tmp
             said = f"{e} {e.hint}"
         assert how in ("plan", "recipe") or said and "nothing was" in said, (how, said)
         assert profile.read_text() == "# mine" and not (lib / ".git").exists(), how
-        assert not [f for f in lib.rglob("*") if f.is_file() and not f.is_symlink() and b"PRIVATE KEY" in f.read_bytes()], how
+        assert not [f for f in lib.rglob("*") if f.is_file() and b"PRIVATE KEY" in f.read_bytes() and (how, f) != ("recipe", recipe)], how
 
 
 @lite
@@ -972,7 +981,7 @@ def test_approving_a_change_in_somebody_elses_library_writes_only_in_that_librar
 
 
 @lite
-def test_a_ledger_or_recipe_names_only_library_files(tmp_path):
+def test_a_ledger_or_recipe_names_only_library_files(tmp_path, monkeypatch):
     """The same by the names alone, links included: what is copied into the store, and what is written back."""
     from ecadlib import altium_dblib_sync as DS, altium_native as AN, ledger as LG
     key, profile = _home(tmp_path)
@@ -998,9 +1007,8 @@ def test_a_ledger_or_recipe_names_only_library_files(tmp_path):
     bad = [{"path": str(profile), "sha256": evil}, {"path": "../home/.profile", "sha256": evil}, {"path": "../Z.PcbLib", "sha256": evil},
            {"path": "../Y.PcbLib", "sha256": evil}, {"path": ".git/config", "sha256": evil}, {"path": "plan.json", "sha256": evil},
            *({"path": "models/X.PcbLib", "sha256": sha, "steps": {s: evil}} for s in ("../../home/.profile", str(profile), "../.git/config", "startup.bat"))]
-    with contextlib.suppress(OSError):            # (Windows may not let a test make a link)
-        os.symlink(tmp_path / "home", lib / "models" / "away", target_is_directory=True)
-        bad += [{"path": "models/away/Z.PcbLib", "sha256": evil}]
+    _link(monkeypatch, tmp_path / "home", lib / "models" / "away")
+    bad += [{"path": "models/away/Z.PcbLib", "sha256": evil}]
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
     for rec in bad:
         try:
@@ -1014,20 +1022,15 @@ def test_a_ledger_or_recipe_names_only_library_files(tmp_path):
         if rec.get("steps"):
             assert LG.side_drift(rec, lib / rec["path"]) == {}, rec
     # nothing but library files is copied: a plan's file, a recipe and a 3D model that are links to a private file
-    for n in ("models/L.SchLib", "models/X.PcbLib.ecadbuild", f"models/{step}"):
-        with contextlib.suppress(OSError):
-            (lib / n).unlink(missing_ok=True)
-            os.symlink(key, lib / n)
+    assert DS._steps(lib, "models/X.PcbLib") == {f"models/{step}"}
+    _link(monkeypatch, key, lib / "models" / step)
+    assert DS._steps(lib, "models/X.PcbLib") == set()              # (what a table folder's --prune deletes)
+    lg.snapshot_files(plan("models/X.PcbLib"))
+    for n in ("models/L.SchLib", "models/X.PcbLib.ecadbuild"):
+        _link(monkeypatch, key, lib / n)
     for f in (key, "../home/id_rsa", "models/L.SchLib", "models/X.PcbLib"):
         lg.snapshot_files(plan(f))
     assert b"PRIVATE KEY" not in held()
-    # nor does a table folder's --prune delete a model through a link
-    (lib / "models/X.PcbLib.ecadbuild").unlink()
-    (lib / "models/X.PcbLib.ecadbuild").write_bytes(good["models/X.PcbLib.ecadbuild"])
-    assert DS._steps(lib, "models/X.PcbLib") == ({f"models/{step}"} if not (lib / "models" / step).is_symlink() else set())
-    with contextlib.suppress(OSError):
-        (lib / "models/X.PcbLib.ecadbuild").unlink()
-        os.symlink(key, lib / "models/X.PcbLib.ecadbuild")
     (lib / "copy").mkdir()
     AN.copy_recipe(lib / "models" / "X.PcbLib", lib / "copy" / "X.PcbLib")
     assert not [p for p in (lib / "copy").rglob("*") if p.is_file() and "PRIVATE" in p.read_text(encoding="utf-8")]
@@ -1037,6 +1040,21 @@ def test_a_ledger_or_recipe_names_only_library_files(tmp_path):
         except LG.LedgerError:
             continue
         raise AssertionError(name)
+
+
+@lite
+def test_a_3d_model_that_is_a_link_to_another_file_is_not_copied(tmp_path, monkeypatch):
+    """A KiCad library whose X.3dshapes/A.step is a link to ~/.ssh/id_rsa: the export copied the key as a 3D model."""
+    from ecadlib import kicad_export as KX
+    key, _ = _home(tmp_path)
+    shapes, real = tmp_path / "lib" / "X.3dshapes", tmp_path / "models" / "A_rev2.STEP"
+    for f in (shapes, real.parent):
+        f.mkdir(parents=True)
+    real.write_text("ISO-10303-21;", encoding="utf-8")
+    find = lambda n: KX._local_model("X.3dshapes/A.step", n, [tmp_path / "lib"])
+    for name, target, used in (("A.step", key, False), ("B.stp", key, False), ("C.step", real, True), ("D.STP", real, True)):
+        _link(monkeypatch, target, shapes / name)
+        assert find(name[0] + ".step") == (shapes / name if used else None), name
 
 
 @lite
