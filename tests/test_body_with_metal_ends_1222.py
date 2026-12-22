@@ -79,3 +79,12 @@ def test_another_crystals_sheet_that_mentions_the_series_is_not_its_sheet():
                  "SMD CRYSTAL\nReplaces ABM8\nA low profile crystal for all uses, 10 to 54 MHz"):
         assert not names([page], mpn), page
     assert not names(["Contents of this document and nothing else at all here", "SMD CRYSTAL\nABM8\n"], mpn)
+    # a sister's sheet whose own title is only a picture (stress test 2026-12-22): the text opens with what it says of ABM8
+    rest = "\nUltra low profile SMD crystal, frequency range 10 to 54 MHz, options and ordering codes"
+    assert names(["ABM8" + rest], mpn)
+    for top in ("Larger version of\nABM8\ncrystal", "Replaces\nABM8", "ABM8\nG", "Compared to:\nABM8", "See also\nABM8",
+                "ABM8\nis smaller"):
+        assert not names([top + rest], mpn), top
+    page = "ABM8\nFEATURES:\n- low profile\n- wide range\n- reflow\n- lead free SMD crystal, 10 to 54 MHz\nThe ABM8G is wider"
+    assert not names([page + ". ABM8G is made in Texas"], mpn)                      # it names the sister as often as ABM8
+    assert names([page + " than the ABM8"], mpn)
