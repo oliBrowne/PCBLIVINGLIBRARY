@@ -1909,15 +1909,17 @@ def confirm(reader, job, res, kind, packages):
     headers, body = build_request(images, job["part"], package, model, getattr(reader, "effort", None), page_list)
     key = "pins-" + hashlib.sha256(json.dumps([hashlib.sha256(data).hexdigest(), model, job["part"], package, page_list,
                                                DPI, version()]).encode()).hexdigest()[:24]
-    try:
+    from . import crosscheck as CC
+    logic = (res.get("symbol") or {}).get("logic")
+    verdict = lambda m: judge(parse(m), pins, kind, packages, data, page_list, **({"logic": logic} if logic else {}))
+    try:                                              # an answer of your assistant's that disagreed is kept as it is
+        key = CC.round_key(reader, job, key, "pins", lambda m: verdict(m).get("status") == "disagreed")
         msg = reader.pin_drawing_message(job, model, headers, body, key, len(page_list))
-        rd = parse(msg)
+        v = verdict(msg)
     except D.AssistantPending as e:
         return {"status": "waiting", "why": str(e)}
     except Unavailable as e:
         return {"status": "unchecked", "why": str(e)}
-    logic = (res.get("symbol") or {}).get("logic")
-    v = judge(rd, pins, kind, packages, data, page_list, **({"logic": logic} if logic else {}))
     v["pages"] = page_list
     if v["status"] == "agreed" and page_list != text_pages(look.texts, data, job.get("part"), packages=packages)[0]:
         try:
@@ -1928,5 +1930,7 @@ def confirm(reader, job, res, kind, packages):
             v.update(status="unchecked", why=f"the drawing agrees, but {why}")
     got = getattr(getattr(reader, "results", None), "get_check", None)
     if getattr(reader, "assistant", None) is not None or (callable(got) and (got(key) or {}).get("via") == "assistant"):
+        if v.get("status") == "disagreed":
+            CC.keep_disagreed(reader, job, key, "pins")
         v["via"] = "assistant"                        # your assistant read the drawing (read_confirmed: decision 2026-12-01)
     return v
