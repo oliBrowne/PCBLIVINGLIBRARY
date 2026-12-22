@@ -130,6 +130,11 @@ def test_a_numbers_only_symbol_needs_a_second_read_that_found_no_name():
     assert check()["names_none"] and check(pins=[("1", ""), ("2", "Pin_2")])["names_none"]
     assert not check(pins=[("1", "V+"), ("2", "GND")]).get("names_none")
     assert not check(pins=[("1", "")]).get("names_none")
+    for kw in ({}, {"unmarked": True}, {"numbers": ("", "")}):                  # no pin list is no answer (review of #484)
+        assert not check(pins=[], **kw).get("names_none"), kw
+    none, found = check(), check(pins=[("1", "V+"), ("2", "GND")])
+    assert CC.none_named([none]) and not CC.none_named([none, found]) and not CC.none_named([found]) and not CC.none_named(None)
+    assert not CC.none_named([dict(none, status="disagreed")])
     named = lambda pins, desc, folder="Components/Connectors", pads=("1", "2"), text="Pitch 5 mm": L.numbered_only(
         pins, set(pads), desc, folder, "datasheet:x", {1: text})
     assert named([("1", "Pin_1"), ("2", "2")], "TERM BLK 2POS SIDE ENTRY 5MM PCB")

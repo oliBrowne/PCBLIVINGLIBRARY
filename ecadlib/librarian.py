@@ -4158,8 +4158,7 @@ class Run:
         drawn = {}
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
                                  plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE or
-                                 any(c.get("names_none") and c.get("status") == "agreed" for c in
-                                     (res.get("cross_check") or {}).get("checks") or ()) else None)
+                                 CC.none_named((res.get("cross_check") or {}).get("checks")) else None)
         unmarked = checked and polarity_unmarked(st.get("symbol"), res, got)
         if unmarked:
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")

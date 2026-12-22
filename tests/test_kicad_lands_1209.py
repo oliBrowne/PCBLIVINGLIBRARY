@@ -1033,7 +1033,7 @@ def test_put_datasheet_hands_the_plain_symbol_to_the_release_check():
     src = inspect.getsource(L.Run.put_datasheet)
     src = " ".join(src.split())
     call = ('plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE or '
-            'any(c.get("names_none") and c.get("status") == "agreed" for c in')
+            'CC.none_named((res.get("cross_check") or {}).get("checks")) else None')
     assert call in src and src.index("self.series_land_agrees(st, res, job)") < src.index(call), \
         "put_datasheet must pass plain_symbol to read_confirmed, after the series land check, only while switched on " \
         "or when an agreeing second read found no printed names either (12-22)"

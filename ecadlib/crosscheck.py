@@ -1604,12 +1604,23 @@ def _tab_left_out(first, second, first_pins, pins, extra):
 TERMINAL_BLOCK = re.compile(r"\bterm(?:inal)?\.? ?(?:blocks?|blk)\b", re.I)
 
 
-def names_none(first_pins, pins):
+def _unnamed(pins):
+    return all(not str(x or "").strip() or numbered(n, x) for n, x in pins or ())
+
+
+def names_none(first_pins, pins, unnumbered=False):
     """Neither read found a name for any terminal: every pin of both is called by its own number or nothing, and the
-    second read lists the same numbers as the first, or none at all where the pages print no numbers either."""
-    own = lambda ps: all(not str(x or "").strip() or numbered(n, x) for n, x in ps)
-    return bool(first_pins) and own(first_pins) and own(pins or ()) and \
-        (not pins or sorted(str(n) for n, _ in pins) == sorted(str(n) for n, _ in first_pins))
+    second read lists the same numbers as the first. No list at all is no answer to the question, but where the pages
+    print no numbers there is nothing to list (unnumbered: a terminal block whose holes the second read, too, left without one)."""
+    if not first_pins or not _unnamed(first_pins) or not _unnamed(pins):
+        return False
+    return sorted(str(n) for n, _ in pins) == sorted(str(n) for n, _ in first_pins) if pins else unnumbered
+
+
+def none_named(checks):
+    """An agreeing second read found no pin names either, and no read of this part found one."""
+    checks = [c for c in checks or () if isinstance(c, dict)]
+    return any(c.get("names_none") and c.get("status") == "agreed" for c in checks) and not any(c.get("names_found") for c in checks)
 
 
 def against_read(first, second, first_pins, pins):
@@ -1633,8 +1644,11 @@ def against_read(first, second, first_pins, pins):
             c["status"] = "agreed"
     elif first_pins:
         c["not_compared"].append("pins")
-    if names_none(first_pins, pins):
-        c["names_none"] = True                        # (librarian.read_confirmed: a plain connector's numbers-only symbol)
+    if not _unnamed(pins):
+        c["names_found"] = True                       # (one read that names a pin outweighs another that found none)
+    holes = [n for n, *_ in second.get("holes_seen") or ()]
+    if names_none(first_pins, pins, bool(first.get("unmarked") and holes and not any(holes))):
+        c["names_none"] = True                        # (none_named: a plain connector's numbers-only symbol)
     return c
 
 
