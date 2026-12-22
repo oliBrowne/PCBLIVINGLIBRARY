@@ -8434,7 +8434,8 @@ def explicit_mount_pads(spec):
 def value_unchecked(item, st, ln):
     """'value not checked ...' for a resistor, capacitor or inductor whose Value nothing compared with its part number:
     no ordering code reads the number (mpn_decode) and no source's text on it names a value (audit 2026-12-21, P10:
-    'not read' went out like 'agrees'). A note, no hold: most such lines are right."""
+    'not read' went out like 'agrees'). A note, no hold: most such lines are right; but a number in which a value code
+    stands and none of its readings is the Value holds the line (mpn_decode.code_clash: 47uH with SRN4018-100M)."""
     from . import mpn_decode as MD
     from .altium_export import description_values
     cat, par = str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1], _par(item)
@@ -8444,6 +8445,8 @@ def value_unchecked(item, st, ln):
         return None
     if description_values((st.get("found", {}).get("description") or ("",))[0], cat):     # value_clash compared it
         return None
+    if clash := MD.code_clash(mpn, value, cat):
+        return f"BOM line {ln.get('designator') or '?'}: {clash}"
     return f"value not checked against the part number: nothing the tool reads says which value {mpn} is"
 
 
@@ -8554,15 +8557,17 @@ def apply_state(item, st, ln):
     item["field_sources"] = fields
     item["verify"] = list(st.get("verify", []))
     alt_hold, alt_note = alternate_footprint(ln or {}, st)
-    if alt_hold:
-        item["verify"].append(alt_hold)
+    unread = value_unchecked(item, st, ln)
+    for hold in (alt_hold, unread if str(unread).startswith("BOM line ") else ""):
+        if hold:
+            item["verify"].append(hold)
     if st.get("cross_check"):                     # ecadlib.crosscheck: agreed / disagreed (held) / unchecked / skipped
         item["cross_check"] = dict(st["cross_check"])
     else:
         item.pop("cross_check", None)
     item["librarian"] = {"tried": st.get("tried", []), "passive": bool(st.get("passive")),
                          "review": [n for n in dict.fromkeys(st.get("review", []) + item.get("bom_notes", []) +
-                                                             [alt_note, value_unchecked(item, st, ln), lcsc_unread(st, ln), lcsc_similar(item, st, ln)])
+                                                             [alt_note, unread, lcsc_unread(st, ln), lcsc_similar(item, st, ln)])
                                     if n and n not in item["verify"]],              # (a hold is not said again as a note)
                          "notes": [n for k in ("symbol", "footprint") for n in (st.get(k) or {}).get("notes", [])]}
     if st.get("kicad_pair"):

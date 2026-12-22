@@ -16,7 +16,7 @@ METRIC_SIZE = {"0402": "01005", "0603": "0201", "1005": "0402", "1608": "0603", 
                "3225": "1210", "4532": "1812", "5025": "2010", "5750": "2220", "6432": "2512"}
 M2 = {"02": "01005", "03": "0201", "15": "0402", "18": "0603", "21": "0805", "31": "1206", "32": "1210", "43": "1812", "55": "2220"}   # Murata
 CL = {"03": "0201", "05": "0402", "10": "0603", "21": "0805", "31": "1206", "32": "1210", "43": "1812", "55": "2220"}   # Samsung
-ERJ = {"XG": "01005", "1G": "0201", "2": "0402", "3": "0603", "6": "0805", "8": "1206", "14": "1210", "12Z": "2010",
+ERJ = {"PB3": "0603", "PB6": "0805", "S02": "0402", "S03": "0603", "S06": "0805", "S08": "1206", "XG": "01005", "1G": "0201", "2": "0402", "3": "0603", "6": "0805", "8": "1206", "14": "1210", "12Z": "2010",
        "12": "1812", "1T": "2512", "P03": "0603", "P06": "0805", "P08": "1206", "PA2": "0402", "PA3": "0603",
        "PA6": "0805", "PA8": "1206"}
 # Taiyo Yuden MLCC size code (EMK107BJ105KA-T is an 0603), TDK CGA size digit (CGA3E2X7R1H104K080AA is an 0603)
@@ -69,16 +69,21 @@ RULES = [
      None, 3, "rkm", None),
     ("Samsung RC", "R", re.compile(r"^RC(0402|0603|1005|1608|2012|3216|3225|5025|6432)(?P<tol>[BDFGJ])" + EIA_R + r"CS$"), 1,
      "metric", 3, "eia", None),
-    ("Panasonic ERJ", "R", re.compile(r"^ERJ-?(XG|1G|1T|12Z|12|14|PA[2368]|P0[368]|[2368])[A-Z]{0,3}?"
+    ("Panasonic ERJ", "R", re.compile(r"^ERJ-?(XG|1G|1T|12Z|12|14|PA[2368]|PB[36]|P0[368]|S0[2368]|[2368])[A-Z]{0,3}?"
                                       r"(?:(?P<tol>[BDF])(\d{4}|\d{1,2}R\d{1,2}|R\d{2,3})|(?P<tol2>[GJ])(\d{3}|\dR\d|R\d\d)|(0R00))"
                                       r"[A-Z]$"), 1, ERJ, (3, 5, 6), "eia", None),          # ERJ-3GEY0R00V: a jumper
     # ERA-3AEB103V, ERA-6AEB9533V: size, temperature coefficient letter, tolerance, E24 / E96 value, packing
-    ("Panasonic ERA", "R", re.compile(r"^ERA-?([12368]A)[A-Z](?P<tol>[WBCD])(\d{3,4}|\d{1,2}R\d{1,2})[A-Z]$"), 1,
-     {"1A": "0201", "2A": "0402", "3A": "0603", "6A": "0805", "8A": "1206"}, 3, "eia", None),
+    ("Panasonic ERA", "R", re.compile(r"^ERA-?([12368])[AV][A-Z](?P<tol>[WBCD])(\d{3,4}|\d{1,2}R\d{1,2})[A-Z]$"), 1,
+     {"1": "0201", "2": "0402", "3": "0603", "6": "0805", "8": "1206"}, 3, "eia", None),
     ("Vishay CRCW/TNPW/RCG/RCS", "R",
      re.compile(r"^(?:CRCW|TNPW|RCG|RCS)" + IMP + r"(?:(?=[0-9RKM]{4}[BCDFGJ])(\d{1,3}[RKM]\d{0,3})(?P<tol>[BCDFGJ])[A-Z0-9]{1,4}|"
                 r"(0000)Z(?:0[A-Z]{2}|ST[A-Z]))(?:HP)?$"), 1, None, (2, 4), "rkm", None),    # ...FKEDHP; 04020000Z0ED: a jumper
     ("Stackpole RMCF/RMCP", "R", re.compile(r"^RMC[FP]" + IMP + r"(?P<tol>[BDFGJZ])[TG]" + RKM + r"$"), 1, None, 3, "rkm", None),   # Z: 0R00
+    ("Stackpole RNCF/RNCP", "R", re.compile(r"^RNC[FP]" + IMP + r"(?P<tol>[BCDFG])[TK][A-Z]" + RKM + r"$"), 1, None, 3, "rkm", None),
+    ("TE CPF", "R", re.compile(r"^CPF" + IMP + r"(?P<tol>[BCDFG])" + RKM + r"[A-Z]\d$"), 1, None, 3, "rkm", None),   # CPF0402B200KE1
+    ("Fojan FRC", "R", re.compile(r"^FRC" + IMP + r"(?P<tol>[BDFGJ])(\d{3,4}|\d{1,2}R\d{1,2})TS$"), 1, None, 3, "eia", None),
+    ("Walsin WR", "R", re.compile(r"^WR(04|06|08|12)X" + EIA_R + r"(?P<tol>[FJ])T[A-Z]$"), 1, {"04": "0402", "06": "0603", "08": "0805", "12": "1206"},
+     2, "eia", None),
     ("Bourns CR", "R", re.compile(r"^CR" + IMP + r"-(?P<tol>[BDFJ])[XW/]-" + EIA_R + r"E?LF$"), 1, None, 3, "eia", None),
     ("KOA RK73", "R", re.compile(r"^RK73[HB](1H|1E|1J|2A|2B|2E|2H|3A)TT[DP]" + EIA_R + r"(?P<tol>[BDFGJ])$"), 1, KOA, 2, "eia",
      None),
@@ -87,7 +92,7 @@ RULES = [
                                              + EIA_R + r"$"), 1, ROHM, 3, "eia", None),
     # 0402WGF1002TCE, 0805W8F1002T5E: size, power, tolerance, value (a last J / K / L is x0.1 / x0.01 / x0.001: 0603WAF220KT5E
     # is 2.2 Ohm), tape, reel, lead-free
-    ("UNI-ROYAL", "R", re.compile(r"^" + IMP + r"W[A-Z0-9](?P<tol>[BDFGJ])(\d{3}[0-9JKL])T[0-9A-Z]E$"), 1, None, 3, "eia_jkl", None),
+    ("UNI-ROYAL", "R", re.compile(r"^" + IMP + r"[WS][A-Z0-9](?P<tol>[BDFGJ])(\d{3}[0-9JKL])T[0-9A-Z]E$"), 1, None, 3, "eia_jkl", None),
     ("Murata GRM/GCM/GJM/GRT/GCJ/GQM", "C",
      re.compile(r"^(?:GRM|GCM|GJM|GRT|GCJ|GCQ|GQM|ZRB)(02|03|15|18|21|31|32|43|55)[0-9A-Z](?P<diel>[0-9A-Z]{2})"
                 r"(?P<volt>[0-9A-Z]{2})" + EIA_C + r"(?P<tol>[BCDFGJKMWZ])[0-9A-Z]{2,4}$"), 1, M2, 4, "eia", (V_EIA, D_MURATA)),
@@ -489,6 +494,72 @@ def value_reads(text, cat):
     return [x for x in dict.fromkeys(reads) if x is not None]
 
 
+_CHIP = "|".join(["01005", "2220", "2520", *sorted({*METRIC_SIZE, *METRIC_SIZE.values()} - {"01005"})])
+# how a value stands in a part number, by the kind of part: the letter in the place of the decimal point and what it counts in
+# (one letter, two makers: 10M is 10 megohm or, on a shunt, 10 milliohm), and what bare digits with a power of ten count in
+_CODES = {"Resistors": ({"R": (1,), "K": (1e3,), "M": (1e6, 1e-3), "L": (1e-3,)}, (1,)),
+          "Capacitors": ({"R": (1e-12, 1e-6), "N": (1e-9,), "U": (1e-6,), "P": (1e-12,)}, (1e-12, 1e-6)),
+          "Inductors": ({"R": (1e-6,), "N": (1e-9,), "U": (1e-6,)}, (1e-6, 1e-9)),
+          "Beads": ({}, (1,))}
+
+
+def _code_reads(text, i, cat):
+    """Every value (ohm, farad, henry) the code that begins at text[i] can mean on a part of that kind; [] for no code."""
+    (marks, plain), out = _CODES[cat], []
+    m = marks and re.match(rf"(?=\D?\d)(\d{{0,4}}(?:\.\d+)?)([{''.join(marks)}])(\d{{0,4}})(K?)", text[i:])
+    if m:                                                                # 4R7, R47, 10K0, 5.1K, 5L000; 2R2K, typed for 2K2
+        n = float(m[1]) if "." in m[1] else float(f"{m[1] or 0}.{m[3] or 0}")
+        out += [n * u * (1e3 if m[4] and m[2] == "R" else 1) for u in marks[m[2]]]
+    run = re.search(r"\d*$", text[:i])[0] + re.match(r"\d*", text[i:])[0]
+    tail = cat == "Resistors" and re.search(r"[#\d]\W*R\d*$|\d[A-Z]*R\d*$", text[:i])     # (the 0100 of R0100: decimals)
+    for k in (3, 4) if cat == "Resistors" else (3,):                     # 103, 1002 (whose 100 is no code of its own)
+        code = text[i:i + k]
+        if re.fullmatch(rf"\d{{{k}}}", code) and (code[0] != "0" or not text[i - 1:i].isdigit()) and not tail and not (
+                k == 3 and len(run) == 4 and cat == "Resistors"):
+            v = _eia(code, low_mult=True)
+            out += [v * u for u in plain] if v is not None else []
+            out += [float(code) * 1e-6] if cat == "Capacitors" and code[2] == "0" else []        # a can's 470: 470 uF
+    low = cat == "Resistors" and re.match(r"(\d{3})([JKL])", text[i:])     # UNI-ROYAL's 100K: 1 ohm
+    return [v for v in out + ([int(low[1]) * {"J": 0.1, "K": 0.01, "L": 0.001}[low[2]]] if low else []) if v]
+
+
+def code_values(mpn, cat):
+    """(the value code that stands in a part number, what it can mean, every value any place in the number can mean), each read
+    each way makers of that kind write one: '100' on a coil is 10 uH, or 10 nH where the maker counts nH; '103' 10 mH or 10
+    uH; '100' on a can 10 or 100 uF. ('', [], []) when none stands there marked off by a sign or a tolerance letter (Wuerth's
+    885012206071). A chip size and the first number of a series name (SRN4018-100M) are no value."""
+    text = re.sub(r"\s.*", "", re.sub(r"^\D*[:\s]\s*(?=\S*\d)", "", str(mpn or "").strip().upper()))
+    if re.fullmatch(r"C?[\d.]+", text):                                  # a catalogue number, an LCSC number
+        return "", [], []
+    mark, ohm = "".join(_CODES[cat][0]) or "~", cat == "Resistors"
+    text = re.sub(rf"^(\D*)(?:{_CHIP}){'' if ohm else '(?:[0-3][0-9](?![0-9R]))?'}", r"\1#", text)      # (a coil's 201610: its body)
+    text = text if "#" in text else re.sub(rf"^(\D*)\d{{4,}}(?![\d{mark}])", r"\1#", text)
+    rest = re.sub(r"^[^\d#]*\d+", lambda m: "#" * len(m[0]), text)       # (the first number may be a code, but does not show one)
+    forms = (rf"(?<![\dXYZ])\d{{1,3}}[{mark}]\d{{0,{4 if ohm else 2}}}", r"(?<![\dR])\d{3,4}" if ohm else r"(?<!\d)\d{3}", rf"[{mark}]\d{{2,4}}")
+    shown = next((m for f in forms if (m := re.search(rf"(?:{f})(?=[BCDFGHJKMNSTVY]|X(?!\dR)|[^A-Z\d]|$)", rest))), None)
+    if not shown:
+        return "", [], []
+    return shown[0], _code_reads(text, shown.start(), cat), [v for i in range(len(text)) for v in _code_reads(text, i, cat)]
+
+
+def code_clash(mpn, value, cat):
+    """Why the Value of a resistor, capacitor, coil or bead is not the part number's, for a number no rule reads: a value code
+    stands in it and none of its readings is the Value ('Value 47uH but the part number SRN4018-100M says 100 ...'). '' when one is,
+    when no code stands there, or when the Value names no value."""
+    from . import rules as RU
+    value = str(value or "").strip()
+    reads = value_reads(value, cat)
+    if cat == "Inductors" and not reads and re.search(r"(?i)\d\s*(?:[rk]|ohms?|Ω)(?![a-z])", value):       # a bead's '120R@100MHz'
+        cat, reads = "Beads", value_reads(re.split(r"[@/\s-]", value)[0], "Resistors")
+    code, means, every = code_values(mpn, cat) if any(reads) else ("", [], [])
+    if not code or any(abs(r - v) <= 0.02 * max(r, v) for r in reads for v in every):
+        return ""
+    said = [RU.fmt_number(v, "Resistors" if cat == "Beads" else cat, "si_unit") + ("Ω" if cat in ("Beads", "Resistors") else "")
+            for v in means if v == means[0] or v < 0.02 or cat == "Resistors"][:2]                    # (the 0.1 F a 104 is on a supercap: unsaid)
+    return (f"Value {value} but the part number {mpn} says {code}, which is {' or '.join(dict.fromkeys(said))}: one of the two is "
+            "wrong; fix the BOM line")
+
+
 _PART_PLACE = re.compile(r"(?i)(?:R|C|L|FB|D|LED|Q|T|TR|U|IC)_?\d")    # a designator that says what stands there (no J, JP, TP)
 
 
@@ -501,22 +572,29 @@ def _on_kind(kind, designator):
 
 
 def bead_clash(line):
-    """Why a line with a ferrite bead's part number (its series: stdparts.is_ferrite) is not that bead: its Value, or
-    with none its description, is an inductance, or every designator is a resistor's. '' for a bead's own line (600R@100MHz on
+    """Why a line with a ferrite bead's part number (its series: stdparts.is_ferrite), a coil's, a fuse's or an LED's
+    (stdparts.mpn_size) is not that part: every designator is a resistor's or a capacitor's (1 ohm on R1 with Littelfuse's
+    0467001.NR), or a bead's Value, or with none its description, is an inductance. '' for the part's own line (600R@100MHz on
     FB1 or L1), and for any other part number (audit 2026-12-21, P4: 10u with TDK's MPZ1005S300CT000, a 30 ohm bead)."""
     from . import stdparts as SP
     from .altium_export import description_values
     from .librarian import passive_value
     mpn, value, desc = (str(line.get(k) or "").strip() for k in ("mpn", "value", "description"))
-    if not mpn or not SP.is_ferrite(mpn=mpn):
+    bead = bool(mpn) and SP.is_ferrite(mpn=mpn)
+    kind = "a ferrite bead's" if bead else {"L": "an inductor's", "F": "a fuse's", "LED": "an LED's"}.get(
+        SP.mpn_size(mpn, line.get("manufacturer"))[0] if mpn else "")
+    if not kind:
         return ""
-    says = f"the part number {mpn} is a ferrite bead's by its series: one of the two is wrong; fix the BOM line"
-    if value and passive_value(value, "Inductors") is not None:
+    says = f"the part number {mpn} is {kind} by its series: one of the two is wrong; fix the BOM line"
+    if bead and value and passive_value(value, "Inductors") is not None:
         return f"Value {value} is an inductance but {says}"
-    if not value and any(c == "Inductors" for c, _ in description_values(desc, "Inductors")):
+    if bead and not value and any(c == "Inductors" for c, _ in description_values(desc, "Inductors")):
         return f"the description {desc[:60]!r} is an inductance but {says}"
-    toks, resistors = _on_kind("R", line.get("designator"))
-    return f"{toks[0]} is a resistor but {says}" if toks and resistors else ""
+    for letter, what in (("R", "resistor"), ("C", "capacitor")):
+        toks, ours = _on_kind(letter, line.get("designator"))
+        if toks and ours:
+            return f"{toks[0]} is a {what} but {says}"
+    return ""
 
 
 def order_code_clash(line):

@@ -45,6 +45,69 @@ def test_second_choices_in_one_part_number_cell_stay_as_they_were(tmp_path):
         assert _cell(name, tmp_path=tmp_path)[:2] == (name, ""), name               # one number whose own name holds the sign
 
 
+# ------------------------------------------------- P10: a part number whose value no rule reads, against the line's Value
+
+L4018, L6060 = "Inductor_SMD:L_Bourns-SRN4018", "Inductor_SMD:L_Coilcraft_XAL6060-XXX"
+R6, L6, C6 = "Resistor_SMD:R_0603_1608Metric", "Inductor_SMD:L_0603_1608Metric", "Capacitor_SMD:C_0603_1608Metric"
+
+
+def test_more_resistor_series_are_read():
+    for mpn, ohm, size, tol in (("RNCP0603FTD10K0", 10e3, "0603", 1), ("RNCF0603BTE10K0", 10e3, "0603", .1), ("RNCF0402BTE5K23", 5230, "0402", .1),
+                                ("CPF0402B200KE1", 200e3, "0402", .1), ("FRC0603F1002TS", 10e3, "0603", 1), ("FRC0603F27R4TS", 27.4, "0603", 1),
+                                ("0805S8F2372T5E", 23.7e3, "0805", 1), ("0805S8F100KT5E", 1, "0805", 1), ("ERA-3VEB3901V", 3900, "0603", .1),
+                                ("ERJ-PB6B4702V", 47e3, "0805", .1), ("ERJ-S03F5111V", 5110, "0603", 1), ("WR06X331JTL", 330, "0603", 5)):
+        d = MD.decode(mpn)
+        assert d and (d["kind"], round(d["value"], 6), d["size"], d["tol"]) == ("R", ohm, size, tol), (mpn, d)
+    assert "RNCP0603FTD10K0 is 10kΩ" in _hold(designator="R1", value="1k", mpn="RNCP0603FTD10K0")
+    assert not _hold(designator="R1", value="10k", mpn="RNCP0603FTD10K0")
+
+
+def test_a_value_code_that_is_not_the_value_is_found_and_the_usual_readings_agree():
+    for cat, mpn, wrong, right in (
+            ("Inductors", "SRN4018-100M", ("47uH", "1uH", "100uH", "4.7uH"), ("10uH", "10u", "10UH", "10uH 20%")),
+            ("Inductors", "XAL6060-103MEB", ("1uH", "60uH", "100uH"), ("10uH",)), ("Inductors", "XGL1010-801MED", ("8uH", "80uH"), ("0.8uH", "800nH")),
+            ("Inductors", "LQW18AN10NG00D", ("47uH", "10uH", "100nH"), ("10nH", "10n")), ("Inductors", "LQG15HS2N7S02D", ("27nH", "2.7uH"), ("2.7nH", "2n7")),
+            ("Inductors", "IHLP4040DZERR56M01", ("5.6uH",), ("0.56uH", "560nH")), ("Inductors", "SWPA4020S1R0MT", ("2uH", "10uH", "4uH"), ("1uH",)),
+            ("Inductors", "MLZ1608N100LT000", ("16uH", "1uH"), ("10uH",)), ("Inductors", "PA4342.472NLT", ("47uH",), ("4.7uH",)),
+            ("Inductors", "BLM18PG121SN1D", ("220R@100MHz", "600R"), ("120R@100MHz", "120R-2A", "120Ω/100MHz", "120 ohm")),
+            ("Resistors", "CRG0603F10K", ("1k", "4.7k", "603R"), ("10k", "10K 1%")), ("Resistors", "WSL2512R0100FEA", ("0.1R", "10R"), ("10mR", "0.01R")),
+            ("Resistors", "WSLP25125L000FEA", ("5R", "50mR"), ("5mR",)), ("Resistors", "RG1608P-5232-B-T5", ("5.23k", "523R"), ("52.3k",)),
+            ("Capacitors", "EEE-FK1V101P", ("10uF", "47uF"), ("100uF", "100uF 35V")), ("Capacitors", "GPC0603104-25", ("1uF", "10nF"), ("0.1uF", "100nF")),
+            ("Capacitors", "4TPE470MCL", ("4.7uF", "100uF"), ("470uF",)), ("Capacitors", "293D156X9010A2TE3", ("1.5uF",), ("15uF",))):
+        for value in wrong:
+            said = MD.code_clash(mpn, value, cat)
+            assert value in said and mpn in said and "one of the two is wrong" in said, (mpn, value, said)
+        for value in right:
+            assert MD.code_clash(mpn, value, cat) == "", (mpn, value)
+    assert "10uH" in MD.code_clash("SRN4018-100M", "47uH", "Inductors")                                # both values are named
+    for mpn in ("885012206071", "744043100", "C25804", "PE-53112NL", "RC0402", "", "0467001.NR"):
+        assert MD.code_clash(mpn, "4.7uF", "Capacitors") == MD.code_clash(mpn, "47k", "Resistors") == "", mpn     # no code: the note stays
+    for value in ("", "TBD", "inductor", "0R"):                                                 # no value to compare with
+        assert MD.code_clash("SRN4018-100M", value, "Inductors") == MD.code_clash("CRG0603F10K", value, "Resistors") == "", value
+
+
+def test_a_fuses_or_coils_number_on_a_resistor_or_capacitor_is_held():
+    for ref, value, mpn, word in (("R1", "1R", "0467001.NR", "fuse"), ("R1", "10R", "LQW18AN10NG00D", "inductor"), ("C3", "10nF", "LQW18AN10NG00D", "inductor"),
+                                  ("R4", "120R", "150060RS75000", "LED")):
+        hold = _hold(designator=ref, value=value, mpn=mpn)
+        assert ref in hold and mpn in hold and word in hold and "one of the two is wrong" in hold, (ref, mpn, hold)
+    for ref, value, mpn in (("F1", "1A", "0467001.NR"), ("L1", "10nH", "LQW18AN10NG00D"), ("FB1", "0R", "0467001.NR"), ("D1", "RED", "150060RS75000"),
+                            ("RLED1", "RED", "150060RS75000"), ("R1", "10k", "RC0603FR-0710KL"), ("", "1R", "0467001.NR")):
+        assert not _hold(designator=ref, value=value, mpn=mpn), (ref, value, mpn)
+
+
+@lite
+def test_a_number_that_says_another_value_is_held_and_the_right_lines_stay_ready(tmp_path):
+    got = _run(tmp_path, [dict(Reference=r, Value=v, Footprint=f, MPN=m) for r, v, f, m in (
+        ("L1", "47uH", L6, "LQW18AN10NG00D"), ("L2", "68nH", L6, "LQW18AN68NJ00D"), ("R1", "1k", R6, "RNCP0603FTD10K0"), ("R2", "5.1k", R6, "RC0603FR-075R1kL"),
+        ("R3", "51k", R6, "RC0603FR-075R1KL"), ("C1", "4.7uF", C6, "885012206071"), ("R4", "1R", R6, "0467001.NR"))])
+    _held(got["LQW18AN10NG00D"], "BOM line L1", "47uH", "LQW18AN10NG00D", "10nH")
+    _held(got["RNCP0603FTD10K0"], "1k", "10kΩ")
+    _held(got["0467001.NR"], "fuse")
+    _ready(got["LQW18AN68NJ00D"], got["885012206071"])
+    assert "value not checked against the part number" in " ".join(got["885012206071"]["librarian"]["review"])
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main
