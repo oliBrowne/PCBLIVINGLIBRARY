@@ -720,7 +720,54 @@ BALL = re.compile(r"([A-HJ-NPRT-WY]|A[A-HJ-NPRT-WY])([1-9]\d?)")     # a ball's 
 BALL_ROWS = list("ABCDEFGHJKLMNPRTUVWY") + ["A" + c for c in "ABCDEFGHJKLMNPRTUVWY"]
 
 
+PAD_SEEN = re.compile(r"(?i)\b(?:exposed|thermal|cent(?:er|re|ral)|power) ?pad|\be-?pad\b|\bpowerpad|\bcent(?:er|re)\b")
+
+
+def centre_pad(rd, packages=()):
+    """The terminal of a reading that is the exposed pad in the middle of the outline, else None. It lies on no side, but
+    the answer has to give it one ('bottom', 1), and then the leads' numbers do not run round (LT3652IDD's 13, LTC4060's
+    17) or one terminal has no number (ISL8117's SGND/EPAD). Only one terminal more than an even number of leads (six
+    or more) that are numbered 1 to n without it, itself numbered n + 1 or not at all, where the package's name or the
+    reading says there is such a pad."""
+    terms, n = rd["terminals"], len(rd["terminals"]) - 1
+    if n < 6 or n % 2:
+        return None
+    pad = [t for t in terms if t["number"] in ("", str(n + 1))]
+    if len(pad) != 1 or sorted(t["number"] for t in terms if t is not pad[0]) != sorted(map(str, range(1, n + 1))):
+        return None
+    said = " ".join([rd["notes"], pad[0]["label"], rd["connections"].get(str(n + 1), "")])
+    return pad[0] if PAD_SEEN.search(said) or any(re.search(r"\dEP(?![A-Za-z])", str(p or "")) for p in packages) else None
+
+
 def numbers(rd, packages=()):
+    """numbers_of() of the reading, and of the same reading without the pad in the middle of its outline (centre_pad)
+    where that says nothing: the leads must then run round by themselves. A numbered pad keeps its number."""
+    got = numbers_of(rd, packages)
+    pad = centre_pad(rd, packages) if got[0] is None else None
+    if pad is None:
+        return got
+    leads, how = numbers_of(dict(rd, terminals=[t for t in rd["terminals"] if t is not pad], printed=True), packages)
+    if leads is None or how != "printed":
+        return got
+    if pad["number"]:
+        leads[pad["number"]] = pad["label"]
+    return leads, how
+
+
+PAD_STATED = re.compile(r"(?i)\bexposed\s+pad\s*\(\s*pin\s*(\d{1,3})\s*\)\s*is\b([^\n]*)")
+
+
+def pad_stated(texts, page_list, number):
+    """The net the drawing's pages give the numbered exposed pad in Linear Technology's words under the outline
+    ('EXPOSED PAD (PIN 17) IS GND, MUST BE SOLDERED TO PCB') -> its name, or None: every such sentence about that number
+    on these pages has to give the same one name and nothing else ('IS GND OR V-', 'IS NOT CONNECTED' give none)."""
+    said = [m.group(2) for p in page_list for m in PAD_STATED.finditer(str((texts or {}).get(p) or "")) if m.group(1) == str(number)]
+    names = [re.fullmatch(r"(?i) (?!NOT\b|INTERNALLY\b|ELECTRICALLY\b)([A-Z][A-Z0-9_]*)(?:[,.;]? ?(?:AND )?(?:IT )?MUST BE SOLDERED TO "
+                          r"(?:THE )?(?:PCB|GND|GROUND)(?: GROUND| GND)?(?: PLANE)?)?[.,]?", " " + " ".join(x.split())) for x in said]
+    return names[0].group(1) if names and all(names) and len({m.group(1).upper() for m in names}) == 1 else None
+
+
+def numbers_of(rd, packages=()):
     """{pin number: label} from the reading, or (None, why). Printed numbers are taken only when they run round the
     outline as the stated view numbers them; unprinted ones only where the outline alone settles them."""
     terms = rd["terminals"]
@@ -1305,6 +1352,15 @@ def page_words(data, page):
             cur = [c, l, b, r, t, []]
             words.append(cur)
         cur[5] += [(l, b, r, t)] * len(c)
+    joined = []
+    for x in words:                                    # a subscript's space cuts a name before its '_' (LT3652's
+        p = joined[-1] if joined else None             # 'V' with 'IN', then '_REG': read as a second VIN by pin 2)
+        if p and re.match(r"_[A-Za-z0-9]", x[0]) and p[0][-1].isalnum() and not p[0].isdecimal() and -1.5 < x[1] - p[3] < 2.5 \
+                and abs(x[2] + x[4] - p[2] - p[4]) / 2 < 0.6 * (p[4] - p[2]):
+            p[:] = [p[0] + x[0], p[1], min(p[2], x[2]), max(p[3], x[3]), max(p[4], x[4]), p[5] + x[5]]
+        else:
+            joined.append(x)
+    words = joined
     return [(x[0], (x[1] + x[3]) / 2, (x[2] + x[4]) / 2, x[1], x[3], x[4] - x[2], tuple(x[5])) for x in words]
 
 
@@ -1730,6 +1786,44 @@ def _running_text(words, labels=()):
     return out
 
 
+def _leader_rows(words):
+    """The indexes of the words a dotted leader follows on their line ('VIN, EN/UV, PG ........ 42V': the ratings beside
+    the pinout on the second page of every Linear Technology sheet), and of a list of names broken at a comma over such
+    a line. A drawing's label has no leader. Leader: five dots or more in a row, a letter's height apart at most."""
+    flat = [i for i, w in enumerate(words) if len(w) >= 6 and not (len(w[0]) > 1 and w[5] > 1.3 * (w[4] - w[3]))]
+    dots = sorted((i for i in flat if words[i][0] and not words[i][0].strip(".")), key=lambda i: (round(words[i][2]), words[i][3]))
+    leaders = []                                       # [left, right, y, dots]
+    for i in dots:
+        w = words[i]
+        if leaders and abs(leaders[-1][2] - w[2]) < 1 and -1 < w[3] - leaders[-1][1] < 6:
+            leaders[-1][1], leaders[-1][3] = w[4], leaders[-1][3] + len(w[0])
+        else:
+            leaders.append([w[3], w[4], w[2], len(w[0])])
+    names = [i for i in flat if words[i][0].strip(".")]
+
+    def line(left, y):                                 # the words that end at `left`, one word space after another
+        got, size = [], 7.0                            # (a comma set as a word of its own is small and stands low)
+        while True:
+            near = [i for i in names if abs(words[i][2] - y) <= 0.75 * size and i not in got
+                    and -1 <= left - words[i][4] <= 0.8 * size]
+            if not near:
+                return got
+            got.append(max(near, key=lambda i: words[i][4]))
+            left, size = words[got[-1]][3], max(size, words[got[-1]][5])
+    out = set()
+    for left, _, y, n in leaders:
+        row = line(left, y) if n >= 5 else []
+        while row and not out >= set(row):
+            out |= set(row)
+            x0, x1 = min(words[i][3] for i in row), max(words[i][4] for i in row)
+            top, size = max(words[i][2] for i in row), max(words[i][5] for i in row)
+            ends = [i for i in names if words[i][0].endswith(",") and 0.75 * size < words[i][2] - top + 0.3 * size < 2 * size
+                    and words[i][4] > x0 and words[i][3] < x1 + 6 * size]
+            last = max(ends, key=lambda i: words[i][4], default=None)
+            row = [last] + line(words[last][3], words[last][2]) if last is not None else []
+    return out
+
+
 def _parts(text, pieces=()):
     """[(start, end)] of the functions a printed word lists, as _alternates() cuts a name: at brackets, commas and
     blanks, and at a '/' between two functions; a '/' that starts a function is its mark and stays with it.
@@ -1859,7 +1953,7 @@ def _wanted(mapping, pins, named):
 
 
 def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False, trace=None, pins=None,
-                 bars_of=None, found=None):
+                 bars_of=None, found=None, pad=None):
     """None when the PDF's own text layer places the drawing's names by their pin numbers, else why not. The page's
     pin numbers are grouped into whole drawings (whole_drawings(): each of 1..n once); each copy of a name belongs to
     the number nearest to it, of EVERY number on the page (a name beside pin 14 of a bigger outline is not a name of
@@ -1886,12 +1980,16 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     be told, on any copy placed by its own pin in any drawing of these pages (whole or not, with every name or not),
     leaves the part unchecked whatever else confirms: a plain-looking table or a second drawing never outvotes it
     (second review 2026-12-09). words_of given with no bars_of: a test's page, with no bars. found: a list that takes (page, box, every
-    outline's box on that page) of each drawing that confirms, to ask whose it is (another_name)."""
+    outline's box on that page) of each drawing that confirms, to ask whose it is (another_name).
+    pad: (number, net) of a numbered pad in the middle, left out of the mapping (judge): its label is no lead's."""
     from .eval.score import norm_name, WORDS
     n = len(mapping)
     first = lambda s: re.split(r"[\s\[(]", str(s).strip())[0]
     named = {num: {norm_name(first(s)), norm_name(first(s).rsplit("_", 1)[0])} for num, s in mapping.items()
              if str(s or "").strip() and not numbered(num, s)}     # "PC14-OSC32_IN": the "_IN" may be its own word
+    whole_names = {num: norm_name(first(mapping[num])) for num in named}
+    for num, nm in named.items():                      # ... unless what is left is another pin (VIN beside VIN_REG)
+        nm -= {x for k, x in whole_names.items() if x != whole_names[num]}
     # a multi-function label ("(PCINT3/XTAL1/CLKI/OC1B/ADC3) PB3"): the functions no other pin's label lists, each a
     # word of its own in the text layer (the label as a whole is none)
     alts = {num: {norm_name(x) for x in _alternates(s)} - {""} for num, s in mapping.items() if num in named}
@@ -1928,6 +2026,7 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
         seen = [dict() for _ in every]                 # per drawing: pin -> numbers its name's copies sit by
         against = [dict() for _ in every]              # per drawing: pin -> other pins' numbers its spelled-out name sits by
         prose = None                                   # the words in running text (worked out when first asked)
+        ruled = None                                   # the words of rows with a dotted leader (_leader_rows)
         reach = [max([pitch[k] for k in where.get(q, ())] or [0.0]) for q in range(len(nums))]
         lone = set()                                   # pins with a copy of their name that no printed number is near
         rows = {q for g in whole if one_line(g, nums) for q in g}      # the numbers of a table's column (or a single row)
@@ -1961,6 +2060,14 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 owners.append(num)
             if not owners:
                 continue
+            if pad and norm_name(w[0].rstrip(",.;")) == norm_name(pad[1]):
+                # the pad's own label under its number in the middle of the outline, or the sentence that names it
+                line = {v[0].upper() for v in raw if abs(v[2] - w[2]) < 3}
+                if {"EXPOSED", "PAD", "(PIN", f"{pad[0]})"} <= line:
+                    continue
+                far = [((q[1] - w[1]) ** 2 + (q[2] - w[2]) ** 2, q[0] != pad[0]) for q in numw]
+                if min(far)[1] is False:
+                    continue
             at = [_beside(w, q) for q in numw]         # the nearest number, one on the label's own line first
             i = min(range(len(nums)), key=lambda q: (at[q][0] ** 2 + (OFF_LINE * at[q][1]) ** 2,
                                                      (nums[q][1] - w[1]) ** 2 + (nums[q][2] - w[2]) ** 2))
@@ -1974,7 +2081,9 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 # (a capitalised word that spells a pin out, 'Input', 'Ground', is a label wherever it stands, also
                 # among ordinary words: ON Semi's note 'Pin 1. Input 2. Ground 3. Output' is the part's own pin
                 # assignment and read as a sentence: second review 2026-12-09, HIGH C)
-                label = w[-1] not in prose or capital
+                if ruled is None:
+                    ruled = _leader_rows(raw)
+                label = w[-1] not in prose and w[-1] not in ruled or capital
                 if label:
                     # (a wide table's far column is still its row's cell: the name on the line of its OWN pin's
                     # number in a pin table's number column, however far along: 'RA3 | 4 | ... | MCLR'.
@@ -2229,7 +2338,28 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
     mapping, how = numbers(rd, packages)
     if mapping is None:
         return {"status": "unchecked", "why": how}
-    found = []
+    found, middle, centre = [], centre_pad(rd, packages), None
+    if middle and middle["number"] in mapping and data is not None:
+        # the pad is a numbered pin of the drawing: the leads are placed by their numbers like any other outline's, and
+        # the pad's net is the one the maker's sentence beside the drawing gives that number
+        if texts is None:
+            from .pin_text import page_texts
+            texts = page_texts(data)
+        k, net = middle["number"], pad_stated(texts, page_list, middle["number"])
+        own = next((p for p in pins if p[0] == k), None)
+        if net and own and len(pins) == len(mapping):
+            from .eval.score import norm_name
+            if any(norm_name(x) != norm_name(net) for x in (own[1], middle["label"] or net)):
+                return {"status": "disagreed", "drawing": mapping, "why": f"the pinout drawing's page says the exposed pad "
+                        f"(pin {k}) is {net}; symbol {own[1]}, drawing {middle['label'] or 'no name'}"}
+            centre, pins, mapping = (k, net), [p for p in pins if p != own], {n: x for n, x in mapping.items() if n != k}
+    elif middle and not middle["number"] and middle["label"]:
+        from .eval.score import norm_name
+        own = [s for n, s in pins if n not in mapping]
+        parts = {norm_name(x) for x in re.split(r"[/,]| - ", middle["label"])} | {norm_name(middle["label"])}
+        if own and not any(norm_name(x) in parts or PAD_ITSELF.fullmatch(norm_name(x)) for x in own):
+            return {"status": "unchecked", "drawing": mapping,
+                    "why": f"the drawing names the pad in its middle {middle['label']}, the symbol {own[0]}"}
     pad = unnumbered_pad(pins, mapping)
     if pad:                                           # the drawing leaves the exposed pad out: the symbol's pad pin
         if data is None or pad_printed(data, page_list, len(mapping)):   # is not a terminal of it
@@ -2282,7 +2412,7 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
                 miss = ball_grid(data, every, pins) if placed is None else placed(mapping)
             elif not miss:
                 miss = placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0,
-                                    quad=quad_row(packages), pins=pins, found=found) if placed is None else placed(mapping)
+                                    quad=quad_row(packages), pins=pins, found=found, pad=centre) if placed is None else placed(mapping)
         except Exception as e:                         # a page check that breaks confirms nothing
             miss = f"the page's own text could not be checked ({type(e).__name__}: {str(e)[:120]})"
         if miss:
