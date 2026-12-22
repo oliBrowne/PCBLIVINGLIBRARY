@@ -1153,8 +1153,8 @@ def _designator_column_by_content(df, headers, mapping, columns=None):
     'Identifier'). The designator decides the part's class (R, C, L) downstream, so a look-alike column (a stock
     'Location' C3, a 'Model' of D882 / M7) must not be taken: only a column under a header from the lists above, read as
     nothing or as the LibRef; at least 80% of its cells designator lists, nearly all different (not a revision 'R01' on
-    every row), designator-sized numbers (not S8050 / LCSC C2040); and no row whose R / C / L designator disagrees with
-    the unit of its Value (C3 = 10k). None when nothing fits or [bom] columns are set (the user's mapping wins)."""
+    every row), designator-sized numbers (not S8050 / LCSC C2040); and at most one row in ten whose R / C / L designator
+    disagrees with the unit of its Value (C3 = 10k). None when nothing fits or [bom] columns are set (the user's mapping wins)."""
     if columns:
         return None
     used = {h for f, h in mapping.items() if f != "libref"}
@@ -1188,15 +1188,10 @@ def _designator_column_by_content(df, headers, mapping, columns=None):
             if not (any(len(ts) > 1 for ts in refs) or
                     any(b - a <= 3 for ns in near.values() for a, b in zip(sorted(ns), sorted(ns)[1:]))):
                 continue
-        clash = False
-        for c, v in rows:
-            want = _value_class(v)
-            first = re.match(r"[A-Z]+", c.upper())
-            if want and first and first.group(0) in ("R", "C", "L") and first.group(0) != want:
-                clash = True                                          # 'C3' on a 10k line: a shelf label, not C3
-                break
-        if clash:
-            continue
+        kinds = [(first.group(0), want) for c, v in rows for first, want in [(re.match(r"[A-Z]+", c.upper()), _value_class(v))]
+                 if want and first and first.group(0) in ("R", "C", "L")]
+        if 10 * sum(a != b for a, b in kinds) > len(kinds):               # 'C3' on a 10k line: a shelf label, not C3 (one in
+            continue                                                      # ten is a slip in a Value: 'L3 1uF', a04868de17)
         if len(refs) > best_n:
             best, best_n = h, len(refs)
     return best

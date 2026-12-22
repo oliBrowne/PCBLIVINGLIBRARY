@@ -467,6 +467,17 @@ def test_eagles_own_partlist_has_its_designators_under_part(tmp_path):
 
 
 @lite
+def test_part_beside_a_part_number_column_holds_the_designators(tmp_path):
+    # a04868de17: 'Part' (C1, C2 ...) beside 'Part#', and one slip in a Value (L3 1uF) threw the whole column out
+    rows = "".join(f"C{i},{i}nF,{i},CL10B{i}4KB8NNNC\n" for i in range(1, 9)) + "L1,68uH,1,SLF7045T-680\nL2,10uH,1,SLF7045T-100\nL3,1uF,1,SLF7045T-1R0\n"
+    lines, m = _read(tmp_path, "Part,Value,Amount,Part#\n" + rows)
+    assert (m.get("designator"), m.get("mpn")) == ("Part", "Part#") and [x["designator"] for x in lines][-3:] == ["L1", "L2", "L3"], (m, lines)
+    # shelf labels beside other kinds of values are no designators
+    lines, m = _read(tmp_path, "Loc,Value,Amount,Part#\nC3,10k,1,RC0603FR-0710KL\nC4,100nF,2,CL10B104KB8NNNC\nR1,1uF,3,CL10A105KB8NNNC\nR2,1k,1,RC0603FR-071KL\n")
+    assert "designator" not in m, m
+
+
+@lite
 def test_loc_holds_designators_only_when_it_does(tmp_path):
     lines, mapping = _read(tmp_path, 'Type,loc,Part Number\nResistor,"R3,R9,R18",RC1206FR-071RL\nResistor,R244,ERJ-M1WSF10MU\n')      # 7bb1c793ac
     assert mapping.get("designator") == "loc" and lines[0]["designator"] == "R3,R9,R18", (mapping, lines)
