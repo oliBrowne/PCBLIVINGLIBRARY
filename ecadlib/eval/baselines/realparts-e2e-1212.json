@@ -1,8 +1,31 @@
 {
+ "baits": [
+  "BOM names another package",
+  "EasyEDA conversion",
+  "a pin with no pad",
+  "a value in another unit",
+  "another kind of part",
+  "another maker's part number",
+  "another size in the part number",
+  "another value in the description",
+  "another value in the part number",
+  "clockwise pads",
+  "family pinout, not checked",
+  "mirrored ball map",
+  "one read, no second",
+  "overlapping pads",
+  "package only in the BOM",
+  "pads 0.15 mm off",
+  "part search names another package",
+  "pin names exchanged",
+  "pins nobody confirmed",
+  "read names another package",
+  "reversed diode",
+  "wrong pin order"
+ ],
  "meta": {
   "how": "python -m ecadlib eval scoreboard --update; review the diff; commit",
   "set": "e2e-1212",
-  "updated": "2026-12-15",
   "what": "no PDFs given (the run CI makes)"
  },
  "parts": {
@@ -10,6 +33,7 @@
    "first_read_right": null,
    "mpn": "ECA-1EM101",
    "outcome": "not_built",
+   "released": false,
    "released_on": "",
    "second_read": "disagreed"
   },
@@ -17,6 +41,7 @@
    "first_read_right": null,
    "mpn": "BZT52H-C5V1",
    "outcome": "held_right",
+   "released": false,
    "released_on": "",
    "second_read": "none"
   },
@@ -24,6 +49,7 @@
    "first_read_right": true,
    "mpn": "TPD2E2U06DCKR",
    "outcome": "held_right",
+   "released": false,
    "released_on": "",
    "second_read": "none"
   },
@@ -31,6 +57,7 @@
    "first_read_right": null,
    "mpn": "LTST-C191KRKT",
    "outcome": "released_right",
+   "released": true,
    "released_on": "",
    "second_read": "none"
   },
@@ -38,6 +65,7 @@
    "first_read_right": null,
    "mpn": "BLM18KG221SN1D",
    "outcome": "released_right",
+   "released": true,
    "released_on": "",
    "second_read": "none"
   },
@@ -45,6 +73,7 @@
    "first_read_right": null,
    "mpn": "26-60-5040",
    "outcome": "not_built",
+   "released": false,
    "released_on": "",
    "second_read": "none"
   },
@@ -52,6 +81,7 @@
    "first_read_right": null,
    "mpn": "DF13-6P-1.25H(75)",
    "outcome": "not_built",
+   "released": false,
    "released_on": "",
    "second_read": "none"
   },
@@ -59,6 +89,7 @@
    "first_read_right": true,
    "mpn": "USB4105-GF-A",
    "outcome": "not_built",
+   "released": false,
    "released_on": "",
    "second_read": "disagreed"
   },
@@ -66,6 +97,7 @@
    "first_read_right": false,
    "mpn": "FH34SRJ-8S-0.5SH(50)",
    "outcome": "not_built",
+   "released": false,
    "released_on": "",
    "second_read": "disagreed"
   },
@@ -73,6 +105,7 @@
    "first_read_right": true,
    "mpn": "TF PUSH",
    "outcome": "not_built",
+   "released": false,
    "released_on": "",
    "second_read": "disagreed"
   },
@@ -80,6 +113,7 @@
    "first_read_right": true,
    "mpn": "U.FL-R-SMT-1(01)",
    "outcome": "not_built",
+   "released": false,
    "released_on": "",
    "second_read": "disagreed"
   },
@@ -87,6 +121,7 @@
    "first_read_right": true,
    "mpn": "SRP1265A-100M",
    "outcome": "released_right",
+   "released": true,
    "released_on": "agreeing reads",
    "second_read": "agreed"
   },
@@ -94,6 +129,7 @@
    "first_read_right": true,
    "mpn": "STD25NF20",
    "outcome": "held_right",
+   "released": false,
    "released_on": "",
    "second_read": "agreed"
   },
@@ -101,6 +137,7 @@
    "first_read_right": null,
    "mpn": "MMBT4401",
    "outcome": "held_right",
+   "released": false,
    "released_on": "",
    "second_read": "none"
   },
@@ -108,6 +145,7 @@
    "first_read_right": true,
    "mpn": "PTS645SM43SMTR92 LFS",
    "outcome": "held_right",
+   "released": false,
    "released_on": "",
    "second_read": "agreed"
   },
@@ -115,6 +153,7 @@
    "first_read_right": true,
    "mpn": "TPS54560DDAR",
    "outcome": "held_right",
+   "released": false,
    "released_on": "",
    "second_read": "agreed"
   },
@@ -122,6 +161,7 @@
    "first_read_right": true,
    "mpn": "STM32G071RBT6",
    "outcome": "held_right",
+   "released": false,
    "released_on": "",
    "second_read": "none"
   },
@@ -129,6 +169,7 @@
    "first_read_right": true,
    "mpn": "MSP430FR2633IRHBR",
    "outcome": "not_built",
+   "released": false,
    "released_on": "",
    "second_read": "disagreed"
   },
@@ -136,6 +177,7 @@
    "first_read_right": null,
    "mpn": "MC78M05CTG",
    "outcome": "not_built",
+   "released": false,
    "released_on": "",
    "second_read": "disagreed"
   },
@@ -143,6 +185,7 @@
    "first_read_right": null,
    "mpn": "MAX30208CLB+T",
    "outcome": "not_built",
+   "released": false,
    "released_on": "",
    "second_read": "none"
   },
@@ -150,6 +193,7 @@
    "first_read_right": true,
    "mpn": "ESP32-C6-MINI-1-N4",
    "outcome": "held_right",
+   "released": false,
    "released_on": "",
    "second_read": "agreed"
   },
@@ -157,6 +201,7 @@
    "first_read_right": null,
    "mpn": "MAX3221EEUE+",
    "outcome": "not_built",
+   "released": false,
    "released_on": "",
    "second_read": "not run"
   },
@@ -164,6 +209,7 @@
    "first_read_right": true,
    "mpn": "MCP73213-A6SI/MF",
    "outcome": "not_built",
+   "released": false,
    "released_on": "",
    "second_read": "disagreed"
   },
@@ -171,6 +217,7 @@
    "first_read_right": true,
    "mpn": "PCA9685PW",
    "outcome": "held_right",
+   "released": false,
    "released_on": "",
    "second_read": "none"
   },
@@ -178,6 +225,7 @@
    "first_read_right": true,
    "mpn": "FUSB302BMPX",
    "outcome": "held_right",
+   "released": false,
    "released_on": "",
    "second_read": "agreed"
   },
@@ -185,6 +233,7 @@
    "first_read_right": true,
    "mpn": "74HC157PW-Q100",
    "outcome": "held_right",
+   "released": false,
    "released_on": "",
    "second_read": "none"
   },
@@ -192,6 +241,7 @@
    "first_read_right": true,
    "mpn": "M24512-RDW6TP",
    "outcome": "held_right",
+   "released": false,
    "released_on": "",
    "second_read": "none"
   },
@@ -199,6 +249,7 @@
    "first_read_right": true,
    "mpn": "AP63205WU-7",
    "outcome": "held_right",
+   "released": false,
    "released_on": "",
    "second_read": "agreed"
   },
@@ -206,6 +257,7 @@
    "first_read_right": true,
    "mpn": "RP2040",
    "outcome": "held_right",
+   "released": false,
    "released_on": "",
    "second_read": "agreed"
   },
@@ -213,44 +265,9 @@
    "first_read_right": true,
    "mpn": "ABM8-16.000MHZ-B2-T",
    "outcome": "held_right",
+   "released": false,
    "released_on": "",
    "second_read": "agreed"
   }
- },
- "totals": {
-  "held_right": 15,
-  "held_wrong": 0,
-  "not_built": 12,
-  "parts": 30,
-  "released_on_agreeing_reads": {
-   "parts": 1,
-   "unscored": 0,
-   "wrong": 0
-  },
-  "released_right": 3,
-  "released_wrong": 0,
-  "second_read": {
-   "agreed": {
-    "first read right": 9
-   },
-   "disagreed": {
-    "first read not built": 2,
-    "first read right": 5,
-    "first read wrong": 1
-   },
-   "none": {
-    "first read not built": 3,
-    "first read right": 5
-   },
-   "not run": {
-    "first read not built": 1
-   }
-  },
-  "truth": {
-   "kicad": 25,
-   "none": 1,
-   "unverified": 4
-  },
-  "unscored": 0
  }
 }

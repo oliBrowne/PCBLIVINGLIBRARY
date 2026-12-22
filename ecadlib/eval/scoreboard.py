@@ -24,18 +24,26 @@ Each part's built footprint and symbol are scored against its truth (realparts/<
 Right means, with score.py's tolerances (score.TOL): the same pad count and numbering; every pad centre within 0.05 mm
 and size within 0.10 mm (drill within 0.05 mm) after the best shift (and quarter turn) of the whole footprint; the pitch
 within 0.01 mm; pin 1 where KiCad's is (a mirror image fails); the symbol's pin numbers the same and, where the truth
-names pins, 80 % of the names the same with none on the wrong pin. Courtyard, origin and a turn of the whole footprint
-are reported, not scored (a courtyard is house style; a turned footprint is placed turned).
+names pins, 80 % of the names the same with none on the wrong pin. The names that differ all the same are said ("right,
+2 names differ"), and so are the names on pins KiCad leaves unnamed ("not checked"). Courtyard, origin and a turn of
+the whole footprint are reported, not scored (a courtyard is house style; a turned footprint is placed turned).
 
 Outcomes, part by part (released = nothing holds it but a missing optional Python package, e.g. olefile):
   released and right | released and WRONG (the costly one) | held, read right (a false hold) |
   held, read wrong (a right hold) | not built | unscored (no truth)
 Every part also says whether its second read agreed, and whether the first read alone was right (pass B).
 
-The check fails only when a part released and right in the baseline is now built wrong, or a part is now released
-and wrong that was not in the baseline. Other changes are listed; `--update` locks them in. With PDFs the run is a
-report only (the baseline is the no-PDF run, the one CI makes)."""
-import argparse, contextlib, datetime, gzip, hashlib, json, os, re, shutil, sys, tempfile, time
+A third pass builds the baits (bait.py): made-up parts that are wrong on purpose, one for each of the main rules that
+hold a part (every rule: tests/test_hold_matrix.py). The first line printed says how many are held ("bait held 22 of
+22"). They are not in the set's numbers, and no baseline takes a released one: the check fails until its rule is back.
+
+The check fails when a bait is released or is no longer held for what is wrong with it. It also fails when a part
+released and right in the baseline is now built wrong, a part is now released and wrong that was not in the baseline, or
+a part that a person had to check (held or not built in the baseline) is now released, right or not: that is a hold
+gone, and a person says so with `--update`, which puts it in the pull request's diff. A part or a bait of the baseline
+that this run does not have fails it too (a check that lost its parts would pass with none). Other changes are listed;
+`--update` locks them in. With PDFs the run is a report only (the baseline is the no-PDF run, the one CI makes)."""
+import argparse, contextlib, gzip, hashlib, json, os, re, shutil, sys, tempfile, time
 from pathlib import Path
 
 from .. import rules as RU
@@ -282,7 +290,9 @@ def parser_load(path):
 
 
 def run(set_name=DEFAULT_SET, out=None, pdfs=None, log=lambda *a: None):
-    """-> report {"meta", "parts": [row], "totals"}. out: keep both passes' libraries (A/, B/) there."""
+    """-> report {"meta", "bait": [row], "parts": [row], "totals"}. out: keep the passes' libraries (A/, B/, bait/)
+    there."""
+    from . import bait as BT
     data = load(set_name)
     tmp = tempfile.TemporaryDirectory(prefix="ecadlib-scoreboard-")
     try:
@@ -291,10 +301,11 @@ def run(set_name=DEFAULT_SET, out=None, pdfs=None, log=lambda *a: None):
         a, net_a, wall_a = run_pass(data, root / "A", pdfs=pdfs, log=log)
         b, net_b, wall_b = run_pass(data, root / "B", first_only=True, pdfs=pdfs, log=log)
         rows = rows_of(data, root, a, b)
+        baits = BT.run(root / "bait")
         rep = {"meta": {"set": set_name, "sources": SOURCES, "tolerances": dict(S.TOL), "not_scored": sorted(NOT_SCORED),
                         "pdfs": sorted(pdfs or {}), "network_requests": net_a + net_b,
                         "wall_s": round(time.time() - t0, 1), "pass_s": [round(wall_a, 1), round(wall_b, 1)]},
-               "parts": rows, "totals": totals(rows)}
+               "bait": baits, "parts": rows, "totals": totals(rows)}
         if out:
             (root / "scoreboard.json").write_text(json.dumps(rep, indent=1, default=str), encoding="utf-8")
         return rep
@@ -321,9 +332,11 @@ def rows_of(data, root, a, b):
         rel = released(it)
         cc = it.get("cross_check") or {}
         defect, _ = _holds(it)
+        differ, unchecked = S.names_open(sc["fields"])
         lf = parser_load(sc["kicad_mod"]) if sc["kicad_mod"] else ""
         rows.append({"ref": ref, "mpn": mpn, "read": bool(p), "outcome": outcome(sc, rel), "right": sc["right"],
-                     "right_by": sc.get("right_by", ""), "errors": sc["errors"], "status": it.get("status", ""), "released": rel,
+                     "right_by": sc.get("right_by", ""), "errors": sc["errors"], "names_differ": differ,
+                     "names_not_checked": unchecked, "status": it.get("status", ""), "released": rel,
                      "source": ((it.get("source") or {}).get("footprint") or "none").split(":")[0],
                      "released_on": cc.get("released_on") or "", "cross_check": cc.get("status") or "",
                      "second_read": second_read(it, p), "holds": defect,
@@ -363,24 +376,41 @@ def totals(rows):
 
 # ---------------------------------------------------------------- baseline, check
 def baseline(rep):
-    return {"meta": {"set": rep["meta"]["set"], "updated": datetime.date.today().isoformat(),
-                     "how": "python -m ecadlib eval scoreboard --update; review the diff; commit",
+    """What is committed: each part on its own. No counts and no date, which every pull request that changes any part
+    would change (two of them would not merge, or merge into a wrong count): the run prints the counts."""
+    return {"meta": {"set": rep["meta"]["set"], "how": "python -m ecadlib eval scoreboard --update; review the diff; commit",
                      "what": "no PDFs given (the run CI makes)"},
-            "totals": {k: rep["totals"][k] for k in (*OUTCOMES, "parts", "released_on_agreeing_reads", "second_read", "truth")},
-            "parts": {r["ref"]: {"mpn": r["mpn"], "outcome": r["outcome"], "second_read": r["second_read"],
-                                 "released_on": r["released_on"],
+            "baits": sorted(r["bait"] for r in rep.get("bait") or ()),
+            "parts": {r["ref"]: {"mpn": r["mpn"], "outcome": r["outcome"], "released": r["released"],
+                                 "second_read": r["second_read"], "released_on": r["released_on"],
                                  "first_read_right": (r["first_read"] or {}).get("right")} for r in rep["parts"]}}
 
 
+def dumps(base):
+    return json.dumps(base, indent=1, sort_keys=True) + "\n"
+
+
 def check(rep, base):
-    """-> {"ok", "problems", "changes"}: a problem is a part released and right in the baseline now built wrong, or a
-    part now released and wrong that was not before. Every other difference is a change (`--update` locks it in)."""
-    problems, changes = [], []
-    now = {r["ref"]: r for r in rep["parts"]}
-    for ref, b in sorted(base["parts"].items()):
+    """-> {"ok", "problems", "changes"}: a problem is a bait that is not held for what is wrong with it (bait.problems),
+    a part released and right in the baseline now built wrong, a part now released and wrong that was not before, or
+    one the baseline does not list as released that now is (its hold is gone: not told by its outcome alone, "built, no
+    truth" is said of both). Every other difference is a change (`--update` locks it in)."""
+    from .bait import problems as bait_problems
+    from .gate import now_released
+    problems, changes = bait_problems(rep.get("bait") or ()), []
+    now, old = {r["ref"]: r for r in rep["parts"]}, base["parts"]
+    gone = "in the baseline, not in this run: if it was taken out on purpose, run `python -m ecadlib eval scoreboard --update`"
+    problems += [f"bait {b!r}: {gone}" for b in sorted(set(base.get("baits") or ()) - {r["bait"] for r in rep.get("bait") or ()})]
+    out = lambda x: x.get("released", x["outcome"].startswith("released_"))     # (an older baseline has the outcome only)
+    freed = [ref for ref in sorted(now) if out(now[ref]) and not (ref in old and out(old[ref]))]
+    if freed:
+        before = lambda ref: WORDS[old[ref]["outcome"]] if ref in old else "new part"
+        problems.append(now_released([f"{ref} {now[ref]['mpn']} ({before(ref)} -> {WORDS[now[ref]['outcome']]})" for ref in freed],
+                                     "scoreboard", baseline_path(rep["meta"]["set"])))
+    for ref, b in sorted(old.items()):
         r = now.get(ref)
         if r is None:
-            changes.append(f"{ref} {b['mpn']}: no longer in the set")
+            problems.append(f"{ref} {b['mpn']}: {gone}")
             continue
         if b["outcome"] == "released_right" and r["right"] is False:
             problems.append(f"{ref} {r['mpn']}: released and right in the baseline, now {WORDS[r['outcome']]}: "
@@ -388,16 +418,16 @@ def check(rep, base):
         elif r["outcome"] == "released_wrong" and b["outcome"] != "released_wrong":
             problems.append(f"{ref} {r['mpn']}: now released and WRONG (baseline: {WORDS[b['outcome']]}): "
                             + "; ".join(r["errors"][:3]))
-        elif r["outcome"] != b["outcome"]:
-            changes.append(f"{ref} {r['mpn']}: {WORDS[b['outcome']]} -> {WORDS[r['outcome']]}")
+        elif ref not in freed and (r["outcome"], out(r)) != (b["outcome"], out(b)):
+            changes.append(f"{ref} {r['mpn']}: {WORDS[b['outcome']]} -> {WORDS[r['outcome']]}"
+                           + (", now held" if out(b) and not out(r) else ""))
         fr = (r["first_read"] or {}).get("right")
         if fr != b.get("first_read_right"):
             changes.append(f"{ref} {r['mpn']}: first read alone {_rw(b.get('first_read_right'))} -> {_rw(fr)}")
         if r["second_read"] != b.get("second_read"):
             changes.append(f"{ref} {r['mpn']}: second read {b.get('second_read')} -> {r['second_read']}")
-    for ref in sorted(set(now) - set(base["parts"])):
-        r = now[ref]
-        (problems if r["outcome"] == "released_wrong" else changes).append(f"{ref} {r['mpn']}: new part, {WORDS[r['outcome']]}")
+    for ref in sorted(set(now) - set(old) - set(freed)):
+        changes.append(f"{ref} {now[ref]['mpn']}: new part, {WORDS[now[ref]['outcome']]}")
     return {"ok": not problems, "problems": problems, "changes": changes}
 
 
@@ -408,12 +438,13 @@ def _rw(v):
 # ---------------------------------------------------------------- terminal
 def table(rep):
     head = ["ref", "part", "built from", "outcome", "2nd read", "1st read alone", "why"]
+    names = lambda r: S.names_words(len(r.get("names_differ") or ()), len(r.get("names_not_checked") or ())) if r["right"] else ""
     rows = []
     for r in rep["parts"]:
         fr = r["first_read"]
         why = r["errors"][0] if r["errors"] else ("; ".join(h.split(":")[0] + ": " + h.split(":", 1)[1].strip()[:50]
                                                              for h in r["holds"][:1]) if r["holds"] else "")
-        rows.append([r["ref"], r["mpn"][:22], r["source"], WORDS[r["outcome"]] + (" *" if r["right_by"] == "maker land" else ""),
+        rows.append([r["ref"], r["mpn"][:22], r["source"], WORDS[r["outcome"]] + (" *" if r["right_by"] == "maker land" else "") + names(r),
                      r["second_read"] + (" (released on 2 reads)" if r["released"] and r["released_on"] == "agreeing reads" else ""),
                      "-" if fr is None else (_rw(fr["right"]) + (" *" if fr.get("right_by") == "maker land" else "")) if fr["built"] else "not built",
                      why[:70]])
@@ -436,12 +467,18 @@ def summary_lines(rep):
            f"  * right by the datasheet's own recommended land (KiCad's differs): {', '.join(t['right_by_maker_land']) or 'none'}",
            f"  truth: KiCad library {t['truth']['kicad']}, unverified (from the datasheet) {t['truth']['unverified']}, "
            f"none {t['truth']['none']}"]
+    right = [r for r in rep["parts"] if r["right"]]
+    for key, what in (("names_differ", "pin names of right parts that differ from KiCad's (up to 20 % may)"),
+                      ("names_not_checked", "pin names of right parts on pins KiCad leaves unnamed (not checked)")):
+        got = [f"{r['ref']} {len(r[key])}" for r in right if r.get(key)]
+        out.append(f"  {what}: {', '.join(got) or 'none'}")
     if t["parser_load_failures"]:
         out.append("  built footprints that do not load: " + "; ".join(t["parser_load_failures"]))
     return out
 
 
 def main(argv=None):
+    from .bait import headline, problems as bait_problems
     ap = argparse.ArgumentParser(prog="ecadlib eval scoreboard", description=__doc__.split("\n")[0])
     ap.add_argument("--set", default=DEFAULT_SET, help=f"set under ecadlib/eval/realparts (default {DEFAULT_SET})")
     ap.add_argument("--baseline", help="baseline file (default ecadlib/eval/baselines/realparts-<set>.json)")
@@ -467,6 +504,8 @@ def main(argv=None):
     if a.json:
         print(json.dumps(rep, indent=1, default=str))
     else:
+        print(headline(rep["bait"]))
+        print()
         print(table(rep))
         print()
         print("\n".join(summary_lines(rep)))
@@ -475,9 +514,11 @@ def main(argv=None):
         return 0
     if a.update or not bp.exists():
         bp.parent.mkdir(parents=True, exist_ok=True)
-        bp.write_text(json.dumps(baseline(rep), indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        bp.write_text(dumps(baseline(rep)), encoding="utf-8")
         print(f"baseline written: {bp}")
-        return 0
+        for p in bait_problems(rep["bait"]):           # (no baseline makes this right)
+            print(f"  broke   {p}")
+        return 1 if bait_problems(rep["bait"]) else 0
     res = check(rep, json.loads(bp.read_text(encoding="utf-8")))
     print(("scoreboard check: passed" if res["ok"] else "scoreboard check: FAILED") + f" against {bp.name}")
     for p in res["problems"]:
