@@ -12,6 +12,9 @@ def rules(**kw):
     return {"datasheet": dict({"cross_check": "off", "second_model": SONNET}, **kw)}
 
 
+PAGE = "D E 2.9 3.0 3.1  e 0.5  L 0.3 0.4 0.5  b 0.18 0.25 0.3  D2 1.68"        # the text the fake PDF gives: every number TC.first() reads
+
+
 def opinion(second, d, rule=None, served=None, times=1):
     def by(kind, model, body):
         return TC.first() if model == OPUS else second
@@ -21,8 +24,17 @@ def opinion(second, d, rule=None, served=None, times=1):
         job = rd.job("TESTPART", [(TC.URL, "BOM")], TC.QFN)
         res = rd.read_now(job)
         for _ in range(times):
-            v = rd.second_opinion(job, res)
+            v = said(rd, job, res)
     return v, api, rd
+
+
+def said(rd, job, res):
+    from ecadlib import pin_text as PT
+    was, PT.page_texts = PT.page_texts, lambda data, limit=80: {1: PAGE}
+    try:
+        return rd.second_opinion(job, res)
+    finally:
+        PT.page_texts = was
 
 
 def test_the_other_model_reads_the_same_pages_whole_once():
@@ -40,6 +52,17 @@ def test_a_name_or_a_size_that_differs_is_said():
     e["pins"][3]["name"], e["pins"][4]["name"] = e["pins"][4]["name"], e["pins"][3]["name"]
     with tempfile.TemporaryDirectory() as d:
         assert opinion(e, d)[0]["status"] == "disagreed"
+
+
+def test_a_number_the_pdf_does_not_print_is_no_proof():
+    global PAGE
+    was, PAGE = PAGE, PAGE.replace("1.68", "")
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            v = opinion(TC.first(), d)[0]
+        assert v["status"] == "unchecked" and "1.68" in v["why"][0], v
+    finally:
+        PAGE = was
 
 
 def test_a_refusal_or_no_other_model_is_no_proof():

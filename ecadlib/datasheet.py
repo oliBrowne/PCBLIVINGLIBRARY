@@ -7561,7 +7561,8 @@ class Reader:
         served = str((rec["message"] or {}).get("model") or model)
         if TR.model_id(served) == TR.model_id(first):   # (a declined request is answered by a fallback model)
             return out(f"the second read was answered by {served}, the first read's model")
-        pages = PT.page_texts(job.get("data") or b"", limit=400)
+        sent = j["offset"] if isinstance(j.get("offset"), list) else None      # the pages both read: another page's numbers prove nothing
+        pages = {n: t for n, t in PT.page_texts(job.get("data") or b"", limit=400).items() if not sent or n in sent}
         a = TR.of_result(res, first, pages)
         from . import stdparts as SP
         known = list(side.get("package_from_pdf") or [])

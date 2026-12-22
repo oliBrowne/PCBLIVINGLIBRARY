@@ -12,11 +12,11 @@ Agreed needs all of this, and anything short of it says why:
   neither read says in its notes that it chose what the page does not print (guesses): two models fall back on the same
   convention, so agreeing on a guess proves nothing (FTSH-105, a header whose page prints no pin 1; 2026-12-22)
   neither read says a name is printed with a bar over it and then lists the name without one (bars_in_notes)
-  every pad and hole size the reads state is printed in the PDF, all of them on one page, and every hole passes its lead
-  (sizes_not_printed). The notes alone cannot tell: a read can choose a size and not say so (review 2026-12-22)
+  every number the footprint stands on is printed in the PDF, all of them on one page (a page that shows a pad layout,
+  when the read gives the pads), and every hole passes its lead (sizes_not_printed). The notes alone cannot tell: a read can choose a size and not say so (review 2026-12-22)
 
-Measured 2026-12-22 on 187 parts read by two Claude models: 63 agree, and none of them had a wrong pin or a pad in a
-wrong place when checked against the datasheet or KiCad's part (88 agreed before the sizes and whole names were checked,
+Measured 2026-12-22 on 187 parts read by two Claude models: 49 agree, and none of them had a wrong pin or a pad in a
+wrong place when checked against the datasheet or KiCad's part (88 agreed before the numbers and whole names were checked,
 none wrong either). Two models that misread a printed page the same way still agree. The notes are free text, so the
 words that tell a guess are wide: a needless hold is the price."""
 import re
@@ -109,56 +109,163 @@ def bars_in_notes(pins, notes):
 
 
 _INCH = 25.4
-_STATED = ("pad_length", "pad_width", "ep_across", "ep_along", "pin1_length", "pin1_width", "tab_length", "tab_width")
-
+# a page that shows where the pads go: only its numbers prove a pad (any table, graph or note prints "1.0" and "2.0")
+_LAND_PAGE = re.compile(
+    r"(?i)land[\s-]*(?:pattern|dimension|layout|size)|(?:pad|board|pcb|p\.?\s?c\.?\s?b?\.?(?:\s*board)?|copper)[\s-]*(?:layout|pattern|dimension)"
+    r"|foot[\s-]*(?:print|pattern)|solder(?:ing)?[\s-]*(?:pad|land|pattern)|mounting[\s-]*(?:pad|hole|pattern)"
+    r"|p\.?\s?c\.?\s?(?:b\.?|board)?\s*mounting|pcb pad|recommended (?:pcb|layout|lands?|holes?|p\.?c\.?)|hole layout|drilling")
 
 def _printed(text):
-    """The sizes in a page's text, in reading order: a number with a decimal point, or a whole one with its unit or in
-    a drawing's brackets, "(5)". A bare whole number is as likely a pin, a page or a note."""
-    t = re.sub(r"(?<=\d),(?=\d{1,3}(?!\d))", ".", str(text or ""))
-    rx = r"(?<![\d.])(\d{0,3}\.\d{1,4}|\d{1,3}(?=\s?mm\b)|(?<=\()\d{1,3}(?=\)))(?![\d])"
-    return [float(m[1]) for m in re.finditer(rx, t, re.I)]
+    """The sizes in a page's text, in reading order: numbers with a decimal point (or NXP's comma), or whole ones with
+    mm. Not a tolerance ("\u00b10.05"), and not a bare whole number: that is as likely a pin, a page or a footnote."""
+    t = re.sub(r"(?:\u00b1|\+/-|\+-)\s*\d*[.,]?\d+", " ", str(text or ""))
+    t = re.sub(r"(?<![\d.,])(\d{1,2}),(\d{2,3}|(?<=0,)\d)(?![\d,])", r"\1.\2", t)
+    return [float(m[1]) for m in re.finditer(r"(?<![\d.])(\d{0,3}\.\d{1,4}|\d{1,3}(?=\s?mm\b))(?!\d)", t)]
 
 
 def _is_printed(v, seq):
     """v (mm) is one of a page's numbers, in mm or in inches, or the middle of two that stand side by side (a table's
     min and max: Silicon Labs prints 1.25 1.35, and the read takes 1.30)."""
-    near = lambda n: abs(n - v) < 0.0051 or n < 2 and abs(n * _INCH - v) < 0.0131
+    near = lambda n: abs(n - v) < 0.0051 or 0.004 < n < 2 and abs(n * _INCH - v) < 0.0131
     return any(near(n) for n in seq) or \
-        any(0 < abs(a - b) <= 0.25 * max(a, b) and near((a + b) / 2) for a, b in zip(seq, seq[1:]))
+        any(0 < abs(a - b) <= min(0.25 * max(a, b), 0.21) and near((a + b) / 2) for a, b in zip(seq, seq[1:]))
 
 
-def stated_sizes(spec):
-    """The pad and hole sizes a read gives itself (mm). A land ecadlib works out from the body and the leads has none."""
-    out, table = set(), spec.get("pad_table") or {}
-    k = {"in": _INCH, "inch": _INCH, "mil": _INCH / 1000}.get(str(table.get("unit") or "mm").lower(), 1.0)
-    for q in [table.get("default_pad") or {}, *(table.get("pads") or ())]:
-        out |= {round(q[f] * k, 4) for f in ("d", "w", "h", "drill", "drill_h") if q.get(f)}
-    return sorted(out | {round(v, 4) for f, v in (spec.get("land") or {}).items() if f in _STATED and v})
+def _lead_max(spec):
+    """The widest the lead gets (mm), 0 when the read gives no width."""
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    w = spec.get("terminal_width")
+    if isinstance(w, dict):
+        vals = [w.get(k) for k in ("min", "nom", "max")]
+        vals.append(w["nom"] + w["tol"] if num(w.get("nom")) and num(w.get("tol")) else 0)
+    else:
+        vals = w if isinstance(w, (list, tuple)) else [w]
+    return max((v for v in vals if num(v)), default=0)
 
 
-def sizes_not_printed(spec, pages):
-    """Why a read's own pad and hole sizes are not the datasheet's, or None. pages: {page: its text}. All of them must
-    be on one page, so that a long datasheet full of numbers does not print any size by chance. A drawing that is a
-    picture has no text, and nothing here can tell its sizes from invented ones: that is said too."""
-    want, lands = stated_sizes(spec), spec.get("land") or {}
+def _states_pads(spec):
+    """The read gives pads or holes itself. Without any, ecadlib works the land out from the body and the leads."""
+    return bool(spec.get("pad_table") or spec.get("drill") or spec.get("land_diameter")
+                or any(v for v in (spec.get("land") or {}).values()))
+
+
+def _unproven_axis(pads, seq):
+    """Pads along one axis [(centre, size)] -> a distance that no printed number gives, or None. Two places are tied
+    when the distance between their middles, their near edges or their far edges is printed; all must hang together.
+    A place halfway between two tied ones (an exposed pad) needs no number of its own."""
+    at = {}
+    for c, size in pads:
+        at.setdefault(round(c, 3), set()).add(round(size, 3))
+    left = sorted(at)
+    keys = [left[0]]
+    for c in left[1:]:                                # one place read twice with rounding between
+        if c - keys[-1] < 0.006:
+            at[keys[-1]] |= at[c]
+        else:
+            keys.append(c)
+    tied, todo = {keys[0]}, set(keys[1:])
+    known = {}
+
+    def says(d):
+        d = round(d, 3)
+        if d not in known:
+            known[d] = d > 0.02 and _is_printed(d, seq)
+        return known[d]
+    while todo:
+        hit = next((c for c in sorted(todo) for t in sorted(tied, key=lambda q: abs(q - c)) if says(abs(c - t)) or any(
+            says(abs(c - t) + k * (a + b) / 2) for a in at[c] for b in at[t] for k in (1, -1))), None)
+        if hit is None:                               # the middle: of the tied ones, or a new one whose far twin is tied
+            hit = next((c for c in todo for t in tied if any(abs((t + u) / 2 - c) < 0.006 for u in tied if u != t)), None)
+        if hit is None:                               # ends tied to each other but not to the first place: 1-3, then 2
+            pair = next(((c, d) for c in todo for d in todo if c < d and abs((c + d) / 2 - (min(tied) + max(tied)) / 2) < 0.006
+                         and (says(d - c) or any(says(d - c + k * (a + b) / 2) for a in at[c] for b in at[d] for k in (1, -1)))), None)
+            if pair is None:
+                c = min(todo)
+                return min(abs(c - t) for t in tied)
+            tied |= set(pair)
+            todo -= set(pair)
+            continue
+        tied.add(hit)
+        todo.discard(hit)
+    return None
+
+
+def _body_facts(spec):
+    """Every length the read gives for the package, its heights apart: {min, nom, max} or a bare number, the exposed
+    pad's sides and a lead form's own fields among them."""
+    out = []
+    for k, v in spec.items():
+        if k in ("land", "pad_table") or "height" in k or "standoff" in k:
+            continue
+        if isinstance(v, dict) and not {"min", "nom", "max"} & set(v):
+            out += _body_facts(v)
+        elif isinstance(v, (dict, list, tuple)) or isinstance(v, float) or k.startswith("pitch"):
+            out.append(v)
+    return out
+
+
+def _body_unproven(spec, seq):
+    """The body and lead dimensions the land is worked out from that a page does not print -> [mm]."""
+    out, num = [], lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    for v in _body_facts(spec):
+        given = [x for x in ((v.get(k) for k in ("min", "nom", "max")) if isinstance(v, dict) else v if isinstance(v, (list, tuple)) else [v])
+                 if num(x)]
+        miss = [x for x in given if not _is_printed(x, seq)]
+        if miss and len(given) > 1:                   # "4.9 \u00b1 0.1" is read as 4.8 to 5.0: its middle is what is printed
+            miss = [] if _is_printed((min(given) + max(given)) / 2, seq) else miss
+        out += miss
+    return out
+
+
+def sizes_not_printed(spec, pages, land=None):
+    """Why a read's footprint is not the datasheet's own numbers, or None. pages: {page: its text}; land: the
+    .kicad_mod text built from spec. Where the read gives the pads, one page that shows a pad layout must print every
+    pad and hole size and tie every pad's place to the others; where ecadlib works them out, one page must print the
+    body and lead dimensions they come from. A drawing that is a picture has no text, and nothing here can tell its
+    numbers from invented ones: that is said too. A misread both reads share, of a number that is printed, passes."""
+    from . import librarian as L
+    if not land:
+        return "no footprint to look up"
     table = spec.get("pad_table") or {}
-    k = {"in": _INCH, "inch": _INCH, "mil": _INCH / 1000}.get(str(table.get("unit") or "mm").lower(), 1.0)
-    holes = [q[f] * k for q in [table.get("default_pad") or {}, *(table.get("pads") or ())] for f in ("drill", "drill_h") if q.get(f)]
-    lead = max((v for v in (spec.get("terminal_width") or {}).values() if isinstance(v, (int, float))), default=0)
-    if holes and min(holes) <= lead:
-        return f"a {min(holes):g} mm hole for a lead of up to {lead:g} mm"
-    if not want:
-        return None
-    outer, gap = lands.get("pad_outer_span"), lands.get("pad_inner_gap")
-    best = want
+    if any(q.get("polygon") for q in [table.get("default_pad") or {}, *(table.get("pads") or ()), *(table.get("arrays") or ())]):
+        return "a pad drawn as a polygon is not looked up"
+    pads = [(str(p[0]), *map(float, (p[1], p[2], p[3], p[4], p[6], p[7]))) for p in L.land_holes(land)]
+    lead = _lead_max(spec)
+    for n, _, _, _, _, hw, hh in pads:
+        if n and max(hw, hh) and max(hw, hh) <= lead:
+            return f"a {max(hw, hh):g} mm hole for a lead of up to {lead:g} mm"
+    if not _states_pads(spec):
+        if spec.get("pin_positions"):
+            return "the read places the pins itself, which is not looked up"
+        best = min((_body_unproven(spec, _printed(t)) for t in (pages or {}).values()), key=len, default=None)
+        if best is None:
+            return "the PDF has no text to look the dimensions up in"
+        return "not in the PDF's text on one page: " + ", ".join(f"{v:g}" for v in best[:6]) + " mm" if best else None
+    best = None
     for text in (pages or {}).values():
+        if not _LAND_PAGE.search(text or ""):
+            continue
         seq = _printed(text)
-        left = [v for v in want if not _is_printed(v, seq)]
-        if outer and gap and _is_printed(outer, seq) and _is_printed(gap, seq):     # the length is what lies between them
-            left = [v for v in left if abs((outer - gap) / 2 - v) > 0.0051]
-        best = min(best, left, key=len)
-    return "not in the PDF's text on one page: " + ", ".join(f"{v:g}" for v in best) + " mm" if best else None
+        why = set()
+        for i in (0, 1):                              # x with w, y with h
+            line = [(p[1 + i], p[3 + i]) for p in pads]
+            for size in {round(p[3 + i], 3) for p in pads}:
+                if _is_printed(size, seq):
+                    continue
+                # not printed itself, but what lies between two printed edges: (outer - inner) / 2
+                mine = [c for c, s in line if round(s, 3) == size]
+                spans = {round(max(mine) - min(mine), 3)} - {0.0}
+                if not any(_is_printed(d + size, seq) and _is_printed(d - size, seq) for d in spans if d > size):
+                    why.add(size)
+            far = _unproven_axis(line, seq)
+            if far:
+                why.add(round(far, 3))
+        why |= {round(h, 3) for p in pads for h in p[5:7] if h and not _is_printed(h, seq)}
+        if best is None or len(why) < len(best):
+            best = why
+    if best is None:
+        return "no page whose text shows a pad layout"
+    return "not on one page that shows a pad layout: " + ", ".join(f"{v:g}" for v in sorted(best)[:6]) + " mm" if best else None
 
 
 def _turned(box, k):
@@ -206,30 +313,38 @@ def same_copper(a, b):
     return f"outline: the body stands elsewhere ({worst:.2f} mm)" if worst > OUTLINE else None
 
 
-_LEG = {"CATHODE": "K", "ANODE": "A", "GATE": "G", "SOURCE": "S", "DRAIN": "D", "BASE": "B", "COLLECTOR": "C", "EMITTER": "E"}
+_LEG = {"CATHODE": "K", "ANODE": "A", "GATE": "G", "SOURCE": "S", "DRAIN": "D", "BASE": "B", "COLLECTOR": "C", "EMITTER": "E",
+        "ENABLE": "EN", "GROUND": "GND", "INPUT": "IN", "OUTPUT": "OUT", "PLUS": "+", "MINUS": "-"}
 _EP = {"EP", "EPAD", "PAD", "EXPOSED", "THERMAL", "POWERPAD", "HEATSINK", "DAP", "SLUG"}
+_MINUS = dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d"), "-")
 
 
 def _told(name):
-    """The functions a pin name gives, in order, each with its own sign: "REFIN1(\u2212)" is REFIN1-, "OUT (P)" is OUTP."""
+    """The functions a pin name gives, in order, each with its own sign: "REFIN1(\u2212)" and "-REFIN1" are REFIN1-,
+    "OUT (P)" is OUTP."""
     from .house_style import pin_low
-    s = str(pin_low(str(name or ""))[0] or name or "").upper().replace("\u2212", "-").replace("\u2013", "-")
-    s = re.sub(r"(?<=[A-Z0-9])\s*\(\s*([+\-PN])\s*\)", r"\1", s)
+    s = str(pin_low(str(name or ""))[0] or name or "").translate(_MINUS).upper().replace("\uff0b", "+")
+    s = re.sub(r"\b(?:NO CONNECT(?:ION)?|NOT CONNECTED|N/C|N\.C\.)(?!\w)", "NC", s)
+    s = re.sub(r"(?<=[A-Z0-9])\s*[(\[{]\s*([+\-PN])\s*[)\]}]", r"\1", s)
+    s = re.sub(r"(?<=[A-Z0-9])-(?=[A-Z0-9])", "/", s)                     # PA0-WKUP: a hyphen, not a minus
     out = [_LEG.get(t, t) for t in re.split(r"[^A-Z0-9+\-]+", s) if t]
-    out = [t for i, t in enumerate(out) if t not in out[:i]]
-    return [t for t in out if t not in _EP] or out
+    out = [re.sub(r"^([+\-])([A-Z0-9]+)$", r"\2\1", t) for t in out]
+    return [t for i, t in enumerate(out) if t not in out[:i]]
 
 
 def told_alike(first, second):
     """The name that goes out says nothing the other read does not: the same functions, or the first read's are some of
     the other's and both start with the same one ("LGATE" / "LGATE/OCS"; not "LGATE/PGOOD" / "LGATE", nor "PA9" /
-    "PA11 [PA9]"). crosscheck.names_agree is content with one name in common: it asks if two reads mean one part."""
-    a, b = _told(first), _told(second)
-    if "".join(a) == "".join(b) or not a or not b:
+    "PA11 [PA9]"). Words for the exposed pad say no function, so "SGND/EPAD" is SGND, but "EP (VIN)" is not "EP".
+    crosscheck.names_agree is content with one name in common: it asks if two reads mean one part."""
+    full, other = _told(first), _told(second)
+    a, b = [t for t in full if t not in _EP], [t for t in other if t not in _EP]
+    if not full or not other or not a and not b or a == b:
         return True                                   # (blank or marks alone: same_names' own rules)
-    if set(a) <= _EP or set(b) <= _EP:                # the exposed pad by its pad name: compare_pins has judged it
+    glued = lambda ts: "".join(ts) if not any(x[-1].isdigit() and y[0].isdigit() for x, y in zip(ts, ts[1:])) else ts
+    if glued(a) == glued(b):                          # VCC_5V / VCC5V, but P1_10 is not P11_0
         return True
-    return a[0] == b[0] and set(a) <= set(b)
+    return bool(a and b) and a[0] == b[0] and set(a) <= set(b)
 
 
 def same_names(a, b):
@@ -280,7 +395,7 @@ def of_result(res, model, pages=None):
     except Exception:                                 # noqa: BLE001 -- blanks or numbers that don't add up: no land
         land = None
     return {"model": model, "land": land, "notes": (res.get("sidecar") or {}).get("notes"), "hold": D.read_hold(res),
-            "unresolved": DR.open_unresolved(spec), "sizes": None if dip else sizes_not_printed(spec, pages),
+            "unresolved": DR.open_unresolved(spec), "sizes": None if dip else sizes_not_printed(spec, pages, land),
             "unsure": [str(r) for r in res.get("needs_review") or () if L.unsure_read(r) and not L.WORD_ONLY.fullmatch(str(r))],
             "pins": [(p["num"], p["name"]) for p in (res.get("symbol") or {}).get("pins") or []]}
 
