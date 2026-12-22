@@ -248,6 +248,11 @@ CHIP_WATTS = {"0201": (.05, .1, .2), "0402": (.1, .25, .5), "0603": (.1, .4, 1),
 _ORDINARY = re.compile(r"(?:RC|AC|AF)\d{4}[A-Z]{2}-(?:07|10|13)|RT\d{4}[A-Z]{3}(?:07|10|13)|RC\d{4}[BDFGJ]\w+CS$|CRCW(?!.*HP$)|RMCF|CR\d{4}-|MCR|WR\d\dX|FRC\d{4}|"
                        r"ERJ-?(?:1G|2G|2R|3G|3E|6G|6E|8G|8E|14[NY]|1T)")
 _ROYAL_WATTS = {"M": .05, "G": .1, "A": .1, "8": .125, "4": .25, "2": .5}
+# precision film chips, from the makers' tables: Panasonic ERA-A/V, TE CPF (document 1773200), Stackpole RNCF (only the sizes
+# that could be read). Not here: Vishay TNPW, sold with a higher power mode, and KOA RK73, whose table was not readable
+_FILM_WATTS = {"ERA": {"0201": .05, "0402": .063, "0603": .1, "0805": .125, "1206": .25},
+               "CPF": {"0402": .063, "0603": .063, "0805": .1, "1206": .125, "1210": .125, "2010": .25, "2512": .5},
+               "RNCF": {"0402": .063, "0603": .1}}
 
 
 def chip_watts(mpn, part):
@@ -258,6 +263,9 @@ def chip_watts(mpn, part):
     royal = re.match(r"\d{4}[WS]([MGA842])", mpn)
     if royal:
         return _ROYAL_WATTS[royal.group(1)]
+    film = re.match(r"ERA|CPF|RNCF", mpn)
+    if film:
+        return _FILM_WATTS[film.group()].get(part.get("size"))
     return CHIP_WATTS[part["size"]][0] if _ORDINARY.match(mpn) and part.get("size") in CHIP_WATTS else None
 
 

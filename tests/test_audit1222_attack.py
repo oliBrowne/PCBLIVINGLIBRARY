@@ -29,6 +29,15 @@ def test_the_series_read_since_this_round_have_their_watts():
         assert not _hold(value="10k 1/4W", mpn=mpn, footprint=R6), mpn
 
 
+def test_precision_film_chips_have_the_watts_of_their_makers_table():
+    for mpn, land, less, enough in (("ERA-3AEB103V", R6, "1/4W", "0.1W"), ("ERA-6AEB103V", R8, "1/4W", "1/8W"), ("CPF0603B10KE1", R6, "0.1W", "1/16W"),
+                                    ("CPF0805B10KE1", R8, "1/8W", "0.1W"), ("RNCF0603FTC10K0", R6, "1/4W", "1/10W")):
+        assert "the part is worse than the line asks for" in _hold(value=f"10k {less}", mpn=mpn, footprint=land), (mpn, less)
+        assert not _hold(value=f"10k {enough}", mpn=mpn, footprint=land), (mpn, enough)
+    for mpn in ("TNPW060310K0BEEA", "RK73H1JTTD1002F"):                 # one has a mode of more power, the other's table was not read
+        assert not _hold(value="10k 1/4W", mpn=mpn, footprint=R6), mpn
+
+
 def test_a_capacitor_of_more_than_its_chip_size_is_sold_with():
     for value, land in (("100u", "C_0402_1005Metric"), ("100uF", "C0402"), ("10u", "C_01005_0402Metric_Pad0.57x0.30mm_HandSolder"), ("47uF", "C_0201_0603Metric"),
                         ("220uF", "C_0603_1608Metric"), ("470uF", "C_0805_2012Metric"), ("1000uF", "C_1206_3216Metric"), ("2200uF", "C_1210_3225Metric")):

@@ -781,6 +781,8 @@ a minor release may change command-line options and file formats.
 - The pin-1 mark points at pad 1 when the leads are on the right and the tab is on the left. Before, it lay on pad 2 and the
   part was held.
 - `ecadlib` alone lists the commands in eight groups, with `ecadlib librarian` near the top.
+- The power of the precision resistors Panasonic ERA, TE CPF and Stackpole RNCF (0402 and 0603) is known from the makers'
+  tables: `10k 1/4W` with ERA-3AEB103V, a 0.1 W part, is held.
 - Another maker's part with the same digits is another part: a sheet of the ZZ8002 that says "replaces XAM8002" is not the
   XAM8002's. A sheet that covers the part's own family ("SS32 THRU SS320", "ATtiny1614/1616/1617") is its own again.
 - ESOP-8, HSOP-8 and "with thermal pad" ask for the thermal pad, and "without exposed pad" does not.
