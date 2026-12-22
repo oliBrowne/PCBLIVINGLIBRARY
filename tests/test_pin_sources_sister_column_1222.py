@@ -45,3 +45,30 @@ def test_the_printed_lines_alone_confirm_nothing():
     v = PS.check_pdf(_table(("MCP6001", "MCP6001R", "MCP6002", "MCP6004", "Symbol"), False), pins, pin_count=5,
                      part="MCP6001T-I/OT", blank=True)
     assert not PS.LINES_CONFIRM and v["status"] != "agreed", v
+
+
+def _own(part, extra=()):
+    pins = [("1", "VOUT"), ("2", "VSS"), ("3", "VIN+"), ("4", "VIN-"), ("5", "VDD")]
+    cols = list(zip(*[(r[0], r[2], r[3].split(",")[0]) for r in ROWS]))
+    cells = [(60 + 75 * c, 700 - 14 * k, t) for c, col in enumerate(cols)
+             for k, t in enumerate((("MCP6001", "MCP6002", "Symbol")[c],) + col)]
+    return PS.check_pdf(_pdf(cells + list(extra)), pins, pin_count=5, part=part, blank=True)
+
+
+def test_a_variant_letter_the_sheet_never_names_gets_no_other_devices_column():
+    """An MCP6001R has its supply pins the other way round; a sheet with an MCP6001 column and no word of an R must not
+    confirm the MCP6001's pins for it."""
+    assert _own("MCP6001T-I/OT")["status"] == "agreed"                     # T: the reel
+    assert _own("MCP6001-I/OT")["status"] == "agreed"
+    for part in ("MCP6001RT-I/OT", "MCP6001UT-I/OT", "MCP6001R-I/OT"):
+        v = _own(part)
+        assert v["status"] == "unchecked" and v["doubt"], (part, v)
+    assert _own("MCP6001IDBVR", [(60, 200, "MCP6001IDBVR")])["status"] == "agreed"     # its ordering table prints it
+
+
+def test_a_test_circuits_pin_numbers_are_no_pin_list():
+    names = ("OUT", "GND", "IN+", "IN-", "VDD")
+    page = lambda head: _pdf([(60, 700, head)] + [(60, 700 - 14 * k, f"{k}: {n}") for k, n in enumerate(names, 1)])
+    pins = [(str(k), n) for k, n in enumerate(names, 1)]
+    assert PS.check_pdf(page("Pin Configuration"), pins, pin_count=5, blank=True)["status"] == "agreed"
+    assert PS.check_pdf(page("Test circuit pin numbers"), pins, pin_count=5, blank=True)["status"] != "agreed"
