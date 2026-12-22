@@ -20,7 +20,9 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
-
+- A ball-grid part whose datasheet read left only the maker's land open, when no page of the datasheet prints a land, is
+  no longer read a second time with more pages: its pads come from the ball diameter either way. The read's note stays,
+  so the part still waits for a person's look.
 - A gull-wing part with a square body and an exposed pad (TI's 3 x 3 mm PowerPAD HVSSOP) is no longer held because the
   second datasheet read gives the pad's length and width the other way round, when the maker's land can lie only one
   way: its thermal copper fits between the lead pads as read and would reach them turned. Any other difference holds.

@@ -1640,6 +1640,35 @@ def open_unresolved(spec):
     return out
 
 
+# any word of a board land in a datasheet's text: wider than LAND_PRINTED, as a hit only keeps the wider read
+BALL_LAND_HINT = re.compile(r"land(?:ing)?[\s_-]*(?:pattern|pad|size|diameter)|foot[\s-]?print|\bn?smd\b|"
+                            r"(?:solder[\s-]*)?mask[\s-]*(?:defined|opening)|\bd[\s_-]?pad\b|\bpads?[\s-]+(?:size|diameter|opening|"
+                            r"layout|design)|(?:pcb|board|copper|ball|solder(?:ing)?|mount(?:ing)?|capture)[\s-]+(?:pads?|lands?)\b|"
+                            r"(?:pcb|board)[\s-]+(?:design\s+rules?|layout)|solder[\s-]*paste|stencil", re.I)
+# "land_diameter", alone or with "not printed" and the like: every word known, as harmless() has it
+_LAND_NOT_PRINTED = frozenset("no not none is are was on in the this of for or and a any pages page sent datasheet pdf land "
+                              "pattern diameter pad size pcb recommended maker manufacturer s given printed shown stated "
+                              "specified provided dimensioned".split())
+
+
+def ball_land_only(spec, texts):
+    """Is the maker's land all that a ball grid's read left open, and does the datasheet print none? The land is
+    optional there: without it the pads come from the ball diameter (footprint_adv.bga_land), so a read with more pages
+    could only say the same (STULPI01A, 2026-12-22: "land_diameter" listed on 6 pages, asked again with 18). False when
+    any page's text has a word of a board land (BALL_LAND_HINT) or any page has no text (it may be a picture of the
+    land), when the ball was not read, and when the note says anything but that the land is not printed."""
+    if not texts or (spec or {}).get("package_type") != "bga" or not spec.get("ball_diameter") or spec.get("land_diameter"):
+        return False
+    notes = [str(u) for u in spec.get("unresolved") or []]
+    for u in notes:
+        m = re.fullmatch(r"\s*land_diameter\b(.*)", u, re.S)
+        words = re.findall(r"[^\W_]+", m.group(1).lower()) if m else ["?"]
+        if not all(w in _LAND_NOT_PRINTED for w in words) or words and not {"no", "not", "none"} & set(words):
+            return False
+    pages = [norm_text(t) for t in texts]
+    return bool(notes) and all(len(t.strip()) >= 40 and not BALL_LAND_HINT.search(t) for t in pages)
+
+
 def assess(res):
     """-> (ok | incomplete | failed, reasons) from datasheet.process()'s spec and review list. The datasheet's own
     instruction-like words, quoted into the review, are never matched: a PDF that writes "implausible" or "no value

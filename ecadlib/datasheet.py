@@ -7348,6 +7348,9 @@ class Reader:
         except DatasheetError as e:
             return "failed", [str(e)], None
         kind, why = DR.assess(res)
+        if kind == "incomplete" and len(why) == 1 and why[0].startswith("unresolved: ") and job.get("data") is not None \
+                and DR.ball_land_only(res["spec"], self._page_texts(job["data"], job["src_hash"])):
+            return "ok", [], res                      # (the note stays in the spec: DR.open_unresolved, a person's look)
         return kind, why, res
 
     def _walk(self, job):
