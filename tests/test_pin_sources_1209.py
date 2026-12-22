@@ -1409,7 +1409,8 @@ def test_the_plain_checks_agreement_with_a_table_titled_for_another_device_is_re
     assert PS.check_pdf(data, UCC11, part="UCC27512DRSR", **kw)["status"] == "unchecked"
     assert PS.check_pdf(data, UCC11, part="UCC27511DBVR", **kw)["status"] == "agreed"
     assert PS.check_pdf(data, UCC12, part="UCC27512DRSR", **kw)["status"] == "agreed"
-    assert PS.check_pdf(data, UCC12, **kw)["status"] == "unchecked"
+    v = PS.check_pdf(data, UCC12, **kw)                       # no part number: which table is the part's cannot be told
+    assert v["status"] == "unchecked" and v.get("doubt"), v
     assert _gate(data, UCC12, part="UCC27511DBVR", search_package="SOT-23-6") is None
     assert _gate(data, UCC11, part="UCC27511DBVR", search_package="SOT-23-6")
 

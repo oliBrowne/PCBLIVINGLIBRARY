@@ -3130,7 +3130,7 @@ class Run:
                                f"a reel / lead-free / gain-group ordering code (the same die and pins)")
             return True
         data, link = self.datasheet_pdf(item, ln, row, st, mpn)
-        v = few_named(PT.check_pdf(data, pins, part=mpn, package=(land, case, device)), pins)
+        v = few_named(PT.check_pdf(data, pins, part=mpn, package=package_texts(land, case, device)), pins)
         nocentre = bool(fits and NO_CENTRE_PAD.fullmatch(land))
         if nocentre:                                      # the series' land with no centre pad: no pad row in the table
             v = no_centre_pad_table(v, data)
@@ -3141,10 +3141,10 @@ class Run:
         gates = ""
         try:
             if not nocentre:                          # (that land is confirmed only by a whole agreeing table)
-                gates = self.text_gate_pins(st, sym_ref, mpn, once, chain, data, v, (land, case, device)) \
+                gates = self.text_gate_pins(st, sym_ref, mpn, once, chain, data, v, package_texts(land, case, device)) \
                     if sym_lib in LOGIC_LIBS else ""
                 if not gates and v["status"] == "unchecked" and not v.get("doubt") and data:
-                    gates = self.eliminated_pin(st, sym_ref, mpn, once, chain, data, (land, case, device), v)
+                    gates = self.eliminated_pin(st, sym_ref, mpn, once, chain, data, package_texts(land, case, device), v)
         except Exception as e:
             gates = ""
             st["tried"].append(f"kicad: {sym_ref} for {mpn}: the text table's gate pin / elimination check failed "
@@ -3552,9 +3552,8 @@ class Run:
             return False
         data, link = self.datasheet_pdf(item, ln, row, st, mpn)
         case = search_case(row)
-        v = few_named(PT.check_pdf(data, pins, part=mpn, package=(str((st.get("footprint") or {}).get("source") or ""),
-                                                                  case, str(row.get("src_package_device") or "")
-                                                                  if case else "")), pins)
+        packages = package_texts((st.get("footprint") or {}).get("source"), case, row.get("src_package_device") if case else "")
+        v = few_named(PT.check_pdf(data, pins, part=mpn, package=packages), pins)
         if v["status"] != "agreed":
             if data:                             # (no PDF: nothing was compared, nothing to say)
                 st["tried"].append(f"standard: pinout {name} for {mpn}: its PDF pin table did not confirm it "
@@ -3912,6 +3911,7 @@ class Run:
                 job["search_case"], job["bom_text"] = search_case(row), str(item.get("description") or "")   # (bridge_land)
                 job["mpn"], job["designator"] = mpn or "", str(ln.get("designator") or "")   # (kicad_land_adopted)
                 job["two_pad"] = two_pad_said(item, ln, row, mpn)   # a fuse: no pin list by nature (two_pad_symbol)
+                job["search_device"] = str(row.get("src_package_device") or "") if search_case(row) else ""
                 if self.reading(st) and not rd.answered(job):
                     self.refused(st, job, None, cfg.get("folder"))
                 self.folder_file_failed(st, job)
@@ -3966,6 +3966,7 @@ class Run:
         job["search_case"], job["bom_text"] = search_case(row), str(item.get("description") or "")   # (bridge_land)
         job["mpn"], job["designator"] = mpn or "", str(ln.get("designator") or "")   # (kicad_land_adopted)
         job["two_pad"] = two_pad_said(item, ln, row, mpn)   # a fuse: no pin list by nature (two_pad_symbol)
+        job["search_device"] = str(row.get("src_package_device") or "") if search_case(row) else ""
         if refused_before and not rd.answered(job):   # (an earlier answer: the API fetched the link)
             self.refused(st, job, None, cfg.get("folder"))
         self.folder_file_failed(st, job)
@@ -6451,6 +6452,18 @@ AGREEING_FLAG = ("released on two agreeing reads by your assistant, not checked 
                  "datasheet when you can ([datasheet] agreeing_reads = \"hold\" waits for your look instead)")
 
 
+def package_texts(land, case, device):
+    """The words that say which package a part comes in, for the pin table's column (pin_text._named_column): the
+    land's name, the part search's case and its device package. A case is often a group ('8-TSSOP, 8-MSOP' for TI's
+    VSSOP): with no device package beside it, a case that names several families says nothing, or the TSSOP column
+    of a sheet headed 'VSSOP TSSOP' passed for this part's (review 2026-12-21)."""
+    from . import pin_text as PT
+    land, case, device = (str(t or "") for t in (land, case, device))
+    if not device and len(PT.package_families([case])) > 1:
+        case = ""
+    return tuple(t for t in (land, case, device) if t)
+
+
 def read_confirmed(res, job, got, drawn=None, plain=None):
     """Why a datasheet read may be released with no person's look, or None (it waits for one). Every half the read
     built must be confirmed by a source independent of the read itself (never a confidence score):
@@ -6486,7 +6499,8 @@ def read_confirmed(res, job, got, drawn=None, plain=None):
         # part and package as variant_agrees passes them: the part number picks this part's table or column where a
         # family's datasheet prints one per device, the package (the part search's and the BOM's words, never the
         # read's own) where it prints one column per package
-        package = tuple(str(job.get(k) or "") for k in ("search_package", "search_case", "bom_package") if job.get(k))
+        package = package_texts(job.get("search_package"), job.get("search_case"), job.get("search_device")) \
+            + ((str(job["bom_package"]),) if job.get("bom_package") else ())
         # the part search's description says whether the part is a crystal: its sheet has a note, not a pin table.
         # Not when the search listed the part number under several makers (as search_case: it may be another's part)
         said = None if job.get("search_several") else job.get("search_description")
