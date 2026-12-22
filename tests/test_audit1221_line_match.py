@@ -286,3 +286,35 @@ def test_listed_numbers_the_codes_cannot_read_are_left_to_the_note():
     assert MD.listed_parts(["LM358DR", "TL072CDR"]) == "" and MD.listed_parts(["RC0603FR-0710KL", "LM358DR"]) == ""
     assert MD.listed_parts(["RC0603FR-0710KL"]) == ""
     assert "tantalum" in MD.listed_parts(["T491A106K016AT", "CL31A106KOHNNNE"])                     # another kind, another land
+
+
+# ----------------------------------------------- BOM-16 / P7: an order code in an unread column contradicts its line
+
+def test_an_order_code_that_contradicts_the_line_is_held():
+    for line, words in ((dict(designator="R36", value="47R", footprint=R6, other_cells="Digikey PN: RMCF0805JT10K0CT-ND"),
+                         ("RMCF0805JT10K0CT-ND", "10kΩ", "47R", "0805", "0603")),
+                        (dict(designator="R73,R76", value="56.2K", footprint=R6, other_cells="Mouser: 603-RC0402FR-0756K2L"), ("0402", "0603")),
+                        (dict(designator="R13", value="4.7k", footprint="0603R-1K", other_cells="Order: RMCF0603FT1K00TR-ND"), ("1kΩ", "4.7k")),
+                        (dict(designator="C1-C6", value="100nf", footprint=F8, libref="08055A150JAT2A"), ("08055A150JAT2A", "15pF", "100nf"))):
+        s = _hold(**line)
+        assert all(w in s for w in words), (line, s)
+
+
+def test_an_order_code_that_agrees_or_cannot_be_read_is_silent():
+    for line in (dict(designator="R1", value="10k", footprint=R6, other_cells="Digikey PN: RMCF0603JT10K0CT-ND | Price: 0.10"),
+                 dict(designator="R1", value="10k", footprint=R6, other_cells="Mouser: 603-RC0603FR-0710KL"),
+                 dict(designator="R1", value="10k", footprint=R6, other_cells="Digikey PN: 311-10.0KHRCT-ND | Farnell: 9330399"),
+                 dict(designator="C1", value="0.1uF", footprint=F6, libref="GRM188R71H104KA93D"),
+                 dict(designator="U1", value="LM358", footprint="SOIC-8", other_cells="Pull-up: RC0402FR-071KL"),
+                 dict(designator="R1", value="", footprint=R6, other_cells="Digikey PN: RMCF0603JT10K0CT-ND"),
+                 dict(designator="C5", value="10uF", footprint=F8, mpn="CL21A106KAYNNNE",                # its own number agrees
+                      other_cells="Reference BOM (original): C1206C106J3RACAUTO")):
+        assert not _hold(**line), (line, line.get("bom_hold"))
+
+
+@lite
+def test_a_contradicting_order_code_holds_in_the_whole_run(tmp_path):
+    got = _run(tmp_path, [{"Reference": "R36", "Value": "47R", "Footprint": R6, "Digikey PN": "RMCF0805JT10K0CT-ND"},
+                          {"Reference": "R37", "Value": "4k7", "Footprint": R6, "Digikey PN": "RMCF0603JT4K70CT-ND"}])
+    _held(got["47R"], "RMCF0805JT10K0CT-ND")
+    _ready(got["4k7"])

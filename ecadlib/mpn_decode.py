@@ -338,6 +338,70 @@ def _hold(ln, text):
     ln["bom_hold"] = f"{ln['bom_hold']}; {text}" if ln.get("bom_hold") else text
 
 
+def _near(a, b):
+    return abs(a - b) <= 1e-6 * max(abs(a), abs(b), 1e-15)
+
+
+def value_reads(text, cat):
+    """Every value (ohm, farad, henry) a cell can mean on a line of category cat, [] when it names none: the shared
+    reader's (librarian.passive_value), else the spellings it skips -- BOM capitals ('100N'), '22r', '22E 1%', '4E7',
+    '20mR', '75B' (an ohm sign lost in an encoding), and a bare number, which on a resistor is ohms or the 3 / 4 digit
+    code ('103')."""
+    from .librarian import passive_value
+    text = str(text or "").strip()
+    for t in (text,) if cat == "Resistors" else (text, text.lower()):
+        v = passive_value(t, cat)
+        if v is not None:
+            return [v]
+    if cat != "Resistors" or not re.match(r"\d", text):
+        return []
+    reads = []
+    for core in dict.fromkeys((re.sub(r"(?<=\d)\s+(?=[A-Za-zΩ])", "", text), re.split(r"[\s,;]+", text)[0], text)):
+        core = re.sub(r"(?i)(?<=[\dkm])\s*(?:r|e|b|f|j|g|d|ohms?|Ω|\?)$", "", core)            # whole, or before a '1%'
+        core = re.sub(r"(?i)^(\d+)[er](\d+)$", r"\1.\2", core)                                # '4E7', '4r7': 4.7 ohm
+        reads.append(passive_value(core, cat))
+        if re.fullmatch(r"\d+(?:[.,]\d+)?", core):
+            reads += [float(core.replace(",", ".")), _eia(core) if re.fullmatch(r"\d{3,4}", core) else None]
+        elif re.fullmatch(r"\d+[kKM]\d+", core):                                              # '2k49'
+            reads.append(passive_value(core.lower().replace("m", "M"), cat))
+        elif re.fullmatch(r"\d+(?:\.\d+)?m", core):                                           # '100mR': 0.1 ohm
+            return [float(core[:-1]) / 1000]
+    return [x for x in dict.fromkeys(reads) if x is not None]
+
+
+def _on_kind(kind, designator):
+    """(the designators of a cell, True when every one is a place for that kind: R1, R_AUX1, AUX_R1 for "R")."""
+    toks = [t for t in re.split(r"[\s,;/|]+", str(designator or "")) if re.search(r"[A-Za-z]", t)]
+    ours = lambda t: any(c.upper() in KIND_PREFIX[kind] for c in          # R1; R_AUX1 (leading R); AUX_R1
+                         re.findall(r"^[A-Za-z]+(?=\d|_)|(?<![A-Za-z])[A-Za-z]+(?=\d)", t))   # (the R before the 1)
+    return toks, all(ours(t) for t in toks)
+
+
+def order_code_clash(line):
+    """Why a part number in a cell the reader takes for no part number (a distributor's order code in a 'Digikey PN'
+    column, the symbol's name) contradicts a line with no readable number of its own: the maker's code reads as another value than the Value or another
+    size than the footprint. '' when it agrees or no code reads it (the owner's decision: bom_triage.HOLD_ORDER_CODES;
+    audit 2026-12-21, BOM-16 / P7: RMCF0805JT10K0CT-ND beside a 47R on R_0603)."""
+    from . import bom_triage as T, stdparts as SP
+    value, land = str(line.get("value") or "").strip(), str(line.get("footprint") or "").strip()
+    for head, cell in [*T.other_cells(line).items(), ("LibRef", str(line.get("libref") or ""))]:
+        for tok in T._PN_SPLIT.split(cell):
+            core = re.sub(r"(?i)(?:CT|TR|DKR|-\d)?-ND$", "", tok)                              # DigiKey's ending
+            d = decode(core) or decode(re.sub(r"^\d{2,3}-", "", core))                         # Mouser's 603-...
+            if not d or not all(_on_kind(d["kind"], line.get("designator"))):
+                continue
+            reads = value_reads(value, "Resistors" if d["kind"] == "R" else "Capacitors")
+            size, says = SP.chip_size(land), []
+            if reads and not any(_near(x, d["value"]) for x in reads):
+                says.append(f"{value_text(d)}, not {value}")
+            if size and not str(size).startswith("conflict") and d["size"] and size != d["size"]:
+                says.append(f"an {d['size']}, not the {size} of {land}".replace("an 1", "a 1").replace("an 2", "a 2"))
+            if says:
+                return (f"the cell under {head!r} holds {tok}, which is {' and '.join(says)} by its {d['series']} code: one "
+                        "of the two is wrong; fix the BOM line")
+    return ""
+
+
 def fill_lines(lines):
     """For each BOM line whose part number decode() reads, on a designator of that kind (R1 for a resistor code, C1 for
     a capacitor's): an empty Value is filled with the value the part number states (ln['value_from_mpn'] records the
@@ -345,7 +409,6 @@ def fill_lines(lines):
     line that asks for a better part than the number is (worse_than_line). A line of any kind whose Value is another
     part's number is held too (two_parts). A Value that reads as no value of the kind ('104', a rating) is left to the release check. -> the number of lines filled."""
     from . import release_check as RC
-    from .librarian import passive_value
     filled = 0
     for ln in lines:
         mpn = str(ln.get("mpn") or "").strip()
@@ -354,11 +417,12 @@ def fill_lines(lines):
                       "the two the line is, then fix the BOM line")
         d = decode(mpn) if mpn else None
         if not d:
+            other = order_code_clash(ln)              # (a number of its own that the codes read is compared below)
+            if other:
+                _hold(ln, other)
             continue
-        toks = [t for t in re.split(r"[\s,;/|]+", str(ln.get("designator") or "")) if re.search(r"[A-Za-z]", t)]
-        ours = lambda t: any(c.upper() in KIND_PREFIX[d["kind"]] for c in      # R1; R_AUX1 (leading R); AUX_R1
-                             re.findall(r"^[A-Za-z]+(?=\d|_)|(?<![A-Za-z])[A-Za-z]+(?=\d)", t))   # (the R before the 1)
-        if toks and not all(ours(t) for t in toks):
+        toks, ours = _on_kind(d["kind"], ln.get("designator"))
+        if not ours:
             continue                                  # a designator of another kind (an R code on C1): not ours
         worse = worse_than_line(ln, d, d["kind"], f"the part number {mpn}, by its {d['series']} code,")
         if worse:
@@ -373,7 +437,7 @@ def fill_lines(lines):
         if not RC._filled(value):
             from .altium_export import description_values
             said = {float(v) for (c, v) in description_values(ln.get("description"), cat) if c == cat}
-            other = [v for v in said if abs(v - d["value"]) > 1e-6 * max(abs(v), abs(d["value"]), 1e-15)]
+            other = [v for v in said if not _near(v, d["value"])]
             if other:                             # 'RES 4.7K or 10K' on a 4.7 kOhm code: the BOM says another value
                 hold = (f"the description {str(ln.get('description'))[:60]!r} names another value than the part "
                         f"number {mpn} ({text} by its {d['series']} code): fix the BOM line")
@@ -389,39 +453,13 @@ def fill_lines(lines):
             ln["value"], ln["value_from_mpn"] = text, f"part number {mpn} ({d['series']} code)"
             filled += 1
             continue
-        v = passive_value(value, cat)
-        if v is None and cat == "Capacitors":
-            v = passive_value(value.lower(), cat)     # '100N', '10U': BOM capitals
-        if v is None and cat == "Resistors" and re.fullmatch(r"\d+(?:[.,]\d+)?", value):
-            bare = float(value.replace(",", "."))     # a resistor's bare '430' is 430 ohm, or an EIA code ('103' =
-            eia = _eia(value) if re.fullmatch(r"\d{3,4}", value) else None   # 10k, '1002' = 10k): held only when
-            near = lambda x: x is not None and abs(x - d["value"]) <= 1e-6 * max(abs(x), abs(d["value"]), 1e-15)
-            v = None if near(bare) or near(eia) else bare   # neither reading is the part number's value (JLCPCB:
-                                                      # Value 430 on a 43 kOhm 0603WAF4302T5E was released)
-        if v is None and cat == "Resistors" and re.match(r"\d", value) and not re.fullmatch(r"\d+(?:[.,]\d+)?", value):
-            near = lambda x: x is not None and abs(x - d["value"]) <= 1e-6 * max(abs(x), abs(d["value"]), 1e-15)
-            reads = []                                # a spelling the reader skips ('1mR', '22E 1%', '4E7', '75B')
-            for core in dict.fromkeys((value, re.split(r"[\s,;]+", value)[0])):                # whole, or before a '1%' / rating
-                core = re.sub(r"(?i)(?<=[\dkm])\s*(?:r|e|b|f|j|g|d|ohms?|Ω|\?)$", "", core)   # 24.9kR, 470r, 22E, 75B,
-                                                                                # 220? (an Ω lost in an encoding)
-                core = re.sub(r"(?i)^(\d+)[er](\d+)$", r"\1.\2", core)        # '4E7', '4r7': 4.7 ohm
-                reads.append(passive_value(core, cat))
-                if re.fullmatch(r"\d+(?:\.\d+)?", core):
-                    reads.append(float(core))
-                    reads.append(_eia(core) if re.fullmatch(r"\d{3,4}", core) else None)   # '103 1%'
-                elif re.fullmatch(r"\d+[kKM]\d+", core):                       # '2k49'
-                    reads.append(passive_value(core.lower().replace("m", "M"), cat))
-                elif re.fullmatch(r"\d+(?:\.\d+)?m", core):                    # '100mR': 0.1 ohm
-                    reads.append(float(core[:-1]) / 1000)
-            if not any(near(x) for x in reads):       # '1mR' on a 1 MOhm code, '40B' on a 39.2 ohm one, '220 1%' on
-                hold = (f"Value {value} does not read as the part number's value: {mpn} is {text} by its "   # a 10k
-                        f"{d['series']} code: fix the BOM line")                # one: released as typed before
-                _hold(ln, hold)
-            continue
-        if v is not None and abs(v - d["value"]) > 1e-6 * max(abs(v), abs(d["value"]), 1e-15):
-            hold = (f"Value {value} but the part number {mpn} is {text} by its {d['series']} code: one of the two is "
-                    "wrong; fix the BOM line")
-            _hold(ln, hold)
+        reads = value_reads(value, cat)
+        if reads and not any(_near(x, d["value"]) for x in reads):
+            _hold(ln, f"Value {value} but the part number {mpn} is {text} by its {d['series']} code: one of the two is "
+                      "wrong; fix the BOM line")      # (JLCPCB: Value 430 on a 43 kOhm 0603WAF4302T5E was released)
+        elif not reads and cat == "Resistors" and re.match(r"\d", value):
+            _hold(ln, f"Value {value} does not read as the part number's value: {mpn} is {text} by its {d['series']} "
+                      "code: fix the BOM line")
     return filled
 
 
