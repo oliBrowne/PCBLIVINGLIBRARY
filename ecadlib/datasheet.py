@@ -3369,6 +3369,8 @@ def check_pins(spec, ext, review):
 # so a correct read was sent back for a wider one (free 30-part batch 2026-12-12)
 STD_PITCH = (0.3, 0.35, 0.4, 0.5, 0.635, 0.65, 0.75, 0.8, 0.95, 1.0, 1.1, 1.25, 1.27, 1.5, 1.7, 1.778, 1.9, 2.0, 2.28, 2.29, 2.3,
              2.5, 2.54, 2.6, 3.0, 3.5, 3.81, 3.96, 4.5, 5.0, 5.08, 6.5)
+# measured on real parts (SC-82AB 1.3, DPAK 4.58): no reading error, but no grid pitch a range may settle on either
+SEEN_PITCH = (1.3, 4.58)
 FAMILY_CODES = re.compile(r"(T?SOT|SSOT|SuperSOT|SOD|TO|DO|SC|SMA|SMB|SMC|D?PAK|DO-?\d+)\d*", re.I)   # first number is the outline, not pins
 # package_type -> (pitch mm range or None, longest body side mm range, pin_count range). A family the schema gains
 # later (BGA, connectors, ...) has no entry: it gets the generic checks and an info line saying so.
@@ -3662,13 +3664,6 @@ def _pitch_shift(spec, name_pitch):
     return abs(name_pitch - e) * max(per - 1, 1) / 2
 
 
-def _skipped_pitch(e):
-    """True when e is 2, 3 or 4 times a standard pitch: the spacing of a package whose leads sit on every other (third)
-    place of that pitch (SOT-323 1.3 = 2 x 0.65, DPAK 4.58 = 2 x 2.29, TO-252-5's 1.14 is no such case: the leads
-    are at 1.14 itself, placed_pitch). Two re-asked reads in the 12-21 stand-in (NCP662SQ15/18, C3D02065E) changed nothing."""
-    return any(abs(e / k - s) < 0.006 for k in (2, 3, 4) for s in STD_PITCH)
-
-
 def _placed_pitch(spec, e):
     """True when two leads of the read's own places (pin_positions, one side) are one pitch e apart: the drawing gives
     the pitch twice, so an unusual one (1.14, BTS6143D) is no unit slip."""
@@ -3754,7 +3749,7 @@ def self_check(spec, ext, review, package=None):
         add(f"name says EP {f['ep_size'][0]:g}x{f['ep_size'][1]:g} mm, the drawing gives {eps[0]:g}x{eps[1]:g} mm"
             + (f": {TOO_FAR} (another package variant's pad, a size read half or twice, or a unit?)" if far else ""),
             "ds.too_far" if far else None)
-    if e is not None and not any(abs(e - s) < 0.006 for s in STD_PITCH) and not _skipped_pitch(e) and not _placed_pitch(spec, e):
+    if e is not None and not any(abs(e - s) < 0.006 for s in STD_PITCH + SEEN_PITCH) and not _placed_pitch(spec, e):
         add(f"pitch {e} mm is not a standard pitch ({', '.join(map(str, STD_PITCH[:12]))} ...): unit or reading error?")
     norm = FAMILY_NORMS.get(t)
     if not norm:
@@ -4164,10 +4159,27 @@ def dnc_pad(spec, pins, review):
     return [p for p in pins if p is not row]
 
 
-COPPER_ADMITTED = re.compile(
-    r"(?:\b(?:pad|copper|annular)\b(?:[^.;]|(?<=\d)\.(?=\d)){0,90}\b(?:(?:is|are|was|were)?\s*not\s+(?:printed|given|dimensioned|shown|specified|listed|"
-    r"stated)|chosen|my\s+(?:own\s+)?choice|design\s+choice|assumed|guess\w*|estimated|picked|selected)\b|"
-    r"\b(?:datasheet|drawing|layout)\s+(?:gives|prints|shows)\s+only\s+(?:the\s+)?hole)", re.I)
+_CU_CLAUSE = re.compile(r"(?<!\d)[.;,](?!\d)|[;,]|\.(?=\s|$)")
+_CU_SUBJECT = re.compile(r"\b(?:pads?|copper|annular)\b", re.I)
+_CU_SIZE = re.compile(r"\b(?:diameters?|sizes?|sized|sizing|copper|annular|widths?)\b", re.I)
+_CU_ADMIT = re.compile(
+    r"\b(?:(?:do|does)\s+not\s+(?:print|give|show|dimension|state|specify)|(?:is|are|was|were)?\s*not\s+(?:printed|given|dimensioned|shown|specified|listed|stated)|chosen|"
+    r"my\s+(?:own\s+)?choice|design\s+choices?|assumed|guess\w*|estimated|picked|myself|"
+    r"(?:gives|prints|shows|dimensions)\s+only\s+(?:the\s+)?holes?|only\s+(?:the\s+)?holes?\s+(?:is|are)\s+dimensioned)\b", re.I)
+
+
+class _CopperAdmitted:
+    """A note clause (no comma, semicolon or sentence end inside) that names pad/copper size and admits the read chose it."""
+    @staticmethod
+    def search(note):
+        s = str(note or "")
+        for c in _CU_CLAUSE.split(s):
+            if _CU_SUBJECT.search(c) and _CU_SIZE.search(c) and _CU_ADMIT.search(c):
+                return True
+        return None
+
+
+COPPER_ADMITTED = _CopperAdmitted()
 
 
 def DR_rule_sized(spec):

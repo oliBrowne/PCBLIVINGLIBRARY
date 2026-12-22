@@ -40,3 +40,23 @@ def test_a_read_that_says_nothing_of_the_kind_is_not():
 
 def test_other_notes_about_pads_do_not_hold():
     assert not DR.hold_reasons(read("The layout is a component-side view; pin 2 is left. Pad centres are printed."))
+
+
+def test_clause_rule_ignores_notes_that_are_not_about_copper_size():
+    from ecadlib import datasheet as D
+    for n in ("Pad 1 is square, the body height is not given.",
+              "Pad numbering is seen from the component side and the mating height is not shown",
+              "Pad diameters are printed (1.8 mm), the peg hole position was estimated",
+              "Pad diameter 2.6 mm from the drawing, hole tolerance not given.",
+              "The pad table was selected from the recommended layout on page 3."):
+        assert not D.COPPER_ADMITTED.search(n), n
+
+
+def test_clause_rule_catches_plain_admissions():
+    from ecadlib import datasheet as D
+    for n in ("I sized the pads 2.6 mm myself since only the holes are dimensioned",
+              "The datasheet does not print pad diameters; 2.6 mm was used and assumed.",
+              "1.6 mm drill and 2.5 x 3.0 mm pads are design choices for the pad size",
+              "Pad copper diameters (2.6 mm for the 1.6 mm holes) are chosen here; the datasheet gives only hole sizes",
+              "2.6 mm pad diameter is a chosen value, not from Neutrik"):
+        assert D.COPPER_ADMITTED.search(n), n

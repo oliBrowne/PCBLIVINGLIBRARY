@@ -7,6 +7,21 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Fixed
+
+- **110-part benchmark: six parts of the Opus 5.6 stand-in read now come out right (all still held for a person).** BTS6143D
+  was built wrong: the table land with a pad under the cut middle lead replaced the maker's complete land (leads and tab,
+  no pad there); a read that carries the whole land and places no lead where the table has one is now built as read.
+  JST headers whose hole the layout prints only in the pad table (S10B-PH-K, S13B-EH, S28B-PHDSS) are sized by KiCad's
+  connector rule like the ones with a drill of their own. A second read of pins the datasheet prints only marks for
+  (bridge rectifiers GBU4A and KBU4A: ~ ~ + -, no numbers) agrees with a first read that numbered the same names in the same
+  order. A pitch the read's own lead places confirm (1.14) is no longer sent back as "not a standard pitch", 5.08 mm
+  (0.2 in) is a plausible through-hole pitch.
+  A through-hole read whose own notes say it chose the pad sizes because the maker prints only holes (Neutrik's
+  XLR jacks: 2.6 mm pads where KiCad has 3.4) is held as an unresolved pad size instead of passing its checks; the
+  note must name pad or copper size and the admission in one clause. 1.3 and 4.58 mm are no longer sent back as "not a
+  standard pitch".
+
 ## [0.4.2] - 2026-12-21
 
 The first release since 0.4.1, with four weeks of work from `main` (150 changes merged, PRs #281 to #441). It is
@@ -240,14 +255,6 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
-- **110-part benchmark: six parts of the Opus 5.6 stand-in read now come out right (all still held for a person).** BTS6143D
-  was built wrong: the table land with a pad under the cut middle lead replaced the maker's complete land (leads and tab,
-  no pad there); a read that carries the whole land and places no lead where the table has one is now built as read.
-  JST headers whose hole the layout prints only in the pad table (S10B-PH-K, S13B-EH, S28B-PHDSS) are sized by KiCad's
-  connector rule like the ones with a drill of their own. A second read of pins the datasheet prints only marks for
-  (bridge rectifiers GBU4A and KBU4A: ~ ~ + -, no numbers) agrees with a first read that numbered the same names in the same
-  order. A pitch the read's own lead places confirm (1.14) is no longer sent back as "not a standard pitch", 5.08 mm
-  (0.2 in) is a plausible through-hole pitch.
 - **A do-not-fit line gets a free read from your assistant** (#440). A line at quantity 0 skipped the datasheet read so
   no paid read was spent on it, which also skipped your assistant's free read: the ESP32-C3FH4 at quantity 0 was told
   a read would be listed and none ever was. A paid reader still skips it. A password-protected PDF handed to
