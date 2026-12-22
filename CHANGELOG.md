@@ -25,6 +25,9 @@ a minor release may change command-line options and file formats.
   second datasheet read gives the pad's length and width the other way round, when the maker's land can lie only one
   way: its thermal copper fits between the lead pads as read and would reach them turned. Any other difference holds.
 
+- A datasheet page that only pictures a circuit board ("Printed Circuit Board for DFN Device") is no longer taken for
+  the drawing of the part's package, so with `[datasheet] web_search_package` on the missing drawing is searched for.
+
 
 - **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
   page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
