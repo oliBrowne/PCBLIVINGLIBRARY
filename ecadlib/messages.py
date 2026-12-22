@@ -141,8 +141,8 @@ CODES = {
                              "Pick a footprint that matches the symbol's pin numbers, or release anyway if those pins are not connected.",
                              [r"^pins: symbol pins without a pad: (?P<pins>.+)"]),
     "pins.pad_without_pin": ("Footprint {pads_have} no pin on the symbol.",
-                             "Pick a symbol that has those pins, or a footprint that matches; release it anyway if they are only "
-                             "mounting pads.",
+                             "Pick a symbol that has those pins, or a footprint that matches; release it anyway only if they are "
+                             "mounting pads that need no net.",
                              [r"^pins: pads without a symbol pin: (?P<pads>.+)"]),
     "pins.shared_number": ("Symbol pin number {n} carries {k} different signals ({names}), so they would be joined "
                            "on one pad.",

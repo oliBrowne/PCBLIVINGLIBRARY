@@ -236,7 +236,7 @@ def test_u9_a_value_that_says_none_is_shown():
 
 def test_u9_the_advice_for_pins_pads_and_packages_can_be_followed():
     say = lambda raw: (M.explain(raw)["text"], M.explain(raw)["fix"])
-    assert say("pins: pads without a symbol pin: 3-4")[1].endswith("release it anyway if they are only mounting pads.")
+    assert say("pins: pads without a symbol pin: 3-4")[1].endswith("release it anyway only if they are mounting pads that need no net.")
     assert "release it anyway" in say("footprint: pin1: no pad numbered 1")[1]            # no jack (T, R, S) has a pad 1
     assert "release it anyway if it needs none (a logo" in say("footprint: courtyard: no courtyard on F.CrtYd")[1]
     text, fix = say("pins: the symbol links footprint SOT-23_ALT, not the part's SOT-23")
@@ -344,8 +344,9 @@ def test_u9_a_release_anyway_is_printed_only_where_every_next_step_ends_in_one()
     assert M.explain(guess)["code"] == "librarian.footprint_guess", M.explain(guess)
     assert said(guess) == ['ecadlib release-check p.json --allow C1 --reason "compared with the datasheet"']
     assert said("verify: look at it") == ['ecadlib release-check p.json --allow C1 --reason "checked by hand"']
-    for hold in ([NO_MPN], [guess, NO_MPN], [guess, "files: no symbol model (.SchLib)"], BOM_LINES[:1], []):
-        assert said(*hold) == [], hold                        # the BOM line is to be corrected, a file is missing
+    for hold in ([NO_MPN], [guess, NO_MPN], [guess, "files: no symbol model (.SchLib)"], BOM_LINES[:1], [],
+                 [guess, "pins: pads without a symbol pin: 4"], ["pins: symbol pins without a pad: 9-17"]):
+        assert said(*hold) == [], hold                        # the BOM line is to be corrected, a file is missing, pins differ
     for code, (_, fix, _) in M.CODES.items():                 # no other wording of "release it" goes unseen
         assert bool(RV.ANYWAY.search(fix)) == ("release" in fix and code != "approval.changed"), (code, fix)
 

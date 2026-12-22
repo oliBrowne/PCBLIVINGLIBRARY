@@ -171,7 +171,8 @@ def cannot_release(why):
 
 def fix_commands(plan, item, numbered):
     """[(when it is the right one, command)] for one held part; each command runs as printed. A release anyway is there
-    only when every reason's own next step ends in one: "correct the BOM line" is not fixed by it."""
+    only when every reason's own next step ends in one ("correct the BOM line" is not fixed by it), and not where pins
+    and pads disagree: there a pick is the fix."""
     from .cliutil import shell_word as q             # SM04B-SRSS-TB(LF)(SN), a folder with a space: one word each
     plan, name = q(plan), q(item["name"])
     why = M.explain_all(item.get("hold_reasons") or [], item)
@@ -182,7 +183,7 @@ def fix_commands(plan, item, numbered):
             cmds.append((f"if number {n} is right", f"ecadlib resolve {plan} --part {name} choose {kind} {q(c['id'])}"))
     if any(e["code"] == "change.held" for e in why):            # only an approval releases it: --allow cannot
         cmds.append(("to see the change", f"ecadlib part show {plan} {name}"))
-    elif why and all(ANYWAY.search(e["fix"]) for e in why):
+    elif why and all(ANYWAY.search(e["fix"]) and not e["code"].startswith("pins.") for e in why):
         said = "compared with the datasheet" if any("datasheet" in e["fix"] for e in why) else "checked by hand"
         cmds.append(("if it is right", f'ecadlib release-check {plan} --allow {name} --reason "{said}"'))
     return cmds
