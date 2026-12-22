@@ -817,7 +817,7 @@ def _tab_printed(ep, pins, text, col):
     lines, at = _joined_lines(text), []
     rows = _rows(text, at)
     tabs = [(i, norm_name(m.group(1))) for i, ln in enumerate(lines) for m in [_TAB_ROW.match(ln)] if m]
-    if not tabs or {nm for _, nm in tabs} != {norm_name(ep[1])}:
+    if not tabs or {nm for _, nm in tabs} != {norm_name(ep[1])} or _OVER.search(ep[1]):    # (a tab has no active-low mark)
         return False
     hit = [at[k] for k in range(len(rows)) for n, nm in pins if col in _find([rows[k]], nm, n)[0]]
     if not hit:
@@ -962,7 +962,7 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
         hit = [k for k, r in enumerate(rows) for n, nm in pins if col in _find([r], nm, n)[0]] or [0]
         lead = any(col < len(nums) and ep[0] in _numbers(nums[col][1]) for _, nums in rows[min(hit):max(hit) + 2])
         why = "the agreement is a drawing's, not a pin table's" if not agreed["where"].startswith("pin table") else \
-            f"the table numbers a lead {ep[0]}" if lead else \
+            f"the table numbers a lead {ep[0]}" if lead else "its name has an active-low mark" if _OVER.search(ep[1]) else \
             pad_is_ground(ep[1], page_texts, pad_pages(page_texts, at[2]), every)
         if why:
             return {"status": "unchecked", "page": agreed["page"], "why": f"the exposed pad {ep[1]}={ep[0]}: {why}"}

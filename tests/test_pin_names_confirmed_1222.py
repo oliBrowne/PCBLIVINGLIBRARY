@@ -23,7 +23,7 @@ def test_a_tab_row_with_another_name_or_none_confirms_nothing():
                  MB.replace("mb D", "mb DS"), MB + "mb G mounting base\n"):
         assert PT.check({2: text}, MOS, pin_count=5)["status"] != "agreed", text
     for pins in ([("1", "S"), ("2", "S"), ("3", "S"), ("4", "D"), ("5", "G")],
-                 [("1", "G"), ("2", "S"), ("3", "S"), ("4", "S"), ("5", "D")]):
+                 [("1", "G"), ("2", "S"), ("3", "S"), ("4", "S"), ("5", "D")], MOS[:4] + [("5", "~{D}")]):
         assert PT.check({2: MB}, pins, pin_count=5)["status"] != "agreed", pins
 
 
@@ -67,6 +67,7 @@ def test_a_wrong_lead_beside_a_tied_pad_is_still_a_difference():
     for i, j in (("1", "2"), ("6", "7"), ("8", "9"), ("3", "6")):
         assert PT.check({4: PAD_TABLE}, swap(i, j), pin_count=8)["status"] != "agreed", (i, j)
     assert PT.check({4: PAD_TABLE}, DRV[:8] + [("9", "SW")], pin_count=8)["status"] == "disagreed"
+    assert PT.check({4: PAD_TABLE}, DRV[:8] + [("9", "~{GND}")], pin_count=8)["status"] == "disagreed"
     # a lead 9 the table does number is a lead, not the pad
     assert PT.check({4: PAD_TABLE.replace("SW 7 O", "SW 7, 9 O")}, DRV, pin_count=8)["status"] != "agreed"
 
