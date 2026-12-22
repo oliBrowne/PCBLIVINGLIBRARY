@@ -286,6 +286,9 @@ def _locked_step(fn):
 
 # the verify line of a released part whose BOM line was edited and which this run could not build again (_hold_edited)
 BOM_EDITED = "change: the BOM line changed ("
+# cells of the line that make no other part by themselves (a description reworded, the maker's name in full): an edit of
+# one counts only when the line builds the part no more ('RES 10k 1% 0805' on a released 0603 resistor)
+WORDS = ("description", "manufacturer")
 
 
 def line_of_head(it, head):
@@ -781,7 +784,7 @@ class Guard:
                 continue
             old = self.ledger.fingerprint(head)
             lost = [k for k in ("symbol", "footprint") if old and old.get(k) is not None and new.get(k) is None]
-            edited = self._bom_edited(it, head) if lost else ""
+            edited = self._bom_edited(it, head, words=True) if lost else ""
             if edited:                         # the released part is the old BOM line's, not this one's: never put back
                 self._hold_edited(it, head, lost, edited)
                 continue
@@ -1191,18 +1194,21 @@ class Guard:
                 out.append(e["built_from"])
         return out + [head["built_from"]]
 
-    def _bom_edited(self, it, head):
+    def _bom_edited(self, it, head, words=False):
         """'SOT-23 -> SOT-323' when the BOM line this item was built from is not the released revision's (its part
-        number, LCSC number, value, footprint or datasheet cell: librarian._fingerprint's), else ''."""
+        number, LCSC number, value, footprint or datasheet cell: librarian._fingerprint's), else ''. words: its
+        description and manufacturer count too (WORDS; a revision an older ecadlib released kept neither)."""
         now = it.get("built_from")
         if not now:                            # no librarian run built it from a BOM line (a hand-made plan)
             return ""
         lines = self._built_lines(it["name"], head) or [line_of_head(it, head)]
         own = any(str((x.get("source") or {}).get("footprint") or "").startswith("local:") for x in (it, head))
-        if any(all(_same_cell(k, now[k], w.get(k), own) for k in now) for w in lines):
+
+        def other(w):
+            return [k for k in now if (k not in WORDS or words and k in w) and not _same_cell(k, now[k], w.get(k), own)]
+        if not all(other(w) for w in lines):
             return ""
-        return ", ".join(f"{lines[-1].get(k) or 'empty'} -> {now[k] or 'empty'}" for k in now
-                         if not _same_cell(k, now[k], lines[-1].get(k), own))
+        return ", ".join(f"{lines[-1].get(k) or 'empty'} -> {now[k] or 'empty'}" for k in other(lines[-1]))
 
     def _hold_edited(self, it, head, lost, edited):
         """A released part whose BOM line was edited and which this run could not build again (no key, priced only, a
@@ -1235,7 +1241,7 @@ class Guard:
             if sha != r.get("sha256") and self._rewrote(f, sha):
                 files[k] = {"path": r["path"], "sha256": sha, **_sides_now(f)}
         # an edited BOM line that builds the same revision (SOT-23 written SOT-23-3): its line too (_built_lines)
-        line = {"built_from": it["built_from"]} if head.get("built_from") and self._bom_edited(it, head) else {}
+        line = {"built_from": it["built_from"]} if head.get("built_from") and self._bom_edited(it, head, words=True) else {}
         if not files and not line:
             return
         last = self._last_rebuilt(it["name"], head)

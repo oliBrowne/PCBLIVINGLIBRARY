@@ -470,6 +470,8 @@ row("librarian.source_package_clash", SOIC, "the part search lists a 4.4 mm body
 row("librarian.source_package_clash", SOIC, "the part search lists 14 pins, the land has 8", search={"src_package": '14-SOIC (0.154", 3.90mm Width)'})
 row("librarian.source_package_clash", SOIC, "TI's code in the part number names a TSSOP", bom={"MPN": "XAM8002PWR", "Manufacturer": "Texas Instruments"},
     search={"src_package": "", "src_description": "", "src_manufacturer": "Texas Instruments"}, pdf=sheet("XAM8002PWR", AMP, "D0008A"))
+row("librarian.package_unconfirmed_searched", QFN_LAND, "the listing gives the outline of the land the BOM names, the read another exposed pad",
+    bom={"Footprint": "VQFN-16-1EP_3x3mm_P0.5mm_EP1.1x1.1mm"})
 row("librarian.source_package_clash", QFN_LAND, "the part search lists a 3.5 x 3.5 mm body, the land is 3 x 3",
     search={"src_description": "IC REG BUCK 16-VQFN (3.5x3.5)", "src_package": "", "src_package_device": ""})
 row("librarian.read_land_clash", SOIC, "its own datasheet says pitch 1.2 mm, the land has 1.27",
@@ -757,6 +759,29 @@ def failures(check, args):
 def test_the_good_parts_are_released(monkeypatch):
     monkeypatch.setenv("ECADLIB_NO_ARCHIVE", "1")
     bad = failures(released, [(p,) for p in GOOD])
+    assert not bad, "\n" + "\n".join(bad)
+
+
+def land_named(part):
+    """'' when the good part is still released, on the same land, once its BOM names the KiCad land it is built on."""
+    land = lambda item: str(item["source"]["footprint"]).partition(":")[2]
+    built = land(run(part)[0])
+    if ":" not in built or built.startswith("http") or "ACME" in built:   # (drawn from its datasheet: no name to write; a
+        return ""                                                 # 'Package_SO:SOIC-8_ACME_XAM8002' is no name KiCad gives)
+    out = []
+    for cell in (built, built.split(":")[-1]):
+        item, said = run(merge(part, {"bom": {"Footprint": cell}}))
+        if item["status"] != "ready" or land(item) != built:
+            out.append(f"{part['name']}, its BOM naming {cell}: {item['status']} on {land(item)}, {held_for(item, said)[0]}")
+    return "\n".join(out)
+
+
+@lite
+def test_a_bom_that_names_the_land_built_holds_no_good_part(monkeypatch):
+    """A footprint column that agrees never makes a part worse than one left empty (audit 2026-12-22: 78 of the 749 parts
+    released on a list without one were held once KiCad's name of the very land they are built on was written in)."""
+    monkeypatch.setenv("ECADLIB_NO_ARCHIVE", "1")
+    bad = failures(land_named, [(p,) for p in GOOD])
     assert not bad, "\n" + "\n".join(bad)
 
 
