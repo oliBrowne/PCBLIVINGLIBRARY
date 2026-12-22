@@ -75,9 +75,11 @@ def test_a_thermal_pad_is_compared_with_the_one_built():
     for size in ((2.2, 1.0), (1.58, 1.58), (1.78, 1.78)):          # PCA9557BS: 2.1 x 2.1 built, 2.0 x 2.0 printed
         assert _judge(QFN, QFN, pads[:-1] + [dict(pads[-1], w=size[0], h=size[1])]) == "waits", size
     assert _judge(QFN, QFN, pads[:-1]) == "agreed"                 # a copy with none: its size is the package's, compared
-    own = _with(QFN, ep_across=1.68, ep_along=1.68)                # the read's land sizes it: both must
+    own = _with(QFN, ep_across=1.68, ep_along=1.68)                # the read's land sizes it: the copy must have it
     assert _judge(own, own, pads) == "agreed"
-    assert _judge(own, own, pads[:-1]) == _judge(own, own, pads[:-1] + [dict(pads[-1], w=1.8, h=1.8)]) == "disagreed"
+    assert _judge(own, own, pads[:-1]) == "disagreed"
+    # another size alone: metal against a solder mask opening, or one read wrong. Built as read, and a person looks
+    assert _judge(own, own, pads[:-1] + [dict(pads[-1], w=1.8, h=1.8)]) == "waits"
     plain = {k: v for k, v in QFN.items() if k != "exposed_pad"}   # a thermal pad the read has nowhere
     assert _judge(plain, plain, pads) == "disagreed"
 

@@ -405,15 +405,16 @@ def land_alike(a, b, turns=(0, 1, 2, 3), ep=(None, False), loose=(), quad=False)
     contradicts the build, and the land then stays uncompared (the part waits for a person).
     Every pad built has one of the copy within PAD_TOL in place and size (_land_pairs), the tab and the thermal pad too,
     and a number the drawing prints at a pad is the number it is built with (_numbers_differ).
-    ep: land_ep. A thermal pad the read's land does not size is built from the package's: a copy that gives one of
-    another size contradicts that pad alone, so the leads agree and the land is left uncompared; a copy that gives none
-    says nothing of it (compare() checks its size as the package's).
+    ep: land_ep. A copy whose leads agree and whose thermal pad alone has another size leaves the land uncompared: it is
+    built as read and waits for a person (a drawing often prints the metal and a smaller solder mask opening, and one
+    read took the other: BQ24004, TPS26600PWP, 2026-12-22). A copy that gives none says nothing of one the read's land
+    does not size (compare() checks its size as the package's).
     turns: the quarter turns the body allows (compare). quad: pads on all four sides of a square body, where a copy that
     fits only a quarter turn round and prints no number does not say which way round it is."""
     show = lambda ps: f"{len(ps)} pads: " + "; ".join(f"{w:g}x{h:g} at ({x:g}, {y:g})" for _, x, y, w, h in sorted(
         ps, key=lambda p: p[1:])[:4])
     size = lambda p: f"{p[3]:g}x{p[4]:g}"
-    thermal = [p for p in a if ep[0] and p[0] == ep[0] and not ep[1]]
+    thermal = [p for p in a if ep[0] and p[0] == ep[0]]
     leads = [p for p in a if p not in thermal]
 
     def fit(ours, theirs):
@@ -430,14 +431,15 @@ def land_alike(a, b, turns=(0, 1, 2, 3), ep=(None, False), loose=(), quad=False)
         return (good[0], None) if good else (found[0][0], "turn") if found else (None, differ)
     q, bad = fit(a, b)
     if q is None and not bad and len(thermal) == 1 and leads:
-        if len(b) == len(leads):
+        if len(b) == len(leads) and not ep[1]:
             q, bad = fit(_centred(leads), _centred(b))
         elif len(b) == len(a):                        # the same leads round another thermal pad?
             for o in sorted(b, key=lambda p: -p[3] * p[4])[:2]:
                 rest = [p for p in b if p is not o]
                 k, why = fit(_centred(leads), _centred(rest))
                 if k is not None and why is None:
-                    return None, f"thermal pad built {size(thermal[0])} mm, the package's exposed pad", \
+                    return None, f"thermal pad built {size(thermal[0])} mm" + \
+                        ("" if ep[1] else ", the package's exposed pad"), \
                         f"{size(o)} mm in the maker's land"
                 bad = bad or (why if k is None else None)
     if bad == "turn":
@@ -1304,7 +1306,7 @@ Do not convert units, compute, round or fill in values from memory or JEDEC norm
 # asked only when the first read copied the maker's land pad by pad (pads_read), so every other check keeps its key
 SYSTEM_PADS = """
 
-Also give pad_table_json: the recommended land pattern (PCB footprint / land pattern / solder pad layout) drawing of this part as a JSON object written as text, with "unit" ("mm", "in" or "mil" as printed), "view" ("top" unless the drawing says bottom view), "y_axis": "up", "origin": "center", and "pads": a list of {"number", "x", "y", "w", "h"}, one entry per pad, the pad's centre and its width (along x) and height (along y) in that unit. Number each pad only as the pages show it: the number printed at the pad, or the pin number a pinout drawing in the same view puts at that place. Where the pages do not show which pad is which pin, give every pad "number": "" (do not number pads in reading order or from a photo). Work every value out from the drawing's own printed dimensions, not from memory; "" if the pages print no land pattern."""
+Also give pad_table_json: the recommended land pattern (PCB footprint / land pattern / solder pad layout) drawing of this part as a JSON object written as text, with "unit" ("mm", "in" or "mil" as printed), "view" ("top" unless the drawing says bottom view), "y_axis": "up", "origin": "center", and "pads": a list of {"number", "x", "y", "w", "h"}, one entry per pad, the pad's centre and its width (along x) and height (along y) in that unit. Number each pad only as the pages show it: the number printed at the pad, or the pin number a pinout drawing in the same view puts at that place. Where the pages do not show which pad is which pin, give every pad "number": "" (do not number pads in reading order or from a photo). Work every value out from the drawing's own printed dimensions, not from memory; "" if the pages print no land pattern. For a thermal or exposed pad give the metal (copper) area; where the drawing prints a smaller solder mask opening on it as well, that opening is not the pad."""
 
 # asked when the first read placed the pins itself (pin_positions, pin_sides) and for every no-lead package, whose row
 # split places its pads (review 2026-11-23, 1.8)
