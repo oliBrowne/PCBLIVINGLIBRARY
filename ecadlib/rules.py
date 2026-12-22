@@ -101,8 +101,8 @@ DEFAULTS = {
                   # gives its own; always
                   "standard_land": "auto",
                   # ecadlib.pdf_fetch: a PDF link the maker's site refuses to ecadlib's own request. "auto": a browser's
-                  # headers, then a Chrome TLS fingerprint, then a headless Edge / Chrome (all
-                  # installed with ecadlib); "plain": ecadlib's own request only; or a list of those ways
+                  # headers, then a Chrome TLS fingerprint (both installed with ecadlib); "plain": ecadlib's own request
+                  # only; or a list of those ways
                   "download": "auto",
                   # ecadlib.ds_search: no link, part source or folder file gave a PDF: ask Claude's web search for the
                   # maker's (else a distributor's) PDF; billed to the person's own key (about $0.03 a part on Haiku), counted in
@@ -294,7 +294,7 @@ def load(path=None, start="."):
         except MG.SchemaTooNew as e:
             raise RulesError(str(e)) from None
     validate(raw, where)
-    raw = _drop_publishing(raw, where)          # removed 2026-12-15: ignored, with a note
+    raw = _drop_browser_way(_drop_publishing(raw, where), where)     # removed: ignored, with a note
     out = merge(DEFAULTS, {k: v for k, v in raw.items() if not k.startswith("_") and k != "store"})
     out["_file"] = "" if isinstance(path, dict) else where
     out["_set"] = sorted(f"{s}.{k}" for s, v in raw.items() if isinstance(v, dict) and not s.startswith("_") for k in v)
@@ -357,6 +357,7 @@ PUBLISHING_KEYS = {("agent", k) for k in ("github_repo", "github_token_env", "gi
 PUBLISHING_SECTIONS = {"notify"}
 REMOVED_KEYS |= PUBLISHING_KEYS
 REMOVED_SECTIONS |= PUBLISHING_SECTIONS
+REMOVED_WAY = "browser"                               # of [datasheet] download: _drop_browser_way
 _NOTED = set()
 
 
@@ -375,6 +376,26 @@ def _drop_publishing(raw, where):
     if ag:
         out["agent"] = {k: v for k, v in ag.items() if ("agent", k) not in PUBLISHING_KEYS}
     return out
+
+
+def _drop_browser_way(raw, where):
+    """raw without the "browser" way in [datasheet] download (without_browser_way)."""
+    dl = raw["datasheet"].get("download") if isinstance(raw.get("datasheet"), dict) else None
+    if not isinstance(dl, list) or REMOVED_WAY not in dl:
+        return raw
+    return {**raw, "datasheet": {**raw["datasheet"], "download": without_browser_way(dl, f"{where}: datasheet.download")}}
+
+
+def without_browser_way(ways, where):
+    """A list of download ways without "browser" (the remote-controlled Edge / Chrome, cut on 2026-12-22: 167 MB of the
+    install for one or two datasheets in a hundred); a list that named nothing else is "auto". Says so once per place."""
+    if REMOVED_WAY not in ways:
+        return ways
+    if (where, REMOVED_WAY) not in _NOTED:
+        _NOTED.add((where, REMOVED_WAY))
+        print(f"note: {where}: \"{REMOVED_WAY}\" ignored: ecadlib no longer drives a browser to download a datasheet "
+              "(you can delete the word)", file=sys.stderr)
+    return [w for w in ways if w != REMOVED_WAY] or "auto"
 
 
 def _check_param_names(where, names):
@@ -502,7 +523,8 @@ def validate(raw, where="ecadlib.toml"):
     if "download" in ds:
         from . import pdf_fetch as _PF
         dl = ds["download"]
-        ok = dl in ("auto", "plain") if isinstance(dl, str) else isinstance(dl, list) and all(w in _PF.TIERS for w in dl)
+        ok = dl in ("auto", "plain") if isinstance(dl, str) else (isinstance(dl, list)
+                                                                 and all(w in (*_PF.TIERS, REMOVED_WAY) for w in dl))
         if not ok:
             _err(where, "datasheet.download", f"= {dl!r}: must be \"auto\" (every way, in order), \"plain\" (ecadlib's own "
                                               f"request only) or a list of {', '.join(_PF.TIERS)}")

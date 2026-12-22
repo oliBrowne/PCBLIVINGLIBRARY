@@ -11,7 +11,7 @@ license = "MIT"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "oliver browne" }]
 requires-python = ">=3.10"
-dependencies = ["requests", "pandas", "openpyxl", "jsonschema", "olefile", "pypdf[crypto]", "pypdfium2", "curl_cffi", "playwright>=1.57", "xlrd>=2.0.1",
+dependencies = ["requests", "pandas", "openpyxl", "jsonschema", "olefile", "pypdf[crypto]", "pypdfium2", "curl_cffi", "xlrd>=2.0.1",
                 "tomli>=1.1; python_version < '3.11'"]   # olefile: the release check,
                                        # kicad-export, dedupe and project BOMs read .SchLib/.PcbLib/.SchDoc back;
                                        # pypdfium2 (Apache-2.0/BSD-3): renders datasheet pages, so [datasheet]
@@ -21,8 +21,6 @@ dependencies = ["requests", "pandas", "openpyxl", "jsonschema", "olefile", "pypd
                                        # curl_cffi (MIT): makers' sites that refuse a script's download (analog.com, st.com,
                                        # Nexperia) give the PDF to Chrome's TLS fingerprint; it was an extra, so a plain
                                        # `pip install ecadlib` got none of those datasheets (18 of 24 blocked links, 2026-10-20)
-                                       # playwright (Apache-2.0): drives the Edge / Chrome already on the machine, headless, for links
-                                       # refused even to that fingerprint; an extra until 2026-11, so no download way needs a second command
                                        # xlrd (BSD-3, pure Python, no dependencies): old Excel 97-2003 .xls BOMs and DbLib tables;
                                        # core, not an extra, so a first BOM saved as .xls reads on a plain install (2026-12)
 keywords = [
@@ -55,10 +53,10 @@ Changelog = "https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/CHANGELOG.m
 altium = ["olefile"]                   # kept for old install commands; olefile is now a core dependency
 pdf = ["pypdf", "pdfplumber", "pypdfium2"]   # pdfplumber: ordering tables read by column (text lines without it); pypdfium2: page pictures
 vision = ["pillow", "pypdf", "pypdfium2"]   # visual-check: draw footprints / symbols; pypdfium2 renders datasheet pages (else pdftoppm)
-browser = ["curl_cffi", "playwright>=1.57"]    # kept for old install commands; both are core dependencies now
+browser = ["curl_cffi"]                # kept for old install commands; curl_cffi is a core dependency now
 bedrock = ["botocore"]                  # Claude on Amazon Bedrock with an AWS CLI profile / SSO (environment keys need nothing)
-all = ["olefile", "pypdf", "pillow", "curl_cffi", "playwright>=1.57", "pdfplumber", "pypdfium2"]
-dev = ["curl_cffi", "playwright>=1.57", "olefile", "graphql-core", "pyaltiumlib", "pypdf", "pillow", "tomli", "pdfplumber", "pypdfium2"]   # tomli: the Python 3.10 path is tested
+all = ["olefile", "pypdf", "pillow", "curl_cffi", "pdfplumber", "pypdfium2"]
+dev = ["curl_cffi", "playwright>=1.57", "olefile", "graphql-core", "pyaltiumlib", "pypdf", "pillow", "tomli", "pdfplumber", "pypdfium2"]   # tomli: the Python 3.10 path is tested; playwright: tests/test_ui_browser.py drives the web pages
 
 [project.scripts]
 ecadlib = "ecadlib.cli:main"
