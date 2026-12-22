@@ -94,7 +94,7 @@ def test_the_browser_route_check_looks_each_host_up_once(monkeypatch):
     s.public = True                                   # a web search's link: judged again, by its own rule
     r = _Route("http://lan.maker.com/y.pdf")
     check(r)
-    assert r.did == "abort" and looked[-1] == "lan.maker.com", (r.did, looked)
+    assert r.did == "abort" and "lan.maker.com" in looked[3:], (r.did, looked)       # (then www.iana.org: datasheet._way_outside)
     r = _Route("file:///etc/passwd")                  # not a host's verdict: the URL's own scheme still refused
     check(r)
     assert r.did == "abort"

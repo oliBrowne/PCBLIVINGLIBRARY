@@ -19,6 +19,18 @@ a minor release may change command-line options and file formats.
   reports that only version 0.4.1 has.
 - **The website's opening animation is 30 % shorter**: 6 screens of scrolling on a laptop, not 8.5. The first and last
   screen and the moves between the beats lost the most, the six steps about a fifth.
+- **The advice on a held part works, and is the same everywhere.** The page, the release check, `ecadlib review`, your
+  assistant and the Altium and KiCad windows now give one cause and one next step for a hold, in the same words. A
+  column of values read as part numbers, an order number, a cell that holds the whole line and a package KiCad has under
+  a near name each get their own sentence. "Release it anyway" is offered only where that is a right answer: not for a
+  part without a symbol or footprint, nor where pins and pads do not match.
+- With "No AI" set in ecadlib's settings no folder and no assistant's tool asks for paid reads any more; a folder whose
+  `ecadlib.toml` had no `[ai]` section did.
+- The last traces of the shared store of checked parts are gone. `[store]` in `ecadlib.toml`, or `"store"` in
+  `[sources] order`, is refused like any unknown name (0.4.2 still let it pass with a note). No release ever had the store.
+- The accuracy gate fails when a part that was held is now released, not only when a right part goes wrong, and the
+  scoreboard builds 22 made-up wrong parts and fails when one is released. Every reason that can hold a part has a test
+  with a good part that has just that wrong, or says which other test covers it.
 
 ### Security
 
@@ -29,6 +41,16 @@ a minor release may change command-line options and file formats.
   drawing read). A corrected first read gets one new second read instead.
 - A part read from a datasheet PDF your assistant handed over (`put_datasheet`, or a file it saved) waits for you to
   check the PDF, unless ecadlib downloaded it itself from the part's own link or its maker's site.
+- Links and file names hidden in a project, plan or library somebody sent you no longer make ecadlib read, copy or
+  overwrite your own files: the export or the workspace stops and names the file.
+- Python files lying in a project's folder are not run when the Altium or KiCad menu or your assistant starts ecadlib,
+  and Claude Code, Codex and Windows' own `cmd.exe` are never looked up in the current folder.
+- A datasheet link you did not write into a BOM yourself (from a part search, an assistant, a table ecadlib wrote) is
+  refused when it points into your own network, also in the spellings that got past the check before.
+- Your Mouser key, your sign-ins and the page's own key are not sent on to another server by a redirect, and the page's key
+  goes only to a program that proves it is your own ecadlib. `ecadlib keys` never prints a word that may be the key.
+- The commands ecadlib prints for you to copy treat a file or folder name as one word, so a name somebody else gave a
+  folder cannot run in your shell.
 
 ### Fixed
 
@@ -303,6 +325,13 @@ a minor release may change command-line options and file formats.
 - Prices of the other AI services brought up to date: Google doubled Gemini 4 Argon on 1 December, so a dollar limit
   let twice as much through. The setup page no longer offers GPT-5 or Gemini 2.5, which Google is retiring; it offers
   today's models of each service.
+- `ecadlib project check BOARD.PrjPcb` works. It stopped with an internal error since the first day.
+- Makers' datasheets download again on a company network, a VPN or behind a proxy that gives internet sites private
+  addresses. To tell such a network from your own, ecadlib also looks up the address of `www.iana.org`.
+- A second board's datasheet batch no longer replaces the first board's library: it gets a folder of its own.
+- A BOM with a very long file name gets its folder and report instead of an error, and a PDF page of any size is drawn
+  within about 1 GB of memory.
+- A run says when the JLCPCB / LCSC search did not answer, and when part numbers stand in the Value column.
 
 ## [0.4.2] - 2026-12-21
 

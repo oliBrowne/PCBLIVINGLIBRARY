@@ -1222,7 +1222,7 @@ def main(argv=None):
         ready = sum(i["status"] == "ready" for i in items)
         print(f"{len(items)} components planned, {ready} with models, {len(items) - ready} need Altium models -> {out}")
         if ready:                              # `ready` = the files are there; push checks them before it releases
-            print(f"  push runs the release check first; to see it now: ecadlib release-check {out}")
+            print(f"  push runs the release check first; to see it now: ecadlib release-check {shell_word(out)}")
         for i in items:
             print(f"  {i['status']:<20} {i['folder']:<24} {i['name']:<28} sym={i['symbol']['ref']} fp={i['footprint']['ref']}")
         return
