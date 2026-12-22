@@ -241,3 +241,14 @@ def test_a_signed_rails_other_spelling():
     pins = [("1", "VS+"), ("2", "VS-"), ("3", "VCC"), ("4", "GND"), ("5", "T1IN")]
     assert _status(pins, _simple(rows)) == "agreed"
     assert _status(_swap(pins, "1", "2"), _simple(rows)) != "agreed" and _status(_swap(pins, "1", "3"), _simple(rows)) != "agreed"
+
+
+def test_a_range_whose_drawing_has_another_order():
+    table = "Pin Description\nVCC 1 Supply\nDIG0-DIG3 2,3,5,6 Digit lines\nGND 4 Ground\n"
+    rising = [("1", "VCC"), ("2", "DIG0"), ("3", "DIG1"), ("4", "GND"), ("5", "DIG2"), ("6", "DIG3")]
+    assert PT.check({2: table}, rising)["status"] == "agreed"
+    right = "VCC 1 6 DIG3\nDIG0 2 5 DIG2\nDIG1 3 4 GND\n"
+    assert PT.check({1: right, 2: table}, rising)["status"] == "agreed"
+    for drawing in ("VCC 1 6 DIG1\nDIG0 2 5 DIG3\nDIG2 3 4 GND\n", "VCC 1 6 DIG 1\nDIG 0 2 5 DIG 3\nDIG 2 3 4 GND\n"):
+        v = PT.check({1: drawing, 2: table}, rising)
+        assert v["status"] == "unchecked" and v["doubt"] and "range" in v["why"], v

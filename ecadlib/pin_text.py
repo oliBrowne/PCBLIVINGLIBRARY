@@ -265,6 +265,35 @@ def _range_row(cells, nums):
     return out
 
 
+_NAME_RANGE = re.compile(r"(?<![^\s,])([A-Za-z0-9][A-Za-z0-9_]*(?:(?<!\d) \d+)?)\s*(?:-|–|—|\.\.|…|\bto\b|\bthrough\b|\bthru\b)\s*([A-Za-z0-9][A-Za-z0-9_]*(?:(?<!\d) \d+)?)(?![^\s,;])")
+
+
+def _range_order(page_texts, pages, pins):
+    """A range of names beside a list of numbers ('DIG0-DIG7 | 2, 3, 5-8, 10, 11') gives them in rising order only by
+    custom: MAX7219's DIG4 is pin 3. The names of a range on the agreeing table's pages that the PDF prints beside
+    another pin of that same range, and never beside the symbol's number: [name=number], [] when fewer than two are
+    (one such pair is a word of the text)."""
+    texts = [str(t or "") for t in (page_texts or {}).values()]
+    for a, b in {m.groups() for p in pages for m in _NAME_RANGE.finditer(str((page_texts or {}).get(p) or ""))}:
+        names = {norm_name(x) for x in _name_series(a.replace(" ", ""), b.replace(" ", "")) or ()}
+        mine = {norm_name(nm): str(n) for n, nm in pins if norm_name(nm) in names}
+        if len(names) < 2 or set(mine) != names:
+            continue
+        seen = {nm: set() for nm in mine}
+        for line in (ln for t in texts for ln in t.splitlines()):
+            words = line.split()
+            for size in (1, 2):                        # 'DIG4', 'DIG 4'
+                for i in range(len(words) - size + 1):
+                    nm = norm_name("".join(words[i:i + size]))
+                    if nm in seen:
+                        seen[nm] |= {w for w in (words[i - 1] if i else "", words[i + size] if i + size < len(words) else "")
+                                     if w in mine.values()}
+        other = [f"{nm}={mine[nm]}" for nm in sorted(mine) if seen[nm] and mine[nm] not in seen[nm]]
+        if len(other) > 1:
+            return other
+    return []
+
+
 def _num_run(cells, start=0):
     """The table's number cells of a line's cells, from `start`: one run of them ("1 1", "6,7,8 1", "— 4"), not the
     numbers in the description after it. -> [(index, cell)], '' for a dash."""
@@ -1266,6 +1295,11 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
             return {"status": "unchecked", "page": agreed["page"], "doubt": True,
                     "why": f"page {agreed['page']}'s table agrees, but page {pg} prints {', '.join(miss[:4])} with other "
                            "numbers (another package or variant?): which table is this part's is not in the text"}
+        other = agreed["where"] != "pin drawing" and _range_order(page_texts, at[2], pins)
+        if other:
+            return {"status": "unchecked", "page": agreed["page"], "doubt": True,
+                    "why": f"page {agreed['page']} names a range of pins, and the PDF prints {', '.join(other[:4])} beside "
+                           "other numbers of it"}
         return _quiet(quiet, pins, *at, loose=loose, cut=cut) or _marks(pins, *at, bars=bars) or agreed
     if best is None:
         return {"status": "unchecked", "why": "no pin table found in the text layer"}
