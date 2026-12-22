@@ -1836,7 +1836,9 @@ def package_unconfirmed(st, item, ln, row, kind):
     names no package itself (the land came from the part search, the part number or KiCad), a part already held for
     its footprint. The note says which case it is: no part search ran
     (a key helps), the listing names another or no comparable package, several makers list the number, no listing
-    was found, a do-not-populate line is never looked up."""
+    was found, a do-not-populate line is never looked up.
+    Asked first, of every such land wherever it came from: the listing's own words against it (stdparts.not_plain_land:
+    formed leads, more leads beside the tab than the land has)."""
     row = row or {}
     fp, sym = st.get("footprint") or {}, st.get("symbol") or {}
     src = str(fp.get("source") or "")
@@ -1845,9 +1847,14 @@ def package_unconfirmed(st, item, ln, row, kind):
             or _no_part_number(mpn, item, ln):
         return None
     built = src.split(":")[-1]
+    from . import stdparts as SP
+    said = None if row.get("src_several") or easyeda_case(row) else str(row.get("src_package_said") or "")
+    form = SP.not_plain_land(said, built) if said else None
+    if form:                                       # (audit REL-13: a TO-92 with formed leads on the straight one's land)
+        return (f"package: the part search's listing of {mpn} says {form} ({said!r}), which is not the land built "
+                f"({src}): compare the land with the datasheet, then pick the right footprint or release the part yourself")
     if st.get("kicad_pair") or any("its maker's own land, no look needed" in str(t) for t in st.get("tried") or []):
         return None
-    from . import stdparts as SP
     if st.get("bridge_case_read") and (SP.bridge_case_of(built) or ("",))[0] == st["bridge_case_read"]:
         return None                                # a bridge case the datasheet's own words name, its body KiCad's for
         #                                            the case (put_datasheet: stdparts.bridge_rescue): not the BOM's alone
@@ -6651,8 +6658,11 @@ def case_or_device_land(case, device, kind=None):
     package is used only when the case names no land, or when the case is a group that lists the device package's land
     by name ('SOT-23-6 Thin, TSOT-23-6' + 'TSOT-23-6'); a device package naming another land than the case: None. A
     case and a device package that name two packages (names_other_package: '8-TSSOP (0.173", 4.40mm Width)' +
-    '8-HTSSOP', 'TO-263-4, D2PAK (3 Leads + Tab)' + 'SOT-89-3') name none either."""
+    '8-HTSSOP', 'TO-263-4, D2PAK (3 Leads + Tab)' + 'SOT-89-3') name none either; nor does a listing whose words say the
+    leads are formed or the body is a long one (stdparts.other_form, audit REL-13): that is not the plain land."""
     from . import stdparts as SP
+    if SP.other_form(case) or SP.other_form(device):
+        return None
     if SP.tsop2_land(case, device):                   # '44-TSOP (0.400", 10.16mm Width)' + '44-TSOP II': the case gives
         return SP.tsop2_land(case, device)            # the count and width, the device package the type (both needed)
     n = case_land(case, kind)
