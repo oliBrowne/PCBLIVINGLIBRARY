@@ -542,9 +542,12 @@ def test_b5_two_kinds_and_a_bare_number_hold(tmp_path):
         assert "kinds" in str(lines[0].get("bom_hold")), (des, lines)
     plan = _plan(tmp_path, 'Designator,Qty,Value,Footprint,Description\n"C1, R1",2,100,0603,SMD\n')
     assert plan[0][0] == "held", plan
-    for des, value in [("R1, R2", "100"), ("C1, C2", "100"), ("R1, C1", "10k"), ("C1, R1", "100nF")]:
+    for des, value in [("R1, R2", "100"), ("C1, C2", "100"), ("R7, L1", "0R")]:
         lines = _read(tmp_path, f'Designator,Qty,Value,Footprint,Description\n"{des}",2,{value},0603,SMD\n')
-        assert "kinds" not in str(lines[0].get("bom_hold")), (des, value, lines)   # one kind, or a unit: as before
+        assert "kinds" not in str(lines[0].get("bom_hold")), (des, value, lines)   # one kind, or a 0 ohm link: as before
+    for des, value in [("R1, C1", "10k"), ("C1, R1", "100nF")]:              # audit 2026-12-21: with a unit the value fits
+        lines = _read(tmp_path, f'Designator,Qty,Value,Footprint,Description\n"{des}",2,{value},0603,SMD\n')   # one of the
+        assert "kinds" in str(lines[0].get("bom_hold")), (des, value, lines)  # two, and the other was built as it too
     lines = _read(tmp_path, 'Designator,Qty,Value,Footprint,MPN\n"R1, C1",2,100,0603,RC0603FR-07100RL\n')
     assert "kinds" not in str(lines[0].get("bom_hold")), lines           # a part number names the part
 
