@@ -806,7 +806,7 @@ _OTHER_R = (r"(?:[np]tcs?|thermistors?|varistors?|movs?|vdrs?|ldrs?|trimmers?|tr
 _NOTE_HEADER = re.compile(r"(?<![a-z])(?:notes?|remarks?|info\w*|function|purpose|usage|used|role)(?![a-z])")
 _NOTE_PART = re.compile(
     rf"(?i)(?P<before>.*?)(?<![\w-])(?P<part>{_OTHER_R}(?:[\s/]+{_OTHER_R})*)(?P<after>(?:\s+(?:resistors?|sensors?|fuses?|type|"
-    r"temp\w*|sm[dt]|chip|ohms?|beta|b=?\d\S*|[@~±+]*\s*\d\S*))*[\s.!?*]*"
+    r"temp\w*|sm[dt]|chip|ohms?|beta|b=?\d\S*|[@~±+]*\d\S*|[@~±+]+))*[\s.!?*]*"
     r"(?:$|\s(?:for|near|at|to|or|with|by|close|next|beside|under|across)\s))?")
 _BESIDE = re.compile(r"(?i)(?<![a-z])(?:no|not|non|without|instead|replac\w*|for|to|of|the|near|by|beside|next|close|with|from|via|"
                      r"across|between|against|on|in|and|than|if|when|match\w*|sets?|gate|base|pull\w*|bias|series|parallel|divider)(?![a-z])")

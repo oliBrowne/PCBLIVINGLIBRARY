@@ -156,6 +156,18 @@ def test_a_note_that_says_the_part_is_a_thermistor_holds(tmp_path):
 
 
 @lite
+def test_a_long_note_is_read_in_no_time(tmp_path):
+    import time
+    from ecadlib import stdparts as SP
+    t = time.process_time()                     # (two blanks before each number: each number doubled the time, 20 took 1 s)
+    for text in ("NTC" + "  1" * 23 + " x", "NTC" + " " * 900 + "x", "NTC" + " @@ @1" * 160 + " x", "NTC 1" + "." * 900 + "x",
+                 "NTC pull-up; " * 300, "ab " * 1300 + "NTC"):
+        SP.note_part(text)
+    assert time.process_time() - t < 3
+    assert SP.note_part("NTC  10k  @  25C") == "NTC"
+
+
+@lite
 def test_two_ratings_under_one_value_are_two_parts(tmp_path):
     for a, b, x, y in [("C1", "C2", {"Voltage": "16V"}, {"Voltage": "50V"}), ("C1", "C2", {"Rating": "16V"}, {"Rating": "50V"})]:
         _held(tmp_path, [part(a, "100nF", C06, x), part(b, "100nF", C06, y)], "described differently in other columns")
