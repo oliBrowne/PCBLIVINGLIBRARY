@@ -21,7 +21,7 @@ def test_an_ordering_row_with_this_part_number_confirms():
     assert not _ok(row, "NCP662SQ33", "SC-82AB")                      # another version's rows
     assert _ok("B130LAW-7-F SOD-123 3000/Tape & Reel", "B130LAW-7-F", "D_SOD-123")
     assert _ok("MBRS340T3G SMC 2,500 / Tape & Reel", "MBRS340", "D_SMC")
-    assert _ok("BSS84P PG-SOT-23 H6327:3000pcs/r.", "BSS84PH6327XTSA2", "SOT-23", three=True)
+    assert not _ok("BSS84P PG-SOT-23 H6327:3000pcs/r.", "BSS84PH6327XTSA2", "SOT-23", three=True)     # its base number's row
 
 
 def test_the_boms_wrong_package_stays_held():
@@ -65,11 +65,13 @@ def test_an_exposed_pad_is_never_a_plain_land():
     assert P.land_shape("TO-252-5_TabPin3") is None
 
 
-def test_the_whole_document_counts_only_when_it_names_one_package():
+def test_the_one_package_a_sheet_names_is_not_evidence():
     one = "BAV300 to BAV303 switching diodes\nCase: MicroMELF"
-    assert _ok(one, "BAV300", "D_MicroMELF") and not _ok(one, "BAV300", "D_MiniMELF") and not _ok(one, "BAV300", "D_MELF")
+    assert not _ok(one, "BAV300", "D_MicroMELF") and not _ok(one, "BAV300", "D_MiniMELF") and not _ok(one, "BAV300", "D_MELF")
     assert not _ok(one, "BAV200", "D_MicroMELF")                       # does not print this part number
-    assert not _ok(one, "BAV300", "D_MicroMELF", whole=False)          # pages not read may name another
+    rows = "BAV300-TR MicroMELF 2500"
+    assert _ok(rows, "BAV300", "D_MicroMELF") and not _ok(rows, "BAV300", "D_MicroMELF", whole=False)     # pages not read may list other codes
+    assert _ok(rows, "BAV300-TR", "D_MicroMELF", whole=False)
     assert not _ok(one + "\nalso in SOD-80", "BAV300", "D_MicroMELF")
     assert not _ok(one + "\nalso in DFN1006", "BAV300", "D_MicroMELF")
     # the package named once, deep in the text, is as likely another part's ('use a SOT-23 regulator')
@@ -159,17 +161,17 @@ def test_a_read_of_one_of_the_sheets_packages_needs_the_sheet_to_give_it_to_this
     two = "RGT (VQFN, 16) 3 mm x 3 mm\nPW (TSSOP, 16) 5 mm x 4.4 mm\nThe exposed pad of the VQFN is ground\n"
     rows = "Ordering: XYZ500RGT VQFN (RGT) | 16\nXYZ500PW TSSOP (PW) | 16"
     assert not _reads(two + rows, "XYZ500PW", QFN16) and not _reads(two + rows, "XYZ500RGT", TSSOP16)
-    assert _reads(two + rows, "XYZ500PW", TSSOP16) and _reads(two + rows, "XYZ500RGT", QFN16)
+    assert _reads(two + rows, "XYZ500PW", TSSOP16)
+    assert not _reads(two + rows, "XYZ500RGT", QFN16)                                # its row says nothing of a pad
+    assert _reads("XYZ500RGT 16-pin VQFN 3 mm x 3 mm exposed pad", "XYZ500RGT", QFN16)
     assert not _reads("Ordering: XYZ500RGT VQFN-16\nExposed pad", "XYZ500RGT", QFN16)       # 3 x 3 or 4 x 4 mm
     assert not _reads(two + "XYZ500PW buck converter", "XYZ500PW", QFN16)           # the sheet does not say which
     assert not _reads(two + "XYZ500PW buck converter", "XYZ500PW", TSSOP16)
     one = "XYZ500PW buck converter in a 16-pin VQFN (3 mm x 3 mm) package\nThe exposed pad is ground"
-    assert _reads(one, "XYZ500PW", QFN16)                                            # one package only: evidence
-    assert not _reads(one, "ABC700", QFN16)    # another part's sheet
+    assert not _reads(one, "XYZ500PW", QFN16) and not _reads(one, "ABC700", QFN16)
     assert not _reads("XYZ500PW VQFN-20", "XYZ500PW", QFN16) and not _reads("XYZ500PW 16-pin VQFN 4 x 4 mm", "XYZ500PW", QFN16)
     apart = [PAD + "XYZ500PW buck converter\nin a 16-pin VQFN 3 mm x 3 mm\nExposed pad"]
-    assert P.confirms_read(apart, "XYZ500PW", P.read_shape(QFN16))[0]
-    assert not P.confirms_read(apart, "XYZ500PW", P.read_shape(QFN16), whole=False)[0]      # the pages not read may name another
+    assert not P.confirms_read(apart, "XYZ500PW", P.read_shape(QFN16))[0]
 
 
 def test_a_read_and_tis_rows():
@@ -201,14 +203,11 @@ def test_linears_two_msop_drawings():
     assert not any(_reads(ms, m, s) for m in ("LTC3630EMS", "LTC3630EMSE") for s in (flat, epad))
 
 
-def test_other_parts_packages_do_not_count_against_a_sheet():
-    front = "LTC9999 gauge in a 6-Lead (2mm x 3mm) Plastic DFN package\nExposed pad (pin 7) is GND\n"
+def test_other_parts_packages_do_not_count_against_a_row():
+    front = "LTC9999 6-Lead (2mm x 3mm) Plastic DFN exposed pad\n"
     dfn = _spec("DFN-6-1EP_2x3mm_P0.5mm_EP1.65x1.35mm", "qfn", 6, 2, 3, ep=True)
-    assert _reads([front, "Related Parts\nLTC1 charger MSOP-10\nLTC2 charger 14-Lead DFN"], "LTC9999", dfn)
+    assert _reads([front, "Related Parts\nLTC1 charger MSOP-10\nSoldering: 240 C for SSOP and SON"], "LTC9999", dfn)
     assert not _reads([front, "LTC9999 also in MSOP-10"], "LTC9999", dfn)
-    apart = front.replace(" gauge in", "\ngauge in")           # (no row: the whole sheet must name one package only)
-    assert _reads(apart, "LTC9999", dfn)
-    assert not _reads([apart, "Soldering: 240 C for SSOP and SON"], "LTC9999", dfn)       # nothing says it is none of its own
 
 
 # ---------------------------------------------------------------- package_unconfirmed on a land the read built
@@ -227,7 +226,7 @@ def _read_land(text, mpn, spec, line=None, row=None, maker="", **st):
 
 
 BOTH = ("RGT (VQFN, 16) 3 mm x 3 mm\nPW (TSSOP, 16) 5 mm x 4.4 mm\nThe exposed pad of the VQFN is ground\n"
-        "Ordering: XYZ500RGT VQFN (RGT) | 16\nXYZ500PW TSSOP (PW) | 16")
+        "Ordering: XYZ500RGT VQFN (RGT) | 16 exposed pad\nXYZ500PW TSSOP (PW) | 16")
 
 
 def test_a_read_land_the_bom_alone_chose_is_held():
@@ -263,9 +262,9 @@ def test_sot223_and_lfpak():
     """Right lands the maker's own sheet names were still held: their names had no reading here."""
     say = lambda text, mpn, land: P.confirms([PAD + text], mpn, land)[0]
     for land in ("SOT-223", "SOT-223-3_TabPin2"):
-        assert say("ABC160A diode in a SOT223 (SC-73) package", "ABC160A", land)
+        assert say("ABC160A SOT223 (SC-73) package", "ABC160A", land)
         assert not say("ABC160A in SOT223 or TO252\nABC160A", "ABC160A", land) and not say("ABC160A in SOT223-5", "ABC160A", land)
         assert not say("ABC160A diode in a SOT89", "ABC160A", land)
-    assert say("ABC5R2-60YL MOSFET in LFPAK56", "ABC5R2-60YL", "LFPAK56")
+    assert say("ABC5R2-60YL LFPAK56;", "ABC5R2-60YL", "LFPAK56")
     for other in ("LFPAK33", "LFPAK56D", "LFPAK", "PowerPAK SO-8"):
-        assert not say(f"ABC5R2-60YL MOSFET in {other}", "ABC5R2-60YL", "LFPAK56"), other
+        assert not say(f"ABC5R2-60YL {other};", "ABC5R2-60YL", "LFPAK56"), other

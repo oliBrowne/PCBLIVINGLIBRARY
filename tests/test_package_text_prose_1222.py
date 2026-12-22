@@ -44,17 +44,17 @@ def test_a_sentence_is_no_ordering_row():
         assert not _ok(PAD + x + "\nABC1234 DW 3000"), x
 
 
-def test_an_ordering_row_and_a_label_still_confirm():
+def test_an_ordering_row_still_confirms_and_a_label_does_not():
     for x in ("ABC1234 SOT-23-6 3000 / Tape & Reel", "ABC1234 Active Production SOT-23 (DBV) | 6 3000 | LARGE T&R Yes NIPDAU Level-1-260C-UNLIM -40 to 125 PLJI",
-              "ABC1234 LTGG 6-Lead Plastic SOT-23 -40\u00b0C to 125\u00b0C", "ABC1234 2.93 Push-Pull RESET ZK SOT-23-6",
-              "ABC1234 Boost Controller\n\u2022 Available in a Tiny 6-Pin SOT-23 Package", "ABC1234 Boost Controller\nThe device is available in a SOT-23-6 package.",
-              "ABC1234 Boost Controller\nPackage: SOT-23-6", "ABC1234 Boost Controller\nThe ABC1234 is housed in a space-saving\nSOT-23-6 package."):
+              "ABC1234 LTGG 6-Lead Plastic SOT-23 -40\u00b0C to 125\u00b0C", "ABC1234 2.93 Push-Pull RESET ZK SOT-23-6"):
         assert _ok(x), x
+    for x in ("ABC1234 Boost Controller\n\u2022 Available in a Tiny 6-Pin SOT-23 Package", "ABC1234 Boost Controller\nThe device is available in a SOT-23-6 package.",
+              "ABC1234 Boost Controller\nPackage: SOT-23-6", "ABC1234 Boost Controller\nThe ABC1234 is housed in a space-saving\nSOT-23-6 package."):
+        assert not _ok(x), x
 
 
 def test_a_package_no_table_knows_is_another_package():
     label = "ABC1234 Boost Controller\nSOT-23-6 package\n"
-    assert _ok(label + "The ABC1234 comes in a small package.")
     for x in ("a 6-ball chip scale package", "a wafer level package", "a 0.8 mm x 1.2 mm chip-scale package", "bare die", "wafer form", "die form",
               "a 6-bump package", "a 6-bump\nultra small package", "an 8-pin leadless package", "a flip-chip package", "a 10-lead package",
               "the UMT6 package", "the MCPH6 package", "a USP-6C package", "tested die", "an 8-pin ceramic package", "chip scale"):
@@ -71,7 +71,7 @@ def test_the_parts_own_row_with_an_unknown_package_word_is_not_its_siblings():
 
 def test_a_transistors_own_words_are_no_other_component():
     ok = lambda t: P.confirms([t + "\n" + PAD], "Q1234", "SOT-23", three=True)[0]
-    assert ok("Q1234 N-Channel MOSFET\n\u2022 Compact Industry Standard SOT-23 Surface Mount Package") and ok("Q1234 500 V MOSFET in SOT-23 package")
+    assert ok("Q1234 N-Channel MOSFET SOT-23 3000 / Tape & Reel")
     assert not ok("Q1234 N-Channel MOSFET\nUse an external diode in a SOT-23 package") and not ok("Q1234 needs an external SOT-23 diode")
 
 

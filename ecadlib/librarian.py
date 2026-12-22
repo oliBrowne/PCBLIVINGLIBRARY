@@ -1592,8 +1592,8 @@ def package_unconfirmed(st, item, ln, row, kind, pdf=None):
       own library, carries in its Footprint property), or its land named after this very part;
     - a bridge case the datasheet's own words name (KiCad's land for it, built from the read: stdparts.bridge_rescue checks
       the BOM names no other case and the read's body is the case's);
-    - the text of the part's own datasheet lists the part number with the package built, size variant included, or covers
-      that one package only (pdf: () -> (its bytes, link), asked last; _datasheet_confirms).
+    - a row of the part's own datasheet lists the part number with the package built, size variant included
+      (pdf: () -> (its bytes, link), asked last; _datasheet_confirms).
     Not asked: a line with no part number, or whose part number cell holds none (_no_part_number: the BOM is all there is),
     another source's land (EasyEDA, the user's library: their own checks), a line that names no package itself (the land
     came from the part search, the part number, KiCad or the sheet), a part already held for its footprint. The note says

@@ -41,7 +41,7 @@ def test_only_the_numbers_own_rows_count_when_the_sheet_prints_it():
     ok = lambda text, mpn: P.confirms([PAD + text], mpn, "SOT-23", three=True)[0]
     assert ok(two, "Q1234B-7-F") and not ok(two, "Q1234B-13-F") and not ok(two, "Q1234B")
     assert not ok("Q1234B-7-F SOT-23\nQ1234B-13-F", "Q1234B-13-F")         # printed, its package not
-    assert ok("Q1234B-7-F SOT-23", "Q1234B-13-F")                           # printed nowhere
+    assert not ok("Q1234B-7-F SOT-23", "Q1234B-13-F")                       # printed nowhere: a sibling's row
 
 
 def test_a_to92_is_confirmed_on_straight_leads_only():
@@ -69,7 +69,8 @@ def test_a_width_not_understood_takes_no_size_from_a_sibling():
 
 def test_a_number_not_understood_takes_no_lead_count_from_a_sibling():
     head = "D (SOIC, 14) 8.65 mm x 3.91 mm\nPW (TSSOP, 14) 5 mm x 4.4 mm\nDBV (SOT-23, 5) 2.9 mm x 1.6 mm\n"
-    assert _ok(head + "Q1234D SOIC (D)", "Q1234D", S14) and _ok(head + "Q1234D SOT-23 (DBV)", "Q1234D", "SOT-23-5")
+    assert _ok(head + "Q1234D SOIC (D) | 14", "Q1234D", S14) and _ok(head + "Q1234D SOT-23 (DBV) | 5", "Q1234D", "SOT-23-5")
+    assert not _ok(head + "Q1234D SOIC (D)", "Q1234D", S14) and not _ok(head + "Q1234D SOT-23 (DBV)", "Q1234D", "SOT-23-5")     # its own row says it, or nobody
     for x in ("SOIC (D) 8 2500", "SOIC (D) - 8", "SOIC (D)/8", "SOIC (D) 2500 8", "8 | SOIC (D)", "8 leads | SOIC (D)", "SOIC (D) Pins=8"):
         assert not _ok(head + "Q1234D " + x, "Q1234D", S14), x
         assert not _ok(head + "Q1234D " + x.replace("SOIC (D)", "TSSOP (PW)"), "Q1234D", "TSSOP-14_4.4x5mm_P0.65mm"), x

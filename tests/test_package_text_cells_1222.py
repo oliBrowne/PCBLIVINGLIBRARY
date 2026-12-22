@@ -1,5 +1,5 @@
-"""PR 467, 2026-12-22: PDF text that comes out one cell to a line. Which cell belongs to the part's row is then not certain, so an unexplained
-word in a cell around its number takes nothing from elsewhere (ecadlib.package_text.Sheet._strange_cell).
+"""PR 467, 2026-12-22: PDF text that comes out one cell to a line. Which cell belongs to the part's row is then not certain, so such
+text confirms nothing (ecadlib.package_text reads one printed line as a row).
 No pytest needed: python3 -m tests.run_all test_package_text_cells_1222"""
 from ecadlib import package_text as P
 
@@ -36,24 +36,3 @@ def test_a_table_by_columns_holds():
 
 def test_a_name_in_small_letters_holds_in_a_table():
     _held(("ABC123DBVR\n%s\n3000", "%s\nABC123DBVR\n3000"), ("Flatpack", "Zorg", "MicroLead"))
-
-
-def test_cells_that_are_explained_let_the_sheet_speak():
-    for head in HEADS:
-        for cells in ("ABC123DBVR\n3000", "ABC123DBVR\n3000 / Tape & Reel", "ABC123DBVR\nActive\n3,000\n-40 to 125", "ABC123DBVR\nSOT-23-5\n3000",
-                      "ABC123DBVR\nABC123DBVT\nSOT-23-5\nSOT-23-5\n3000\n250"):
-            assert _ok(SAYS[0] + head + cells + "\n"), (head, cells)
-    assert _ok(SAYS[0] + "Product\nMarking\nReel\nABC123DBVR\nK2\n3000\n")
-
-
-def test_a_header_with_the_number_alone_holds_nothing():
-    pages = [f"ABC123DBVR\nZorg Semiconductor\n{x}\n{FILL}" for x in ("Low dropout regulator\n" + SAYS[0], "TYPICAL CURVES", "PSRR", "FIG1")]
-    assert P.confirms(pages, "ABC123DBVR", "SOT-23-5")[0]
-    assert not P.confirms([p.replace("Zorg Semiconductor", "CPH5") for p in pages], "ABC123DBVR", "SOT-23-5")[0]
-    assert P.confirms([f"ABC123DBVR\nLow Dropout Regulator\nFEATURES\n{SAYS[0]}{FILL}"], "ABC123DBVR", "SOT-23-5")[0]
-
-
-def test_a_number_in_a_drawing_a_curve_or_a_pin_table_holds_nothing():
-    for x in ("VIN BST\nABC123DBVR\nPGND GND\nBIAS\n3000", "40 80\nABC123DBVR\nTJ = 25 C\nQX9\n3000", "PIN\nNAME FUNCTION TYPE\nABC123DBVR\n1 ILIM\n3000",
-              "ABC123DBVR\n1\u00b5F\nCBULK", "OTHER QUALIFIED VERSIONS OF ABC123\nABC123DBVR\nNOTE: Definitions", "ABC123DBVR\nFEATURES\nCPH\n3000"):
-        assert _ok(SAYS[0] + x + "\n"), x

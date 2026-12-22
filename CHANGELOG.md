@@ -17,17 +17,12 @@ a minor release may change command-line options and file formats.
   runs, and neither the front page nor the README gives the internal test's 95 of 110 any more. The privacy page and
   PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in crash
   reports that only version 0.4.1 has.
-- A package only the BOM names is no longer held when the text of the part's own datasheet lists that part number with
-  the package built, or is titled with (or lists for ordering) that part number and names that one package only. A lead
-  count, body size or exposed pad the text leaves open keeps the part held unless KiCad has a single land of that name and
-  lead count, as does any other package named for it, another part's number or words like "replaces" on the same line,
-  and any word beside the package's name that ecadlib does not know ("SMA, flat leads", "SOIC-8 EIAJ").
-  Only the lines that print this very part number count when the sheet prints it (a taped TO-92 is not its bulk sibling),
-  and a body width or number on them that was not understood ("WB", "Large") is never filled in from another line.
-  A sentence is no ordering row ("... drives a MOSFET in a SOT-23-6 package", "... is not available in SOT-23-5"). The one package a
-  sheet names counts only where a label, a feature or "available in ..." gives it to the part, never from a sentence about
-  another component, and not at all when the sheet also tells of a package in other words ("6-ball chip scale package", a bare
-  die) or the part's own row has another word where its siblings' rows name the package.
+- A package only the BOM names is no longer held when a row of the part's own datasheet lists that very part number (or it with
+  more ordering code behind it) with the package built, lead count included. A body size may also come from the sheet's own line
+  for the same package code and lead count, or be left out where KiCad has a single land of that name. Everything else keeps the
+  part held: a sibling's row, a sheet that names one package only, a sentence, an exposed pad or width the row leaves open,
+  another package named for the part, another part's number or words like "replaces" on the same line, and any word beside the
+  package's name that ecadlib does not know ("SMA, flat leads", "SOIC-8 EIAJ").
 - **The website's opening animation is 30 % shorter**: 6 screens of scrolling on a laptop, not 8.5. The first and last
   screen and the moves between the beats lost the most, the six steps about a fifth.
 
