@@ -750,8 +750,9 @@ def overline(s):
     subscript or superscript ('V_{DD}', 'I^{2}C') has no Altium pin-name form: written plain ('VDD', 'I2C')."""
     if s == "~":
         return ""
-    s = re.sub(r"~\{([^}]*)\}", lambda m: "".join(c + "\\" for c in m.group(1)), s)
-    return re.sub(r"[_^]\{([^}]*)\}", r"\1", s)
+    while re.search(r"[_^]\{[^{}]*\}", s):      # inside out, so '~{CS_{1}}' is '~{CS1}' first
+        s = re.sub(r"[_^]\{([^{}]*)\}", r"\1", s)
+    return re.sub(r"~\{([^}]*)\}", lambda m: "".join(c + "\\" for c in m.group(1)), s)
 
 
 def pin_rec(num, name, etype, orient, x, y, length, show=True, hidden=False, part=1, show_name=None, show_num=None,

@@ -87,6 +87,23 @@ def test_an_empty_or_nothing_saying_summary_still_holds_the_part(tmp_path, monke
         assert "fields: Description is empty" in it["hold_reasons"], (d, it["hold_reasons"])
 
 
+def test_a_summary_from_a_pdf_in_doubt_is_not_used():
+    from ecadlib import datasheet as D
+    sym = {"description": "Quad line receiver of another part, 3.3 V"}
+    assert L.datasheet_description({"symbol": sym, "needs_review": []}) is not None
+    for code in ("ds.unnamed", "ds.web_search", "ds.from_folder", "ds.assistant_pdf"):
+        res = {"symbol": sym, "needs_review": [D.coded(code, "the PDF may not be this part's")]}
+        assert L.datasheet_description(res) is None, code
+
+
+def test_nested_subscript_inside_an_overbar_and_case_of_na():
+    assert AL.overline("~{CS_{1}}") == "C\\S\\1\\" and FP.canon_pin_name("~{CS_{1}}") == FP.canon_pin_name("C\\S\\1\\")
+    assert L.datasheet_description({"symbol": {"description": "Precision op amp, 5 nA input bias, SOT-23-5"}}) is not None
+    assert L.datasheet_description({"symbol": {"description": "Integrated circuit"}}) is None
+    assert L.datasheet_description({"symbol": {"description": "Datasheet"}}) is None
+    assert L.datasheet_description({"symbol": {"description": "Gain N/A, op amp 5 V"}}) is None
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
