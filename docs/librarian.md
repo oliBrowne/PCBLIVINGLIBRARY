@@ -167,6 +167,7 @@ pad_drawing_check = "auto"  # "auto" (default) | "off"
 - The look also says whether every pad in the maker's land is a plain rectangle or circle. If not, or if it cannot tell, the
   land is not taken as proof for the pads built here. The same goes for a built pad that is not plain itself, and for a
   printed radius too large for a rounded corner. A shape the look mistakes for a plain one is not noticed.
+  A KiCad footprint picked by name is still released when every lead lies on its pad, whatever the shape of the maker's land.
 - It does not cover chip resistor and capacitor sizes, footprints from the built-in tables of standard packages, or leads
   that go through the board. It does not compare which pin is on which pad: the pin checks do that.
 
