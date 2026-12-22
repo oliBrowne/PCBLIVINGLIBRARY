@@ -28,10 +28,9 @@ a minor release may change command-line options and file formats.
   check the PDF, unless ecadlib downloaded it itself from the part's own link or its maker's site.
 
 ### Fixed
-- A through-hole read whose notes say it chose the hole itself ("The 1.6 mm drill is a design choice") is treated as one
-  that found no hole, so KiCad's land for the bridge case or its DIP pads stand in (GBU4A, UCC1895J). Any note that the
-  datasheet prints a hole, under that word or "drilling", "opening" or "bore", keeps the read as it was, and KiCad's land
-  is not used where its hole differs from the printed one or is narrower than the lead.
+
+- KiCad's land for a bridge rectifier's case, or its DIP pads, no longer stands in for a read whose notes give another
+  hole than KiCad's, nor for a bridge whose leads are wider than KiCad's hole.
 - An in-line bridge the read calls a pin header (KBU4A) gets KiCad's land for its case, and one at 7.5 mm pitch (GUFP) is
   no unit slip. A ceramic DIP whose body length and width are lettered the other way round is no longer held.
 - Datasheet page picking: pages a read needs were left out for some makers. A body width in mils ("SOIC 208-mil"), a

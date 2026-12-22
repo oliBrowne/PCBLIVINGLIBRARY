@@ -2265,106 +2265,41 @@ def holes_unread(spec):
     return _tht_layout(spec) is not None
 
 
-# A hole the read chose itself, said only in its notes: "The 1.6 mm drill and 2.5 x 3.0 mm pads are design choices" with
-# nothing in unresolved (Sonnet 5.6, 2026-12-21: KBU4A, GBU4A, UCC1895J). Taken for the maker's number, it kept KiCad's
-# land for the case, or its DIP pads, from standing in. (Chosen copper round printed holes: copper_invented, held.) The
-# rule is narrow on purpose, as KiCad's hole then replaces the read's: every sentence that says a size was printed
-# counts against it, so a doubtful note leaves the read as it is.
-_HOLE_CHOSEN = re.compile(r"\bdesign choices?\b|\bKiCad[- ]default\b|\b(?:was|were|is|are) (?:chosen|assumed|estimated)\b|\bassum(?:ed|ptions?)\b|\bchosen (?:here|by me)\b|"
-                          r"\bnot (?:a |the )?datasheet(?:'s)? values?\b|\bI (?:chose|used|selected|picked|assumed)\b", re.I)
-_SAYS = re.compile(r"\b(?:printed|dimensioned|given|shown|specified|stated|gives?|prints?|shows?|specif(?:y|ies)|states?|calls?|"
-                   r"recommended|from|per|page|drawing|layout|maker|manufacturer|datasheet)\b", re.I)
-_SAYS_NOT = re.compile(r"\b(?:no|not|never|nor|neither|without|cannot|none)\b|n't\b", re.I)
-_HOLE = re.compile(r"\b(?:drill(?:s|ings?|ed)?|holes?|openings?|bores?|perforations?)\b", re.I)
-_OTHER_HOLE = re.compile(r"\b(?:mount\w*|screws?|pegs?|locat\w+|heat-?\s?sinks?|tab|bosse?s?|shields?|posts?)\b", re.I)
-_OTHER_SIZE = re.compile(r"\b(?:leads?|body|terminals?|pitch|spacing|lengths?|outline|thick\w*)\b", re.I)
-_MM = re.compile(r"(?<![\d.])(\d*\.\d+|\d+)(?=(?:\s*(?:-|\u2013|to|and|or|/|x|\u00d7)\s*(?:\d*\.\d+|\d+))*\s*-?\s*(mm|in|inch|mils?)\b)", re.I)
-_BECAUSE = re.compile(r"[,\s]+(?:based on|following|(?:derived )?from the lead|because|since)\b.*", re.I | re.S)
+# a hole's size written next to the word, in a read's notes: "a 1.8 mm hole", "Recommended drilling 2.2 mm", "drill 0.055 in"
+_HOLE_WORD = r"(?:drill(?:ing)?s?|(?:finished |lead |plated )?holes?|openings?|bores?)"
+_HOLE_SIZE = re.compile(rf"(?i)(?<![\d.])(\d*\.?\d+)[\s-]*(mm|in|inch|mils?)?[\s-]*(?:dia\w*\.? )?{_HOLE_WORD}\b"
+                        rf"|\b{_HOLE_WORD}\s*(?:dia\w*\.?|sizes?)?\s*(?:of|is|as|=|:|are|\()?\s*(?:dia\w*\.?|\u00d8)?\s*"
+                        r"(\d*\.?\d+)\s*-?(mm|in|inch|mils?)?(?!\d|\.\d)")
+_OTHER_HOLE = re.compile(r"(?i)\b(?:mount\w*|screws?|pegs?|locks?|locat\w+|guide|npth|heat-?\s?sinks?|tab|boss\w*|shields?|posts?)\b")
+_NOTED_HOLE = "drill (the read's notes give a hole of {} mm)"
 
 
-def _note_sentences(notes):
-    """The notes' sentences; a hole said to be a kind of part ("through-hole DIP") is no hole."""
-    for n in notes or []:
-        if isinstance(n, str):
-            n = re.sub(r"(?i)\b(?:plated[\s-]*)?(?:through|thru)[\s-]*holes?\b", "THT", n)
-            yield from (t for t in re.split(r";\s*|(?<=[.!?])\s+(?=\S)", n) if t.strip())
-
-
-def _sizes_in(text):
-    return {round(float(v) * (1 if u.lower() == "mm" else 0.0254 if u.lower().startswith("mil") else 25.4), 3)
-            for v, u in _MM.findall(text)}
-
-
-def noted_holes(notes):
-    """The lead holes, in mm, the notes say the datasheet prints ("The drawing prints a 1.8 mm hole")."""
+def note_hole(spec, notes):
+    """A through-hole read that lists its hole as unread while its notes give one: that size joins the unresolved line,
+    so KiCad's land stands in only where its hole is that one (kicad_hole_fits). It only ever keeps KiCad's land out;
+    whether the size was printed or chosen is not guessed from the wording."""
+    if not drill_unread(spec):
+        return
     out = set()
-    for t in _note_sentences(notes):
-        if _HOLE.search(t) and _SAYS.search(t) and not _SAYS_NOT.search(t) and not _HOLE_CHOSEN.search(t) and \
-                not _OTHER_HOLE.search(t):
-            out |= _sizes_in(t)
-    return out
-
-
-def _table_holes(spec):
-    got = _tht_layout(spec) if spec.get("pad_table") and spec.get("package_type") in DRAWN_TABLE else None
-    return {round(float(v), 3) for p in (got[0] if got else []) for v in p.get("drill") or () if v}
-
-
-def hole_chosen(spec, notes):
-    """True when the notes say the hole of a through-hole pad table is the reader's own choice, and nothing in them says
-    the datasheet prints one. The sentence gives that very size of the table, or speaks of the hole or drill sizes."""
-    holes = _table_holes(spec)
-    if spec.get("drill") or not holes:
-        return False
-    chosen = False
-    for t in _note_sentences(notes):
-        m = _HOLE_CHOSEN.search(t)
-        if m and _HOLE.search(t):
-            t = _BECAUSE.sub("", t)                   # "chosen based on the lead's section": the reason's sizes
-            left = _HOLE_CHOSEN.sub(" ", t)
-            if _SAYS.search(left) or _OTHER_HOLE.search(t) or re.search(r"\bnot\s+(?:\w+\s+){0,2}$", t[:m.start()], re.I) or \
-                    re.search(r"\b(?:suit|fit|for|round|around|match|over|so)\b[^;]*\b(?:holes?|drills?)\b", t, re.I):
-                return False                          # both said of one sentence, or only the copper chosen
-            nums = _sizes_in(t)
-            if all(any(abs(h - x) <= 0.005 for x in nums) for h in holes) or \
-                    re.search(r"\b(?:holes?|drills?)\b(?:\s+and\s+pads?)?\s+(?:sizes?|diameters?)\b", t, re.I) and not nums:
-                chosen = True
-        elif _SAYS.search(t) and not _SAYS_NOT.search(t) and \
-                (_HOLE.search(t) and not _OTHER_HOLE.search(t) or
-                 _sizes_in(t) and not (_HOLE.search(t) or _OTHER_SIZE.search(t))):
-            return False                              # "The drawing gives 1.7-1.9 mm.", of a hole or of nobody knows what
-    return chosen
-
-
-_NOTED_HOLE = "drill (the read's notes give the datasheet's hole as {} mm)"
+    for n in notes or []:
+        for t in re.split(r";\s*|(?<=[.!?])\s+(?=[A-Z])", n if isinstance(n, str) else ""):
+            if _OTHER_HOLE.search(t):
+                continue
+            for a, u, b, w in _HOLE_SIZE.findall(re.sub(r"(?i)\b(?:through|thru)[\s-]*holes?\b", "THT", t)):
+                u = (u or w).lower()
+                v = float(a or b) * (0.0254 if u.startswith("mil") else 25.4 if u.startswith("in") else 1)
+                if 0.3 <= v <= 6:                     # (a count, "4 holes", with no unit is left out below)
+                    if u or "." in (a or b):
+                        out.add(round(v, 3))
+    if out:
+        spec["unresolved"] = list(spec.get("unresolved") or []) + [_NOTED_HOLE.format(", ".join(f"{v:g}" for v in sorted(out)))]
 
 
 def kicad_hole_fits(spec, drill):
-    """False when the read's notes print a hole that is not KiCad's drill (drop_chosen lists it in unresolved): KiCad's
-    land for the case or the DIP then never stands in for the maker's."""
+    """False when the read's notes give a hole that is not KiCad's drill (note_hole)."""
     rx = re.escape(_NOTED_HOLE).replace(r"\{\}", r"([\d., ]+)")
     sizes = [float(x) for u in spec.get("unresolved") or [] for m in [re.fullmatch(rx, str(u))] if m for x in m[1].split(", ")]
     return all(abs(x - drill) <= 0.05 for x in sizes)
-
-
-def drop_chosen(spec, notes, review):
-    """List a hole the read says it chose (hole_chosen) in unresolved, as the reader is asked to, so a plain DIP or an
-    in-line bridge gets KiCad's land and any other part is held with the IPC-2222 hole suggested (tht_holes_unread). A
-    hole the notes do print is listed too when the read calls its hole unread, so KiCad's land stands in only where its
-    hole is that one (kicad_hole_fits). True when it was chosen; the answer as given stays in the sidecar."""
-    if spec.get("package_type") not in (None, "") + NO_BODY:
-        return False
-    chosen, noted = hole_chosen(spec, notes), noted_holes(notes)
-    if chosen and not drill_unread(spec):
-        spec["unresolved"] = list(spec.get("unresolved") or []) + ["drill (not printed: chosen by the reader)"]
-        review.append("drill: the read's own note says it chose the hole and pad sizes, so they are taken as not "
-                      "printed; check the maker's recommended hole")
-    own = _table_holes(spec)
-    other = own and not any(abs(h - x) <= 0.05 for h in own for x in noted)       # the table's hole is not the printed one
-    if noted and (other or drill_unread(spec) or dip_blank(spec) and any(abs(x - DIP_PAD["drill"]) > 0.05 for x in noted)):
-        spec["unresolved"] = list(spec.get("unresolved") or []) + [_NOTED_HOLE.format(", ".join(map("{:g}".format, sorted(noted))))]
-        review.append("drill: the read's notes give a hole the read itself does not use; check the drawing")
-    return chosen
 
 
 SIZE_KEYS = ("d", "w", "h", "drill", "drill_h", "polygon")     # a pad's copper or hole: the read's own (a slot, an octagon)
@@ -2451,8 +2386,9 @@ def _dip_holes(spec):
         if spec is None:
             return None
         blank = spec.get("package_type") == "custom" and not spec.get("drill") and not holes_unread(spec)
-    if not ((blank or holes_unread(spec)) and dip_table(spec)) or _wide_leads(spec) or not kicad_hole_fits(spec, DIP_PAD["drill"]):
-        return None                                   # (leads too wide for the 0.8 mm hole, or another hole printed)
+    if not ((blank or holes_unread(spec)) and dip_table(spec)) or _wide_leads(spec) or \
+            not kicad_hole_fits(spec, DIP_PAD["drill"]):
+        return None                                   # (leads too wide for the 0.8 mm hole, or another hole in the notes)
     out = copy.deepcopy(spec)
     t = out["pad_table"]
     f = FA.UNIT[t.get("unit", "mm")]
@@ -4341,7 +4277,7 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
         table_check(ext["package"], tables, offset, review)
     spec, prov = to_spec(ext["package"], part, datasheet, model, offset, review)
     basic_span(spec, review)
-    drop_chosen(spec, ext.get("notes"), review)
+    note_hole(spec, ext.get("notes"))
     dp = _depop_positions(spec, ext, review)
     if dp:
         spec["pin_positions"], spec["pin_count"] = dp[0], len(dp[0])

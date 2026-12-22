@@ -1064,8 +1064,8 @@ def bridge_rescue(read, pins, said=(), cells=()):
     (drill) and says it could not find the hole (BRIDGE_NO_HOLE: a pad table it gives is then a guess, and goes); its
     pins are the case's leads, one
     "+", one "-" and the rest AC, numbered 1..n with "+" and "-" at the two ends (the row as drawn); its body, both
-    sizes, is KiCad's for the case (BRIDGE_BODY_TOL) and so is any pitch it gives, and any
-    hole its notes print (datasheet.kicad_hole_fits). The pins are then numbered as
+    sizes, is KiCad's for the case (BRIDGE_BODY_TOL) and so is any pitch it gives, and its
+    leads go through KiCad's hole. The pins are then numbered as
     KiCad numbers the land: "+" 1, the AC leads in the read's order, "-" last. KiCad's hole and pad are its
     contributor's choice, not the maker's: the librarian says so in a note, and releases the part like any read
     (Oliver 2026-12-08, "Yes, and release them": KBU4A, GBU4A, DNA40U2200GU)."""
@@ -1099,7 +1099,7 @@ def bridge_rescue(read, pins, said=(), cells=()):
                for u in read.get("unresolved") or []):
         return None, {}, "the read does not say the datasheet prints no hole"
     if not D.kicad_hole_fits(read, drill):
-        return None, {}, f"the read's notes give the datasheet's hole, which is not KiCad's {drill:g} mm"
+        return None, {}, f"the read's notes give a hole that is not KiCad's {drill:g} mm"
     lead = D._dim(read.get("terminal_width")) or ()
     if any(isinstance(v, (int, float)) and v > drill for v in lead):
         return None, {}, f"the read's lead is up to {max(v for v in lead if v):g} mm wide, wider than KiCad's {drill:g} mm hole"
