@@ -409,6 +409,12 @@ a minor release may change command-line options and file formats.
   another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
 - A part built while the API failed on its second read is asked again on the next runs (five at most, then with
   `--refresh`). It counted as finished before and waited for a person for good.
+- A KiCad connector whose contacts are named, not numbered (a 3.5 mm jack's T, TN, S; a 6-pin USB-C's A5, A9, A12, B5,
+  B9, B12), and a bump grid that leaves out A1 (a flip-chip balun), are no longer held for "no pad numbered 1" when the
+  symbol's pins are the same names, pad for pad. A jack with no symbol, or a numbered part missing its pad 1, still holds.
+- A castellated module on a 1.1 mm pitch (LCC-18) may have 0.8 mm terminals: the 0.75 mm cap on a lead's width is for
+  fine pitches. A pitch the read's own pad table places (two pads 6.7 mm apart on a Molex header) is no "unit or
+  reading error?" hold.
 
 ## [0.4.2] - 2026-12-21
 
