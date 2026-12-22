@@ -517,7 +517,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
         notes.setdefault(pn, []).extend(bad)
         if not ln.get("dnp"):
             for r in ref_keys(ln.get("designator", "")):
-                on.setdefault(r, {}).setdefault(pn, des)
+                on.setdefault(r, {}).setdefault(pn, (des, cat, ln.get("value", "")))
         if ln.get("digikey") and ln.get("bom_note"):   # a DigiKey number in the MPN column: say so in the review
             notes.setdefault(pn, []).extend(n for n in ln["bom_note"].split("; ") if "order number" in n)
         if ln.get("bom_hold"):                  # a row read_bom could not read as the header says (shifted cells)
@@ -622,6 +622,16 @@ def to_rows(lines, triage=None, rules=None, prior=None):
                 notes.setdefault(pn, []).append(
                     f"designator {r} is on the BOM lines of two parts ({pn} and {', '.join(others[:5])}"
                     f"{' ...' if len(others) > 5 else ''}): one board position holds one part; check the BOM")
+    passive, asked = ("Resistors", "Capacitors", "Inductors"), set()
+    for r, parts in sorted(on.items()):         # ... and with two values (R1 10k, R1 22k), neither line can be trusted
+        if len(parts) < 2 or tuple(parts) in asked:             # (a header and its shunt, an IC and its socket, two
+            continue                                            # makers of one value share a position rightly: a note)
+        asked.add(tuple(parts))
+        for pn, (des, kind, value) in parts.items():
+            two = next((v for d, k, v in parts.values() if kind in passive and k == kind and _fields_differ("Value", value, v)), None)
+            if two is not None and len(holds.get(pn, ())) < 5:
+                holds.setdefault(pn, []).append(f"BOM line {des}: designator {r} is on another line too, with the Value {two!r} instead of "
+                                                f"{value!r}: one of the two lines is wrong; fix the BOM")
     notes = {k: list(dict.fromkeys(v)) for k, v in notes.items() if v}
     for v in notes.values():
         for n in v:

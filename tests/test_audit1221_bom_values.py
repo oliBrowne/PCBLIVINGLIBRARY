@@ -237,3 +237,33 @@ def test_a_unit_in_the_header_is_built_right_or_held(tmp_path):
     for unit, want in [("kOhm", ("ready", "RES-0603-10k")), ("pcs", ("ready", "RES-0603-10")), ("uF", ("held", "RES-0603-10"))]:
         items = _run(tmp_path, ["Designator", "Value", "Unit", "Footprint", "Description"], ["R1", "10", unit, R, "Resistor 1%"])
         assert (items[0]["status"], items[0]["name"]) == want, (unit, items[0]["name"], _why(items[0]))
+
+
+# ---- one designator on two lines with two values; one line with designators of two kinds --------------------------
+
+@lite
+def test_one_designator_with_two_values_holds_both_lines(tmp_path):
+    H = ["Designator", "Value", "Footprint", "Manufacturer Part Number", "DNP"]
+    items = _run(tmp_path, H, ["R1", "10k", R, "", ""], ["R1", "22k", R, "", ""], ["R2", "33k", R, "", ""])
+    assert {i["name"]: i["status"] for i in items} == {"RES-0603-10k": "held", "RES-0603-22k": "held", "RES-0603-33k": "ready"}
+    assert all("designator R1" in _why(i) for i in items[:2]), [_why(i) for i in items]
+    items = _run(tmp_path, H, ["C1-C4", "100nF", C, "", ""], ["C3", "10uF", C, "", ""], ["R1", "10k", R, "", ""])
+    assert {i["name"]: i["status"] for i in items} == {"CAP-0603-100nF": "held", "CAP-0603-10uF": "held", "RES-0603-10k": "ready"}
+    # the same value written two ways, a second line that is not fitted, and an alternate part number are no conflict
+    for rows in ([["C1", "100nF", C, "", ""], ["C1", "0.1uF", C, "", ""]], [["R1", "10k", R, "", ""], ["R1", "22k", R, "", "DNP"]],
+                 [["R1", "10k", R, "RC0603FR-0710KL", ""], ["R1", "10k", R, "ERJ-3EKF1002V", ""]]):
+        items = _run(tmp_path, H, *rows)
+        assert items and all(i["status"] == "ready" for i in items), [(i["name"], _why(i)) for i in items]
+
+
+@lite
+def test_designators_of_two_kinds_on_one_line_are_held(tmp_path):
+    H = ["Designator", "Value", "Footprint", "Manufacturer Part Number"]
+    for ref, value, land in [("C1, C2, U3", "100n", C), ("R1, D1", "10k", R), ("C18, L1", "47n", C), ("R1, C1", "100", R), ("R2,U1", "100K", R)]:
+        items = _run(tmp_path, H, [ref, value, land, ""])
+        assert len(items) == 1 and items[0]["status"] == "held" and "kinds" in _why(items[0]), (ref, value, _why(items[0]))
+    # one kind under two letters, a 0 ohm link in place of another part, and a line that names its part
+    for ref, value, land, mpn in [("R1, R2", "10k", R, ""), ("R7, L1", "0R", R, ""), ("R1, JP1", "0 ohm", R, ""), ("R1, R_AUX1", "10k", R, ""),
+                                  ("R1, L1", "0R", R, "RC0603JR-070RL")]:
+        items = _run(tmp_path, H, [ref, value, land, mpn])
+        assert len(items) == 1 and items[0]["status"] == "ready", (ref, value, mpn, _why(items[0]))

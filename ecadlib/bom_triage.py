@@ -1387,10 +1387,13 @@ def _read_bom(path, columns=None, rules=None, root=None):
                 d["bom_note"] = "; ".join(note)
                 d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
         kinds = set(_part_kinds(d.get("designator", "")).values())   # (round 2: the classes the tool files parts in)
-        if len(kinds) > 1 and not _has_part_number(d) and re.fullmatch(r"\d+(?:[.,]\d+)?", d.get("value", "").strip()):
+        val = d.get("value", "").strip()
+        if len(kinds) > 1 and val and not _has_part_number(d) and not re.fullmatch(r"(?i)0+(?:[.,]0+)?\s*(?:r|ohms?|[ΩΩω])", val):
             hold = (f"the designators {d['designator'][:60]} are of {len(kinds)} kinds ({', '.join(sorted(kinds))}) and "   # review
-                    f"the Value {d['value']} has no unit: whether it is ohms, picofarads or something else is not "  # 2026-12-06
-                    "known; give each kind its own line, or write the unit")       # (B5): the first designator decided
+                    + (f"the Value {d['value']} has no unit: whether it is ohms, picofarads or something else is not "  # 2026-12-06
+                       "known; give each kind its own line, or write the unit"         # (B5): the first designator decided
+                       if re.fullmatch(r"\d+(?:[.,]\d+)?", val) else                  # audit 2026-12-21: 'C1, C2, U3' 100n
+                       f"the line has no part number: the Value {val[:40]!r} fits one of them; give each kind its own line"))
             d["bom_note"] = "; ".join(x for x in (d.get("bom_note"), hold) if x)
             d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
         q = re.fullmatch(r"(\d+)(?:,0{1,2}|\.0+)", d.get("qty", ""))
