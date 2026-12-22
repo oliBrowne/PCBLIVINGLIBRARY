@@ -152,12 +152,15 @@ def test_open_or_say_and_the_menus_use_it_on_macos(tmp_path, monkeypatch):
 # ------------------------------------------------------------------ F7 a policy that isolates sites beats GUARD_ARGS
 def _launch(args):
     from playwright.sync_api import sync_playwright
-    pw = sync_playwright().start()
-    try:
-        return pw, pw.chromium.launch(headless=True, args=args)
-    except Exception as e:
-        pw.stop()
-        skip(f"no browser: {str(e).splitlines()[0][:80]}")
+    from ecadlib import pdf_fetch as PF
+    pw, why = sync_playwright().start(), ""
+    for ch in PF.CHANNELS:                          # the browsers ecadlib tries: Edge, Chrome, Playwright's own
+        try:
+            return pw, pw.chromium.launch(headless=True, args=args, **({"channel": ch} if ch else {}))
+        except Exception as e:
+            why = str(e).splitlines()[0][:80]
+    pw.stop()
+    skip(f"no browser: {why}")
 
 
 def test_the_probe_sees_whether_frames_of_other_sites_stay_in_the_page():
