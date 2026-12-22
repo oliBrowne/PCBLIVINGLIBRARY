@@ -368,7 +368,7 @@ def test_dim_tables_st_ruled_and_nxp_unruled():
 
 
 def test_table_check_flags_fills_and_spans():
-    from ecadlib import datasheet as D
+    from ecadlib import datasheet as D, ds_route as DR, holds as HL
     tables = [{"page": 9, "unit": "mm", "rows": {
         "D": {"min": 2.8, "nom": None, "max": 3.0, "span": False}, "E": {"min": 1.2, "nom": None, "max": 1.4, "span": False},
         "e": {"min": 0.95, "nom": None, "max": None, "span": True}, "b": {"min": 0.38, "nom": None, "max": 0.48, "span": False}}}]
@@ -390,7 +390,10 @@ def test_table_check_flags_fills_and_spans():
     D.table_check({"body_length": dim("D", 2.9, None, 3.1), "body_width": dim("E", 2.9, None, 3.1),
                    "pitch": dim("e", None, 0.65, None), "lead_width": dim("b", 0.38, None, 0.48)},
                   tables, [2, 5, 9], review)
-    assert review == [], review                      # 3 of the 4 matched rows disagree: another package's table
+    # most matched rows disagree: another package's table, said in one line and not one a number (or a misread: a
+    # part a second read alone would release waits for it, tests/test_audit_land_1222.py)
+    assert len(review) == 1 and HL.TABLE_OFF in review[0] and "differs from" not in review[0], review
+    assert not DR.hard_failures(review), review      # no failed read: a standard table's agreement still releases it
     review = []
     D.table_check({"body_length": dim("D", 0.1102, None, 0.1181, unit="in")}, tables, [2, 5, 9], review)
     assert review == []                                      # inches, within the inch column's rounding

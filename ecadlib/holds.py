@@ -14,6 +14,10 @@ TOO_FAR = "too far apart to build from"
 # ... and one more: the name and the pin table both give an exposed pad the read left out
 NO_EP = "the part would be built without its exposed pad"
 
+# most of the read's matched numbers are not the dimension table's beside them (datasheet.table_check): a family sheet's
+# table for another package, or a misread. The librarian releases no footprint on it that only a second read agreed with
+TABLE_OFF = "another package's table, or a misread"
+
 # a held change to a released part that no release check or --allow clears (`ecadlib part approve`): release_check,
 # change_gate and change_cli write it, and each drops its own earlier one by this prefix before adding the new one
 CHANGE_HOLD = "change control:"

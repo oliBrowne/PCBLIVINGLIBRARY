@@ -4705,7 +4705,7 @@ class Run:
         if unmarked:
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
             checked = None
-        turned = checked and "footprint" in got and mirror_doubt(res, job)
+        turned = checked and "footprint" in got and (mirror_doubt(res, job) or table_doubt(res))
         if turned:                                    # (two reads can copy one bottom view alike)
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {turned}")
             checked = None
@@ -6790,6 +6790,16 @@ def polarity_unmarked(symbol, res, got):
         return None
     return (f"the symbol ({src.split(':')[-1]}) is polarized but the land built from the read draws no polarity mark "
             "(the read did not say the part is polarized)")
+
+
+def table_doubt(res):
+    """The read's line that most of its numbers are not its PDF's dimension table's (holds.TABLE_OFF), or None. A second
+    read of the same page can repeat the misread, so it does not settle the line; a source that is no read does: the
+    checked standard table the BOM or the part search names, KiCad's land, the land drawing's printed numbers."""
+    if any(c.get("status") == "agreed" and c.get("source") in ("standard table", "kicad land", "pdf land text")
+           and not CC._self(c) for c in ((res or {}).get("cross_check") or {}).get("checks") or ()):
+        return None
+    return next((str(r) for r in (res or {}).get("needs_review") or () if HL.TABLE_OFF in str(r)), None)
 
 
 BOTTOM_VIEW = re.compile(r"(?i)\bbottom\s*(?:side\s*)?view\b|\bview(?:ed)?\s*(?:from\s*)?(?:the\s*)?(?:bottom|below|underside)\b")

@@ -28,7 +28,7 @@ from .fsutil import plain_stem as _plain_stem, write_text_atomic
 from .kicad_index import norm_mpn
 from .pdf_fetch import looks_html
 from . import userconfig as UC
-from .holds import NO_EP, TOO_FAR, coded   # hold words ds_route matches by name, and reason codes (ecadlib.holds)
+from .holds import NO_EP, TABLE_OFF, TOO_FAR, coded   # hold words ds_route matches by name, and reason codes (ecadlib.holds)
 
 API_BASE = "https://api.anthropic.com"
 API_URL = API_BASE + "/v1/messages"
@@ -3911,8 +3911,8 @@ def table_check(pkg, tables, offset, review):
     drawing's symbol (label) on the page the model cited, else the page after or before it (ST prints the table under
     the figure, on the next page). A number that differs is flagged; a blank the table fills is filled, with a
     review line. Spans ("9.00 BSC" across min/nom/max) are only compared, never filled. A table that disagrees with
-    most of the dimensions matched to it is another package's (a family sheet with an outline per package), so it is
-    left out rather than flagging every number."""
+    most of the dimensions matched to it is another package's (a family sheet with an outline per package) or shows a
+    misread: one line says so (holds.TABLE_OFF) instead of one a number, and nothing is filled from it."""
     if not tables or not isinstance(pkg, dict):
         return
     by_page = {}
@@ -3960,6 +3960,10 @@ def table_check(pkg, tables, offset, review):
     for t, rows in found.values():
         bad = sum(1 for r in rows if r[4])
         if bad >= 2 and bad * 2 > len(rows):          # most of it disagrees: not this package's table
+            off = [r[0] for r in rows if r[4] and r[6] and r[0] in copper]      # said once, not a line a number, and
+            if off:                                   # only where a number the pads are built from is far off (audit DS6)
+                review.append(f"{bad} of the {len(rows)} dimensions matched to the dimension table on p{t['page']} (read "
+                              f"in code) differ from it ({', '.join(off)}): {TABLE_OFF}: check the read")
             continue
         where = f"the dimension table on p{t['page']} (read in code)"
         for k, lab, d, row, off, fill, big in rows:
