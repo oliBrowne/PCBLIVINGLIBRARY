@@ -38,7 +38,7 @@ is on disk when a writer first opens the folder (begin), before anything is rewr
 import json, os, re
 from pathlib import Path
 
-from . import change_diff as CD, fingerprint as FP, ledger as LG
+from . import change_diff as CD, fingerprint as FP, held_out, ledger as LG
 from .holds import CHANGE_HOLD
 from . import __version__
 from .cliutil import shell_word
@@ -1302,6 +1302,7 @@ def publish_guard(plan, items, target, rules=None, user=None, log=None, base=Non
     plan = Path(plan)
     folder = plan.parent if plan.suffix.lower() == ".json" else plan
     before = json.dumps(items, sort_keys=True, default=str)
+    held_out.hold_unreleased(items, base or folder, folder)   # on another run's files, which did not release them
     if log is None:
         def log(m, *a, **k):
             import sys
@@ -1350,6 +1351,7 @@ def preview_unsettled(folder, items, rules=None):
     status held, with a "change control:" reason (the released revision is what a real publish sends). Nothing is
     written to the ledger, the plan or the files. -> {part: summary} of the parts marked."""
     folder = Path(folder)
+    held_out.hold_unreleased(items, folder, folder)
     lg = LG.Ledger(folder)
     pol = policy(rules, folder)
     out = {}

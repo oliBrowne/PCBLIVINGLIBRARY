@@ -504,7 +504,7 @@ class Workspace:
         for key in dict.fromkeys(k.split(" ")[0] for k in tri["local_footprint"] if k):
             ref = key.split(":")[-1]
             out = self.models / "PcbLib" / f"{ref}.PcbLib"
-            why = run.stays(out)
+            why = run.stays(out, whole=True)
             if why:
                 skipped.append(f"{ref}: {why}")
                 continue

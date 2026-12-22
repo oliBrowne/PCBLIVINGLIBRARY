@@ -32,6 +32,7 @@ import argparse, contextlib, json, os, sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from . import altium_lib as AL, held_out as HO
+from .held_out import library_of
 
 MODEL_EXT = {".schlib": "SchLib", ".pcblib": "PcbLib"}
 COPY_EXT = {".schlib", ".pcblib", ".dblib", ".svndblib", ".xlsx", ".xls", ".csv", ".intlib", ".ecadbuild", ".step", ".stp"}
@@ -348,25 +349,6 @@ def collect(src, out, kept=None, overwrite_edits=False, leave=()):
     return got
 
 
-def library_of(src):
-    """The plan.json of the ecadlib library a folder of Altium files comes from, or None: the folder itself or one of
-    its two parents (a library's models/ or models/SchLib/), else the plan an earlier altium-pkg named as its source
-    (altium_pkg.json in the folder)."""
-    src = Path(src).resolve()
-    if HO.run_plan(src):
-        return HO.run_plan(src)
-    try:
-        s = json.loads((src / "altium_pkg.json").read_text(encoding="utf-8")).get("source")
-    except (OSError, ValueError, AttributeError):
-        s = None
-    for p in ([Path(s), src / s] if s else []):
-        if p.suffix.lower() == ".json" and p.is_file():
-            return p.resolve()
-        if p.is_dir() and p.resolve() != src:
-            return HO.run_plan(p)
-    return None
-
-
 def check_released(src, plan, rules=None):
     """Change control (#105) for a folder of Altium files: the library is settled first (a hand edit of a released
     part is held and its released files put back, as every publisher does), then every .SchLib / .PcbLib in the folder
@@ -415,13 +397,15 @@ def check_released(src, plan, rules=None):
     return items
 
 
-def left_out(run, src, out):
+def left_out(run, src, out, whole=False):
     """The libraries of a folder that may not go, by the plan of the run they come from (held_out.Run): a held part's,
-    and one no part of the plan uses. -> (their paths, [{"name", "why": [reasons]}]: the parts, then such files)."""
+    and one no part of the plan uses (not a library of your own kept near the run, unless whole: the folder was named as
+    the run's). -> (their paths, [{"name", "why": [reasons]}]: the parts, then such files)."""
     src, out = Path(src).resolve(), Path(out).resolve()
     stay, parts, loose = [], {}, []
     for f in sorted(src.rglob("*")):
-        if f.suffix.lower() in MODEL_EXT and f.is_file() and not (out != src and f.is_relative_to(out)) and run.stays(f):
+        if (f.suffix.lower() in MODEL_EXT and f.is_file() and not (out != src and f.is_relative_to(out))
+                and run.stays(f, whole)):
             stay.append(f)
             parts.update((it["name"], run.why(it)) for it in run.users(f))
             if not run.users(f):
@@ -551,7 +535,7 @@ def build(src, out, name="ecadlib", win_dir=None, rules=None, log=print, native=
     if not src.exists():                       # before --out is made: a mistyped path leaves nothing behind
         raise FileNotFoundError(f"{src}: no such plan.json or folder")
     out.mkdir(parents=True, exist_ok=True)
-    run_folder = src if src.is_dir() and not plan and (src / "plan.json").is_file() else None
+    run_folder = src if src.is_dir() and not plan and HO.librarian_run([src / "plan.json"]) else None
     if run_folder:                             # a librarian's run: its plan says what may go, the folder has it all
         src = run_folder / "plan.json"
     rep = {"source": str(src), "folder": str(out), "name": name, "sync": None, "left_out": []}
@@ -576,7 +560,8 @@ def build(src, out, name="ecadlib", win_dir=None, rules=None, log=print, native=
                            for r in res["results"] if r["action"] in ("held", "skipped") and r.get("kind", "part") == "part"]
         held = [r["name"] for r in res["results"] if r["action"] == "held"]
         if run_folder:                         # your own libraries put into the run's folder: said, not packed
-            rep["left_out"] += [x for x in left_out(run, run_folder, out)[1] if x["why"] == [HO.UNUSED]]
+            rep["left_out"] += [x for x in left_out(run, run_folder, out, whole=True)[1]
+                                if x["why"] == [HO.UNUSED]]
         files = sorted(p for p in out.rglob("*") if p.is_file())
         # `out` can hold more of this run than the sync put there (an older ecadlib copied the held parts' libraries
         # too, or it is the run's own folder): of those only what a DbLib row names is in the package
@@ -604,12 +589,12 @@ def build(src, out, name="ecadlib", win_dir=None, rules=None, log=print, native=
                                  f"against the released revisions: name it with --plan PLAN, package the plan.json "
                                  f"itself, or pass --unchecked to package them as they are")
             if run:                            # and only the released parts'
-                leave, rep["left_out"] = left_out(run, src, out)
+                leave, rep["left_out"] = left_out(run, src, out, whole=bool(plan))
                 held = [x["name"] for x in rep["left_out"] if x["why"] != [HO.UNUSED]]
             files = collect(src, out, kept, leave=leave)
             if run:                            # copied into `out` by an older ecadlib
                 leave += [p for p in sorted(out.rglob("*")) if p.suffix.lower() in MODEL_EXT and p.resolve() not in files
-                          and run.stays(p)]
+                          and run.users(p) and run.stays(p)]
             if lib:                            # the library's third-party terms go with its files (as from a plan)
                 from .librarian import write_notice
                 write_notice(out, json.loads(lib.read_text(encoding="utf-8")))
