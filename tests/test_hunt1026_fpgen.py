@@ -120,8 +120,8 @@ def test_fpgen05_pinmap_follows_the_polarity_mark_not_only_the_name():
     assert pinmap({"1": "A", "2": "K"}), "anode on the marked pad"
     assert not pinmap({"1": "K", "2": "A"})
     assert not pinmap({"1": "+", "2": "-"})                    # a tantalum's + on pad 1 is right
-    plain = FG.build(dict(spec, polarized=False))[0]          # no mark: nothing to compare with
-    assert not [m for l, r, m in FR.check(plain, symbol_pins={"1": "A", "2": "K"}, geometry=False) if r == "pinmap"]
+    plain = FG.build(dict(spec, polarized=False))[0]          # no mark: the part could be placed either way round
+    assert [m for l, r, m in FR.check(plain, symbol_pins={"1": "A", "2": "K"}, geometry=False) if r == "pinmap"]
 
 
 # fpgen-06: fp_tidy took a pad stacked on pin 1 (USB-C A1 / B12) for "another pad nearer the mark", so it never saw a

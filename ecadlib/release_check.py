@@ -736,7 +736,10 @@ def _check_item(item, base=".", rules=None):
             (add("footprint", f"{rule}: {msg}") if hard else warns.append(f"{lvl} {rule}: {msg}"))
         if kmod and text is not None:          # the rule book (footprint_rules): naming, layers, type, pin map ...
             try:
-                book = FR.check(text, filename=kmod.name, symbol_pins=pin_names if syms else None, geometry=False)
+                # the part's copy of a library land carries the part's name: the land's own name says its convention
+                ref = src.split(":", 1)[1] if src.startswith(("kicad:", "standard:")) else None
+                book = FR.check(text, filename=kmod.name, symbol_pins=pin_names if syms else None, geometry=False, land=ref,
+                                device=FR.polar_device(item.get("description"), item.get("folder")))
             except Exception as e:             # a rule-book crash must not hide the other rules, nor pass the part
                 book = []
                 add("files", unchecked(f"the footprint rule book ({kmod.name})", e))
@@ -745,7 +748,8 @@ def _check_item(item, base=".", rules=None):
                     continue                   # the pins rule above already compares the Altium symbol and footprint
                 if fps and msg.startswith("in the Altium export"):
                     continue                   # the PcbLib itself is checked below
-                hard = lvl == "error" and (rule == "pinmap" or (not kicad_lib and rule in FR.RELEASE_HOLDS))
+                hard = lvl == "error" and (rule == "pinmap" or (not kicad_lib and rule in FR.RELEASE_HOLDS) or
+                                           (msg.startswith(FR.UNMARKED) and not src.startswith("local:")))
                 (add("footprint", f"{rule}: {msg}") if hard else warns.append(f"{lvl} {rule}: {msg}"))
     if not kmod and fps:
         mf, mw = _pcblib_minimal(fps[0], pin_names, RU.layer_id(rules["layers"]["courtyard"]), pin1)

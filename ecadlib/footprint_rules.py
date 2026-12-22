@@ -88,8 +88,18 @@ VIRTUAL = re.compile(r"^(MountingHole|TestPoint|Fiducial|NetTie|SolderJumper|Jum
 MODEL_SUFFIXES = re.compile(r"(_ThermalVias\d*|_ThermalVia|_HandSolder(ing)?|_Pad[\d.x]+mm(_HandSolder)?|"
                             r"_Mask[\d.x]+mm|_TopVias|_ViaInPad|_Hand_Soldering|_CircularHoles|_LongPads|"
                             r"_SMDSolder|_Drill[\d.]+mm|_[MNL])$")
-CATHODE = {"k", "c", "cathode", "kathode", "-", "neg", "n"}
-ANODE = {"a", "anode", "+", "pos", "p"}
+# the words of a terminal's name that say which end it is: (the positive end?, how it says so)
+END_WORDS = {**dict.fromkeys(("a", "anode"), (True, "anode")), **dict.fromkeys(("k", "c", "cathode", "kathode", "cath"), (False, "anode")),
+             **dict.fromkeys(("+", "pos", "positive", "plus"), (True, "sign")),
+             **dict.fromkeys(("-", "neg", "negative", "minus"), (False, "sign")), "p": (True, "letter"), "n": (False, "letter")}
+END_FILLER = {"led", "diode", "zener", "schottky", "pin", "pad", "terminal", "lead", "side", "electrode", "mark", "marked", "band", "ve"}
+# KiCad's libraries and names whose pad 1 is the cathode (the marked end), and those whose pad 1 is +
+CATHODE_LAND = re.compile(r"^(?:(?:Diode|LED)_\w+:.|(?:[^:]*:)?(?:D|LED)_)")
+PLUS_LAND = re.compile(r"^(?:Capacitor_Tantalum_\w+:.|(?:[^:]*:)?CP_)")
+DRAWN = re.compile(r"\bIPC-7351B density-")                    # the tags of a land footprint_gen drew
+DIODE_SAID = re.compile(r"\b(?:leds?|diodes?|zener|schottky|rectifiers?|tvs|photodiodes?)\b", re.I)
+CAP_SAID = re.compile(r"\b(?:caps?|capacitors?|tantalum|electrolytic|supercap\w*|ultracap\w*|edlc)\b", re.I)
+UNMARKED = "nothing on the footprint shows which end is which"
 
 
 def _f(v):
@@ -1003,8 +1013,8 @@ def _pin_map(symbol_pins):
     return {str(k): "" for k in symbol_pins}
 
 
-def connect_rules(s, symbol_pins, add):
-    """Symbol pins vs pads (rules connect and pinmap)."""
+def connect_rules(s, symbol_pins, add, land=None, device=None):
+    """Symbol pins vs pads (rules connect and pinmap). land, device: as check takes them."""
     pins = _pin_map(symbol_pins)
     pads = {p["num"] for p in s["copper"] if p["num"]}
     mount = set(s["mount"])
@@ -1023,32 +1033,97 @@ def connect_rules(s, symbol_pins, add):
     if ep_extra:
         add("error", "connect", f"exposed pad {', '.join(ep_extra)} has no symbol pin: it would float. It is the part's "
                                 "heat path and usually its ground return (datasheet; Bogatin: every return path engineered)")
-    # polarity: KiCad's D / LED symbols have the cathode on pin 1, CP_ has + on pin 1
-    name = s["name"]
-    if re.match(r"^(D|LED)_", name) and len(pins) == 2 and {"1", "2"} <= set(pins):
-        p1, p2 = pins["1"].strip().lower(), pins["2"].strip().lower()
-        if p1 in ANODE and p2 in CATHODE:
-            add("error", "pinmap", f"the symbol puts the anode on pin 1 but {name.split('_')[0]} footprints put the cathode "
-                                   "on pad 1 (the marked end): the part would be placed backwards")
-    elif len(pins) == 2 and {"1", "2"} <= set(pins) and not re.match(r"^CP_", name) and \
-            "polarized" in str((sexpr.first(s["tree"], "tags") or [None, ""])[1]).split():
-        # a footprint ecadlib drew with its polarity mark on pad 1 (footprint_gen: the cathode bracket, tags
-        # "polarized") under any name: a datasheet read's SOD-123F is not named D_. Anode / cathode only: "+" on the
-        # marked pad is right for a tantalum and wrong for an LED, so +/- says nothing here
-        p1, p2 = pins["1"].strip().lower(), pins["2"].strip().lower()
-        if p1 in ("a", "anode") and p2 in ("k", "c", "cathode", "kathode"):
-            add("error", "pinmap", "the symbol puts the anode on pin 1 but this footprint marks pad 1 as the cathode "
-                                   "(its polarity mark): the part would be placed backwards")
-    if re.match(r"^CP_", name) and len(pins) == 2 and {"1", "2"} <= set(pins):
-        p1 = pins["1"].strip().lower()
-        if p1 in ("-", "neg", "n", "minus", "k", "cathode"):
+    _pinmap_rules(s, {n: v for n, v in pins.items() if n not in s["ep_nums"]}, add, land or s["name"], device)
+
+
+def terminal(name):
+    """Which end of a two-pin polarised part a pin's name says: (True for the anode / +, False for the cathode / -; how
+    it says so: "anode" a word or letter for anode / cathode, "sign" + or -, "letter" P or N), or None. Every word of
+    the name must say the same end or say nothing ('Anode (A)', 'LED K', 'Anode 1', 'Cathode (-)'): a name with any
+    other word ('VIN+', 'NC', 'Anode / Cathode', 'A gate') is unknown, never a guess."""
+    t = re.sub(r"[\u2212\u2013\uff0d]", "-", str(name or "")).replace("\uff0b", "+").replace("_", " ").lower()
+    t = re.sub(r"(?<=[^\W_])\s*-\s*(?=[^\W_])", " ", t)             # 'LED-A', '1 - Anode': a dash between words
+    if re.search(r"[^\w\s()\[\].,:;/+-]", t) or re.search(r"\+\s*/\s*-|\+-", t):
+        return None
+    said = set()
+    for w in re.findall(r"[^\W\d_]+|[+-]", t):                     # (digits only count the pins: 'Anode 1', 'K1')
+        if w in END_WORDS:
+            said.add(END_WORDS[w])
+        elif w not in END_FILLER:
+            return None
+    if len({plus for plus, _ in said}) != 1:
+        return None
+    return min(said, key=lambda e: ("anode", "sign", "letter").index(e[1]))
+
+
+def positive_pin(pins):
+    """The pin of a two-pin part that is the anode / +, from the two names alone ({number: name}): (number, how the
+    names say it, as terminal gives it), or None when they do not name one end each. The one place that reads
+    polarity from pin names."""
+    pins = _pin_map(pins)
+    if len(pins) != 2:
+        return None
+    (n1, a), (n2, b) = ((n, terminal(v)) for n, v in pins.items())
+    if not a or not b or a[0] == b[0]:
+        return None
+    return n1 if a[0] else n2, min(a[1], b[1], key=("anode", "sign", "letter").index)
+
+
+def polar_device(*texts):
+    """'diode' (an LED too) or 'capacitor' when a part's own words say one of them and not the other, else None."""
+    t = " ".join(str(x or "") for x in texts).replace("_", " ")
+    diode, cap = bool(DIODE_SAID.search(t)), bool(CAP_SAID.search(t))
+    return None if diode == cap else "diode" if diode else "capacitor"
+
+
+def _pinmap_rules(s, pins, add, land, device):
+    """The symbol's anode / + against the end the land marks. KiCad's diode and LED lands have the cathode on pad 1, its
+    CP_ lands the +; a land ecadlib drew marks pad 1 (footprint_gen) when the read said polarized and marks nothing
+    otherwise. land: the land's own name ('Diode_SMD:D_SOD-123'), which a part's copy no longer carries."""
+    if len(pins) != 2 or "1" not in pins:
+        return
+    first, polar = terminal(pins["1"]), positive_pin(pins)
+    if PLUS_LAND.match(land):
+        if polar and polar[0] != "1" or first and not first[0] and pins["1"].strip().lower() != "c":
             add("error", "pinmap", "the symbol puts - on pin 1 but polarized-capacitor footprints mark + on pad 1: the "
                                    "capacitor would be placed backwards")
+        return
+    if not polar:
+        return
+    plus_first = polar[0] == "1"
+    if CATHODE_LAND.match(land):
+        if plus_first:
+            add("error", "pinmap", f"the symbol puts the anode on pin 1 but {land.split(':')[-1].split('_')[0]} footprints "
+                                   "put the cathode on pad 1 (the marked end): the part would be placed backwards")
+        return
+    tags = str((sexpr.first(s["tree"], "tags") or [None, ""])[1])
+    unmarked = all(_sym(*FC._graphics(s["tree"], layer)) for layer in ("F.SilkS", "F.Fab"))
+    if not DRAWN.search(tags):                                    # a library's or a person's own land: its mark may be a
+        if unmarked and polar[1] == "anode":                      # text or a drawing on another layer
+            add("error", "polarity", f"{UNMARKED}: no mark on silkscreen or fab for the symbol's cathode")
+        return
+    if polar[1] == "letter":
+        return
+    words = tags.split()
+    two_term = words[0] in ("chip", "molded") or (words[0] == "gullwing" and len(s["signal"]) == 2)
+    if unmarked or two_term and "polarized" not in words:
+        add("error", "pinmap", f"{UNMARKED}, but the symbol's pins have a polarity: the part could be placed backwards")
+    elif device == "capacitor":
+        if not plus_first:
+            add("error", "pinmap", "the symbol puts - on pin 1 but this footprint marks pad 1, which is the + end of a "
+                                   "polarized capacitor: the capacitor would be placed backwards")
+    elif plus_first and (device == "diode" or polar[1] == "anode"):
+        # (+ and - on a part nothing calls a diode say nothing here: + on the marked pad is right for a tantalum)
+        add("error", "pinmap", "the symbol puts the anode on pin 1 but this footprint marks pad 1 as the cathode "
+                               "(its polarity mark): the part would be placed backwards")
 
 
 # ------------------------------------------------------------------ driver
-def check(text, filename=None, symbol_pins=None, require_model=False, geometry=True):
-    """footprint_check (geometry) + the rule book. -> [(level, rule, message)]."""
+def check(text, filename=None, symbol_pins=None, require_model=False, geometry=True, land=None,
+          device=None):
+    """footprint_check (geometry) + the rule book. -> [(level, rule, message)].
+    land: the library land this file is a renamed copy of ('Diode_SMD:D_SOD-123'); device: polar_device's word for the
+    part. Both only for the polarity rule (pinmap)."""
     issues = list(FC.check(text)) if geometry else []
     add = lambda lvl, rule, msg: issues.append((lvl, rule, msg))
     tree = sexpr.parse(text)
@@ -1069,7 +1144,7 @@ def check(text, filename=None, symbol_pins=None, require_model=False, geometry=T
     _polarity_rules(tree, s, claim, add)
     _graphics_rules(tree, add)
     if symbol_pins is not None:
-        connect_rules(s, symbol_pins, add)
+        connect_rules(s, symbol_pins, add, land, device)
     return issues
 
 

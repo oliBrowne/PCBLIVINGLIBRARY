@@ -37,6 +37,8 @@ EXAMPLES = {
     "padtable.symbol_waits": "files: datasheet pad table: the symbol waits for the footprint",
     "padtable.other": "files: datasheet pad table: pin_count is 8 but the table has 6 numbered pins",
     "footprint.overlap": "footprint: copper: pads 1 and 2 overlap by 0.050 mm",
+    "footprint.polarity": "footprint: pinmap: the symbol puts the anode on pin 1 but LED footprints put the cathode on pad 1 "
+                          "(the marked end): the part would be placed backwards",
     "footprint.pad_gap": "footprint: copper: pad pairs 1-2, 3-4 are 0.090 mm apart (< 0.1 mm)",
     "footprint.hole_clearance": "footprint: copper: pad 3 is 0.000 mm from the hole at (1.000, 2.000) (< 0.1 mm)",
     "footprint.zero_pad": "footprint: copper: pad 1 has no copper: size 1.95 x 0 mm",
