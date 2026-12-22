@@ -216,7 +216,8 @@ class CachedHTTP:
             from .term import waiting, source_name               # a slow source says so on the terminal
             with waiting(source_name(host)):
                 kw = dict(data=body, headers=headers, timeout=timeout or self.timeout)
-                secret = not cache or any(SECRET_H.search(k) for k in headers or ())       # (cache=False: in the body)
+                secret = (not cache or any(SECRET_H.search(k) for k in headers or ())         # (cache=False: in the body)
+                          or any(CRED_Q.fullmatch(k) for k, _ in parse_qsl(urlparse(url).query)))   # (Mouser's ?apiKey=)
                 r = KH.send(self.s.request, method, url, **kw) if secret else self.s.request(method, url, **kw)
         except requests.RequestException as e:
             m = re.search(r"Tunnel connection failed: ([^'\")]+)", str(e))

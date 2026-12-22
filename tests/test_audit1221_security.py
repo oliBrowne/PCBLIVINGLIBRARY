@@ -641,6 +641,9 @@ def test_nothing_that_carries_a_secret_follows_a_redirect(tmp_path, monkeypatch)
             r = dk.authed_get(home + "/products", lambda t: dk._headers(t))
             assert not r.ok
             said["digikey product"] = r.error
+            r = web.post(home + "/api/v1/search/keyword?apiKey=SECRET-mouser", "{}")      # Mouser's key is in the address
+            assert not r.ok
+            said["mouser"] = r.error
             assert sent == [], (code, sent)
             for name, text in said.items():
                 assert "redirect" in text and "localhost" in text and "SECRET" not in text, (name, text)
