@@ -1232,7 +1232,7 @@ def main(argv=None):
             sys.exit("ecadlib altium365 push: no workspace: pass --workspace URL or set [altium365] workspace in ecadlib.toml "
                      "(`ecadlib altium365 workspaces` lists them)")
     if a.cmd == "push":                        # the local files first: a damaged one is named, not "Nexar request failed"
-        from .kicad_export import PlanError, check_plan
+        from .kicad_export import PlanError, check_plan, unnamed
         try:
             items = json.loads(Path(a.plan).read_text(encoding="utf-8"))
             check_plan(items, a.plan)          # {} or a broken entry
@@ -1260,8 +1260,11 @@ def main(argv=None):
         with contextlib.nullcontext() if a.dry_run else CG.publishing(Path(a.plan).parent):
             if not a.dry_run:                  # change control: a hand edit since the last writer is settled first
                 CG.publish_guard(Path(a.plan), items, "altium365", rules=rules)
-            else:                              # a dry run writes nothing: an unsettled hand edit is shown as held
+            else:                              # a dry run writes nothing: an unsettled hand edit is shown as held,
                 CG.preview_unsettled(Path(a.plan).parent, items, rules)
+                for it, said in unnamed(items, a.plan):         # an entry without a name left out, as a push does
+                    print(f"  {said}", file=sys.stderr)
+                    items = [i for i in items if i is not it]
             for i in items:
                 for k in ("symbol", "footprint"):
                     if i[k]["file"]:

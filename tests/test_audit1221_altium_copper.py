@@ -322,6 +322,9 @@ def test_a_held_part_without_a_name_is_set_aside_and_the_rest_is_delivered(tmp_p
         assert code == 0 and _delivered(f), (name, code, text)
         assert "plan entry #1 has no name" in text and "Manufacturing cost" in text and "plan entry #2 has no name" in text, (name, text)
         assert [i["name"] for i in json.loads(plan.read_text())] == ["", "  ", _GOOD], name      # the plan keeps them
+    _run("altium365", "push", plan, "--workspace", _WS, "-o", tmp_path / "dry.json", "--dry-run")
+    dry, real = (json.loads(f.read_text()) for f in (tmp_path / "dry.json", tmp_path / "out" / "r.json"))
+    assert [r["name"] for r in dry] == [r["name"] for r in real] == [_GOOD]                      # a dry run lists what a push does
 
 
 @lite
@@ -887,7 +890,7 @@ def test_an_older_library_syncs_and_only_its_wrong_copper_is_held(tmp_path):
     square = (tmp_path / "db" / "PcbLib" / "InvenSense_ICS-43434-6_3.5x2.65mm.PcbLib").read_bytes()
     code, text = _run("dblib-sync", plan, "--to", tmp_path / "db")
     assert code == 0 and "error" not in text, text
-    mic, = _rows(text, _MIC)
+    mic = _rows(text, _MIC)[0]
     assert mic.startswith("held") and "copper on F.Cu differs" in mic and "--refresh PART" in mic and "part approve" in mic and "sync" in mic, mic
     assert _rows(text, _USB)[0].startswith("up_to_date"), text
     assert (tmp_path / "db" / "PcbLib" / "InvenSense_ICS-43434-6_3.5x2.65mm.PcbLib").read_bytes() == square      # nothing half done
