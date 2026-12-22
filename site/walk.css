@@ -1,11 +1,10 @@
-/* 04 Workflow, v2: one fixed 1040 x 620 composition (scaled to fit), a camera that follows the hand, and ecadlib's
+/* The Workflow section: one fixed 1040 x 620 composition (scaled to fit), a camera that follows the hand, and ecadlib's
    own dialog exactly as the Altium script form and the KiCad plugin window draw it. Everything is prefixed wk-. */
 .wk { --wk-ease: cubic-bezier(.32, .72, 0, 1); }
 .wk-tabs { display: flex; gap: 6px; }
 .wk-top { display: flex; align-items: center; gap: 6px; margin-bottom: 18px; flex-wrap: wrap; }
-.wk-top [role="tab"] { font: 12px/1 var(--mono); border-radius: 999px; color: var(--muted); border: 1px solid var(--line); background: none; padding: 9px 14px; cursor: pointer; }
-.wk-top [role="tab"][aria-selected="true"] { color: var(--bg); background: var(--text); border-color: var(--text); }
-.wk-top .wk-play[hidden] { display: none; }
+.wk-tabs button { font: 12px/1 var(--mono); border-radius: 999px; color: var(--muted); border: 1px solid var(--line); background: none; padding: 9px 14px; cursor: pointer; }
+.wk-tabs button[aria-pressed="true"] { color: var(--bg); background: var(--text); border-color: var(--text); }
 .wk-top .wk-play { margin-left: auto; font: 12px/1 var(--mono); color: var(--muted); border: 1px solid var(--line); background: none; padding: 9px 14px; border-radius: 999px; cursor: pointer; }
 .wk-top .wk-ex { font: 11px var(--mono); color: var(--muted); margin-left: 10px; }
 
@@ -25,21 +24,40 @@
 .wk-cap.on { opacity: 1; transform: translate(-50%, 0); }
 .wk-cap i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--copper); margin-right: 8px; vertical-align: 1px; }
 
-/* the four steps under the window, each with a bar that fills while it plays */
-.wk-steps { list-style: none; margin: 18px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
-.wk-steps li { cursor: pointer; opacity: .5; transition: opacity .5s var(--wk-ease); }
-.wk-steps li:hover { opacity: .8; } .wk-steps li.on, .wk-steps li.done { opacity: 1; }
-.wk-steps .bar { height: 2px; background: var(--line); position: relative; overflow: hidden; margin-bottom: 12px; }
-.wk-steps .bar i { position: absolute; inset: 0; background: var(--text); transform: scaleX(0); transform-origin: left; }
-.wk-steps li.done .bar i { transform: none; }
-.wk-steps li.on .bar i { background: var(--copper); animation: wkfill var(--d, 6s) linear forwards; }
-.wk.paused .wk-steps li.on .bar i, .wk:not(.seen) .wk-steps li.on .bar i { animation-play-state: paused; }
-@keyframes wkfill { to { transform: none; } }
-.wk-steps .sn { font: 11px var(--mono); color: var(--muted); margin: 0 0 4px; }
+/* the four steps under the window: plain text without walk.js, which puts a bar on each that fills while it plays */
+.wk-steps { list-style: none; margin: 18px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; counter-reset: wkstep; }
+.wk-steps li { counter-increment: wkstep; }
 .wk-steps h3 { font-size: 15px; margin: 0 0 4px; letter-spacing: -.01em; }
-.wk-steps p:last-child { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.wk-steps h3::before { content: counter(wkstep, decimal-leading-zero); display: block; font: 11px/1 var(--mono); letter-spacing: 0; color: var(--muted); margin-bottom: 8px; }
+.wk-steps h3 button { display: inline; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; font: inherit; letter-spacing: inherit; text-align: left; color: inherit; }
+.wk-steps p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.wk-bar { height: 2px; background: var(--line); position: relative; overflow: hidden; margin-bottom: 12px; }
+.wk-bar i { position: absolute; inset: 0; background: var(--text); transform: scaleX(0); transform-origin: left; }
+.wk-js .wk-steps li { cursor: pointer; }
+.wk-js .wk-steps h3 { color: var(--muted); transition: color .5s var(--wk-ease); }
+.wk-js .wk-steps li:hover h3, .wk-js .wk-steps li.on h3, .wk-js .wk-steps li.done h3 { color: var(--text); }
+.wk-steps li.done .wk-bar i { transform: none; }
+.wk-steps li.on .wk-bar i { background: var(--copper); animation: wkfill var(--d, 6s) linear forwards; }
+.wk.paused .wk-steps li.on .wk-bar i, .wk:not(.seen) .wk-steps li.on .wk-bar i { animation-play-state: paused; }
+@keyframes wkfill { to { transform: none; } }
+.wk:not(.wk-js) .wk-top, .wk:not(.wk-js) .wk-stage { display: none; }
+.wk:not(.wk-js) .wk-steps::before { content: attr(aria-label); grid-column: 1 / -1; font: 12px/1 var(--mono); }
 @media (max-width: 900px) { .wk-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 560px) { .wk-steps { grid-template-columns: minmax(0, 1fr); gap: 12px; } .wk-steps:has(li.on) li:not(.on) p:last-child { display: none; } .wk-top .wk-ex { display: none; } }
+@media (max-width: 560px) {
+  /* only the step that plays shows its text, in room for the longest one, so what is below stays where it is */
+  .wk-steps { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .wk-steps:has(li.on) li:not(.on) p { display: none; }
+  .wk-steps li.on p { min-height: 6em; }
+  .wk-top .wk-ex { order: 1; flex-basis: 100%; margin: 4px 0 0; }
+  .wk-stage { padding-bottom: 66px; }                                 /* room for a caption of two lines */
+  .wk-cap { white-space: normal; width: max-content; line-height: 1.4; text-align: center; border-radius: 12px; padding: 7px 12px; }
+}
+@media print {
+  .wk .wk-top, .wk .wk-stage, .wk .wk-bar { display: none; }
+  .wk .wk-steps, .wk .wk-steps[hidden] { display: grid !important; break-inside: avoid; }
+  .wk .wk-steps li p { display: block !important; }
+  .wk.wk-js .wk-steps::before { content: attr(aria-label); grid-column: 1 / -1; font: 12px/1 var(--mono); }
+}
 
 /* ---------- the tool window: fixed pixel layout inside .wk-cam ---------- */
 .wk-app { position: absolute; inset: 0; display: grid; grid-template-rows: 32px 28px 28px minmax(0, 1fr) 24px; font: 12px/1.2 "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif; }
@@ -73,7 +91,7 @@
 .wk-app.altium .dt i { width: 10px; height: 12px; border: 1px solid #d9c27a; background: #fffcf0; } .wk-app.altium .dt i.dpcb { border-color: #6c8e5a; background: #24451c; }
 .wk-app.altium .cv { background: #474747; border-right: 1px solid #3a3a3a; }
 .wk-app.altium .pn { background: #2b2b2b; }
-.wk-app.altium .pn h4 { margin: 0; padding: 9px 12px; font-size: 12px; font-weight: 600; background: #2f2f2f; display: flex; justify-content: space-between; border-bottom: 1px solid #3a3a3a; }
+.wk-app.altium .pn .ph { margin: 0; padding: 9px 12px; font-size: 12px; font-weight: 600; background: #2f2f2f; display: flex; justify-content: space-between; border-bottom: 1px solid #3a3a3a; }
 .wk-app.altium .pn .fld { margin: 8px 10px 0; padding: 6px 8px; border: 1px solid #414141; border-radius: 3px; background: #1e1e1e; display: flex; justify-content: space-between; color: #e4e4e4; }
 .wk-app.altium .pn .fld.q { color: #8a8a8a; margin-bottom: 8px; }
 .wk-app.altium .pn .cols { display: grid; grid-template-columns: 1fr 70px; padding: 5px 12px; font-size: 10.5px; color: #9d9d9d; background: #2f2f2f; border-top: 1px solid #3a3a3a; border-bottom: 1px solid #3a3a3a; }
@@ -82,7 +100,7 @@
 .wk-app.altium .wk-menu div.hot { background: #3b5675; } .wk-app.altium .wk-menu .sep { background: #414141; }
 .wk-app .prow { display: grid; grid-template-columns: 34px 1fr; gap: 0 8px; align-items: center; padding: 7px 12px; border-bottom: 1px solid #363636; transition: background .3s; }
 .wk-app .prow svg { width: 26px; height: 22px; fill: none; stroke: #9d9d9d; stroke-width: 1.1; }
-.wk-app .prow b { font-weight: 600; font-size: 12px; display: block; } .wk-app .prow span { color: #9d9d9d; font-size: 11px; }
+.wk-app .prow b { font-weight: 600; font-size: 12px; display: block; } .wk-app .prow span { color: #b9c0c8; font-size: 11px; }
 .wk-app .prow.new { animation: wkrowin .6s var(--wk-ease) both; background: #33465c; } .wk-app .prow.new svg { stroke: #e8834a; }
 .wk-app .prow.new b::after { content: " new"; color: #5cb85a; font-weight: 400; font-size: 10.5px; }
 @keyframes wkrowin { from { opacity: 0; transform: translateY(-8px); } }
@@ -111,7 +129,7 @@
 .wk-app.kicad .cv .vt .tsep { width: 18px; height: 1px; margin: 4px 0; }
 .wk-app.kicad .cv .board { position: relative; background-image: radial-gradient(circle, rgba(132,132,132,.5) .7px, transparent .8px); background-size: 12px 12px; }
 .wk-app.kicad .pn { background: #f3f3f3; }
-.wk-app.kicad .pn h4 { margin: 0; padding: 8px 10px; font-size: 12px; font-weight: 600; }
+.wk-app.kicad .pn .ph { margin: 0; padding: 8px 10px; font-size: 12px; font-weight: 600; }
 .wk-app.kicad .ptabs { display: flex; font-size: 11.5px; border-bottom: 1px solid #d6d6d6; padding: 0 6px; } .wk-app.kicad .ptabs span { padding: 5px 9px; color: #5b5b5b; }
 .wk-app.kicad .ptabs span.on { color: #1c1c1c; box-shadow: inset 0 -2px 0 #0067c0; }
 .wk-app.kicad .lay { padding: 4px 0; font-size: 11.5px; } .wk-app.kicad .lay div { display: flex; align-items: center; gap: 8px; padding: 3px 10px; }
@@ -147,6 +165,7 @@
 .wk-dlg .meter { height: 3px; background: #3d3d43; margin-top: 6px; overflow: hidden; position: relative; }
 .wk-dlg .meter i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #2f77d9; transition: width .7s var(--wk-ease); }
 .wk-dlg .meter.swing i { width: 60px; animation: wkswing 1.3s ease-in-out infinite alternate; }
+.wk.paused .wk-dlg .meter.swing i { animation-play-state: paused; }
 @keyframes wkswing { from { left: 0; } to { left: calc(100% - 60px); } }
 .wk-dlg .meter[hidden] { display: none; }
 .wk-dlg label { display: block; color: #9c9c9c; font-size: 12px; margin-top: 12px; }
@@ -162,6 +181,33 @@
 .wk-dlg .btns span.p { background: #2f77d9; color: #fff; } .wk-dlg .btns span.p.hot { background: #3f89e8; }
 .wk-dlg .btns span.busy { background: #4a5a70; color: #c8d0da; }
 .wk-app .press, .wk-dlg .press { transform: translateY(1px); filter: brightness(.88); }
+
+/* the review page in the browser, and the two questions ecadlib asks in a box of the system's own */
+.wk-web { position: absolute; z-index: 9; width: 440px; left: 50%; top: 50%; transform: translate(-50%, -50%); overflow: hidden; color: #d0d6e0; background: #08090a; border: 1px solid #3d3d43; border-radius: 10px;
+  box-shadow: 0 40px 80px -24px rgba(0,0,0,.75); font: 13px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; animation: wkpop .45s var(--wk-ease) both; }
+.wk-web .tab { display: flex; align-items: center; gap: 6px; padding: 9px 12px; background: #1d1f22; color: #a7aab2; font-size: 11.5px; }
+.wk-web .tab i { width: 9px; height: 9px; border-radius: 50%; background: #45474d; } .wk-web .tab span { margin-left: 8px; }
+.wk-web .pg { padding: 14px 18px 18px; }
+.wk-web .who { display: flex; align-items: center; gap: 10px; font: 14px/1 Consolas, ui-monospace, monospace; }
+.wk-web .who b { font-weight: 500; }
+.wk-web .who em { font: 11.5px/1 "Segoe UI", system-ui, sans-serif; padding: 5px 10px; border: 1px solid #3a3b42; border-radius: 999px; }
+.wk-web .who em::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #e0a243; margin-right: 6px; vertical-align: 1px; }
+.wk-web .who em.ok::before { background: #5cb87f; }
+.wk-web svg { display: block; width: 100%; height: auto; margin: 12px 0; background: #000; border-radius: 8px; }
+.wk-web small { display: block; font: 11px/1 Consolas, ui-monospace, monospace; letter-spacing: .06em; text-transform: uppercase; color: #8a8c95; margin-bottom: 6px; }
+.wk-web p { margin: 0 0 4px; } .wk-web .next { color: #a7aab2; } .wk-web .next b { color: #d0d6e0; }
+.wk-web .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.wk-web .acts u { color: #a7aab2; font-size: 12px; margin: 0 4px; }
+.wk-web .acts span { padding: 8px 12px; border: 1px solid #3a3b42; border-radius: 8px; white-space: nowrap; transition: background .2s; }
+.wk-web .acts span:first-child { background: #d0d6e0; border-color: #d0d6e0; color: #08090a; }
+.wk-msg { position: absolute; z-index: 10; width: 390px; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 14px 16px; color: #1c1c1c; background: #fff; border: 1px solid #cfcfcf; border-radius: 6px;
+  box-shadow: 0 24px 50px -14px rgba(0,0,0,.6); font: 13px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; animation: wkpop .3s var(--wk-ease) both; }
+.wk-msg b { font-weight: 600; } .wk-msg p { margin: 6px 0 12px; }
+.wk-msg .in { min-height: 30px; margin-bottom: 12px; padding: 5px 9px; border: 1px solid #9c9c9c; border-radius: 3px; } .wk-msg .in.focus { border-color: #2f77d9; }
+.wk-msg div:last-child { display: flex; justify-content: flex-end; gap: 8px; }
+.wk-msg div:last-child span { min-width: 72px; text-align: center; padding: 6px 12px; border: 1px solid #cfcfcf; border-radius: 4px; background: #f3f3f3; }
+.wk-msg div:last-child span:first-child { border-color: #2f77d9; }
+.wk-web .press, .wk-msg .press { transform: translateY(1px); filter: brightness(.88); }
 
 /* the hand */
 .wk-cur { position: absolute; z-index: 20; left: 0; top: 0; width: 17px; height: 24px; pointer-events: none; transition: transform .9s var(--wk-ease); filter: drop-shadow(0 2px 2px rgba(0,0,0,.35)); }
@@ -224,4 +270,3 @@
 .wk .ki-pcb .trk { fill: none; stroke: #c83434; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
 .wk .ki-pcb .btrk { fill: none; stroke: #4d7fc4; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
 .wk .ki-pcb .via { fill: #ececec; } .wk .ki-pcb .vhole { fill: #3a3a3a; }
-.wk .ki-pcb .rat { fill: none; stroke: #f5ffd5; stroke-width: .9; opacity: .9; }
