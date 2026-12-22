@@ -815,12 +815,15 @@ def test_a_part_built_on_a_shared_file_leaves_the_change_that_waits_there_alone(
             a.run(A7_CORRECTED, PADS1)
             waits = a.ledger().proposal("PARTA7")
             assert waits["edited"] == "SOT-23 -> SOT-223" and "SOT-223" in waits["source"]["footprint"]
-            for pads, refresh in ((PADS1, None), (PADS1, None), (PADS2, ["PARTB8"])):
-                got = a.run(A7_CORRECTED + B8, pads, silk, refresh=refresh)
+            other_text = B8.replace("NPN transistor", "NPN transistor 45 V")
+            for b8, pads, refresh in ((B8, PADS1, None), (B8, PADS1, None), (other_text, PADS1, ["PARTB8"]), (B8, PADS2, ["PARTB8"])):
+                got = a.run(A7_CORRECTED + b8, pads, silk, refresh=refresh)
                 assert got["PARTA7"]["status"] == "held" and OLD_LINE in _holds(got["PARTA7"]), _holds(got["PARTA7"])
                 assert a.ledger().proposal("PARTA7") == waits and a.ledger().head("PARTA7")["revision"] == 1
                 assert got["PARTB8"]["status"] == "ready" and got["PARTB8"]["footprint"]["ref"] == "SOT-23", _holds(got["PARTB8"])
                 assert a.pads(got["PARTB8"]) == PADS1
+                if b8 is other_text and silk == "0.12":             # its own new text waits for nobody
+                    assert a.ledger().head("PARTB8")["revision"] == 2 and not a.ledger().proposal("PARTB8")
             assert "size 1.6 x 0.7 -> 1.2 x 0.5 mm" in str(a.ledger().proposal("PARTB8")["changes"])     # asked, not lost
 
 
