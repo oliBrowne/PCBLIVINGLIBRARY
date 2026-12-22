@@ -20,7 +20,7 @@ writes the library in KiCad 7's file formats; the plugin places the footprint. N
 import argparse, csv, json, os, re, sys
 from pathlib import Path
 
-from . import altium_menu as AM
+from . import altium_menu as AM, migrate as MG
 
 WORK, LIB = "ecadlib-work", "ecadlib"
 PASTE = "paste.txt"            # JOB/paste.txt: the built part's symbol as KiCad's schematic clipboard text
@@ -35,6 +35,8 @@ def project_dir(project):
 def config(project, port=8765, offline=False):
     """The menu settings for a KiCad project: workspace ecadlib-work/, library ecadlib/ next to the board."""
     d = project_dir(project).resolve()
+    MG.guard_links(d / WORK)
+    MG.guard_links(d / LIB)
     return {"workspace": d / WORK, "library": d / LIB, "name": LIB, "port": port, "offline": offline, "tool": "kicad"}
 
 

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import rules as RU
 from . import userconfig as UC
+from .migrate import guard_links
 
 TOOLS = ("altium", "kicad", "both")
 DEMO_BOM = Path(__file__).with_name("assets") / "demo_bom.csv"
@@ -259,6 +260,7 @@ def default_out(kind, bom, start=".", note=None):
     <workspace>/reports/triage_<BOM name> in the workspace `ecadlib status` looks at (out_workspace), else
     out/librarian / out/triage. note(text) is told when another BOM's plan has the folder and this BOM gets its own."""
     ws = out_workspace(start)
+    guard_links(ws or Path(start) / "out")
     stem = bom_stem(bom)
     if kind == "librarian":
         if not ws:

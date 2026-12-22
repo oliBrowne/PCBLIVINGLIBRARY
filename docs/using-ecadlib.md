@@ -66,6 +66,8 @@ The UI and MCP server write everything to one workspace folder (default `./ecadl
 
 Both servers use only the standard library on top of the package requirements. The web UI binds to 127.0.0.1. It refuses requests with an unexpected Host header (DNS rebinding), cross-origin POSTs, and any file path outside the workspace.
 
+A workspace in which one of these folders or files is a link that leads out of it is not opened, and the message names the link: it may have come with a project somebody sent you, and ecadlib would read or write over whatever it leads to.
+
 ### Using the web UI
 
 * **First visit.** An empty workspace shows a welcome card: *Try it with a sample BOM* builds the 7-part sample (the one `ecadlib demo` uses) from ecadlib's standard parts, offline and without an API key; *Run the setup check* runs `ecadlib doctor`.

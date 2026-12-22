@@ -47,9 +47,9 @@ class LibraryBusy(ValueError):
 class Workspace:
     def __init__(self, root="ecadlib_workspace", libs=(), providers=None, offline=False):
         self.root = Path(root).resolve()
-        self.ensure_folders()
         from . import migrate as MG                      # files from a newer ecadlib: one clear error, nothing misread
         MG.guard_tree(self.root)
+        self.ensure_folders()
         self.gen_dir = self.root / "footprints" / "ecadlib.pretty"
         self.models = self.root / "altium_models"
         self.libs = [str(Path(l).resolve()) for l in libs]

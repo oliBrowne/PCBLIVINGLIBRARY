@@ -1832,7 +1832,9 @@ def run_action(cfg, action, req, opener=None, progress=None):
 def _error(e):
     msg = str(e) or type(e).__name__
     fix = ""
-    if isinstance(e, FileNotFoundError) or "no such file" in msg:
+    if getattr(type(e), "plain_error", False) and getattr(e, "hint", ""):
+        fix = e.hint                                    # its own words, as on the command line (cliutil.friendly)
+    elif isinstance(e, FileNotFoundError) or "no such file" in msg:
         fix = "save the project, then try again"
     elif "NEXAR_TOKEN" in msg:
         fix = "sign in to Altium 365 once with `ecadlib nexar signin` (ecadlib then stays signed in), or store a Nexar token (NEXAR_TOKEN) on the setup page, then try again"

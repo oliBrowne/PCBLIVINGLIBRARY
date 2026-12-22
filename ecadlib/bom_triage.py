@@ -14,6 +14,7 @@ from . import providers as P, sheetsafe as SS
 from .fsutil import report_file
 from .httpcache import CachedHTTP
 from .kicad_index import KiCadIndex, norm_mpn, package_of, parse_value, two_readings
+from .migrate import FOLDERS
 
 FIELDS = {   # canonical field -> header synonyms (normalised: lowercase, punctuation -> space)
     "mpn": ["mpn", "manufacturer part number", "mfr part number", "mfr part", "mfg part number", "mfr pn",
@@ -1078,11 +1079,6 @@ def _json_not_bom(p):
     return NotABom(f"{p}: a .json file is not a BOM")
 
 
-# the folders of a workspace that ecadlib writes in itself (Workspace)
-_OUR_FOLDERS = {"reports", "librarian", "altium", "altium365", "altium_models", "altium_menu", "kicad", "packages", "exports",
-                "footprints", "upkeep", "agent", "http_cache"}
-
-
 def not_the_persons(path):
     """Where the links of the BOM at `path` come from when the person did not choose them, else "": one an assistant
     uploaded (Workspace.save_upload over MCP), or a table ecadlib wrote in its workspace (export-parts: an assistant's
@@ -1094,7 +1090,7 @@ def not_the_persons(path):
     ws = next((d for d in p.parents if (d / "uploads").is_dir() and (d / "altium_models").is_dir()), p.parent)
     top, name = p.relative_to(ws).parts[0].casefold(), p.stem.casefold()
     project = top == "reports" and name.startswith("project_") and not name.endswith("-assistant")
-    return "BOM (a table ecadlib wrote)" if top in _OUR_FOLDERS and not project else ""
+    return "BOM (a table ecadlib wrote)" if re.fullmatch(FOLDERS, top) and not project else ""
 
 
 def _whose_links(read):

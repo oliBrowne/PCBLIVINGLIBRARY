@@ -918,9 +918,13 @@ def _link(monkeypatch, target, f):
     try:
         os.symlink(target, f, target_is_directory=target.is_dir())
     except OSError:
+        from types import SimpleNamespace
+        from ecadlib import migrate as MG
         f.mkdir() if target.is_dir() else f.write_bytes(target.read_bytes())
-        real = os.path.realpath
+        real, listed = os.path.realpath, MG.entries
         monkeypatch.setattr(os.path, "realpath", lambda p, **kw: real(str(p).replace(str(f), str(target)), **kw))
+        monkeypatch.setattr(MG, "entries", lambda d: [SimpleNamespace(name=e.name, path=e.path, is_symlink=lambda: True)
+                                                      if os.path.samefile(e.path, f) else e for e in listed(d)])
 
 
 @lite
@@ -1055,6 +1059,52 @@ def test_a_3d_model_that_is_a_link_to_another_file_is_not_copied(tmp_path, monke
     for name, target, used in (("A.step", key, False), ("B.stp", key, False), ("C.step", real, True), ("D.STP", real, True)):
         _link(monkeypatch, target, shapes / name)
         assert find(name[0] + ".step") == (shapes / name if used else None), name
+
+
+@lite
+def test_a_workspace_with_a_link_out_of_it_is_not_opened(tmp_path, monkeypatch):
+    """A project somebody sent can hold an ecadlib-work whose librarian/bom/triage.md is a link to ~/.profile: the first
+    look at the parts list was written there. An assistant's read whose page-01.png is a link to a key gave it the key."""
+    from ecadlib import app, firstrun as FR, kicad_menu as KM
+    tmp_path = tmp_path.resolve()
+    key, profile = _home(tmp_path)
+    monkeypatch.setenv("ECADLIB_WORKSPACE", "")
+
+    def refused(open_it, link, target):
+        try:
+            open_it()
+        except ValueError as e:
+            assert str(link) in str(e) and str(target) in str(e) and "delete" in e.hint, (str(e), e.hint)
+        else:
+            raise AssertionError(f"opened: {link}")
+    away = {"librarian/bom/triage.md": profile, "librarian/bom/datasheet/assistant/U1/page-01.png": key, "footprints": key.parent,
+            "ecadlib.toml": key}
+    for n, (rel, target) in enumerate(away.items()):
+        ws = tmp_path / f"project{n}" / "ecadlib-work"
+        (ws / rel).parent.mkdir(parents=True)
+        _link(monkeypatch, target, ws / rel)
+        refused(lambda: app.Workspace(ws), ws / rel, target)
+    for folder, rel in (("ecadlib_workspace", "reports"), ("out", "librarian")):      # `ecadlib librarian bom.csv` in the project
+        proj = tmp_path / folder
+        (proj / folder).mkdir(parents=True)
+        _link(monkeypatch, key.parent, proj / folder / rel)
+        refused(lambda: FR.default_out("librarian", "bom.csv", start=proj), proj / folder / rel, key.parent)
+    for n, (rel, target) in enumerate({"ecadlib-work/altium_menu_ui.log": profile, "ecadlib/ecadlib.pretty": key.parent}.items()):
+        proj = tmp_path / f"board{n}"                                                  # the window in KiCad
+        (proj / rel).parent.mkdir(parents=True)
+        _link(monkeypatch, target, proj / rel)
+        res = KM.run_job(tmp_path / f"job{n}", "queue", str(proj / "board.kicad_pcb"), opener=False)
+        assert res["status"] == "error" and str(proj / rel) in res["message"] and "delete the link" in res["fix"], res
+    assert sorted(p.name for p in key.parent.iterdir()) == [".profile", "id_rsa"] and profile.read_text() == "# mine"
+    # the person's own: a link within the workspace, one beside ecadlib's folders, and the whole workspace a link
+    ws = tmp_path / "mine"
+    for d in ("librarian/bom", "venv/bin"):
+        (ws / d).mkdir(parents=True)
+    (ws / "librarian" / "part.step").write_text("ISO-10303-21;", encoding="utf-8")
+    _link(monkeypatch, ws / "librarian" / "part.step", ws / "librarian" / "bom" / "part.step")
+    _link(monkeypatch, key, ws / "venv" / "bin" / "python")
+    _link(monkeypatch, ws, tmp_path / "linked")
+    assert app.Workspace(tmp_path / "linked").root == ws.resolve() and (ws / "uploads").is_dir()
 
 
 @lite
