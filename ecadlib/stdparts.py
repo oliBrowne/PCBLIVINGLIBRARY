@@ -585,12 +585,30 @@ def drop_own_designators(lines):
     return lines
 
 
-def value_hold(cat, value):
-    """Why a resistor's, capacitor's or inductor's Value cell was not read whole (audit 2026-12-21), or None. Asked of
-    every such line, with a part number (altium_export.to_rows) or without (generic_passive_hold): a number with
-    a word after it that begins like a multiplier nothing read ('10 kFoo', '0.1 uF50V'), or more than one value
-    (several_values): only the first was ever read."""
+# a line that says itself that its value or part is still open: 'TBD', 'VALUE TO BE DETERMINED', 'select on test'. (No
+# mark: '10k?', a lost ohm sign in a real file; '; to be selected', a value whose maker is still open)
+_UNDECIDED = re.compile(r"(?i)(?<![A-Za-z0-9])(?:T\.?B\.?[ACD]|to be (?:determined|decided|defined|confirmed|specified|calculated)|"
+                        r"select(?:ed)?[ -](?:on|at|in|by|during)[ -]test(?:ing)?|not (?:yet )?(?:determined|decided|defined)|"
+                        r"undecided|undetermined)(?![A-Za-z0-9])")
+
+
+def undecided(text):
+    """The mark in a Value or description that says it is still open ('TBD', 'to be determined'), else ''."""
+    m = _UNDECIDED.search(str(text or ""))
+    return m.group(0) if m else ""
+
+
+def value_hold(cat, value, description=""):
+    """Why a BOM line's Value cell was not read whole (audit 2026-12-21), or None. Asked of every line, with a part
+    number (altium_export.to_rows) or without (generic_passive_hold). Any line: a Value or description that says it is
+    not decided. A resistor, capacitor or inductor: a number with a word after it that begins like a multiplier
+    nothing read ('10 kFoo', '0.1 uF50V'), or more than one value (several_values): only the first was ever read."""
     from .kicad_index import parse_value, short_units, unread_multiplier
+    for name, text in (("Value", value), ("Description", description)):
+        mark = undecided(text)
+        if mark:
+            return (f"the BOM line's {name} {str(text).strip()[:60]!r} says {mark!r}: the value or the part is not "
+                    "decided; write the one it has")
     if cat not in ("Resistors", "Capacitors", "Inductors"):
         return None
     text = short_units(value).strip()
@@ -620,7 +638,7 @@ def generic_passive_hold(cat, value="", description="", other=(), cells=()):
         return None
     what = "resistor" if kind == "R" else "capacitor"
     tail = "with no part number the part is not released as a generic one; give its part number"
-    why = value_hold(cat, value)
+    why = value_hold(cat, value, description)
     if why:
         return why
     for name, text in (("Value", value), ("Description", description)):
