@@ -164,8 +164,9 @@ plain one (a custom shape, a ring, a trapezoid, cut corners, copper round an unp
 or the footprint has copper besides its pads, the copper of
 both files is drawn and compared as a whole: copper farther than 0.03 mm from any copper of the other file holds the part,
 wherever it is and whatever drew it. A piece of a custom pad that reaches the pad's anchor neither itself nor through other
-pieces holds the part too: KiCad calls it one pad, Altium gives such copper no net. A text, a curve, a filled zone or any
-other copper ecadlib does not write to Altium holds the part when it is built ("copper not written to the .PcbLib").
+pieces holds the part too: KiCad calls it one pad, Altium gives such copper no net. A text, a curve, a filled zone, a pad with
+another shape on the back (KiCad 9 pad stacks) or any other copper ecadlib does not write to Altium holds the part when it is
+built ("copper not written to the .PcbLib").
 Paste follows KiCad's rule: a pad's opening grows by its paste margin plus its paste ratio of the pad's own width and
 height (the footprint's values where the pad has none), and a plated hole has paste when its pad is on a paste layer. An
 Altium library written before 2026-12-21 has neither the paste on plated holes nor the ratio: that is a warning to build

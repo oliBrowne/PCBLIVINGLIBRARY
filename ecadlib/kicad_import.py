@@ -335,7 +335,8 @@ def _convert_footprint(text, name=None, source="", notes=None, license_=""):
                     skipped[ln] = skipped.get(ln, 0) + 1
                 continue
             _graphic(fp, kind, g, LAYERS[on[0]], notes)
-    for g in (g for g in t[2:] if isinstance(g, list) and g and g[0] in NEVER_COPPER):
+    stacks = [s for p in sexpr.find(t, "pad") for s in sexpr.find(p, "padstack")]        # KiCad 9: another pad shape on B.Cu
+    for g in stacks + [g for g in t[2:] if isinstance(g, list) and g and g[0] in NEVER_COPPER]:
         for ln in [] if sexpr.first(g, "keepout") or _k_hidden(g) or g[2:3] == [""] else _k_cu_inside(g):
             ln = f"{g[0].removeprefix('fp_').replace('_', ' ')} on {ln}"
             skipped[ln] = skipped.get(ln, 0) + 1

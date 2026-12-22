@@ -747,6 +747,9 @@ def test_copper_that_is_not_written_to_altium_holds_the_part(tmp_path):
         assert built(item % "F.Fab") == (True, ""), what
     both = f'(fp_poly {square} (stroke (width 0) (type solid)) (fill solid) (layers "F.Cu" "F.Mask"))'               # as KiCad 9 writes it
     assert not built(both)[0] and built(both.replace('layers "F.Cu" "F.Mask"', 'layer "F.Cu"'))[0]
+    stack = '(pad "3" thru_hole circle (at 0 2) (size 1 1) (drill 0.5) (layers "*.Cu" "*.Mask") %s)'                    # a pad with another shape on the back
+    assert built(stack % "")[0] and "padstack on B.Cu" in built(
+        stack % '(padstack (mode front_inner_back) (layer "Inner" (shape circle) (size 1 1)) (layer "B.Cu" (shape rect) (size 2 2)))')[1]
     for item in free:                                                   # hidden, empty, or no copper at all
         assert built(item) == (True, ""), item
 
