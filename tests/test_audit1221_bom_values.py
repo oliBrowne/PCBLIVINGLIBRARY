@@ -94,16 +94,16 @@ def test_a_multiplier_word_is_compared_with_the_part_number(tmp_path):
 TWO_VALUES = [("R", v) for v in (
     "120, 10k, 80", "10k/12k 1%", "10k -> 22k", "10k => 22k", "10k was 22k", "10k change to 22k", "10k or 12k", "10k/20k",
     "22R, 22R, 10K", "0-10K", "5k-500k", "100, 220", "100 or 220", "10k, 22", "100/220", "R47, R10", "10 kOm / 1 Meg", "10k 0603 22k",
-    "100 220", "100\n220", "4 7", "100-220", "10k–22k", "10k→22k", "10k..22k", "10k<22k", "10k,22,47", "120,10k,80", "10k?22k", "10k, 10", "10k,1", "100, 10", "100 or 10")] + [
+    "100 220", "100\n220", "4 7", "100-220", "10k–22k", "10k→22k", "10k..22k", "10k<22k", "10k,22,47", "120,10k,80", "10k?22k", "10k, 10", "10k,1", "100, 10", "100 or 10", "120,10k", "10,22", "4,7001k 1%", "100+220")] + [
     ("C", v) for v in ("10nF, 1uF, 100nF", "5pF-100pF", "5pF-100pF;optional", "5-100pF", "100n (1u)", "100nF or 1uF", "2pF~6pF",
                        "1u or 4u7 for adjustable version", "90 pF (Rev 1.1: 12-18 pF)", "4 7uF", "100N, 1U", "10, 22",
-                       "100n–1u", "100n→1u", "104/103", "104, 103", "0.1 0.01", "100n\n1u")] + [
+                       "100n–1u", "100n→1u", "104/103", "104, 103", "0.1 0.01", "100n\n1u", "100,10n", "120,22nF/50V")] + [
     ("L", v) for v in ("10uH/22uH", "10uH -> 4.7uH", "600R@100MHz, 120R@100MHz", "10uH→22uH", "10uH–22uH")]
 ONE_VALUE = [("R", v) for v in (
     "4k7 1%", "0R (jumper)", "10k 0603", "0603 10k", "10K 5% .1W 0603", "4K7 1 0402", "33R 1 0402", "RES 10K OHM 1% 1/10W 0603",
     "1/4W 10k", "10k (10K)", "4.7k 4k7", "330, 330R", "10k 103", "R_220R_0603_1%", "10k - RC0805FR-0710KL", "10k 0.1% 25ppm",
     "1k_0603_100mW_1%_E24_Chip-Resistor", "10k 3950K", "10k (see R47)", "1Ω/0,1W/0603", "100/5", "47R 1/4W", "R47", "10k@25C", "0 Ohm",
-    "10,22", "10k 1/4", "100 1/4", "100 0603", "220 0.25", "82 - 0805W8F820JT5E", "100, 1%", "200-1%", "10\n10", "2 x 10k")] + [
+    "10,2", "4,75k", "49,9 1%", "1,10k", "10,00", "4,70k", "0,047k", "100,0", "10k 1/4", "100 1/4", "100 0603", "220 0.25", "82 - 0805W8F820JT5E", "100, 1%", "200-1%", "10\n10", "2 x 10k")] + [
     ("C", v) for v in ("100n/50V", "10uF 6.3V", "10nF/600", "4.7pF ±0.25pF", "7.5pF, 50V, NP0, +/-0.5pF", "10 uF +/- 0.25 uF 50 V 0603",
                        "100nF (0.1uF)", "104 100nF", "0402 100n", "10uF/25V/1210", "100/16", "CAP 100nF 16V 0402(1005)", "6p2 0603 C0G",
                        "100uF 0.05R", "3 x 22uF", "1n 2kV", "0.1", "104",
@@ -167,6 +167,19 @@ def test_a_value_that_repeats_the_designator_is_no_value(tmp_path):
     assert ln["value"] == "R2 1%" and "begins with the line's designator" in ln["bom_hold"]
 
 
+@lite
+def test_a_value_that_is_another_lines_designator_is_held(tmp_path):
+    """'R2' on R3 was built as 0.2 ohm (three public BOMs do this); kept as typed: it can be a value."""
+    items = _run(tmp_path, ["Designator", "Value", "Footprint"], ["R1", "10k", R], ["R2", "22k", R], ["R3", "R2", R], ["C5", "C1", C], ["C1-C4", "100nF", C], ["R4", "R47", R])
+    assert {i["name"]: i["status"] for i in items} == {"RES-0603-10k": "ready", "RES-0603-22k": "ready", "RES-0603-R2": "held", "CAP-0603-C1": "held", "CAP-0603-100nF": "ready",
+                                                       "RES-0603-R47": "ready"}, [(i["name"], i["status"], _why(i)) for i in items]
+    assert ["only repeats another line's designator" in _why(i) for i in items if i["status"] == "held"] == [True, True], [_why(i) for i in items]
+    # 0.47 ohm on a board with an R47, when the part number says so too; a terminal's name is not looked at
+    lines = [{"designator": "R1-R60", "value": "10k"}, {"designator": "R70", "value": "R47", "mpn": "RL1206FR-070R47L"}, {"designator": "J1", "value": "R47"}, {"designator": "X1", "value": "R2"}]
+    assert SP.drop_own_designators([dict(ln) for ln in lines]) == lines
+    assert "begins with another line's" in SP.drop_own_designators([{"designator": "R1"}, {"designator": "R2", "value": "R1 1%"}])[1]["bom_hold"]
+
+
 # ---- BOM-14: a description that names another kind of part -------------------------------------------------------
 
 @lite
@@ -198,12 +211,13 @@ def test_an_undecided_value_or_part_is_held(tmp_path):
     for value, desc, mpn in [("10k TBD", "", ""), ("10k (TBD)", "Resistor", ""), ("10k", "Resistor TBC", ""), ("10k T.B.D.", "", ""),
                              ("1230", "RESISTOR 0603 VALUE TO BE DETERMINED", ""), ("10k", "Resistor, to be confirmed", ""),
                              ("10k select on test", "", ""), ("10k", "10k 1% selected in test", ""), ("10k", "value not yet decided", ""),
+                             ("10k??", "", ""), ("10k", "provisional value", ""), ("10k (provisional)", "", ""), ("10k", "Resistor, value still open", ""), ("10k", "value is open", ""),
                              ("10k TBD", "", "RC0603FR-0710KL"), ("TBD", "", "RC0603FR-0710KL"), ("10k", "to be determined", "RC0603FR-0710KL")]:
         status, _, why = _one(tmp_path, value, desc=desc, mpn=mpn)
         assert status == "held" and "not decided" in why, (value, desc, mpn, status, why)
         assert why.count("not decided") == 1, why                         # said once, by one of the two routes
     # a lost ohm sign ('10k?', a real file), a part still to be bought and ordinary words are no undecided value
-    for value, desc, mpn in [("10k?", "", ""), ("10k", "Resistor; to be selected", ""), ("10k", "", "RC0603FR-0710KL"),
+    for value, desc, mpn in [("10k?", "", ""), ("10k", "Resistor ???? 1%", ""), ("10k", "Resistor; to be selected", ""), ("10k", "", "RC0603FR-0710KL"),
                              ("10k", "tested, confirmed on the test bench", ""), ("10k", "Resistor for the test input", "")]:
         assert _one(tmp_path, value, desc=desc, mpn=mpn)[0] == "ready", (value, desc, mpn, _one(tmp_path, value, desc=desc, mpn=mpn))
 

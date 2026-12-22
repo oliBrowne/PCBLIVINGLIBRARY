@@ -532,7 +532,7 @@ def several_values(cat, value):
     ±0.25pF'), a rating, a chip size, a count ('3 x 22uF'), the same value written twice ('100nF (0.1uF)', '104
     100nF'), a designator in a note, a part number, a bead's resistance and a thermistor's B constant are no second
     value."""
-    from .kicad_index import short_units, split_value
+    from .kicad_index import short_units, split_value, two_readings
     from .librarian import passive_value
     from .mpn_decode import _eia
     kind = {"Resistors": "R", "Capacitors": "C", "Inductors": "L"}[cat]
@@ -553,6 +553,9 @@ def several_values(cat, value):
         return any(abs(a - b) <= 1e-6 * max(abs(a), abs(b), 1e-15) for a in xs for b in ys)
     size = lambda tok: tok in IMPERIAL or tok in METRIC or "0" + tok in IMPERIAL
     toks = [x for x in (tok.strip(".,") for tok in _SPLIT.split(_BETWEEN.sub(" ", _GLUE_UNIT.sub("", t)))) if x]
+    m = re.search(r"(?<![\w.,])(\d+),(\d+)(?![\d.,])", t)     # '120,10k': no value has four digits, so no decimal comma
+    if m and len((m.group(1) + m.group(2)).strip("0")) > 3 and not two_readings(t[m.start():]):
+        return m.group(1), re.split(r"[\s;/(]", t[m.start(2):])[0]
     r47 = bool(re.match(r"R\d", t))                       # 'R47' is a value when the cell starts with one, else a designator
     vals = [(x, read(x)) for i, x in enumerate(toks) if (r47 or not re.fullmatch(r"R\d+", x))
             and not (i and re.fullmatch(r"[2-5]\d{3}[kK]", x))]                       # 'NTC 10k 3950K'
@@ -584,14 +587,25 @@ def several_values(cat, value):
 def drop_own_designators(lines):
     """A resistor's, capacitor's or inductor's Value that only repeats the line's own designators is a field nobody
     filled: 'R2' on R2 is not 0.2 ohm (audit 2026-12-21; the part number cell has the same rule). It is emptied and the
-    line held, in place; 'R2 1%' on R2 can be either, so it is held as typed. 'R47' on R5 stays 0.47 ohm."""
+    line held, in place; 'R2 1%' on R2 can be either, so it is held as typed, and so is 'R2' on R3 when another line is
+    R2 (of the public BOMs' 190,000 lines six, none a value). 'R47' on R5 of a board with no R47 stays 0.47 ohm."""
     from .bom_triage import _part_kinds, ref_keys
+    from .kicad_index import parse_value
+    from .mpn_decode import decode
+    rcl, every = {"Resistors", "Capacitors", "Inductors"}, None
     for ln in lines:
         value, refs = (re.split(r"[\s,;/|]+", str(ln.get(f) or "").strip().upper()) for f in ("value", "designator"))
-        if set(_part_kinds(value[0])) & {"Resistors", "Capacitors", "Inductors"} and value[0] in {*refs, *ref_keys(ln.get("designator"))}:
-            alone = set(value) <= {*refs, *ref_keys(ln.get("designator"))}
+        if not set(_part_kinds(value[0])) & rcl:
+            continue
+        own = {*refs, *ref_keys(ln.get("designator"))}
+        every = {r.upper() for x in lines for r in ref_keys(x.get("designator"))} if every is None else every
+        said = decode(str(ln.get("mpn") or ""))                       # ('R47' beside a part number of 0.47 ohm is a value)
+        if value[0] in own or value[0] in every and set(_part_kinds(ln.get("designator"))) & rcl and not (
+                said and abs(said["value"] - (parse_value(value[0]) or 0)) <= 1e-6 * said["value"]):
+            alone = set(value) <= own
             ln["bom_hold"] = "; ".join(x for x in (ln.get("bom_hold"), (
-                f"the Value {str(ln['value'])[:40]!r} {'only repeats' if alone else 'begins with'} the line's designator, so it "
+                f"the Value {str(ln['value'])[:40]!r} {'only repeats' if alone or len(value) == 1 else 'begins with'} "
+                f"{'the' if value[0] in own else 'another'} line's designator, so it "
                 "is not clear as a value: write the part's value in the BOM")) if x)
             if alone:
                 ln["value"] = ""
@@ -758,7 +772,7 @@ def thousands_point(value, designator):
 # mark: '10k?', a lost ohm sign in a real file; '; to be selected', a value whose maker is still open)
 _UNDECIDED = re.compile(r"(?i)(?<![A-Za-z0-9])(?:T\.?B\.?[ACD]|to be (?:determined|decided|defined|confirmed|specified|calculated)|"
                         r"select(?:ed)?[ -](?:on|at|in|by|during)[ -]test(?:ing)?|not (?:yet )?(?:determined|decided|defined)|"
-                        r"undecided|undetermined)(?![A-Za-z0-9])")
+                        r"undecided|undetermined|(?:provisional|preliminary|tentative) value|(?:value|part) (?:is |still )*open|still open)(?![A-Za-z0-9])")
 
 
 def undecided(text):
@@ -773,12 +787,14 @@ def value_hold(cat, value, description=""):
     not decided. A resistor, capacitor or inductor: a number with a word after it that begins like a multiplier
     nothing read ('10 kFoo', '0.1 uF50V'), or more than one value (several_values): only the first was ever read."""
     from .kicad_index import parse_value, short_units, unread_multiplier
+    rcl = cat in ("Resistors", "Capacitors", "Inductors")
     for name, text in (("Value", value), ("Description", description)):
-        mark = undecided(text)
+        open_ = re.search(r"\?\?|(?i:provisional)", str(text)) if rcl and name == "Value" else None      # ('10k?': a lost ohm sign)
+        mark = undecided(text) or open_ and open_.group(0)
         if mark:
             return (f"the BOM line's {name} {str(text).strip()[:60]!r} says {mark!r}: the value or the part is not "
                     "decided; write the one it has")
-    if cat not in ("Resistors", "Capacitors", "Inductors"):
+    if not rcl:
         return None
     text = short_units(value).strip()
     said = f"the BOM line's Value {str(value).strip()[:60]!r}"
