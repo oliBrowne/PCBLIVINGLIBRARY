@@ -391,6 +391,8 @@ def plan(lines, triage=None, models=None, root=None, rules=None, prior=None):
                 items[-1]["bom_notes"] = list(df.attrs["notes"][row["Part Number"]])
             if df.attrs.get("holds", {}).get(row["Part Number"]):    # lines that disagree on what is built: held
                 items[-1]["bom_holds"] = list(df.attrs["holds"][row["Part Number"]])
+            if df.attrs.get("typed", {}).get(row["Part Number"]):    # words where the part number goes: the release
+                items[-1]["mpn_cell"] = list(df.attrs["typed"][row["Part Number"]])           # check quotes them
             why = df.attrs.get("unstorable", {}).get(row["Part Number"])
             if why:                            # a name Altium can't store: this part is held, the others go on
                 items[-1]["name_problems"] = [why]

@@ -36,9 +36,9 @@ the broken file, not the .PcbLib.
 | geometry-minor | pad size within tolerance, rect to rounded rect, mask/paste margins (also footprint-wide), courtyard, through-hole copper on the inner layers (`*.Cu` / `F&B.Cu`), footprint type (SMD / through hole), pad fabrication property, pad pin function, 3D model added / removed / height; a pin end moved (where a wire meets the pin: wires in placed schematics may need moving); power pins of one net and type that no longer share a pin end (each now needs its own wire); the number of display modes (body styles, such as a De Morgan view) added or removed; the last two are a warn whatever the policy says | warn |
 | cosmetic | silkscreen, fab drawing, texts, symbol graphics, pin length or position that leaves the pin end where it was, a visible signal pin's name written another way (RESET# = ~{RESET}), the value written another way (only spacing and case when it is not read as a number), other fields; the text a `.SchLib` symbol carries itself (its description, comment, designator prefix, Value and other parameters: they come from the source symbol, and ecadlib changes them itself when you pick another symbol style or refresh a part, so a change there passes and is recorded as a new revision) | pass |
 
-Some values ecadlib cannot read as a number, such as `47kR`, `1E4`, `1uFd`, `C 1uF` or a colour. When either side is
+Some values ecadlib cannot read as a number, such as `1E4`, `1uFd`, `C 1uF` or a colour. When either side is
 one of these, the text is all there is to compare. Any other text is then an identity change, even when the MPN stays
-the same: `10k` -> `47kR` is held. Only spacing and case are ignored (`10 k` = `10K`). A comma before exactly three
+the same: `10k` -> `1E4` is held. Only spacing and case are ignored (`10 k` = `10K`). A comma before exactly three
 digits reads two ways: `100,000nF` is 100 nF with a decimal comma and 100 uF with a thousands separator. A change to
 or from such a value is an identity change when the two values differ under either reading.
 

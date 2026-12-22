@@ -95,6 +95,17 @@ EXAMPLES = {
     "fields.other": "fields: something new about a field",
     "fields.no_datasheet": "fields: no datasheet link",
     "fields.no_description": "fields: Description is empty",
+    "bom.value_unclear": "fields: Manufacturer Part Number is empty: the BOM line's Value '10k, 22k' names more than one "
+                         "value ('10k' and '22k'): one part has one value; write the one it has, or give each value its own line",
+    "bom.designators": "verify: BOM line R1: designator R1 is on another line too, with the Value '22k' instead of '10k': one "
+                       "of the two lines is wrong; fix the BOM",
+    "bom.two_columns": "verify: BOM line R1: the BOM line's Value names more than one value: 'Old Value' says '10k' and 'New "
+                       "Value' says '47k': leave the right one, or name its column in [bom.columns]",
+    "bom.part_number_cell": "fields: Manufacturer Part Number: the part number cell says 'Tantalum', which is no part number and "
+                            "more than the name of a plain capacitor; with no part number the part is not released as a generic "
+                            "one; give its part number",
+    "bom.number_in_value": "fields: Manufacturer Part Number is empty: the Value says 'LM358DR': if that is the part's number, "
+                           "put it in the part number column",
     "fields.empty": "fields: Manufacturer is empty",
     "verify.lost_copper": "verify: footprint SMA_Molex_EdgeMount: copper not written to the .PcbLib (B.Cu x2); draw it in Altium or "
                           "choose another footprint",

@@ -14,7 +14,7 @@ import pandas as pd
 
 from .altium_lib import file_stem, lib_name, not_cp1252, storable
 from .bom_triage import placeholder_mpn, ref_keys
-from .kicad_index import norm_mpn, package_of, parse_value, two_readings
+from .kicad_index import CHIP_CODES, norm_mpn, package_of, parse_value, two_readings
 
 PLAIN_VALUE = re.compile(r"(\d+(?:[.,]\d+)?\s*[pnuµμmkKMGR]?|\d+[pnuµμmkKMGR]\d+)\s*(?:F|H|Ω|R|ohms?)?", re.I)   # '4k7',
                                                                   # '100nF': only a value (not '100nF 50V')
@@ -86,22 +86,34 @@ def description_value(desc, cat):
 
 
 def description_values(desc, cat):
-    """Every value description_value reads in a description: {(category, value '%.6g'): its spelling}."""
+    """Every value description_value reads in a description: {(category, value '%.6g'): its spelling}. A comma between
+    digits is a decimal one ('4,7k'; '0603,10k' is two cells), and '4,700PF' and '4 700 pF' are 4.7 pF or 4.7 nF: both."""
     from .librarian import passive_value
-    toks = [t for t in re.split(r"[\s,;/()\[\]]+", str(desc or "")) if t]
+    from .stdparts import CAPITAL_M
+    toks = []
+    text = re.sub(r"(?<![\w.,])[1-9]\d{0,2}(?:[ \u00a0]\d{3})+(?!\d)", lambda m: re.sub(r"\s", "\ue000", m.group(0)), str(desc or ""))
+    for t in re.split(r"[\s;/()\[\]]+|(?<!\d),|,(?!\d)", text):
+        while re.match(r"(?:\d{4,}|\D[^,]*),", t):
+            head, _, t = t.partition(",")
+            toks.append(head)
+        m = re.match(r"\d+,\d+", t)                                  # ('10,22k': no value has four digits)
+        toks += [t] if t and not (m and len(m.group(0).replace(",", "").strip("0")) > 3 and not two_readings(t)) else []
     cats = (cat, "Resistors") if cat == "Inductors" and _BEAD.search(str(desc or "")) else (cat,)
     found = {}
     for i, t in enumerate(toks):
-        if re.fullmatch(r"\d+(?:\.\d+)?", t) and i + 1 < len(toks) and _UNIT_WORD.fullmatch(toks[i + 1]):
+        if re.fullmatch(r"\d+(?:[.,]\d+|(?:\ue000\d{3})+)?", t) and i + 1 < len(toks) and _UNIT_WORD.fullmatch(toks[i + 1]):
             t = f"{t} {toks[i + 1]}"
-        for c in cats:
-            raw = t.replace(" ", "")
-            v = passive_value(raw, c)
-            if v is None and c != "Resistors":                        # '0.1UF', '4.7UH': BOM capitals
-                v = passive_value(raw.lower(), c)
-            if v is not None:
-                found.setdefault((c, f"{v:.6g}"), t)
-                break
+        m = re.match(r"\d{1,3}(?:\ue000\d{3})+", t)                # ('10 000 ohm'; '4 700 ohm' can be two numbers too)
+        reads = two_readings(t) or [t.replace("\ue000", "")] + ([t[m.end() - 3:]] if m and t[m.end() - 3:m.end()] != "000" else [])
+        for t in reads if not CAPITAL_M.search(t) or cat == "Inductors" else ():     # ('5MOHM': milli or mega)
+            for c in cats:
+                raw = t.replace(" ", "")
+                v = passive_value(raw, c)
+                if v is None and c != "Resistors":                    # '0.1UF', '4.7UH': BOM capitals
+                    v = passive_value(raw.lower(), c)
+                if v is not None:
+                    found.setdefault((c, f"{v:.6g}"), t)
+                    break
     return found
 
 
@@ -357,6 +369,19 @@ def _fields_differ(key, a, b):
     return re.sub(r"[\s-]", "", a).casefold() != re.sub(r"[\s-]", "", b).casefold()
 
 
+# 'R40A' is no unit of R40 on a resistor, and 'C1-6' may be C1 of a panel's sixth board: neither is the designator itself
+_NOT_ITSELF = re.compile(r"(?i)(?<![A-Z0-9])[A-Z]+\d+(?:[A-Z]|[A-Z]?-\d+[A-Z]?)(?![A-Z0-9])")
+
+
+def _two_values(cat, a, b):
+    """The Values of two lines read as two different quantities of a resistor, capacitor or inductor (10k and 22k; not a
+    value and a chip size or a word): both lines cannot be right about one designator."""
+    from .stdparts import _line_value
+    kind = {"Resistors": "R", "Capacitors": "C"}.get(cat)
+    x, y = (None if str(v).strip() in CHIP_CODES else _line_value(v, kind) if kind else parse_value(v) for v in (a, b))
+    return x is not None and y is not None and abs(x - y) > 1e-9 * max(abs(x), abs(y))
+
+
 def prior_names(items):
     """{plan item name: {mpn, manufacturer, value, folder, land}} of an existing plan, for to_rows(prior=...)."""
     def par(i, name):
@@ -404,6 +429,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
             except ValueError:
                 pass
     holds, on, told = {}, {}, {}             # told: {part: {column: (cell, BOM line)}} of its lines with no MPN
+    typed = {}                               # {part: what its part number cells hold that is no part number}
     unread = {}                              # {part: [(BOM line, why it is no generic chip or None)]} of the same lines
     out, seen, renamed, same_value, canon, first, notes, unstorable = {}, {}, {}, {}, {}, {}, {}, {}
     # a name already in the plan stays with its part (SYS-1): when the part released under it is still in the BOM, a
@@ -516,13 +542,21 @@ def to_rows(lines, triage=None, rules=None, prior=None):
         row, des = out[cat][-1], ln.get("designator", "") or "?"
         notes.setdefault(pn, []).extend(bad)
         if not ln.get("dnp"):
+            named = ref_keys(_NOT_ITSELF.sub(" ", ln.get("designator", "")))
             for r in ref_keys(ln.get("designator", "")):
-                on.setdefault(r, {}).setdefault(pn, des)
+                on.setdefault(r, {}).setdefault(pn, (des, cat if r in named else "", ln.get("value", "")))
         if ln.get("digikey") and ln.get("bom_note"):   # a DigiKey number in the MPN column: say so in the review
             notes.setdefault(pn, []).extend(n for n in ln["bom_note"].split("; ") if "order number" in n)
         if ln.get("bom_hold"):                  # a row read_bom could not read as the header says (shifted cells)
             holds.setdefault(pn, []).append(f"BOM line {des}: {ln['bom_hold']}")
+        if row["Manufacturer Part Number"] or cat not in ("Resistors", "Capacitors"):   # a Value not read whole is a slip
+            from . import stdparts as SP        # on a line with a part number too (one with none: generic_passive_hold)
+            why = SP.value_hold(cat, ln.get("value", ""), ln.get("description", ""))
+            if why:
+                holds.setdefault(pn, []).append(f"BOM line {des}: {why}")
         if not row["Manufacturer Part Number"]:
+            if ln.get("mpn_cell"):
+                typed.setdefault(pn, []).append(ln["mpn_cell"])
             # 2026-11-23 review (a6 finding 4): lines with no part number become one part on value and footprint
             # alone. Every other cell they have but designator and quantity, mapped to a field or not, has to say
             # the same (a Color column's red and green, Tolerance 1% and 5%, Voltage 16V and 50V, another maker,
@@ -617,6 +651,18 @@ def to_rows(lines, triage=None, rules=None, prior=None):
                 notes.setdefault(pn, []).append(
                     f"designator {r} is on the BOM lines of two parts ({pn} and {', '.join(others[:5])}"
                     f"{' ...' if len(others) > 5 else ''}): one board position holds one part; check the BOM")
+    passive, asked = ("Resistors", "Capacitors", "Inductors"), set()
+    for r, parts in sorted(on.items()):         # ... and with two values (R1 10k, R1 22k), neither line can be trusted
+        if len(parts) < 2 or tuple(parts) in asked:             # (a header and its shunt, an IC and its socket, two
+            continue                                            # makers of one value share a position rightly: a note)
+        asked.add(tuple(parts))
+        for pn, (des, kind, value) in parts.items():
+            two = next((v for d, k, v in parts.values() if kind in passive and k == kind and _two_values(kind, value, v)), None)
+            if two is not None and len(holds.get(pn, ())) < 5:
+                holds.setdefault(pn, []).append(f"BOM line {des}: designator {r} is on another line too, with the Value {two!r} instead of "
+                                                f"{value!r}: one of the two lines is wrong; fix the BOM")
+                notes[pn] = [n for n in notes[pn] if not n.startswith(f"designator {r} is on the BOM lines ")]   # said once
+                print(f"  warning: {holds[pn][-1]}", file=sys.stderr)
     notes = {k: list(dict.fromkeys(v)) for k, v in notes.items() if v}
     for v in notes.values():
         for n in v:
@@ -627,6 +673,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
         df.attrs["kicad_fp"] = renamed
         df.attrs["unstorable"] = unstorable
         df.attrs["notes"] = notes               # {Part Number: [BOM conflicts, renamed characters]}
+        df.attrs["typed"] = {k: list(dict.fromkeys(v)) for k, v in typed.items()}
         df.attrs["holds"] = {k: list(dict.fromkeys(v)) for k, v in holds.items()}   # {Part Number: [BOM conflicts
         # that hold the part]}: altium365.plan -> item bom_holds -> release check
     return res

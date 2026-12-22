@@ -1469,19 +1469,15 @@ def _search_confirms(row, built, diode, kind):
     return _names_built(row.get("src_description"), built, diode, kind)
 
 
-_NO_PART_NUMBER = re.compile(r"(?i)[RCLDF]?[_ ]?\d{4,5}(?:[_ ]?\d{4}(?:M|Metric)?)?")     # '0603', 'R_0603', 'C0402_1005Metric'
-
-
 def _no_part_number(mpn, item, ln):
-    """True when the Manufacturer Part Number cell holds no maker's number: the line's own footprint text again, a
-    word with no digit ('RED', 'TestPoint', 'Polyfuse'), a bare size code ('0603', 'R_0603'), KiCad's generic
-    connector name ('Conn_01x04'). Nothing can look such a line up; like a line with no part number, the BOM is all
-    there is. (A number that is also the line's Value is still a part number: ICs are written that way.)"""
-    m = str(mpn or "").strip().casefold()
+    """True when the Manufacturer Part Number cell holds no maker's number (bom_triage.no_part_number: a word with no
+    digit, a size code, a generic symbol's name) or the line's own footprint text again. Nothing can look such a line
+    up; like a line with no part number, the BOM is all there is. (A number that is also the line's Value is still a
+    part number: ICs are written that way.)"""
+    from .bom_triage import no_part_number
+    m = str(mpn or "").strip()
     same = [str(t or "").strip().casefold() for t in (ln.get("footprint"), (item.get("footprint") or {}).get("kicad"))]
-    same += [t.split(":")[-1] for t in same]
-    return not m or not re.search(r"\d", m) or m in [t for t in same if t] or bool(_NO_PART_NUMBER.fullmatch(m)) \
-        or bool(re.fullmatch(r"conn_\d\dx\d\d\w*", m))
+    return bool(no_part_number(m)) or m.casefold() in {x for t in same if t for x in (t, t.split(":")[-1])}
 
 
 def _bom_package_text(item, ln, diode, kind):
@@ -5832,13 +5828,13 @@ def passive_value(raw, cat):
     """A BOM value in the part type's own unit ('10kΩ', '100nF', '600R' is no inductance) or bare with a prefix only
     that type uses ('10k' resistor, '100n' cap, '4.7u' cap / inductor) -> float, else None: a bare number or EIA code
     ('104', '1002', '0.1') and another unit ('3.3V', '600R@100MHz' bead, '2A') are no value of it."""
-    from .kicad_index import parse_value
+    from .kicad_index import read_value
     if METRIC_SIZE_MARK.fullmatch(str(raw).strip()):   # '0603M', '1608M': a metric chip size, not 603 / 1608 megohm
         return None
-    v, u = parse_value(raw, with_unit=True)
-    unit, prefixes = OWN_UNIT[cat]
-    m = re.match(r"\d+(?:[.,]\d+)?\s*(\D)", raw)
-    return v if v is not None and (u == unit or not u and m and m.group(1) in prefixes) else None
+    v, used, u, _ = read_value(raw)
+    unit, prefixes = OWN_UNIT[cat]                     # (used: the multiplier the number was read with, never just the
+    return v if v is not None and (u == unit or not u and used and used in prefixes   # next letter: '10 kOm' was 10)
+                                   and str(raw)[:1].isdigit()) else None
 
 
 _BARE_OHMS = re.compile(r"(\d+(?:\.\d+)?)((?:\s*(?:±|\+/-)?\s*\d+(?:\.\d+)?\s*%)?(?:\s+\d+(?:/\d+|\.\d+)?\s*m?W)?)")
@@ -5949,6 +5945,8 @@ def passive_description(item, st, ln):
         _named_land((st.get("footprint") or {}).get("source")))) if p), "")
     f = RU.line_fields(dict(ln, value=raw), cat, pkg)
     value = RU.fmt_number(v, cat, "si_unit") + ("Ω" if cat == "Resistors" else "")
+    if two_readings(raw):                                           # '4,700 pF' is held, 4.7 pF or 4.7 nF: as the BOM has it
+        value = re.match(r"[\d,\s]+\w*", raw).group(0)
     return " ".join(x for x in (f["cat3"], value, f["tolerance"], f["voltage"], f["dielectric"],
                                 f["power"], pkg) if x)
 
@@ -6259,6 +6257,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             sources.insert(sources.index("datasheet"), "standard")
     from . import timing as TI                       # wall time per step (timing.jsonl, `ecadlib status`)
     t_run = time.time()
+    log(f"  BOM: {T.columns_note(lines, mapping)}")
     log(f"  BOM: {len(lines)} lines; looking them up in your libraries and the part sources (triage) ...")
     index = KiCadIndex(libs, generated=generated)    # generated: those of libs that are the workspace's own footprints
     from . import plugins as PL                      # providers: None = [providers] order, else P.DEFAULT_ORDER
