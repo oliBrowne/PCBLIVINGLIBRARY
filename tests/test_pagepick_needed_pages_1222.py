@@ -112,3 +112,63 @@ def test_the_lands_figure_on_the_page_after_its_text():
              7: "7.62 0.300 16.76 0.660 2.54 0.100 TYP 8X\nFigure 8. Small outline package footprint",
              3: "Pin description. " + PROSE, 8: "10 Package outline 7.62 0.300. " + PROSE}
     assert {6, 7} <= set(_pick(14, pages, "ACME7002DP"))
+
+
+# ---- found by the independent review of the same day
+def test_a_package_typed_in_lower_case_is_a_package():
+    for hint, want in (("to-220", "TO220"), ("to-252-3", "TO252"), ("to-263", "TO263"), ("to220", "TO220"), ("to-92", "TO92")):
+        assert R.package_tokens(hint) == R.package_tokens(hint.upper()) == {want}, hint
+    assert R.package_tokens("sot-23 to-236") == {"SOT23", "TO236"}
+    for prose in ("2.7 to 5 V", "from -5 to -3 V", "3-to-8 line decoder", "connect resistor to5 IN-", "1 to\n8"):
+        assert R.package_tokens(prose) == set(), prose
+    pages = {3: "Pin configuration (top view) TO-220 TO-263 1 IN 2 GND 3 OUT",
+             10: "TO-220 package outline Dim. mm Min. Max. A 4.40 4.60 A1 0.61 0.88",
+             12: "TO-263 package outline Dim. mm Min. Max. A 4.40 4.60 A1 0.03 0.23", 13: "TO-263 recommended footprint 9.75 12.2"}
+    assert _pick(20, pages, "AB7805", "to-263") == _pick(20, pages, "AB7805", "TO-263")
+    assert {3, 12, 13} <= set(_pick(20, pages, "AB7805", "to-263", budget=4))
+
+
+def test_a_pin_table_shared_by_packages_is_kept_for_a_slash_code():
+    table = "TABLE 1-2: PINOUT I/O DESCRIPTIONS Pin Number Pin Name Pin Type Buffer Type Description PDIP, SOIC QFN, UQFN 2 27 RA0"
+    pages = {p: table for p in range(15, 20)}
+    pages.update({6: "TABLE 2: PIN SUMMARY\n28-SSOP, SOIC\n28-SPDIP\n28-QFN, UQFN\n2 27 RA0 AN0",
+                  30: "Table 10-4 Port Pin Function Priority. The pin functions and pin descriptions are listed in order. Pin Name",
+                  52: "28-Lead Skinny Plastic Dual In-Line (SP) - 300 mil Body [SPDIP] Dimension Limits MIN NOM MAX A1 0.38 mm",
+                  53: "28-Lead Plastic Small Outline (SO) - Wide, 7.50 mm Body [SOIC] Dimension Limits MIN NOM MAX A1 0.10 mm",
+                  56: "28-Lead Plastic Shrink Small Outline (SS) - 5.30 mm Body [SSOP] Dimension Limits MIN NOM MAX A1 0.05 mm"})
+    texts = _doc(60, pages)
+    for mpn, outline in (("XX18F26K22-I/SS", 56), ("XX18F26K22-I/SP", 52)):
+        first, second = R.levels(texts, 6, mpn, mpn, 60)[0][:2]
+        assert outline in first and {6, 15} & set(first), (mpn, first)
+        assert set(range(15, 20)) <= set(second), (mpn, second)
+        assert not any(r["other"] for r in R.page_scores(texts, mpn, mpn)[0][:50])
+    assert R.page_scores(texts, "XX18F26K22-I/SS")[0][52]["other"]         # another package's drawing still is
+    assert not R.page_scores(_doc(12, {4: "Pins are listed in the pin summary tables"}), "ACME12345")[0][3]["pinout"]
+
+
+def test_a_jedec_number_is_no_microchip_package_code():
+    pages = {14: "8-Lead Plastic Dual In-line (P) - 300 mil (PDIP) Units MIN NOM MAX JEDEC Equivalent: MS-001 A1 0.38 mm",
+             19: "8-Lead Plastic Micro Small Outline Package (MS) (MSOP) Units MIN NOM MAX A1 0.05 mm"}
+    rows = R.page_scores(_doc(26, pages), "24XX256-I/MS")[0]
+    assert rows[18]["own"] and rows[13]["other"] and not rows[13]["own"]
+
+
+def test_drawings_of_other_packages_come_all_or_not_at_all():
+    pages = {1: "AB1117 regulator. Devices are available in SOT-223 and DPAK packages. Pin 1 GND",
+             17: "SOT-223 CASE 318H MECHANICAL CASE OUTLINE PACKAGE DIMENSIONS DESCRIPTION: SOT-223",          # an image
+             18: "DPAK-3 6.10x6.54x2.28, 2.29P MECHANICAL CASE OUTLINE PACKAGE DIMENSIONS DPAK-3 6.10x6.54x2.28, 2.29P"}
+    texts = _doc(20, pages)
+    got = R.pick_pages(texts, 6, "AB1117ST33T3G", "TO-261-4")[0]
+    assert {17, 18} <= set(got), got
+    texts[18] = texts[19] = texts[17]                 # too many to send: none
+    assert not {17, 18, 19, 20} & set(R.pick_pages(texts, 6, "AB1117ST33T3G", "TO-261-4")[0])
+
+
+def test_the_ordering_heading_counts_the_leads_a_hint_leaves_out():
+    pages = {10: "Ordering Information\nSOT-23-3 -40 to +85C\nAB2125N-3.3TRG1 GJ7\nSOT-23-5 -40 to +85C\nAB2125K-3.3TRG1 GCG",
+             11: "Package Outline Dimensions Package Type: SOT-23-3 2.820 3.100 2.650",
+             12: "Package Outline Dimensions Package Type: SOT-23-5 2.820 3.020 2.650",
+             14: "Suggested Pad Layout Package Type: SOT-23-3 Z 3.600 G 1.600",
+             15: "Suggested Pad Layout Package Type: SOT-23-5 Z 3.600 G 1.600"}
+    got = _pick(18, pages, "AB2125K-3.3TRG1", "SC-74A, SOT-753", budget=4)       # DigiKey's words for the SOT-23-5
+    assert {12, 15} <= set(got) and not {11, 14} & set(got), got

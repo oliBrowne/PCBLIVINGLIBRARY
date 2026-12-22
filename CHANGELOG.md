@@ -12,8 +12,8 @@ a minor release may change command-line options and file formats.
 - Datasheet page picking: pages a read needs were left out for some makers. A body width in mils ("SOIC 208-mil"), a
   temperature or "to 5 V" is no longer taken for a pin count or package; Vishay's "Recommended Minimum Pads", Murata's
   and ROHM's dimension headings, Microchip's "/SS" package codes, and a land figure on the page after its text are
-  found. On 179 labelled reads, those with every printed page in the first try go from 154 to 173, at the same page
-  count (5.3 pages on average).
+  found. On 188 labelled reads, those with every printed page in the first try go from 157 to 180, at the same page
+  count (5.3 pages on average), and long PDFs are scored a little faster.
 - A right read of a part whose exposed pad is marked Do Not Connect (LTC2942-1) is no longer called incomplete for the
   pin the symbol leaves out on purpose: it asked for another read, which costs money with an API key. A pad named for a
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.

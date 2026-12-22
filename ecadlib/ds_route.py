@@ -75,11 +75,12 @@ CATS = {
                        r"thermal (?:pad areas?|lands?)\b(?=[\s\S]{0,80}?\d\s*(?:mm|mils?)?\s*[x×]\s*\d)|"   # PowerPAD lands in
                        # prose, with a size ("Thermal Land 299 mils x 510 mils", OPA569DWP p19), not layout advice
                        r"recommended (footprint|land|pcb|solder|pad)|recommended minimum pads?|"   # Vishay
-                       r"(?:standard|recommended|reference) land dimensions?|(suggested|recommended) pad layout|"
-                       r"soldering footprint|solder lands|(?<!small )(?<!smallest )(?<!compact )(?<!tiny )(?<!profile )\bfootprint\b|"
+                       r"(?:standard|reference) land dimensions?|(suggested|recommended) pad layout|"
+                       r"soldering footprint|solder lands|\bfootprint\b(?<!small footprint)(?<!smallest footprint)"
+                       r"(?<!compact footprint)(?<!tiny footprint)(?<!profile footprint)|"
                        r"pad layout|soldering pad|焊盘|"
                        r"recommended\s+(?:pcb\s+)?mounting\s+pads?", re.I),   # Panasonic (AQY282GS)
-    "pinout": re.compile(r"pin (configurations?|functions?|descriptions?|assignments?|definitions?)|pinning information|"
+    "pinout": re.compile(r"pin (configurations?|functions?|descriptions?|assignments?|definitions?|summary\b(?! table))|pinning information|"
                          r"\bpinouts?\b|\d-pin diagrams?|lead assignments?|terminal functions?|terminal configuration|signal descriptions?|"   # TI MSP430:
                          r"\(top view\)|top view|引脚", re.I),     # "Table 7-1. Signal Descriptions", the ball-name table
     "ordering": re.compile(r"ordering information|order(ing)? code|orderable|package option addendum|device comparison|"
@@ -157,8 +158,12 @@ def _running_words(texts):
     return {w for w, v in seen.items() if v >= max(3, len(texts) // 2)}
 
 
+_DASH_RX = re.compile("[" + "".join(map(chr, _DASH)) + "]")
+
+
 def norm_text(t):
-    return (t or "").translate(_DASH)
+    t = t or ""
+    return t.translate(_DASH) if _DASH_RX.search(t) else t   # (translate is slow, and most text holds none of them)
 
 
 # an IPC-7351 land name: "SOIC127P1030X265-20M" is a 20-pin SOIC (its 127 is the 1.27 mm pitch, not a pin count:
@@ -203,7 +208,11 @@ def outline_counts(text):
 # ("8-LEAD PLASTIC MSOP -40 \u00b0C to 85 \u00b0C" was a 40-pin MSOP: LTC6655's own drawing, "8-Lead MSOP", was another package's)
 _NOT_COUNT = re.compile(r"(?<![\d.])\d{3}\s?-?\s?MILS?\b|[-+\u00b1]?\s?\d{1,3}\s?[\u00b0\u00ba\u02da]\s?[CF]?|"
                         r"(?<![A-Z0-9])-\s?\d{2}(?=\s?C?\s(?:TO|~)\s?\+?\s?\d)")
-_WORD_TO = re.compile(r"\bto(?=\s?[-+]?\s?\d)")       # "2.7 to 5 V" is no TO-5
+_WORD_TO = re.compile(r"\bto(?=\s+[-+]?\s?\d|\d(?![\d-]))|(?<=\d-)to(?=-\d)")   # "2.7 to 5 V", "connect to5" (a pin number
+                                                      # set beside it) and "3-to-8 line": no TO-5, no TO-8. "to-220" is one
+
+
+_FAM_ANY = re.compile("|".join(sorted(w for w in FAMILY if not any(o != w and o in w for o in FAMILY))) + "|GRID")
 
 
 def package_tokens(text):
@@ -211,6 +220,8 @@ def package_tokens(text):
     without a number ('WSON') gives the family alone, unless the text also numbers it ("LQFP144, 144-lead LQFP" is
     QFP144 only: a family-only token would match every other LQFP)."""
     out = set()
+    if not _FAM_ANY.search((text or "").upper()):     # no package word at all: most lines of a long PDF
+        return out
     up = _NOT_COUNT.sub(" ", _WORD_TO.sub("~", norm_text(text)).upper())
     up = re.sub(r"BALL[\s-]*GRID[\s-]*ARRAY", "BGA", up)   # "256-Pin Micro FineLine Ball-Grid Array"
     up = _IPC_NAME.sub(_ipc_pins, up)
@@ -325,7 +336,7 @@ def slash_code(texts, part):
     if not m:
         return set(), set()
     rx = re.compile(rf"\bLead\b[^\n]{{0,80}}\((?:[A-Z0-9]{{1,4}}, ?)?{m.group(1)}\)", re.I)
-    heads = [ln for t in texts or [] for ln in (t or "").splitlines() if rx.search(ln)]
+    heads = [ln for t in texts or [] if rx.search(t or "") for ln in t.splitlines() if rx.search(ln)]
     toks = {frozenset(package_tokens(ln)) for ln in heads} - {frozenset()}
     return ({m.group(1)} if heads else set()), (set(next(iter(toks))) if len(toks) == 1 else set())
 
@@ -336,8 +347,8 @@ def ordering_counts(texts, part):
     for it, 2026-12-22). {} when two lines disagree."""
     vs, got = mpn_variants(part), []
     for t in texts if vs else ():
-        last = {}
-        for ln in norm_text(t).upper().splitlines():
+        last, t = {}, norm_text(t).upper()
+        for ln in t.splitlines() if any(v in t for v in vs) else ():
             here = outline_counts(ln)
             if any(re.search(rf"(?<![A-Z0-9]){re.escape(v)}(?![A-Z0-9])", ln) for v in vs) and (here or last):
                 got.append(here or last)
@@ -360,8 +371,9 @@ def ordering_codes(texts, part):
     whole = lambda ln: any(re.search(rf"(?<![A-Z0-9]){re.escape(v)}(?![A-Z0-9])", ln) for v in vs)
     exact = any(whole(ln) and package_tokens(ln) for t in texts for ln in norm_text(t).upper().splitlines())
     for t in texts:
-        last = set()
-        for ln in norm_text(t).upper().splitlines():
+        last, t = set(), norm_text(t).upper()
+        one = re.sub(r"\s+", "", t)
+        for ln in t.splitlines() if any(v in one for v in vs) else ():   # (a page without the MPN adds nothing)
             here = package_tokens(ln)
             flat = re.sub(r"\s+", "", ln)
             if whole(ln) if exact else any(v in flat for v in vs):
@@ -784,16 +796,19 @@ def page_scores(texts, part=None, package=None, marks=None):
     each page is in; a page in a "Packaging Information" / "Pin Configuration" chapter scores for it, and a chapter
     titled with a package ("62.5 LQFP100") says which package the page is about, even when the page is a drawing
     with little text."""
+    texts = [norm_text(t) for t in texts]             # once: the functions below then find nothing left to translate
     hint = package_tokens(package or "")
     otoks, codes = ordering_codes(texts, part)
     fx = ordering_facts(texts, part)                  # TI's addendum: this part's package designator (D, NS, PW ...)
     desig = {fx["code"].upper()} if fx and fx.get("code") else set()
     desig |= {c for c in codes if re.fullmatch(r"[A-Z]{1,4}", c)}   # "TXB0101YZP": YZP on the line naming the part
     ktoks, key, sizes = ordering_key(texts, part, hint | otoks)
+    slash = False
     if not (codes or desig or otoks or ktoks):        # no ordering line for the part: its MPN's own package letters
         codes, otoks = slash_code(texts, part)
+        slash = bool(codes) and not hint
         codes = codes or mpn_tail_codes(texts, part)
-    hint_n = outline_counts(package or "") or (ordering_counts(texts, part) if not hint else {})   # "SOT-23-3": the
+    hint_n = outline_counts(package or "") or ordering_counts(texts, part)   # "SOT-23-3": the
                                                       # outline's lead count, which its token drops
     otoks = _agree(hint, otoks, set(re.findall(r"\d+", package or "")))   # ("SOIC-14-16": 14 pins, 16 body; the
     own = hint | otoks | ktoks                        # ordering key is decoded from the MPN itself: it stays)
@@ -828,7 +843,8 @@ def page_scores(texts, part=None, package=None, marks=None):
         ptoks = package_tokens(t)
         if DSBGA_BOX.search(t):                       # TI's old image-only DSBGA drawing: its only text is the size box
             s["drawing"] += 5
-        has_code = any(re.search(rf"(?<![A-Z0-9]){re.escape(c)}(?![A-Z]|\d(?![\dA-Z]))", t.upper()) for c in codes)
+        has_code = any(re.search(rf"(?<![A-Z0-9]){re.escape(c)}(?![A-Z]|\d(?![\dA-Z])|-0\d\d)", t.upper())
+                       for c in codes)                # ("JEDEC Equivalent: MS-001" on a PDIP page is not Microchip's MS)
         s["own"] = bool((own and _tok_match(own, ptoks)) or has_code)
         s["other"] = bool(ptoks) and not s["own"] and bool(own or codes)
         s["solo"] = s["own"] and len(ptoks) <= 1      # names this package and no other
@@ -940,6 +956,8 @@ def page_scores(texts, part=None, package=None, marks=None):
                 s["own"], s["other"], s["solo"] = False, True, False
             if leaves:
                 s["mark"] = " | ".join(leaves)
+        if slash and not (s["drawing"] or s["land"]):   # known from a drawing's heading only: Microchip heads a pin table
+            s["other"] = False                        # shared by the SSOP and the SPDIP "PDIP, SOIC" (PIC18F26K22)
         rows.append(s)
     for i, s in enumerate(rows):                      # image-only drawing pages at the back of the document
         if s["blank"] and first_mech is not None and i > first_mech - 3 and i >= n // 2 and i < n - 1:
@@ -1013,9 +1031,10 @@ def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
     if d is None:
         # every drawing names a package the part's own lines do not (MP1584EN-LF-Z: "SOIC8E" on page 17, "EN" in the
         # ordering text): a few are sent rather than no drawing at all
-        alt = [i for i, r in enumerate(rows) if r["other"] and not r["toc"] and not r["noise"] and r["drawing"] >= 3 and
-               _prints_dims(texts[i])]
-        if len(alt) <= OTHER_MAX:
+        alt = [i for i, r in enumerate(rows) if r["other"] and not r["toc"] and not r["noise"] and r["drawing"] >= 3]
+        if len(alt) <= OTHER_MAX and any(_prints_dims(texts[i]) for i in alt):   # all of them: the
+            # right one may be the image-only page (NCP1117ST33T3G "TO-261-4": the SOT-223 page prints no number, and
+            # the DPAK page alone was sent)
             for i in alt:
                 add(i, "drawing (names another package; no page draws this one)")
     j = best["land"] + 1 if "land" in best else len(rows)   # the land's heading and text on one page, its figure on the
