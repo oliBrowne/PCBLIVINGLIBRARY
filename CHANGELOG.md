@@ -9,6 +9,11 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
+- A right read of a part whose exposed pad is marked Do Not Connect (LTC2942-1) is no longer called incomplete for the
+  pin the symbol leaves out on purpose: it asked for another read, which costs money with an API key. A pad named for a
+  net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
+- A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
+  with that place left out: it stays a failed read.
 - A part number written without its reel or lead-free code (TPS26600PWP, sold as TPS26600PWPR) now gets its package,
   description and datasheet link from DigiKey, Mouser, Nexar and LCSC, and the line says which number they list. Before,
   that answer was only named as a near number and thrown away. Only the listing maker's own packing codes count: a
