@@ -13,9 +13,9 @@ def _read(tmp_path, text):
 
 @lite
 def test_a_value_in_the_mpn_column_does_not_hide_a_part_number_in_another_column(tmp_path):
-    # review 2026-11-25 F1: 'PART' holds the value, the real part (a tantalum) sits in an unread column. Before #300 the
+    # review 2026-11-25 F1: 'MPN' holds the value, the real part (a tantalum) sits in an unread column. Before #300 the
     # value stayed as the MPN (held); after it the line had no MPN and was released as a plain ceramic chip
-    for head, mpn in [("PART,MAN PART NUMBER", "TAJA106K016RNJ"), ("Part,Vendor Part", "T491A106K016AT"),
+    for head, mpn in [("MPN,MAN PART NUMBER", "TAJA106K016RNJ"), ("Part,Vendor Part", "T491A106K016AT"),
                       ("PART,Order Code", "TAJA106K016RNJ")]:
         lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,{head},Manufacturer\nC1,1,10uF,1206,10uF,{mpn},AVX\n")
         assert len(lines) == 1 and lines[0].get("bom_hold"), (head, lines)

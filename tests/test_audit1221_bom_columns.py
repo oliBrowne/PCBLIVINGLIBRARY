@@ -1,0 +1,334 @@
+"""Code audit 2026-12-21, group bom-columns: which column of a BOM means what, and what counts as a part number.
+Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_bom_columns"""
+import json
+
+from ecadlib import bom_triage as BT, librarian as L
+from tests.fixtures_lite import lite
+
+KIBOM = "Row,Description,Part,References,Value,Footprint,Quantity Per PCB,Status,Datasheet\n"
+
+
+def _read(tmp_path, text, name="bom.csv"):
+    p = tmp_path / name
+    p.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+    return BT.read_bom(p)
+
+
+def _plan(tmp_path, text):
+    """The offline librarian's plan for a BOM: {name: (status, part number, value, land, reasons)}."""
+    bom = tmp_path / "bom.csv"
+    bom.write_text(text, encoding="utf-8")
+    L.run(bom, out=tmp_path / "lib", sources=["standard"], offline=True, cache=tmp_path / "cache", log=lambda *a, **k: None)
+    out = {}
+    for i in json.loads((tmp_path / "lib" / "plan.json").read_text(encoding="utf-8")):
+        par = {p["name"]: p["value"] for p in i.get("parameters", [])}
+        out[i["name"]] = (i["status"], par.get("Manufacturer Part Number", ""), par.get("Value", ""),
+                          str((i.get("source") or {}).get("footprint") or "").split(":")[-1],
+                          " | ".join(str(x) for x in i.get("hold_reasons") or []))
+    return out
+
+
+# ------------------------------------------------------------------ BOM-15 / P1: a word or a mark is no part number
+
+def test_what_is_no_part_number():
+    none = ["", " ", "C", "R", "LED", "Fuse", "Polyfuse", "C_Polarized", "D_Zener", "D_Schottky", "Q_NPN_BEC", "Device:D_Zener",
+            "FerriteBead_Small", "R-RESCUE-LION2CELL01C", "Conn_01x03", "HEADER_2x03_PARALLEL", "USB_C_Receptacle_USB2.0",
+            "Res1", "Cap Pol1", "Header 3", ",", ".", "/", "*", "_", "same", "ditto", "std", "unknown", "stock", "Digikey", "LCSC",
+            "yes", "OK", "TRUE", "TBD?", "#N/A", "#REF!", "#NAME?", "#DIV/0!", "#VALUE!", "#BEZUG!", "N/A", "TBD", "-", "generic",
+            "0603", "1206", "R_0603", "C0402_1005Metric", "1608Metric", "SMD0603", "D_SMA", "CP_Elec_6.3x7.7", "SOT-23", "SOT23",
+            "Capacitor_SMD:CP_Elec_6.3x7.7", "L_Bourns-SRN4018", "SOIC-8_3.9x4.9mm_P1.27mm", "TSOT-23-5"]
+    assert [c for c in none if not BT.no_part_number(c)] == []
+    real = ["LM358", "2N7002", "1N4148", "BC847", "SS34", "M7", "D882", "L96", "L7987", "CAP1206", "CAP1188", "SW-420", "SMA6J48CA",
+            "SMBJ5.0A", "LED2001PHR-4A", "BGA2869,115", "TO220-SET", "RAK3172", "ESP32-WROOM-32", "ESP-12E", "TYPE-C-31-M-12",
+            "744043100", "0022232021", "5010", "1715721", "RC0603FR-0710KL", "0603B152K500NT", "R1206-10K", "XC7A35T-1CSG324C",
+            "B2B-XH-A(LF)(SN)", "DE1205-10", "CR0603-JW-103ELF", "MAX232ESE+", "MT48LC16M16A2TG-7E:D"]
+    assert [(c, BT.no_part_number(c)) for c in real if BT.no_part_number(c)] == []
+
+
+@lite
+def test_a_word_or_a_mark_in_the_part_number_cell_is_left_out_and_kept_as_the_library_reference(tmp_path):
+    for cell in ["D_Zener", "Polyfuse", "same", "#N/A", "1206", "D_SMA", "Diode_SMD:D_SMA", "TBD?"]:
+        lines, _ = _read(tmp_path, f"Designator,Value,Footprint,MPN,Description\nD1,SMBJ5.0A,D_SMA,{cell},Zener diode\n")
+        assert not lines[0].get("mpn") and repr(cell) in lines[0]["bom_note"], (cell, lines)
+    lines, _ = _read(tmp_path, "Designator,Value,Footprint,MPN\nD1,SMBJ5.0A,D_SMA,D_Zener\nR1,10k,0603,\"#REF!\"\n")
+    assert lines[0]["libref"] == "D_Zener" and not lines[1].get("libref"), lines      # a mark names no symbol either
+    lines, _ = _read(tmp_path, "Designator,Value,Footprint,MPN,LibRef\nD1,SMBJ5.0A,D_SMA,D_Zener,Zener5V\n")
+    assert lines[0]["libref"] == "Zener5V" and "D_Zener" in lines[0]["bom_note"], lines  # the BOM's own one stays
+    # an ordinary number beside it, a DNP mark, a maker's name and Altium's second number read as before
+    lines, _ = _read(tmp_path, "Designator,Value,Footprint,MPN\nD1,SS34,D_SMA,SS34\nR1,10k,0603,DNP\nR2,10k,0603,Panasonic\n")
+    assert lines[0]["mpn"] == "SS34" and "bom_note" not in lines[0] and lines[1]["dnp"] is True, lines
+    assert "a maker's name or a label" in lines[2]["bom_hold"], lines
+    lines, _ = _read(tmp_path, "Designator,Value,Footprint,Manufacturer Part Number,Manufacturer Part Number 2,Manufacturer 2\n"
+                               "D1,,D_SMA,D_Schottky,SS34,Vishay\n")
+    assert (lines[0]["mpn"], lines[0]["manufacturer"], lines[0]["libref"]) == ("SS34", "Vishay", "D_Schottky"), lines
+
+
+@lite
+def test_a_part_with_a_word_as_its_number_is_held_as_with_an_empty_cell(tmp_path):
+    # each of these was released with the word, the mark or the land's name as its Manufacturer Part Number
+    head = "Designator,Value,Footprint,MPN,Description\n"
+    rows = [("F1", "1A", "Fuse_1206_3216Metric", "Fuse"), ("C1", "10uF", "CP_EIA-3216-18_Kemet-A", "Tantalum capacitor")]
+    for ref, val, fp, desc in rows:
+        for cell in ["", ",", "unknown", "Digikey", "TRUE", "#N/A", "TBD?", "1206", "SMD", fp]:
+            got = _plan(tmp_path, head + f"{ref},{val},{fp},{cell},{desc}\n")
+            assert [v[:2] for v in got.values()] == [("held", "")], (ref, cell, got)
+            assert "Manufacturer Part Number is empty" in list(got.values())[0][4], (ref, cell, got)
+    # the plain resistor and capacitor beside them are generic parts: released, and with no word as their number
+    got = _plan(tmp_path, head + "R1,10k,R_0603_1608Metric,R,Resistor\nC2,100nF,C_0603_1608Metric,SMD,Ceramic capacitor\n")
+    assert sorted(v[:3] for v in got.values()) == [("ready", "", "100nF"), ("ready", "", "10k")], got
+
+
+@lite
+def test_kiboms_part_column_is_the_symbols_name(tmp_path):
+    # KiBoM writes the schematic symbol's name under 'Part' (bb5f5828f7: symbol AOZ1280CI, the part is an ME3121AM6G)
+    text = KIBOM + ("1,Zener diode,D_Zener,D10,SMBJ5.0A,D_SMA,1,,~\n2,Resistor,R,R1 R2,10k,R_0603_1608Metric,2,,~\n"
+                    "3,Resistor,R,R3,4k7,R_0603_1608Metric,1,,~\n4,Unpolarized capacitor,C,C1,100nF,C_0603_1608Metric,1,,~\n"
+                    "5,Polarized capacitor,C_Polarized,C2,10uF,C_1206_3216Metric,1,,~\n"
+                    "6,Buck converter,AOZ1280CI,U1,ME3121AM6G,SOT-23-6,1,,~\n7,ESD diode,USBLC6-2SC6,U2,USBLC6-2SC6,SOT-23-6,1,,~\n"
+                    "8,Buck,LMR51430,U3,LMR51430 500kHz,SOT-23-6,1,,~\n")
+    lines, mapping = _read(tmp_path, text)
+    assert mapping.get("libref") == "Part" and "mpn" not in mapping, mapping
+    assert [l.get("mpn") or "" for l in lines] == ["", "", "", "", "", "", "USBLC6-2SC6", "LMR51430"], lines
+    assert [l["libref"] for l in lines][:6] == ["D_Zener", "R", "R", "C", "C_Polarized", "AOZ1280CI"], lines
+    got = _plan(tmp_path, text)
+    ready = sorted((v[2], v[1], v[3]) for v in got.values() if v[0] == "ready" and v[3][:2] in ("R_", "C_"))
+    assert ready == [("100nF", "", "C_0603_1608Metric"), ("10k", "", "R_0603_1608Metric"), ("4k7", "", "R_0603_1608Metric")], got
+    assert not any(v[0] == "ready" and v[2] in ("SMBJ5.0A", "10uF", "ME3121AM6G") for v in got.values()), got
+
+
+@lite
+def test_a_part_column_of_part_numbers_is_still_read_and_loses_to_every_other_number_column(tmp_path):
+    lines, mapping = _read(tmp_path, "Designator,Part,Value,Footprint\nU1,LM358DR,,SOIC-8\nQ1,BC847,,SOT-23\nD1,LED,red,0603\n")
+    assert mapping["mpn"] == "Part" and [l.get("mpn") or "" for l in lines] == ["LM358DR", "BC847", ""], lines
+    for h in ["manf#", "Manf PN", "Mfr_PN", "Part #", "Part No", "Mfg Part Num", "MANUFACTURER #", "MPN", "PartNumber"]:
+        lines, mapping = _read(tmp_path, f"Description,Part,References,Value,Footprint,{h}\n"
+                                         "Unpolarized capacitor,C_Small,C1,100nF,C_0603_1608Metric,CL10B104KB8NNNC\n")
+        assert mapping["mpn"] == h and lines[0]["mpn"] == "CL10B104KB8NNNC", (h, mapping, lines)
+    lines, mapping = _read(tmp_path, "Designator,Value,Footprint,Part,Manufacturer Ref,Manufacturer\nC1,10uF,1206,10uF,TAJA106K016RNJ,AVX\n")
+    assert (mapping["mpn"], lines[0]["mpn"]) == ("Manufacturer Ref", "TAJA106K016RNJ"), (mapping, lines)
+
+
+@lite
+def test_a_number_in_an_unread_column_beside_kiboms_part_holds_the_line(tmp_path):
+    # the word under 'Part' counted as the line's part number, so the tantalum under PARTNO was never looked at
+    for word in ["C", "C_Small", "Cap", "Capacitor", "C_Polarized"]:
+        lines, _ = _read(tmp_path, "Part,References,Value,Footprint,PARTNO\n"
+                                   f"{word},C1,100uF,C_1206_3216Metric,TAJA107K006RNJ\n")
+        assert not lines[0].get("mpn") and "reads like a part number" in str(lines[0].get("bom_hold")), (word, lines)
+
+
+# ------------------------------------------------------------------ BOM-5 / U7: KiCad's PCB editor writes 'Designation'
+
+KPCB = '"Id";"Designator";"Footprint";"Quantity";"Designation";"Supplier and ref";\n'
+
+
+@lite
+def test_kicads_pcb_editor_bom_has_its_values_under_designation(tmp_path):
+    text = KPCB + ('1;"R1,R2";"R_0603_1608Metric";2;"10k";;;\n2;"C1";"C_0402_1005Metric";1;"100nF";;;\n'
+                   '3;"J1";"PinHeader_1x04_P2.54mm_Vertical";1;"Conn_01x04";;;\n4;"SW1";"SW_SPST";1;"Right angle Tact button";;;\n')
+    lines, mapping = _read(tmp_path, text)
+    assert mapping["value"] == "Designation" and [l["value"] for l in lines][:3] == ["10k", "100nF", "Conn_01x04"], (mapping, lines)
+    got = _plan(tmp_path, text)
+    ready = sorted((v[2], v[1], v[3]) for v in got.values() if v[0] == "ready")
+    assert ready == [("100nF", "", "C_0402_1005Metric"), ("10k", "", "R_0603_1608Metric")], got
+
+
+@lite
+def test_designation_is_the_value_only_when_it_holds_values(tmp_path):
+    for head, cells in [("On Board Designation", ["R1", "C1,C2", "U1"]),                    # 88ef3fbfe7: the designators
+                        ("Désignation", ["Résistance", "Condensateur", "Régulateur"]),      # French: a description
+                        ("Designation", ["R1", "C1", "U1"]),
+                        ("Designation", ["pull-up of the reset pin", "decoupling of U1, close to it", "the main 3.3 V supply here"])]:
+        rows = "".join(f'{r};1;0603;"{c}"\n' for r, c in zip(("R1", "C1", "U1"), cells))
+        lines, mapping = _read(tmp_path, f"Designator;Quantity;Footprint;{head}\n{rows}")
+        assert "value" not in mapping, (head, cells, mapping)
+    rows = "R1;1;0603;10k;4k7\nC1;1;0603;100nF;1uF\n"                                       # a Value column wins
+    for h in ("Value", "Val", "Comment"):
+        lines, mapping = _read(tmp_path, f"Designator;Quantity;Footprint;Designation;{h}\n{rows}")
+        assert mapping["value"] == h and [l["value"] for l in lines] == ["4k7", "1uF"], (mapping, lines)
+    lines, mapping = _read(tmp_path, "Reference;Designation;Vmag\nHD 95086;XO-5;7.4\nWASP-166;HR 472;9.4\nPSR B0633+17;WASP-63;8.1\n")
+    assert "value" not in mapping, mapping                                                  # a star catalogue
+
+
+# ------------------------------------------------------------------ U6: a run says which columns it read
+
+@lite
+def test_a_run_says_which_columns_it_read(tmp_path):
+    bom = tmp_path / "bom.csv"
+    bom.write_text("Ref,Comment,Qty,Tolerance,PartNo,Empty,Unit Price\nR1,10k,1,1%,,,0.01\nU1,LM358,1,,A1,,0.30\n", encoding="utf-8")
+    said = []
+    L.run(bom, out=tmp_path / "lib", sources=["standard"], offline=True, cache=tmp_path / "cache", log=lambda m="", *a, **k: said.append(str(m)))
+    said = [m for m in said if "columns" in m]
+    assert len(said) == 1 and said[0].startswith("  BOM: ") and len(said[0]) < 300, said      # ("  BOM:": shown on a terminal)
+    for t in ("designator from Ref", "value from Comment", "quantity from Qty", "no part number or footprint column", "not read: Tolerance, PartNo, Unit Price"):
+        assert t in said[0], (t, said)
+    assert "Empty" not in said[0], said
+
+
+@lite
+def test_the_line_about_the_columns_stays_short_and_plain(tmp_path):
+    heads = [f"Extra {n}" for n in range(1, 30)]
+    lines, mapping = _read(tmp_path, "Designator,Value,Footprint,MPN," + ",".join(heads) + "\nU1,LM358,SOIC-8,LM358DR," + ",".join("x" * 29) + "\n")
+    said = BT.columns_note(lines, mapping)
+    assert "Extra 8" in said and "Extra 9" not in said and "and 21 more" in said and "\n" not in said, said
+    lines, mapping = _read(tmp_path, 'Designator,Value,"Part\x1b[31m\nNumber",Footprint\nU1,LM358,LM358DR,SOIC-8\n')
+    assert "\x1b" not in BT.columns_note(lines, mapping), BT.columns_note(lines, mapping)
+
+
+# ------------------------------------------------------------------ BOM-7: of two columns that fit, the one whose cells do
+
+@lite
+def test_the_column_whose_cells_look_like_the_field_is_read(tmp_path):
+    # DigiKey's cart export (7 public BOMs): the empty 'Customer Reference' was read, 'Reference Designator' was not
+    head = "Index,Quantity,Part Number,Manufacturer Part Number,Description,Customer Reference,Reference Designator,Backorder\n"
+    for cust in ("", "My resistor"):
+        lines, mapping = _read(tmp_path, head + f'1,2,1276-1188-1-ND,CL21B225KPFNNNE,CAP CER 2.2UF 10V X7R 0805,{cust},"C1, C2",0\n'
+                                                f"2,1,311-20.0KCRCT-ND,RC0805FR-0720KL,RES SMD 20K OHM 1% 1/8W 0805,{cust},R1,0\n")
+        assert mapping["designator"] == "Reference Designator" and [l["designator"] for l in lines] == ["C1, C2", "R1"], (cust, mapping, lines)
+    lines, mapping = _read(tmp_path, "Reference Designator,Description,Manufacturer Part Number,Refdes\nD30 D31,rectifier,1N5408,\nQ1,FET,2N7000,Mosfet2\n")
+    assert mapping["designator"] == "Reference Designator" and lines[0]["designator"] == "D30 D31", (mapping, lines)      # 342d1d24a9
+    lines, mapping = _read(tmp_path, "Ref,Part Name,Part,Value\nU1,Op amp,LM358DR,\nU2,Microcontroller,STM32F103C8T6,\n")
+    assert mapping["mpn"] == "Part" and [l["mpn"] for l in lines] == ["LM358DR", "STM32F103C8T6"], (mapping, lines)
+    lines, mapping = _read(tmp_path, "Designator,Value,Footprint,Package\nR1,10k,,0603\nR2,1k,,0402\n")                   # an empty column
+    assert mapping["footprint"] == "Package" and [l["footprint"] for l in lines] == ["0603", "0402"], (mapping, lines)
+
+
+@lite
+def test_a_column_that_fits_by_its_header_and_its_cells_stays(tmp_path):
+    lines, mapping = _read(tmp_path, "Reference,Value,Refdes\nR1,10k,R9\nTP_5V,x,TP2\n")
+    assert mapping["designator"] == "Reference", mapping
+    lines, mapping = _read(tmp_path, "Designator,MPN,Part Number\nU1,,100-0001\nU2,,100-0002\n")     # an empty MPN column: the
+    assert mapping["mpn"] == "MPN" and not any(l.get("mpn") for l in lines), (mapping, lines)        # maker's number is not known
+    lines, mapping = _read(tmp_path, "Designator,MPN,Part Number\nU1,RC0603FR-0710KL,100-0001\nU2,any,100-0002\nU3,any,100-0003\n")
+    assert mapping["mpn"] == "MPN", mapping
+    lines, mapping = _read(tmp_path, "Designator,Value,Manufacturer,Vendor,Description,Notes\nR1,10k,,Digi-Key,,see U3\n")
+    assert not lines[0].get("manufacturer") and not lines[0].get("description"), (mapping, lines)
+    lines, mapping = _read(tmp_path, "Designator,Value,Supplier and ref\nTP_5V,x,C1525\nJ_PWR,x,C2286\nR1,10k,C1091\n")
+    assert mapping["designator"] == "Designator", mapping
+    p = tmp_path / "own.csv"
+    p.write_text("Customer Reference,Reference Designator,MPN\nmine,R1,RC0603FR-0710KL\nmine,R2,RC0603FR-071KL\n", encoding="utf-8")
+    lines, mapping = BT.read_bom(p, columns={"designator": "Customer Reference"})                    # the user's word wins
+    assert mapping["designator"] == "Customer Reference", mapping
+
+
+@lite
+def test_the_designators_of_both_sides_of_the_board_are_read(tmp_path):
+    for a, b in (("topDesignator", "bottomDesignator"), ("Top Designator", "Bottom Designator")):    # JLCPCB's BOM tool
+        lines, mapping = _read(tmp_path, f'Comment,{a},{b},Footprint\n1uF,"C72,C82","C11,C14",C_0402\n10k,,R5,R_0402\n4k7,R6,,R_0402\n')
+        assert [BT.count_refs(l["designator"]) for l in lines] == [4, 1, 1], lines
+        assert mapping["designator"] == f"{a} + {b}" and not any(l.get("other_cells") for l in lines), (mapping, lines)
+
+
+@lite
+def test_designators_in_a_column_that_is_not_read_are_said(tmp_path):
+    import contextlib, io
+    def said(text):
+        e = io.StringIO()
+        with contextlib.redirect_stderr(e):
+            _read(tmp_path, text)
+        return e.getvalue()
+    two = "Designator,Value,Footprint,,Designator,Value,Footprint\nR1,10k,0603,,R10,100R,0805\nC1,100nF,0603,,C10,1uF,0805\n,,,,C11,10uF,1206\n"
+    assert "column 5 (Designator) holds 3 designators that no line of the BOM has (C10, C11, R10 ...)" in said(two), said(two)
+    assert "holds" not in said("Designator,Value,Refs\nR1,10k,R1\nC1,100nF,C1\n")                    # a copy of the ones read
+    assert "holds" not in said("Designator,Value,Rev\nR1,10k,A1\nC1,100nF,B2\n")
+
+
+# ------------------------------------------------------------------ BOM-9: a second choice is not the part, money no value
+
+@lite
+def test_an_alternates_column_is_not_the_part_number(tmp_path):
+    for alt in ("Alternate Part Number", "Alt MPN", "MPN ALT", "Second Source Part Number", "2nd MPN", "Substitute Part Number", "Replacement MPN"):
+        lines, mapping = _read(tmp_path, f"Designator,Value,Footprint,{alt}\nC1,10uF,1206,TAJA106K016RNJ\n")
+        assert "mpn" not in mapping and "reads like a part number" in lines[0]["bom_hold"], (alt, mapping, lines)
+        lines, mapping = _read(tmp_path, f"Designator,{alt},Manufactuer Primary Part Number\nU1,LM358ADR,LM358DR\n")      # 415afce487
+        assert lines[0]["mpn"] == "LM358DR", (alt, mapping, lines)
+    lines, mapping = _read(tmp_path, "Designator,MPN,Alternate Manufacturer\nU1,LM358DR,Onsemi\n")
+    assert "manufacturer" not in mapping, mapping
+
+
+def test_a_column_of_money_is_not_the_value():
+    for h in ("Insurance Value (pc)", "Value (USD)", "Total Value", "Customs Value", "Stock Value", "Order value"):       # f340671942
+        assert "value" not in BT.map_headers(["Designator", h]), h
+    for h in ("Value", "Val", "Component Value", "Part Value", "Value (ohm)", "Nominal Value", "Comment"):
+        assert BT.map_headers(["Designator", h]).get("value") == h, h
+
+
+# ------------------------------------------------------------------ BOM-12: the separator under notes
+
+NOTES = "".join(f"Note {n}: check the {w} before the board goes out\n" for n, w in enumerate(["jumper", "crystal", "USB plug", "fuse", "wiring"] * 5))
+
+
+@lite
+def test_the_separator_is_found_under_a_page_of_notes(tmp_path):
+    for sep in ("\t", "|", ";", ","):
+        body = "\n".join(sep.join(r) for r in (["Designator", "Value", "Package", "Quantity"], ["R1", "10k", "0603", "1"], ["C1", "100nF", "0402", "1"]))
+        for notes in (NOTES, NOTES.replace(":", ",")):                         # (a comma in every note: two "cells" a line)
+            lines, mapping = _read(tmp_path, notes + body + "\n", "bom.txt")
+            assert set(mapping) == {"designator", "value", "footprint", "qty"} and [l["designator"] for l in lines] == ["R1", "C1"], (sep, mapping, lines)
+            assert [l["footprint"] for l in lines] == ["0603", "0402"], (sep, lines)
+
+
+@lite
+def test_a_markdown_table_reads_without_its_rule(tmp_path):
+    text = "# Annotated BOM\n\n" + NOTES + "\n| Designator | Quantity | Value | Footprint |\n| ---------- | :------: | ----- |---:|\n" \
+           "| C1, C2 | 2 | .1uF | 0603 |\n| R1 | 1 | 10k | 0603 |\n"
+    lines, mapping = _read(tmp_path, text, "bom.md")
+    assert [(l["designator"], l["value"]) for l in lines] == [("C1, C2", ".1uF"), ("R1", "10k")], (mapping, lines)
+
+
+@lite
+def test_an_ordinary_files_separator_stays(tmp_path):
+    for text in ("Designator,Value,Description\nR1,10k,RES; 1%; 0603\nR2,1k,RES; 1%; 0603\n",
+                 "Designator;Value;Description\nR1;4,7k;RES 1%, 0603\nR2;1,5k;RES 1%, 0603\n",
+                 'Designator\tValue\tDescription\n"R1, R2, R3"\t10k\tRES, 1%, 0603\n"R4, R5, R6"\t1k\tRES, 1%, 0603\n',
+                 "Comment,Designator,Footprint\n100nF,C1|C2|C3,0402\n1uF,C4|C5|C6,0402\n10k,R1|R2|R3,0402\n"):
+        lines, mapping = _read(tmp_path, text)
+        assert {"designator", "value"} <= set(mapping) and lines[0]["value"] in ("10k", "4,7k", "100nF"), (text, mapping, lines)
+
+
+# ------------------------------------------------------------------ small items: headers that say what they are, and what is left out is said
+
+@lite
+def test_eagles_own_partlist_has_its_designators_under_part(tmp_path):
+    # f840ed9a93: 'JTAG' and 'SUPPLY9' are EAGLE designators too: the header says what 'Part' is, not four cells of five
+    lines, mapping = _read(tmp_path, "Part,Value,Device,Package,Library,Sheet\nJTAG,,20021221-00010C4LF,20021221-00010C4LF,fci,1\n"
+                                     "U2,23K256-I/SN,23K256-I/SN,SOIC127P600X175-8N,23K256-I_SN,1\nSUPPLY9,MAIN,AK500/2,AK500/2,con-ptr500,1\n")
+    assert mapping["designator"] == "Part" and "mpn" not in mapping and [l["designator"] for l in lines] == ["JTAG", "U2", "SUPPLY9"], (mapping, lines)
+    lines, mapping = _read(tmp_path, "Part,Value,Device,Package,MPN\nJTAG,,PINHD-2X5,2X05,\nAUDIO,,MAX98357,TQFN-16,MAX98357AETE+T\n")
+    assert (mapping["designator"], mapping["mpn"]) == ("Part", "MPN"), mapping
+    lines, mapping = _read(tmp_path, "Part,Description,Device\nLM358DR,op amp,A1\nSTM32F103C8T6,MCU,A2\n")
+    assert mapping["mpn"] == "Part", mapping
+
+
+@lite
+def test_loc_holds_designators_only_when_it_does(tmp_path):
+    lines, mapping = _read(tmp_path, 'Type,loc,Part Number\nResistor,"R3,R9,R18",RC1206FR-071RL\nResistor,R244,ERJ-M1WSF10MU\n')      # 7bb1c793ac
+    assert mapping.get("designator") == "loc" and lines[0]["designator"] == "R3,R9,R18", (mapping, lines)
+    lines, mapping = _read(tmp_path, "Type,loc,Part Number\nResistor,A12,RC1206FR-071RL\nResistor,C3,ERJ-M1WSF10MU\n")                # shelves
+    assert "designator" not in mapping, mapping
+
+
+def test_a_country_or_a_pin_count_is_no_quantity():
+    for h in ("Country", "Country of Origin", "pin_count", "Pin Count", "Accessory_count", "Pad count"):
+        assert "qty" not in BT.map_headers(["Designator", h]), h
+    for h in ("Count", "Qty", "Quantity", "Part count", "Amount"):
+        assert BT.map_headers(["Designator", h]).get("qty") == h, h
+
+
+@lite
+def test_a_chinese_encoded_csv_is_refused_with_the_encoding_named(tmp_path):
+    text = "器件名称,安装位置,元件规格\n电阻器,R1,阻值一百\n电容器,C1,容值一百\n"
+    try:
+        lines, mapping = _read(tmp_path, text.encode("gb18030"))
+        raise AssertionError(f"read: {mapping} {lines}")
+    except BT.NotABom as e:
+        assert "UTF-8" in str(e) + e.hint, (str(e), e.hint)
+
+
+@lite
+def test_a_row_with_text_only_in_an_unread_column_is_said(tmp_path):
+    import contextlib, io
+    e = io.StringIO()
+    with contextlib.redirect_stderr(e):
+        lines, _ = _read(tmp_path, "Designator,Value,Footprint,PARTNO\nR1,10k,0603,\n,,,LM358DR\n")
+    assert len(lines) == 1 and "1 row(s) have text only in columns that were not read" in e.getvalue(), (lines, e.getvalue())
