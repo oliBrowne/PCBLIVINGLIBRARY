@@ -2490,6 +2490,7 @@ class Run:
         if doubt and doubt not in st["verify"]:
             st["verify"].append(doubt)
         self.library_symbol_check(st, item, ln, row)
+        self.sister_land_check(st, item, ln, row)
         self.kicad_land_drawn(st, item, ln, row)              # (last: only a part nothing else holds is asked about)
         self._finish_found(st, row)
         if kind in ("NTC", "PTC", "VAR") and st["footprint"] and st["symbol"]:   # nothing else describes it (a BOM
@@ -2499,6 +2500,35 @@ class Run:
             if size and not str(size).startswith("conflict"):
                 st["found"].setdefault("description", (f"{what}, {size}", "the part number's series and the land built"))
         return st
+
+    def sister_land_check(self, st, item, ln, row):
+        """A symbol of KiCad's matched by its name and a suffix brings the land KiCad drew for the part it is named after.
+        PCA9306DP1,125 got PCA9306DP's (998 replay 2026-12-22): the part search calls both '8-TSSOP', but NXP's ordering
+        table lists one as SOT505-1 and the other as SOT505-2, 0.9 mm narrower over its leads. When the datasheet's tables
+        give the two type numbers different outlines (package_text.sister_outlines), the land is the other type's and the
+        part is held. The suffix alone never holds: most are only a reel's. Asked of a PDF on hand (the name's own check,
+        variant_agrees, has just had it); nothing is downloaded for it."""
+        from . import package_text as PX
+        sym, fp = st.get("symbol") or {}, st.get("footprint") or {}
+        ref, land = str(sym.get("source") or ""), str(fp.get("source") or "")
+        mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()
+        hint = str(st.get("hint_fp") or "").split(":")[-1]
+        if not ref.startswith("kicad:") or not land.startswith(("kicad:", "standard:")) or not mpn or not hint or \
+                hint != land.split(":")[-1] or sym.get("chosen") or fp.get("chosen"):
+            return
+        name = ref.split(":")[-1]
+        if norm_mpn(name) == norm_mpn(mpn) or not norm_mpn(mpn).startswith(norm_mpn(name)):
+            return
+        try:
+            data, link = self.check_only_pdf(item, ln, row, st, mpn, download=False)
+            got = PX.sister_outlines(PX.page_texts(data)[0], name, mpn) if data else None
+        except Exception as e:                         # noqa: BLE001 -- a check that breaks says nothing of the land
+            st["tried"].append(f"kicad: {ref}: its land was not compared with the ordering table ({type(e).__name__}: {e})")
+            return
+        if got:
+            st["verify"].append(f"footprint: {land.split(':', 1)[1]} is KiCad's land for {name} ({got['theirs']}), but the "
+                                f"datasheet lists {mpn} as {got['ours']}, another package (page {got['page']} of {link}): "
+                                f"use the land of {got['ours']}")
 
     def library_symbol_check(self, st, item, ln, row):
         """KiCad's own symbol for this part (taken by its name, asked nothing before 2026-12-22) held against the maker's
@@ -4107,12 +4137,13 @@ class Run:
             st["verify"].append(ask)
         return data, url
 
-    def check_only_pdf(self, item, ln, row, st, mpn):
+    def check_only_pdf(self, item, ln, row, st, mpn, download=True):
         """This MPN's datasheet PDF for a check that can only hold the part (library_symbol_check) -> (bytes, link) or
         (None, why there is none). One on hand first: the part's own file (a PDF an assistant saved is not vouched for
         here: what is only looked at for a contradiction confirms nothing), then a link downloaded before. Else it is
         downloaded, the [datasheet] download ways, in little time (datasheet.QuickStore) - not offline, and not for a
-        part that is held for another reason or has no land yet, which nobody gets unseen anyway."""
+        part that is held for another reason or has no land yet, which nobody gets unseen anyway. download=False: only a
+        PDF on hand."""
         own = self.own_pdf(mpn)
         if own[0] is not None:
             return own
@@ -4130,8 +4161,8 @@ class Run:
                 return self._on_hand.fetch(url, where, part=mpn, handoff=False, mpn=mpn)[0], url
             except Exception:                          # noqa: BLE001 -- not downloaded before, or another part's
                 pass
-        if store.offline:
-            return None, "no PDF of it on this computer (offline)"
+        if store.offline or not download:
+            return None, "no PDF of it on this computer" + (" (offline)" if store.offline else "")
         if st["verify"] or "footprint" in st and not st["footprint"]:
             return None, "no PDF of it on this computer, and the part is held anyway (none was downloaded for this check)"
         for other in (getattr(self, "_pdfs", None), getattr(getattr(self, "reader", None), "store", None)):
