@@ -656,17 +656,20 @@ def no_such_chip(line):
 _DK_SHORT = re.compile(r"(?i)(?:P|RHM|311-|541-)(\d+(?:\.\d+)?)([KM]?)[A-Z]{1,3}(?:CT|TR|DKR)-ND")
 
 
-def order_code_clash(line):
+def order_code_clash(line, own=""):
     """Why a part number the codes do not read as it stands (a distributor's order code in a 'Digikey PN' column or in
     the MPN cell, the symbol's name) contradicts its line: without the distributor's ending or prefix the maker's code
     reads as another value than the Value, another size than the footprint or a worse part than the line asks for; or on a
     resistor the value it says in clear is another (_DK_SHORT, Mouser's 71-CRCW0402-10K-E3). '' when it agrees or no code reads it (the owner's decision: bom_triage.HOLD_ORDER_CODES; audit 2026-12-21, BOM-16 /
-    P7: RMCF0805JT10K0CT-ND beside a 47R on R_0603)."""
+    P7: RMCF0805JT10K0CT-ND beside a 47R on R_0603). own: the value of the line's own part number, when a code reads that; then only a
+    distributor's number (...-ND, 603-...) is compared, with that value and the footprint: a second maker's may be another size."""
     from . import bom_triage as T, stdparts as SP
-    value, land = str(line.get("value") or "").strip(), str(line.get("footprint") or "").strip()
-    own = str(line.get("digikey") or line.get("mpn") or "")             # (read_bom moves a '...-ND' out of the MPN)
-    for head, cell in [("MPN", own), *T.other_cells(line).items(), ("LibRef", str(line.get("libref") or ""))]:
+    value, land = own or str(line.get("value") or "").strip(), str(line.get("footprint") or "").strip()
+    first = str(line.get("digikey") or line.get("mpn") or "")           # (read_bom moves a '...-ND' out of the MPN)
+    for head, cell in [("MPN", first), *T.other_cells(line).items(), ("LibRef", str(line.get("libref") or ""))]:
         for tok in T._PN_SPLIT.split(cell):
+            if own and not re.search(r"(?i)-ND$|^\d{2,3}-(?=[A-Z])", tok):
+                continue
             core = re.sub(r"(?i)(?:CT|TR|DKR|-\d)?-ND$", "", tok)                              # DigiKey's ending
             d = decode(core) or decode(re.sub(r"^\d{2,3}-", "", core))                         # Mouser's 603-...
             if not d and all(_on_kind("R", line.get("designator"))):
@@ -689,7 +692,7 @@ def order_code_clash(line):
             if says:
                 return (f"the cell under {head!r} holds {tok}, which is {' and '.join(says)} by its {d['series']} code: one "
                         "of the two is wrong; fix the BOM line")
-            worse = worse_than_line(line, d, d["kind"], f"{tok} under {head!r}, by its {d['series']} code,")
+            worse = "" if own else worse_than_line(line, d, d["kind"], f"{tok} under {head!r}, by its {d['series']} code,")
             if worse:
                 return worse
     return ""
@@ -730,7 +733,7 @@ def fill_lines(lines):
                 _hold(ln, f"{toks[0]} with Value {value}, but the part number {mpn} is a {text} {what} by its {d['series']} "
                           "code: check which part the line is, then fix the BOM line")
             continue                                  # (a 0 ohm link in place of L1 or D1 is nobody's slip)
-        worse = worse_than_line(ln, d, d["kind"], f"the part number {mpn}, by its {d['series']} code,")
+        worse = worse_than_line(ln, d, d["kind"], f"the part number {mpn}, by its {d['series']} code,") or order_code_clash(ln, value_text(d))
         if worse:
             _hold(ln, worse)
         text, value = value_text(d), str(ln.get("value") or "").strip()

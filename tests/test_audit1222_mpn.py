@@ -206,6 +206,12 @@ def test_a_distributors_short_number_of_another_value_is_held():
                         ("16.23k", "P16.2KHCT-ND"), ("47R", "311-1088-1-ND"), ("47R", "296-1395-5-ND"), ("", "311-10.0KHRCT-ND"), ("TBD", "311-10.0KHRCT-ND")):
         assert not _hold(designator="R1", value=value, footprint="R_0603_1608Metric", other_cells=f"Digikey PN: {code}"), (value, code)
     assert not _hold(designator="C1", value="100nF", footprint="C_0603_1608Metric", other_cells="Digikey PN: 311-10.0KHRCT-ND")    # (read on R lines only)
+    for value, mpn, head, code, said in (                         # beside a part number of the line's own that the codes read
+            ("47R", "RC0603FR-0747RL", "Digikey PN", "311-10.0KHRCT-ND", "10kΩ, not 47Ω"), ("10k", "RC0603FR-0710KL", "Mouser", "603-RC0603FR-0747KL", "47kΩ, not 10kΩ"),
+            ("", "RC0603FR-0710KL", "Digikey PN", "P47.0KHCT-ND", "47kΩ, not 10kΩ"), ("10k", "RC0603FR-0710KL", "Digikey PN", "RMCF0805FT10K0CT-ND", "an 0805, not the 0603")):
+        assert said in _hold(designator="R1", value=value, mpn=mpn, footprint="R_0603_1608Metric", other_cells=f"{head}: {code}"), (value, mpn, code)
+    for code in ("311-10.0KHRCT-ND", "RMCF0603FT10K0CT-ND", "YAG3063CT-ND", "603-RC0603FR-0710KL", "71-CRCW0603-10K-E3", "CRCW080510K0FKEA"):    # (a second maker's size is its own)
+        assert not _hold(designator="R1", value="10k", mpn="RC0603FR-0710KL", footprint="R_0603_1608Metric", other_cells=f"Digikey PN: {code}"), code
 
 
 # ------------------------------------------------------------------ 6: 1 mF on a small chip, values written out in words
