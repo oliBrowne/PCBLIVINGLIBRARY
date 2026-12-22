@@ -661,6 +661,7 @@ def number_in_value(items, bom, rules=None):
     import contextlib, io
     from . import bom_triage as T, messages as M, rules as RU
     number = lambda v: (bool(v) and "_" not in v               # (USB_C_Receptacle_USB2.0_14P: a KiCad symbol's name)
+                        and not re.match(r"[\d.,]+ ?[pnuµμm][FH]", v)        # (10uFx10)
                         and T._part_number_shape(v) and not T._spec_token(v, units=True))
     found = []
     for it in items:

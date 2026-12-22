@@ -258,7 +258,7 @@ def test_u6_part_numbers_in_the_value_column_are_said_once_with_what_to_do(tmp_p
 @lite
 def test_u6_values_and_one_or_two_part_numbers_say_nothing(tmp_path, monkeypatch):
     bom = "Ref,Value,Package\nR1,10k,0603\nC1,100nF,0603\nU1,STM32F405RGT6,\nU2,TPS54331DR,\nD1,LED,\nJ1,Conn_01x04,\n" \
-        "J2,USB_C_Receptacle_USB2.0_14P,\nJ3,RJ45_Amphenol_RJMG1BD3B8K1ANR,\n"           # (KiCad's symbol names)
+        "J2,USB_C_Receptacle_USB2.0_14P,\nJ3,RJ45_Amphenol_RJMG1BD3B8K1ANR,\nC2,10uFx10,\nC3,22uFx4,\n"   # (KiCad's symbol names)
     rc, out, _ = _run(tmp_path, monkeypatch, bom, _HTTP("offline: not in cache"), "--offline")
     assert "their Value looks like one" not in out, out
 
