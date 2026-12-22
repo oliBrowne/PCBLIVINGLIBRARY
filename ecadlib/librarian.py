@@ -1578,6 +1578,31 @@ def checks_cut_short(st, had, src, e):
     return built
 
 
+def _said(cells):
+    """A BOM line's or a triage row's cells that say something (state file: the empty ones left out; 0 is a value)."""
+    return {k: v for k, v in (cells or {}).items() if v or (v == 0 and v is not False)}
+
+
+def given_before(item, st):
+    """What the first pass was given for a part, for a later step that goes on from its saved state (datasheet.fill_plan)
+    -> (item, BOM line, part-search row, kind), as Run.sources_done takes them. item: the plan's, with the BOM's own
+    description (a text the run filled in is the part search's or the symbol's, not the BOM's word). A state saved by an
+    older ecadlib has no line or row: what it did keep stands in (the BOM's footprint and description, the case the
+    search gave), so a package only the BOM names is held there as on a run with no part search."""
+    par, fp = _par(item), item.get("footprint") or {}
+    kept = st.get("given") if isinstance(st.get("given"), dict) else {}
+    line, row, names = kept.get("line"), kept.get("row"), st.get("names")
+    if not (isinstance(names, list) and len(names) == 3):          # (no first pass at all: `altium365` / a hand-made plan)
+        ref = str(fp.get("bom_ref") or fp.get("ref") or "")
+        names = [fp.get("kicad") or "", "" if ref == AL.lib_name(item["name"]) else ref, item.get("description") or ""]
+    if not isinstance(line, dict):
+        line = {"mpn": par.get("Manufacturer Part Number") or "", "value": par.get("Value") or "", "footprint": names[1] or "",
+                "manufacturer": st.get("maker") or par.get("Manufacturer") or "", "description": names[2] or ""}
+    if not isinstance(row, dict):
+        row = _said({"src_package": st.get("search_case"), "src_package_device": st.get("search_device")})
+    return dict(item, description=names[2] or ""), line, row, st["kind"] if "kind" in st else passive_kind(item, line)
+
+
 class Run:
     def __init__(self, out, http, index, libs, sources, api_key=None, kicad_cache=None, refresh_index=False, gen_step=True,
                  rules=None, reader=None):
@@ -1799,19 +1824,41 @@ class Run:
             for k in ("easyeda_answer", "easyeda_mismatch", "easyeda_lcsc"):   # keeps them till then; the run's own
                 st.pop(k, None)                                                # notes: not kept in state)
             self.note_read_pins(st, None)
-        if any(w[0] is st for w in getattr(self, "waiting", ())):   # the read waits for the datasheet batch: what is
-            self.__dict__.setdefault("_finish_after", {})[id(st)] = (item, ln, row, kind)   # checked once the sources
-            return st                                                     # are done waits for its answer (flush_datasheets)
-        return self.finish_part(st, item, ln, row, kind)
+        return self.sources_done(st, item, ln, row, kind)
+
+    def sources_done(self, st, item, ln, row, kind):
+        """The last step for a part, whichever way it was made: resolve (one librarian run) and datasheet.fill_plan (the
+        app's second click, the web page, the KiCad window, the MCP server's paid read, `datasheet batch PLAN`) both end
+        here, so a check added to finish_part is asked on every route (audit 2026-12-21 REL-1: fill_plan never asked
+        the package hold or the line's clashes, and released a SOT-323 part on the BOM's SOT-23). The BOM line and the
+        part search's row are kept in the state for the step that comes back to this part (given_before). A read that
+        waits for the datasheet batch: the checks wait for its answer too (_flush_one). -> st"""
+        st["given"] = json.loads(json.dumps({"line": _said(ln), "row": _said(row)}, default=str))
+        if any(w[0] is st for w in getattr(self, "waiting", ())):
+            self.__dict__.setdefault("_finish_after", {})[id(st)] = (item, ln, row, kind)
+            return st
+        return self.finish_checked(st, item, ln, row, kind)
+
+    def finish_checked(self, st, item, ln, row, kind):
+        """finish_part, where a check's own failure holds this part and never stops the others. -> st"""
+        try:
+            self.finish_part(st, item, ln, row, kind)
+        except Exception as e:                        # noqa: BLE001
+            st["verify"].append(f"check: the line check could not read this line ({type(e).__name__}): check the "
+                                "part by hand")
+        return st
 
     def finish_part(self, st, item, ln, row, kind):
         """What is checked once the sources are done with a part: the BOM's land against the symbol's, the line's own
-        clashes, a package only the BOM names, the part's description. In resolve, or in flush_datasheets for a part
-        whose read waited for the batch (and EasyEDA after it), so these see the land as built. -> st"""
+        clashes, a package only the BOM names, the part's description. Called through sources_done only, and again by
+        the app's second step on the state of the first, so these see the land as built; a line said before is not
+        said twice. -> st"""
         bom_fp = str(ln.get("footprint") or "").strip()
         if st.get("hint_fp") and bom_fp and AX.lands_differ(st["hint_fp"], bom_fp):    # R-BF-5: the BOM's land is
-            st["verify"].append(f"footprint: the BOM names {bom_fp} but the symbol's Footprint property is "   # built;
-                                f"{st['hint_fp']}: check which package the part has")    # the symbol says another
+            other = (f"footprint: the BOM names {bom_fp} but the symbol's Footprint property is "   # built; the symbol
+                     f"{st['hint_fp']}: check which package the part has")                          # says another
+            if other not in st["verify"]:
+                st["verify"].append(other)
         # review 2026-11-25 (r1 F1): a maker land read in this pass (maker_land) replaced a standard land; the clash
         # checks read only a land whose source names its outline, so they are asked about the land it replaced (the
         # maker land was confirmed to be that package's): a clash the standard land had still holds the part
@@ -3184,11 +3231,7 @@ class Run:
         self.note_read_pins(st, None)
         fin = self.__dict__.get("_finish_after", {}).pop(id(st), None)
         if fin:
-            try:
-                self.finish_part(st, *fin)
-            except Exception as e:                    # noqa: BLE001 -- one part's checks must not stop the others
-                st["verify"].append(f"check: the line check could not read this line ({type(e).__name__}): check the "
-                                    "part by hand")
+            self.finish_checked(st, *fin)
 
     def standard_land(self, spec, known=None, maker=None):
         """[datasheet] standard_land: a read whose pin count, pitch, body and exposed pad name exactly one checked standard

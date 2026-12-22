@@ -8470,6 +8470,10 @@ def open_parts(plan_f, items, state, parts=None):
         yield it
 
 
+# the cells of a part-search row that give a datasheet link (datasheet_urls)
+ROW_LINKS = ("src_datasheet", "src_datasheet_from", "src_datasheet_more", "lcsc", "mpn", "src_mpn", "manufacturer")
+
+
 def _plan_line(it):
     par = {p["name"]: p["value"] for p in it.get("parameters", [])}
     return {"datasheet": par.get("Datasheet", ""), "lcsc": lcsc_number(it) or ""}, par.get("Manufacturer Part Number", "")
@@ -8524,16 +8528,18 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
             if not st.get(k) and it.get(k, {}).get("file") and RC._path(out, it[k]["file"]).exists():
                 st[k] = {"source": (it.get("source") or {}).get(k) or "plan", "file": it[k]["file"], "notes": [], "by": it["name"]}
         ln, mpn = _plan_line(it)
+        was, line, row, kind = L.given_before(it, st)      # what the first pass was given: the BOM line, the part search
         had = (st.get("symbol"), st.get("footprint"))
-        try:
-            r.src_datasheet(st, it, ln, {}, L.passive_kind(it), mpn, it["footprint"].get("ref") or AL.lib_name(it["name"]),
-                            it["symbol"].get("ref") or it["name"])
+        try:                                               # (its links left out: the PDF read is the one estimate_plan
+            r.src_datasheet(st, was, ln, {k: v for k, v in row.items() if k not in ROW_LINKS}, kind, mpn,    # priced)
+                            it["footprint"].get("ref") or AL.lib_name(it["name"]), it["symbol"].get("ref") or it["name"])
         except AssistantPending as e:                 # waiting, not failed: said plainly (as the librarian says it)
             st["tried"].append(f"datasheet: {e}")
         except Exception as e:
             st["tried"].append(f"datasheet: failed ({type(e).__name__}: {e})")
             L.checks_cut_short(st, had, "datasheet", e)       # review 2026-12-06 (R1): as Run.resolve does
-        todo.append((it, st, ln))
+        r.sources_done(st, was, line, row, kind)          # the same last step as in one librarian run (audit REL-1)
+        todo.append((it, st, {**line, **{k: v for k, v in ln.items() if v}}))
     r.flush_datasheets(log)
     for it, st, ln in todo:
         L.apply_state(it, st, ln)
