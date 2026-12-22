@@ -406,12 +406,48 @@ def says(mpn):
     return f"{value_text(d)} {d['size'] or d['case']} {kind}" if d else ""
 
 
-def listed_parts(numbers):
+def _two_types(a, b):
+    """Whether two numbers that part_relation calls 'other' are two parts ("two"), one part in another grade or packing
+    ("one": LM358ADR / LM358DR, BAV99LT1G / BAV99-7-F, BC847B / BC847C) or not known (""). Two: one maker's series with another
+    type number, output voltage or value (MMBT3904 / MMBT3906, AMS1117-3.3 / -5.0) or another letter right behind it (BAT54S /
+    BAT54C), or two transistors or TVS diodes of another polarity (2N7002 / BSS84). A number of another maker's own series
+    (AO3400A / SI2302, SS34 / B340A) can be its second source."""
+    from . import stdparts as SP
+    from .package_text import _forms
+    a, b = str(a).strip().upper(), str(b).strip().upper()
+    m, n = (re.match(r"(\d{0,2}[A-Z]+)(\d+)([A-Z]*)", t) for t in (a, b))
+    kind = [next((what[0] for rx, _, what in SP.FAMILY if re.match(rx, t)), "") for t in (a, b)]
+    if _forms(a) & _forms(b):
+        return "one"
+    if m and n and {m[2], n[2]} & {*METRIC_SIZE, *METRIC_SIZE.values()}:       # RC0603FR-0710KL / CRG0603F10K: a chip's size,
+        return ""                                                              # no type number
+    if all(kind) and kind[0] != kind[1] or SP.tvs_bidirectional(a) != SP.tvs_bidirectional(b):
+        return "two"
+    if not m or not n or m[1] != n[1]:                           # another maker's letters: AMS1117-3.3 / LM1117-5.0 are two
+        volts = bool(_TYPE.match(a) and _TYPE.match(b) and m[2] == n[2]) or kind == ["REG", "REG"]
+        return "two" if volts else "one" if kind[0] and kind[0] == kind[1] else ""
+    k = next((i for i, (c, d) in enumerate(zip(a, b)) if c != d), min(len(a), len(b)))
+    if a[k:k + 1].isdigit() and b[k:k + 1].isdigit():
+        return "two"
+    ends = m[3].endswith(n[3]) or n[3].endswith(m[3])            # (a letter more, or none: a grade)
+    return "two" if m[2] == n[2] and not ends and m[3][0] != n[3][0] and not kind[0] else "one" if m[2] == n[2] and kind[0] else ""
+
+
+def listed_parts(numbers, places=0):
     """Why the part numbers of one cell are no alternates of one part ('RC0603FR-0710KL is a 10kΩ 0603 resistor,
-    RC0603FR-07100RL a 100Ω 0603 resistor'), or '' when all that the maker codes read agree in kind, value and size
-    (audit 2026-12-21, BOM-4: the first of a list was released for every designator of the line)."""
+    RC0603FR-07100RL a 100Ω 0603 resistor'; 'MMBT3904 and MMBT3906 are two parts'), or '' when all that the maker codes read
+    agree in kind, value and size and no two others are two parts (_two_types). places: how many designators the line has,
+    where its cell is a list and no choice: as many numbers as places can be one for each (audit 2026-12-21, BOM-4: the
+    first of a list was released for every designator of the line)."""
     read = {n: t for n in numbers if (t := says(n))}
-    return "" if len(set(read.values())) < 2 else ", ".join(f"{n} is a {t}" for n, t in read.items())
+    if len(set(read.values())) > 1:
+        return ", ".join(f"{n} is a {t}" for n, t in read.items())
+    for i, a in enumerate(numbers):
+        for b in (b for b in numbers[i + 1:] if two_parts(a, b) and part_relation(a, b) == "other"):
+            how = "one" if a in read and b in read else _two_types(a, b)
+            if how == "two" or not how and places == len(numbers) and not read:
+                return f"{a} and {b} are two parts"
+    return ""
 
 
 def _hold(ln, text):
