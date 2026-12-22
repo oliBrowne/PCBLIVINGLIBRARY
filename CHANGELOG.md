@@ -17,6 +17,15 @@ a minor release may change command-line options and file formats.
   runs, and neither the front page nor the README gives the internal test's 95 of 110 any more. The privacy page and
   PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in crash
   reports that only version 0.4.1 has.
+### Security
+
+- Over MCP, a symbol or footprint your assistant picks (`choose_part`) no longer releases a held part: the part is
+  built with it and waits until you release it or pick that half yourself, also after a re-run. Any candidate could be
+  put on a part never released before, and the part went ready.
+- Your assistant's second read can no longer be edited to agree once it was compared and disagreed (the same for a pin
+  drawing read). A corrected first read gets one new second read instead.
+- A part read from a datasheet PDF your assistant handed over (`put_datasheet`, or a file it saved) waits for you to
+  check the PDF, unless ecadlib downloaded it itself from the part's own link or its maker's site.
 
 ### Fixed
 - A bar drawn over a pin name (active low) is no longer lost when the page draws the same bar again further along

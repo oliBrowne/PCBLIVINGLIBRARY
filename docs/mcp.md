@@ -67,7 +67,9 @@ When the second read agrees with the first, the part is built and released witho
 flagged in its review as "released on two agreeing reads by your assistant, not checked by a person", because both
 reads came from the same assistant and the same PDF. Compare it with the datasheet when you can. To have such parts
 wait for your look instead, set `agreeing_reads = "hold"` under `[datasheet]`. A second read that disagrees always
-holds the part.
+holds the part, and it cannot be edited to agree. When the first read was the wrong one, the assistant corrects that one
+and is asked for a new second read, once; when the first read was right, or the new pair disagrees too, the part waits
+for you.
 A third kind of read, `pins`, asks what the pinout drawing shows, to confirm the symbol. When the PDF's text has no
 pin table that names the pins, a symbol is released on two agreeing reads only once that drawing read agrees too; a
 drawing that disagrees, or a drawing read not yet answered, holds it as it would hold any other part.
@@ -82,7 +84,10 @@ the PDF there and ask again. An assistant that cannot save files (Claude Desktop
 `put_datasheet` instead: a link ecadlib downloads with its usual checks, or the PDF itself as base64 (up to 24 MB).
 The same works for a part with no datasheet link at all (`assistant_reads` lists those under no_datasheet). It is
 saved only if it is a whole PDF that opens and names the part; the next `assistant_reads` then asks for the read with
-its pages. A scan with no text to check is saved too, but said unconfirmed, and the part stays held until you check
+its pages. A part built from a PDF your assistant handed over waits for you to check that the PDF is the maker's, because
+both reads and every check of the PDF's text stand on that one file. It does not wait when ecadlib downloaded the PDF
+itself from the part's own link or its maker's site, so a `url` on the maker's site is the better way to hand it over.
+A scan with no text to check is saved too, but said unconfirmed, and the part stays held until you check
 the PDF is the part's. A datasheet you already have can go in your `[datasheet] folder` (see
 `ecadlib.toml`), named `<part number>.pdf`.
 
@@ -419,8 +424,9 @@ arguments of a tool call:
   lets that tool write them once, within a day. Without `include_held` they run as before. (Merging
   duplicates, upkeep and the Altium 365 push still run on the agent's word.)
 - **Sign-off.** `approve_part` records nothing by itself either: your yes on the page records the approve or reject
-  under your name. `choose_part` on a part that is already released leaves the change held for `ecadlib part
-  approve`.
+  under your name. A symbol or footprint your assistant picks with `choose_part` is built, but the part stays held until
+  you release it, or pick that half yourself on the page. On a part that is already released, the change waits for
+  `ecadlib part approve`.
 - **Changes outside the workspace.** `kicad_install` and `altium_dblib_sync` (see
   [Putting the library into KiCad or an Altium DbLib folder](#putting-the-library-into-kicad-or-an-altium-dblib-folder))
   only show what they would change until you say yes on the page, and then write only the files they showed.
