@@ -10,7 +10,8 @@ a minor release may change command-line options and file formats.
 ### Added
 
 - More makers' own datasheet links are tried when a part search gave none or a dead one: Nexperia, Diodes, onsemi, ST,
-  NXP, Molex, Würth, Bourns, Kingbright, Omron, JST, Nichicon and Same Sky, and a distributor copy's file name in the
+  NXP, Molex, Würth, Bourns, Kingbright, Omron, JST (21 series), Nichicon, Same Sky, Mini-Circuits, Amphenol ICC, GCT,
+  Allegro, Espressif and Samtec, and a distributor copy's file name in the
   folder of Diodes, Bourns, JST, Schurter, NDK or Abracon. At most two guesses a maker, each asked for once (no browser,
   no Internet Archive) and never sent to be read unseen. PRIVACY.md and the
   privacy page (version 1.9) name the makers' sites asked this way. A PDF found by such a guess is read only when it names the part
