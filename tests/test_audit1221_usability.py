@@ -181,6 +181,12 @@ def test_u9_the_same_said_of_several_bom_lines_is_said_once():
     assert len(_explained(_line("C1"), _line("C4", cell="LTC3245IDE"))) == 2        # (two numbers: two lines to correct)
 
 
+def test_u9_an_order_number_that_differs_is_called_one():
+    text = M.explain("verify: BOM lines D1 and D2 are one part LED but differ (Supplier Part Number 1 'C2286' vs 'C2290'): fix the "
+                     "BOM so the lines agree, or give them their own MPNs")["text"]
+    assert text == "The BOM lines D1 and D2 are the same part, LED, but the lines differ in order number 'C2286' vs 'C2290'.", text
+
+
 def test_u9_a_column_that_holds_the_values_is_told_from_one_with_part_numbers():
     text, fix = _explained(_line("C1", "Designation", "1N4148W"), cleared=["Value"])[0]      # (the line has no Value)
     assert "no part number and no value, but its column 'Designation' holds '1N4148W'" in text, text

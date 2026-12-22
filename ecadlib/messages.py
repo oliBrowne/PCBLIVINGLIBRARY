@@ -831,7 +831,7 @@ def _bom_line(code, v):
     v["line"] = f"The BOM line{'s' if many else ''}{' ' * bool(v['refs'])}{v['refs']} {'have' if many else 'has'}"
     v["its"] = "their" if many else "its"
     if code in ("bom.described_differently", "bom.lines_differ"):
-        said = str(v.get("differ") or v.get("cells") or v.get("lands") or "?")
+        said = str(v.get("differ") or v.get("cells") or v.get("lands") or "?").replace("Supplier Part Number 1 '", "order number '")
         two = re.findall(r"([^;'\"]*)(" + _CELL + r") vs (" + _CELL + r")", said)
         if two:
             said = " and ".join(f"{k.strip()} {a} vs {b}".strip() for k, a, b in two[:2]) + (" and more" if len(two) > 2 else "")
