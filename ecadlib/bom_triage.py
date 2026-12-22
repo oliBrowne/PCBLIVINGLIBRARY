@@ -2615,7 +2615,7 @@ def triage(lines, index, provs, http, shared=None):
                          "mpn": ln.get("mpn", ""), "manufacturer": ln.get("manufacturer", ""), "lcsc": ln.get("lcsc", ""),
                          "value": ln.get("value", ""), "package": "", "status": "dnp (not fitted)",
                          "local_symbol": "", "local_footprint": "", "src": "", "src_symbol": "", "src_footprint": "",
-                         "src_3d": "", "src_mpn": "", "src_description": "", "src_description_from": "", "src_manufacturer": "", "src_manufacturer_from": "", "src_makers": "", "src_datasheet": "", "src_datasheet_from": "", "src_package": "", "src_package_from": "", "src_height": "", "src_package_device": "", "src_dims": "", "src_dims_from": "", "src_ratings": "", "src_several": "", "src_datasheet_more": "", "notes": "marked do-not-populate; not triaged"})
+                         "src_3d": "", "src_mpn": "", "src_description": "", "src_description_from": "", "src_manufacturer": "", "src_manufacturer_from": "", "src_makers": "", "src_datasheet": "", "src_datasheet_from": "", "src_package": "", "src_package_from": "", "src_height": "", "src_package_device": "", "src_dims": "", "src_dims_from": "", "src_ratings": "", "src_lcsc": "", "src_several": "", "src_datasheet_more": "", "notes": "marked do-not-populate; not triaged"})
             continue
         pns = part_numbers(ln)
         pkg = package_of(ln.get("footprint"), ln.get("description"), ln.get("value"))
@@ -2644,6 +2644,7 @@ def triage(lines, index, provs, http, shared=None):
         sheet_from = ""                                # the source whose link is `sheet`
         src_pkg = src_pkg_from = src_height = src_device = ""       # the package text (and body height) a source gives for this exact MPN
         src_ratings = ""                               # its voltage, tolerance and dielectric as fields ('6.3V 10.0% X5R')
+        lcsc_says = ""                                 # what the line's own LCSC number is, by its listing (listing_text)
         src_dims = src_dims_from = ""                  # its measurements (search_land.dims_text), from the first source that has them
         limited = {}                                   # source -> its quota / plan-limit answer
         makers_seen = []                               # every maker any source lists for this exact MPN (src_makers)
@@ -2698,17 +2699,24 @@ def triage(lines, index, provs, http, shared=None):
             notes.append(ln["bom_note"])
         if dup.get(i):
             notes.append(dup[i])
-        if not (sym and fp_key):
+        inside = bool(sym and fp_key)                  # in the library already: only what its LCSC number is is asked
+        if not inside or ln.get("lcsc"):
             lcsc_answered = False
             lcsc_unnamed = False                       # work["lcsc"] came from an LCSC listing that names no maker
             for prov in provs:
                 if isinstance(prov, P.LCSC_SEARCHES) and work.get("lcsc"):
-                    if not desc and not ln.get("description") and hasattr(prov, "lookup_lcsc"):   # the number is
-                        r = prov.lookup_lcsc(work["lcsc"])         # known: only LCSC's description of it (EasyEDA's
-                        if r.error:                                # answer seldom has one)
+                    of_line = not lcsc_says and work["lcsc"] == ln.get("lcsc")   # the BOM's own number: always asked about (audit
+                    bare = not inside and not desc and not ln.get("description")   # 2026-12-21, P5: only a line with no
+                    if (of_line or bare) and hasattr(prov, "lookup_lcsc"):   # description was, and another part's number
+                        r = prov.lookup_lcsc(work["lcsc"])               # went out unsaid); else only LCSC's description
+                        if r.error:                                      # is wanted (EasyEDA's answer seldom has one)
                             notes.append(f"{prov.name}: description of {work['lcsc']}: {r.error}")
-                        elif r.found and (r.extra or {}).get("description"):
-                            desc, desc_from = r.extra["description"], prov.name
+                        elif r.found:
+                            lcsc_says = listing_text(r) if of_line else lcsc_says
+                            if bare and (r.extra or {}).get("description"):
+                                desc, desc_from = r.extra["description"], prov.name
+                    continue
+                if inside:
                     continue
                 if isinstance(prov, P.EasyEDA) and not work.get("lcsc"):
                     notes.append("easyeda: skipped (needs an LCSC number)")
@@ -2826,6 +2834,8 @@ def triage(lines, index, provs, http, shared=None):
                         src = r                                # a found part is kept over a later miss or a later
                                                                # answer without CAD data (official APIs give none)
                     if r.found:
+                        if not lcsc_says and isinstance(prov, P.EasyEDA) and r.lcsc and r.lcsc == P.lcsc_number(ln.get("lcsc")):
+                            lcsc_says = listing_text(r)        # no LCSC search answered for the number, EasyEDA did
                         if not desc and (r.extra or {}).get("description"):
                             desc, desc_from = r.extra["description"], prov.name
                         # that exact MPN's maker, only where the source says it is the only one: its list of makers
@@ -2893,7 +2903,7 @@ def triage(lines, index, provs, http, shared=None):
             "src_makers": "; ".join(makers_seen),
             "src_datasheet": sheet, "src_datasheet_from": sheet_from if sheet else "",
             "src_package": src_pkg, "src_package_from": src_pkg_from, "src_height": src_height,
-            "src_package_device": src_device, "src_dims": src_dims, "src_dims_from": src_dims_from if src_dims else "", "src_ratings": src_ratings,
+            "src_package_device": src_device, "src_dims": src_dims, "src_dims_from": src_dims_from if src_dims else "", "src_ratings": src_ratings, "src_lcsc": lcsc_says,
             "src_several": "yes" if several and not bom_maker else "",   # makers the BOM does not pick between
             "src_datasheet_more": " ".join(u for u in sheets if u != sheet), "notes": "; ".join(dict.fromkeys(notes)),
         })
@@ -2921,6 +2931,16 @@ def slash_case(desc, mpn):
         if _n(m.group(1)) == own and SLASH_PKG.match(m.group(2)):
             return m.group(2)
     return ""
+
+
+def listing_text(r):
+    """What the listing of an LCSC number (a P.SourceResult) says the part is, for comparing it with the BOM line that
+    gives the number: its chip size, what its part number codes, its description ('0603 100mW 10kΩ ... Thick Film
+    Resistor'). '' when it says nothing."""
+    from .mpn_decode import says
+    size = str(r.package or "").strip()
+    return " ".join(x for x in (size if re.fullmatch(r"\d{4,5}", size) else "", says(r.mpn),
+                                str((r.extra or {}).get("description") or "")) if x)[:400]
 
 
 def _case_text(text, desc=""):

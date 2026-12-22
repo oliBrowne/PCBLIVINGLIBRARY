@@ -6,6 +6,7 @@ import io
 import json
 
 from ecadlib import librarian as L, mpn_decode as MD
+from ecadlib.httpcache import Response
 from tests.fixtures_lite import lite
 
 F4, F6, F8, F12 = ("Capacitor_SMD:C_0402_1005Metric", "Capacitor_SMD:C_0603_1608Metric", "Capacitor_SMD:C_0805_2012Metric",
@@ -13,16 +14,16 @@ F4, F6, F8, F12 = ("Capacitor_SMD:C_0402_1005Metric", "Capacitor_SMD:C_0603_1608
 R4, R6 = "Resistor_SMD:R_0402_1005Metric", "Resistor_SMD:R_0603_1608Metric"
 
 
-def _run(tmp_path, rows):
+def _run(tmp_path, rows, http=None):
     """BOM rows (dicts) through the whole librarian, offline, with the standard table only -> {part number: plan item}
-    (a line with no part number by its Value)."""
+    (a line with no part number by its Value). http: a stand-in for the web, with JLCPCB's part search asked."""
     cols, text = list(dict.fromkeys(k for r in rows for k in r)), io.StringIO()
     w = csv.DictWriter(text, cols)
     w.writeheader()
     w.writerows(rows)
     (tmp_path / "bom.csv").write_text(text.getvalue(), encoding="utf-8")
-    L.run(tmp_path / "bom.csv", out=tmp_path / "lib", sources=["standard"], offline=True, cache=tmp_path / "cache",
-          log=lambda *a, **k: None)
+    web = dict(http=http, providers=["jlcpcb_search"]) if http else dict(offline=True)
+    L.run(tmp_path / "bom.csv", out=tmp_path / "lib", sources=["standard"], cache=tmp_path / "cache", log=lambda *a, **k: None, **web)
     out = {}
     for i in json.loads((tmp_path / "lib" / "plan.json").read_text(encoding="utf-8")):
         par = {p["name"]: p["value"] for p in i["parameters"]}
@@ -414,3 +415,103 @@ def test_every_line_hold_is_told_in_plain_words():
                                                  "resistor): give each part its own BOM line"]:
         got = M.explain(f"verify: BOM line X1, X2: {hold}")
         assert hold and got["code"] == "mpn_decode.line_clash" and "contradicts itself" in got["text"], (hold, got)
+
+
+# ------------------------------------------------------------- P5: what the line's own LCSC number is, always looked up
+
+JLC = {"C25804": ("0603WAF1002T5E", "0603", "-55℃~+155℃ 100mW 10kΩ 75V Thick Film Resistor ±1% ±100ppm/℃ 0603 Chip Resistor - Surface Mount ROHS"),
+       "C17888": ("1206W4F0000T5E", "1206", "-55℃~+155℃ 0Ω 200V 250mW Thick Film Resistor ±1% ±800ppm/℃ 1206 Chip Resistor - Surface Mount ROHS"),
+       "C1525": ("CL05B104KO5NNNC", "0402", "100nF 16V X7R ±10% 0402 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS"),
+       "C15525": ("CL05A106MQ5NUNC", "0402", "10uF 6.3V X5R ±20% 0402 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS")}
+
+
+class _Shop:
+    """JLCPCB's part search answering for the LCSC numbers of JLC (parts=None: it refuses every request, as it does
+    from the cloud); EasyEDA's record by LCSC number names the part number only."""
+    offline = False
+
+    def __init__(self, parts=JLC, easyeda=None):
+        self.parts, self.easyeda, self.asked, self.log = parts, easyeda or {}, [], []
+
+    def post(self, url, body, headers=None, **kw):
+        code = json.loads(body)["keyword"]
+        self.asked.append(code)
+        if self.parts is None:
+            return Response(403, "", error="HTTP 403")
+        rows = [dict(componentCode=code, componentModelEn=m, componentBrandEn="", componentSpecificationEn=p, describe=d)
+                for m, p, d in [self.parts[code]]] if code in self.parts else []
+        return Response(200, json.dumps({"data": {"componentPageInfo": {"list": rows}}}))
+
+    def get(self, url, headers=None, **kw):
+        code = url.split("/products/")[-1].split("/")[0]
+        if code not in self.easyeda:
+            return Response(404, "", error="HTTP 404")
+        return Response(200, json.dumps({"success": True, "result": {"dataStr": {"head": {"c_para": {
+            "Manufacturer Part": self.easyeda[code]}}}, "packageDetail": {"title": "R0603"}}}))
+
+
+def _asked(shop, **line):
+    """One BOM line's triage row with JLCPCB's search (and EasyEDA) allowed."""
+    from ecadlib import bom_triage as T, providers as P
+    from ecadlib.kicad_index import KiCadIndex
+    provs = [P.JLCPCBSearch(shop)] + ([P.EasyEDA(shop)] if shop.easyeda else [])
+    return T.triage([dict({"designator": "R1", "qty": "1"}, **line)], KiCadIndex([]), provs, shop)[0]
+
+
+def test_an_lcsc_number_is_looked_up_on_a_line_with_its_own_description():
+    shop = _Shop()
+    row = _asked(shop, value="100k", description="SMD resistor", lcsc="C25804")
+    assert shop.asked == ["C25804"] and "10kΩ" in row["src_lcsc"] and "0603" in row["src_lcsc"], row
+    assert row["src_description"] == ""                                       # the BOM's own description stays the part's
+    assert _asked(_Shop(), value="100k", description="SMD resistor")["src_lcsc"] == ""                     # no number, no ask
+    assert "10kΩ" in _asked(_Shop(None, {"C25804": "0603WAF1002T5E"}), value="100k", description="x", lcsc="C25804")["src_lcsc"]
+    assert _asked(_Shop(None, {"C25804": "XYZ-1"}), value="100k", description="x", lcsc="C25804")["src_lcsc"] == ""
+
+
+def test_a_part_the_library_has_is_asked_about_too_and_a_list_of_makers_is_no_listing():
+    from types import SimpleNamespace
+    from ecadlib import bom_triage as T, providers as P
+    from ecadlib.kicad_index import KiCadIndex
+    idx, shop = KiCadIndex([]), _Shop(JLC, {"C25804": "0603WAF1002T5E"})
+    idx.footprints["Own:R_0603"] = {"path": ""}
+    idx.match = lambda *a, **k: (SimpleNamespace(lib="Own", name="R", props={"Footprint": "Own:R_0603"}), "value")
+    line = {"designator": "R1", "qty": "1", "value": "100k", "footprint": "R_0603", "lcsc": "C25804"}
+    row = T.triage([line], idx, [P.JLCPCBSearch(shop), P.EasyEDA(shop)], shop)[0]
+    assert row["status"] == "in_library" and "10k" in row["src_lcsc"] and shop.asked == ["C25804"], row
+    assert row["src"] == row["src_description"] == "", row                  # nothing else of the part is looked up or filled
+    clones = [dict(componentCode=c, componentModelEn="LM358DR", componentBrandEn=m, componentSpecificationEn="SOIC-8", describe="")
+              for c, m in (("C7950", "Texas Instruments"), ("C5423", "HGSEMI"))]
+    many = _Shop()
+    many.post = lambda *a, **k: Response(200, json.dumps({"data": {"componentPageInfo": {"list": clones}}}))
+    row = _asked(many, designator="U1", mpn="LM358DR", value="LM358")
+    assert "2 makers" in row["notes"] and row["src_lcsc"] == "", row
+
+
+@lite
+def test_an_lcsc_number_that_is_another_part_is_held_and_named(tmp_path):
+    got = _run(tmp_path, [
+        dict(Reference="R1", Value="100k", Footprint=R6, Description="SMD resistor", LCSC="C25804"),                 # 10k
+        dict(Reference="R2", Value="0R", Footprint=R4, Description="Jumper 0402", LCSC="C17888"),                    # a 1206
+        dict(Reference="R3", Value="22R", Footprint=R4, Description="Series resistor", LCSC="C1525"),                # a capacitor
+        dict(Reference="C1", Value="10uF 16V", Footprint=F4, Description="Bulk capacitor", LCSC="C15525"),           # 6.3 V
+        dict(Reference="R4", Value="10k", Footprint=R6, Description="Pull-up resistor", LCSC="C25804"),
+        dict(Reference="C2", Value="100nF", Footprint=F4, Description="Decoupling capacitor", LCSC="C1525")], http=_Shop())
+    _held(got["100k"], "Value 100k", "C25804", "10kΩ")
+    _held(got["0R"], "0402", "C17888", "1206")
+    _held(got["22R"], "Resistors", "C1525", "capacitor")
+    _held(got["10uF 16V"], "16 V", "C15525", "6.3 V")
+    _ready(got["10k"], got["100nF"])
+    assert not [n for i in got.values() for n in i["librarian"]["review"] if "not compared" in n]
+
+
+@lite
+def test_an_lcsc_number_nobody_answered_for_is_said_on_the_part(tmp_path):
+    rows = [dict(Reference="R1", Value="100k", Footprint=R6, Description="SMD resistor", LCSC="C25804"),
+            dict(Reference="R2", Value="1k", Footprint=R6, Description="SMD resistor")]
+    got = _run(tmp_path, rows, http=_Shop(None))
+    _ready(got["100k"], got["1k"])
+    assert [n for n in got["100k"]["librarian"]["review"] if n.startswith("LCSC number C25804 not compared")], got["100k"]["librarian"]
+    assert not [n for n in got["1k"]["librarian"]["review"] if "LCSC" in n]
+    got = _run(tmp_path, rows, http=_Shop())                          # the next run gets an answer: held, the note is gone
+    _held(got["100k"], "C25804", "10kΩ")
+    assert not [n for n in got["100k"]["librarian"]["review"] if "not compared" in n], got["100k"]["librarian"]
