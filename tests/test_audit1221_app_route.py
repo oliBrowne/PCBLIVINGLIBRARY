@@ -401,6 +401,8 @@ def test_a_released_land_is_compared_by_what_it_is_not_by_the_file_name_it_got()
     assert not edited("SOT-23", std, "SOT-23_2")[0] and edited("SOT-323", std, "SOT-23_2")[0]   # its land got a name of its own
     assert edited("SOT-23", "local:My:SOT-23", "SOT23") == [True, True]          # two lands of one's own library
     assert edited("sot-23", "local:My:SOT-23", "SOT-23") == [False, False]
+    blank = ("", "N/A", "DNP", "TBD", "-")                                       # no part number, however the cell says it
+    assert all(CG._same_cell("mpn", x, y) for x in blank for y in blank) and not CG._same_cell("mpn", "DNP", "AO3401A")
 
 
 @lite

@@ -506,6 +506,7 @@ PLAIN = [("R_1206_3216Metric", "RES 10K OHM 1% 1/4W 1206"), ("R_0603_1608Metric"
          ("R_0603_1608Metric", "1k5 res, 0603, 1%, 1/10W"), ("R_0603_1608Metric", "RES SMD 5 OHM 0.5% 1/10W 0603"),
          ("R_0603_1608Metric", "Res Thick Film 0603 10K Ohm 1% 0.1W Pad SMD T/R"), ("C_0603_1608Metric", "CAP CER 0.1UF 50V X7R 0603"),
          ("L_0603_1608Metric", "FERRITE BEAD 600 OHM 0603 1LN"), ("LED_0603_1608Metric", "LED YELLOW-GREEN CLEAR 0603 SMD"),
+         ("L_0603_1608Metric", "EMI Filter Beads, Chips & Arrays 600 OHM 25% 0603"),     # (Mouser's name for the whole group)
          ("LED_0603_1608Metric", "LED WHITE 3000 KELVIN 0603"), ("D_SOD-123", "DIODE SCHOTTKY 30V 500MA SOD123"),
          ("D_SMA", "DIODE GEN PURP 100V 1A DO214AC"), ("SOT-23", "DIODE ARRAY SCHOTTKY 30V SOT23")]
 
