@@ -491,6 +491,12 @@ def test_u6_part_numbers_in_the_value_column_are_said_once_with_what_to_do(tmp_p
     # the BOM has the column already: its own name
     rc, out, _ = _run(tmp_path, monkeypatch, "Ref,Value,Package,Mfr Part #\n" + rows.replace(",\n", ",,\n"), down, "--offline")
     assert "copy the part numbers into the BOM's Mfr Part # column" in out, out
+    # however the empty part number is worded in the plan (another check may add what the Value says)
+    bom = tmp_path / "bom.csv"
+    held = [{"status": "held", "parameters": [{"name": "Value", "value": v}], "hold_reasons": [
+        f"fields: Manufacturer Part Number is empty: the Value says '{v}': if that is the part's number, put it in the column"]}
+            for v in NUMBERS]
+    assert "copy the part numbers into" in F.number_in_value(held, bom)[0][1] and not F.number_in_value(held[:2], bom)
 
 
 @lite

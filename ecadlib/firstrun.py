@@ -704,7 +704,8 @@ def number_in_value(items, bom, rules=None):
                         and T._part_number_shape(v) and not T._spec_token(v, units=True))
     found = []
     for it in items:
-        if it.get("status") == "held" and any(M.explain(r)["code"] in M.NO_NUMBER for r in it.get("hold_reasons") or []):
+        if it.get("status") == "held" and any(r.startswith(M.NO_NUMBER_RAW) or M.explain(r)["code"] in M.NO_NUMBER
+                                              for r in map(str, it.get("hold_reasons") or [])):
             v = next((str(p.get("value") or "").strip() for p in it.get("parameters") or [] if p.get("name") == "Value"), "")
             if number(v):
                 found.append(v)
