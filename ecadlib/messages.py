@@ -243,6 +243,11 @@ CODES = {
                                   "the right footprint.",
                                   [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but this part's datasheet "
                                    r"read gives (?P<said>.+?): check which package"]),
+    "librarian.edit_left_open": ("The datasheet read still fails a check your footprint edit does not settle: {said}.",
+                                 "Compare the footprint with the datasheet, then release the part yourself or read the "
+                                 "datasheet again.",
+                                 [r"^(?:verify: )?footprint: this read still fails a check the saved footprint edit does "
+                                  r"not settle: (?P<said>.+): compare the land with the datasheet"]),
     "librarian.package_unconfirmed_searched": ("Only the BOM says which package {mpn} has (its {said}): {why}.",
                                                "Compare the footprint with the datasheet and release the part "
                                                "yourself, or fix the BOM line.",

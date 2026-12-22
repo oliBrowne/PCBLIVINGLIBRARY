@@ -3521,7 +3521,7 @@ class Run:
                     raise D.DatasheetError(f"land: the datasheet prints no recommended land, and the read's package "
                                            f"{why_not}; held rather than built from IPC pads that may not be the land "
                                            "the part is made for (save the maker's land drawing or pick a footprint)")
-        # (a person's fp-edit settles the footprint's holds, below; the symbol's is judged on the edited read: a pad
+        # (a person's fp-edit settles the holds it is about, below; the symbol's is judged on the edited read: a pad
         # rename that fixes the pin numbers lifts it, a pad-table edit that leaves the channels wrong does not)
         held = None if st["symbol"] else D.read_hold(res, False)
         if held:                                      # the read's symbol still fails a check that wires it wrong
@@ -3607,9 +3607,13 @@ class Run:
                 st["review"].append(f"standard land: the datasheet read identified {pkg} ({found}); {why}, so the checked "
                                     f"standard land was used. Check the package code on the drawing is this one")
         elif not st["footprint"]:
-            held = None if edited else D.read_hold(res)   # built from the read's own numbers: after every rescue (no
-            if held:                                  # checked land, no settle), a read that still fails a check
+            held = D.read_hold(res)                   # built from the read's own numbers: after every rescue (no
+            if held and not FE.applied(edited):       # checked land, no settle), a read that still fails a check
                 raise D.DatasheetError(held)          # that can build it wrong is held, nothing written
+            left = FE.left_open(edit, res) if held else []   # a person's edit that was made: the edited land is built,
+            if left:                                  # and what the edit says nothing about holds it (audit REL-11)
+                st["verify"].append("footprint: this read still fails a check the saved footprint edit does not settle: "
+                                    f"{'; '.join(map(str, left[:3]))[:300]}: compare the land with the datasheet")
             # holes with no printed copper, on no header the rule sizes: KiCad's connector rule would guess the pads
             # (NC3FAAV1-0, 2026-12-09). Only a hole a person confirms (fp-edit hole: KiCad's ring round it, said in
             # its note) settles it; a rename or same-net edit says nothing about the copper (review 2026-12-09)

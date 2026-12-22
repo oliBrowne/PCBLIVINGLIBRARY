@@ -232,6 +232,23 @@ def apply(edit, res):
     return res, [f"footprint edited: {n}{who}" for n in notes]
 
 
+def applied(notes):
+    """Whether apply() really made an edit: its notes also say what it skipped (no such pad, the number is taken), and a
+    skipped edit changes nothing, so it settles nothing (audit 2026-12-21 REL-11)."""
+    return any("rename skipped" not in n for n in notes)
+
+
+def left_open(edit, res):
+    """The checks this read still fails that can build the part wrong (ds_route.hold_reasons) and that the edit says
+    nothing about: a body read from another row of the table, an exposed pad left out. Settled: the pad table's own
+    errors (building asks them again of the edited table), a line about the holes once the hole is confirmed, and
+    pads that would short once they are said to be one net."""
+    from . import ds_route as DR
+    return [h for h in DR.hold_reasons(res) if not str(h).startswith("pad_table:")
+            and not (edit.get("hole") and re.search(r"(?i)\b(?:drill|holes?)\b", str(h)))
+            and not (edit.get("same_net") and DR.SHORTS.match(str(h)))]
+
+
 def _pad_kind(e, default):
     """table_layout's kind for a pad_table row: its type, else through-hole when it or the default pad has a drill."""
     m = dict(default or {}, **{k: v for k, v in e.items() if v is not None})

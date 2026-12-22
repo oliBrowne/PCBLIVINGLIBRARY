@@ -8,7 +8,7 @@ from unittest import mock
 import requests
 
 from ecadlib import altium_lib as AL, change_cli as CC, change_gate as CG, datasheet as D, footprint_rules as FR
-from ecadlib import ledger as LG, librarian as L, plugins as PL, providers as P, stdparts as SP, userconfig as UC
+from ecadlib import fp_edit as FE, ledger as LG, librarian as L, plugins as PL, providers as P, stdparts as SP, userconfig as UC
 from ecadlib.app import Workspace
 from tests import test_change_control as CH, test_crosscheck as TC, test_datasheet as TD, test_datasheet_batch as TB
 from tests import test_footprint_rulebook as RK, test_rebuild_keeps_release_1201 as RB
@@ -449,3 +449,41 @@ def test_a_users_reversed_diode_symbol_on_the_sma_land_is_held(tmp_path, monkeyp
         assert it["source"]["footprint"] == "standard:Diode_SMD:D_SMA" and it["source"]["symbol"] == "local:My:SS310", it["source"]
         assert it["status"] == status, (pins, cell, _holds(it))
         assert ("pinmap: the symbol puts the anode on pin 1" in _holds(it)) == (status == "held"), _holds(it)
+
+
+# ---------------------------------------------------------------- REL-11: a footprint edit settles only what it changed
+def _body(side):
+    """The buck's reads (both alike) with a body of `side` mm: its name says 3 x 3."""
+    r = {"min": side - 0.1, "nom": side, "max": side + 0.1}
+    first = TC.first()
+    for k in ("body_length", "body_width"):
+        first["package"][k].update(r)
+    d = lambda label: {"label": label, "unit": "mm", "page": 1, "figure": "outline", **r}
+    return first, TC.check_answer(body_length=d("D"), body_width=d("E"))
+
+
+def test_a_saved_edit_that_was_skipped_or_says_nothing_about_it_leaves_the_reads_hold():
+    vqfn = BUCK.replace("QFN-16", "VQFN-16")
+    listing = {"XYZ500PW": {"package": "16-VFQFN Exposed Pad", "desc": "IC REG BUCK 3A 16VQFN"}}
+    old, net = {"rename": {"T": "1"}, "by": "olly", "at": "2026-11-20"}, {"same_net": [["1", "2"]], "by": "olly", "at": "2026-11-20"}
+    for side, edit, built, said in ((4.5, None, False, ""), (4.5, old, False, ""), (4.5, net, True, "too far apart to build from"),
+                                    (3.0, None, True, ""), (3.0, old, True, "")):
+        first, second = _body(side)
+        with app(vqfn, BUCK_PDF, first, listing, second) as a:
+            a.click()
+            if edit:
+                (a.out / FE.FILE).write_text(json.dumps({"XYZ500PW": edit}), encoding="utf-8")
+            it = a.read()
+            assert bool(it["footprint"]["file"]) == built, (side, edit, it["librarian"]["tried"])
+            assert it["status"] == ("ready" if side == 3.0 else "held"), (side, edit, _holds(it))
+            assert ("the saved footprint edit does not settle" in _holds(it)) == bool(said) and said in _holds(it), _holds(it)
+
+
+def test_only_an_edit_that_was_made_settles_a_check():
+    res = {"spec": {"package_type": "custom"}, "sidecar": {}, "needs_review": [
+        "pad_table: no pad numbered 1 (pads T, 2, 3)", "self-check: name says body 3x3 mm, the drawing gives 4.5x4.5 mm: too far apart to "
+        "build from (another row of the table, or a unit?)", "drill 0.1 mm is implausible: a hole under 0.2 mm"]}
+    assert not FE.applied([]) and not FE.applied(["footprint edited: rename skipped, no such pad: T -> 1 (olly, 2026)"])
+    assert FE.applied(["footprint edited: rename skipped, no such pad: X -> 9", "footprint edited: pads renamed by hand: T -> 1"])
+    assert [x[:10] for x in FE.left_open({"rename": {"T": "1"}}, res)] == ["self-check", "drill 0.1 "]
+    assert [x[:10] for x in FE.left_open({"hole": 1.5}, res)] == ["self-check"]

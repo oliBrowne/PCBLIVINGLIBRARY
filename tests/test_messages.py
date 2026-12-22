@@ -171,6 +171,9 @@ EXAMPLES = {
                                       "('SC-70-5'): check which package the part has",
     "librarian.read_land_clash": "footprint: the land built is MSOP-8_3x3mm_P0.65mm but this part's datasheet read gives "
                                  "a 1.27 mm pitch (the land's is 0.65 mm): check which package the part has",
+    "librarian.edit_left_open": "verify: footprint: this read still fails a check the saved footprint edit does not settle: "
+                                "self-check: name VQFN-16 says exposed pad, none was read, and the pin table lists pin 17 for "
+                                "it: the part would be built without its exposed pad: compare the land with the datasheet",
     "librarian.package_unconfirmed_searched": "verify: package: only this BOM says which package SS34FA has (its footprint "
                                               "'SMC'; land built: standard:Diode_SMD:D_SMC) and the part search's "
                                               "listing does not name this package ('DO-221AC, SMA Flat Leads'): compare "
@@ -418,7 +421,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 44, "datasheet.py": 11,
+    "librarian.py": 45, "datasheet.py": 11,
 }
 
 
