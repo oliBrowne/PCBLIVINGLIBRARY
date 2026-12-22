@@ -103,7 +103,7 @@ TOOLS = [
                                     "dry_run": {"type": "boolean", "default": True}}}},
     {"name": "librarian_run",
      "description": "BOM to library in one go: triage, fill every missing symbol and footprint (official KiCad, then "
-                    "EasyEDA, then standard package tables), write the Altium models and release plan, and run the "
+                    "standard package tables, EasyEDA last), write the Altium models and release plan, and run the "
                     "release check. Never pays for a model: parts only a datasheet read can finish are priced in `ai` "
                     "(model, about / at most USD); show that to the user and only if they agree call ai_read, or read "
                     "them yourself for free with assistant_reads. Slow (may come back as a job); finished parts are "
@@ -210,7 +210,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}}}},
     {"name": "datasheet_batch",
      "description": "Every plan part still missing a symbol or footprint is read by Claude from its datasheet in one Message "
-                    "Batch (half price), built, marked verify (held until a person checks it), and the release check re-run. "
+                    "Batch (half price), built, held until a person checks it unless something else agrees with the read, and the release check re-run. "
                     "Costs money: call datasheet_estimate first, show its `ai` quote and pass approved_usd, the amount the user "
                     "said yes to; reads are capped to it and refused if the estimate went up. Needs librarian_run first. wait "
                     "false (default) submits and returns; call again with the same approved_usd to collect (nothing is paid "
@@ -381,8 +381,8 @@ TOOLS = [
                      "properties": {"bom": {"type": "string"},
                                     "parts": {"type": "array", "items": {"type": "string"}, "description": "only these parts"}}}},
     {"name": "ai_read",
-     "description": "Read the datasheets ai_quote priced, after the user agreed to that cost: builds the parts, marks them "
-                    "verify (held until a person checks them) and re-runs the release check. approved_usd is the amount "
+     "description": "Read the datasheets ai_quote priced, after the user agreed to that cost: builds the parts (each is held until a "
+                    "person checks it unless something else agrees with the read) and re-runs the release check. approved_usd is the amount "
                     "the user said yes to (the quote's at-most figure); the reads are capped to it and refused if the "
                     "estimate has gone up. Costs money: never call it without the user's yes. The amount is not the approval: over the "
                     "user's own cap the call asks them on the ecadlib page. May come back as a job.",

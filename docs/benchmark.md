@@ -16,11 +16,12 @@ the pages each was given. The set (`ecadlib/eval/realparts/e2e-1212/`) holds tho
 link, SHA-256, size and page count, never a PDF or its text. Each part is scored against KiCad's library footprint
 and symbol of the same part or package (pinned commits); where KiCad has none the truth was written from the datasheet
 and is marked unverified, and where the datasheet recommends its own land and KiCad's differs, matching the maker's
-land also counts as right (listed apart). Right: same pad numbers, pad centres within 0.05 mm, sizes within 10 %,
-drills within 0.05 mm, pitch within 0.01 mm, pin 1 in place (a mirror image fails), the same symbol pin numbers and
-80 % of the pin names with none on the wrong pin; the courtyard and a turn of the whole footprint are not scored.
+land also counts as right (listed apart). Right: same pad numbers, pad centres within 0.05 mm, sizes within 0.10 mm,
+each copper gap to the next pad at least 80 % of KiCad's, drills within 0.05 mm, pitch within 0.01 mm, pin 1 in place
+(a mirror image fails), the same symbol pin numbers and 80 % of the pin names with none on the wrong pin; the
+courtyard and a turn of the whole footprint are not scored.
 
-Baseline on main (2026-12-15, no PDFs given, the run CI makes):
+Baseline on main (2026-12-16, no PDFs given, the run CI makes):
 
 | Outcome | Parts |
 |---|---|
@@ -338,9 +339,11 @@ The larger loss is the 51 parts that get no footprint at all. All 67 misses of t
 ## Review
 
 The benchmark builds what a BOM run builds, but no one reviews it, so `ecadlib status` has no approvals to count
-(#45). What it does show: every one of the parts built from a datasheet is held for a person to compare with the
-drawing before release, with the pages to check in its `datasheet/<part>.review.md`; the 17 cross-check
-disagreements are held with both values side by side. The review rate on a real library (passed first time, approved, rejected, changed) comes from
+(#45). What the 2026-10-21 run did show: every one of the parts built from a datasheet was held for a person to compare
+with the drawing before release, with the pages to check in its `datasheet/<part>.review.md`; the 17 cross-check
+disagreements were held with both values side by side. Today a read that something else agrees with is released with
+no person's look ([the rule](librarian.md#parts-released-with-no-persons-look)); in the live run of 2026-12-21 that was
+7 of the 66 parts built from a read. The review rate on a real library (passed first time, approved, rejected, changed) comes from
 `ecadlib status` on a workspace after people have reviewed it, and the trial reports quote it.
 
 ## Cost and time
@@ -434,7 +437,10 @@ code of the time, built 16 right and 1 wrong; once more of their PDFs had been d
 The causes were fixed (PRs #245 and #247) and the same 40 then scored 27 right and 0 wrong. Those fixes were made
 while looking at these 40, so they are no longer unseen parts either: the clean number after the fixes is not a
 measure of accuracy on new parts. The lesson is the one the rest of this page gives: built-wrong parts do happen on
-parts the code has not seen, which is why every read is held for a person unless an independent source agrees.
+parts the code has not seen, which is why a read waits for a person unless something else agrees with it. By default
+two agreeing reads of one datasheet by your own assistant can be enough; the review marks such a part as not checked by
+a person, and `agreeing_reads = "hold"` under `[datasheet]` makes it wait
+([the rule](librarian.md#parts-released-with-no-persons-look)).
 
 **A stricter scorer (2026-11-12, PR #236).** A footprint drawn from the reader's own land now counts as right only
 when that land was checked by hand against the datasheet (the errata file cites the page); otherwise it scores as

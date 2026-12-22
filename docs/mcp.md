@@ -109,9 +109,9 @@ replace) or tell you why the part stays held.
 ### Setting it up
 
 The free reads need ecadlib 0.4.2 or newer (`pip install -U ecadlib`, or the Windows installer on the GitHub
-release); 0.4.1 does not have these three tools. A `.mcpb` extension built from this repository carries ecadlib with
-it. Then add the server to your
-assistant with the setup page's Add to Claude Desktop / Claude Code / Codex (see "Installing it in one click"), or
+release); 0.4.1 does not have these three tools. If `ecadlib --version` still says 0.4.1 after that, 0.4.2 is not on
+PyPI yet: install it from GitHub as in the [README](../README.md#install). A `.mcpb` extension built from this
+repository carries ecadlib with it. Then add the server to your assistant with the setup page's Add to Claude Desktop / Claude Code / Codex (see "Installing it in one click"), or
 by hand as in the sections below. No API key goes anywhere in the setup: leave
 `ANTHROPIC_API_KEY` unset, and even when it is set, these three tools never use it.
 

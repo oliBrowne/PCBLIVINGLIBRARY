@@ -1,6 +1,6 @@
 # ecadlib product spec
 
-Last updated 2026-10-29, for v0.4.0. The plan for what comes next is in [ROADMAP.md](../ROADMAP.md).
+Last updated 2026-12-22, for v0.4.2. The plan for what comes next is in [ROADMAP.md](../ROADMAP.md).
 
 ## Problem
 
@@ -27,8 +27,8 @@ own library, and nobody keeps them current once they are in.
    for a person.
 3. **Matches your library.** New parts follow the user's house style, not a vendor's.
 4. **Stays current.** Lifecycle, upstream and Altium 365 drift are watched after release.
-5. **Free and local.** Open source (MIT), runs on the user's machine, with their own API key and their choice of
-   model, including small and local models.
+5. **Free and local.** Open source (MIT), runs on the user's machine, with their own API key or the AI assistant
+   they already use, and their choice of model, including small and local models.
 
 ## Non-goals
 
@@ -39,10 +39,12 @@ own library, and nobody keeps them current once they are in.
 - Assembly output for a fab house, SPICE / IBIS models, pricing and stock, a library hub across tools, and a team
   server with sign-in (cut on 2026-10-19, below).
 - Scraping sources whose terms forbid it (for example SnapMagic), or spoofing a browser to reach an endpoint.
+  A datasheet PDF that a maker's site refuses to a script is asked for again the way a browser asks
+  ([how](bom-and-datasheets.md#when-a-makers-site-refuses-the-download-pdf_fetchpy)).
 
 ## Requirements
 
-Status: **shipped** is on `main` (released in 0.3.1 unless the CHANGELOG lists it under Unreleased); **planned** names the roadmap item in [ROADMAP.md](../ROADMAP.md).
+Status: **shipped** is on `main` (released, unless the CHANGELOG lists it under Unreleased); **planned** names the roadmap item in [ROADMAP.md](../ROADMAP.md).
 
 ### Must
 
@@ -52,12 +54,12 @@ Status: **shipped** is on `main` (released in 0.3.1 unless the CHANGELOG lists i
 | Use the user's existing library first and build only what is missing | `librarian`, `dedupe` | shipped |
 | Get parts from official sources first (KiCad library, Nexar, DigiKey, Mouser), unofficial ones last and optional | `providers`, `kicad_import` (PR #35) | shipped |
 | Build footprints to IPC-7351B and the footprint rule book | `footprint_gen`, `footprint_adv`, `footprint_rules` | shipped |
-| Read a datasheet only when nothing else covers the part, and cross-check every read | `datasheet`, `ds_route`, `crosscheck` | shipped |
-| Hold any part that fails a check, and require sign-off before release | `release_check`, `approvals`, `resolve` | shipped |
+| Read a datasheet only when nothing else covers the part, and cross-check every read a footprint is built from | `datasheet`, `ds_route`, `crosscheck` | shipped |
+| Hold any part that fails a check, and require sign-off before release when the team asks for it (`approvals.json`) | `release_check`, `approvals`, `resolve` | shipped |
 | Write Altium `.SchLib` / `.PcbLib` that Altium opens unchanged | `altium_lib`, `altium_native` (8/8 libraries, 0 diffs on AD26) | shipped; multi-part symbols, De Morgan display modes, keep-outs and bottom-side pads checked in AD26 |
-| Release parts into Altium 365 with their parameters, never the held ones | `altium365` | shipped (dry-run tested); real-workspace run planned (P10) |
+| Release parts into Altium 365 with their parameters, never the held ones | `altium365` | shipped; tried with parts in a test folder of a real workspace, a full BOM still planned (P10) |
 | Work from inside Altium and KiCad | `altium_menu`, `altium_forms`, KiCad window (PR #30) | shipped, including *Build libraries* in the menu (0.3.1) |
-| Measured accuracy that can't silently drop | `ecadlib eval`, `eval gate` in CI | shipped (synthetic replay); live benchmark planned (P5) |
+| Measured accuracy that can't silently drop | `ecadlib eval`, `eval gate` in CI | shipped (synthetic replay, and `eval scoreboard` on real saved reads); live benchmark published (P5, [benchmark.md](benchmark.md)) |
 
 ### Should
 
@@ -66,7 +68,7 @@ Status: **shipped** is on `main` (released in 0.3.1 unless the CHANGELOG lists i
 | New parts follow the user's house style | `ecadlib style learn/check/apply` | shipped; real company library planned (P9) |
 | Same library as KiCad files, kept in step with Altium | `kicad_export`, `parity` | shipped |
 | One symbol rule for every IC (inputs left, outputs right, power top, ground bottom) | `symbol_layout` | shipped |
-| Show what a run will cost before it runs | `datasheet estimate`, `max_cost_usd`, docs/costs.md | shipped on the CLI and in the web UI; in the Altium and KiCad dialogs on `main`, not yet tried in the real tools (P12) |
+| Show what a run will cost before it runs | `datasheet estimate`, `max_cost_usd`, docs/costs.md | shipped on the CLI and in the web UI; in the Altium and KiCad dialogs since v0.4.0, not yet tried in the real tools (P12) |
 | Any model provider, with guide rails for small models | `ecadlib/llm/` | shipped |
 | Watch lifecycle, upstream KiCad changes and Altium 365 drift | `lifecycle`, `upstream`, `upkeep` | shipped |
 | Install on Windows without Python | Windows installer, setup page | shipped unsigned; signing planned (P11) |
@@ -104,12 +106,12 @@ The library agent (with its review queue) and two-way Altium 365 sync are kept o
 
 ## Success metrics
 
-| Metric | How it is measured | Today (2026-10-17) | Target |
+| Metric | How it is measured | Today (2026-12-22) | Target |
 |---|---|---|---|
-| Test count | `grep -rho "def test_" tests \| wc -l`; full suite with `python -m tests.run_all` in CI | 1,130 test functions | Grows with every fix; suite green on every merge |
+| Test count | `grep -rho "def test_" tests \| wc -l`; full suite with `python -m tests.run_all` in CI | 6,948 test functions | Grows with every fix; suite green on every merge |
 | Pad-match rate against KiCad's library | `ecadlib eval gate` on the 331-part kicad-v1 set | 328 / 331 (99.1%, 2026-12-21), on a **synthetic** replay pack: a check of the generator and pipeline given correct answers, not live reads (docs/benchmark.md has the live figure) | 97% or better on **live** reads of 100+ parts, published (P5) |
-| Review and approval rate | Parts approved first time / held / rejected, from the release check, approvals and the review queue | Not reported yet | Reported per workspace (P8); 80%+ approved first time in trials |
-| Time from BOM to released library | Wall time per step, from BOM to Altium 365 release | Not measured on a real BOM (`ecadlib demo`: 1 s offline) | Measured in every trial (P7); faster than the user's usual process |
+| Review and approval rate | Parts approved first time / held / rejected, from the release check, approvals and the review queue | `ecadlib status` shows it for a workspace (P8, since v0.4.0); no outside numbers yet | Reported per workspace (P8); 80%+ approved first time in trials |
+| Time from BOM to released library | Wall time per step, from BOM to Altium 365 release | `ecadlib status` shows the last run's time (P7, since v0.4.0); not measured in a trial yet (`ecadlib demo`: 1 s offline) | Measured in every trial (P7); faster than the user's usual process |
 | Outside use | Users who ran their own BOM end to end | 0 | 3 to 5 Altium users by v0.5.0 (P6) |
 
 ## Risks
@@ -119,7 +121,7 @@ Each risk has its own issue, labelled `risk`. The owner of all of them is the ma
 
 | # | Risk | Mitigation | Status | Issue |
 |---|---|---|---|---|
-| R1 | AI misreads a datasheet (wrong pinout or land pattern) | Model-free sources first; every read cross-checked; visual proof; release check holds and human sign-off; eval gate in CI. Live accuracy benchmark next. | Mitigated in code, not yet measured live | [#52](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/52) |
+| R1 | AI misreads a datasheet (wrong pinout or land pattern) | Model-free sources first; every read a footprint is built from cross-checked; visual proof; release check holds and human sign-off; eval gate and scoreboard in CI. By default two agreeing reads of one datasheet by the user's own assistant can release a part with no person's look, marked so in its review ([the rule](librarian.md#parts-released-with-no-persons-look)). | Mitigated in code. Live run of 2026-12-21 ([benchmark.md](benchmark.md)): 4 of 110 parts built wrong, all 4 held | [#52](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/52) |
 | R2 | Altium output not fully proven in Altium Designer | Interop tests on 553 Altium-saved files; Altium rebuilds every library itself (`altium_native`, 8/8 on AD26); parity checks. Multi-part symbols ([#38](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/38)), keep-outs ([#39](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/39)), bottom-side pads ([#40](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/40)) and De Morgan display modes checked in AD26. Only AD26 has been run; older Altium versions are untested. | Verified on AD26 | [#53](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/53) |
 | R3 | Licensing of third-party part data (KiCad CC-BY-SA, EasyEDA credit) | NOTICE files (KiCad exports and librarian output), KiCad exports kept out of git, EasyEDA and KiCad credit on every converted part (Altium `Library Credit`), CC-BY-SA label only on KiCad content, no SnapMagic; own code MIT. Rechecked 2026-10-18: Nexar/DigiKey/Mouser give part facts and datasheet links only. | Handled | [#54](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/54) |
 | R4 | Model API cost surprises users | Most parts use no model; page routing and model ladder; cost estimate and `max_cost_usd`; docs/costs.md. The estimate is shown before every AI step on the command line, in the Altium dialog, the KiCad window and the web UI, and the key is never put in the global environment ([#49](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/49), docs/api-keys.md). The Altium and KiCad dialogs are not yet tried in the real tools. | Mitigated | [#55](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/55) |
