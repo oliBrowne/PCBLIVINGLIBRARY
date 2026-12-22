@@ -73,6 +73,7 @@ import argparse, configparser, csv, datetime, hashlib, html, io, json, os, re, s
 from pathlib import Path, PureWindowsPath
 
 from . import __version__, altium_native as AN
+from .cliutil import shell_word
 
 PROJECT, UNIT, INI = "ecadlib_menu.PrjScr", "ecadlib_menu.pas", "ecadlib_menu.ini"
 RUN_CMD, RUN_VBS, PREFS, README = "ecadlib_run.cmd", "ecadlib_run.vbs", "ecadlib_menu.DXPPrf", "ALTIUM_MENU_README.txt"
@@ -394,7 +395,7 @@ def install_menu_bar(menu_dir, folders=None, remove=False, running=altium_runnin
             win = check_win_dir(rec or str(menu_dir))
         except ValueError:
             raise ValueError(f"{menu_dir}: not a Windows folder, and no Windows folder recorded for this menu: run "
-                             f"`ecadlib altium-menu build --out {menu_dir} --win-dir D:\\ecadlib-menu` first (the "
+                             f"`ecadlib altium-menu build --out {shell_word(menu_dir)} --win-dir D:\\ecadlib-menu` first (the "
                              "folder Altium will read it from), or give --out as that Windows folder") from None
         win = rcs_folder(win, short=lambda p: p)       # no 8.3 name to ask Windows for from here
     folders = [Path(f) for f in folders] if folders else altium_user_folders()

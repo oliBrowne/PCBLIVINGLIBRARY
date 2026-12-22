@@ -1439,7 +1439,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         if status == "awaiting_approval":      # never released (no ledger revision): nothing to publish yet (#105)
             rep["skipped"].append({"part": it["name"], "why": "awaiting_approval: waiting for sign-off, not released yet",
                                    "says": [{"code": "awaiting_approval", "text": "Waiting for sign-off: not released yet.",
-                                             "fix": f"ecadlib approve {plan} status"}]})
+                                             "fix": f"ecadlib approve {_shell_quote(plan)} status"}]})
             held.append((it, ["waiting for sign-off"]))
             continue
         why = [] if status == "held" else RC.publish_problems(it, plan_dir, rules)   # checked again: `ready` is not

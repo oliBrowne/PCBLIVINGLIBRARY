@@ -41,6 +41,8 @@ required fields and patterns written out below."""
 import argparse, datetime, hashlib, io, json, re, shutil, sys, tempfile, zipfile
 from pathlib import Path
 
+from .cliutil import shell_word
+
 SCHEMA_URL = "https://go.kicad.org/pcm/schemas/v1"
 PKG_DIRS = ("symbols", "footprints", "3dmodels", "plugins", "resources", "colors")     # KiCad's PCM_PACKAGE_DIRECTORIES
 ID_RE = re.compile(r"^[a-zA-Z][-a-zA-Z0-9.]{0,98}[a-zA-Z0-9]$")
@@ -261,7 +263,7 @@ def check_export_folder(src, lib, rep):
     with core.autocrlf) are not an edit, as for kicad-export. Raises ValueError."""
     from .kicad_export import _same
     src = Path(src)
-    how = f"run `ecadlib kicad-export PLAN -o {src}` again (or package the plan.json itself)"
+    how = f"run `ecadlib kicad-export PLAN -o {shell_word(src)}` again (or package the plan.json itself)"
     if not rep or "written" not in rep:
         raise ValueError(f"{src}: no kicad_export.json with the files kicad-export wrote, so nothing can be checked "
                          f"against the released library: {how}; for a KiCad folder ecadlib did not export, pass "
@@ -347,7 +349,7 @@ def _source(src, name, include_held, http, offline, cache, log, unchecked=False,
         if not recs and (name is None or not (src / f"{lib}.kicad_sym").is_file() and not (src / f"{lib}.pretty").is_dir()):
             libs = sorted({p.stem for p in src.glob("*.kicad_sym")} | {p.stem for p in src.glob("*.pretty") if p.is_dir()})
             if not libs:
-                raise FileNotFoundError(f"{src} has no <lib>.kicad_sym or <lib>.pretty: run `ecadlib kicad-export PLAN -o {src}` first")
+                raise FileNotFoundError(f"{src} has no <lib>.kicad_sym or <lib>.pretty: run `ecadlib kicad-export PLAN -o {shell_word(src)}` first")
             if name is not None:                  # never another library than the one named
                 raise FileNotFoundError(f"{src} has no {lib}.kicad_sym or {lib}.pretty (it holds {', '.join(libs)}): "
                                         f"pass --name with one of them")

@@ -1145,3 +1145,44 @@ def test_models_beside_the_plans_folder_are_held_and_approved_as_before(tmp_path
     assert res["result"] == "released" and res["revision"] == 2, res
     items = items_of(plan)
     assert guard() == {"CAP-0402-100nF": None, "RES-0603-10k": None} and f.read_bytes() == edited
+
+
+@lite
+def test_a_command_that_is_printed_can_be_pasted(tmp_path):
+    """ecadlib prints commands to copy, and a file or folder in them may have its name from somebody else: pasted into a
+    shell, a folder called `board $(touch HIT)` ran its own name. (With a blank in it the command never worked.)"""
+    from ecadlib import altium365 as A3, altium_menu as AM, firstrun as FR, kicad_pcm as PCM, ws_status as WS
+    from ecadlib.cliutil import shell_word
+    proj = tmp_path / "board $(touch HIT)"
+    ws, bom, here = proj / "ecadlib-work", proj / "bom.csv", shell_word(proj)
+    ws.mkdir(parents=True)
+    bom.write_text("Designator,Value\nR1,10k\n", encoding="utf-8")
+    assert f"`ecadlib librarian {shell_word(bom)} -o " in FR.preflight("release-check", [str(bom)])[1]
+    for do, said in ((lambda: PCM.check_export_folder(proj, "lib", None), f"`ecadlib kicad-export PLAN -o {here}` again"),
+                     (lambda: PCM.build(proj, tmp_path / "out"), f"`ecadlib kicad-export PLAN -o {here}` first"),
+                     (lambda: AM.install_menu_bar(proj), f"`ecadlib altium-menu build --out {here} --win-dir "),
+                     (lambda: A3.main(["push", str(proj / "p.json")]), f"altium365 plan BOM -o {shell_word(proj / 'p.json')}`")):
+        if said.startswith("`ecadlib altium-menu") and os.name == "nt":
+            continue                           # said only where the menu is written for a Windows computer from another
+        try:
+            do()
+        except (ValueError, OSError, SystemExit) as e:
+            assert said in str(e), (said, str(e))
+        else:
+            raise AssertionError(f"nothing was refused: {said}")
+    said = WS.render(WS.status(ws), shown=str(ws))
+    assert f"ecadlib librarian BOM.csv -o {shell_word(f'{ws}/librarian/board')} " in said, said
+    plan = ws / "librarian" / "bom" / "plan.json"
+    plan.parent.mkdir(parents=True)
+    plan.write_text(json.dumps([{"name": "AO3401A", "status": "held", "change": {"state": "held", "base": 1, "summary": "mpn"}}]),
+                    encoding="utf-8")
+    said = WS.render(WS.status(ws), shown=str(ws))
+    assert f"ecadlib review --workspace {shell_word(ws)} " in said and f"ecadlib part status {shell_word(plan)} " in said, said
+    if os.name != "nt":                        # a real shell, with an `ecadlib` that does nothing
+        (tmp_path / "bin").mkdir()
+        (tmp_path / "bin" / "ecadlib").write_text("#!/bin/sh\n", encoding="utf-8")
+        (tmp_path / "bin" / "ecadlib").chmod(0o755)
+        lines = [line for line in said.splitlines() if line.strip().startswith("ecadlib ")]
+        r = subprocess.run(["sh", "-e", "-c", "\n".join(lines)], cwd=tmp_path, capture_output=True, text=True,
+                           env={"PATH": f"{tmp_path / 'bin'}{os.pathsep}/usr/bin{os.pathsep}/bin"})
+        assert len(lines) == 2 and r.returncode == 0 and not r.stderr and not (tmp_path / "HIT").exists(), (lines, r)

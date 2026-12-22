@@ -31,6 +31,7 @@ from .altium_export import RESERVED, to_rows
 from .altium_lib import file_stem
 from .altium_dblib_sync import readback_problems     # the read-back dblib-sync does, before any file goes up
 from .bom_triage import read_bom
+from .cliutil import shell_word
 from . import userconfig as UC
 
 from . import keyhosts as KH
@@ -1227,7 +1228,7 @@ def main(argv=None):
         return
 
     if a.cmd == "push" and not Path(a.plan).is_file():
-        sys.exit(f"{a.plan}: no such plan file (write one with `ecadlib altium365 plan BOM -o {a.plan}`)")
+        sys.exit(f"{a.plan}: no such plan file (write one with `ecadlib altium365 plan BOM -o {shell_word(a.plan)}`)")
     if a.cmd == "push" and not a.workspace:
         a.workspace = str((RU.load(a.rules, start=Path(a.plan).parent).get("altium365") or {}).get("workspace") or "").strip()
         if not a.workspace:
