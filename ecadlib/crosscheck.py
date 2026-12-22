@@ -431,6 +431,29 @@ def _sides_alike(a, b):
     return canon(a) == canon(b), show(a), show(b)
 
 
+def gullwing_land_axes(spec, land):
+    """land_axes for a two-row gull-wing part with an exposed pad. The second read is asked for the pad as lettered
+    (D2 x E2, D along the rows), the first gives it across the rows first, and in a square body nothing else says so
+    (UCC25800: HVSSOP-8 3 x 3, pad 1.746 x 2.05, held for 1.746 vs 2.05). The land's word for its way is not enough,
+    since the same read gave both: its thermal copper must fit between the two rows of lead pads as read, clear of them
+    by MIN_EP_CLEAR, and not fit there turned, so it can lie only one way. The read's pad must then run that way too,
+    under copper that covers it, and a mask opening given must not run the other way."""
+    from . import footprint_gen as FG
+    ep = spec.get("exposed_pad")
+    keys = ("pad_center", "pad_length", "ep_across", "ep_along")
+    if not isinstance(ep, dict) or spec.get("tab") or spec.get("pin_positions") or not all(_num(land.get(k)) for k in keys):
+        return False
+    el, ew = _val(ep.get("length")), _val(ep.get("width"))
+    if el is None or ew is None:
+        return False
+    center, foot, across, along = (float(land[k]) for k in keys)
+    room = 2 * center - foot - 2 * FG.MIN_EP_CLEAR            # for copper between the two rows of lead pads
+    if not across <= room + 1e-9 < along or ew[0] - el[0] <= 0.2 or across < el[0] - 0.05 or along < ew[0] - 0.05:
+        return False
+    ma, mb = land.get("ep_mask_across"), land.get("ep_mask_along")
+    return not (_num(ma) and _num(mb) and ma > mb + 0.05)
+
+
 def land_axes(spec):
     """Does the read's own land (the maker's recommended pattern) fix which way its body and exposed pad run? Only for a
     DFN (qfn, pins on two sides): footprint_gen lays the rows at +-pad_center across body_length and the exposed pad's
@@ -439,9 +462,12 @@ def land_axes(spec):
     land's ep_across x ep_along equal to the read's exposed pad length x width (a pad that is not square). Then a second
     read with the same sizes the other way round printed D x E in the other order (LTC4060EDHC: DFN 5 x 3 printed,
     read 3 x 5 with the maker's land; ENS210: 2 x 2 body, EP 0.7 x 1.6 read and land, 1.6 x 0.7 printed). An oblong
-    exposed pad needs the land's own ep_across x ep_along: rows that fix the body say nothing of the pad's way."""
+    exposed pad needs the land's own ep_across x ep_along: rows that fix the body say nothing of the pad's way.
+    A gull-wing part has a test of its own (gullwing_land_axes)."""
     from . import footprint_gen as FG
     land = spec.get("land") if isinstance(spec.get("land"), dict) else {}
+    if spec.get("package_type") == "gullwing":
+        return gullwing_land_axes(spec, land)
     if spec.get("package_type") != "qfn" or not _num(land.get("pad_center")) or not spec.get("pin_count"):
         return False
     try:
@@ -891,6 +917,16 @@ def compare_pins(a, b, ep=()):
     (OPA569DWP: "V-" vs "PowerPAD", PCA9557BS: "VSS" vs "exposed center pad"). Its copper is compared as the exposed
     pad's size; a number inside the leads (SOT-223's tab, pin 2 again) is never one."""
     out = []
+    # a datasheet that prints no pin numbers (a bridge rectifier's marks ~ ~ + -: GBU4A, KBU4A) gives a second read whose
+    # pins carry no number: the same names in the same order as the first read's numbered list agree with it
+    marks = re.compile(r"^[~+\-\u2212\u223c]$")            # only marks: a function-ordered list (G D S) says nothing of which pin is which
+    if b and a and all(not str(n or "").strip() for n, _ in b) and all(str(n or "").strip() for n, _ in a) and \
+            all(marks.match(str(s or "").strip()) for _, s in a) and all(marks.match(str(s or "").strip()) for _, s in b):
+        raw = lambda s: str(s or "").strip().lower()     # (norm_pin_name drops the marks - and ~, the names here)
+        order = [raw(s) for _, s in sorted(a, key=lambda p: (not str(p[0]).isdecimal(),
+                                                                       int(p[0]) if str(p[0]).isdecimal() else 0, str(p[0])))]
+        if len(order) == len(b) and order == [raw(s) for _, s in b] and all(order):
+            return []
     # a place one read lists only to say no pin is there (UCC256301's SOIC-14-16: 2 and 13 "Missing") is no pin
     # only the second read's: the first read's list is the symbol built, where such a place is still a pin
     gone = [str(n) for n, s in a if NO_PIN.search(str(s or ""))]
