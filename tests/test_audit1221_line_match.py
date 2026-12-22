@@ -373,3 +373,44 @@ def test_a_decimal_comma_is_read_when_the_description_gives_the_value():
     assert description_value("CAP CER 0,047uF", "Capacitors") == "0.047uF"
     assert description_value("CAP CER 4,700 pF", "Capacitors") == ""                              # 4.7 or 4700; was '700 pF'
     assert description_value("RES 22r 0603", "Resistors") == "" == description_value("RES 10 k 0603", "Resistors")     # compared, never filled in
+
+
+# ----------------------------------------------------------- P4: a ferrite bead's number on another kind of line
+
+def test_a_beads_number_on_an_inductance_or_a_resistor_line_is_held():
+    for line, words in ((dict(designator="L301", value="10u", mpn="MPZ1005S300CT000", manufacturer="TDK"), ("10u", "MPZ1005S300CT000")),
+                        (dict(designator="L2", value="2.2uH", mpn="BLM21PG221SN1D"), ("2.2uH", "BLM21PG221SN1D")),
+                        (dict(designator="L3", value="", mpn="BLM21PG221SN1D", description="IND 2.2UH 20% 0805"), ("2.2UH", "BLM21PG221SN1D")),
+                        (dict(designator="R9", value="600R", mpn="BLM18AG601SN1D"), ("R9", "BLM18AG601SN1D")),
+                        (dict(designator="R9, R10", value="600R@100MHz", mpn="BLM18AG601SN1D"), ("R9", "BLM18AG601SN1D"))):
+        s = _hold(**line)
+        assert "ferrite bead" in s and all(w in s for w in words), (line, s)
+
+
+def test_a_bead_on_a_beads_or_an_inductors_line_is_not_held():
+    for line in (dict(designator="FB1", value="600R", mpn="BLM18AG601SN1D"), dict(designator="L1", value="120R", mpn="BLM18PG121SN1D"),
+                 dict(designator="L1", value="600R@100MHz", mpn="BLM18AG601SN1D"), dict(designator="FB2", value="", mpn="BLM15AX102SN1D"),
+                 dict(designator="L4", value="30 Ohm @ 100 MHz", mpn="MPZ1005S300CT000", description="FERRITE BEAD 30 OHM 0402 1LN"),
+                 dict(designator="FB3", value="1k@100MHz", mpn="BLM15AX102SN1D"), dict(designator="", value="600R", mpn="BLM18AG601SN1D"),
+                 dict(designator="FB4", value="0R", mpn="RC0603JR-070RL"),                     # a resistor fitted in a bead's place
+                 dict(designator="L5", value="10uH", mpn="LQM18PN2R2MFH"), dict(designator="R1", value="10k", mpn="RC0603FR-0710KL")):
+        assert not _hold(**line), line
+
+
+def test_a_bead_on_an_inductance_is_held_by_the_whole_run(tmp_path):
+    got = _run(tmp_path, [{"Reference": "L301", "Value": "10u", "Footprint": "Inductor_SMD:L_0402_1005Metric", "MPN": "MPZ1005S300CT000", "Manufacturer": "TDK"},
+                          {"Reference": "FB1", "Value": "120R", "Footprint": "Inductor_SMD:L_0603_1608Metric", "MPN": "BLM18PG121SN1D", "Manufacturer": "Murata",
+                           "Description": "FERRITE BEAD 120 OHM 0603 1LN"}])
+    _held(got["MPZ1005S300CT000"], "10u", "ferrite bead")
+    _ready(got["BLM18PG121SN1D"])
+
+
+def test_every_line_hold_is_told_in_plain_words():
+    from ecadlib import messages as M
+    lines = (dict(designator="C1", value="10uF 50V", mpn="CL21A106KQCLNNC"), dict(designator="TR1", value="SI2318CDS", mpn="AO3400A"),
+             dict(designator="L1", value="10u", mpn="MPZ1005S300CT000"), dict(designator="R9", value="600R", mpn="BLM18AG601SN1D"),
+             dict(designator="R36", value="47R", footprint=R6, other_cells="Digikey PN: RMCF0805JT10K0CT-ND"))
+    for hold in [_hold(**ln) for ln in lines] + ["the MPN cell lists different parts (A is a 10k\u03a9 0603 resistor, B a 1k\u03a9 0603 "
+                                                 "resistor): give each part its own BOM line"]:
+        got = M.explain(f"verify: BOM line X1, X2: {hold}")
+        assert hold and got["code"] == "mpn_decode.line_clash" and "contradicts itself" in got["text"], (hold, got)

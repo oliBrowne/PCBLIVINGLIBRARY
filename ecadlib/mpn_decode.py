@@ -380,6 +380,25 @@ def _on_kind(kind, designator):
     return toks, all(ours(t) for t in toks)
 
 
+def bead_clash(line):
+    """Why a line with a ferrite bead's part number (its series: stdparts.is_ferrite) is not that bead: its Value, or
+    with none its description, is an inductance, or every designator is a resistor's. '' for a bead's own line (600R@100MHz on
+    FB1 or L1), and for any other part number (audit 2026-12-21, P4: 10u with TDK's MPZ1005S300CT000, a 30 ohm bead)."""
+    from . import stdparts as SP
+    from .altium_export import description_values
+    from .librarian import passive_value
+    mpn, value, desc = (str(line.get(k) or "").strip() for k in ("mpn", "value", "description"))
+    if not mpn or not SP.is_ferrite(mpn=mpn):
+        return ""
+    says = f"the part number {mpn} is a ferrite bead's by its series: one of the two is wrong; fix the BOM line"
+    if value and passive_value(value, "Inductors") is not None:
+        return f"Value {value} is an inductance but {says}"
+    if not value and any(c == "Inductors" for c, _ in description_values(desc, "Inductors")):
+        return f"the description {desc[:60]!r} is an inductance but {says}"
+    toks, resistors = _on_kind("R", line.get("designator"))
+    return f"{toks[0]} is a resistor but {says}" if toks and resistors else ""
+
+
 def order_code_clash(line):
     """Why a part number in a cell the reader takes for no part number (a distributor's order code in a 'Digikey PN'
     column, the symbol's name) contradicts a line with no readable number of its own: the maker's code reads as another value than the Value or another
@@ -419,10 +438,10 @@ def fill_lines(lines):
             _hold(ln, f"Value {str(ln['value']).strip()} and the part number {mpn} name two different parts: check which of "
                       "the two the line is, then fix the BOM line")
         d = decode(mpn) if mpn else None
-        if not d:
-            other = order_code_clash(ln)              # (a number of its own that the codes read is compared below)
-            if other:
-                _hold(ln, other)
+        if not d:                                     # (a number of its own that the codes read is compared below)
+            for other in (bead_clash(ln), order_code_clash(ln)):
+                if other:
+                    _hold(ln, other)
             continue
         toks, ours = _on_kind(d["kind"], ln.get("designator"))
         if not ours:
