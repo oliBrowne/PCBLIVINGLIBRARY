@@ -82,6 +82,7 @@ EXAMPLES = {
     "datasheet.not_downloaded": "the PDF was not downloaded here (sent as a URL): its content was not validated locally",
     "crosscheck.agreeing_reads": "datasheet read: released on two agreeing reads by your assistant, not checked by a person: compare it with the datasheet when you can ([datasheet] agreeing_reads = \"hold\" waits for your look instead)",
     "crosscheck.tie_break": "cross-check agreed once a difference was set aside: package type read custom, other source connector: a word only, the pads are built as the read lists them; check it on the drawing",
+    "datasheet.handed_over": "the datasheet LTC4060EDHC.pdf was handed over by your assistant (from https://x.example/a.pdf): check it is this part's datasheet from the maker",
     "datasheet.unnamed": "the PDF at https://x/a.pdf doesn't mention LTC4060EDHC (no other link gave a PDF): check it is this part's datasheet",
     "datasheet.searched": "datasheet found by a web search, billed to your API key (cost.jsonl: web search), because no "
                           "link gave a PDF: check it is this part's current datasheet; [datasheet] web_search = false "
@@ -164,6 +165,9 @@ EXAMPLES = {
     "librarian.symbol_match": "symbol Q_NMOS_GSD matched by the BOM's value",
     "librarian.other_makers_land": "footprint Diode_SMD:D_SMA: KiCad's symbol is Vishay's part, and digikey gives onsemi's "
                                    "SS34 as 'DO-214AB, SMC': compare with the datasheet",
+    "librarian.diode_series_land": "footprint Diode_SMD:D_SMA: KiCad draws Diode:SS35 and its whole series on this one "
+                                   "land; makers put such diodes in SMA, SMB or SMC packages, and no part search case "
+                                   "for SS35 confirms it: compare with the datasheet",
     "librarian.bom_vs_symbol_footprint": "footprint: the BOM names QFN-48-1EP_7x7mm but the symbol's Footprint property is "
                                          "LQFP-48_7x7mm: check which package the part has",
     "librarian.chip_size_clash": "footprint: the land built is 0402 (C_0402_1005Metric) but the BOM description says 0603 "
@@ -205,6 +209,7 @@ EXAMPLES = {
     "librarian.variant_alternate": "variant alternate part MCP6002T-I/MS: footprint SOIC-8_3.9x4.9mm is the base part's (an "
                                    "Altium variant names no footprint for its alternate): check MCP6002T-I/MS comes in "
                                    "that package, or give the alternate its own footprint",
+    "librarian.assistant_pick": "your assistant picked the footprint kicad:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm, no person has: compare it with the datasheet",
     "librarian.easyeda": "EasyEDA C8734 conversion: check pads and pins against the datasheet (native converter, format assumed)",
     "librarian.read_lead_no_pad": "footprint: the land built has no pad 9, a lead the datasheet's read lists: check the "
                                   "package against the datasheet",
@@ -419,7 +424,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 45, "datasheet.py": 11,
+    "librarian.py": 46, "datasheet.py": 12,
 }
 
 

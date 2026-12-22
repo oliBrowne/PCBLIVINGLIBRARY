@@ -2039,6 +2039,7 @@ def _identify_tab(read, pins=None, bom=None):
     if not leads or len(sides) != 1 or sides == {read["tab"].get("side", "R")}:
         return None, "the read's leads are not all on the side away from the tab", {}
     join = tab_joins(read, pins)
+    from . import crosscheck as CC
     from .eval.score import norm_name
     net = {str(n): norm_name(v) for n, v in pins or [] if not CUT_NC.match(str(v or "").strip())}   # N.C. is no net
     on_tab = lambda n: bool(net.get(n)) and str(n) != tab_no and net.get(n) == net.get(tab_no)
@@ -2050,6 +2051,9 @@ def _identify_tab(read, pins=None, bom=None):
         if not e:
             continue
         t, ys, length = e
+        if t == tab_no and t in ys and t not in leads and CC.own_tab_land(read):
+            continue                                  # the maker's whole land, middle lead cut: the table's tab runs into
+            #                                           that lead's place, a pad the maker does not draw (BTS6143D)
         cut = t not in (tab_no, join) and _cut_lead(read, pins, t, ys)
         # the BOM's count leaves out the land's tab number, a lead on the tab's net: the middle lead cut under the tab
         stub = by_bom is not None and t != tab_no and not cut and t not in ys and on_tab(t) and \
