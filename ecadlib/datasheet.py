@@ -4574,11 +4574,27 @@ def _copy_label(url, where):
     return f"{where[:-1]}; {note})" if str(where).endswith(")") else f"{where} ({note})"
 
 
+OTHER_MAKER = ", another maker's datasheet"            # ends the label of a link other_makers says is not the part's maker's
+
+
+def other_makers(url, where, makers):
+    """Is this the link of the KiCad symbol a part was matched to, on the site of a maker that is none of the part's
+    own (makers: the BOM's, the part search's)? KiCad draws BSS138 from onsemi's sheet, 74HC595 from TI's; a Nexperia
+    BSS138BK or an NXP 74HC595D is another maker's part, with its own packages, though the sheet names the number
+    (13 parts of the 998-line BOM of 2026-11-17 got one because their own link was refused and this one came next).
+    Unknown makers, or a site that is no maker's: not said."""
+    from . import providers as P
+    theirs = [m for m in makers if P.maker_key(m)]
+    at = P.maker_from_url(url) if str(where or "").startswith("KiCad symbol") and theirs else None
+    return bool(at) and not any(P.same_maker(m, at) for m in theirs)
+
+
 def datasheet_urls(item=None, ln=None, row=None, found=None):
     """Datasheet links to try, best first, each with where it came from: the BOM's datasheet column, the link an official
     part API gave in triage (Nexar / DigiKey / Mouser), the plan's
     ComponentLink2URL / Datasheet, one a source found (KiCad symbol Datasheet property, EasyEDA lcsc.url),
-    LCSC's datasheet URL pattern for the part's LCSC number, then the maker's own URL pattern (MAKER_URLS)."""
+    LCSC's datasheet URL pattern for the part's LCSC number, then the maker's own URL patterns (MAKER_URLS, maker_links).
+    A KiCad symbol's link to another maker's site comes after all of them (other_makers)."""
     par = {p["name"]: p["value"] for p in (item or {}).get("parameters", [])}
     fd = (found or {}).get("datasheet") or ("", "")
     cands = [((ln or {}).get("datasheet"), "BOM"), ((row or {}).get("src_datasheet"), f"{(row or {}).get('src') or 'part source'} datasheet link"),
@@ -4591,7 +4607,14 @@ def datasheet_urls(item=None, ln=None, row=None, found=None):
         cands.append((f"https://www.lcsc.com/datasheet/{lc}.pdf", f"LCSC datasheet URL pattern ({lc})"))
     mpn = (ln or {}).get("mpn") or par.get("Manufacturer Part Number") or (row or {}).get("mpn") or (row or {}).get("src_mpn")
     maker = (ln or {}).get("manufacturer") or par.get("Manufacturer") or (row or {}).get("manufacturer")
-    cands += maker_urls(mpn, maker, [str(u or "").strip() for u, _ in cands])
+    given = [str(u or "").strip() for u, _ in cands]
+    makers = [maker, (row or {}).get("src_manufacturer")]   # a BOM can name the wrong maker (MC74HC595ADR2G, "Diodes"):
+    if ";" not in str((row or {}).get("src_makers") or ";"):   # the part search's only maker of this MPN counts too
+        makers.append(row["src_makers"])
+    from . import maker_links as ML
+    cands += maker_urls(mpn, maker, given) + ML.urls(mpn, makers, given)
+    cands = [(u, w) for u, w in cands if not other_makers(u, w, makers)] + \
+            [(u, f"{w}{OTHER_MAKER}") for u, w in cands if other_makers(u, w, makers)]
     out, seen = [], set()
     for u, w in cands:
         u = clean_url(u)
@@ -4930,6 +4953,12 @@ NOTICE = re.compile(r"\b(?:product|process)\s+(?:change|discontinuation)\b|\bcha
 NEVER_DATASHEET = re.compile(NOTICE.pattern + "|" + COMPLIANCE, re.I)
 
 
+TITLED = re.compile(r"^(?:[\w+./,-]+\s+){0,4}data\s?sheet$", re.I)          # a title line: "ICM-42688-P Datasheet"
+BEHIND_NOTICE = 3                                      # pages looked at for the datasheet behind a one or two page notice
+SHEET_HEADS = (r"features|(?:general |product )?description|applications?|standard specifications?|"
+               r"electrical characteristics|absolute maximum ratings|pin (?:configuration|description)s?")
+
+
 def labelled_datasheet(html, link, base):
     """Does a product page label its link to `link` (absolute) "Datasheet" (the anchor's text, title or aria-label)?"""
     import html as H_
@@ -4965,10 +4994,34 @@ def not_a_datasheet(texts, rx=OTHER_DOC):
     first = (list(texts or []) or [""])[0] or ""
     for line in first[:400].splitlines():
         line = line.strip()
+        if TITLED.search(line) and not rx.search(line):   # "ICM-42688-P Datasheet" above the maker's legal words ("...
+            return None               # Process Change Notification Method"): it says what it is before any other heading
         m = rx.search(line)
         if m and len(line) <= 90 and (m.start() == 0 or len(line) <= 60) and not POINTER.search(line):
             return f"the PDF opens as \"{m.group()}\", not a datasheet"
     return None
+
+
+def other_document(texts, mpn):
+    """not_a_datasheet for a link's PDF, from its first BEHIND_NOTICE pages' texts: the reason a direct link is refused as
+    a notice or a compliance document, else None. A change notice bound in front of a datasheet of the part's series
+    keeps it (Abracon's ASTMHT.pdf for ASTMHTFL-25.000MHZ-AK-E-T: one page of notice, then the 15-page sheet): one of the
+    next pages names the part, or its series as a word (5 letters or more), and has two or more of a datasheet's own
+    headings. Whether the sheet names the part is still asked (mentions_part), so a series sheet is read flagged."""
+    pages = list(texts or [])
+    other = not_a_datasheet(pages[:1], NEVER_DATASHEET)
+    if not other or not mpn or not not_a_datasheet(pages[:1], NOTICE):
+        return other
+    letters = re.match(r"[A-Z]*", str(mpn).strip().upper()).group()
+    for t in pages[1:BEHIND_NOTICE]:
+        heads = set()
+        for ln in (t or "").lower().splitlines():
+            if re.fullmatch(rf"\W*(?:(?:{SHEET_HEADS})\W*)+", ln):
+                heads.update(re.findall(SHEET_HEADS, ln))
+        series = any(len(w) >= 5 and letters.startswith(w) for w in re.findall(r"\b[A-Z]+\b", t or ""))
+        if len(heads) >= 2 and (series or mentions_part([t], mpn)) and not not_a_datasheet([t], NEVER_DATASHEET):
+            return None
+    return other
 
 
 def sibling_sheet(texts, mpn):
@@ -5461,12 +5514,15 @@ class PdfStore:
         if mpn:
             from . import ds_route as DR
             if not meta.get("page_url"):              # a direct link is refused as a notice or certificate, as a
-                other = not_a_datasheet(DR.page_texts(data, 1), NEVER_DATASHEET)   # page's link is (R-FX19-4)
+                other = other_document(DR.page_texts(data, BEHIND_NOTICE), mpn)   # page's link is (R-FX19-4)
                 if other:
                     raise DatasheetError(f"the PDF at {meta.get('url') or url}: {other}")
             said = mentions_part(DR.page_texts(data, MENTION_PAGES), mpn)
             if said is False and (meta.get("pages") or pdf_pages(data) or 0) > MENTION_BIG:
                 said = mentions_part(DR.page_texts(data, MENTION_DEEP), mpn)
+            from . import maker_links as ML
+            if said is not True and ML.guessed(where) and not (said is None and ML.names_whole(url, mpn)):
+                raise DatasheetError(f"{meta.get('url') or url}: a guessed link, and its PDF does not name {mpn}")
             if said is False:
                 raise DatasheetError(f"the PDF at {meta.get('url') or url} doesn't mention {mpn}")
         return data, meta
@@ -6004,7 +6060,7 @@ def _create_in_flight(m):
 
 # A link that is wrong everywhere: not a PDF, too big, or gone. 401 / 403 / 429 are not in it: a maker's site that
 # refuses this machine (bot rules, a corporate proxy) usually serves the API's fetcher, so such a link goes as a URL.
-BROKEN_LINK = r"not a PDF|HTTP 4(?!01|03|29)\d\d|larger than|doesn't mention|the link is gone"
+BROKEN_LINK = r"not a PDF|a guessed link|HTTP 4(?!01|03|29)\d\d|larger than|doesn't mention|the link is gone"
 
 
 HELD_FAILED = "held: the last read still fails its checks, so nothing was built (fix the read or read the datasheet yourself)"
@@ -6536,6 +6592,18 @@ class Reader:
                 return data, dict(prov, archived={"of": url, "saved": saved})
         return None, None
 
+    def _other_makers(self, late, part, mpn, linked, attempts):
+        """The KiCad symbol's link to another maker's datasheet (other_makers), once neither the part's own links nor
+        their saved copies gave one -> (data, prov with "other_maker", a review line) or (None, None)."""
+        for url, where in late:
+            try:
+                data, prov = self.store.fetch(url, where, part=part, handoff=False, mpn=mpn)
+                return data, dict(prov, other_maker=url)
+            except DatasheetError as e:
+                for tried in (linked, attempts):
+                    tried.append({"url": url, "where": where, "error": str(e)})
+        return None, None
+
     def _fetch_found(self, url, part, attempts):
         """A link a web search gave -> (data, prov) or None (the miss in attempts). Never a private address: the link
         is a web page's, not the person's own BOM's."""
@@ -6591,7 +6659,8 @@ class Reader:
                         f"has no text to tell by that it is {mpn or part}'s (a scan?)")
         note = folder_problem(self.cfg.get("folder")) if data is None else None
         tries = [(v, w) for u, w in urls for v in dict.fromkeys((u, api_url(u)))] if data is None else []
-        for url, where in tries:                      # http, then https
+        late = [t for t in tries if t[1].endswith(OTHER_MAKER)]   # after the Archive's copies of the part's own links
+        for url, where in [t for t in tries if t not in late]:   # http, then https
             try:
                 data, prov = self.store.fetch(url, where, part=part, handoff=False, mpn=mpn)
                 break
@@ -6602,6 +6671,8 @@ class Reader:
             data, prov, _ = self._folder_pdf(part, urls, ("family",), attempts)
         if data is None and self.cfg.get("archive") and not self.offline and not os.environ.get("ECADLIB_NO_ARCHIVE"):
             data, prov = self._archived(part, linked, attempts, mpn)   # before a person is asked for it
+        if data is None:
+            data, prov = self._other_makers(late, part, mpn, linked, attempts)
         # the billed search, before a person is asked for anything: nothing a person must do by hand comes before a way
         # that runs by itself (2026-11-14; it ran after the hand-off while it was off by default)
         if data is None and self.cfg.get("web_search") and not self.estimate_only:
@@ -6624,7 +6695,7 @@ class Reader:
                 data, prov = self.store.fetch(unnamed["url"], unnamed["where"], part=part, handoff=False)
                 prov = dict(prov, unnamed=unnamed["error"])
                 from . import ds_route as DR
-                other = not_a_datasheet(DR.page_texts(data, 1), NEVER_DATASHEET)
+                other = other_document(DR.page_texts(data, BEHIND_NOTICE), mpn or part)
                 if other:          # a maker's policy or certificate linked as the datasheet (AOS's green policy for
                     #               AON7408): nothing of the part to read, and a read of it is paid for nothing
                     attempts.append({"url": unnamed["url"], "where": unnamed["where"], "error": f"{unnamed['error']}; {other}"})
@@ -6646,7 +6717,8 @@ class Reader:
                     "; download it by hand into a folder and set [datasheet] folder"))
             url, where = usable[0]
             more = [(u, w) for u, w in usable[1:] if api_url(u) != api_url(url)]   # if the API can't fetch it (_next_link)
-            prov = {"url": url, "where": where, "sent_as": "url", "note": "not downloaded here; sent as a URL for the API to fetch"}
+            prov = {"url": url, "where": where, **({"other_maker": url} if where.endswith(OTHER_MAKER) else {}),
+                    "sent_as": "url", "note": "not downloaded here; sent as a URL for the API to fetch"}
             src_hash, lv, why, n = "url" + hashlib.sha256(url.encode()).hexdigest(), [None], {}, None
             facts = tables = None
         else:
@@ -6711,7 +6783,7 @@ class Reader:
         it."""
         from . import ds_route as DR
         try:
-            other = not_a_datasheet(DR.page_texts(data, 1), NEVER_DATASHEET)
+            other = other_document(DR.page_texts(data, BEHIND_NOTICE), mpn)
             if other:
                 return "other", other
             said = mentions_part(DR.page_texts(data, MENTION_PAGES), mpn)
@@ -7354,6 +7426,10 @@ class Reader:
             res["needs_review"].append(archived)
         if job["prov"].get("found_by") == "web search":
             res["needs_review"].append(SEARCHED)
+        if job["prov"].get("other_maker"):
+            res["needs_review"].append(coded("ds.other_maker", f"the datasheet read is another maker's ({job['prov']['other_maker']}"
+                                             ", the KiCad symbol's link): no link of this part's own maker gave a PDF; its "
+                                             "package can differ, check it against the maker's own datasheet"))
         if job["prov"].get("unnamed"):
             res["needs_review"].append(coded("ds.unnamed", f"{job['prov']['unnamed']} ("
                                              + ("it was taken on its file name" if job["prov"].get("local") else

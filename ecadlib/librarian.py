@@ -2800,13 +2800,20 @@ class Run:
         if getattr(self, "_pdfs", None) is None:
             self._pdfs = D.PdfStore(Path(self._kicad_args[0] or self.out / "cache").parent, self.http, download="auto")
         linked = []
-        for url, where in urls[:self.PDF_LINKS]:
+        late = [u for u in urls if u[1].endswith(D.OTHER_MAKER)]   # another maker's sheet: after the Archive's copies too
+        for url, where in [u for u in urls if u not in late][:self.PDF_LINKS]:
             try:
                 data, _ = self._pdfs.fetch(url, where, part=mpn, handoff=False, mpn=mpn)
                 return data, url
             except Exception as e:                 # a refused or broken link: the next one
                 linked.append({"url": url, "where": where, "error": str(e)})
-        return self.archived_pdf(mpn, linked)
+        got = self.archived_pdf(mpn, linked)
+        for url, where in late if got[0] is None else ():
+            try:
+                return self._pdfs.fetch(url, where, part=mpn, handoff=False, mpn=mpn)[0], url
+            except Exception:
+                continue
+        return got
 
     def own_pdf(self, mpn):
         """The part's own file (<MPN>.pdf, datasheet.local_datasheet "exact") in the [datasheet] folder, else in
@@ -2841,7 +2848,7 @@ class Run:
                 said = D.mentions_part(texts, mpn)
                 if said is False and (D.pdf_pages(data) or 0) > D.MENTION_BIG:   # a family manual: deeper, as fetch does
                     said = D.mentions_part(DR.page_texts(data, D.MENTION_DEEP), mpn)
-                if D.not_a_datasheet(texts[:1], D.NEVER_DATASHEET) or said is False:
+                if D.other_document(texts, mpn) or said is False:
                     continue
             except Exception:                         # a PDF that does not read: not this part's, for a free check
                 continue

@@ -37,6 +37,7 @@ CODES = {
     "ds.sent_as_url": ("unsure", (), "the PDF was sent as a link, not downloaded and checked here"),
     "ds.web_search": ("unsure", ("this_part",), "the datasheet was found by a web search"),
     "ds.unnamed": ("unsure", ("this_part",), "the PDF does not seem to name the part"),
+    "ds.other_maker": ("unsure", ("this_part",), "the datasheet read is another maker's"),
     "ds.from_folder": ("unsure", (), "a family datasheet, or one named for another part, from the user's folder"),
     "ds.drawing_elsewhere": ("unsure", ("this_part",), "the package drawing came from another document"),
     "ds.no_drawing": ("unsure", ("this_part",), "the datasheet has no drawing of this package, only its number"),
