@@ -1312,7 +1312,7 @@ def package_clash(st, item, ln, row, kind):
     if not built and not read:
         return None
     texts = [("BOM footprint", ln.get("footprint")), ("BOM description", ln.get("description")),
-             ("BOM value", ln.get("value")), ("part search package", row.get("src_package")),
+             ("BOM value", ln.get("value")), ("part search package", _listed_case(row)),
              (_lcsc_words(ln), row.get("src_lcsc")), ("part search description", row.get("src_description"))]
     texts = [(w, str(t).strip()[:4000]) for w, t in texts if str(t or "").strip()]   # (as long as a BOM description may be)
     mpn = _par(item).get("Manufacturer Part Number", "")
@@ -1385,7 +1385,8 @@ def package_clash(st, item, ln, row, kind):
     if read:
         return _read_clash(read, texts, order, diode, kind)
     # (its case text is not asked: a 'TO-220-2 Full Pack' has the pads of the plain one)
-    other = next((o for n in sorted(lands) if (o := _search_refuses({"src_description": row.get("src_description")}, n))), "")
+    said = {k: row.get(k) for k in ("src_description", "src_dims")}
+    other = next((o for n in sorted(lands) if (o := _search_refuses(said, n))), "")
     if other and _two_pads(fp):
         return f"footprint: the land built is {built} but the {other}: check which package the part has"
     for w, t in texts:
@@ -1587,11 +1588,16 @@ def easyeda_case(row):
 def _search_refuses(row, built):
     """Says when the part search's listing of this very part says it is not the plain part the land is for: its case
     text was refused ('1206 (3216 Metric), 4 PC Pad'; never the same as a listing with no case text, whose description
-    may name the size), or its description is an array's, a 4-terminal resistor's, a feed-through capacitor's, a
-    two-colour LED's while the land has two pads (audit 2026-12-21, P15). Then nothing else confirms the land.
+    may name the size), or the land has two pads and the listing counts other terminations (the 4-terminal WSK2512's
+    case is a plain '2512 (6332 Metric)') or describes an array, a 4-terminal resistor, a feed-through capacitor, a
+    two-colour LED (audit 2026-12-21, P15). Then nothing else confirms the land.
     -> what it says, as package_clash words it, or ''."""
     from . import stdparts as SP
+    from .search_land import dims
     case, desc = (str((row or {}).get(k) or "").strip() for k in ("src_package_refused", "src_description"))
+    ends = dims((row or {}).get("src_dims")).get("terminations", "")
+    if not case and ends.isdigit() and ends != "2" and SP.two_ends(built):
+        case = f"Number of Terminations: {ends}"
     if not case and not SP.not_two_ends(desc, built):
         return ""
     return f"part search {'package' if case else 'description'} names a part that is not the plain two-pad one ({(case or desc)[:60]!r})"
@@ -1613,10 +1619,20 @@ def _measures(row, built, kind):
     return built == got["pick"]
 
 
+def _listed_case(row):
+    """The part search's case text. A tab package's own ('TO-263-6, D2PAK (5 Leads + Tab), TO-263BA') is no case text
+    (stdparts.case_text: its count is not the land's) and comes with the listing's measurements."""
+    from . import stdparts as SP
+    from .search_land import dims
+    raw = dims(row.get("src_dims")).get("case", "")
+    return str(row.get("src_package") or "").strip() or (raw if SP.TAB_LEADS.search(raw) else "")
+
+
 def _outline_listed(case, device, built):
     """True when a listing names the outline of a land case_or_device_land has no table entry for: a leadless crystal's or
     oscillator's pads and body ('4-SMD (3.2x2.5)' on Crystal_SMD_3225-4Pin_3.2x2.5mm), a four-lead SOT-223 ('TO-261-4,
-    TO-261AA' on either KiCad land of it: how the tab is numbered is the pin check's)."""
+    TO-261AA' on either KiCad land of it) or a tab package's leads ('TO-263-6, D2PAK (5 Leads + Tab)' on
+    TO-263-5_TabPin3: KiCad counts the leads alone); how the tab is numbered is the pin check's."""
     m = re.fullmatch(r"(?:Crystal|Oscillator)_SMD_.*?-?(\d)Pin_(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)mm", built)
     if m:
         d = re.fullmatch(r"(\d)-SMD(?:, No Lead)?\s*\((\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)\)", device)
@@ -1625,7 +1641,9 @@ def _outline_listed(case, device, built):
     if built in ("SOT-223", "SOT-223-3_TabPin2"):
         names = [n.strip().upper() for n in f"{case},{device}".split(",") if n.strip()]
         return bool(names) and all(re.fullmatch(r"SOT-?223(?:-[34])?|TO-?261-4|TO-?261AA", n) for n in names)
-    return False
+    m, leads = re.match(r"TO-(252|263)-(\d)(?!\d)", built), re.search(r"(?i)\((\d) leads? \+ tab\)", case)
+    return bool(m and leads) and leads.group(1) == m.group(2) and \
+        {"263" if n.group(1) else "252" for n in _TAB_NAME.finditer(case)} == {m.group(1)}
 
 
 def _search_confirms(row, built, diode, kind):
@@ -1637,7 +1655,7 @@ def _search_confirms(row, built, diode, kind):
     if not row or row.get("src_several") or easyeda_case(row):
         return False
     case, device = str(row.get("src_package") or "").strip(), str(row.get("src_package_device") or "").strip()
-    if _measures(row, built, kind) or _outline_listed(case, device, built):
+    if _measures(row, built, kind) or _outline_listed(_listed_case(row), device, built):
         return True                                # (asked first: every can is filed under 'Radial, Can', a refused case)
     if _search_refuses(row, built):
         return False

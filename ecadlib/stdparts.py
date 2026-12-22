@@ -2705,13 +2705,14 @@ def names_only(text, land, group=False):
     return bool(words), any(w in ok for w in words) and not any(w in known and w not in ok for w in words)
 
 
-def case_text(text, desc=""):
+def case_text(text, desc="", bare=False):
     """A part search's case text ('8-SOIC (0.154\", 3.90mm Width)', '1812 (4532 Metric)') when it names only the case:
     one that adds pads or leads ('0603, 3 PC Pad', '1206, 4 Leads', 'Convex') or a lead count other than its own pin
     count is not the plain land of that name -> '' (not used). 'Concave'/'Convex' alone is the end caps' shape: with the
     same source's description of a one-element part ('PTC RESET FUSE 6V 500MA 1206': a fuse, PTC or thermistor) and
     nothing else in the text ('1206 (3216 Metric), Concave' only) it is that chip's plain land; an array's ('RES ARRAY
-    4 RES'), another kind's or no description keeps it unused."""
+    4 RES'), another kind's or no description keeps it unused. bare (triage): 'SMA', 'SMB' or 'SMC' alone is kept, to be
+    compared with the land built; who takes a land from the text asks without it."""
     t = " ".join(str(text or "").split())
     if len(t) > CASE_MAX:
         return ""
@@ -2722,7 +2723,7 @@ def case_text(text, desc=""):
             and not MANY_ELEMENTS.search(str(desc or "")):
         t = plain                                         # a fuse / PTC / thermistor chip: one element, two caps
     if not t or CASE_EXTRA.search(t) or not re.search(r"\d", t) or TURNED_CHIP.search(t):   # '-', 'Nonstandard': names no
-        return ""                                                                        # case; '1206, 0612': another land
+        return t if bare and re.fullmatch(r"(?i)SM[ABC]", t) else ""                     # case; '1206, 0612': another land
     leads = re.search(r"(?i)\b(\d{1,3})\s*Leads?\b", t)
     if leads:
         first = re.match(r"\s*(\d{1,3})-", t)
@@ -2745,14 +2746,17 @@ def case_refused(text, desc=""):
     return t
 
 
+def two_ends(land):
+    """True for the land of a two-terminal part: a chip size, or a standard package of two pads."""
+    size = chip_size(land, strict=True)
+    return bool(size and not str(size).startswith("conflict") or spec_pins(land) == 2)
+
+
 def not_two_ends(description, land):
     """True when a part search's description says the part is not the plain two-terminal part the land is for: several
     elements or terminals (MORE_THAN_TWO_ENDS), a tantalum on a ceramic chip's land. False for a land of more pads."""
     d = str(description or "")
-    size = chip_size(land, strict=True)
-    if not (size and not str(size).startswith("conflict") or spec_pins(land) == 2):
-        return False
-    return bool(MORE_THAN_TWO_ENDS.search(d) or str(land).startswith("C_") and TANTALUM_WORD.search(d))
+    return two_ends(land) and bool(MORE_THAN_TWO_ENDS.search(d) or str(land).startswith("C_") and TANTALUM_WORD.search(d))
 
 
 HEADER_NOT_PLAIN = re.compile(r"(?i)RCPT|RECEPT|SOCKET|FEMALE|SHROUD|\bBOX|R/A|RIGHT\s*ANGLE|\bSMD\b|\bSMT\b|SURFACE|"

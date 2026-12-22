@@ -556,8 +556,9 @@ def test_the_triage_keeps_a_refused_case_text():
     assert BT.triage([dict(ln, dnp="yes")], KiCadIndex([]), [dk], None)[0].get("src_package_refused") == ""
 
 
-def _bom_run(folder, line, package, description, maker, **kw):
-    """One BOM line through the librarian (standard packages only) with a DigiKey listing of that very part."""
+def _bom_run(folder, line, package, description, maker, more=(), **kw):
+    """One BOM line through the librarian (standard packages only) with a DigiKey listing of that very part (more: its
+    other parameters)."""
     import os
     from unittest import mock
     from ecadlib import part_lookup as S
@@ -565,7 +566,7 @@ def _bom_run(folder, line, package, description, maker, **kw):
 
     def part(self, p, alternates=False):
         r = S.PartInfo("digikey", mpn=p["mpn"], found=True, manufacturer=maker, description=description)
-        r.specs, r.makers = S.specs_from_pairs([("Package / Case", package)]), [maker]
+        r.specs, r.makers = S.specs_from_pairs([("Package / Case", package), *more]), [maker]
         return r
     folder.mkdir()
     with mock.patch.dict(os.environ, {"DIGIKEY_CLIENT_ID": "id", "DIGIKEY_CLIENT_SECRET": "s"}), \
@@ -648,6 +649,62 @@ def test_a_can_or_box_named_by_its_measurements_stays_confirmed():
     ln = {"footprint": "CP_Elec_6.3x7.7", "mpn": "XQ16V100"}
     assert L.package_unconfirmed(st, _item("XQ16V100", "Maker", "Capacitors"), ln, row, "CP") is None
     assert "only this BOM says" in L.package_unconfirmed(st, _item("XQ16V100", "Maker", "Capacitors"), ln, dict(row, src_dims=""), "CP")
+
+
+@lite
+def test_a_four_terminal_resistor_filed_under_a_plain_size_is_held(tmp_path):
+    # Vishay's WSK2512, Ohmite's LVK12: case and description are a plain chip's, only 'Number of Terminations' says four
+    parts = (("WSK2512R0100FEA", "Vishay Dale", "2512", "RES 0.01 OHM 1% 1W 2512", "4", False), ("LVK12R010DER", "Ohmite", "1206", "RES 0.01 OHM 0.5% 1/2W 1206", "4", False),
+             ("WSL2512R0100FEA", "Vishay Dale", "2512", "RES 0.01 OHM 1% 1W 2512", "2", True), ("CRCW120610K0FKEA", "Vishay Dale", "1206", "RES 10K OHM 1% 1/4W 1206", "", True))
+    for i, (mpn, maker, size, words, ends, ready) in enumerate(parts):
+        case = {"2512": "2512 (6332 Metric)", "1206": "1206 (3216 Metric)"}[size]
+        for cell in (size, "") if mpn[0] in "WL" else (size,):
+            it = _bom_run(tmp_path / f"{i}{cell}", f"R1,1,{'10k' if '10K' in words else '0.01'},{cell},{maker},{mpn},,", case, words, maker, more=[("Number of Terminations", ends)])
+            assert (it["status"] == "ready") is ready, (mpn, cell, it["source"], it["hold_reasons"])
+            assert ready or not cell or any("not the plain two-pad one ('Number of Terminations: 4')" in h for h in it["hold_reasons"]), (mpn, it["hold_reasons"])
+    lib = _own_library(tmp_path / "own", R2512="R_2512_6332Metric")
+    listed = {m: {"src_package": "2512 (6332 Metric)", "src_description": "RES 0.01 OHM 1% 1W 2512", "src_dims": f"terminations={n}"} for m, n in (("XQ205", "4"), ("XQ206", "2"))}
+    got = _own_run(tmp_path / "run", lib, [("R1", "R2512", "XQ205", "RES 0.01 2512"), ("R2", "R2512", "XQ206", "RES 0.01 2512")], listed=listed)
+    assert [got[m]["status"] == "ready" for m in listed] == [False, True], {m: got[m]["hold_reasons"] for m in listed}
+    # a part of more pads than two is no two-pad land's, and an own land drawn with four pads is that part's
+    assert L._search_refuses({"src_dims": "terminations=4"}, "SOIC-8_3.9x4.9mm_P1.27mm") == ""
+    item, st = _item("XQ205", "Maker", "Resistors"), {"footprint": {"source": "local:mylib:RES_2512", "pads": 4}, "kind": "R", "verify": []}
+    assert L.line_clashes(st, item, {"mpn": "XQ205"}, listed["XQ205"], "R") == []
+
+
+def test_a_bare_sma_smb_or_smc_case_is_compared_but_no_land_is_taken_from_it():
+    from ecadlib import bom_triage as BT, stdparts as SP
+    from ecadlib.kicad_index import KiCadIndex
+    ln = {"designator": "D1", "qty": "1", "value": "", "footprint": "SMA", "mpn": "XQ340", "manufacturer": "Maker"}
+    bare = _Search("mouser", mpn="XQ340", manufacturer="Maker", package="SMB", description="Schottky Diodes & Rectifiers 3A 40V")
+    full = _Search("digikey", mpn="XQ340", manufacturer="Maker", package="DO-214AA, SMB", description="DIODE SCHOTTKY 40V 3A")
+    for provs, said in (([bare], "SMB"), ([bare, full], "DO-214AA, SMB"), ([full, bare], "DO-214AA, SMB")):
+        row = BT.triage([ln], KiCadIndex([]), provs, None)[0]
+        assert row["src_package"] == said, (said, row["src_package"])
+        for land in ("local:mylib:SMA", "local:mylib:DO-214AC", "kicad:Diode_SMD:D_SMA", "standard:Diode_SMD:D_SMA"):
+            assert any("part search package names D_SMB" in v for v in _notes(land, "Diodes", None, "XQ340", "Maker", row=row)), (land, said)
+        for land in ("local:mylib:SMB", "kicad:Diode_SMD:D_SMB"):
+            assert _notes(land, "Diodes", None, "XQ340", "Maker", row=row, footprint="SMB") == [], (land, said)
+        assert L._search_confirms(row, "D_SMB", True, "D") and not L._search_confirms(row, "D_SMA", True, "D")
+        assert (L.search_case(row) == "") is (said == "SMB")                              # who takes a land from it needs more
+    assert SP.case_text("SMB") == "" and _notes("local:mylib:SMA_EDGE", "Connectors", None, "XQ341", row={"src_package": "SMA"}) == []
+
+
+def test_a_tab_package_is_known_by_the_leads_its_listing_counts():
+    # DigiKey counts the tab as a lead in the name ('TO-263-6'), KiCad does not (TO-263-5); 'Tab' makes it no case text
+    from ecadlib import bom_triage as BT, part_lookup as S, search_land as SL
+    row = lambda case, words="IC REG BUCK ADJ 3A": {"src_package": BT._case_text(case, words), "src_description": words, "src_dims": SL.dims_text(S.specs_from_pairs([("Package / Case", case)])["dims"])}
+    five, two, small = "TO-263-6, D2PAK (5 Leads + Tab), TO-263BA", "TO-263-3, D\u00b2Pak (2 Leads + Tab), TO-263AB", "TO-252-3, DPAK (2 Leads + Tab), SC-63"
+    for land, cell, right in (("TO-263-5_TabPin3", "TO-263-5", five), ("TO-263-2", "D2PAK", two), ("TO-252-2", "TO-252", small)):
+        for case in (five, two, small):
+            for src in (f"kicad:Package_TO_SOT_SMD:{land}", f"local:mylib:{land}"):
+                st = {"footprint": {"source": src}, "symbol": {"source": "kicad:Device:X"}, "kind": None, "verify": [], "tried": []}
+                it, ln = _item("XQ2596", "Maker", "ICs"), {"manufacturer": "Maker", "mpn": "XQ2596", "footprint": cell}
+                clash = L.line_clashes(st, it, ln, dict(row(case), status="found"), None)
+                assert clash == [] if case == right else any("part search package names TO-2" in v for v in clash), (src, case, clash)
+            assert L._search_confirms(row(case), land, False, None) is (case == right), (land, case)
+    assert not L._search_confirms(row("TO-252-6, DPAK (5 Leads + Tab)"), "TO-263-5_TabPin3", False, None)
+    assert not L._search_confirms(row(five) | {"src_several": "yes"}, "TO-263-5_TabPin3", False, None)
 
 
 # ------------------------------------------------------------------ P3: KiCad's one SMA land for a whole diode series
