@@ -137,6 +137,15 @@ def _baits(wrong=True):
         return B.run(Path(d), wrong)
 
 
+def test_the_baits_can_be_built_twice_in_one_folder():
+    """`ecadlib eval scoreboard -o DIR` run again: the passes A and B start their folders afresh, and so do the baits."""
+    with tempfile.TemporaryDirectory(prefix="ecadlib-test-bait-") as d:
+        first = B.run(Path(d) / "bait")
+        (Path(d) / "bait" / "left over.txt").write_text("x", encoding="utf-8")
+        assert B.run(Path(d) / "bait") == first
+        assert not (Path(d) / "bait" / "left over.txt").exists()
+
+
 def test_every_bait_is_held_for_what_is_wrong_with_it():
     rows = _baits()
     assert not B.problems(rows), "\n".join(B.problems(rows))
