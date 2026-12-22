@@ -2581,9 +2581,10 @@ class Run:
         """KiCad's symbol and its own D_SMA / D_SMB / D_SMC land say nothing of this maker's part (diode_series_land),
         wherever the land was built from (KiCad's library, the standard table) and also when the BOM line names it too:
         that is still a package only the BOM names, and KiCad's pair is no second word for it (audit 2026-12-21, P3:
-        SS34 released on SMA for Vishay and onsemi, who sell it in SMC). The BOM's own footprint is confirmed by the
-        part search's listing (_search_confirms: its case, or a description that names the land) or by the series name in
-        the part number (SMAJ58A: stdparts.series_package). A part already held for its land is not held twice."""
+        SS34 released on SMA for Vishay and onsemi, who sell it in SMC). The land is confirmed by the series name in the
+        part number (SMAJ58A: stdparts.series_package, the maker's own coding) and, when the BOM's footprint cell names
+        it, by the part search's listing (_search_confirms: its case, or a description that names the land). A part
+        already held for its land is not held twice."""
         from . import stdparts as SP
         src, sym = (str((st.get(k) or {}).get("source") or "") for k in ("footprint", "symbol"))
         land = src.split(":")[-1]
@@ -2592,7 +2593,7 @@ class Run:
                 or any(str(v).startswith("footprint") for v in st["verify"]):
             return ""
         listed = norm_mpn(row.get("src_mpn") or "") == norm_mpn(mpn) and _search_confirms(row, land, True, "D")
-        if str(ln.get("footprint") or "").strip() and (listed or f"D_{SP.series_package(mpn)}" == land):
+        if f"D_{SP.series_package(mpn)}" == land or listed and str(ln.get("footprint") or "").strip():
             return ""
         return self.diode_series_land(st, row, mpn, sym[len("kicad:"):], src.split(":", 1)[1])
 

@@ -459,7 +459,7 @@ def test_kicads_own_pair_says_nothing_of_a_diode_sold_in_three_sizes():
     assert "SMA, SMB or SMC" in _pair("SS210", "D_SMA", "onsemi")                    # KiCad's maker (wontop.com) is unknown
     assert _pair("SS34", "D_SMA", "", "SMA", {"src_description": "40V 3A SMA Schottky Diodes ROHS"}) == ""  # LCSC's words
     assert _pair("SS34", "D_SMA", "", "SMA", {"src_mpn": "SS34FA", "src_description": "40V 3A SMA Schottky Diodes ROHS"})   # another
-    assert _pair("SMAJ58A", "D_SMA", "", "D_SMA") == ""                 # the BOM says SMA and so does the series name
+    assert _pair("SMAJ58A", "D_SMA", "", "D_SMA") == "" and _pair("SMAJ12A", "D_SMA") == ""     # the series name says SMA
     assert _pair("SMBJ58A", "D_SMA", "", "D_SMA")                       # (package_clash holds it too: another series)
     assert _pair("BAT54", "D_SOD-123", "", "SOD-123") == ""             # no DO-214 land
     st = {"footprint": {"source": "kicad:Diode_SMD:D_SMC"}, "symbol": {"source": "kicad:Diode:SS34"}, "hint_fp": "Diode_SMD:D_SMA",
