@@ -1092,6 +1092,7 @@ def publish(ws, bom_rel, library, name="ecadlib", tool="altium"):
         return {"target": "folder", "install": [], "problems": [str(e)], "library": str(library)}
     return {"target": "folder", "install": [str((Path(library) / d).resolve()) for d in rep["dblibs"]],
             "problems": rep["problems"], "library": str(library), "held": rep.get("recheck") or {},
+            "still_in": [p["name"] for p in rep.get("held_in_library") or []],
             "build": str(Path(library).resolve()) if rep.get("native_build") else ""}
 
 
@@ -1118,6 +1119,7 @@ def publish_kicad(ws, bom_rel, library, name="ecadlib", models_var=None):
                     models_var=models_var)
     return {"target": "kicad", "install": [], "problems": rep["errors"], "library": str(library),
             "held": {s["part"]: s["why"] for s in rep["skipped"] if s.get("recheck")},
+            "still_in": [p["part"] for p in rep.get("kept") or []],
             "footprints": {p["part"]: p.get("footprint") or "" for p in rep["parts"]}}
 
 
@@ -1646,6 +1648,8 @@ def _fill_result(cfg, ws, bom, s, progress, ai_cost=None):
     shown += [row_text(r["part"], (r.get("why") or "").split(";")[0]) for r in held[:3]]
     if len(held) > 3:
         shown.append(row_text(f"and {len(held) - 3} more held", "in the review queue"))
+    if pub.get("still_in"):                    # released before and held now: the old version can still be placed
+        shown.append(row_text("held now, still in the library from before", ", ".join(pub["still_in"])))
     res.update(rows_result(cost_rows(ai_cost) + shown, f"{s['ready']} of {s['parts']} ready"))
     res["offer_queue"] = "1" if s["held"] or s["awaiting_approval"] else "0"
     if s.get("ai"):

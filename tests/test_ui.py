@@ -55,6 +55,11 @@ def test_workspace_flow():
         ws.approve_footprint(SPEC("C_0402_1005Metric"))
         assert quiet(ws.triage, rel)["counts"].get("in_library", 0) > before    # approved footprints found on re-check
 
+        # no librarian plan for this BOM: nothing in it is checked, so nothing leaves the workspace (round 3, R-FX-3;
+        # review 2026-12-21, SEC-22)
+        for step in (ws.build_altium_models, ws.altium365_plan, ws.export_dblib, lambda b: ws.altium365_push(b, "")):
+            expect(ValueError, step, rel, contains="the librarian has not run for it")
+        quiet(ws.librarian_run, rel, ["standard"], offline=True)
         m = quiet(ws.build_altium_models, rel)
         assert {"Resistor", "Capacitor"} <= set(m["symbols"]) and "R_0603_1608Metric" in m["footprints"], m
         p = ws.altium365_plan(rel)
@@ -73,8 +78,6 @@ def test_workspace_flow():
         finally:
             if env:
                 os.environ["NEXAR_TOKEN"] = env
-        # no librarian plan for this BOM: no unchecked draft DbLib from the UI (round 3, R-FX-3)
-        expect(ValueError, ws.export_dblib, rel, contains="librarian")
         info = ws.info()
         assert "R_0603_1608Metric" in info["altium_models"]["PcbLib"] and rel in info["boms"]
 
@@ -157,7 +160,8 @@ def wait_job(call, jid, timeout=30.0):
 
 def test_ui_server():
     with tempfile.TemporaryDirectory() as d:
-        srv, call = serve(Workspace(d, ["examples/kicad_lib"], providers=["digikey"]))
+        ws = Workspace(d, ["examples/kicad_lib"], providers=["digikey"])
+        srv, call = serve(ws)
         try:
             st, page = call("GET", "/")
             assert st == 200 and b"<title>ecadlib</title>" in page
@@ -191,7 +195,13 @@ def test_ui_server():
             assert call("POST", "/api/footprint/approve", dict(body, overwrite=True))[0] == 200
             st, e = call("POST", "/api/footprint/preview", {"spec": {"name": "x", "package_type": "qfn"}})
             assert st == 400 and e["error"], e
-            # Altium actions
+            # Altium actions: refused until the librarian has run, nothing is checked before that
+            for path in ("altium/models", "altium365/plan", "altium365/push", "export/dblib"):
+                st, e = call("POST", "/api/" + path, {"bom": bom})
+                assert st == 400 and "the librarian has not run" in e["error"], (path, e)
+            st, e = call("POST", "/api/export/kicad", {"bom": bom, "install": True})   # the same for KiCad
+            assert st == 400 and "librarian" in e["error"], e
+            quiet(ws.librarian_run, bom, ["standard"], offline=True)
             assert call("POST", "/api/altium/models", {"bom": bom})[0] == 200
             st, p = call("POST", "/api/altium365/plan", {"bom": bom})
             assert st == 200 and p["total"] == 14, p
@@ -206,10 +216,6 @@ def test_ui_server():
             st, e = call("POST", "/api/altium365/push", {"bom": bom, "workspace": "https://w", "dry_run": False})
             assert st == 400 and ("NEXAR_TOKEN" in e["error"] or os.environ.get("NEXAR_TOKEN")), e
             (Path(d) / "ecadlib.toml").unlink()
-            st, e = call("POST", "/api/export/dblib", {"bom": bom})     # no librarian plan: refused, nothing written
-            assert st == 400 and "librarian" in e["error"], e
-            st, e = call("POST", "/api/export/kicad", {"bom": bom, "install": True})   # the same for KiCad
-            assert st == 400 and "librarian" in e["error"], e
             assert call("GET", "/api/job?id=nope")[0] == 404
         finally:
             srv.shutdown()
@@ -240,6 +246,9 @@ def test_mcp():
         r = call(6, "triage_bom", {})["result"]                     # missing argument: a tool error the model can fix
         assert r["isError"] and "missing argument(s): bom" in r["content"][0]["text"], r
         assert call(7, "rm_rf", {})["error"]["code"] == -32602                                      # unknown tool
+        r = call(8, "altium365_push", {"bom": bom})["result"]              # nothing in it is checked yet
+        assert r["isError"] and "the librarian has not run for it" in r["content"][0]["text"], r
+        quiet(ws.librarian_run, bom, ["standard"], offline=True)
         r = call(8, "altium365_push", {"bom": bom})["result"]                                       # dry run by default
         assert r["isError"] is False and json.loads(r["content"][0]["text"])["dry_run"] is True, r
         assert M.handle(ws, {"method": "notifications/initialized"}) is None

@@ -1213,9 +1213,9 @@ def altium_db_rows(folder, notes=None):
         notes.append(f"{len(libs)} database libraries in {folder}; compared {lib.name}")
     out = {}
     if xlsx.is_file():                        # the workbook the DbLib names is what Altium reads: a hand edit there
-        from .altium_dblib_sync import read_tables      # must be seen (the .csv mirror may be stale)
-        for t, (_, rows) in read_tables(xlsx).items():
-            for r in rows:
+        from .altium_dblib_sync import parts_sheet, read_tables      # must be seen (the .csv mirror may be stale)
+        for t, (cols, rows) in read_tables(xlsx).items():
+            for r in rows if parts_sheet(cols) else ():     # (not the person's own sheet of prices by part number)
                 out[r.get("Part Number", "")] = dict(r, Table=t)
     elif csvf.is_file():                      # undo the mirror's anti-formula apostrophe ("'+/-1%" is "+/-1%")
         with open(csvf, encoding="utf-8-sig", newline="") as fh:

@@ -81,7 +81,8 @@ def test_dblib_and_csv_open_are_a_warning_not_a_crash(tmp_path, monkeypatch):
     lib = tmp_path / "lib"
     real = _lock(monkeypatch, ".DbLib", ".csv")
     out = S.sync(_plan(tmp_path, _base_items()), lib)
-    assert _actions(out)["RES-0603-10k"] == "added", out
+    res = next(r for r in out["results"] if r["name"] == "RES-0603-10k")      # its row is in the table, but no .DbLib lists
+    assert res["action"] == "error" and "Altium does not show this part yet" in res["detail"], out     # that table: not "added"
     assert sorted(out["locked"]) == ["ecadlib.DbLib", "ecadlib.csv"], out
     assert "ecadlib.DbLib is open in Altium or Excel" in out["warning"], out
     assert (lib / "ecadlib.xlsx").exists() and not (lib / "ecadlib.DbLib").exists()
@@ -89,6 +90,7 @@ def test_dblib_and_csv_open_are_a_warning_not_a_crash(tmp_path, monkeypatch):
     monkeypatch.setattr(fsutil, "replace", real)
     out = S.sync(_plan(tmp_path, _base_items()), lib)
     assert {"ecadlib.DbLib", "ecadlib.csv"} <= set(out["written"]) and "locked" not in out, out
+    assert _actions(out)["RES-0603-10k"] == "up_to_date", out
 
 
 @lite

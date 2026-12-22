@@ -47,6 +47,9 @@ project. `kicad-install DIR` does the install step alone (`--uninstall` takes it
   somewhere else (also at a file with the same name in another folder) and a database row of that name are left
   alone: that KiCad is not changed, and the message says to pass another `--nick`. `--uninstall` only removes rows
   ecadlib wrote.
+* Each library has a path variable of its own. When another library in another folder has the name already (`acme-parts`
+  and `acme_parts` both give `ECADLIB_DIR_ACME_PARTS`), six characters of the folder's checksum are added, and the first
+  library keeps working. Two installs started at the same time run one after the other.
 * The file as it was before ecadlib first changed it is kept as `*.ecadlib-bak` and is never written over. Later
   copies are numbered (`*.ecadlib-bak-2`, `-3`, ...; the newest 5 are kept).
 * A KiCad whose global tables don't exist yet is set up from its own template tables (so KiCad's libraries stay);

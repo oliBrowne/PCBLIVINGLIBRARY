@@ -163,7 +163,7 @@ def test_exp17_files_from_a_failed_run_are_still_ecadlibs(tmp_path, monkeypatch)
     except OSError:
         pass
     monkeypatch.undo()
-    assert not (lib / S.STATE).exists() and (lib / "SchLib/Resistor.SchLib").exists()
+    assert not (lib / "ecadlib.xlsx").exists() and (lib / "SchLib/Resistor.SchLib").exists()
     S.sync(plan, lib)
     out = S.sync(_plan(tmp_path, [i for i in _base_items() if i["name"] != "RES-0603-10k"]), lib, prune=True)
     assert _res(out, "SchLib/Resistor.SchLib")["action"] == "removed", out["results"]

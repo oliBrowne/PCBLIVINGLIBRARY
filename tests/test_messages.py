@@ -10,6 +10,10 @@ ROOT = Path(__file__).resolve().parents[1] / "ecadlib"
 
 # one raw reason per code, written the way the producing module writes it
 EXAMPLES = {
+    "librarian.run_file": "verify: SOD-323.PcbLib is a file of the librarian run /srv/ws/librarian/board@csv, whose parts "
+                          "leave only through its own plan.json",
+    "librarian.run_unknown": "verify: ecadlib wrote B130LAW.SchLib and SOD-323.PcbLib, but no librarian run of this plan "
+                             "checked the part",
     "files.no_symbol": "files: no symbol model (.SchLib)",
     "files.no_footprint": "files: no footprint model (.PcbLib) (cannot be overridden)",
     "files.datasheet_not_pdf": "files: datasheet download refused by assets.nexperia.com (answered HTTP 403 with a web page): "

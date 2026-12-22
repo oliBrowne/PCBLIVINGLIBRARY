@@ -33,6 +33,7 @@ from pathlib import Path
 
 from . import altium_lib as AL, footprint_check as FC, footprint_rules as FR
 from . import holds as HL, sheetsafe as SS
+from .cliutil import part_cmd
 from .fsutil import write_text_atomic
 from .holds import CHANGE_HOLD     # "change control:": a held change no release check or --allow clears (`part approve`)
 
@@ -570,6 +571,10 @@ def _check_item(item, base=".", rules=None):
     item = {**item, "symbol": item.get("symbol") or {}, "footprint": item.get("footprint") or {},   # publishers check a
             "parameters": [p for p in item.get("parameters") or [] if isinstance(p, dict) and p.get("name")]}  # plan as is
     sym_f, fp_f = _path(base, item["symbol"].get("file")), _path(base, item["footprint"].get("file"))
+    from .held_out import not_from_here
+    away = not_from_here(item, (sym_f, fp_f), base)
+    if away:                                           # a librarian run's files leave only through its own plan.json
+        add("verify", away)
     syms = fps = None
     pin_names = {}
     for kind, f, reader in (("symbol", sym_f, AL.read_schlib), ("footprint", fp_f, AL.read_pcblib)):
@@ -892,6 +897,8 @@ def publish_problems(item, base=".", rules=None, policy=None):
     if st not in PUBLISHABLE:                  # a status no writer gives a releasable part ('draft', 'Ready', 'duplicate')
         if st == "duplicate":
             return [f"duplicate of {item.get('duplicate_of') or '?'} (dedupe)"]
+        if st == "awaiting_approval":          # it passed: what it waits for is a person, not another check
+            return ["awaiting approval"]
         return [f"status: {st!r} is not ready: run ecadlib release-check on the plan"]
     fails, _, _ = check_item(item, base, rules)
     covered = set(allow_of(item, base).get("failures", []))   # only a release-anyway the ledger records (2026-11-23)
@@ -1137,8 +1144,7 @@ def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, chan
         if held_change:                        # waits for `ecadlib part approve`: never ready from here
             it["status"], result = "held", "held"
             it["hold_reasons"] = [h for h in it["hold_reasons"] if not h.startswith(CHANGE_HOLD)] + [
-                f"{CHANGE_HOLD} {held_change}; a person approves it (ecadlib part show {Path(base) / 'plan.json'} "
-                f"{it['name']})"]
+                f"{CHANGE_HOLD} {held_change}; a person approves it ({part_cmd('show', Path(base) / 'plan.json', it['name'])})"]
         it["release_check"] = {"result": result, "failures": msgs, "warnings": warns, **{k: v for k, v in info.items() if k in ("height", "parity")}}
         rows.append({"name": it["name"], "status": it["status"], "result": result,
                      "symbol_source": (it.get("source") or {}).get("symbol") or "", "footprint_source": (it.get("source") or {}).get("footprint") or "",

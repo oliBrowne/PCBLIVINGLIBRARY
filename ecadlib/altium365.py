@@ -5,7 +5,7 @@ per part, with its parameters and the symbol (.SchLib) and footprint (.PcbLib) f
 Then `push` releases new components and keeps parameters of existing ones up to date.
 
     python -m ecadlib.altium365 plan examples/sample_bom.csv --triage out/triage_sample_bom.csv \
-        --models out/altium_models --models out/altium_models_kicad -o out/altium365/plan.json
+        --models D:/libs/mine -o out/altium365/plan.json
     python -m ecadlib.altium365 workspaces                                   # needs NEXAR_TOKEN
     python -m ecadlib.altium365 push out/altium365/plan.json --workspace URL [--dry-run]
 
@@ -15,7 +15,8 @@ Flow per part (mirrors NexarDeveloper/nexar-release-component-demo-wpf, schema a
   3. desReleaseComponent(input)                   symbol + footprint + component in one call
 Release needs real Altium binaries: one symbol per .SchLib, one footprint per .PcbLib, under
 --models/SchLib/<Library Ref>.SchLib and --models/PcbLib/<Footprint Ref>.PcbLib. Parts without
-them are planned as `needs_altium_models` (altium_lib writes ours; kicad_import converts KiCad library parts).
+them are planned as `needs_altium_models`. --models is for your own libraries: a librarian run's parts are pushed by the
+run's own plan.json, and a part on other files ecadlib wrote is held until a person releases it by name (held_out.py).
 A plan's `ready` only says the files are there: push runs the release check (ecadlib.release_check) on each part
 before it uploads anything, and a part that fails it is skipped as held (`ecadlib release-check PLAN` shows why).
 
@@ -359,8 +360,9 @@ def find_model(models, kind, ref):
 def plan(lines, triage=None, models=None, root=None, rules=None, prior=None):
     """One release item per unique Part Number, reusing the DbLib row builder for parameters.
     models: a folder or a list of folders, each with SchLib/<Library Ref>.SchLib and PcbLib/<Footprint Ref>.PcbLib;
-    symbol and footprint are looked up independently, first folder wins. rules (ecadlib.rules, loaded): part and
-    footprint names, folders and default parameters; None keeps ecadlib's own. root overrides the rules' folder root.
+    symbol and footprint are looked up independently, first folder wins.
+    rules (ecadlib.rules, loaded): part and footprint names, folders and default parameters; None keeps ecadlib's own.
+    root overrides the rules' folder root.
     prior: {name: MPN} of the plan so far (altium_export.prior_names): a released name stays with its part."""
     from . import rules as RU
     models = [models] if isinstance(models, (str, Path)) else list(models or [])
@@ -961,7 +963,8 @@ def push(items, client, ws, dry_run=False, note="ecadlib sync", policy=None, rul
     for it, block, why in zip(items, blocks, rechecks):
         res = {"name": it["name"], "action": "", "detail": ""}
         if it.get("status") == "held":         # release_check held it back: no release, no parameter update
-            res["action"], res["detail"] = "skip", "held: " + "; ".join(it.get("hold_reasons") or ["release check"])
+            res["why"] = it.get("hold_reasons") or ["release check"]
+            res["action"], res["detail"] = "skip", "held: " + "; ".join(res["why"])
             results.append(res)
             continue
         if block:                              # sign-off policy not met, or a dedupe duplicate
@@ -1178,6 +1181,21 @@ def explain(r):
     return out
 
 
+def say_held(rows, plan):
+    """Print [(line, part name, notes, raw hold reasons)] with each reason in plain words, then every fix once: a command
+    in it names this plan and the first part it is for, so it works as printed."""
+    from . import messages as M
+    from .cliutil import shell_word
+    fixes = {}
+    for line, name, notes, why in rows:
+        said = M.explain_all(why)
+        print("\n".join(["  " + line] + [f"  {'':<20} {text}" for text in notes + [e["text"] for e in said]]))
+        for e in said:
+            fixes.setdefault(e["fix"], name)
+    for fix, name in fixes.items():
+        print("  fix: " + fix.replace("PLAN --allow PART", f"{shell_word(plan)} --allow={shell_word(name)}"))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Release BOM parts into an Altium 365 workspace via Nexar")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1200,16 +1218,26 @@ def main(argv=None):
                    help="another plan folder that pushed the same parts to this workspace is gone (deleted, not "
                         "renamed): drop its claim, so this plan's approved changes make new revisions")
     a = ap.parse_args(argv)
-    from . import rules as RU
+    from . import held_out as HO, rules as RU
+    from .cliutil import shell_word
 
     if a.cmd == "plan":
+        for m in a.models:
+            if HO.plan_of(m):
+                raise HO.UseItsPlan(f"{m}: these are a librarian run's files, its held parts' too; the run's own plan "
+                                    "says which parts go", f"push that plan: ecadlib altium365 push {shell_word(HO.plan_of(m))}")
         if Path(a.out).is_dir() or a.out.endswith(("/", "\\")) or not Path(a.out).suffix:   # -o out/a365: the plan file inside that folder
             a.out = str(Path(a.out) / "plan.json")
+        HO.keep_plan(a.out)
         rules = RU.load(a.rules, start=Path(a.out).parent)
         lines, _ = read_bom(a.bom, RU.bom_columns(rules))
         tri = pd.read_csv(a.triage, dtype=str).fillna("") if a.triage else None
         items = plan(lines, tri, a.models, a.root, rules)
         out = Path(a.out); out.parent.mkdir(parents=True, exist_ok=True)
+        for i in items:                        # (the release check says the same before every push)
+            why = HO.not_from_here(i, [i["symbol"]["file"], i["footprint"]["file"]], out.parent)
+            if why and i["status"] == "ready":
+                i.update(status="held", hold_reasons=[f"verify: {why}"])
         for i in items:                        # model paths relative to the plan file, so push works from any cwd
             for k in ("symbol", "footprint"):
                 if i[k]["file"]:
@@ -1221,12 +1249,13 @@ def main(argv=None):
         from .fsutil import write_text_atomic
         with cli_plan_lock(out):
             write_text_atomic(out, json.dumps(items, indent=2))
-        ready = sum(i["status"] == "ready" for i in items)
-        print(f"{len(items)} components planned, {ready} with models, {len(items) - ready} need Altium models -> {out}")
+        ready, held = (sum(i["status"] == s for i in items) for s in ("ready", "held"))
+        print(f"{len(items)} components planned, {ready} with models, " + (f"{held} held, " if held else "")
+              + f"{len(items) - ready - held} need Altium models -> {out}")
         if ready:                              # `ready` = the files are there; push checks them before it releases
             print(f"  push runs the release check first; to see it now: ecadlib release-check {out}")
-        for i in items:
-            print(f"  {i['status']:<20} {i['folder']:<24} {i['name']:<28} sym={i['symbol']['ref']} fp={i['footprint']['ref']}")
+        say_held([(f"{i['status']:<20} {i['folder']:<24} {i['name']:<28} sym={i['symbol']['ref']} fp={i['footprint']['ref']}",
+                   i["name"], [], i.get("hold_reasons")) for i in items], out)
         return
 
     if a.cmd == "push" and not Path(a.plan).is_file():
@@ -1248,6 +1277,8 @@ def main(argv=None):
                   "librarian` writes plan.json", file=sys.stderr)
             sys.exit(2)
         rules = RU.load(a.rules, start=Path(a.plan).parent)   # a bad ecadlib.toml: RulesError names it (exit 2)
+        HO.keep_plan(a.out)
+        HO.check_own_plan(a.plan, items, Path(a.plan).parent)
     token = UC.secret("NEXAR_TOKEN")
     if not token and not (a.cmd == "push" and a.dry_run):
         from . import nexar_signin
@@ -1281,10 +1312,7 @@ def main(argv=None):
         sys.exit(f"Nexar request failed: {type(e).__name__}: {e}{hint}")
     out = Path(a.out); out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(results, indent=2))
-    for r in results:
-        print(f"  {r['action']:<18} {r['name']}")
-        for why in explain(r):
-            print(f"  {'':<18}   {why}")
+    say_held([(f"{r['action']:<18} {r['name']}", r["name"], explain(r), r.get("recheck") or r.get("why")) for r in results], a.plan)
     print(f"report -> {out}")
     if a.dry_run:                              # no network: what the workspace already holds was not looked up
         print("dry run: the workspace was not read, so a part shown as `release` may already be there (the real push "

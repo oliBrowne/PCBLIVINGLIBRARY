@@ -4,7 +4,7 @@ The KiCad publishers (kicad-export, kicad-pcm, kicad-dblib --export) ship each p
 so a hand edit or a plan pointing at another file is held. A symbol they fetch again from the part's source (kicad:,
 local:, easyeda:) must be the released revision, else the released .SchLib is exported. The Altium 365 push never
 changes the identity of a component already in the workspace in place (a BOM with no librarian plan, no ledger)."""
-import json, re
+import json, re, shutil
 from pathlib import Path
 
 from ecadlib import change_gate as CG, fingerprint as FP, kicad_export as KX, ledger as LG
@@ -169,15 +169,16 @@ def test_a365_push_without_a_ledger_never_changes_a_components_identity_in_place
     from ecadlib import altium365 as A
     plan, lib = demo()
     ws, nx = "https://test.365.altium.com", FakeA365()
+    shutil.copytree(lib / "models", lib.parent / "company" / "models")    # (a run's own files need folder=)
 
     def push(edit=None):
         items = [i for i in items_of(plan) if i["name"] == "RES-0603-10k"]
         for i in items:
             for k in ("symbol", "footprint"):
-                i[k]["file"] = str(lib / i[k]["file"])
+                i[k]["file"] = str(lib.parent / "company" / i[k]["file"])
             if edit:
                 edit(i)
-        return {r["name"]: r for r in A.push(items, nx, ws)}         # folder=None: the web UI's triage path
+        return {r["name"]: r for r in A.push(items, nx, ws)}         # no folder: no ledger to compare with
     assert push()["RES-0603-10k"]["action"] == "release"
     nx.calls.clear()
 

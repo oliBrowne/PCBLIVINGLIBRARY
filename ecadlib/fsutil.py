@@ -54,6 +54,17 @@ def build_record(folder):
                          "again)") from e
 
 
+def read_record(path, what, each=None, keys=None):
+    """read_state for a record that is not the file a command was given: one cut short or damaged is a StateError that
+    names it, not "not valid JSON ... is this the right file? plan.json" (X10)."""
+    try:
+        return read_state(path, what, each, keys)
+    except StateError:
+        raise
+    except ValueError as e:
+        raise StateError(f"{path}: {what} cannot be read, it is cut short or damaged ({e})") from e
+
+
 def report_file(stem, ext):
     """<stem><ext>: a report stem keeps its dots ('triage_Board_rev1.2_BOM' -> 'triage_Board_rev1.2_BOM.md');
     Path.with_suffix would cut '.2_BOM' off, so rev1.1 and rev1.2 would write one report."""
