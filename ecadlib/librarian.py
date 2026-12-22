@@ -5346,21 +5346,21 @@ def main(argv=None):
         from .firstrun import bom_hint
         print(f"ecadlib librarian: {e}" + bom_hint(e), file=sys.stderr)
         return 2
+    if prog is not None:                                 # the live line ends here: what follows starts on its own line
+        prog.t.clear_live()
     if D.settings(rules).get("reader") == "assistant" and not a.json:   # said on every terminal (the log may be quiet)
         from . import ds_assistant as DA
         wait = DA.waiting(DA.root(a.out))
         if wait:
             print(f"{len(wait)} datasheet read(s) wait for your assistant: see {DA.root(a.out) / DA.README}, "
                   "then run this command again", file=sys.stderr)
-    from .firstrun import blockers
     held = sum(i["status"] != "ready" for i in items)
-    why = blockers(review_rows(items), rules, a.offline)
+    why = FR.blockers(review_rows(items), rules, a.offline) + FR.search_down(items, a.out, a.offline) \
+        + FR.number_in_value(items, a.bom, rules)
     if a.json:
         print(json.dumps({"plan": str(Path(a.out) / "plan.json"), "review": str(Path(a.out) / "review.md"), "parts": len(items),
                           "ready": len(items) - held, "held": held, "blockers": [{"message": m, "fix": f} for m, f in why]}))
         return 2 if held else 0
-    if prog is not None:
-        prog.t.clear_live()
     print_result(items, Path(a.out), why, t, tool=(rules.get("setup") or {}).get("tool") if isinstance(rules, dict) else None)
     return 2 if held else 0
 

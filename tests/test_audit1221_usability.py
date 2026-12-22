@@ -1,6 +1,8 @@
 """Audit 2026-12-21, usability: what a run, its review and its errors say to an engineer who does not know ecadlib (U6,
 U8, U9, U15, U18, U19). Words only: which parts are released is not touched by anything tested here.
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_usability"""
+import contextlib, io
+
 from ecadlib import firstrun as F, messages as M
 from tests.fixtures_lite import lite
 
@@ -158,3 +160,116 @@ def test_u9_the_review_says_an_equal_reason_once_at_the_top():
     assert "The symbol has no pins." in alone and "reasons 1" not in alone, alone                  # said by one part: there
     two = R.to_md(R.review_doc([_item("Q1", NO_MPN), _item("Q2", NO_MPN)], "b.csv"))
     assert two.count(said) == 2 and "reason 1" not in two, two                                  # two parts: no list to jump to
+
+
+# ------------------------------------------------------------------ U15: a part search that does not answer; U6: the column to name
+class _HTTP:
+    """A client no site answers (kind: the error every request gets), in place of httpcache.CachedHTTP."""
+    def __init__(self, error, status=0):
+        self.error, self.status, self.log, self.offline = error, status, [], "offline" in error
+
+    def __call__(self, *a, **k):
+        return self
+
+    def get(self, url, headers=None, **kw):
+        from ecadlib.httpcache import Response
+        return Response(self.status, "", error=self.error)
+
+    def post(self, url, body, headers=None, **kw):
+        return self.get(url)
+
+
+def _run(tmp_path, monkeypatch, bom, http, *more, tty=False):
+    """(exit code, stdout, stderr) of a librarian run on the BOM text with the client `http`."""
+    from ecadlib import librarian as L
+    f = tmp_path / "bom.csv"
+    f.write_text(bom, encoding="utf-8")
+    monkeypatch.setattr(L, "CachedHTTP", http)
+    out, err = (io.StringIO(), io.StringIO()) if not tty else (_TTY(), _TTY())
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = L.main([str(f), "-o", str(tmp_path / "out"), "--sources", "standard", "--cache", str(tmp_path / "c"), *more])
+    return rc, out.getvalue(), err.getvalue()
+
+
+class _TTY(io.StringIO):
+    encoding = "utf-8"
+
+    def isatty(self):
+        return True
+
+
+ICS = ("Designator,Value,Footprint,MPN,Description\n"
+       "U1,op amp,SOIC-8,LM358DR,Dual op amp SOIC-8\nU2,mcu,LQFP-48,STM32F103C8T6,MCU LQFP-48\nR1,10k,0603,,\n")
+
+
+@lite
+def test_u15_a_part_search_that_does_not_answer_is_said_once(tmp_path, monkeypatch):
+    rc, out, _ = _run(tmp_path, monkeypatch, ICS, _HTTP("ProxyError: proxy CONNECT refused (403 Forbidden)"))
+    said = [ln for ln in out.splitlines() if "JLCPCB" in ln]
+    assert rc == 2 and len(said) == 1, out
+    assert said[0] == ("network: the JLCPCB / LCSC part search for 2 of 3 BOM lines was refused or could not be reached "
+                       "(ProxyError)"), said
+    assert "run again online" in out and "DigiKey or Mouser key" in out, out
+    rc, out, _ = _run(tmp_path, monkeypatch, ICS, _HTTP("", 403))                 # JLCPCB blocks automated searches
+    assert "(JLCPCB refused the request (403))" in out and out.count("part search for") == 1, out
+    rc, out, _ = _run(tmp_path, monkeypatch, ICS, _HTTP("offline: not in cache"), "--offline")
+    assert "part search for 2 of 3 BOM lines: not in the download cache (--offline)" in out and "network:" not in out, out
+
+
+@lite
+def test_u15_nothing_is_said_when_the_search_answered_or_nothing_is_held(tmp_path, monkeypatch):
+    held, ready = [{"status": "held"}], [{"status": "ready"}]
+    f = tmp_path / "triage.csv"
+    f.write_text("line,notes\n1,jlcpcb_search: JLCPCB refused the request (403); lcsc_search: not found\n"
+                 "2,not configured: digikey\n", encoding="utf-8")
+    assert F.search_down(held, tmp_path) == []                             # LCSC's own search looked line 1 up
+    f.write_text("line,notes\n1,jlcpcb_search: HTTP 500; lcsc_search: the jlcsearch parts index refused the request (403)\n",
+                 encoding="utf-8")
+    assert F.search_down(ready, tmp_path) == [] and len(F.search_down(held, tmp_path)) == 1
+    assert F.search_down(held, tmp_path / "nowhere") == []
+
+
+NUMBERS = "STM32F405RGT6", "TPS54331DR", "AO3401A7", "SN74LVC1G08DBVR"
+
+
+@lite
+def test_u6_part_numbers_in_the_value_column_are_said_once_with_what_to_do(tmp_path, monkeypatch):
+    down = _HTTP("offline: not in cache")
+    rows = "".join(f"U{i},{v},\n" for i, v in enumerate(NUMBERS, 1))
+    # nothing but part numbers in the column: the exact lines to paste, and pasting them works
+    rc, out, _ = _run(tmp_path, monkeypatch, "Ref,Comment,Package\n" + rows, down, "--offline")
+    assert out.count("their Value looks like one") == 1 and "4 held parts have no part number" in out, out
+    assert "    [bom.columns]\n    mpn = \"Comment\"\n" in out, out
+    (tmp_path / "ecadlib.toml").write_text('[bom.columns]\nmpn = "Comment"\n', encoding="utf-8")
+    rc, out, _ = _run(tmp_path, monkeypatch, "Ref,Comment,Package\n" + rows, down, "--offline", "--rules",
+                      str(tmp_path / "ecadlib.toml"))
+    assert "their Value looks like one" not in out and "no manufacturer part number" not in \
+        (tmp_path / "out" / "review.md").read_text(encoding="utf-8"), out
+    (tmp_path / "ecadlib.toml").unlink()
+    # plain values beside them (10k): named as the part number column, those lines would lose their value
+    rc, out, _ = _run(tmp_path, monkeypatch, "Ref,Comment,Package\n" + rows + "R1,10k,0603\n", down, "--offline")
+    assert "[bom.columns]" not in out and "add a column named MPN to the BOM and copy the part numbers from the Comment " \
+        "column into it" in out, out
+    # the BOM has the column already: its own name
+    rc, out, _ = _run(tmp_path, monkeypatch, "Ref,Value,Package,Mfr Part #\n" + rows.replace(",\n", ",,\n"), down, "--offline")
+    assert "copy the part numbers into the BOM's Mfr Part # column" in out, out
+
+
+@lite
+def test_u6_values_and_one_or_two_part_numbers_say_nothing(tmp_path, monkeypatch):
+    bom = "Ref,Value,Package\nR1,10k,0603\nC1,100nF,0603\nU1,STM32F405RGT6,\nU2,TPS54331DR,\nD1,LED,\nJ1,Conn_01x04,\n" \
+        "J2,USB_C_Receptacle_USB2.0_14P,\nJ3,RJ45_Amphenol_RJMG1BD3B8K1ANR,\n"           # (KiCad's symbol names)
+    rc, out, _ = _run(tmp_path, monkeypatch, bom, _HTTP("offline: not in cache"), "--offline")
+    assert "their Value looks like one" not in out, out
+
+
+@lite
+def test_u19_what_waits_for_your_assistant_starts_on_its_own_line(tmp_path, monkeypatch):
+    """On a terminal the live progress line stood in front of it: "no footprint yet1 datasheet read(s) wait for ..."."""
+    from ecadlib import ds_assistant as DA, term as TM
+    for k in (*TM.CI_VARS, "NO_COLOR", "TERM"):
+        monkeypatch.setenv(k, "xterm" if k == "TERM" else "")
+    monkeypatch.setattr(DA, "waiting", lambda root: ["one"])
+    _, _, err = _run(tmp_path, monkeypatch, ICS, _HTTP("offline: not in cache"), "--offline", "--read-with-assistant", tty=True)
+    i = err.index("1 datasheet read(s) wait for your assistant")
+    assert TM._ANSI.sub("", err) != err and err[:i].endswith(("\r\x1b[2K", "\n")), repr(err[max(0, i - 90):i + 20])

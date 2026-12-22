@@ -429,6 +429,7 @@ OUT_CHECKED = {"init", "demo", "triage", "librarian", "kicad-export", "kicad-dbl
 PLAN_ONLY = {"kicad-export", "altium-pkg", "review", "release-check", "resolve", "dblib-sync", "kicad-dblib",
              "approve", "parity", "export-parts", "dedupe", "fp-edit", "kicad-pcm"}
 BOM_SUFFIXES = {".csv", ".tsv", ".xlsx", ".xlsm", ".xls", ".txt"}
+SCHEMATIC_SUFFIXES = {".kicad_sch", ".sch", ".net", ".xml", ".prjpcb", ".schdoc"}       # (a BOM read from the drawing)
 _VALUE_FLAGS = {"-o", "--out", "--to", "--lib", "--name", "--part", "--format", "--workspace", "--kicad", "--altium",
                 "--bom", "--plan", "--allow", "--unallow", "--author", "--base-url", "--cache", "--comment", "--config",
                 "--description", "--driver", "--dsn", "--homepage", "--identifier", "--keep", "--kinds", "--license",
@@ -618,6 +619,74 @@ def blockers(rows, rules=None, offline=False):
                         "--read-with-assistant to hand each read to an AI assistant you already use (free); or take "
                         "datasheet out of [sources] order in ecadlib.toml"))
     return out
+
+
+SEARCH_FAILED = re.compile(r"[\w' ]+ refused the request \(\d+[^)]*\)|HTTP \d+|" + NET_RE.pattern, re.I)
+
+
+def search_down(items, out, offline=False):
+    """[(message, fix)], at most one: the JLCPCB / LCSC part search (it needs no key) gave no answer for some BOM lines of
+    the run in `out`, read from its triage.csv. EasyEDA said so on the terminal, this search only in triage.md (audit
+    2026-12-21, U15: 44 of 44 lines). Nothing is said when nothing is held."""
+    import csv
+    if not any(i.get("status") == "held" for i in items):
+        return []
+    try:
+        with open(Path(out) / "triage.csv", encoding="utf-8-sig", newline="") as f:
+            notes = [str(r.get("notes") or "") for r in csv.DictReader(f)]
+    except (OSError, ValueError, csv.Error):
+        return []
+    lines, why = 0, ""
+    for note in notes:
+        said = [m.group(1) for n in note.split("; ") if (m := re.match(r"(?:jlcpcb|lcsc)_search: (.+)", n))]
+        failed = [m.group(0) for x in said if (m := SEARCH_FAILED.search(x))]
+        if failed and len(failed) == len(said):            # (one of the two answered: the line was looked up)
+            lines, why = lines + 1, why or failed[0]
+    if not lines:
+        return []
+    what = f"the JLCPCB / LCSC part search for {lines} of {len(notes)} BOM lines"
+    if offline:
+        return [(f"{what}: not in the download cache (--offline)", "run once without --offline to fill the cache")]
+    return [(f"network: {what} was refused or could not be reached ({why})",
+             "check your internet connection or proxy and run again online; or add a free DigiKey or Mouser key, which looks "
+             "the same part numbers up (docs/part-lookup-keys.md)")]
+
+
+def number_in_value(items, bom, rules=None):
+    """[(message, fix)], at most one: three or more parts are held for a missing part number while their Value reads like
+    one (STM32F405RGT6): the BOM keeps its part numbers in the column that is read as the Value (audit 2026-12-21, U6: 269
+    of 586 real BOMs). A column with nothing but part numbers can be named in ecadlib.toml: the lines to paste. One that
+    also holds plain values (10k, 100nF: all but two of the 269) cannot, those lines would lose their value, so there
+    the part numbers need a column of their own."""
+    import contextlib, io
+    from . import bom_triage as T, messages as M, rules as RU
+    number = lambda v: (bool(v) and "_" not in v               # (USB_C_Receptacle_USB2.0_14P: a KiCad symbol's name)
+                        and T._part_number_shape(v) and not T._spec_token(v, units=True))
+    found = []
+    for it in items:
+        if it.get("status") == "held" and any(M.explain(r)["code"] in M.NO_NUMBER for r in it.get("hold_reasons") or []):
+            v = next((str(p.get("value") or "").strip() for p in it.get("parameters") or [] if p.get("name") == "Value"), "")
+            if number(v):
+                found.append(v)
+    if len(found) < 3:
+        return []
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):          # (the run already printed what the reader warns of)
+            lines, cols = T.read_bom(bom, RU.bom_columns(rules), rules)
+    except (OSError, ValueError):
+        return []
+    head, own = str((cols or {}).get("value") or "Value"), str((cols or {}).get("mpn") or "")
+    message = (f"{len(found)} held parts have no part number, but their Value looks like one "
+               f"({', '.join(found[:3])}{' ...' if len(found) > 3 else ''})")
+    if Path(bom).suffix.lower() in SCHEMATIC_SUFFIXES:
+        return [(message, "add a field named MPN with the part number to those symbols in the schematic, then run again")]
+    if own:
+        return [(message, f"copy the part numbers into the BOM's {own} column, then run again")]
+    if all(number(str(ln.get("value") or "").strip()) for ln in lines if str(ln.get("value") or "").strip()):
+        return [(message, f"the {head} column holds the part numbers: put these two lines in ecadlib.toml, then run again\n"
+                          f"    [bom.columns]\n    mpn = {json.dumps(head, ensure_ascii=False)}")]
+    return [(message, f"add a column named MPN to the BOM and copy the part numbers from the {head} column into it, then "
+                      "run again")]
 
 
 # ------------------------------------------------------------------ ecadlib demo
