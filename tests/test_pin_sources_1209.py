@@ -6,14 +6,6 @@ from ecadlib import pin_sources as PS, pin_text as PT
 from tests.fixtures_lite import lite
 
 
-def _has_pdfium():
-    try:
-        import pypdfium2  # noqa: F401
-        return True
-    except ImportError:
-        return False
-
-
 def _pdf(*pages, latin1=False):
     """A PDF, one list of items a page: (x, y, size, text) in Helvetica, or (x, y, size, text, 'up') for text turned
     a quarter turn (reading upwards), (x, y, size, text, 'slant') for text set 30 degrees up, or ('bar', x0, x1, y) /
@@ -73,8 +65,6 @@ def _by_column(rows=ROWS, x=(100, 330, 420), top=700, extra=()):
 
 
 def test_a_table_the_stream_writes_column_by_column_is_read_line_by_line():
-    if not _has_pdfium():
-        return
     data = _pdf(_by_column())
     plain = PT.check_pdf(data, PINS, pin_count=8, blank=True)
     assert plain["status"] == "unchecked" and not plain.get("doubt"), plain   # what the release check sees today
@@ -85,8 +75,6 @@ def test_a_table_the_stream_writes_column_by_column_is_read_line_by_line():
 
 
 def test_printed_lines_two_names_swapped_are_not_confirmed():
-    if not _has_pdfium():
-        return
     data = _pdf(_by_column())
     swapped = [("1", "VDD"), ("2", "DN"), ("3", "DP")] + PINS[3:]
     v = PS.check_pdf(data, swapped, pin_count=8, blank=True)
@@ -99,8 +87,6 @@ def test_printed_lines_a_missing_bar_is_not_confirmed():
     the bar drawn over that row's name, it agrees. And a bar the page draws over a name the read left plain is not
     confirmed: the bars are looked for on the printed lines too (pdfium's own words follow the stream: the column of
     pin numbers is one word there, '12345678', and no row has its number)."""
-    if not _has_pdfium():
-        return
     low = [(n, "~{ALERT}" if nm == "ALERT" else nm) for n, nm in PINS]
     assert PS.check_pdf(_pdf(_by_column()), low, pin_count=8, blank=True)["status"] == "unchecked"
     barred = _pdf(_by_column(extra=[("bar", 330, 366, 608.5)]))
@@ -122,8 +108,6 @@ def _landscape(extra=()):
 
 def test_printed_lines_a_bar_on_a_landscape_table_is_seen():
     """The bar over a name of a table set landscape is a stroke along the turned text: read in the text's frame."""
-    if not _has_pdfium():
-        return
     low = [(n, "~{ALERT}" if nm == "ALERT" else nm) for n, nm in PINS]
     plain = _pdf(_landscape())
     assert PT.check_pdf(plain, PINS, pin_count=8, blank=True)["status"] == "unchecked"
@@ -138,8 +122,6 @@ def test_printed_lines_a_bar_on_a_landscape_table_is_seen():
 def test_printed_lines_a_sibling_column_is_not_confirmed():
     """Two number columns with no package named over them (a variant with pins 2 and 5 swapped): which column is this
     part's is not in the text, on the printed lines as in the plain text."""
-    if not _has_pdfium():
-        return
     rows = [("1", "1", "OUT"), ("2", "5", "VSS"), ("3", "3", "IN+"), ("4", "4", "IN-"), ("5", "2", "VDD")]
     items = []
     for col in range(3):
@@ -153,8 +135,6 @@ def test_printed_lines_a_sibling_column_is_not_confirmed():
 
 
 def test_printed_lines_a_no_connect_the_table_names_otherwise_is_not_confirmed():
-    if not _has_pdfium():
-        return
     pins = [(n, "NC" if nm == "FAN" else nm) for n, nm in PINS]
     assert PS.check_pdf(_pdf(_by_column()), pins, pin_count=8, blank=True)["status"] != "agreed"
 
@@ -162,8 +142,6 @@ def test_printed_lines_a_no_connect_the_table_names_otherwise_is_not_confirmed()
 def test_a_table_set_landscape_is_read_in_its_own_direction():
     """A pin table turned a quarter turn on its page (PSoC 4200's pin list): the page's text is read the way it runs.
     The upright running header is left out; so is a few turned words on an upright page (a QFN drawing's top row)."""
-    if not _has_pdfium():
-        return
     data = _pdf(_landscape())
     lines = PS.visual_texts(data)[1].splitlines()
     assert lines[0] == "1 VDD Supply" and lines[-1] == "8 SMCLK Bus clock" and "Family Datasheet" not in lines, lines
@@ -177,8 +155,6 @@ def test_a_table_set_landscape_is_read_in_its_own_direction():
 def test_slanted_text_is_not_read_into_the_lines():
     """Text that is not set along the page or a quarter turn from it (a watermark across a table, a slanted label of
     a drawing) crosses the printed lines letter by letter: each letter would join the line it happens to lie on."""
-    if not _has_pdfium():
-        return
     mark = [(95, 560, 14, "QJQJQJQJQJQJQJQJQJQJQJ", "slant")]
     data = _pdf(_by_column(extra=mark))
     text = PS.visual_texts(data)[1]
@@ -274,8 +250,6 @@ def test_only_an_agreement_of_a_further_reader_counts(monkeypatch):
 def test_a_further_reader_that_breaks_confirms_nothing_and_lets_no_other_confirm(monkeypatch):
     """Every further reader is asked, so that one that says otherwise is heard. One that breaks was not heard: what
     the others agreed on is then not confirmed (and the verdict stays the plain one: the checks after it still run)."""
-    if not _has_pdfium():
-        return
     data = _pdf(_by_column())
     assert _status(data, PINS) == "agreed"
     for name in ("_visual", "_device_column", "_pin_lists", "_crystal"):
@@ -309,8 +283,6 @@ def test_one_reader_agrees_and_another_says_otherwise_nothing_is_confirmed():
     """Review 2026-12-09, HIGH 4: the table on page 1 gives EN = 3, FB = 4, the paragraphs on page 2 the other way
     round (another package's, an older revision's). One PDF confirmed two different pin maps: whichever the read
     took, the next reader agreed. Now every reader is heard, in either order."""
-    if not _has_pdfium():
-        return
     kw = dict(pin_count=6, part="XYZ1234DDCR", package=("SOT-23-6",), blank=True)
     data = _table_and_paragraphs(BUCK, BUCK_OTHER)
     assert PS._visual(data, BUCK, dict(kw))["status"] == "agreed" and PS._pin_lists(data, BUCK, dict(kw))["status"] == "disagreed"
@@ -407,8 +379,6 @@ def test_the_printed_lines_doubt_about_a_device_table_is_settled_by_its_own_colu
     """The one disagreement that is explained: the printed-lines reader takes a table with one number column per
     device for one table with other numbers in another column; the device-column reader, which reads this part's
     column of that same page, agrees. A disagreement on any OTHER page is not explained by it."""
-    if not _has_pdfium():
-        return
     kw = dict(pin_count=5, part="MCP6001T-I/OT", blank=True)
     data = _family_pdf()
     lines = PS._visual(data, BASE, dict(kw))
@@ -444,8 +414,6 @@ def _status(data, pins, **kw):
 
 
 def test_a_bar_over_one_function_of_a_name_is_compared_function_by_function():
-    if not _has_pdfium():
-        return
     page = _pdf(_by_column(MULTI, extra=[OVER_ALERT]))
     row = [w for ln in PS.bar_words(page, [1])[1] for w in ln if w[1] == "ALERT/TACH"]
     assert [(w[2], "".join("^" if o else "_" for o in w[3])) for w in row] == [(False, "^^^^^_____")], row
@@ -471,8 +439,6 @@ def test_a_bar_over_one_function_of_a_name_is_compared_function_by_function():
 def test_a_bar_over_some_letters_of_a_name_confirms_nothing():
     """A stroke over part of a one-function name (ALE of ALERT), or over one function of a name the read gives only
     in part: what it marks is not known. A stroke over part of a word that is no pin's name changes nothing."""
-    if not _has_pdfium():
-        return
     some = _pdf(_by_column(extra=[("bar", 330, 349, 608.5)]))
     assert _status(some, PINS) == "unchecked" and _status(some, _pin6("~{ALERT}", ROWS)) == "unchecked"
     # the read names pin 4 FAN; the page prints FAN/PWM on the row of pin 4 ... and TACH/FAN with a bar over TACH on
@@ -520,8 +486,6 @@ def test_part_bars_function_by_function():
 def test_bars_that_cannot_be_read_confirm_nothing(monkeypatch):
     """The page's drawn bars are part of what a further reader compares: when they cannot be read (the reader breaks,
     or gives nothing for the page), its agreement is not taken."""
-    if not _has_pdfium():
-        return
     page = _pdf(_by_column())
     assert _status(page, PINS) == "agreed"
     real = PS.bar_words
@@ -534,8 +498,6 @@ def test_bars_that_cannot_be_read_confirm_nothing(monkeypatch):
 
 
 def test_pin_paragraphs_a_bar_over_one_function_is_compared_too():
-    if not _has_pdfium():
-        return
     paras = [("ALERT/TACH (Pin 1): Interrupt or tachometer", 700), ("VIN (Pin 2): Supply", 680),
              ("GND (Pin 3): Ground", 660), ("OUT (Pin 4): Output", 640)]
     items = [(72, 720, 10, "PIN FUNCTIONS")] + [(72, y, 10, t) for t, y in paras]
@@ -548,8 +510,6 @@ def test_pin_paragraphs_a_bar_over_one_function_is_compared_too():
 
 def test_a_read_that_lost_the_bar_over_one_function_is_not_released():
     """The release gate itself (librarian.read_confirmed) on the EMC2101 shape: held without the bar, released with."""
-    if not _has_pdfium():
-        return
     from ecadlib import librarian as L
     page = _pdf(_by_column(MULTI, extra=[OVER_ALERT]))
     res = lambda pins: {"needs_review": [], "spec": {"pin_count": 8}, "symbol": {"pins": [{"num": n, "name": nm} for n, nm in pins]}}
@@ -583,8 +543,6 @@ def _side_by_side(heads=True, titles=False, lower=0):
 
 
 def test_two_tables_side_by_side_on_one_printed_line_confirm_neither():
-    if not _has_pdfium():
-        return
     kw = dict(part="XYZ1234DR", package=("SOIC-8_3.9x4.9mm_P1.27mm", '8-SOIC (0.154", 3.90mm Width)'))
     for data in (_side_by_side(), _side_by_side(heads=False, titles=True), _side_by_side(titles=True)):
         lines = PS.visual_texts(data)[1].splitlines()
@@ -615,8 +573,6 @@ def _pair_per_package():
 def test_a_pin_name_pair_of_columns_per_package_confirms_no_package():
     """Cypress PSoC's layout: 'Pin Name | Pin Name | Description', one pair per package. Only the first pair's numbers
     are read as the row's: the other package's part must not be confirmed with them."""
-    if not _has_pdfium():
-        return
     data, first, second = _pair_per_package()
     assert "Pin Name Pin Name Description" in PS.visual_texts(data)[1].splitlines()
     assert PT.check(PS.visual_texts(data), first, pin_count=8, blank=True)["status"] == "agreed"
@@ -630,8 +586,6 @@ def test_the_release_gate_holds_two_tables_on_one_line_and_readers_that_differ()
     agrees with while another says otherwise is released; and where the verdict is a doubt (HIGH 4, a second table
     on other lines), not from a pinout drawing that agrees either. The same gate releases the table that stands
     alone."""
-    if not _has_pdfium():
-        return
     from ecadlib import librarian as L
     res = lambda pins: {"needs_review": [], "spec": {"pin_count": len(pins)},
                         "symbol": {"pins": [{"num": n, "name": nm} for n, nm in pins]}}
@@ -677,8 +631,6 @@ def test_a_second_table_that_gives_the_numbers_other_names_of_the_symbol():
     '1 VDD', '2 IN-', '2 OUT' ...), and one below the other they read the same: each name is printed with the read's
     number somewhere, whichever table the read took. A page whose rows give a pin number the name of another of the
     symbol's pins has a second table: which is this part's is not in the text."""
-    if not _has_pdfium():
-        return
     kw = dict(part="XYZ1234DR", package=("SOIC-8_3.9x4.9mm_P1.27mm", '8-SOIC (0.154", 3.90mm Width)'))
     for lower in (7, 10):
         data = _side_by_side(heads=False, lower=lower)
@@ -807,8 +759,6 @@ def test_two_cells_of_one_row_under_this_parts_name_are_not_one_column():
 
 
 def test_device_column_from_a_pdf_and_only_with_the_part_number():
-    if not _has_pdfium():
-        return
     rows = [("1", "1", "4", "VOUT"), ("4", "4", "3", "VIN-"), ("3", "3", "1", "VIN+"), ("5", "2", "5", "VDD"), ("2", "5", "2", "VSS")]
     xs = (100, 190, 280, 430)
     items = [(88, 720, 10, "MCP6001"), (176, 720, 10, "MCP6001R"), (266, 720, 10, "MCP6001U")]
@@ -1025,8 +975,6 @@ def test_a_part_read_drawing_does_not_hide_the_pin_list(monkeypatch):
 
 
 def test_pin_paragraphs_a_bar_the_read_left_out_is_not_confirmed():
-    if not _has_pdfium():
-        return
     paras = [("SHDN (Pin 1): Shutdown input", 700), ("VIN (Pin 2): Supply", 680), ("GND (Pin 3): Ground", 660),
              ("OUT (Pin 4): Output", 640)]
     items = [(72, 720, 10, "PIN FUNCTIONS")] + [(72, y, 10, t) for t, y in paras]
@@ -1375,8 +1323,6 @@ def test_the_plain_checks_agreement_is_compared_function_by_function_too():
     """The old hole on main: pin_text compares a bar with the whole name, so 'ALERT/TACH' with the bar over ALERT
     shows it 'no bar', and its agreement with a read that lost the bar was returned unchanged. Now its agreement
     passes the same guard a further reader's does."""
-    if not _has_pdfium():
-        return
     bar = ("bar", round(72 + _wide("6 "), 2), round(72 + _wide("6 ALERT"), 2), 608.5)
     page = _pdf(_by_row(MULTI, extra=[bar]))
     lost, right = _pin6("ALERT/TACH"), _pin6("~{ALERT}/TACH")
@@ -1401,8 +1347,6 @@ def test_the_plain_checks_agreement_is_compared_function_by_function_too():
 def test_the_plain_checks_agreement_with_a_table_titled_for_another_device_is_refused():
     """The UCC27511 / UCC27512 sheet: both devices' tables on one page, in pypdf's own text. A UCC27511 read that
     copied the UCC27512 table agreed with pin_text's check (main releases it); the table's title says whose it is."""
-    if not _has_pdfium():
-        return
     data = _pdf([(72, 740 - 14 * k, 10, line) for k, line in enumerate(TWO_TABLES.splitlines())])
     kw = dict(pin_count=6, blank=True)
     assert PT.check_pdf(data, UCC12, part="UCC27511DBVR", **kw)["status"] == "agreed"      # what main's check says
@@ -1504,8 +1448,6 @@ def test_part_bars_a_name_printed_as_several_words_or_with_a_text_mark():
 def test_a_mark_on_one_function_is_seen_however_the_page_prints_the_name():
     """HIGH 2 on PDFs and at the release gate: the read that lost the mark is held (a doubt: no drawing is asked
     either); the same page without the mark still confirms it."""
-    if not _has_pdfium():
-        return
     lost = _pin6("ALERT/TACH")
     for printed, bar in (("ALERT / TACH", (0, 5)), ("ALERT /TACH", (0, 5)), ("ALERT#/TACH", None), ("/ALERT/TACH", None),
                          ("ALERT/TACH#", None)):
@@ -1528,8 +1470,6 @@ def test_overline_characters_on_one_function_are_marks_of_that_function():
     """HIGH 2, the bar given as overline characters letter by letter (a macron round each letter of ALERT, then
     '/TACH'): the word was called barred as a whole, so the read that marks BOTH functions agreed; with the letters
     set apart the row reader lost the marks and the read with NO mark agreed."""
-    if not _has_pdfium():
-        return
     glued, apart = "¯A¯¯L¯¯E¯¯R¯¯T¯/TACH", "¯A¯ ¯L¯ ¯E¯ ¯R¯ ¯T¯/TACH"
     page = _named6(glued, latin1=True)
     word = [w for ln in PS.bar_words(page, [1])[1] for w in ln if "TACH" in w[1]]

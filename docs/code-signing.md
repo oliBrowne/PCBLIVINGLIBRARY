@@ -1,9 +1,10 @@
 # Code signing the Windows installer
 
-Without a signature, Windows shows "Windows protected your PC" the first time someone runs the installer. The build
-(`.github/workflows/windows.yml`) signs `ecadlib.exe`, `ecadlib-app.exe` and `ecadlib-setup-<version>.exe` with
-**Azure Artifact Signing** (formerly called Trusted Signing) as soon as the repository has the settings below. Until
-then, the signing steps are skipped and the installer is built unsigned.
+Without a signature, Windows shows "Windows protected your PC" the first time someone runs the installer. The build of
+a release (`.github/workflows/windows.yml`, on a `v*` tag) signs `ecadlib.exe`, `ecadlib-app.exe` and
+`ecadlib-setup-<version>.exe` with **Azure Artifact Signing** (formerly called Trusted Signing) as soon as the repository
+has the settings below. Until then the signing steps are skipped and the installer is built unsigned. A build of a branch
+or a pull request is never signed: nobody has released it, and a signed copy would look as if somebody had.
 
 The certificate is issued to a verified person or organisation, so the maintainer has to do the one-time sign-up.
 
@@ -30,8 +31,10 @@ The certificate is issued to a verified person or organisation, so the maintaine
    - **Variables:** `AZURE_SIGNING_ENDPOINT` (step 2), `AZURE_SIGNING_ACCOUNT` (the account name),
      `AZURE_SIGNING_PROFILE` (the profile name from step 4).
 
-The next Windows build then signs everything and fails if a signature is not valid. The client secret expires (the
-default is 6 months). When it does, make a new one and update `AZURE_CLIENT_SECRET`.
+The next release then signs everything. If a signature is not valid, the build fails and nothing is published. To try it
+without a release, run the `windows` workflow by hand on a release tag (Actions > windows > Run workflow, then pick the
+tag instead of a branch): the signed installer is on the page of that run. The client secret expires (the default is
+6 months). When it does, make a new one and update `AZURE_CLIENT_SECRET`.
 
 ## The free alternative: SignPath Foundation
 
@@ -67,4 +70,4 @@ Switching to SignPath means replacing the two signing steps in `windows.yml` wit
 
 - Even with a valid signature, a new certificate starts with no SmartScreen reputation. A few early users may still see
   the warning until enough people have installed it. Microsoft's own service builds that reputation fastest.
-- Pull requests from forks have no access to the secrets, so their builds stay unsigned. That is expected.
+- The installers of branches and pull requests, on the pages of their runs, are unsigned. That is expected.

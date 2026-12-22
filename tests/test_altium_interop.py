@@ -11,6 +11,7 @@ from pathlib import Path
 import olefile
 
 from ecadlib import altium_lib as AL, cfb, rules_infer as RI
+from tests.fixtures_lite import skip
 
 ROOT = Path(__file__).parent.parent
 
@@ -125,8 +126,7 @@ def _pyaltiumlib():
         import pyaltiumlib
         return pyaltiumlib
     except ImportError:
-        print("  skip: pyaltiumlib not installed")
-        return None
+        skip("pyaltiumlib not installed")
 
 
 PY_KIND = {"PcbTrack": "track", "PcbPad": "pad", "PcbArc": "arc", "PcbRegion": "region", "PcbComponentBody": "body",
@@ -137,8 +137,6 @@ def test_pyaltiumlib_reads_our_libraries_like_we_do():
     """pyaltiumlib (an independent reader) sees the same primitives, pads, holes, layers and texts in our .PcbLib files,
     and the same records in our .SchLib files. Bodies are written last: pyaltiumlib swallows the record after a body."""
     pal = _pyaltiumlib()
-    if not pal:
-        return
     specs = ["SOIC-8_3.9x4.9mm_P1.27mm", "QFN-16-1EP_3x3mm_P0.5mm_EP1.75x1.75mm", "R_0603_1608Metric",
              "advanced/JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical", "advanced/Example_Custom_LPad_Slot",
              "advanced/BGA-100_11.0x11.0mm_Layout10x10_P1.0mm_Ball0.5mm_Pad0.4mm_NSMD"]
