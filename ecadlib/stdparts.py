@@ -584,15 +584,17 @@ def several_values(cat, value):
 def drop_own_designators(lines):
     """A resistor's, capacitor's or inductor's Value that only repeats the line's own designators is a field nobody
     filled: 'R2' on R2 is not 0.2 ohm (audit 2026-12-21; the part number cell has the same rule). It is emptied and the
-    line held, in place. 'R47' on R5 stays 0.47 ohm."""
+    line held, in place; 'R2 1%' on R2 can be either, so it is held as typed. 'R47' on R5 stays 0.47 ohm."""
     from .bom_triage import _part_kinds, ref_keys
     for ln in lines:
-        value, refs = (set(re.split(r"[\s,;/|]+", str(ln.get(f) or "").strip().upper())) for f in ("value", "designator"))
-        if set(_part_kinds(ln.get("value"))) & {"Resistors", "Capacitors", "Inductors"} and value <= refs | ref_keys(ln.get("designator")):
+        value, refs = (re.split(r"[\s,;/|]+", str(ln.get(f) or "").strip().upper()) for f in ("value", "designator"))
+        if set(_part_kinds(value[0])) & {"Resistors", "Capacitors", "Inductors"} and value[0] in {*refs, *ref_keys(ln.get("designator"))}:
+            alone = set(value) <= {*refs, *ref_keys(ln.get("designator"))}
             ln["bom_hold"] = "; ".join(x for x in (ln.get("bom_hold"), (
-                f"the Value {str(ln['value'])[:40]!r} only repeats the line's designator, so it is no value: write the "
-                "part's value in the BOM")) if x)
-            ln["value"] = ""
+                f"the Value {str(ln['value'])[:40]!r} {'only repeats' if alone else 'begins with'} the line's designator, so it "
+                "is not clear as a value: write the part's value in the BOM")) if x)
+            if alone:
+                ln["value"] = ""
     return lines
 
 

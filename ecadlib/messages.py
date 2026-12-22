@@ -349,7 +349,7 @@ CODES = {
                           "Write the part's one value on the BOM line, then run again.",
                           [r"^(?:fields: Manufacturer Part Number is empty|verify: BOM line .+?): (?P<detail>the (?:BOM line's )?"
                            r"(?:Value|Description) .+?(?:is not read as a multiplier|names more than one value|is not decided|"
-                           r"only repeats the line's designator|does not say one that fits|reads two ways in a file).*)"]),
+                           r"(?:only repeats|begins with) the line's designator|does not say one that fits|reads two ways in a file).*)"]),
     "bom.designators": ("The designators of this BOM line do not go together: {detail}.",
                         "Give each kind of part and each value its own line and each designator one line, then run again.",
                         [r"^verify: BOM line .+?: (?P<detail>(?:the designators .+? are of \d+ kinds|designator \S+ is on "

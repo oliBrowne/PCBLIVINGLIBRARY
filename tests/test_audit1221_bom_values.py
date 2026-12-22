@@ -163,6 +163,8 @@ def test_a_value_that_repeats_the_designator_is_no_value(tmp_path):
              {"designator": "", "value": "R1"}, {"value": "R1"}, {"designator": "R1"}, {"designator": "R4", "value": "4R7"}]
     assert SP.drop_own_designators([dict(ln) for ln in lines]) == lines
     assert SP.drop_own_designators([{"designator": "R1-R4", "value": "R3"}])[0]["value"] == ""       # a range is its members
+    [ln] = SP.drop_own_designators([{"designator": "R2", "value": "R2 1%"}])                          # either: held as typed
+    assert ln["value"] == "R2 1%" and "begins with the line's designator" in ln["bom_hold"]
 
 
 # ---- BOM-14: a description that names another kind of part -------------------------------------------------------
