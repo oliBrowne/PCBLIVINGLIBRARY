@@ -155,6 +155,11 @@ def empty_answer(url, status, text):
 HOST_INTERVAL = {"api.mouser.com": 2.1}
 
 
+# a site that times out, refuses or breaks this many times in a row is not asked again by the same client (review
+# 2026-12-22: five lines waited 20 minutes for four sites that did not answer); what the cache holds is still read
+FAILS_MAX = 3
+
+
 class CachedHTTP:
     def __init__(self, cache_dir="out/http_cache", min_interval=1.0, ttl_s=7 * 86400,
                  offline=False, timeout=20):
@@ -164,6 +169,7 @@ class CachedHTTP:
         MG.open_folder(self.dir, ["http_cache"], write=False)
         self.min_interval, self.ttl, self.offline, self.timeout = min_interval, ttl_s, offline, timeout
         self._last = {}  # host -> last request time
+        self._failed = {}  # host -> (failures in a row, the last error)
         self.s = requests.Session()
         self.s.headers["User-Agent"] = UA
         self.log = []  # (method, url, status/error, cached)
@@ -205,6 +211,9 @@ class CachedHTTP:
             self.log.append((method, url, "offline-miss", False))
             return Response(0, "", error="offline: not in cache")
         host = urlparse(url).netloc
+        fails, err = self._failed.get(host, (0, ""))
+        if fails >= FAILS_MAX:
+            return Response(0, "", error=f"{err} ({host} failed {fails} times in a row, not asked again this run)")
         wait = max(self.min_interval, HOST_INTERVAL.get(host, 0)) - (time.time() - self._last.get(host, 0))
         if wait > 0:
             time.sleep(wait)
@@ -219,8 +228,12 @@ class CachedHTTP:
                           lambda q: f"{q[1]}{q[2]}=REDACTED" if SECRET_Q.search(q[2]) else q[0], str(e))
             msg = f"{type(e).__name__}: " + (f"proxy CONNECT refused ({m.group(1).strip()})" if m else text[:120])
             self.log.append((method, url, msg, False))
+            self._failed[host] = fails + 1, msg
             return Response(0, "", error=msg)
         self.log.append((method, url, r.status_code, False))
+        # (a document's own 403 says nothing about the site's next document)
+        failed = r.status_code == 429 or r.status_code >= 500 or r.status_code == 403 and api_url(url)
+        self._failed[host] = (fails + 1, f"HTTP {r.status_code}") if failed else (0, "")
         if cache and (200 <= r.status_code < 300 or r.status_code == 404) and not bad(r.status_code, r.text):
             tmp = f.with_name(f"{f.stem}.{os.getpid()}.{threading.get_ident()}.tmp")   # own temp file per writer: two
             tmp.write_text(json.dumps({"url": redact(url), "status": r.status_code, "text": r.text}), encoding="utf-8")

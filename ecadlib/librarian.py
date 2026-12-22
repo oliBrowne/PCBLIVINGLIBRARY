@@ -6364,13 +6364,16 @@ def value_unchecked(item, st, ln):
     return f"value not checked against the part number: nothing the tool reads says which value {mpn} is"
 
 
+LCSC_UNREAD = "not compared with the BOM line: no part search said which part it is"
+
+
 def lcsc_unread(st, ln):
     """'LCSC number ... not compared ...' for a part whose BOM line gives an LCSC number that no part search answered
     for (audit 2026-12-21, P5: offline or refused, the released part carried another part's number unsaid)."""
     number = P.lcsc_number(ln.get("lcsc"))
     if not number or st.get("lcsc_compared") == ln.get("lcsc"):
         return None
-    return f"LCSC number {number} not compared with the BOM line: no part search said which part it is"
+    return f"LCSC number {number} {LCSC_UNREAD}"
 
 
 def lcsc_similar(item, st, ln):
@@ -6380,6 +6383,18 @@ def lcsc_similar(item, st, ln):
     if number != ln.get("lcsc") or _passive(item) in _KIND_WORD or MD.listing_differs(ln, listed, package) != "similar":
         return None
     return _lcsc_is(ln, listed)
+
+
+def lcsc_silence(items, state, log=print):
+    """When no part search answered for any LCSC number of the BOM (offline, refused), that is said once for the run (here
+    and in review.md) and not on every part as a thing to check; the fact stays in each part's notes in plan.json."""
+    told = [(it["librarian"], n) for it in items for n in (it.get("librarian") or {}).get("review") or [] if LCSC_UNREAD in n]
+    if not told or any(st.get("lcsc_compared") for st in state.values()):
+        return
+    for lib, n in told:
+        lib["review"].remove(n)
+        lib["notes"].append(n)
+    log(f"  no part search answered for the BOM's LCSC numbers: {len(told)} not compared with their lines")
 
 
 def apply_state(item, st, ln):
@@ -6738,6 +6753,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         for n in set(allow) - set(state):
             log(f"  --allow {n}: not a part in this plan (names are the plan's Part Numbers)")
         write_text_atomic(state_f, json.dumps(state, indent=2))
+        lcsc_silence(items, state, log)
         from . import house_style as HS                 # new parts in your house style (house_style.json, [style] apply)
         prof = HS.active(rules, out)
         if prof:

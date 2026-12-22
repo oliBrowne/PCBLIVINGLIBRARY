@@ -655,11 +655,59 @@ def test_an_lcsc_number_nobody_answered_for_is_said_on_the_part(tmp_path):
             dict(Reference="R2", Value="1k", Footprint=R6, Description="SMD resistor")]
     got = _run(tmp_path, rows, http=_Shop(None))
     _ready(got["100k"], got["1k"])
-    assert [n for n in got["100k"]["librarian"]["review"] if n.startswith("LCSC number C25804 not compared")], got["100k"]["librarian"]
-    assert not [n for n in got["1k"]["librarian"]["review"] if "LCSC" in n]
+    # nobody answered for any number: said once for the run, not as a thing to check on every part; the part keeps the fact
+    assert not [n for i in got.values() for n in i["librarian"]["review"] if "LCSC" in n]
+    assert [n for n in got["100k"]["librarian"]["notes"] if n.startswith("LCSC number C25804 not compared")], got["100k"]["librarian"]
+    assert "LCSC numbers were not compared with their lines (1 part)" in (tmp_path / "lib" / "review.md").read_text(encoding="utf-8")
     got = _run(tmp_path, rows, http=_Shop())                          # the next run gets an answer: held, the note is gone
     _held(got["100k"], "C25804", "10kΩ")
-    assert not [n for n in got["100k"]["librarian"]["review"] if "not compared" in n], got["100k"]["librarian"]
+    lib = got["100k"]["librarian"]
+    assert not [n for n in lib["review"] + lib["notes"] if "not compared" in n], lib
+    assert "were not compared" not in (tmp_path / "lib" / "review.md").read_text(encoding="utf-8")
+
+
+@lite
+def test_the_parts_whose_lcsc_number_nobody_knew_are_named_when_others_were_answered(tmp_path):
+    rows = [dict(Reference="R1", Value="10k", Footprint=R6, Description="SMD resistor", LCSC="C25804"),
+            dict(Reference="R2", Value="1k", Footprint=R6, Description="SMD resistor", LCSC="C999999")]
+    got = _run(tmp_path, rows, http=_Shop())
+    _ready(got["10k"], got["1k"])
+    assert [n for n in got["1k"]["librarian"]["review"] if n.startswith("LCSC number C999999 not compared")], got["1k"]["librarian"]
+    assert not [n for n in got["10k"]["librarian"]["review"] if "LCSC" in n]
+
+
+@lite
+def test_a_site_that_fails_three_times_in_a_row_is_not_asked_again(tmp_path, monkeypatch):
+    import requests
+    from ecadlib.httpcache import CachedHTTP
+    asked, answer = [], {}
+
+    class Said:
+        headers = {}
+
+        def __init__(self, status):
+            self.status_code, self.text, self.ok = status, '{"n": 1}', status == 200
+
+    def fake(self, method, url, **k):
+        asked.append(url)
+        if answer.get(url, 0) == 0:
+            raise requests.ReadTimeout("Read timed out.")
+        return Said(answer[url])
+    monkeypatch.setattr(requests.Session, "request", fake)
+    http, slow, other = CachedHTTP(tmp_path, min_interval=0), "https://slow.example/api/{}", "https://other.example/{}"
+    answer[slow.format(0)] = 200
+    assert http.get(slow.format(0)).ok                                     # kept in the cache
+    got = [http.get(slow.format(n)) for n in range(1, 6)]
+    assert len(asked) == 4 and all(not r.ok and "timed out" in r.error for r in got), (asked, [r.error for r in got])
+    assert "not asked again this run" in got[-1].error and "not asked" not in got[2].error
+    assert http.get(slow.format(0)).ok                                     # what the cache holds is still read
+    answer.update({other.format(n): s for n, s in enumerate((503, 429, 200, 503, 403, 403, 403, 403, 200))})
+    assert [http.get(other.format(n)).status for n in range(9)] == [503, 429, 200, 503, 403, 403, 403, 403, 200]
+    #                 an answer starts the count again; a document's own 403 says nothing about the next document
+    api = "https://api.example/api/{}"
+    answer.update({api.format(n): 403 for n in range(5)})
+    assert [http.get(api.format(n)).status for n in range(5)] == [403, 403, 403, 0, 0]
+    assert CachedHTTP(tmp_path, min_interval=0).get(slow.format(1)).error.endswith("timed out.")       # the next run asks
 
 
 def test_a_listing_of_another_part_is_told_from_a_similar_one():
