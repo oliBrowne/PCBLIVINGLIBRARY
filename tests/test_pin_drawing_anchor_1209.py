@@ -370,10 +370,6 @@ def _pdf(lines, extra=b"", unread=""):
 def test_a_minus_sign_that_ends_its_line_is_read_as_printed():
     """ATmega32U4's outline labels pin 3 'D-' and pin 4 'D+', each alone on its line. pdfium takes a '-' that ends a
     line for a word broken in two and gives U+FFFE for it: the name read 'D\\ufffe' and 43 of 44 names were placed."""
-    try:
-        import pypdfium2  # noqa: F401
-    except ImportError:
-        return
     names = ["PE6", "UVcc", "D-", "D+", "UGnd", "UCap"]
     data = _pdf([(100, 700 - 20 * k, s) for k, s in enumerate(names)] + [(150, 700 - 20 * k, str(k + 1)) for k in range(6)])
     words = [w[0] for w in PD.page_words(data, 1)]
@@ -971,10 +967,6 @@ def test_a_mark_that_cannot_be_read_is_not_agreement():
 def test_a_real_pages_bars_are_read_and_compared_with_the_symbol():
     """The PDF readers themselves (page_words, pdf_overline.page_bars) on a page that draws a line over RE: the
     bar is found over its word and compared; a name set bottom to top has its bar at the letters' left."""
-    try:
-        import pypdfium2  # noqa: F401
-    except ImportError:
-        return
     lines = []
     for k in range(4):
         y = 700 - 20 * k
@@ -1396,10 +1388,6 @@ def test_the_pieces_of_a_bar_beside_a_name_set_vertically_are_one_bar():
     bar in pieces that continue each other up the page (as TI draws AD-EN's bar in three). They are joined as a
     horizontal bar's pieces are, on the page turned a quarter; left apart, no piece covers the name and its bar
     could not be told. Pieces with a gap between them stay apart."""
-    try:
-        import pypdfium2  # noqa: F401
-    except ImportError:
-        return
     lines = []
     for k in range(4):
         y = 700 - 20 * k
