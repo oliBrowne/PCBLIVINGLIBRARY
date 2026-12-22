@@ -364,3 +364,48 @@ def test_u13_review_of_a_part_that_is_not_in_the_plan_says_so(tmp_path):
     assert rc == 2 and "1 part held" in out, out
     rc, out, err = _run(RV.main, [str(plan), "--part", "RES-0603-10k", "--yes"])          # in the plan, and not held
     assert rc == 0 and "Nothing is held for RES-0603-10k" in out, out
+
+
+# ------------------------------------------------------------------ U12: a key name with a typo, and the key itself
+@lite
+def test_u12_a_mistyped_key_name_is_not_stored_without_a_word(tmp_path):
+    import os
+    from ecadlib import userconfig as UC
+    secret, typed = "sk-ant-SECRET", lambda q: "sk-ant-SECRET"
+    with mock.patch.dict(os.environ, {"ECADLIB_HOME": str(tmp_path / "home")}):
+        said = []
+        rc, out, err = _run(UC.main, ["set", "ANTROPIC_API_KEY"], inp=typed, out=said.append)       # no terminal: refused
+        assert rc == 2 and "did you mean ANTHROPIC_API_KEY?" in err and not UC.stored_names(), (rc, err, said)
+        asked = []
+        rc, out, err = _run(UC.main, ["set", "ANTROPIC_API_KEY"], inp=typed, out=said.append, confirm=lambda q: asked.append(q) or "")
+        assert rc == 0 and "Did you mean ANTHROPIC_API_KEY?" in asked[0] and UC.stored_names() == ["ANTHROPIC_API_KEY"], (rc, err, asked)
+        assert UC.remove_key("ANTHROPIC_API_KEY")
+        rc, out, err = _run(UC.main, ["set", "anthropic"], inp=typed, out=said.append, confirm=lambda q: "n")
+        assert rc == 2 and "did you mean ANTHROPIC_API_KEY?" in err and not UC.stored_names(), err
+        rc, out, err = _run(UC.main, ["set", "CORP_LLM_KEY"], inp=typed, out=said.append, confirm=lambda q: "y")
+        assert rc == 2 and "--own-name" in err and not UC.stored_names(), err
+        rc, out, err = _run(UC.main, ["set", "CORP_LLM_KEY", "--own-name"], inp=typed, out=said.append)       # a name of your own
+        assert rc == 0 and UC.stored_names() == ["CORP_LLM_KEY"], err
+        assert _run(UC.main, ["set", "CORP_LLM_KEY"], inp=typed, out=said.append)[0] == 0                     # known from now on
+        (Path(tmp_path) / "ecadlib.toml").write_text('[ai]\nprovider = "openai-compatible"\nbase_url = "https://gw.example.com/v1"\nmodel = "m"\n'
+                                                     'api_key_env = "GW_KEY"\n')
+        with mock.patch("ecadlib.firstrun.out_workspace", lambda *a: Path(tmp_path)):         # a name the settings file uses
+            assert _run(UC.main, ["set", "GW_KEY"], inp=typed, out=said.append)[0] == 0
+        for name in ("OPENAI_API_KEY", "MOUSER_API_KEY", "NEXAR_TOKEN", "DIGIKEY_CLIENT_SECRET", "GITLAB_TOKEN"):
+            assert _run(UC.main, ["set", name], inp=typed, out=said.append)[0] == 0, name
+        assert secret not in " ".join(said + asked), said
+
+
+@lite
+def test_u12_a_key_is_never_printed_back(tmp_path):
+    import os
+    from ecadlib import userconfig as UC
+    with mock.patch.dict(os.environ, {"ECADLIB_HOME": str(tmp_path / "home")}):
+        for args in (["set", "ANTHROPIC_API_KEY", "sk-ant-SECRET"], ["set", "sk-ant-SECRET"], ["sk-ant-SECRET"], ["remove", "sk-ant-SECRET"],
+                     ["set", "SECRET4f5a9c21d7e84b0a"], ["set", "ANTHROPIC_API_KEY", "--key=sk-ant-SECRET"]):
+            said = []
+            rc, out, err = _run(UC.main, args, inp=lambda q: "sk-ant-x", out=said.append)
+            assert rc == 2 and "SECRET" not in out + err + " ".join(said) and not UC.stored_names(), (args, rc, out, err, said)
+        rc, out, err = _run(UC.main, ["set", "ANTHROPIC_API_KEY"], inp=lambda q: "export ANTHROPIC_API_KEY=sk-ant-SECRET", out=said.append)
+        assert rc == 2 and "space" in err and "SECRET" not in err and not UC.stored_names(), err
+        assert _run(UC.main, ["set", "ANTHROPIC_API_KEY"], inp=lambda q: " sk-ant-x \n", out=said.append)[0] == 0   # blanks around it go

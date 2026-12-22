@@ -151,7 +151,9 @@ For people who are used to installers, not terminals. The guide for them is `doc
   doctor` warns about it. A key value is never printed, logged, shown by the web UI or written to `ecadlib.toml`.
   See [docs/api-keys.md](api-keys.md). `ecadlib keys set NAME` asks for the value without echoing it; `--stdin`
   reads it from standard input instead (scripts: `... | ecadlib keys set NAME --stdin`), so it never lands in the
-  shell history.
+  shell history. A name ecadlib does not know is not stored: it asks whether you meant the nearest one it knows
+  (`ANTHROPIC_API_KEY` for `ANTROPIC_API_KEY`). For a name of your own (a gateway, your own server) add `--own-name`;
+  a name your `ecadlib.toml` already gives as an `api_key_env` needs no flag.
   `ecadlib keys allow NAME HOST` lets a key go to a server of your own (a model gateway, for example);
   without it a key is sent only to the service it is for, whatever an `ecadlib.toml` says
   ([docs/models.md](models.md), "Where a key may go"). `--remove` takes it back; `keys list` shows what is allowed.

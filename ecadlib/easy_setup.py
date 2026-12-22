@@ -259,7 +259,7 @@ def store_key(b):
         raise ValueError(f"{name!r} is not a key this page stores; use `ecadlib keys set NAME` for others")
     if not isinstance(value, str):
         raise ValueError("no key given")
-    UC.set_key(name, value)                     # read from the store when needed: never put into the environment
+    UC.set_key(name, UC.typed_key(name, value))   # read from the store when needed: never put into the environment
     return {"stored": name}
 
 
