@@ -453,6 +453,15 @@ def test_a_private_address_is_a_site_outside_only_where_a_sure_name_says_so(monk
         assert refused(url), url
 
 
+def test_a_test_name_that_is_a_site_of_this_computer_is_not_asked(monkeypatch):
+    """.test is what tools for web developers (Laravel Valet) put this computer's own sites under."""
+    from ecadlib import datasheet as D
+    _names(monkeypatch, {"shop.test": ["127.0.0.1"], "nowhere.test": []})
+    for public in (False, True):
+        assert "this machine" in D.unsafe_download("http://shop.test/x.pdf", public)
+        assert D.unsafe_download("http://nowhere.test/x.pdf", public) is None and D.unsafe_download("http://maker.example/x.pdf", public) is None
+
+
 @lite
 def test_a_maker_pdf_saved_on_one_network_is_given_again_on_another(tmp_path, monkeypatch):
     """A laptop: the PDF came from the public site at home; at work the same name has the company's address."""

@@ -5265,8 +5265,8 @@ def unsafe_download(url, public=False, resolve=True):
     link-local address (cloud metadata at 169.254.169.254) or another non-routable address. A datasheet link comes
     from a BOM or a web page someone else wrote, and the bytes are stored and sent to the model; a datasheet server
     on your own network (10.x, 192.168.x) stays allowed. A host name is looked up and refused when any address it
-    resolves to is one of those (169.254.169.254.nip.io, localtest.me ...); names under .example / .test / .invalid
-    are not looked up. public: a link the person did not choose (a web or part search's, one in a BOM an assistant
+    resolves to is one of those (169.254.169.254.nip.io, localtest.me ...); names under .example / .invalid are not
+    looked up (.test ones are: a web developer's computer serves its own sites under it). public: a link the person did not choose (a web or part search's, one in a BOM an assistant
     uploaded): a private network's address is refused too, unless it is only the way outside (_way_outside).
     resolve=False: the link's text only, no name lookup (a check that must not reach the network, e.g. of a
     link someone else wrote: a lookup would tell their DNS server who reads it).
@@ -5302,7 +5302,7 @@ def unsafe_download(url, public=False, resolve=True):
     try:
         ips = [ipaddress.ip_address(numeric or host)]
     except ValueError:
-        if re.search(r"\.(example|test|invalid)\.?$", host, re.I):
+        if re.search(r"\.(example|invalid)\.?$", host, re.I):
             return None
         ips, named = [], True
         for a in (_resolve(host) if resolve else ()):
