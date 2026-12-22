@@ -38,6 +38,9 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
+- A datasheet page that only pictures a circuit board ("Printed Circuit Board for DFN Device") is no longer taken for
+  the drawing of the part's package, so with `[datasheet] web_search_package` on the missing drawing is searched for.
+
 - Datasheet page picking: pages a read needs were left out for some makers. A body width in mils ("SOIC 208-mil"), a
   temperature or "to 5 V" is no longer taken for a pin count or package; Vishay's "Recommended Minimum Pads", Murata's
   and ROHM's dimension headings, Microchip's "/SS" package codes, and a land figure on the page after its text are
@@ -311,6 +314,9 @@ a minor release may change command-line options and file formats.
   the listing's. A listing confirms by its measurements too (SMD cans, crystals), and either KiCad land of SOT-223.
 - CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
   macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
+- A power part is no longer held because the second datasheet read calls its metal tab by its place ("CASE", "TAB",
+  "mounting base") where the first names its net ("K"). The place is no name, so the pin names count as not checked
+  and wait for a person's look; a different net on the tab, or on any other pin, still holds the part.
 
 ## [0.4.2] - 2026-12-21
 
