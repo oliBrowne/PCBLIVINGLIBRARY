@@ -3126,13 +3126,28 @@ def _bare_size():
     return re.compile(rf"(?:(?:[RCLDF]|LED|RES|IND|SMD|FUSE)[ _-]?|CAP[ _-])?(?:{codes})(?:[ _-]?(?:{codes})?[ _-]?(?:M|Metric|SMD|inch))?", re.I)
 
 
+# the whole cell is a body's size (audit 2026-12-22, BOM-15: 'D5.0mm', '6.3x7.7', '12x12mm_H8mm', 'SMD,6x6x3mm'; 'L7805', 'TC-3X4X2.5' are parts) ...
+_DIM = r"(?:[DLWHT\u00d8\u2300]|dia\.?)?\s*\d{1,3}(?:[.,]\d{1,3})?\s*(?:mm)?"
+_BODY_SIZE = re.compile(rf"(?=.*(?:\dmm|\d\s+mm|\d\s*(?:mm)?\s*[x\u00d7*]\s*[DLWHT]?\d))(?:(?:SM[DT]|THT|LED|body|size)[\s,_-]*)?{_DIM}"
+                        rf"(?:\s*[x\u00d7*_]\s*{_DIM}){{0,2}}(?:[\s,_-]*(?:SM[DT]|THT|LED))?", re.I)
+
+
+@functools.lru_cache(maxsize=1)
+def _case_name():
+    """... or the name of a case or an outline: a tantalum's ('3216-18', 'CASE-B-3528-21'), a quartz crystal's can ('HC49-U'), an IC's ('SOIC-8')."""
+    from . import stdparts as SP
+    return re.compile(rf"(?:(?:EIA|case|size)[-_ ]*)?(?:[A-EV][-_ ])?{SP.EIA_CASE.pattern}(?:[\s_-]+[A-EV]|\s*\([A-EV]\))?(?:\s*\(?mm\)?)?|"
+                      rf"HC-?49(?:[-/ ]?(?:U|S|SMD|SD|SMX|[34]H|V))*|HC-?(?:18|33|5[0-2]|80)[-/ ]U|P?DIP[- ]?\d{{1,2}}|"
+                      rf"{SP.FREE_RE.pattern}|\d{{1,3}}[- ]?(?:{'|'.join(SP.FAMILIES)}|P?DIP)", re.I)
+
+
 def no_part_number(cell):
     """Why the text of a part-number cell is no maker's part number, in words a note can use, or "" when it may be one
     (an empty cell is none: "an empty cell"). The one answer to that question, for every reader and every rule (code
     audit 2026-12-21: one rule held an empty cell, another a real number, and 'D_Zener', '#N/A' or '1206' fell between
     the two and was released as the Manufacturer Part Number). No number: a placeholder, a spreadsheet error, a mark, a
     schematic symbol's generic name ('C', 'Res1', 'D_Zener', 'Conn_01x04', with or without its library), a bare chip
-    size, the name of a KiCad land or of a package, and any word with no digit. A land named after a module
+    or body size, the name of a KiCad land, a case or a package, and any word with no digit. A land named after a module
     ('ESP32-WROOM-32') is that module's number. Real part numbers with no digit are very rare (RF Solutions'
     CON-SMA-EDGE-S, TE's FSMSMTR): a person confirms those."""
     from . import stdparts as SP
@@ -3154,6 +3169,10 @@ def no_part_number(cell):
         return GENERIC_SYMBOL_NAME
     if _bare_size().fullmatch(name):
         return "a chip size"
+    if _BODY_SIZE.fullmatch(name):
+        return "a body size"
+    if _case_name().fullmatch(name):
+        return "the name of a package"
     land = trusted_land(name)
     if land and ("_" in land or _package_word(land) or SP.kicad_names().get(land) in ("Package_TO_SOT_SMD", "Package_LCC")) \
             or re.sub(r"[\s_-]", "", name).upper() in (*SP.ALIASES, *SP.DIODE_ALIASES):
@@ -3176,8 +3195,8 @@ def drop_non_part_number(line):
         return ""
     line["mpn"] = ""
     word = bool(re.search(r"[^\W\d_]", cell)) and not _SHEET_ERROR.fullmatch(cell) and not _FILLER_WORD.fullmatch(cell)
-    keep = word and not str(line.get("libref") or "").strip()
-    if word or why == "a chip size" or DITTO.fullmatch(cell):
+    keep = word and why != "a body size" and not str(line.get("libref") or "").strip()
+    if word or why in ("a chip size", "a body size", "the name of a package") or DITTO.fullmatch(cell):
         line["mpn_cell"] = cell
     if keep:
         line["libref"] = cell

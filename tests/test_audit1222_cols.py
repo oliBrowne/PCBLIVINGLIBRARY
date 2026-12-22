@@ -67,6 +67,37 @@ def test_a_number_read_so_is_said_when_nobody_compared_it(tmp_path):
         assert "LCSC number C25804 not compared with the BOM line" in str(it["librarian"]["notes"]), it["librarian"]["notes"]
 
 
+# ------------------------------------------------------------------ 2. a body size, a case or an outline as the part number
+
+SIZES = ["D5.0mm", "D3.0mm", "5mm", "\u00d85mm", "12x12mm", "12 x 12 mm", "6.3x7.7", "D6.3xL7.7mm", "10.4x10.4", "10,4x10,4", "6x6mm", "6x6x5mm", "6*6*5",
+         "12x12mm_H8mm", "SMD,6x6x3mm", "5x5mm SMD", "LED 5mm", "2.54mm", "3216-18", "EIA-3216-18", "CASE-B-3528-21", "3528-21 (B)", "HC49-U", "HC-49S", "HC49",
+         "HC-49/US", "SOIC-8", "QFN-32", "LQFP48", "32-QFN", "TSSOP-20", "DIP-8", "SOT-23", "0805", "SMD0603", "DO-41"]
+NUMBERS = ["744043100", "1210L110THYR", "XFL3012-222MEB", "0603WAF1002T5E", "SS34", "2920L300", "HC49US-8.000MABJ-UB", "SRN4018-100M", "TC-3X4X2.5",
+           "7343-31A", "3220-10-0300-00", "3557-20", "BGA2869", "BGA416", "DO1608C-103", "GPHA-1X05", "ABM8-16.000MHZ", "CAP1206", "SMBJ5.0A", "4X2-103",
+           "T491A106K010AT", "DIP05-1A72-12L", "TO220-SET", "SOP8-ADAPTER", "5X20-FUSE", "MLX90614", "HC4051", "74HC49", "D5V0L1B2T", "L7805"]
+
+
+def test_a_size_a_case_or_an_outline_is_no_part_number():
+    assert [c for c in SIZES if not T.no_part_number(c)] == []
+    assert [(c, T.no_part_number(c)) for c in NUMBERS if T.no_part_number(c)] == []
+
+
+@lite
+def test_a_part_with_a_body_size_as_its_number_is_held_as_with_an_empty_cell(tmp_path):
+    for ref, value, land, desc, cells in (("D1", "RED", "LED_D5.0mm", "LED", ("D5.0mm", "5mm")), ("L1", "10uH", "L_12x12mm_H8mm", "Inductor", ("12x12mm",)),
+                                          ("C1", "100uF", "CP_Elec_6.3x7.7", "Polarized capacitor", ("6.3x7.7",)),
+                                          ("C1", "10uF", "CP_EIA-3216-18_Kemet-A", "Tantalum capacitor", ("3216-18", "3216-18 (A)"))):
+        for cell in cells:
+            status, why, par, it = _part(tmp_path, ref, value, land, cell, Description=desc)
+            assert status == "held" and "fields: Manufacturer Part Number" in why and not par.get("Manufacturer Part Number"), (cell, why, par)
+    status, why, *_ = _part(tmp_path, "C1", "10uF", "C_1206_3216Metric", "3216-18")       # a tantalum's case on a ceramic's line
+    assert status == "held" and "3216-18" in why, why
+    # a real number stays, and so does a plain chip whose number cell gives its size again
+    assert _part(tmp_path, "R1", "10k", R, "0603")[0] == _part(tmp_path, "R1", "10k", R, "1.6x0.8mm")[0] == "ready"
+    assert _part(tmp_path, "R1", "10k", R, "RC0603FR-0710KL")[0] == "ready"
+    assert _part(tmp_path, "C1", "10uF", "C_0805_2012Metric", "CL21A106KQCLNNC")[2]["Manufacturer Part Number"] == "CL21A106KQCLNNC"
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main

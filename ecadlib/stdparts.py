@@ -191,6 +191,7 @@ POLAR_WORD = re.compile(r"(?<![A-Za-z])(tant(?:al\w*|cap)?|tan(?![ ]?(?:δ|d(?![
                         r"chimique|electrolytic\w*|elektrolyt\w*|elect?|elko|lytic|e[ _-]?cap|"
                         r"polymer|poly|alum(?:inum|inium)?|alu|niobium|poscap|os[ _-]?con|sp[ _-]?cap|hybrid|mno2|"
                         r"super[ _-]?cap\w*|ultra[ _-]?cap\w*|EDLC|double[ _-]?layer|polari[sz]ed|polarity)(?![a-z])"
+                        r"|(?<![\d.])(?:3216|3528|6032|7343)-(?:1[0258]|2[018]|3[018]|4[03])(?![\d.])"        # a tantalum's EIA case
                         r"|\u94bd|\u7535\u89e3|\u805a\u5408\u7269", re.I)   # tantalum, electrolytic, polymer in Chinese
 NOT_POLAR = re.compile(r"(?<![A-Za-z])(?:(non|un|bi)[ _-]?polar|(?:no|without)[ _-]polarity)", re.I)
 _NOT_POLAR_TOKEN = re.compile(r"(?<![A-Za-z])(?:(?:non|un|bi)[ _-]?polar\w*|(?:no|without)[ _-]polarity)", re.I)   # the word whole
@@ -994,6 +995,8 @@ def cell_hold(kind, role, header, cell, lands=()):
         from .bom_triage import DITTO
         if DITTO.fullmatch(c):
             return f"the part number cell says {c[:60]!r}: the part number of a line above, which is not read: write it out"
+        if polar(c):                                         # '3216-18', a tantalum's case: no letter in it
+            return f"the part number cell says {c[:60]!r}, which is no part number and more than the name of a plain {what}"
         size, sizes = chip_size(c, strict=True), {chip_size(x, strict=True) for x in lands} & set(IMPERIAL)
         if size in IMPERIAL and sizes and size not in sizes:
             return f"the part number cell says {c[:60]!r}, but the footprint is {'/'.join(sorted(sizes))}: the line names two sizes"
