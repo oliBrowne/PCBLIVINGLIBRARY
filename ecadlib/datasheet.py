@@ -5369,6 +5369,22 @@ def _printed_as_token(sub, raw, flat, end=False, digits=False):
     return re.search(head + r"[^A-Z0-9]*".join(map(re.escape, sub)) + tail, raw) is not None
 
 
+def _crystal_titled(main, texts):
+    """Is this the crystal's own sheet? A crystal's number is its series and its frequency (ABM8-16.000MHZ-B2-T): the sheet
+    prints the series and a range of frequencies, never this number. Only the first page's opening lines count, where the
+    series stands on a line of its own ('ABM8', 'ABM3B series') with no other series of that maker beside it, on a page
+    that says crystal. A series named further on is another crystal's sheet: ABM8G's says 'Low cost version of ABM8 crystal'."""
+    xtal = re.match(r"([A-Z]{2,})(\d+[A-Z]?)-\d{1,3}\.\d{1,6}(?:[KM](?:HZ)?)(?![A-Z])", main)
+    if not xtal or len("".join(xtal.groups())) < 4:
+        return False
+    page = str((texts or [""])[0] or "").upper()
+    title = [w for w in (" ".join(x.split()) for x in page.splitlines()) if re.search(r"[A-Z0-9]", w)][:5]
+    series = "".join(xtal.groups())
+    named = set(re.findall(r"(?<![A-Z0-9])" + xtal.group(1) + r"[ -]?\d+[A-Z0-9]*", " \n ".join(title)))
+    return named == {series} and any(re.fullmatch(series + r"(?: SERIES)?", w) for w in title) and \
+        re.search(r"\bCRYSTALS?\b", page) is not None
+
+
 def mentions_part(texts, mpn, short=False, whole=False):
     """Does the text of a PDF's first pages name the part? True: the MPN, or a prefix of it that keeps its whole
     numeric core (AD5274BRM -> AD5274 in "AD5272/AD5274"; LTC4060EDHC -> LTC4060, never LTC40, which LTC4054 has;
@@ -5394,10 +5410,6 @@ def mentions_part(texts, mpn, short=False, whole=False):
     if sum(ord(c) < 32 and c not in "\t\n\r" for c in raw) > 0.05 * len(raw):
         return None                                   # a text layer that does not read (JST: every character 31 low)
     n = max(4, core)
-    freq = re.match(r"([A-Z]+\d+[A-Z]*)-\d{1,3}\.\d{3,6}(?:MHZ|KHZ|M|K)", main)   # a crystal's frequency is an ordering value:
-    if freq and not whole and len(freq.group(1)) >= 4 and \
-            re.search(r"(?<![A-Z0-9])" + freq.group(1) + r"(?![A-Z0-9])", raw):   # ABM10-24.000MHZ-E20-T is on the sheet
-        return True                                   # headed ABM10, as a whole word (never ABM10W's or ABM11's)
     digits = key.isdigit()
     if any(_printed_as_token(key[:i], raw, flat, end=i == len(key), digits=digits)
            for i in range(len(key), len(key) - 1 if whole else n - 1, -1)):
@@ -5419,6 +5431,8 @@ def mentions_part(texts, mpn, short=False, whole=False):
         if "X" in t[1:] and re.search(r"\d", t) and n <= len(t) <= len(key) and \
                 re.match(re.escape(t[0]) + "".join("." if c == "X" else c for c in t[1:]), key):
             return True
+    if _crystal_titled(main, texts):
+        return True
     lead = re.match(r"([A-Z]+)(\d+)", key)
     for m in re.finditer(r"\b([A-Z]+)\d+[A-Z]*((?:/[A-Z]*\d*[A-Z]*)+)", raw) if lead else ():
         for w in m.group(2).split("/")[1:]:            # ATMEGA48A/PA/88A/PA/168A/PA/328/P: 328 is ATMEGA328
