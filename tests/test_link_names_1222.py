@@ -8,11 +8,11 @@ LINK = {"Nexperia": "https://assets.nexperia.com/documents/data-sheet/{}.pdf", "
         "Diodes Incorporated": "https://www.diodes.com/assets/Datasheets/{}.pdf"}
 REAL = [
     ("Nexperia", {"74HCT595D,118": "74HC_HCT595", "74AHC2G00DP": "74AHC_AHCT2G00", "74HC74PW-Q100,118": "74HC_HCT74_Q100",
-                  "74HC161PW,118": "74HC161", "HEF4051BT,653": "HEF4051B", "NMUX1308PW": "NMUX1308", "PMV16XNR": "PMV16XN",
+                  "74HC161PW,118": "74HC161", "HEF4051BT,653": "HEF4051B", "NMUX1308PW": "NMUX1308", "PMV16XNR": "PMV16XN", "BSS138AKA/LF1R": "BSS138AKA",
                   "BZV55-B10,115": "BZV55_SER"}),
     ("NXP", {"LPC1112FHN33/102": "LPC111x", "LPC55S69JEV98K": "LPC55S6x", "LPC824M201JDH20": "LPC82x", "LM75BDP,118": "LM75B",
              "PCAL6408APW": "PCAL6408A", "PCA9552BS,118": "PCA9552", "MPL3115A2": "MPL3115A2"}),
-    ("onsemi", {"NSVRB521S30T1G": "rb521s30t1", "MM5Z4678T5G": "mm5z4678t1", "MRA4003T3G": "mra4003t3", "NC7NZ17K8X": "nc7nz17",
+    ("onsemi", {"NSVRB521S30T1G": "rb521s30t1", "MM5Z4678T5G": "mm5z4678t1", "MRA4003T3G": "mra4003t3", "NC7NZ17K8X": "nc7nz17", "FDP075N15A-F102": "fdp075n15a",
                 "MC14541BDR2G": "mc14541b", "MC34063ADR2G": "mc34063a", "NTR4003NT1G": "ntr4003n", "MMBT3904LT1G": "mmbt3904lt1"}),
     ("Diodes Incorporated", {"AP7375-50W5-7": "AP7375", "AP2112K-3.3TRG1": "AP2112", "AP7361C-33E-13": "AP7361C",
                              "PAM2305AAB330": "PAM2305", "BSS138-7-F": "BSS138"}),
