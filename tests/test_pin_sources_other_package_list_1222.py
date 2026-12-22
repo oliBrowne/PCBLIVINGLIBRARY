@@ -50,3 +50,14 @@ def test_a_list_titled_for_this_package_or_for_none_still_confirms():
     for title in ("PIN FUNCTIONS (SOT-23-5)", "PIN FUNCTIONS (SOT-23 / SC-70)", "PIN FUNCTIONS"):
         cells = [(60, 740, title)] + [(60, 700 - 26 * k, f"{n} (Pin {k + 1}): text about it.") for k, n in enumerate(mine)]
         assert _check(cells, mine, "MCP6001T-I/OT")["status"] == "agreed", title
+
+
+def test_headings_that_say_another_package_or_device_in_other_words():
+    """Review 2026-12-22: a TI code, a sister device, a package no word is known for, reversed pins, a package title further up."""
+    for title in (["PIN FUNCTIONS (DCK)"], ["PIN FUNCTIONS (MCP6001U)"], ["PIN FUNCTIONS (KS5 Package)"], ["PIN FUNCTIONS (SOT-23-5R)"],
+                  ["5-Lead SC-70 Package", "Line one of text.", "Line two of text.", "Line three of text.", "PIN FUNCTIONS"],
+                  ["PIN FUNCTIONS (SC-70)", "See also SOT-23-5"],
+                  ["Pin functions of the MCP6001 device in the five lead small SC-70 package option"]):
+        top = [(60, 780 - 14 * i, t) for i, t in enumerate(title)]
+        cells = top + [(60, 690 - 26 * k, f"{n} (Pin {k + 1}): text about it.") for k, n in enumerate(SC70)]
+        assert _check(cells, SC70, "MCP6001T-I/OT")["status"] != "agreed", title

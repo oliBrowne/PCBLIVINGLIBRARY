@@ -171,3 +171,19 @@ def test_a_second_column_that_goes_past_the_last_pin_is_another_packages():
     assert PS._column_known(v, rows(2, 3, 4, 6, 8, 9, 10, 20), pins, "SN74HC00DR", ()) is not True              # which package is not known
     assert PS._column_known({"column": 1, "where": "pin table"}, rows(2, 3, 4, 6, 8, 9, 10, 20),
                             [(o, nm) for (_, nm), o in zip(pins, "2 3 4 6 8 9 10 20".split())], "X", ("SOIC-8",)) is not True
+
+
+def test_a_column_is_not_ours_only_because_the_others_are_longer():
+    """Review 2026-12-22: the longer columns say whose the agreeing one is not; the heading must name this part's package."""
+    rows = [("OUT", "4", "6"), ("GND", "2", "4"), ("IN+", "1", "3"), ("IN-", "3", "2"), ("VDD", "5", "17")]
+    sot, drb = ("SOT-23-5", "SC-74A, SOT-753"), ("VSON-8", "8-VDFN Exposed Pad")
+
+    def known(head, rows=rows, part="ABC321DBVR", package=sot):
+        text = "Pin Functions\nNAME\n" + head + "\nDESCRIPTION\n" + "\n".join(f"{n} {a} {b} Text words" for n, a, b in rows)
+        return PS._column_known({"column": 0, "where": "pin table"}, text, [(a, n) for n, a, _ in rows], part, package)
+    assert known("DBV,\nor DRL\nD") is True
+    for head in ("DCK D", "DCK\nPAGE", "DBV\nPAGE", "LP\nMP", "ABC321U ABC322", "DCK,\nor DRL\nD"):
+        assert not known(head), head
+    both = [("OUT", "1", "2"), ("FB", "2", "1"), ("EN", "3", "3"), ("GND", "4", "4, 9"), ("SS", "5", "6"), ("PG", "6", "5"),
+            ("BST", "7", "8"), ("VIN", "8", "7")]
+    assert not known("D\nDRB", both, "TPS5430DRBR", drb)       # (its own column has the exposed pad's 9)

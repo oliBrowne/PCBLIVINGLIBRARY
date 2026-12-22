@@ -1681,7 +1681,9 @@ def second_read(reader, job, first, first_pins, model, own_only=False, scope="re
     if not pads and first.get("land_layout") and [d["field"] for d in rec["disagreed"]] == ["package_type"]:
         # only the package type's word differs, on a read built from the maker's whole land: the land drawing's pads
         # decide whether the word builds anything (ASE-16.000MHZ: qfn against custom), so they are asked for
-        again = second_read(reader, job, dict(first, ask_pads=True), first_pins, model)
+        keep_disagreed(reader, job, key, scope)       # (this answer stays as it is, whatever the pads say)
+        again = second_read(reader, job, dict(first, ask_pads=True), first_pins, model, own_only=own_only,
+                            scope=scope + " pads")
         if again["status"] != "unchecked" or "waiting for" in str(again.get("why")):
             return again
     if rec.get("status") == "disagreed":

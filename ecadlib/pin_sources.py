@@ -545,23 +545,45 @@ def _column_known(v, text="", pins=(), part=None, package=()):
         return None
     if all(len(c) == width and len({tuple(PT._numbers(x)) for x in c}) == 1 for c in each.values()):
         return True                                    # (every column has the same numbers: whose is whose does not matter)
-    top = lambda k: max((int(x) for c in each.values() for x in PT._numbers(c[k])), default=0)
-    leads = PG._leads(package)
-    if len(leads) == 1 and all(len(c) == width for c in each.values()) \
-            and top(col) <= max(leads) and all(top(k) > max(leads) for k in range(width) if k != col):
-        return True                                    # (every other column goes past this package's last pin: a larger
-    said = []                                          # one's, TI's '1A 1 2 ... VCC 14 20', SOIC-14 and LCCC-20)
+    said = []
     for line in head:
         words = line.split()
         named = [i for i, w in enumerate(words) if PT._family(w) or w in MD.TI_CODES]
         if len(named) == width and named[-1] - named[0] == width - 1 and len(words) <= width + 6 and "," not in line:
             said.append(PG.column_is(words[named[col]], part, package))
-    return bool(said) and all(said)
+    if said:
+        return all(said)
+    # a heading over several lines ('D, DB, N,' 'NS, PW, J,' 'or W' over one column and 'FK' over the next): which name
+    # stands over which column is not in the text, but this part's package is one of them, and every other column goes
+    # past its last pin by more than an exposed pad (TI's '1A 1 2 ... VCC 14 20': SOIC-14 and LCCC-20)
+    top = lambda k: max((int(x) for c in each.values() for x in PT._numbers(c[k])), default=0)
+    leads = PG._leads(package)
+    return len(leads) == 1 and all(len(c) == width for c in each.values()) and top(col) <= max(leads) \
+        and all(top(k) > max(leads) + 1 for k in range(width) if k != col) and _heads_name(
+            _own_rows(text, col, pins, top=True)[1], part, package)
 
 
-def _own_rows(text, col, pins):
+def _heads_name(head, part, package):
+    """Do the lines over a pin table's rows name this part's package among its columns' names, and nothing but package
+    names and codes, header words, titles and sentences? A device's name ('XYZ6001U XYZ6002') or another column's ('PAGE')
+    says no."""
+    from . import mpn_decode as MD
+    named = False
+    for line in head:
+        words = [w for w in re.split(r"[\s,/]+", re.sub(r"\(\d\)", " ", line.replace("I/O", " "))) if w]
+        if not words or _PIN_TITLE.search(line) or len(words) > 6:
+            continue
+        for w in words:
+            if PT._family(w) or PT.package_words(w) or w in MD.TI_CODES:
+                named = named or PG.column_is(w, part, package) is True
+            elif not (_HEADED.match(w) or w.lower() in ("or", "and") or re.fullmatch(r"[A-Z]{1,3}", w)):   # (a code: 'NS', 'FK')
+                return False
+    return named
+
+
+def _own_rows(text, col, pins, top=False):
     """The agreeing table of a page's text: ({(number, name): the number cells of its row}, the printed lines over its first
-    row, back to the table before). The table is the stretch of rows between two headings (pin_text._breaks) that has
+    row, back to the table before; top: over the table's first row, whichever pin's). The table is the stretch of rows between two headings (pin_text._breaks) that has
     a row for every pin; where none has, every row that names a pin with its number."""
     at = []
     rows, lines, cut = PT._rows(text, at), PT._joined_lines(text), PT._breaks(text)
@@ -573,6 +595,8 @@ def _own_rows(text, col, pins):
     if whole:
         hits = {pin: [k for k in ks if table(k) in whole] for pin, ks in hits.items()}
     first = min(k for ks in hits.values() for k in ks)
+    while top and first and table(first - 1) == table(first) and at[first] - at[first - 1] <= 3:
+        first -= 1                                     # (top: rows of pins not asked for stand over them)
     cells = lambda k: [x for _, x in rows[k][1] if x]
     return {pin: max((cells(k) for k in ks), key=len) for pin, ks in hits.items()}, \
         lines[at[first - 1] + 1 if first else 0:at[first]]
@@ -946,17 +970,36 @@ def _titled(above):
     return next((ln.strip() + "\n" for ln in reversed(above) if PT._titled_for(ln)), "")
 
 
-def _list_heading(above):
-    """The heading over a pin list that names a package ('PIN FUNCTIONS (SC-70)', 'SC-70-5 Pin assignment'), or '': the
-    nearest short line above it that does, when it stands right over the list or speaks of pins."""
-    near = [ln.strip() for ln in reversed(above) if ln.strip()]
-    return next((ln for k, ln in enumerate(near) if len(ln.split()) <= 10 and _bodies(ln)
-                 and (k < HEADING_ABOVE or _PIN_HEADING.search(ln))), "")
+def _list_heading(above, part=None, package=()):
+    """The heading over a pin list that says it is another package's or another device's ('PIN FUNCTIONS (SC-70)' or
+    '(DCK)' for a SOT-23-5 part, 'PIN FUNCTIONS (XYZ6001U)' for an XYZ6001T), or ''. The nearest line above the list that
+    speaks of pins and names one decides; with none, every line above that names a package names another one."""
+    lines = [ln.strip() for ln in reversed(above) if ln.strip()]
+    mine = _own_bodies(package)
+
+    def other(ln):                                     # True: another's, False: this part's, None: it names neither
+        devs = [w for w in re.split(r"[\s,/()]+", ln) if _DEVICE_WORD.fullmatch(w) and not PT._family(w)
+                and not PT.package_words(w)] if part else []
+        if devs and not device_of(sorted(set(devs)), part):
+            return True
+        said = PG.column_is(ln, part, package) if mine else None
+        if re.search(r"-\d+R(?![A-Za-z0-9])", ln):       # ('SOT-23-5R': the same body with its pins the other way round)
+            return True
+        if said is None and mine and re.search(r"\((?!\s*(?i:cont|see|note|top|bottom|\d+\s*\)))[^)]*[A-Z]{2}[^)]*\)", ln):
+            return True                                # ('PIN FUNCTIONS (KS5 Package)': of a package not known here)
+        return None if said is None else not said
+    for ln in lines:
+        if _PIN_HEADING.search(ln) or _PIN_TITLE.search(ln):
+            got = other(ln)
+            if got is not None:
+                return ln if got else ""
+    named = [ln for ln in lines if mine and _bodies(ln)]
+    return named[0] if named and not any(_bodies(ln) & mine for ln in named) else ""
 
 
-def _listed_pins(text, numbers, part=None):
-    """A page's text -> (its pin list written as a table, 'N NAME' a line; what kind of list; the heading over it that
-    names a package, or ''), or None.
+def _listed_pins(text, numbers, part=None, package=()):
+    """A page's text -> (its pin list written as a table, 'N NAME' a line; what kind of list; the heading that says it is
+    another package's or device's, or ''), or None.
     numbers: this part's pin numbers; the list must give exactly these, each once, else None (a list of some of the
     pins, of another package's pins, a second list on the page: nothing).
     (a) paragraphs that begin 'NAME (Pin N):' / 'NAME (Pins 3, 5, 8):'. An entry may be for one device of the family
@@ -983,7 +1026,7 @@ def _listed_pins(text, numbers, part=None):
             return None
         first = next(k for k, ln in enumerate(lines) if _PROSE.match(ln))
         return _titled(lines[:first]) + "PIN NAME\n" + "\n".join(f"{n} {nm}" for n, nm in rows), "pin list ('NAME (Pin N): ...')", \
-            _list_heading(lines[:first])
+            _list_heading(lines[:first], part, package)
     got = [_LISTED.match(ln) for ln in lines]
     blocks, k = [], 0
     while k < len(lines):
@@ -1002,7 +1045,7 @@ def _listed_pins(text, numbers, part=None):
         return None
     a, b = full[0]
     return _titled(lines[:a]) + "PIN NAME\n" + "\n".join(f"{got[i].group('num')} {got[i].group('name')}" for i in range(a, b + 1)), \
-        "pin list ('N: Name' lines under a pin heading)", _list_heading(lines[:a])
+        "pin list ('N: Name' lines under a pin heading)", _list_heading(lines[:a], part, package)
 
 
 def _pin_lists(pdf_bytes, pins, kw):
@@ -1015,7 +1058,7 @@ def _pin_lists(pdf_bytes, pins, kw):
                         (visual_texts(pdf_bytes), lambda pages: visual_bars(pdf_bytes, pages))):
         said = {}
         for p, t in sorted(texts.items()):
-            got = _listed_pins(t, numbers, kw.get("part"))
+            got = _listed_pins(t, numbers, kw.get("part"), kw.get("package") or ())
             if got:
                 texts[p], said[p] = got[0], got[1:]
         if not said:
@@ -1030,11 +1073,10 @@ def _pin_lists(pdf_bytes, pins, kw):
             return _contradicted(v)                    # the list agrees, another page prints other numbers
         if v.get("status") == "agreed" and best is None:
             (v["where"], head), v["via"] = said[v["page"]], "the page's text"
-            mine = _own_bodies(kw.get("package"))
-            if head and mine and not _bodies(head) & mine:
+            if head:
                 return {"status": "unchecked", "page": v["page"], "doubt": True, "refused": True,
-                        "why": f"page {v['page']}'s pin list agrees, but it is headed for another package ('{head[:60]}'), "
-                               "not this part's"}
+                        "why": f"page {v['page']}'s pin list agrees, but it is headed for another package or device "
+                               f"('{head[:60]}'), not this part's"}
             best = _held(pdf_bytes, v, pins, kw.get("part"), package=kw.get("package")) or v
     return best
 

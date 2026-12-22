@@ -962,9 +962,10 @@ def test_a_socket_listed_for_another_card_gets_no_card_symbol(monkeypatch):
     microSD socket."""
     _card_kicad(monkeypatch)
     S = lambda land, pads, desc: L.Run.land_symbol(CardStub(), {}, land, set(pads), "J73", desc)
-    for desc in ("CONN SIM CARD 6POS R/A SMD", "Nano-SIM socket", "CONN SD CARD PUSH-PUSH", "COMPACT FLASH HEADER"):
+    for desc in ("CONN SIM CARD 6POS R/A SMD", "Nano-SIM socket", "CONN SD CARD PUSH-PUSH", "COMPACT FLASH HEADER", "CONN SIMCARD 6POS",
+                 "SDCARD SOCKET", "MINISD CONN", "MEMORY STICK CONN", "CARD CONNECTOR 8POS"):
         assert S(CARD, CARD_PADS, desc) is None, desc
-    for desc in ("CONN MICRO SD CARD R/A", "microSDHC socket", "TF card socket", "CONN SIM/MICRO SD COMBO", "CARD CONNECTOR 8POS"):
+    for desc in ("CONN MICRO SD CARD R/A", "microSDHC socket", "TF card socket", "CONN SIM/MICRO SD COMBO", "MICROSD_CARD"):
         assert S(CARD, CARD_PADS, desc)[0] == "Connector:Micro_SD_Card", desc
     assert S("kicad:Connector_Card:SD_Card_Device_Wide", SD, "MICRO SD CARD CONN") is None
 
