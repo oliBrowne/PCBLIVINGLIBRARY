@@ -5988,7 +5988,7 @@ def apply_state(item, st, ln):
     item["source"] = {k: (st.get(k) or {}).get("source") for k in ("symbol", "footprint")}
     par, fields = _par(item), {}
     if ln.get("datasheet", "").startswith("http"):
-        _set_par(item, "ComponentLink2Description", "Datasheet"); _set_par(item, "ComponentLink2URL", ln["datasheet"]); fields["ComponentLink2URL"] = "BOM"
+        _set_par(item, "ComponentLink2Description", "Datasheet"); _set_par(item, "ComponentLink2URL", ln["datasheet"]); fields["ComponentLink2URL"] = ln.get("datasheet_from") or "BOM"
     elif par.get("ComponentLink2URL"):
         fields["ComponentLink2URL"] = "LCSC datasheet URL pattern (not fetched)"
     elif "datasheet" in st.get("found", {}):

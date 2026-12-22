@@ -485,16 +485,19 @@ def check_altium_menu(ini, run=subprocess.run, which=shutil.which, probe=True):
                                          "python; an install in a virtual environment (venv) is found by none of them", fix)
     argv = split_command(cmd)
     exe = argv[0] if argv else ""
-    given = (os.sep in exe or "/" in exe or "\\" in exe) and Path(exe).is_file()
+    base = ini.resolve().parent                      # the menu's runner starts command= there, so it is tried there too:
+    given = (os.sep in exe or "/" in exe or "\\" in exe) and (base / exe).is_file()    # the folder doctor is run in can
+                                                     # be a project's, whose json.py Python would import (SEC-14)
     if which is shutil.which:                        # PATH only: an ecadlib / py in the current folder is not what the
         from .progpath import find as which          # menu would run, and is never run here (review 2026-11-23, 2.6)
-    found = exe if given else which(exe) if exe else None
+    found = base / exe if given else which(exe) if exe else None
     if not found:
         return _c("altium menu", "FAIL", f"{ini}: command= {cmd}: {exe or '(nothing)'} does not exist", fix)
     if not probe:
         return _c("altium menu", "OK", f"{ini}: command= {cmd} (found; not run: give --altium-menu {ini} to try it)")
     try:
-        r = run(([str(found)] if not given else argv[:1]) + argv[1:] + ["--version"], capture_output=True, text=True, timeout=60)
+        r = run([str(found)] + argv[1:] + ["--version"], capture_output=True, text=True, timeout=60, cwd=str(base),
+                env={**os.environ, "PYTHONSAFEPATH": "1"})
         out = ((r.stdout or "") + (r.stderr or "")).strip()
     except (OSError, subprocess.SubprocessError) as e:
         return _c("altium menu", "FAIL", f"{ini}: command= {cmd} did not run ({e})", fix)

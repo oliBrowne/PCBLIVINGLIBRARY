@@ -111,7 +111,7 @@ def test_claude_desktop_merge_keeps_other_servers_and_writes_only_on_confirm(tmp
     got = json.loads(f.read_text(encoding="utf-8"))
     assert w["written"] and got["globalShortcut"] == "Ctrl+Space" and got["mcpServers"]["files"]["command"] == "npx"
     e = got["mcpServers"]["ecadlib"]
-    assert e["command"] == sys.executable and e["args"][:3] == ["-m", "ecadlib", "mcp"]
+    assert [e["command"], *e["args"]][:len(ES.UC.self_command()) + 1] == ES.UC.self_command() + ["mcp"]
     assert e["args"][e["args"].index("--workspace") + 1] == str(ws.resolve()) and e["env"] == {"ECADLIB_MCP_WAIT": "30"}
     assert Path(w["backup"]).read_text(encoding="utf-8") == before and "    \"" in f.read_text(encoding="utf-8")
     again = ES.assistant_preview(ws, {"client": "claude_desktop"})
@@ -125,7 +125,7 @@ def test_codex_merge_keeps_tables_and_comments_and_is_idempotent(tmp_path, monke
     from ecadlib.rules import toml_module
     T = toml_module()
     home, ws = _home(tmp_path, monkeypatch)
-    monkeypatch.setattr(AS.shutil, "which", lambda name: None)
+    monkeypatch.setattr(AS, "find", lambda name: None)
     f = AS.codex_config()
     p = ES.assistant_preview(ws, {"client": "codex"})
     assert not p["can_write"] and "Codex was not found" in p["why"]
@@ -173,13 +173,13 @@ def test_claude_code_runs_its_cli_only_when_found_and_confirmed(tmp_path, monkey
     class Done:
         returncode, stdout, stderr = 0, "Added stdio MCP server ecadlib", ""
     monkeypatch.setattr(AS.subprocess, "run", lambda args, **kw: ran.append(args) or Done())
-    monkeypatch.setattr(AS.shutil, "which", lambda name: None)
+    monkeypatch.setattr(AS, "find", lambda name: None)
     p = ES.assistant_preview(ws, {"client": "claude_code"})
     assert not p["can_write"] and "not on this computer's PATH" in p["why"]
     assert p["snippet"].startswith("claude mcp add --scope user ecadlib -- ") and str(ws.resolve()) in p["snippet"]
     assert "PATH" in _refused(ES.assistant_apply, ws, {"client": "claude_code", "digest": p["digest"], "confirm": True})
     cli = str(home / "bin" / "claude")
-    monkeypatch.setattr(AS.shutil, "which", lambda name: cli if name == "claude" else None)
+    monkeypatch.setattr(AS, "find", lambda name: cli if name == "claude" else None)
     p = ES.assistant_preview(ws, {"client": "claude_code"})
     assert p["can_write"] and p["runs"] == [p["snippet"]] and not ran     # the preview runs nothing
     assert "Write it" in _refused(ES.assistant_apply, ws, {"client": "claude_code", "digest": p["digest"]})

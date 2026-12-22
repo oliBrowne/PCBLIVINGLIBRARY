@@ -16,6 +16,8 @@ from pathlib import Path
 
 from . import rules as RU
 from . import userconfig as UC
+from .cliutil import shell_word
+from .migrate import guard_links
 
 TOOLS = ("altium", "kicad", "both")
 DEMO_BOM = Path(__file__).with_name("assets") / "demo_bom.csv"
@@ -259,6 +261,7 @@ def default_out(kind, bom, start=".", note=None):
     <workspace>/reports/triage_<BOM name> in the workspace `ecadlib status` looks at (out_workspace), else
     out/librarian / out/triage. note(text) is told when another BOM's plan has the folder and this BOM gets its own."""
     ws = out_workspace(start)
+    guard_links(ws or Path(start) / "out")
     stem = bom_stem(bom)
     if kind == "librarian":
         if not ws:
@@ -498,7 +501,7 @@ def preflight(cmd, argv, environ=None):
         bom = _bom_given(argv)
         if bom:
             return (f"{bom} is a BOM, but `ecadlib {cmd}` takes the plan.json that `ecadlib librarian` writes",
-                    f"run `ecadlib librarian {bom} -o out/lib` first, then `ecadlib {cmd} out/lib/plan.json ...` "
+                    f"run `ecadlib librarian {shell_word(bom)} -o out/lib` first, then `ecadlib {cmd} out/lib/plan.json ...` "
                     "(`ecadlib status` lists the plans in your workspace)")
     return None
 
@@ -725,7 +728,6 @@ def demo_main(argv=None):
         print(json.dumps(res, indent=1))
         return 0
     from . import term as TM
-    from .cliutil import shell_word
     t = TM.Term()
     written = [(f"{a.out}/{res['plan']}", "the library plan"), (", ".join(f"{a.out}/{r}" for r in res["review"]), "review: what to check, part by part")]
     if res["altium"] and tool != "kicad":      # the librarian always writes them; --tool kicad does not point at them

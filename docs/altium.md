@@ -312,7 +312,8 @@ path from `GetWorkspace.DM_FocusedProject.DM_ProjectFullPath`; ecadlib reads its
 it, marks which lines the library already has (the DbLib's parts table and ready plan items), writes and opens an
 HTML report, and offers "Fill the library now?", which runs the librarian on the project) and **OpenReviewQueue**
 (opens the held parts at `http://127.0.0.1:<port>/#libcard`, starting `ecadlib ui --workspace W --no-browser` detached when nothing
-answers; refuses a port that serves another workspace or another program).
+answers, never in the project's or the workspace's folder: Python would run a `json.py` lying there; refuses a port that
+serves another workspace or another program).
 Settings live in `ecadlib_menu.ini` next to the script (workspace, library, name, command, hidden, timeout_s, port,
 offline; relative paths start at that folder; a rebuild keeps the file). Built on Windows without `--command`,
 `command=` is the Python that ran the build (`"<sys.executable>" -m ecadlib`), so an install in a venv is found; a
@@ -345,7 +346,8 @@ one, keeps the script running, and Altium then runs no other script: "Another sc
 **How the script runs ecadlib.** No user text goes on a command line: each click makes `jobs\<id>\` next to the
 script and writes `request.ini` with `TIniFile` (action, mpn, manufacturer, project, config). It then calls
 `RunApplication('wscript.exe //B //NoLogo "<dir>\ecadlib_run.vbs" "<dir>\ecadlib_run.cmd" "<job>"')`; the .vbs runs
-`cmd.exe /s /c ""<runner>" "<job>""` with window style 0 (no console) and the .cmd finds ecadlib (`command=` from the
+`%SystemRoot%\System32\cmd.exe /s /c ""<runner>" "<job>""` with window style 0 (no console) and the .cmd, from its own folder and with
+`PYTHONSAFEPATH=1` (Python 3.11 and newer then imports nothing from the current folder), finds ecadlib (`command=` from the
 .ini via `command.txt`, else `ecadlib` on PATH, else `py -3 -m ecadlib`, else `python -m ecadlib`), runs
 `ecadlib altium-menu run-job "<job>"` and writes `exit.txt` (and `notfound.txt` when there is no ecadlib). The
 script waits for `exit.txt` (`Sleep` + `FileExists`, the pattern of Altium-Designer-addons' XIA_Utils.pas; after

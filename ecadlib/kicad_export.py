@@ -1073,12 +1073,13 @@ def _local_model(src3d, fn, libs):
     .STEP (any case: the (model ...) path's own spelling, which fn has as .step), else None."""
     if not src3d:
         return None
-    d, stem = Path(src3d).parent.name, Path(fn).stem.casefold()
-    exact = next((p for r in libs for p in sorted(Path(r).rglob(fn)) if p.parent.name == d and p.is_file()), None)
+    d, stem, ext = Path(src3d).parent.name, Path(fn).stem.casefold(), (".step", ".stp")
+    is_step = lambda p: p.is_file() and Path(os.path.realpath(p)).suffix.lower() in ext     # (a link to any other file is no model)
+    exact = next((p for r in libs for p in sorted(Path(r).rglob(fn)) if p.parent.name == d and is_step(p)), None)
     if exact is not None:
         return exact
     return next((p for r in libs for q in sorted(Path(r).rglob(d)) if q.is_dir() for p in sorted(q.iterdir())
-                 if p.is_file() and p.stem.casefold() == stem and p.suffix.lower() in (".step", ".stp")), None)
+                 if is_step(p) and p.stem.casefold() == stem and p.suffix.lower() in ext), None)
 
 
 def altium_model(pcblib, fpn, lib, shapes, taken, notes, pick=None, write=None, at=None):
@@ -1435,7 +1436,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         if status == "awaiting_approval":      # never released (no ledger revision): nothing to publish yet (#105)
             rep["skipped"].append({"part": it["name"], "why": "awaiting_approval: waiting for sign-off, not released yet",
                                    "says": [{"code": "awaiting_approval", "text": "Waiting for sign-off: not released yet.",
-                                             "fix": f"ecadlib approve {plan} status"}]})
+                                             "fix": f"ecadlib approve {_shell_quote(plan)} status"}]})
             held.append((it, ["waiting for sign-off"]))
             continue
         why = [] if status == "held" else RC.publish_problems(it, plan_dir, rules)   # checked again: `ready` is not

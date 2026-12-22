@@ -1349,18 +1349,22 @@ def _inputs(item, workspace=None):
     if not ds:
         par = {p.get("name"): p.get("value") for p in d.get("parameters", []) if isinstance(p, dict)}
         ds = par.get("ComponentLink2URL") or par.get("Datasheet")
+        d["datasheet_from"] = (d.get("field_sources") or {}).get("ComponentLink2URL") or "plan"
     part = d.get("mpn") or d.get("part") or d.get("name") or (Path(str(fp)).stem if isinstance(fp, (str, Path)) and
                                                                not str(fp).lstrip().startswith("(") else "PART")
     return {"part": str(part), "package": d.get("package"), "footprint": _resolve(fp, base),
-            "symbol": _resolve(sym, base), "datasheet": _resolve(ds, base), "pages": d.get("pages")}
+            "symbol": _resolve(sym, base), "datasheet": _resolve(ds, base), "pages": d.get("pages"),
+            "datasheet_from": d.get("datasheet_from")}
 
 
-def _get_pdf(ds, workspace):
+def _get_pdf(ds, workspace, where=None):
+    """where: where the link comes from, in the plan's words (only the person's own may point into their network:
+    datasheet.OWN_LINK); None: the person gave it to this check."""
     if not ds:
         return None
     if str(ds).startswith("http"):
         cache = Path(workspace) / "http_cache" if workspace else Path(tempfile.gettempdir()) / "ecadlib_http_cache"
-        data, _ = D.PdfStore(cache).fetch(str(ds), "visual_check")
+        data, _ = D.PdfStore(cache).fetch(str(ds), where or "visual_check")
         f = cache / "datasheets" / (hashlib.sha256(str(ds).encode()).hexdigest()[:24] + ".pdf")
         if not f.exists():
             f.parent.mkdir(parents=True, exist_ok=True)
@@ -1420,7 +1424,7 @@ def prove(item_or_part, workspace=None, rules=None, client=None, out_dir=None, k
     if not ours:
         return _proof("skipped", "nothing to check: no footprint or symbol given", **base)
     try:
-        pdf = _get_pdf(inp["datasheet"], workspace)
+        pdf = _get_pdf(inp["datasheet"], workspace, inp["datasheet_from"])
     except (VisualCheckError, D.DatasheetError) as e:
         return _proof("skipped", f"no datasheet: {e}", **base)
     if pdf is None:
@@ -1544,8 +1548,8 @@ def _find_part(name, workspace):
                 if sf and (plan.parent / sf).exists():
                     found.setdefault("symbol", str(plan.parent / sf))
                 ds = par.get("ComponentLink2URL")
-                if ds:
-                    found.setdefault("datasheet", ds)
+                if ds and "datasheet" not in found:
+                    found.update(datasheet=ds, datasheet_from=(it.get("field_sources") or {}).get("ComponentLink2URL") or "plan")
     sl = root / "altium_models" / "SchLib" / f"{name}.SchLib"
     if sl.exists():
         found.setdefault("symbol", str(sl))
@@ -1577,7 +1581,8 @@ def main(argv=None):
         ag = dict(rules.get("agent") or {})
         ag["proof"] = dict(ag.get("proof") or {}, **{k: v for k, v in (("model", a.model), ("effort", a.effort)) if v})
         rules["agent"] = ag
-    item = {"footprint": None, "symbol": a.symbol, "datasheet": a.datasheet, "pages": a.pages}
+    item = {"footprint": None, "symbol": a.symbol, "datasheet": a.datasheet, "pages": a.pages,
+            "datasheet_from": a.datasheet and "visual_check"}
     t = Path(a.target)
     if t.is_file():
         item["footprint"], item["part"] = str(t), t.stem

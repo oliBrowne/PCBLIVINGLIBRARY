@@ -4,7 +4,7 @@ and what needs a footprint generated.
     python -m ecadlib.bom_triage examples/sample_bom.csv --lib examples/kicad_lib --lib out/footprints \
         -o out/triage [--offline] [--providers easyeda,jlcpcb_search,digikey,...]
 """
-import argparse, csv, difflib, json, re, sys, unicodedata
+import argparse, csv, difflib, functools, json, re, sys, unicodedata
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -14,6 +14,7 @@ from . import providers as P, sheetsafe as SS
 from .fsutil import report_file
 from .httpcache import CachedHTTP
 from .kicad_index import KiCadIndex, norm_mpn, package_of, parse_value, two_readings
+from .migrate import FOLDERS
 
 FIELDS = {   # canonical field -> header synonyms (normalised: lowercase, punctuation -> space)
     "mpn": ["mpn", "manufacturer part number", "mfr part number", "mfr part", "mfg part number", "mfr pn",
@@ -1078,6 +1079,34 @@ def _json_not_bom(p):
     return NotABom(f"{p}: a .json file is not a BOM")
 
 
+def not_the_persons(path):
+    """Where the links of the BOM at `path` come from when the person did not choose them, else "": one an assistant
+    uploaded (Workspace.save_upload over MCP), or a table ecadlib wrote in its workspace (export-parts: an assistant's
+    and a part search's links are in it too). Its table of the person's own Altium project is theirs (project_bom).
+    casefold: a Mac opens uploads/x-assistant as uploads/X-ASSISTANT too."""
+    p = Path(path).resolve()
+    if re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}-assistant", p.parent.name.casefold()):
+        return "BOM (uploaded by an assistant)"
+    ws = next((d for d in p.parents if (d / "uploads").is_dir() and (d / "altium_models").is_dir()), p.parent)
+    top, name = p.relative_to(ws).parts[0].casefold(), p.stem.casefold()
+    project = top == "reports" and name.startswith("project_") and not name.endswith("-assistant")
+    return "BOM (a table ecadlib wrote)" if re.fullmatch(FOLDERS, top) and not project else ""
+
+
+def _whose_links(read):
+    """read_bom, every line of a BOM whose links are not the person's own choice saying so in datasheet_from
+    (datasheet.datasheet_urls, OWN_LINK)."""
+    @functools.wraps(read)
+    def lines_of(path, *args, **kw):
+        lines, mapping = read(path, *args, **kw)
+        whose = not_the_persons(path)
+        for ln in lines if whose else ():
+            ln["datasheet_from"] = whose
+        return lines, mapping
+    return lines_of
+
+
+@_whose_links
 def read_bom(path, columns=None, rules=None, root=None):
     """(lines, mapping) of a BOM file, a KiCad schematic / netlist or an Altium project (_read_bom), every line's
     fields within the cell caps whatever read them (cap_lines)."""

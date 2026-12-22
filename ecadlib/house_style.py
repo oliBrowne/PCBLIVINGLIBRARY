@@ -1090,6 +1090,7 @@ def _run(a, rules, pf, send):
         if a.json:
             print(json.dumps(res, indent=1, ensure_ascii=False))
             return 0
+        from .cliutil import shell_word
         n_bad = sum(bool(v) for v in res.values())
         for name, fs in res.items():
             if fs:
@@ -1098,7 +1099,7 @@ def _run(a, rules, pf, send):
                     print(f"  {f['field']:<28} {_clip(f['now'], 40)!r:<44} -> {_clip(f['want'], 40)!r}"
                           f"{'' if f['fix'] else '  (by hand)'}\n  {'':<28} {f['by']}")
         print(f"{len(res) - n_bad} of {len(res)} parts match your house style"
-              + (f"; `ecadlib style apply {plan_f}` fixes what code can" if n_bad else ""))
+              + (f"; `ecadlib style apply {shell_word(plan_f)}` fixes what code can" if n_bad else ""))
         return 0
     work = copy.deepcopy(items)
     done = adapt_items(work, old, rules, only)

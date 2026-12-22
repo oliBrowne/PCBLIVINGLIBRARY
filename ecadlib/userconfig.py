@@ -305,12 +305,24 @@ def apply_env(environ=None, config_environ=None):
 
 # ------------------------------------------------------------------ how to run ecadlib from another program
 def self_command():
-    """The command line that runs this ecadlib: the bundled ecadlib.exe in the Windows app, else this Python."""
+    """The command line that runs this ecadlib: the bundled ecadlib.exe in the Windows app, else this Python. Whoever
+    starts it picks the folder, which can be a project somebody sent, and plain `python -m ecadlib` imports that
+    folder's json.py (audit 2026-12-21, SEC-14). -P leaves the current folder off Python's path; Python 3.10 has no -P
+    and gets ecadlib's own folder instead of -m (__main__.py), which leaves it off too."""
     if getattr(sys, "frozen", False):
         exe = Path(sys.executable)
         cli = exe.with_name("ecadlib.exe" if os.name == "nt" else "ecadlib")
         return [str(cli if cli.is_file() else exe)]
-    return [sys.executable, "-m", "ecadlib"]
+    if sys.version_info >= (3, 11):
+        return [sys.executable, "-P", "-m", "ecadlib"]
+    return [sys.executable, str(Path(__file__).resolve().parent)]
+
+
+def child_pythonpath(environ=None):
+    """PYTHONPATH for a Python that ecadlib starts ("" for none): only the entries that start at a root. An empty one (a
+    stray ':' in a shell profile) or a relative one is the folder that Python is started in, -P or not (SEC-14)."""
+    v = (os.environ if environ is None else environ).get("PYTHONPATH") or ""
+    return os.pathsep.join(p for p in v.split(os.pathsep) if os.path.isabs(p) or p.startswith(("/", "\\")))
 
 
 def key_hint(name):

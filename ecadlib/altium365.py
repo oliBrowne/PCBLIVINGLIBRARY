@@ -31,6 +31,7 @@ from .altium_export import RESERVED, to_rows
 from .altium_lib import file_stem
 from .altium_dblib_sync import readback_problems     # the read-back dblib-sync does, before any file goes up
 from .bom_triage import read_bom
+from .cliutil import shell_word
 from . import userconfig as UC
 
 from . import keyhosts as KH
@@ -169,6 +170,8 @@ def _http(token, send):
     from urllib.parse import urlsplit
     try:
         r = send()
+        if KH.redirected(r):
+            raise NexarUnreachable(f"Altium 365 (Nexar) answered {KH.redirected(r)}; try again later")
         r.raise_for_status()
         return r
     except requests.HTTPError as e:
@@ -204,7 +207,7 @@ class Nexar:
         self.token, self.s = token, session or requests.Session()
 
     def gql(self, query, variables=None):
-        r = _http(self.token, lambda: self.s.post(API_URL, json={"query": query, "variables": variables or {}},
+        r = _http(self.token, lambda: KH.send(self.s.post, API_URL, json={"query": query, "variables": variables or {}},
                                                   headers={"Authorization": f"Bearer {self.token}"}, timeout=60))
         body = r.json()
         if body.get("errors"):
@@ -213,7 +216,7 @@ class Nexar:
 
     def upload(self, path):
         with open(path, "rb") as f:
-            r = _http(self.token, lambda: self.s.post(FILES_URL.rstrip("/") + "/File/Upload", files={"file": (Path(path).name, f)},
+            r = _http(self.token, lambda: KH.send(self.s.post, FILES_URL.rstrip("/") + "/File/Upload", files={"file": (Path(path).name, f)},
                                                       headers={"token": self.token}, timeout=120))
         return r.text.strip()              # opaque id; do not parse
 
@@ -1225,7 +1228,7 @@ def main(argv=None):
         return
 
     if a.cmd == "push" and not Path(a.plan).is_file():
-        sys.exit(f"{a.plan}: no such plan file (write one with `ecadlib altium365 plan BOM -o {a.plan}`)")
+        sys.exit(f"{a.plan}: no such plan file (write one with `ecadlib altium365 plan BOM -o {shell_word(a.plan)}`)")
     if a.cmd == "push" and not a.workspace:
         a.workspace = str((RU.load(a.rules, start=Path(a.plan).parent).get("altium365") or {}).get("workspace") or "").strip()
         if not a.workspace:

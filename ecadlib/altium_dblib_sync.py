@@ -172,9 +172,8 @@ def table_key(name):
 def _steps(to, rel):
     """The STEP files (paths relative to the library folder) the recipe of library <to>/<rel> names: the
     ecadlib_3d/<stem>_<k>/ files altium_native writes beside a PcbLib."""
-    d = rel.split("/")[0]
-    return {f"{d}/{s}" for s in AN.recipe_steps(Path(to) / rel)
-            if s.startswith("ecadlib_3d/") and ".." not in s.split("/")}
+    from .ledger import step_files
+    return {f"{rel.split('/')[0]}/{s}" for s in step_files(Path(to) / rel)}
 
 
 def plan_row(item, rules=None):

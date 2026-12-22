@@ -288,16 +288,17 @@ def render(s, styled=False, width=None, shown=None, verbosity=0):
     t.table(kv, indent=0)
     for p in s["problems"]:
         t.note(f"WARN {M.clean(p)}", "the file was skipped; `ecadlib migrate --check` or `ecadlib doctor` says more")
+    from .cliutil import shell_word as q         # a workspace folder with a blank or a shell character: one word
     nxt = []
-    ws = f" --workspace {shown}" if shown else ""
+    ws = f" --workspace {q(shown)}" if shown else ""
     if tot["held"]:
         nxt.append((f"ecadlib review{ws}", f"{M.plural(tot['held'], 'held part')}: why, and pick a fix (or `ecadlib resolve <plan.json> list`)"))
     if tot["awaiting_approval"]:
         nxt.append(("ecadlib approve <plan.json> status", "who still has to sign off"))
     for c in chg[:2]:
-        nxt.append((f"ecadlib part status {Path(shown or s['workspace']) / c['plan']}", "approve or reject the held changes"))
+        nxt.append((f"ecadlib part status {q(Path(shown or s['workspace']) / c['plan'])}", "approve or reject the held changes"))
     if not s["plans"]:
-        nxt.append((f"ecadlib librarian BOM.csv -o {shown or '<workspace>'}/librarian/board", "fill a library from a BOM"))
+        nxt.append((f"ecadlib librarian BOM.csv -o {q(f'{shown}/librarian/board') if shown else '<workspace>/librarian/board'}", "fill a library from a BOM"))
     if nxt:
         t.write("")
         t.write("next:")
