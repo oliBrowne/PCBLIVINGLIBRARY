@@ -99,6 +99,19 @@ a minor release may change command-line options and file formats.
 - The accuracy gate fails when a part that was held is now released, not only when a right part goes wrong, and the
   scoreboard builds 22 made-up wrong parts and fails when one is released. Every reason that can hold a part has a test
   with a good part that has just that wrong, or says which other test covers it.
+- **A held part leaves by no way.** The files of a librarian run leave only through the run's own `plan.json`, in every
+  command, on the page and over MCP. `altium-pkg` on a run's folder or its `models/` packs that plan: held parts stay out
+  and are listed with the reason. `altium365 plan --models` is for your own libraries; on a run or a copy of its files it
+  names the push command, and its `--unchecked` is gone. Library files ecadlib wrote that no run vouches for (older plans,
+  copies) are held until you release the part by name: `ecadlib release-check PLAN --allow PART --reason "why"`. An
+  Altium 365 release needs a librarian run for the BOM.
+- **`dblib-sync` changes only its own cells in the parts workbook.** Your sheets, columns, notes, pictures, formulas and
+  labels stay as they are (the whole workbook used to be written anew). A part that changes category takes your cells
+  along, and a dated copy is kept before text of yours is written over.
+- A part that was delivered and is held now is named by every sync and package, with what to do about the copy that is
+  still in the library.
+- Libraries from older versions sync again. A part whose Altium copper an older version drew wrongly is held, with the
+  commands that renew it.
 
 ### Fixed
 
@@ -410,6 +423,16 @@ a minor release may change command-line options and file formats.
 - A BOM with a very long file name gets its folder and report instead of an error, and a PDF page of any size is drawn
   within about 1 GB of memory.
 - A run says when the JLCPCB / LCSC search did not answer, and when part numbers stand in the Value column.
+- Curved, cut and slanted pads reach Altium as the copper they are in KiCad, and so do the copper round an unplated hole,
+  uneven circles, and shifted or smaller mask and paste openings. What cannot be written for Altium (copper text, curves
+  and zones, a pad with another shape on its back, a piece of a pad that does not reach it) holds the part.
+- A drawn symbol whose pins changed places among themselves, or a ball map that is mirrored, turned or has two balls
+  exchanged, is held. A small change of the paste ratio only gives a note. Raspberry Pi Pico footprints are released again.
+- A row of the BOM that names nothing no longer stops the whole library from being delivered.
+- A sync that was stopped midway is finished by the next one. A newer footprint reaches a library Altium built also when
+  its `.ecadstate` file is gone. A column heading with a line break or a `|` no longer damages the `.DbLib`, and a
+  damaged one is repaired.
+- A librarian's `plan.json` is no longer written over by another command, and a second plan in its folder is refused.
 
 ## [0.4.2] - 2026-12-21
 
