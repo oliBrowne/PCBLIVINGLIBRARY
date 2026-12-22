@@ -209,6 +209,11 @@ def test_u3_review_says_no_good_candidate_and_same_pin_count(tmp_path):
         assert rc == 0 and "No good symbol candidate" in out and "No good footprint candidate" in out, out
 
 
+def test_u9_the_web_page_shows_no_raw_reason():
+    page = (ROOT / "ecadlib" / "ui" / "static" / "index.html").read_text(encoding="utf-8")
+    assert "hold_reasons" not in page and page.count("whyHeld(") >= 4       # the pick dialog, its toast, step 3's table
+
+
 def test_u3_the_web_page_does_not_call_an_equal_pin_count_a_match():
     page = (ROOT / "ecadlib" / "ui" / "static" / "index.html").read_text(encoding="utf-8")
     pick = page[page.index("function showCandidates"):page.index('$("#pickkind").addEventListener')]

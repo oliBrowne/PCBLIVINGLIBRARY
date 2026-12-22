@@ -908,12 +908,13 @@ class Workspace:
             # that never comes (MCP test 2026-12-15/16: MMPC0402-1R0MT, a 0402 chip inductor built from the BOM's
             # "0402", was told "it reads ... and lists the read it needs" and no read ever appeared)
             src = ((item.get("source") or {}).get("footprint") or "").strip()
-            why = [str(h) for h in item.get("hold_reasons") or () if str(h).strip()]
+            from . import messages as M
+            why = [e["text"] for e in M.explain_all(item.get("hold_reasons") or [], item)]
             r["read"] = False
             r["next"] = (f"{mpn} was found without a datasheet read{f' (its footprint is {src})' if src else ''}, so "
                          "no read is asked for it and assistant_reads will not list one: the PDF is saved for the user "
                          "to compare with. "
-                         + (f"It is held for: {why[0].rstrip('. ')}. " if item.get("status") == "held" and why else "")
+                         + (f"It is held: {why[0]} " if item.get("status") == "held" and why else "")
                          + "Tell the user to compare the part's footprint with this datasheet on ecadlib's page; "
                          "releasing it is theirs")
         ask = DA.unvouched(base, f.name, data, None, [job.get("url")] if rid else [])

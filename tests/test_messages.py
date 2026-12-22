@@ -29,6 +29,7 @@ EXAMPLES = {
     "pins.no_pads": "pins: footprint has no pads",
     "pins.pin_without_pad": "pins: symbol pins without a pad: 5-8",
     "pins.pad_without_pin": "pins: pads without a symbol pin: 9",
+    "pins.linked_footprint": "pins: the symbol links footprint SOT-23_ALT, not the part's SOT-23",
     "pins.shared_number": "pins: pin number 7 is used by 2 different signals: WP, SDA",
     "pins.unnumbered_pad": "pins: 1 unnumbered copper pad(s) on no net (a thermal / exposed pad needs its pin's number; a mounting pad role mount in the pad table)",
     "padtable.no_pin1": "files: datasheet pad table: no pad numbered 1 (or A1) - pads named G, R1, S1, T1",
@@ -43,6 +44,8 @@ EXAMPLES = {
     "footprint.custom_no_outline": "footprint: copper: pad 1 is a custom shape with no outline (no primitives): draw its "
                                    "copper or give the pad a plain shape",
     "footprint.no_pin1": "footprint: pin1: no pad numbered 1",
+    "footprint.not_in_altium": "verify: footprint sma-edge: copper not written to the .PcbLib (B.Cu x2, Edge.Cuts x1); draw it in "
+                               "Altium or choose another footprint",
     "footprint.bom_disagrees": "footprint: chip size: MPN C0603X104K5RACTU is a 0603 C but the footprint is C_0402_1005Metric "
                                "(0402): the BOM's footprint and its part number name two sizes; fix the BOM line",
     "footprint.clockwise": "footprint: pin1: pads are numbered clockwise; KiCad and IPC number counter-clockwise from pin 1 (seen from the top)",

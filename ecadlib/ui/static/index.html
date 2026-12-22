@@ -923,7 +923,7 @@ $("#plan").addEventListener("click", e => action(e.target, $("#planout"), async 
       pushable();
     } catch (err) { banner($("#planout"), "Couldn't list Altium 365 workspaces: " + err.message); }
   }
-  const why = i => i.status === "held" ? "held: " + ((i.hold_reasons || [])[0] || "failed the release check") :
+  const why = i => i.status === "held" ? "held: " + (whyHeld(i.name)[0] || "it did not pass the release check") :
     i.status === "awaiting_approval" ? "awaiting approval: " + (((i.approval || {}).missing || [])[0] || "not signed off") :
     i.status === "duplicate" ? "duplicate of " + (i.duplicate_of || "?") :
     !i.symbol.file && !i.footprint.file ? "needs symbol and footprint" : !i.symbol.file ? `needs symbol ${i.symbol.ref}.SchLib` : `needs footprint ${i.footprint.ref}.PcbLib`;
@@ -1165,7 +1165,7 @@ function showPanel(p, focus = true) {
   const dsLink = (page, txt) => url ? `<a href="${esc(url)}${page ? "#page=" + encodeURIComponent(page) : ""}" target="_blank" rel="noopener noreferrer">${esc(txt)}</a>` : "";
   $("#ptitle").textContent = p.part;
   $("#psub").innerHTML = `<span class="pill ${PILL[st] || "s-info"}">${esc(WORD[st] || st)}</span> ${esc(p.description || "")}`;
-  const reasons = p.reasons.map(r => `<div class="reason"><div>${esc(r.text)}</div><div class="fix"><b>Next:</b> ${esc(r.fix)}</div></div>`).join("");
+  const reasons = p.reasons.map((r, i) => `<div class="reason"><div>${esc(r.text)}</div>${(p.reasons[i + 1] || {}).fix === r.fix ? "" : `<div class="fix"><b>Next:</b> ${esc(r.fix)}</div>`}</div>`).join("");
   const cc = p.cross_check, par = p.parity;
   const ccRows = cc && cc.rows.length ? `<div class="scroll"><table class="vs"><thead><tr><th>What</th><th>Datasheet read</th><th>${cc.rows[0].second_is === "table" ? "Standard table" : "Second read"}</th><th>Page</th></tr></thead><tbody>` +
     cc.rows.map(r => `<tr><td>${esc(r.label)}</td><td class="diff">${esc(r.first)}</td><td class="diff">${esc(r.second)}</td><td>${r.page ? dsLink(r.page, "p. " + r.page) || esc(r.page) : "–"}</td></tr>`).join("") + "</tbody></table></div>" +
@@ -1266,6 +1266,7 @@ function closePanel() {
 }
 $("#pclose").addEventListener("click", closePanel);
 const findPart = n => parts && parts.parts.find(p => p.part === n);
+const whyHeld = n => ((findPart(n) || {}).reasons || []).map(r => r.text);     // in plain words, as step 2 shows them
 // approve / reject: the card changes at once; the decision is sent when the Undo window closes (nothing to take back)
 function decideLater(part, decision, who, role, comment) {
   const label = decision === "approve" ? `approved by ${who}` : "rejected";
@@ -1368,7 +1369,7 @@ function showCandidates(r) {
   $("#pickinfo").innerHTML = `<div><span class="pill s-warn">${esc(it.status)}</span> ${esc(it.description || "")} <span class="muted">(${esc(it.folder)})</span></div>` +
     `<div class="muted" style="margin-top:4px">Symbol: ${esc(it.symbol.source || "none")}${it.symbol.pins ? ` (${esc(it.symbol.pins.length)} pins)` : ""} · Footprint: ${esc(it.footprint.source || "none")}${it.footprint.pads ? ` (${new Set(it.footprint.pads).size} pads)` : ""}` +
     (cmp && !cmp.match ? ` · pins without pad: ${esc(cmp.pins_without_pad.join(", ") || "–")}, pads without pin: ${esc(cmp.pads_without_pin.join(", ") || "–")}` : "") + `</div>` +
-    (it.hold_reasons.length ? `<ul class="why" style="margin-top:4px">${it.hold_reasons.map(h => `<li>${esc(h)}</li>`).join("")}</ul>` : "");
+    (whyHeld(it.name).length ? `<ul class="why" style="margin-top:4px">${whyHeld(it.name).map(h => `<li>${esc(h)}</li>`).join("")}</ul>` : "");
   $("#picklist").innerHTML = Object.entries(r.candidates).map(([kind, cs]) => `<h3 style="font-size:14px;margin:14px 0 4px">${kind === "symbol" ? "Symbols" : "Footprints"}</h3>` +
     (cs.length ? `<div class="scroll"><table><thead><tr><th>Candidate</th><th>Why</th><th>${kind === "symbol" ? "Pins" : "Pads"}</th><th>Pin count</th><th>Suggested pin map</th><th></th></tr></thead><tbody>` +
     cs.map((c, i) => `<tr><td class="mono">${esc(c.id)}${c.current ? ' <span class="pill s-info">current</span>' : ""}<div class="muted sub">score ${esc(c.score)}</div></td>
@@ -1392,8 +1393,8 @@ $("#picklist").addEventListener("click", async e => {
   e.target.disabled = true; banner($("#pickerr"), "");
   try {
     const r = await applied(await api("/api/resolve/choose", { bom: current.bom, part: picking, kind, id: c.id, pin_map }), picking);
-    showLibrarian(r); pickdlg.close();
-    toast(`${r.chosen.name}: ${kind} ← ${c.id}; now ${r.chosen.status}` + (r.chosen.hold_reasons.length ? ` (${r.chosen.hold_reasons[0]})` : ""));
+    await showLibrarian(r); pickdlg.close();
+    toast(`${r.chosen.name}: ${kind} ← ${c.id}; now ${r.chosen.status}` + (whyHeld(r.chosen.name).length ? ` (${whyHeld(r.chosen.name)[0]})` : ""));
   } catch (err) { banner($("#pickerr"), err.message); e.target.disabled = false; }
 });
 

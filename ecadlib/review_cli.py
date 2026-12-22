@@ -94,9 +94,10 @@ def show_part(t, item, plan, cands, src=None):
     why = M.explain_all(item.get("hold_reasons") or [], item)
     desc = item.get("description") or ""
     t.write(f"{t.status('held')}  {t.bold(item['name'])}" + (f"  {t.dim(desc)}" if desc else ""))
-    for e in why:
+    for e, after in zip(why, why[1:] + [{}]):
         t.wrap(e["text"] + (f" {e['note']}" if e.get("note") else ""), 4)
-        t.wrap(f"fix: {e['fix']}", 4)
+        if e["fix"] != after.get("fix"):       # (ten pads that overlap: one fix, said once after the last)
+            t.wrap(f"fix: {e['fix']}", 4)
     if t.verbose:
         for e in why:
             t.write(t.dim(f"    ({e['code']}: {e['raw']})"))

@@ -219,6 +219,49 @@ def test_u9_a_value_that_says_none_is_shown():
     assert fix.endswith("then run again (a plain chip with a value needs no part number)."), fix
 
 
+def test_u9_the_advice_for_pins_pads_and_packages_can_be_followed():
+    say = lambda raw: (M.explain(raw)["text"], M.explain(raw)["fix"])
+    assert say("pins: pads without a symbol pin: 3-4")[1].endswith("release it anyway if they are only mounting pads.")
+    assert "release it anyway" in say("footprint: pin1: no pad numbered 1")[1]            # no jack (T, R, S) has a pad 1
+    assert "release it anyway if it needs none (a logo" in say("footprint: courtyard: no courtyard on F.CrtYd")[1]
+    text, fix = say("pins: the symbol links footprint SOT-23_ALT, not the part's SOT-23")
+    assert "Altium would place the linked one" in text and "release" not in fix, (text, fix)     # it would place a wrong one
+    text, fix = say("verify: footprint sma-edge: copper not written to the .PcbLib (B.Cu x2, Edge.Cuts x1, text on F.Cu x1); draw "
+                    "it in Altium or choose another footprint")
+    assert "also has 2 shapes on B.Cu (the bottom copper), 1 shape on Edge.Cuts (the board outline), 1 text on F.Cu," in text, text
+    assert fix.startswith("If you only use KiCad, release it anyway. For Altium, pick another footprint"), fix
+    assert say("verify: symbol pinout Q_NMOS_GSD from the BSS138LT1G (onsemi) family table (ecadlib.stdparts): check pins 1-3 "
+               "against the datasheet")[1].startswith("Check pins 1-3 against the datasheet")    # (a space in the number)
+    assert say("footprint: chip size: MPN 0468003.NR is a 1206 F but the footprint is 0603 (0603): the BOM's footprint and its "
+               "part number name two sizes; fix the BOM line")[0].endswith("0468003.NR is a 1206 part, but the footprint is 0603.")
+    text, fix = say("verify: thermistor: NTC or PTC is not said by the line, its part number or the part search; write it in the "
+                    "description")                            # (test points TH2, TH3; a 4.7k "thermistor pull-up")
+    assert "takes this part for a thermistor" in text and "If it is no thermistor" in fix, (text, fix)
+    text, _ = say("verify: footprint Diode_SMD:D_SMA: KiCad's symbol is Vishay's part; onsemi's SS34 may be in another package (no "
+                  "case text confirms it): compare with the datasheet")
+    assert text.endswith("onsemi's SS34 may be in another package."), text
+
+
+def test_u9_where_the_bom_and_the_symbol_name_two_footprints_the_used_one_is_said():
+    raw = ("verify: footprint: the BOM names SODFL3718X115 but the symbol's Footprint property is Diode_SMD:D_SOD-123: check which "
+           "package the part comes in")
+    for source, end in (("kicad:Diode_SMD:D_SOD-123", "names Diode_SMD:D_SOD-123. ecadlib used the symbol's."),
+                        ("kicad:Diode_SMD:D_SMA", "names Diode_SMD:D_SOD-123. ecadlib used Diode_SMD:D_SMA."),
+                        (None, "names Diode_SMD:D_SOD-123.")):
+        text, fix = _explained(raw, source={"footprint": source})[0]
+        assert text.endswith(end) and "If the footprint used is that one, release it anyway" in fix, (text, fix)
+
+
+def test_u9_a_fix_that_holds_for_ten_reasons_is_said_once():
+    from ecadlib import review_cli as RV, term as TM
+    hold = [f"footprint: copper: pads 2 and {n} overlap by 2.286 mm" for n in (7, 8, 9)] + [NO_MPN]
+    out = io.StringIO()
+    RV.show_part(TM.Term(out, width=100), {"name": "X1", "status": "held", "hold_reasons": hold}, "plan.json", {})
+    said = " ".join(out.getvalue().split())
+    assert said.count("overlap by") == 3 and said.count("fix: Pick another footprint or fix the pad sizes") == 1, said
+    assert said.count("fix: Add it to the BOM line") == 1, said
+
+
 def test_u9_the_review_says_an_equal_reason_once_at_the_top():
     from ecadlib import reports as R
     items = [_item(f"P{i}", NO_MPN, "fields: Description is empty") for i in range(40)]
