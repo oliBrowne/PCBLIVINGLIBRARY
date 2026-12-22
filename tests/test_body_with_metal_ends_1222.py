@@ -60,8 +60,22 @@ def test_diodes_sot23_is_a_sot23():
 def test_a_crystals_sheet_names_its_series_not_its_frequency():
     """Abracon's sheets print ABM8 and a range of frequencies, never ABM8-16.000MHZ-B2-T."""
     from ecadlib.datasheet import mentions_part as names
-    page = "ABM8 3.2 x 2.5 x 1.0 mm CERAMIC SMD CRYSTAL features ultra low profile frequency range 10 to 54 MHz"
+    page = "CERAMIC SMD CRYSTAL\nABM8\nPb RoHS\nCompliant\nFEATURES:\nultra low profile, frequency range 10 to 54 MHz"
     for mpn in ("ABM8-16.000MHZ-B2-T", "ABM8-24.576MHZ-10-1-U-T"):
         assert names([page], mpn) is True, mpn
         assert not names([page.replace("ABM8", "ABM8G")], mpn) and not names([page.replace("CRYSTAL", "INDUCTOR")], mpn)
     assert not names([page], "ABM10-24.000MHZ-E20-T") and not names([page], "ABM8G-12.000MHZ-4Y-T3")
+    assert names(["ABM3B series\nCERAMIC SMD CRYSTAL\nDescription\nThe ABM3B series is a quartz crystal"], "ABM3B-25.000MHZ-B2-T")
+
+
+def test_another_crystals_sheet_that_mentions_the_series_is_not_its_sheet():
+    """ABM8G's real sheet says 'Low cost version of ABM8 crystal': its pads were built for an ABM8 and released."""
+    from ecadlib.datasheet import mentions_part as names
+    mpn = "ABM8-16.000MHZ-B2-T"
+    for page in ("SMD CRYSTAL\nABM8G\n3.2 x 2.5 x 1.0mm\nFEATURES:\nLow cost version of ABM8 crystal for all uses",
+                 "ABM3B series\nCERAMIC SMD CRYSTAL\nDescription\n5.0 x 3.2 mm\nOther sizes:\nABM8\nABM10\nSMD crystals",
+                 "SMD CRYSTAL\nABM8\nABM8G\nTwo sizes of low profile crystals for all uses, 10 to 54 MHz",
+                 "SMD CRYSTAL\nABM8 / ABM10\nTwo sizes of low profile crystals for all uses, 10 to 54 MHz",
+                 "SMD CRYSTAL\nReplaces ABM8\nA low profile crystal for all uses, 10 to 54 MHz"):
+        assert not names([page], mpn), page
+    assert not names(["Contents of this document and nothing else at all here", "SMD CRYSTAL\nABM8\n"], mpn)

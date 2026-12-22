@@ -416,7 +416,8 @@ a minor release may change command-line options and file formats.
   1.90 mm) is no longer held as another package.
 - A maker's land that prints its outer span and the gap between the pads, and not the pad length, gives the pad length.
 - A crystal's datasheet names its series (ABM8), never one frequency (ABM8-16.000MHZ-B2-T): that no longer reads as a
-  datasheet that doesn't mention the part.
+  datasheet that doesn't mention the part, when the series heads the sheet's first page. A sheet that names it further on is
+  another crystal's (ABM8G's says "low cost version of ABM8 crystal").
 
 ## [0.4.2] - 2026-12-21
 

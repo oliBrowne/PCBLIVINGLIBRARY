@@ -126,6 +126,9 @@ def test_a_whole_read_with_a_span_and_a_gap_needs_no_pad_length():
     got = fusb302({"pad_length": None, "pad_width": 0.28, "pad_center": None, "pad_outer_span": 2.43, "pad_inner_gap": 1.27},
                   ["land.pad_length"])
     assert got["spec"]["land"]["pad_length"] == 0.58 and not got["spec"].get("unresolved"), got["spec"]
+    for doubt in ("pad_length: the two pads differ, 0.75 and 0.41 mm", "land.pad_length: 0.7 in one view, 0.58 in another"):
+        got = fusb302({"pad_length": None, "pad_width": 0.28, "pad_center": None, "pad_outer_span": 2.43, "pad_inner_gap": 1.27}, [doubt])
+        assert got["spec"].get("unresolved") == [doubt], got["spec"].get("unresolved")
 
 
 def test_a_read_that_gave_only_a_span_is_not_called_landless():

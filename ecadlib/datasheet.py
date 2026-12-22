@@ -1489,6 +1489,11 @@ LAND_SPANS = (("pad_center", "pad_outer_span", "pad_inner_gap"), ("pad_center_y"
 SPAN_TOL = 0.05                                       # mm: C/2 and a span's (Z - L)/2 as printed to 0.01 .. 0.05
 
 
+# an unresolved entry that says no more than that the pad length is missing
+NOT_PRINTED = re.compile(r"\s*(?:land\.)?pad_length\b[\s:,(-]*(?:(?:is )?not (?:printed|given|shown|stated|dimensioned)"
+                         r"(?: (?:in|on) the (?:drawing|land|datasheet))?)?[\s.)]*", re.I)
+
+
 def land_spans(land, review):
     """land with pad_center (pad_center_y) worked out from pad_outer_span (_y) or pad_inner_gap (_y) and pad_length
     when the read gave no pad_center: (span - pad_length) / 2, (gap + pad_length) / 2. A pad_center given is kept;
@@ -1579,7 +1584,8 @@ def to_spec(pkg, part, datasheet, model, offset, review):
     if isinstance(spec.get("land"), dict):           # pad_center from a span printed in its place, before any check
         spec["land"] = land_spans(spec["land"], review)
         if isinstance(spec["land"], dict) and spec["land"].get("pad_length") and not (pkg["land"] or {}).get("pad_length"):
-            unres = [u for u in unres if not re.match(r"\s*(?:land\.)?pad_length\b", str(u))]    # (worked out: not missing)
+            unres = [u for u in unres if not NOT_PRINTED.fullmatch(str(u))]    # (worked out: not missing; an
+            #   entry that says more, 'pad_length: the two pads differ', stays)
     numeric = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) if not isinstance(v, (dict, list)) else \
         any(numeric(x) for x in (v.values() if isinstance(v, dict) else v))
     for k in SCHEMA["properties"]:
@@ -4981,6 +4987,22 @@ def _printed_as_token(sub, raw, flat, end=False, digits=False):
     return re.search(head + r"[^A-Z0-9]*".join(map(re.escape, sub)) + tail, raw) is not None
 
 
+def _crystal_titled(main, texts):
+    """Is this the crystal's own sheet? A crystal's number is its series and its frequency (ABM8-16.000MHZ-B2-T): the sheet
+    prints the series and a range of frequencies, never this number. Only the first page's opening lines count, where the
+    series stands on a line of its own ('ABM8', 'ABM3B series') with no other series of that maker beside it, on a page
+    that says crystal. A series named further on is another crystal's sheet: ABM8G's says 'Low cost version of ABM8 crystal'."""
+    xtal = re.match(r"([A-Z]{2,})(\d+[A-Z]?)-\d{1,3}\.\d{1,6}(?:[KM](?:HZ)?)(?![A-Z])", main)
+    if not xtal or len("".join(xtal.groups())) < 4:
+        return False
+    page = str((texts or [""])[0] or "").upper()
+    title = [w for w in (" ".join(x.split()) for x in page.splitlines()) if re.search(r"[A-Z0-9]", w)][:5]
+    series = "".join(xtal.groups())
+    named = set(re.findall(r"(?<![A-Z0-9])" + xtal.group(1) + r"[ -]?\d+[A-Z0-9]*", " \n ".join(title)))
+    return named == {series} and any(re.fullmatch(series + r"(?: SERIES)?", w) for w in title) and \
+        re.search(r"\bCRYSTALS?\b", page) is not None
+
+
 def mentions_part(texts, mpn, short=False, whole=False):
     """Does the text of a PDF's first pages name the part? True: the MPN, or a prefix of it that keeps its whole
     numeric core (AD5274BRM -> AD5274 in "AD5272/AD5274"; LTC4060EDHC -> LTC4060, never LTC40, which LTC4054 has;
@@ -5026,11 +5048,7 @@ def mentions_part(texts, mpn, short=False, whole=False):
         if "X" in t[1:] and re.search(r"\d", t) and n <= len(t) <= len(key) and \
                 re.match(re.escape(t[0]) + "".join("." if c == "X" else c for c in t[1:]), key):
             return True
-    # a crystal's number is its series and its frequency (ABM8-16.000MHZ-B2-T): the sheet prints the series and a range
-    # of frequencies, never this one. Only the series as a word of its own (ABM8 is not ABM8G) in a crystal's sheet
-    xtal = re.match(r"([A-Z]{2,}\d+[A-Z]?)-\d{1,3}\.\d{1,6}(?:[KM](?:HZ)?)(?![A-Z])", main)
-    if xtal and len(xtal.group(1)) >= 4 and re.search(r"(?<![A-Z0-9])" + xtal.group(1) + r"(?![A-Z0-9])", raw) and \
-            re.search(r"\b(?:CRYSTALS?|RESONATORS?|OSCILLATORS?)\b", raw):
+    if _crystal_titled(main, texts):
         return True
     lead = re.match(r"([A-Z]+)(\d+)", key)
     for m in re.finditer(r"\b([A-Z]+)\d+[A-Z]*((?:/[A-Z]*\d*[A-Z]*)+)", raw) if lead else ():
