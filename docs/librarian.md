@@ -148,10 +148,11 @@ cross_check_model = ""      # "" = the model that made the first read
   the same model never count, and the second model is not asked where the PDF's own text or its pinout drawing names the
   pins otherwise. `second_release = "show"` (the default) only says so next to the part; `"release"` lets
   the part go out. A PDF that may not be the part's own always waits for a person. It is one more full read for each held
-  part, within `max_cost_usd`; it is not available when your assistant does the reading. On 22 December 2026, 49 of 187
+  part, within `max_cost_usd`; it is not available when your assistant does the reading. On 22 December 2026, 46 of 187
   parts read by two Claude models passed this check. Checked against the datasheet pages (by a third Claude read) or
   KiCad's part and the maker's land, none had a wrong pin or a pad in a wrong place. That is too few parts to promise
-  that none ever will: two models can still make the same mistake.
+  that none ever will: two models can still misread the same number or both leave
+  out the same mounting pad. Leave `second_release` at `"show"` for parts nobody will look at.
 
 ```toml
 [datasheet]

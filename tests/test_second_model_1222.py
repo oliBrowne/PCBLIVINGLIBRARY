@@ -12,7 +12,7 @@ def rules(**kw):
     return {"datasheet": dict({"cross_check": "off", "second_model": SONNET}, **kw)}
 
 
-PAGE = "D E 2.9 3.0 3.1  e 0.5  L 0.3 0.4 0.5  b 0.18 0.25 0.3  D2 1.68"        # the text the fake PDF gives: every number TC.first() reads
+PAGE = "Package outline dimensions D E 2.9 3.0 3.1  e 0.5  L 0.3 0.4 0.5  b 0.18 0.25 0.3  D2 1.68"        # the text the fake PDF gives: every number TC.first() reads
 
 
 def opinion(second, d, rule=None, served=None, times=1):

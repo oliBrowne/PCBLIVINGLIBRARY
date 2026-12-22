@@ -110,10 +110,33 @@ def test_where_the_pads_stand_must_be_printed_too():
 
 
 def test_a_land_worked_out_from_the_body_needs_the_body_printed():
-    page = "4.8 5.0 3.8 4.0 5.8 6.2 0.4 1.27 0.31 0.51"
+    page = "Package outline dimensions 4.8 5.0 3.8 4.0 5.8 6.2 0.4 1.27 0.31 0.51"
     assert not why(SOIC, {7: page})
     assert why(SOIC, {}) and "5.8" in why(SOIC, {7: page.replace("5.8 6.2", "")})
     assert not why(dict(SOIC, lead_span={"min": 5.8, "nom": 6.0, "max": 6.2}), {7: page.replace("5.8 6.2", "6.0 \u00b1 0.2")})
+
+
+def test_what_the_third_look_got_through():
+    from ecadlib import footprint_gen as F
+    wide = dict(SOIC, lead_span={"min": 5.0, "max": 7.0})
+    page = "Package outline dimensions 4.8 5.0 3.8 4.0 5.8 6.0 6.2 0.4 1.27 0.31 0.51"
+    assert why(wide, {7: page.replace("4.8 5.0", "4.9 \u00b1 0.1")}) and why(dict(SOIC, lead_span={"nom": 6.0, "tol": 1.0}), {7: page})
+    assert why(SOIC, {7: page.replace("Package outline dimensions", "Electrical")})          # any page's numbers
+    land = dict(SOIC, land={"pad_length": 1.55, "pad_width": 0.6, "pad_center": 2.7})
+    assert why(land, {1: "Small footprint SOIC-8. Supply 2.7 to 5.4 V, 0.6 mA, 1.55 V threshold, 1.27 MHz"})
+    off = dict(SOIC, body_length={"nom": 4.9}, land={"pad_length": 1.55, "pad_width": 0.6, "pad_center": 2.45})
+    assert why(off, {1: "LAND PATTERN 1.55 0.6 1.27 5.4 body 4.9"})                          # the body's side is no spacing
+    head = {"name": "H", "package_type": "pin_header", "rows": 4, "cols": 1, "pitch": 2.54, "pin_count": 4}
+    assert "usual" in why(head, {1: "Outline dimensions 2.54"})
+    two = lambda y: row(1.6, 0.8, n=1) | {"pin_count": 2, "pad_table": {"unit": "mm", "y_axis": "up", "default_pad": {"type": "tht", "d": 1.6, "drill": 0.8},
+                                          "pads": [{"number": "1", "x": 0, "y": 0}, {"number": "2", "x": y, "y": 0}]}}
+    build = lambda y, text: T.sizes_not_printed(two(y), {1: text}, F.build(two(y))[0], dip=True)
+    assert not build(7.62, "Mechanical dimensions 7.62 2.54") and "10.16" in build(10.16, "Mechanical dimensions 7.62 2.54")
+
+
+def test_a_mask_only_one_read_gives_disagrees():
+    a = dict(read("a"), mask={"ep_mask_across": 1.2})
+    assert status(a, read("b")) == "disagreed" and status(a, dict(read("b"), mask={"ep_mask_across": 1.2})) == "agreed"
 
 
 def test_what_is_no_size():
