@@ -159,3 +159,27 @@ def test_a_value_that_repeats_the_designator_is_no_value(tmp_path):
              {"designator": "", "value": "R1"}, {"value": "R1"}, {"designator": "R1"}, {"designator": "R4", "value": "4R7"}]
     assert SP.drop_own_designators([dict(ln) for ln in lines]) == lines
     assert SP.drop_own_designators([{"designator": "R1-R4", "value": "R3"}])[0]["value"] == ""       # a range is its members
+
+
+# ---- BOM-14: a description that names another kind of part -------------------------------------------------------
+
+@lite
+def test_a_description_that_names_another_kind_of_part_is_held(tmp_path):
+    other = [("R", t) for t in (
+        "Temperature dependent resistor, negative temperature coefficient", "Temperature dependent resistor",   # (KiCad's
+        "Temperature dependent resistor, positive temperature coefficient", "Voltage dependent resistor",       # own texts)
+        "Voltage-dependant resistor 10k", "Light dependent resistor", "Heating resistor", "Resistor, negative temperature coefficient",
+        "Positive temp. coefficient resistor", "Termistor 10k", "Heißleiter 10k", "temperaturabhängiger Widerstand",
+        "Widerstand, negativer Temperaturkoeffizient")] + [
+        ("C", "Varactor"), ("C", "Varicap"), ("C", "voltage dependent capacitor")]
+    plain = [("R", t) for t in (
+        "Resistor 100 ppm temperature coefficient", "10k 1% 0603 temperature coefficient 100ppm", "independent POWER pull-up 1% 0603",
+        "Resistor, low temperature coefficient", "thick film resistor for the load-independent path")] + [
+        ("C", "ceramic capacitor, temperature coefficient X7R"), ("C", "Unpolarized capacitor")]
+    for kind, text in other:
+        assert SP.unread_words(text, kind), text
+    for kind, text in plain:
+        assert not SP.unread_words(text, kind), (text, SP.unread_words(text, kind))
+    status = lambda k, t: _one(tmp_path, "10k" if k == "R" else "10nF", ref=k + "1", desc=t)[0]
+    assert {status(*x) for x in other[:5] + other[-3:-2]} == {"held"}
+    assert {status(*x) for x in plain[:3] + plain[-2:]} == {"ready"}

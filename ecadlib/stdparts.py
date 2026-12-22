@@ -340,7 +340,9 @@ _BUILD_WORD = {
         r"trim|vari|adjust|tunab|tuning|potent|^poti?s?$|rheost|slide|rotar|encoder|wiper|"
         r"melf|axial|radial|leaded|through|thru|hole|snap|screw|stud|chassis|panel|^dis[ck]s?$|^cans?$|solder|^pads?$|"
         r"castell|wide|"
-        r"induct|ferrit|bead|choke|coil|^fus|therm|varis|diod|zener|schottk|resonat|sens|shunt|heater|connector"),
+        r"induct|ferrit|bead|choke|coil|^fus|therm|varis|diod|zener|schottk|resonat|sens|shunt|heater|connector|"
+        # 'temperature / voltage / light dependent resistor' (KiCad's own texts), 'heating resistor', 'varactor'
+        r"(?<!in)depend|(?<!un)abh(?:ä|ae)ng|heating|^heiz|termist|(?:hei(?:ß|ss)|kalt)leiter|varact"),
     # a + side, another capacitor technology
     "C": re.compile(
         r"tant|electrol|elektrol|elettrol|lytic|litic|elko|elco|elyt|^elect?$|pol|alum|niob|oscon|poscap|spcap|hybrid|solid|"
@@ -350,6 +352,8 @@ _BUILD_WORD = {
     "R": re.compile(r"wound|^wire|carbon|oxide|cement|foil|fusib|photo|strain|gau?ge"),
 }
 _BUILD_WORD["CP"] = _BUILD_WORD["C"]
+# 'negative temperature coefficient' is a thermistor; '100 ppm temperature coefficient' is a rating of any resistor
+_PTC_NTC = re.compile(r"(?i)(?<![a-z])(?:posi|nega)tiv\w*\s+(?:temp\w*\.?[\s-]+)?(?:temp\w*?)?[ck]oeff?\w*")
 # tantalum, electrolytic, polymer, solid, aluminium, niobium, polarity, + / - pole, array (resistor, capacitor),
 # network, thermistor, varistor, light-dependent, adjustable, variable, potentiometer, trimmer, through-hole,
 # leaded, axial, radial, wire-wound, cement, fuse, bead, inductor, coil, diode, film capacitor, mica, safety, super,
@@ -428,6 +432,8 @@ def unread_words(text, kind=None, footprint=False, strict=False):
     words = _PLAIN | _PLAIN_KIND.get(kind, set())
     out = []
     t = _NOT_SAID.sub(" ", t)
+    if free and _PTC_NTC.search(t):                       # 'negative temperature coefficient': a thermistor
+        out.append(_PTC_NTC.search(t).group(0))
     if kind in ("C", "CP") and _PLUS_MARK.search(t):      # '10uF +', '1206 (+)': the + side of a polarized capacitor,
         out.append("+")                                   # never part of a plain chip's text (round 2, C5)
     toks = [x for x in (tok.strip(".,").rstrip("*?!") if free else tok.strip(".,")
