@@ -324,6 +324,10 @@ def check(pads, drawing):
 
 TIP, HEEL, SIDE = 0.05, 0.12, 0.06    # mm a lead at the worst end of its tolerance may stand past its pad's outer end, inner
                                       # end and side: KiCad's own no-lead lands let the heel stand 0.1 mm out
+# how far a pad runs past the nominal lead at its outer end, inner end and both sides together, at most: a much bigger pad is
+# another package's. Of 72 KiCad lands that fit their maker's leads (2026-12-22) the largest are 0.7 (0.92 for a can's 2.6 mm
+# terminals), 0.79 and 0.95 mm
+TOE_MAX, HEEL_MAX, SIDE_MAX = 0.75, 0.85, 1.0
 EP_CLEAR = 0.1                        # mm between the board's thermal pad and the nearest lead's inner end
 
 
@@ -353,6 +357,9 @@ def _spacing(row, ax, dims, width):
             off = max(lo - span, span - hi, 0) / 2
         else:
             v = d.get("value") or min(max(step, lo), hi)
+            if len(xs) > 2 and round(step / v) != 1:  # (only a left-out pin's step is a multiple)
+                tried.append((abs(step - v), d["kind"], lo, hi))
+                continue
             if len(xs) == 2 and abs(step - 2 * v) < abs(step - v):
                 v *= 2                                # a SOT-23's pair, its pitch printed to the lead between them
             at = [0.0]
@@ -393,6 +400,13 @@ def _leads(pads, dims, turned):
                 bad.append(f"the shortest lead ends {span[0] / 2:.2f} mm from the middle, its pad starts at {start:.2f} mm")
             elif foot and span[0] / 2 - foot[1] < start - HEEL and span[1] / 2 - foot[0] < start - HEEL:
                 bad.append(f"the lead's foot starts {span[1] / 2 - foot[0]:.2f} mm from the middle, its pad {start:.2f} mm")
+            middle = sum(span) / 4
+            if end - middle > max(TOE_MAX, .4 * sum(foot or (0, 0)) / 2) or end < middle - .01:
+                bad.append(f"the pad ends {end - middle:.2f} mm past the lead")
+            if foot and middle - sum(foot) / 2 - start > HEEL_MAX:
+                bad.append(f"the pad starts {middle - sum(foot) / 2 - start:.2f} mm inside the lead's foot")
+            if width and p["s"][1 - ax] - sum(width) / 2 > SIDE_MAX:
+                bad.append(f"the pad is {p['s'][1 - ax]:.2f} mm wide for a lead of {sum(width) / 2:.2f} mm")
             if width and width[1] > p["s"][1 - ax] + 2 * SIDE:
                 bad.append(f"a lead is up to {width[1]:g} mm wide, its pad {p['s'][1 - ax]:.2f} mm")
         if eps and foot:
@@ -417,6 +431,10 @@ def _leads(pads, dims, turned):
     ep = _range(dims, "exposed_size")
     if eps and not ep:
         bad.append("the footprint has a thermal pad, the drawing none")
+    if eps and ep:
+        have = sorted(eps[0]["s"])
+        if have[1] > ep[1] + .3 or have[0] < .65 * ep[0]:
+            bad.append(f"the thermal pad is {have[0]:.2f} x {have[1]:.2f} mm, the part's {ep[0]:g} to {ep[1]:g} mm")
     if ep and not eps:
         bad.append("the drawing has a thermal pad, the footprint none")
     return list(dict.fromkeys(bad)), list(dict.fromkeys(open_))
