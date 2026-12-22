@@ -415,6 +415,8 @@ a minor release may change command-line options and file formats.
   part missing its pad 1 and a bump grid without A1 still hold.
 - A castellated module on a 1.1 mm pitch (LCC-18, no exposed pad) may have 0.8 mm terminals: the 0.75 mm cap on a lead's
   width is for fine pitches and keeps its place on a 1.27 mm WSON.
+- While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
+  (the file with its key was gone before the old server was). The key now stays in place through the move.
 
 ## [0.4.2] - 2026-12-21
 
