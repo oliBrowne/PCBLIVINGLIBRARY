@@ -144,6 +144,13 @@ def test_empty_text_with_a_part_word_in_it_is_still_no_description():
         assert L.datasheet_description({"symbol": {"description": t}}) is not None, t
 
 
+def test_formulas_and_markup_are_no_description():
+    for t in ("@SUM(A1:A9) regulator", "=1+1 amplifier", "+cmd amplifier", "<b>Low-noise amplifier</b>", "Amplifier &amp; filter",
+              "{{amplifier}}", "Low noise amplifier `ls`"):
+        assert L.datasheet_description({"symbol": {"description": t}}) is None, t
+    assert L.datasheet_description({"symbol": {"description": "Low-noise op amp, 5 V, SOT-23-5"}}) is not None
+
+
 def test_a_passives_own_words_beat_a_summary_and_build_rev_moved():
     assert L.BUILD_REV >= 6
 

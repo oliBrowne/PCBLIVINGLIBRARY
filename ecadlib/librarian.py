@@ -5900,6 +5900,8 @@ def datasheet_description(res):
     sym = (res or {}).get("symbol") or {}
     text = "".join(c for c in str(sym.get("description") or "") if unicodedata.category(c) not in ("Cc", "Cf"))
     text = " ".join(text.split())[:200].strip()
+    if re.match(r"[=+\-@\t]", text) or re.search(r"[<>]|&\w+;|\{\{|\$\(|`", text):    # a spreadsheet formula, markup, a template
+        return None
     return text if len(text) >= 8 and not _FILLER_DESC.search(text) and not _NA_DESC.search(text) and _PART_NOUN.search(text) and text.lower().strip(" .") not in _VAGUE_DESC else None
 
 
