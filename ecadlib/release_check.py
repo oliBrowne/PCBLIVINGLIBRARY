@@ -572,7 +572,12 @@ def _check_item(item, base=".", rules=None):
             "parameters": [p for p in item.get("parameters") or [] if isinstance(p, dict) and p.get("name")]}  # plan as is
     sym_f, fp_f = _path(base, item["symbol"].get("file")), _path(base, item["footprint"].get("file"))
     from .held_out import not_from_here
-    away = not_from_here(item, (sym_f, fp_f), base)
+    try:
+        away = not_from_here(item, (sym_f, fp_f), base)
+    except ModuleNotFoundError as e:                   # olefile: the reading of both files below says so
+        if e.name != "olefile":
+            raise
+        away = None
     if away:                                           # a librarian run's files leave only through its own plan.json
         add("verify", away)
     syms = fps = None
