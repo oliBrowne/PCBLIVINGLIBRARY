@@ -266,7 +266,7 @@ def test_a_read_the_bom_the_search_or_the_part_number_contradicts_is_held():
         "TSSOP-16_4.4x5mm_P0.65mm": ("16-SOIC (0.154\", 3.90mm Width)", "16-SOIC", "14-TSSOP (0.173\", 4.40mm Width)",
                                      "16-SSOP (0.209\", 5.30mm Width)", "16-VFQFN Exposed Pad", "16-DIP (0.300\", 7.62mm)"),
         "SOIC-8_3.9x4.9mm_P1.27mm": ("8-SOIC (0.209\", 5.30mm Width)", "8-TSSOP, 8-MSOP (0.118\", 3.00mm Width)", "8-VSSOP",
-                                     "8-TSSOP", "8-WSON (3x3)", "SOT-23-8"),
+                                     "8-TSSOP", "8-WSON (3x3)", "SOT-23-8", "8-SOIC (0.154\", 3.90mm Width) Exposed Pad"),   # (no pad was read)
         "MSOP-8_3x3mm_P0.65mm": ("8-SOIC (0.154\", 3.90mm Width)", "8-TSSOP (0.173\", 4.40mm Width)", "10-MSOP"),
         "SOT-23-5": ("SOT-23-6", "SC-70-5, SOT-353", "5-TSSOP, SC-70-5, SOT-353", "SOT-553", "8-SOIC"),
         "LQFP-48_7x7mm_P0.5mm": ("64-LQFP", "48-VFQFN Exposed Pad"),
@@ -285,7 +285,7 @@ def test_one_outline_has_many_names_and_a_right_read_is_released():
         "TSSOP-16_4.4x5mm_P0.65mm": ("16-TSSOP (0.173\", 4.40mm Width)", "16-HTSSOP", "16-TSSOP", "TSSOP16", "16-SSOP (0.173\", 4.40mm Width)",
                                      "16-SSOP", "SOP65P640X120-16N"),
         "SOIC-8_3.9x4.9mm_P1.27mm": ("8-SOIC (0.154\", 3.90mm Width)", "8-SOP", "SO-8", "SOP8_150mil", "8-SO", "SOIC-8-N",
-                                     "8-SOIC (0.154\", 3.90mm Width) Exposed Pad", "8-SOIC / 8-TSSOP"),
+                                     "8-SOIC / 8-TSSOP"),
         "MSOP-8_3x3mm_P0.65mm": ("8-TSSOP, 8-MSOP (0.118\", 3.00mm Width)", "8-VSSOP", "8-MSOP", "TSSOP-8", "uMAX-8"),
         "SOT-23-5": ("SC-74A, SOT-753", "SOT-23-5 Thin, TSOT-23-5", "SOT-25", "TSOT-23-5", "SOT23", "SOT-23", "5-TSOP"),
         "SOT-23": ("TO-236-3, SC-59, SOT-23-3", "SOT-23", "SOT23-3"),

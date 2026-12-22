@@ -285,7 +285,7 @@ CODES = {
                                        [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the "
                                         r"(?P<where>BOM footprint|BOM description|BOM value|part search package|"
                                         r"part search description(?: of the line's LCSC number \S+)?|"
-                                        r"datasheet's ordering table \(page \S+\)|part number|"
+                                        r"datasheet's ordering table \(page \S+\)|part number|read's own package name|"
                                         r"part number's .+? package code '\w+') (?:names|says) (?P<said>.+?) \("]),
     "librarian.read_land_clash": ("The footprint built is {have}, but this part's datasheet read gives {said}.",
                                   "Check which package the part has in its datasheet, then fix the BOM line or pick "

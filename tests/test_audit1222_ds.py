@@ -63,6 +63,63 @@ def test_doubted_pads_hold_only_the_pads_that_are_built(tmp_path):
     assert item["status"] == "held"
 
 
+# ------------------------------------------------------------------ both reads miss the thermal pad (REL-10, DS2)
+def no_pad(name):
+    """The matrix's QFN, read twice without its thermal pad (no size, no pin), under this package name."""
+    from tests import test_hold_matrix as HM
+    pins = [p for p in HM.READ["pins"] if p["num"] != "17"]
+    side = {"pins": pins, "package": {"exposed_pad": None, "land": None, "name": name}}
+    return HM.merge(HM.QFN, {"read": side, "second": side, "pdf": [["XBK4316 data sheet"], ["Pin Functions", "NO. NAME TYPE DESCRIPTION", *(
+        f"{p['num']} {p['name']} {'I' if p['type'] == 'input' else 'O'} The {p['name']} terminal" for p in pins)], ["Package outline RGT0016C"]]})
+
+
+@lite
+def test_a_thermal_pad_the_name_or_the_listing_gives_and_no_read_built_holds(tmp_path):
+    from tests import test_hold_matrix as HM
+    plain, silent = "VQFN-16_3x3mm_P0.5mm", {"src_package": "16-VFQFN"}
+    for name, search, where in ((plain, {}, "the part search package names"), (plain + "_EP1.68x1.68mm", silent, "own package name names"),
+                                ("VQFN-16-1EP_3x3mm_P0.5mm", {}, "own package name names"), (plain, silent, "")):
+        item, _ = HM.run(HM.merge(no_pad(name), {"search": search}))
+        holds = " | ".join(item.get("hold_reasons") or [])
+        assert ("a thermal pad" in holds and where in holds) if where else "thermal pad" not in holds, (name, search, holds)
+    # the other way round is no such clash: shops leave the words out (that listing proves no package either: held for that alone)
+    item, _ = HM.run(HM.merge(HM.QFN, {"search": silent}))
+    assert "thermal pad" not in str(item.get("hold_reasons"))
+
+
+@lite
+def test_the_standard_land_without_the_pad_is_held_alike(tmp_path):
+    from tests import test_hold_matrix as HM
+    for change, where in (({"search": {"src_package_device": "8-SOIC-EP"}}, "the part search package names a thermal pad"),
+                          ({"read": {"package": {"name": "SOIC-8-1EP_3.9x4.9mm_P1.27mm"}}}, "own package name names a thermal pad"), ({}, "")):
+        item, _ = HM.run(HM.merge(HM.SOIC, change))
+        assert item["source"]["footprint"].startswith("standard:") and where in str(item.get("hold_reasons")), (change, item.get("hold_reasons"))
+        assert item["status"] == ("held" if where else "ready")
+
+
+def test_a_tab_or_a_drain_pad_counts_as_the_thermal_pad():
+    from ecadlib import librarian as L
+    row = lambda **k: dict({"src_package": "", "src_description": ""}, **k)
+    said = lambda spec, r, ln=(): L.package_clash({"footprint": {"source": "datasheet:https://maker.example/a.pdf", "read": L.read_package(spec)}},
+                                                  {"parameters": {}}, dict(ln), r, None) or ""
+    dim = lambda v: {"nom": v}
+    leads = {"name": "TO-263-5", "package_type": "gullwing", "pin_count": 5, "pitch": dim(1.7), "body_length": dim(10.16), "body_width": dim(9.0)}
+    tab = row(src_package_said="TO-263-6, D2PAK (5 Leads + Tab), TO-263BA")
+    assert "names a thermal pad" in said(leads, tab)
+    assert "thermal pad" not in said(dict(leads, tab={"width": dim(10), "length": dim(9)}), tab)
+    ends = [{"number": str(i + 1), "x": -2.8 if i < 4 else 2.8, "y": 0, "w": 0.8, "h": 0.6} for i in range(8)]
+    drain = {"number": "5", "x": 0.6, "y": 0, "w": 4, "h": 4.4}
+    fet = {"name": "PQFN-8", "package_type": "custom", "pin_count": 8, "pad_table": {"unit": "mm", "pads": ends + [drain]}}
+    ep = row(src_package="8-PowerVDFN", src_package_device="8-DFN-EP (5x6)")
+    assert "thermal pad" not in said(fet, ep)
+    assert "8-DFN-EP" in said(dict(fet, pad_table={"unit": "mm", "pads": ends}), ep)
+    assert "thermal pad" not in said(dict(fet, pad_table={"unit": "mm", "pads": ends + [dict(drain, w=0.9, h=0.9, role="thermal")]}), ep)
+    # several makers list the number: not known to be this part's listing. A through-hole tab stands in the air
+    assert "thermal pad" not in said(leads, dict(tab, src_several="ACME, OTHER"))
+    held = [dict(p, type="thru_hole", drill=1.0) for p in ends]
+    assert "thermal pad" not in said(dict(fet, pad_table={"unit": "mm", "pads": held}), row(src_package="8-SIP Exposed Tab, EP"))
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main

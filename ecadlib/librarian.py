@@ -1518,7 +1518,43 @@ def read_package(spec):
     if not name and n and t in ("qfn", "qfp", "dip"):
         name = f"{t.upper()}-{n}{size}"
     return {"name": name, "type": t, "pins": n, "pitch": num("pitch"), "body": body,
-            "pad": bool(spec.get("exposed_pad") or spec.get("tab"))}
+            "pad": bool(spec.get("exposed_pad") or spec.get("tab")), "bare": _no_thermal_pad(spec)}
+
+
+def _no_thermal_pad(spec):
+    """A surface-mount land read with no thermal pad and no tab: none of its own, and none in its pad table, by its role or
+    its size (a power transistor's drain pad, over twice another pad, is numbered as a drain lead)."""
+    from . import footprint_adv as FA
+    if spec.get("exposed_pad") or spec.get("tab") or spec.get("package_type") in ("bga", "pin_header", "connector"):
+        return False
+    if not spec.get("pad_table"):
+        return True
+    try:
+        pads = FA._expand_table(spec["pad_table"])
+        area = [float(p.get("w") or 0) * float(p.get("h") or 0) for p in pads]
+    except Exception:                                 # noqa: BLE001 -- a table too odd to expand: not known
+        return False
+    return bool(pads) and not any(p.get("drill") or FA._role(p) == "thermal" for p in pads) and max(area) <= 2 * min(area)
+
+
+def _thermal_pad_missing(st, ln, row):
+    """package_clash for a land with no thermal pad and no tab, built from the datasheet read or taken from the standard table,
+    while the package name the read gave, the BOM's footprint or the part search's listing names one (audit 2026-12-22,
+    REL-10, DS2: both reads of a MP2307DN left it out, and the note that said so held nothing). KiCad's own land of a
+    part is not asked (its SHT40 has no pad on purpose), nor a listing that leaves the words out: shops do so often."""
+    from . import stdparts as SP
+    fp = st.get("footprint")
+    built, read = _named_land(fp), {} if _land_source(fp) else (fp or {}).get("read") or {}
+    if not (read.get("bare") if read else built in SP.packages() and _no_thermal_pad(SP.spec(built))):
+        return None
+    listed = [] if row.get("src_several") else [_listed_case(row), row.get("src_package_device")]
+    for w, t in [("read's own package name", st.get("read_name")), ("BOM footprint", ln.get("footprint")),
+                 *(("part search package", t) for t in listed)]:
+        if SP.EP_WORD.search(str(t or "")) or SP.CASE_LEADS_TAB.search(str(t or "")):
+            built = built or f"{read.get('pins') or 'some'}-pin {read.get('type') or 'package'}"
+            return (f"footprint: the land built is {built}{' (from the datasheet read)' if read else ''} but the {w} names "
+                    f"a thermal pad or tab, which that land has not ({str(t).strip()[:60]!r}): check which package the part has")
+    return None
 
 
 def _packages_said(text, diode, kind):
@@ -1667,6 +1703,11 @@ def _built_pins(built):
 
 
 def package_clash(st, item, ln, row, kind):
+    """What the line's own texts say against the land built: another outline (_outline_clash), else a thermal pad it has not."""
+    return _outline_clash(st, item, ln, row, kind) or _thermal_pad_missing(st, ln, row)
+
+
+def _outline_clash(st, item, ln, row, kind):
     """'footprint: ...' when the land built is a standard outline (a KiCad or table land: SOT-23-5, SOIC-8, D_SMA, a
     tantalum case, a chip size) and one of the line's own texts -- the BOM's footprint, description or value, the part
     search's package or description -- names another one. Which source was read first must not decide a package two
@@ -5297,6 +5338,7 @@ class Run:
                 st["alt_read_package"] = SP.identify(res["spec"], known[0] if len(known) == 1 else None)[0]
             except Exception:                         # a read stdparts cannot judge names nothing
                 st["alt_read_package"] = None
+        st["read_name"] = str(res["spec"].get("name") or "")      # what the read calls the package (_thermal_pad_missing)
         try:
             st["read_land"] = SP.identify(res["spec"])[0]     # the checked land the read's own numbers name, whichever
         except Exception:                             # noqa: BLE001 -- they name none      # source built one
