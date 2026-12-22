@@ -5908,8 +5908,40 @@ def schema_version():
     return _version()
 
 
+# Every version of the reading instructions (schema_version: the output schema and the prompt) whose saved answers still
+# count, newest first. A saved answer is looked for under the current version, then under each older one listed below it,
+# so a part read (and paid for) before an update is not read again after it. When schema_version() changes, add the new
+# version on top and keep the older ones while an answer given under them is still a whole answer (a field added, a
+# sentence made clearer); cut the list under the new version only when the older answers would build a part wrong.
+# tests/test_saved_answers_1221.py fails until the new version is listed. (2026-12-21: only the oldest was known, so
+# the 12-12 change dropped every answer saved since 10-30: 227 of 998 parts asked to be read again.)
+SCHEMA_HISTORY = ("aff255379d6a",                     # 2026-12-12: land.pad_outer_span / pad_inner_gap
+                  "8245556a21cd",                     # 2026-10-30: pin_sides, joined_pins, land.ep_center
+                  "af365d52d7c1")                     # 2026-10-24
+
+
+def replayed_versions():
+    """The earlier versions whose saved answers still count, newest first (none while the current one is not listed)."""
+    now = schema_version()
+    return SCHEMA_HISTORY[SCHEMA_HISTORY.index(now) + 1:] if now in SCHEMA_HISTORY else ()
+
+
+def earlier_keys(key):
+    """The keys this request had under the earlier versions of the reading instructions, newest first."""
+    seg = f"-{schema_version()}-"
+    return [key.replace(seg, f"-{v}-", 1) for v in replayed_versions()] if seg in str(key) else []
+
+
+def every_version(key):
+    """This request's key under each version in SCHEMA_HISTORY, itself first: what must go when its answer is replaced
+    (an answer.json asked for before an update is cached under the version that used it)."""
+    v = next((v for v in dict.fromkeys((schema_version(), *SCHEMA_HISTORY)) if f"-{v}-" in key), None)
+    return [key] + [key.replace(f"-{v}-", f"-{o}-", 1) for o in dict.fromkeys((schema_version(), *SCHEMA_HISTORY))
+                    if v and o != v]
+
+
 def legacy_schema_version():
-    """The version the schema had before ADDED_FIELDS, whose cached answers ResultCache.get still replays."""
+    """The version the schema had before ADDED_FIELDS, the oldest one whose cached answers still replay."""
     return _version(_legacy_schema())
 
 
@@ -5949,17 +5981,16 @@ class ResultCache:
     def get(self, key):
         """The cached record, or None; a damaged entry (cut short by a crash, a sync tool) is a miss, not a crash. An
         answer this parser reads that an earlier one rejected (put_rejected) is the record, marked reparsed. With no
-        answer under this schema, one read under the schema before its ADDED_FIELDS is the record, marked
-        legacy_schema (the same request less the new optional fields: a re-score or a re-run stays free)."""
+        answer under this version of the reading instructions, one read under an earlier version that still counts
+        (SCHEMA_HISTORY) is the record, marked legacy_schema: a re-score or a re-run stays free."""
         if not self.plain_key(key):
             return None
         rec = self._get(key)
-        seg = f"-{schema_version()}-"
-        if rec is None and not key.startswith("check-") and seg in key:
-            old = legacy_schema_version()
-            prev = self._get(key.replace(seg, f"-{old}-", 1)) if f"-{old}-" != seg else None
-            if prev is not None:
-                return dict(prev, legacy_schema=old)
+        if rec is None and not key.startswith("check-"):
+            for old in earlier_keys(key):
+                prev = self._get(old)
+                if prev is not None:
+                    return dict(prev, legacy_schema=old.rsplit("-", 2)[1])
         return rec
 
     def _get(self, key):
@@ -5980,7 +6011,7 @@ class ResultCache:
         open, or the key is no plain file name: nothing is deleted on its word)."""
         if not self.plain_key(key):
             return False
-        for f in (self.dir / f"{key}.json", self.dir / "rejected" / f"{key}.json"):
+        for f in [p for k in every_version(key) for p in (self.dir / f"{k}.json", self.dir / "rejected" / f"{k}.json")]:
             try:
                 f.unlink()
             except FileNotFoundError:
