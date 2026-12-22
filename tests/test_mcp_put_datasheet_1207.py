@@ -154,7 +154,7 @@ def test_a_scan_with_no_text_is_saved_but_said_unconfirmed_and_its_read_flagged(
 
         ok = _body(_rpc(ws, [("put_datasheet", {"bom": bom, "part": "DSPART1",
                                                 "content_base64": base64.b64encode(_pdf()).decode()})])[1])
-        assert ok["confirmed"] is True and "note" not in ok and ok["replaced"], ok
+        assert ok["confirmed"] is True and "could not confirm" not in ok["note"] and ok["replaced"], ok
     assert api.calls == []
 
 
