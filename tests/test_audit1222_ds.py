@@ -329,8 +329,9 @@ def test_a_part_number_two_kicad_lands_carry_does_not_choose_one_of_them(tmp_pat
         return item["status"], " | ".join(lines)
     status, lines = part("XCN5021", ACME_XCN5021=short, ACME_XCN5021_Horizontal=wide)
     assert status == "held" and "ACME_XCN5021 " in lines and "ACME_XCN5021_Horizontal" in lines and "no look needed" not in lines, lines
-    for others in ({}, {"ACME_XCN5021_CircularHoles": short}, {"ACME_XCN5021_HandSoldering": wide}, {"ACME_XCN50217_Horizontal": wide}):
-        status, lines = part("XCN5021", ACME_XCN5021=short, **others)       # alone, the same pads, a variant, a longer number
+    for others in ({}, {"ACME_XCN5021_Vertical": short}, {"ACME_XCN5021_HandSoldering": wide}, {"ACME_XCN5021_CircularHoles": wide},
+                   {"ACME_XCN50217_Horizontal": wide}):          # alone, the same pads, KiCad's two variants, a longer number
+        status, lines = part("XCN5021", ACME_XCN5021=short, **others)
         assert "no look needed" in lines and "that number too" not in lines, (others, lines)
 
 

@@ -493,8 +493,8 @@ class KiCadLibrary:
     def same_number_land(self, ref, load):
         """KiCad's other land with the part number of land `ref` in its name and with other pads, and what differs
         ('Inductor_SMD:L_CommonModeChoke_Bourns_SRF1260 (other pad numbers)' beside L_Bourns_SRF1260), or None. The
-        number is the one land_named_after reads; a hand-soldering variant is left out. load(ref) -> .kicad_mod text; a
-        land that cannot be read is named too: nobody can say that its pads are the same."""
+        number is the one land_named_after reads; KiCad's own variants (LAND_VARIANT_NAME) are left out. load(ref) ->
+        .kicad_mod text; a land that cannot be read is named too: nobody can say that its pads are the same."""
         number = lambda n: re.sub(r"[^A-Z0-9]", "", next((t for t in n.split("_") if _pn_token(t)), "").upper())
         name = str(ref).split(":")[-1]
         for n, libs in sorted(self.footprints.items() if number(name) else ()):
@@ -1104,7 +1104,8 @@ def _placed_line(lines, k):
     return out
 
 
-LAND_VARIANT_NAME = re.compile(r"HandSolder|ThermalVias|_Pad\d|Mask", re.I)    # a variant of the plain land
+# KiCad's variant of the plain land of the same part, for another way to make the board (round holes in place of slots)
+LAND_VARIANT_NAME = re.compile(r"HandSolder|ThermalVias|Circular(?:Mounting)?Holes|_Pad\d|Mask", re.I)
 POLARIZED_SYMBOL = "Capacitor_Polarized"   # the Library Ref of every polarized capacitor (pin 1 = +)
 FERRITE_SYMBOL = "Ferrite_Bead"            # the Library Ref of every ferrite bead (not the inductor's shared one)
 SHARED_KINDS = ("R", "C", "CP", "L")       # parts whose Library Ref is the generic symbol (altium_export.GENERIC_SYMBOL)
