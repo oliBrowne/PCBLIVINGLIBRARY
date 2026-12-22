@@ -740,14 +740,15 @@ NO_ROW_YET = {
     "approval.changed": "said by the push to Altium 365: tests/test_approvals.py",
     "dedupe.duplicate": "a status of its own, duplicate: tests/test_dedupe.py",
     "plan.old_status": "read from an old plan, not built: tests/test_fix1026_exports.py",
-    "datasheet.handed_over": OPEN_PR, "ds.assistant_pdf": OPEN_PR, "librarian.assistant_pick": OPEN_PR, "datasheet.land_in_notes": OPEN_PR,
+    "datasheet.handed_over": OPEN_PR, "ds.assistant_pdf": OPEN_PR, "librarian.assistant_pick": OPEN_PR,
+    "datasheet.land_in_notes": "needs a read whose notes give the maker's land: tests/test_land_in_notes_1222.py",
     "datasheet.other_maker": OPEN_PR, "ds.other_maker": OPEN_PR, "librarian.symbol_hidden": OPEN_PR, "librarian.symbol_pins": OPEN_PR,
     "datasheet.assistant_link": OPEN_PR, "datasheet.sibling": OPEN_PR, "ds.assistant_link": OPEN_PR,
 }
 # codes of changes on their way, which this ecadlib may not have yet: a row for one waits until it has it. Empty this set
 # when they are all in
-COMING = {"datasheet.land_in_notes", "datasheet.other_maker", "ds.other_maker", "librarian.symbol_hidden", "librarian.symbol_pins",
-          "datasheet.assistant_link", "datasheet.sibling", "ds.assistant_link"}
+COMING = {"datasheet.other_maker", "ds.other_maker", "librarian.symbol_hidden", "librarian.symbol_pins", "datasheet.assistant_link",
+          "datasheet.sibling", "ds.assistant_link"}
 
 
 def failures(check, args):
