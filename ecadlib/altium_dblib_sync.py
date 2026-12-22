@@ -1675,8 +1675,8 @@ def held_lines(parts, lib, xlsx, plan=None):
     plan = f"`ecadlib review {shell_word(plan)}`" if plan else "`ecadlib review`"
     return head, lines, (
         f"nothing was taken out, that is your decision. To release a part, go through it with {plan} and sync again. To "
-        f"take one out, delete its row in {Path(xlsx).name} (placed parts lose their library link) and sync again; with "
-        "--prune the model files no other row uses go too")
+        f"take one out, delete its row in {Path(xlsx).name} (placed parts lose their library link) and sync again; "
+        "`ecadlib dblib-sync --prune` deletes the model files no other row uses too")
 
 
 def print_held(t, parts, lib, xlsx, plan=None):

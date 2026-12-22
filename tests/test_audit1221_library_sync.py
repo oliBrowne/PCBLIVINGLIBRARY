@@ -110,6 +110,10 @@ def test_x2_the_altium_package_names_it(tmp_path):
     assert code == 0 and f"RES-0603-10k (sheet Resistors): {WHY}." in text and "delete its row in ecadlib.xlsx" in text, text
     rep = json.loads((pkg / "altium_pkg.json").read_text(encoding="utf-8"))
     assert [p["name"] for p in rep["held_in_library"]] == ["RES-0603-10k"], rep
+    assert "`ecadlib dblib-sync --prune` deletes" in " ".join(text.split()), text        # (altium-pkg has no --prune itself)
+    _edit(pkg, lambda wb: wb["Resistors"].delete_rows(2))
+    code, text = _cli(S.main, plan, "--to", pkg, "--prune")
+    assert code in (None, 0) and not (pkg / "SchLib/Resistor.SchLib").exists() and (pkg / "SchLib/Capacitor.SchLib").exists(), text
 
 
 def _kicad(d):
