@@ -100,6 +100,9 @@ DIODE_ALIASES = {
     "DO41": "D_DO-41_SOD81_P10.16mm_Horizontal", "DO204AL": "D_DO-41_SOD81_P10.16mm_Horizontal",
     "SOD81": "D_DO-41_SOD81_P10.16mm_Horizontal",       # axial, laid flat with KiCad's 10.16 mm lead bend
     "DO201AD": "D_DO-201AD_P15.24mm_Horizontal", "DO201": "D_DO-201AD_P15.24mm_Horizontal",   # 15.24 mm bend
+    # DO-27 / DO-201AA: the DO-201AD body (9.5 x 5.3 mm) and its 1.2 - 1.3 mm lead (onsemi case 267-05). KiCad's own
+    # D_DO-27 land has a 1.2 mm hole, which that lead does not enter, so its DO-201AD land (1.6 mm hole) is built
+    "DO27": "D_DO-201AD_P15.24mm_Horizontal", "DO201AA": "D_DO-201AD_P15.24mm_Horizontal",
     "DO34": "D_DO-34_SOD68_P7.62mm_Horizontal", "DO204AG": "D_DO-34_SOD68_P7.62mm_Horizontal",   # axial glass, laid
     "SOD68": "D_DO-34_SOD68_P7.62mm_Horizontal",        # flat with KiCad's 7.62 mm bend (KTY83 2026-10-25: NXP prints
     "DO35": "D_DO-35_SOD27_P7.62mm_Horizontal", "DO204AH": "D_DO-35_SOD27_P7.62mm_Horizontal",   # no hole or bend)
@@ -2522,6 +2525,8 @@ def mechanical_symbol(fp_source, designator, pads, text=""):
         return (f"Conn_01x{n:02d}" + ("_MountingPin" if mp else ""),
                 f"single-row connector, pins 1-{n} as the land numbers them" + (", mounting pads MP" if mp else ""))
     want = MECHANICAL.get(lib)
+    if lib == "TestPoint":                            # a test point a BOM counts among its connectors (J69): one pad
+        want += tuple(conn_refs)                      # is one pin whatever its designator's letter
     refs = {re.match(r"[A-Z]+", r).group(0) for r in re.findall(_REF_LETTERS, str(designator or "").upper())}
     if not want or not refs or not refs <= set(want):
         return None, f"no standard symbol: designator {designator or '(none)'} on a {lib} land"
@@ -3353,7 +3358,7 @@ def resolve(texts, kind=None, mpn="", description="", value="", maker="", search
                     "sym_how": "polarized capacitor, pin 1 = + as the land marks it"}
         return {"footprint": None, "fp_how": f"polarized capacitor: {how}", "kicad_ref": None, "symbol": None,
                 "sym_how": "polarized capacitor: pin 1 = + only with a footprint that marks it"}
-    multi = multi_terminal(*said) if kind in CHIP_PREFIX else None
+    multi = multi_terminal(*said, search) if kind in CHIP_PREFIX else None    # (search: 'CMC 370MA 2LN', a choke's 4 pads)
     if multi:                                             # 'RES ARRAY 4 RES 10K 1206': the size is the array's body
         return {"footprint": None, "fp_how": f"the description says {multi!r}: more than two terminals, not a two-pad "
                 "chip land", "kicad_ref": None, "symbol": None, "sym_how": f"the description says {multi!r}: not a "
