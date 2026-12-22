@@ -1,7 +1,6 @@
-// ecadlib landing page: Hairline figures, PCB traces drawn on scroll, and a footprint player fed by
-// footprints.json (made by scripts/build_site_footprints.py from ecadlib's own generator).
-import * as H from "./hairline.js";
-
+// ecadlib landing page: a Hairline figure, PCB traces drawn on scroll, and a footprint player fed by
+// footprints.json (made by scripts/build_site_footprints.py from ecadlib's own generator). The page reads without this
+// script: nothing is hidden, and no control that needs it is shown, until its last line has run (html.js in site.css).
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const NS = "http://www.w3.org/2000/svg";
@@ -21,24 +20,15 @@ const ease = (() => {
   return (p) => { let lo = 0, hi = 1; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (bx(m) < p) lo = m; else hi = m; } return by((lo + hi) / 2); };
 })();
 
-/* ---------- theme: follows the system until the button is pressed ---------- */
-const root = document.documentElement;
-try { const t = localStorage.getItem("ecadlib-theme"); if (t === "light" || t === "dark") root.dataset.theme = t; } catch {}
-const dark = () => root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-const themeBtn = $("#themebtn");
-const labelTheme = () => { themeBtn.textContent = dark() ? "light" : "dark"; };
-labelTheme();
-themeBtn.addEventListener("click", () => {
-  root.dataset.theme = dark() ? "light" : "dark";
-  try { localStorage.setItem("ecadlib-theme", root.dataset.theme); } catch {}
-  labelTheme();
-});
-
-/* ---------- figures (the hero is hero.js) ---------- */
-for (const el of $$("[data-fig]")) {
-  const out = el.dataset.read ? $("#" + el.dataset.read) : null;
-  H[el.dataset.fig](el, { play: true, onRead: out ? (t) => { out.textContent = t; } : undefined });
-}
+/* ---------- the line figure (the hero is hero.js): fetched when its section comes near ---------- */
+const figures = new IntersectionObserver((es) => es.filter((e) => e.isIntersecting).forEach(async ({ target: el }) => {
+  figures.unobserve(el);
+  try {
+    const drawn = await import("./hairline.js");
+    drawn[el.dataset.fig](el, { play: true, onRead: (t) => { $("#" + el.dataset.read).textContent = t; } });
+  } catch { el.closest("figure").hidden = true; }       // no drawing: no empty frame either
+}), { rootMargin: "900px 0px" });
+$$("[data-fig]").forEach((el) => figures.observe(el));
 
 let ticking = false;
 addEventListener("scroll", () => {
@@ -50,16 +40,18 @@ addEventListener("scroll", () => {
   });
 }, { passive: true });
 
-/* ---------- reveal on scroll, and the nav's current section ---------- */
-const seen = new IntersectionObserver((es) => es.forEach((e) => {
-  if (e.isIntersecting) { e.target.classList.add("in"); seen.unobserve(e.target); }
-}), { rootMargin: "0px 0px -8% 0px" });
-$$(".reveal").forEach((el) => seen.observe(el));
+/* ---------- the nav's current section ---------- */
 const links = $$(".nav nav a");
 const spy = new IntersectionObserver((es) => es.forEach((e) => {
   if (e.isIntersecting) links.forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + e.target.id));
 }), { rootMargin: "-45% 0px -50% 0px" });
 $$("section[id]").forEach((s) => spy.observe(s));
+// on a narrow screen the list is a popover: picking a section closes it, and so does a window that grows wide enough to
+// show the list in the header (open there, it would lie over the page unseen and take its clicks)
+const sections = $("#sections"), narrow = matchMedia("(max-width: 980px)");
+const closeMenu = () => { if (sections.hidePopover && sections.matches(":popover-open")) sections.hidePopover(); };
+sections.addEventListener("click", (e) => { if (e.target.closest("a")) closeMenu(); });
+narrow.addEventListener("change", closeMenu);
 
 /* ---------- PCB traces: a few buses run in from the margins and end on vias ---------- */
 function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
@@ -102,10 +94,12 @@ let rt = 0;
 addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(drawTraces, 200); });
 
 /* ---------- footprint player ---------- */
-const fp = { list: [], i: 0, timers: [], token: 0, view: null, raf: 0, visible: false, started: false };
-const fsvg = $("#fpsvg"), fspec = $("#fpspec"), fstate = $("#fpstate"), fname = $("#fpname"), fcoord = $("#fpcoord"), fipc = $("#fpipc"), fpkgs = $("#fppkgs");
+const fp = { list: [], i: 0, timers: [], token: 0, view: null, raf: 0, visible: false, started: false, cycle: !still.matches };
+const fsvg = $("#fpsvg"), fspec = $("#fpspec"), fstate = $("#fpstate"), fname = $("#fpname"), fcoord = $("#fpcoord"), fipc = $("#fpipc"), fpkgs = $("#fppkgs"), fplay = $("#fpplay");
 const CYCLE = 9000;
 
+const ipcRow = (f) => [["Z", f?.ipc.Z], ["G", f?.ipc.G], ["X", f?.ipc.X], ["density", f?.density]]
+  .map(([k, v]) => `<div><dt>${k}</dt><dd>${typeof v === "number" ? v.toFixed(2) : v ?? "–"}</dd></div>`).join("");
 const later = (ms, fn) => { const t = fp.token; fp.timers.push(setTimeout(() => { if (t === fp.token) fn(); }, still.matches ? 0 : ms)); };
 const setView = (v) => { fp.view = v; fsvg.setAttribute("viewBox", v.map((n) => n.toFixed(3)).join(" ")); };
 function moveView(to, ms) {
@@ -183,14 +177,14 @@ function play(i) {
   fp.i = (i + fp.list.length) % fp.list.length;
   const f = fp.list[fp.i];
   $$("button", fpkgs).forEach((b, k) => {
-    b.setAttribute("aria-selected", String(k === fp.i));
+    b.setAttribute("aria-pressed", String(k === fp.i));
     const bar = b.querySelector(".bar");
     bar.getAnimations().forEach((a) => a.cancel());
-    if (k === fp.i && !still.matches) bar.animate([{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], { duration: CYCLE, easing: "linear", fill: "forwards" });
+    if (k === fp.i && fp.cycle) bar.animate([{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], { duration: CYCLE, easing: "linear", fill: "forwards" });
   });
   fname.textContent = f.name;
   fstate.textContent = "reading"; fstate.classList.remove("done");
-  fipc.innerHTML = "";
+  fipc.innerHTML = ipcRow();                          // the row keeps its height while the numbers are worked out
   solo(null); layerTo("top");
 
   // the board, at the package's scale
@@ -272,8 +266,7 @@ function play(i) {
   later(typeMs + 1700, () => nums.forEach((t) => t.classList.add("on")));
   later(typeMs + 2000, () => {
     dims.forEach((d) => d.classList.add("on"));
-    const ipc = [["Z", f.ipc.Z], ["G", f.ipc.G], ["X", f.ipc.X], ["density", f.density]];
-    fipc.innerHTML = ipc.map(([k, v]) => `<div><dt>${k}</dt><dd>${typeof v === "number" ? v.toFixed(2) : v}</dd></div>`).join("");
+    fipc.innerHTML = ipcRow(f);
     fstate.textContent = `${f.pads.length} pads · ${f.checks ? f.checks + " notes" : "checks pass"}`;
     fstate.classList.add("done");
   });
@@ -295,8 +288,14 @@ function play(i) {
       cap.classList.add("on");
     });
     later(typeMs + 5600, () => { cap.classList.remove("on"); solo(null); layerTo("top"); fo.els.forEach((el) => el.classList.remove("focus")); moveView(fp.home, 1500); });
-    later(CYCLE, () => { if (fp.visible) play(fp.i + 1); else fp.started = false; });
+    later(CYCLE, () => { if (!fp.cycle) return; if (fp.visible) play(fp.i + 1); else fp.started = false; });
   }
+}
+/** Goes round the packages on its own, or stays on one: pausing lets the drawing in progress finish. */
+function setCycle(on) {
+  fp.cycle = on;
+  fplay.textContent = on ? "pause" : "play";
+  fplay.setAttribute("aria-label", on ? "Pause: stay on this package" : "Play: go round the packages");
 }
 
 // the pointer reads out board coordinates in mm, as Altium's status bar does, and lights the pad under it
@@ -313,39 +312,47 @@ fsvg.addEventListener("pointerleave", () => $$(".pad.hot", fsvg).forEach((p) => 
 
 fetch("footprints.json").then((r) => r.json()).then((list) => {
   fp.list = list;
-  fpkgs.innerHTML = list.map((f, k) => `<button role="tab" aria-selected="false" data-k="${k}">${f.name.split("_").slice(0, /^[RC]_/.test(f.name) ? 2 : 1).join(" ")}<span class="bar"></span></button>`).join("");
-  fpkgs.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) play(+b.dataset.k); });
+  fipc.innerHTML = ipcRow();
+  fpkgs.innerHTML = list.map((f, k) => `<button type="button" aria-pressed="false" data-k="${k}">${f.name.split("_").slice(0, /^[RC]_/.test(f.name) ? 2 : 1).join(" ")}<span class="bar"></span></button>`).join("");
+  // a package someone picked stays until they press play
+  fpkgs.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { setCycle(false); play(+b.dataset.k); } });
+  fplay.hidden = still.matches;
+  fplay.addEventListener("click", () => {
+    setCycle(!fp.cycle);
+    if (fp.cycle) play(fp.i + 1); else $$(".bar", fpkgs).forEach((b) => b.getAnimations().forEach((a) => a.cancel()));
+  });
   const io = new IntersectionObserver(([e]) => {
     fp.visible = e.isIntersecting;
     if (fp.visible && !fp.started) { fp.started = true; play(fp.i); }
   }, { threshold: 0.25 });
   io.observe($(".fpwrap"));
-}).catch(() => { fstate.textContent = "footprints.json did not load"; });
+}).catch(() => { $(".fpwrap").hidden = $(".pkgrow").hidden = true; });
 
 /* ---------- model config ---------- */
-const AI = {
-  claude: `<span class="c"># ecadlib.toml: the default, the same as having no [ai] block</span>
-[ai]
-provider = <span class="s">"anthropic"</span>       <span class="c"># export ANTHROPIC_API_KEY=...</span>
-model = <span class="s">"claude-opus-5-5"</span>`,
-  openai: `[ai]
-provider = <span class="s">"openai"</span>          <span class="c"># export OPENAI_API_KEY=...</span>
-model = <span class="s">"gpt-5"</span>`,
-  openrouter: `[ai]                           <span class="c"># any model OpenRouter serves</span>
-provider = <span class="s">"openrouter"</span>      <span class="c"># export OPENROUTER_API_KEY=...</span>
-model = <span class="s">"qwen/qwen-2.5-72b-instruct"</span>`,
-  ollama: `[ai]                           <span class="c"># on this machine: free, no key, nothing leaves it</span>
-provider = <span class="s">"ollama"</span>          <span class="c"># ollama pull qwen2.5vl:7b</span>
-model = <span class="s">"qwen2.5vl:7b"</span>`,
-};
+// every model shown can read pictures, because package drawings are pictures; a comment goes above its line, where a
+// phone shows it
 const aiconf = $("#aiconf");
-const showAI = (k) => {
-  aiconf.innerHTML = AI[k];
-  aiconf.style.animation = "none"; void aiconf.offsetWidth; aiconf.style.animation = "";
-  $$(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.p === k)));
+const AI = {
+  claude: aiconf.innerHTML,
+  openai: `<span class="c"># ecadlib.toml</span>
+[ai]
+provider = "openai"
+model = "gpt-6.1-sol"`,
+  openrouter: `<span class="c"># ecadlib.toml: any model OpenRouter serves</span>
+[ai]
+provider = "openrouter"
+model = "anthropic/claude-opus-5.5"`,
+  ollama: `<span class="c"># ecadlib.toml: free, the reading stays on your PC
+# first run: ollama pull qwen2.5vl:7b</span>
+[ai]
+provider = "ollama"
+model = "qwen2.5vl:7b"`,
 };
-$$(".tabs button").forEach((b) => b.addEventListener("click", () => showAI(b.dataset.p)));
-showAI("claude");
+$$(".tabs button").forEach((b) => b.addEventListener("click", () => {
+  aiconf.innerHTML = AI[b.dataset.p];
+  aiconf.style.animation = "none"; void aiconf.offsetWidth; aiconf.style.animation = "";
+  $$(".tabs button").forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
+}));
 
 /* ---------- copy ---------- */
 $$("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
@@ -417,7 +424,8 @@ function write(el, delay = 0) {
   setTimeout(() => { el.classList.remove("writing"); el.style.animationDelay = ""; }, delay + 1400);
 }
 if (!still.matches) {
-  const SKIP = "svg, script, style, .wk-stage *, .sr, .xh, h1, h2, .reveal h1 *, .reveal h2 *";   // .xh: the hero draws itself
+  const SKIP = "svg, script, style, .wk-stage *, .sr, .xh, h1, h2, .reveal h1 *, .reveal h2 *"      // .xh: the hero draws itself
+    + (narrow.matches ? ", #sections *" : "");                                                     // a menu opens at once
   const boxes = new Set(), texts = new Set();
   $$("body *").forEach((el) => {
     if (el.closest(SKIP) || el.matches(".inkbox")) return;
@@ -450,13 +458,12 @@ if (!still.matches) {
         }
       });
   }, { rootMargin: "0px 0px -6% 0px" });
-  // the marquee draws as one strip when it arrives, not pill by pill as each slides in
-  const rail = $(".rail");
-  const inRail = (el) => rail && rail.contains(el) && el !== rail;
-  if (rail) new IntersectionObserver(([e], o) => {
-    if (!e.isIntersecting) return;
-    o.disconnect();
-    $$(".undrawn, .unwritten", rail).forEach((el, i) => { const d = Math.min(i * 60, 1200); if (el.matches(".undrawn")) inkBox(el, d); else write(el, d + 120); });
-  }).observe(rail);
-  new Set([...$$("[data-fig]"),...boxes, ...texts]).forEach((el) => { if (!inRail(el)) ink.observe(el); });
+  new Set([...$$("[data-fig]"), ...boxes, ...texts]).forEach((el) => ink.observe(el));
 }
+
+/* ---------- reveal on scroll: last, so that anything failing above leaves every section on the page ---------- */
+const seen = new IntersectionObserver((es) => es.forEach((e) => {
+  if (e.isIntersecting) { e.target.classList.add("in"); seen.unobserve(e.target); }
+}), { rootMargin: "0px 0px -8% 0px" });
+$$(".reveal").forEach((el) => { if (el.getBoundingClientRect().top < innerHeight) el.classList.add("in"); else seen.observe(el); });
+document.documentElement.classList.add("js");

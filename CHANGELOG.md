@@ -15,8 +15,21 @@ a minor release may change command-line options and file formats.
   data sheet, Table 19, lists the functions of each port pin). The report names the parts that needed it, how many of
   their names were joined, and the result without the rule, which is the one to compare with earlier runs.
 
+- **The website shows what really happens.** The front page now has the numbers of the 21 December live run (81 of 110
+  parts right, 4 built wrong and held, nearly every part a model draws waiting for a person) and of the replay of a
+  998-line BOM (727 ready), what a datasheet read cost in the December runs (44 cents a part with Claude Opus 5.5, 23
+  with Sonnet 5.6) and the order ecadlib looks for parts in. The Altium and KiCad walkthrough shows ecadlib's own words,
+  the price, the hold and the release by a person. [docs/benchmark.md](docs/benchmark.md) lists every miss of both live
+  runs, and neither the front page nor the README gives the internal test's 95 of 110 any more. The privacy page and
+  PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in crash
+  reports that only version 0.4.1 has.
+
 ### Fixed
 
+- **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
+  page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
+  moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and
+  the faint grey text of the first screen can be read.
 - A right read of a part whose exposed pad is marked Do Not Connect (LTC2942-1) is no longer called incomplete for the
   pin the symbol leaves out on purpose: it asked for another read, which costs money with an API key. A pad named for a
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
