@@ -7,6 +7,13 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Fixed
+- Datasheet page picking: pages a read needs were left out for some makers. A body width in mils ("SOIC 208-mil"), a
+  temperature or "to 5 V" is no longer taken for a pin count or package; Vishay's "Recommended Minimum Pads", Murata's
+  and ROHM's dimension headings, Microchip's "/SS" package codes, and a land figure on the page after its text are
+  found. On 179 labelled reads, those with every printed page in the first try go from 154 to 173, at the same page
+  count (5.3 pages on average).
+
 ## [0.4.2] - 2026-12-21
 
 The first release since 0.4.1, with four weeks of work from `main` (150 changes merged, PRs #281 to #441). It is

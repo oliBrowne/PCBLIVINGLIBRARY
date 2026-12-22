@@ -29,7 +29,8 @@ LADDER = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
 ROUTES = ("single", "ladder")
 
 # ---------------------------------------------------------------- page picking
-_DASH = str.maketrans({"−": "-", "–": "-", "—": "-", " ": " ", "µ": "u", "μ": "u"})   # "µTFBGA36" (ST) is uTFBGA
+_DASH = str.maketrans({"−": "-", "–": "-", "—": "-", " ": " ", "µ": "u", "μ": "u",        # "µTFBGA36" (ST) is uTFBGA
+                       "²": "2"})                     # D²PAK
 FAMILY = {  # package family words -> a canonical family (SOIC-8 / SO8 / SOP-8 are one package)
     "SOIC": "SO", "SOICW": "SO", "SOP": "SO", "SO": "SO", "PSOP": "SO", "PDSO": "SO", "SSOP": "SSOP", "QSOP": "SSOP", "TSSOP": "TSSOP",
     "HTSSOP": "TSSOP", "MSOP": "MSOP", "VSSOP": "MSOP", "TSOP": "TSOP", "SOT": "SOT", "TSOT": "SOT", "SOD": "SOD",
@@ -67,16 +68,19 @@ CATS = {
     "drawing": re.compile(r"package (outline|drawing|dimensions?|information|details)|outline dimensions?|dimensions shown in|mechanical (data|drawing|"
                           r"dimensions?)|physical dimensions?|shape (&|and) dimensions|case outline|packaging information|"
                           r"dimensions\s*(-|in)\s*(mm|millimet)|chip resistor outlines|package profile|外形尺寸|封装尺寸|"
-                          r"appearance (?:drawing|dimensions?)|外[觀观]尺寸|"
+                          r"appearance (?:drawing|(?:(?:&|and) )?dimensions?)|style (?:&|and) dimensions?|"   # Murata's headings
+                          r"package (?:type )?(?:specifications?|information)|外[觀观]尺寸|"
                           + DIM_REMARK.pattern, re.I),
     "land": re.compile(r"land pattern|board layout|etch and via\s+pattern|"
                        r"thermal (?:pad areas?|lands?)\b(?=[\s\S]{0,80}?\d\s*(?:mm|mils?)?\s*[x×]\s*\d)|"   # PowerPAD lands in
                        # prose, with a size ("Thermal Land 299 mils x 510 mils", OPA569DWP p19), not layout advice
-                       r"recommended (footprint|land|pcb|solder|pad)|(suggested|recommended) pad layout|"
-                       r"soldering footprint|solder lands|\bfootprint\b|pad layout|soldering pad|焊盘|"
+                       r"recommended (footprint|land|pcb|solder|pad)|recommended minimum pads?|"   # Vishay
+                       r"(?:standard|recommended|reference) land dimensions?|(suggested|recommended) pad layout|"
+                       r"soldering footprint|solder lands|(?<!small )(?<!smallest )(?<!compact )(?<!tiny )(?<!profile )\bfootprint\b|"
+                       r"pad layout|soldering pad|焊盘|"
                        r"recommended\s+(?:pcb\s+)?mounting\s+pads?", re.I),   # Panasonic (AQY282GS)
     "pinout": re.compile(r"pin (configurations?|functions?|descriptions?|assignments?|definitions?)|pinning information|"
-                         r"\bpinouts?\b|terminal functions?|terminal configuration|signal descriptions?|"   # TI MSP430:
+                         r"\bpinouts?\b|\d-pin diagrams?|lead assignments?|terminal functions?|terminal configuration|signal descriptions?|"   # TI MSP430:
                          r"\(top view\)|top view|引脚", re.I),     # "Table 7-1. Signal Descriptions", the ball-name table
     "ordering": re.compile(r"ordering information|order(ing)? code|orderable|package option addendum|device comparison|"
                            r"ordering|part number|订购|订货", re.I)}
@@ -86,6 +90,8 @@ TABLE = {"drawing": re.compile(r"\b(min\.?|minimum)\b[\s\S]{0,80}\b(max\.?|maxim
                                                                                   # NAME NO." (TI's terminal tables)
 _SPACES = re.compile(r"[ \t\u00a0]{2,}")
 CAPTION = re.compile(r"package\s+(?:name|outline|drawing|dimensions?)|\boutline\b", re.I)
+DIM_HEADING = re.compile(r"^[^\w\n]{0,4}(?:\d{1,2}[.)]? )?(?:ll)?dimensions[ \t]*$", re.I | re.M)   # a drawing page headed
+DIM_HEADING_MAX = 1200                                # only "Dimensions" (ROHM RV1C001ZP p10; "ll" is its bullet): short text
 DSBGA_BOX = re.compile(r"\bD\s*:\s*Max\s*=[\s\S]{0,160}?\bE\s*:\s*Max\s*=[\s\S]{0,160}?\d\.\d+\s*mm,?\s*Min\s*=", re.I)
                                                       # "D: Max = \nE: Max = \n3.036 mm, Min = \n..." (the values may follow)
 DIM_SYMS = re.compile(r"(?<![A-Za-z0-9])(A1|A2|D1|E1|D2|E2)(?![A-Za-z0-9])")
@@ -93,7 +99,7 @@ NOISE = re.compile(r"tape and reel|reel dimensions|carrier tape|package material
                    r"important notice|tape dimensions|stencil design", re.I)
 STOP = {"ACTIVE", "NRND", "OBSOLETE", "ROHS", "GREEN", "LEVEL", "TAPE", "REEL", "TUBE", "TRAY", "TBD", "YES", "NO",
         "PB", "FREE", "MSL", "LIFEBUY", "PREVIEW", "NIPDAU", "SNAGCU", "SN", "CU", "AU", "MM", "MAX", "MIN", "TYP", "UNIT",
-        "PCS", "QTY", "PART", "NUMBER", "DEVICE", "PACKAGE", "PINS", "PIN", "TYPE", "TEMP", "RANGE"}
+        "PCS", "QTY", "LF", "TR", "PART", "NUMBER", "DEVICE", "PACKAGE", "PINS", "PIN", "TYPE", "TEMP", "RANGE"}
 
 
 # a drawing page that also holds the reel box: ROHM's "Physical Dimension Tape and Reel Information" (BDxxKA5 p13,
@@ -192,12 +198,21 @@ def outline_counts(text):
     return out
 
 
+# numbers that are no pin count: a body width in mils ("8-Pin SOIC 208-mil", "JEDEC 208MIL BROAD": Winbond's and ISSI's
+# drawing pages were read as a 208-pin package and left out, W25Q64JVSSIQ and IS25LP128F, 2026-12-22) and a temperature
+# ("8-LEAD PLASTIC MSOP -40 \u00b0C to 85 \u00b0C" was a 40-pin MSOP: LTC6655's own drawing, "8-Lead MSOP", was another package's)
+_NOT_COUNT = re.compile(r"(?<![\d.])\d{3}\s?-?\s?MILS?\b|[-+\u00b1]?\s?\d{1,3}\s?[\u00b0\u00ba\u02da]\s?[CF]?|"
+                        r"(?<![A-Z0-9])-\s?\d{2}(?=\s?C?\s(?:TO|~)\s?\+?\s?\d)")
+_WORD_TO = re.compile(r"\bto(?=\s?[-+]?\s?\d)")       # "2.7 to 5 V" is no TO-5
+
+
 def package_tokens(text):
     """'SOIC-8_3.9x4.9mm' -> {'SO8'}, 'SOT-223-3_TabPin2' -> {'SOT223'}, 'LQFP-32_7x7mm' -> {'QFP32'}; a family
     without a number ('WSON') gives the family alone, unless the text also numbers it ("LQFP144, 144-lead LQFP" is
     QFP144 only: a family-only token would match every other LQFP)."""
     out = set()
-    up = re.sub(r"BALL[\s-]*GRID[\s-]*ARRAY", "BGA", norm_text(text).upper())   # "256-Pin Micro FineLine Ball-Grid Array"
+    up = _NOT_COUNT.sub(" ", _WORD_TO.sub("~", norm_text(text)).upper())
+    up = re.sub(r"BALL[\s-]*GRID[\s-]*ARRAY", "BGA", up)   # "256-Pin Micro FineLine Ball-Grid Array"
     up = _IPC_NAME.sub(_ipc_pins, up)
     counted = {}                                      # "64-PIN LQFP": the count before the family (SAM E70 bookmarks)
     for m in _COUNT_FAM_RX.finditer(up):
@@ -295,6 +310,40 @@ def mpn_tail_codes(texts, part):
         if any(rx.search(norm_text(t).upper()) for t in texts or []):
             return {c}
     return set()
+
+
+MPN_SLASH = re.compile(r"/([A-Z]{2,3})$")              # Microchip: PIC16F18446-I/SS, MCP6001T-I/OT
+
+
+def slash_code(texts, part):
+    """Microchip's package code after the MPN's slash and the package its drawing heading prints for it: "20-Lead
+    Plastic Shrink Small Outline (SS) - 5.30 mm Body [SSOP]" -> ({'SS'}, {'SSOP'}) for PIC16F18446-I/SS (2026-12-22:
+    the ordering page spells the package out only as a key, so the SOIC's land pattern was sent for the SSOP, and the
+    "20-Pin PDIP, SOIC, SSOP" pin diagram was not). No package when the headings give several; (set(), set()) when
+    none prints the code."""
+    m = MPN_SLASH.search(re.sub(r"\s+", "", str(part or "")).upper())
+    if not m:
+        return set(), set()
+    rx = re.compile(rf"\bLead\b[^\n]{{0,80}}\((?:[A-Z0-9]{{1,4}}, ?)?{m.group(1)}\)", re.I)
+    heads = [ln for t in texts or [] for ln in (t or "").splitlines() if rx.search(ln)]
+    toks = {frozenset(package_tokens(ln)) for ln in heads} - {frozenset()}
+    return ({m.group(1)} if heads else set()), (set(next(iter(toks))) if len(toks) == 1 else set())
+
+
+def ordering_counts(texts, part):
+    """The outline lead counts the ordering lines give this part: on its own line, or in the heading above it
+    ("SOT-23-5 -40 to +85C" over "AP2125K-3.3TRG1 GCG 3000/Tape & Reel": {'SOT23': {5}}; the SOT-23-3 land was sent
+    for it, 2026-12-22). {} when two lines disagree."""
+    vs, got = mpn_variants(part), []
+    for t in texts if vs else ():
+        last = {}
+        for ln in norm_text(t).upper().splitlines():
+            here = outline_counts(ln)
+            if any(re.search(rf"(?<![A-Z0-9]){re.escape(v)}(?![A-Z0-9])", ln) for v in vs) and (here or last):
+                got.append(here or last)
+            if here or package_tokens(ln):
+                last = here
+    return got[0] if got and all(g == got[0] for g in got) else {}
 
 
 def ordering_codes(texts, part):
@@ -742,8 +791,10 @@ def page_scores(texts, part=None, package=None, marks=None):
     desig |= {c for c in codes if re.fullmatch(r"[A-Z]{1,4}", c)}   # "TXB0101YZP": YZP on the line naming the part
     ktoks, key, sizes = ordering_key(texts, part, hint | otoks)
     if not (codes or desig or otoks or ktoks):        # no ordering line for the part: its MPN's own package letters
-        codes = mpn_tail_codes(texts, part)
-    hint_n = outline_counts(package or "")            # "SOT-23-3": the outline's lead count, which its token drops
+        codes, otoks = slash_code(texts, part)
+        codes = codes or mpn_tail_codes(texts, part)
+    hint_n = outline_counts(package or "") or (ordering_counts(texts, part) if not hint else {})   # "SOT-23-3": the
+                                                      # outline's lead count, which its token drops
     otoks = _agree(hint, otoks, set(re.findall(r"\d+", package or "")))   # ("SOIC-14-16": 14 pins, 16 body; the
     own = hint | otoks | ktoks                        # ordering key is decoded from the MPN itself: it stays)
     own_counts = {int(n_) for t in own for _, n_ in [_fam_n(t)] if n_}   # pin counts (SOT23's 23 is its name)
@@ -765,6 +816,8 @@ def page_scores(texts, part=None, package=None, marks=None):
         if s["drawing"] and all(DIM_REMARK.fullmatch(m_.group(0)) for m_ in CATS["drawing"].finditer(one)):
             # the dimension remark alone counts once, and not on a tape, reel or reliability page, which prints it too
             s["drawing"] = 0 if NOT_DRAWING.search(t) else 3
+        if not s["drawing"] and len(t) < DIM_HEADING_MAX and DIM_HEADING.search(t) and not NOT_DRAWING.search(t):
+            s["drawing"] = 3
         for c, rx in TABLE.items():
             if rx.search(t) and (c != "drawing" or (DIM_SYMS.search(t) and re.search(r"\bmm\b|millimet|\binch", t, re.I))):
                 s[c] += 2                             # a dimension table: min/max with A1/D1/E1/b/e and a length unit
@@ -837,7 +890,9 @@ def page_scores(texts, part=None, package=None, marks=None):
                 running = _running_words(texts)
             left = [w for w in _words(t) if w not in running]
             s["blank"] = bool(running) and len("".join(left)) < 30
-        if s["solo"] and not any(s[c] for c in CATS) and CAPTION.search(t) and any(re.search(r"\d", x) for x in ptoks):
+        if s["solo"] and not any(s[c] for c in CATS) and CAPTION.search(t) and (
+                any(re.search(r"\d", x) for x in ptoks) or _COUNT_RX.search(t)):   # ("8-PIN JEDEC 208MIL BROAD SMALL
+            # OUTLINE INTEGRATED CIRCUIT (SOIC) PACKAGE (B)": IS25LP128F p176, an image under that caption)
             if boiler is None:
                 boiler = _boilerplate(texts)
             body = "\n".join(ln for ln in t.splitlines() if _line_key(ln) not in boiler).strip()
@@ -903,10 +958,17 @@ def _rank(s, cat):
     return v
 
 
+_DRAWN_PINS = re.compile(r"top view|(?:functional|connection|schematic|marking) diagram|\bschematic\b", re.I)
+OTHER_MAX = 3               # drawing / land pages of an unmatched package sent when no page names this part's
 TIED_IMAGES = 3             # more image-only drawing pages sent when they tie with the best one
 PIN_TABLE_EXTRA = 6         # pages a "(continued)" pin table may run past the page budget
 _TABLE_NO = re.compile(r"\bTable\s+(\d+(?:[-.]\d+)?)\.?\s", re.I)
 _CAPTION_CONT = re.compile(r"\bTable\s+(\d+(?:[-.]\d+)?)\.?\s[^\n]{0,120}?(?:\bcontinued\b|\(cont(?:\.|inued)?\))", re.I)
+
+
+def _prints_dims(t):
+    """The page prints dimensions: at least six decimal numbers (a drawing's or its table's), never a list of names."""
+    return len(DIM_NUM.findall(norm_text(t or ""))) >= 6
 
 
 def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
@@ -947,6 +1009,21 @@ def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
                 for i in [i for i in cands if i != best[cat] and rows[i]["blank"] and
                           (_rank(rows[i], cat), total(i)) == key][:TIED_IMAGES]:
                     add(i, "drawing (image-only, tied)")
+    d = best.get("drawing")
+    if d is None:
+        # every drawing names a package the part's own lines do not (MP1584EN-LF-Z: "SOIC8E" on page 17, "EN" in the
+        # ordering text): a few are sent rather than no drawing at all
+        alt = [i for i, r in enumerate(rows) if r["other"] and not r["toc"] and not r["noise"] and r["drawing"] >= 3 and
+               _prints_dims(texts[i])]
+        if len(alt) <= OTHER_MAX:
+            for i in alt:
+                add(i, "drawing (names another package; no page draws this one)")
+    j = best["land"] + 1 if "land" in best else len(rows)   # the land's heading and text on one page, its figure on the
+    if j < len(rows) and rows[j]["land"] and not rows[j]["other"] and not rows[j]["noise"] and \
+            len((texts[j] or "").strip()) < 700 and len(DIM_NUM.findall(texts[j] or "")) >= 4:   # next (MPXV7002DP)
+        add(j, "land (its figure)")
+    if "pinout" not in best and _DRAWN_PINS.search(texts[0] or ""):
+        add(0, "first page (no pin page found)")      # discretes draw their pin-out there (CSD17578Q3A, ESDA6V1L)
     pins_own = [i for i in range(len(rows)) if rows[i]["own"] and _rank(rows[i], "pinout") > 0 and i != best.get("pinout")]
     if pins_own:                                      # a second pin page naming this package (pinout figure + pin table)
         add(max(pins_own, key=lambda i: (rows[i]["solo"], _rank(rows[i], "pinout"), -i)), "pinout (this package)")
