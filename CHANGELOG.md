@@ -34,6 +34,8 @@ a minor release may change command-line options and file formats.
   paragraph and the buttons by themselves, and the menu of the sections scrolls when it is taller than the window.
 - The website's headline stays where it first appears. On a slow connection it jumped up by the height of the header as soon
   as the opening's script had loaded. In high contrast mode the chosen button of a group can be told from the others.
+- `/keys/`, `/privacy/` and `/terms/`, with a slash at the end, showed the website's pages without any style. They lead to the
+  right page now.
 - **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
   page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
   moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and

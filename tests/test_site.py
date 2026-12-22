@@ -201,6 +201,13 @@ def test_pages_keep_to_the_security_policy():
         assert not away, f"{f.name} loads from another host: {sorted(away)}"
 
 
+def test_a_page_has_one_address():
+    """The pages load site.css and theme.js from beside themselves. Without trailingSlash Vercel serves /keys/ as well as
+    /keys, and there both files are missing: the page came without any style."""
+    conf = json.loads((SITE.parent / "vercel.json").read_text(encoding="utf-8"))
+    assert conf["cleanUrls"] is True and conf["trailingSlash"] is False
+
+
 def test_sitemap_lists_every_page():
     """Search engines find the pages through robots.txt and sitemap.xml: a new page has to be added to it. Each page names
     its own address as the one to show."""
