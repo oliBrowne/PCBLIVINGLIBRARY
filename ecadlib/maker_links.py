@@ -125,7 +125,7 @@ def _omron(s):
 # JST's series sheets: the series as the part number writes it (after "B" or "P" and the number of contacts) -> its
 # file. SRSS (SH), ZR (ZH) and the like are how a board part of that series is ordered. Each is in the links KiCad's own
 # JST footprints give (kicad-footprints 9.0.6; ZR in the part search's too, as eZR). Listed one by one: an unlisted series is no guess
-_JST = {"PH": "ePH", "EH": "eEH", "XH": "eXH", "GH": "eGH", "GHS": "eGH", "PHD": "ePHD", "PHDSS": "ePHD", "ZR": "eZR eZH",
+_JST = {"PH": "ePH", "EH": "eEH", "XH": "eXH", "GH": "eGH", "GHS": "eGH", "PHD": "ePHD", "PHDSS": "ePHD", "ZR": "eZH eZR",
         "VH": "eVH", "SRSS": "eSH", "SURS": "eSUR", "SHLS": "eSHL", "ACHSS": "eACH", "ZESS": "eZE", "ZESK": "eZE",
         "PUDSS": "ePUD", "JWPF": "eJWPF1", "NV": "eNV", "SFHRS": "eSFH", "LEASS": "eLEA", "AUHKS": "eAUH", "XAGKS": "eXAG"}
 
@@ -148,14 +148,14 @@ def _gct(s):
 
 
 def _allegro(s):
-    m = re.match(r"(?:ACS|A)\d{3,5}(?=[A-Z]|$)", s)       # ACS758LCB-100U-PFF-T -> ACS758
-    return [m.group()] if m else []
+    m = re.match(r"((?:ACS|A)\d{3,5})(KMA)?(?=[A-Z]|$)", s)       # ACS758LCB-100U-PFF-T -> ACS758
+    return [m.group()] if m else []                       # the KMA package has its own sheet: ACS724KMATR-12AB-T
 
 
 def _espressif(s):
     """A module's number without its flash and PSRAM (ESP32-C3-WROOM-02-N4), a chip's without its own (ESP32-S3FH4R2)."""
     base = re.sub(r"-[NH]\d+[A-Z0-9]*$", "", s)
-    chip = re.match(r"ESP32-(?:S\d|C\d)(?=[A-Z0-9]*$)", base)
+    chip = re.match(r"ESP32-(?:S\d|C\d)(?=(?:[FHNR][A-Z0-9]*)?$)", base)
     return [chip.group()] if chip else [base] if re.match(r"ESP32-.*(?:WROOM|MINI|WROVER)", base) else []
 
 
