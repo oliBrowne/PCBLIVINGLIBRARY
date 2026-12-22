@@ -144,14 +144,28 @@ def synth_answer(case, ref, table=None):
     return _complete(ext, D.output_schema())
 
 
+def _check_dims(p, names):
+    """The first answer's dimensions as the second read gives them: one named record each, the numbers as printed text."""
+    out = []
+    for name in names:
+        v = p
+        for key in name.split("."):
+            v = v.get(key) if isinstance(v, dict) else None
+        if isinstance(v, (int, float)):                    # (a bare number: the pitch)
+            v = {"nom": v, "unit": "mm"}
+        if isinstance(v, dict) and any(v.get(k) is not None for k in ("min", "nom", "max")):
+            out.append({"name": name, "label": v.get("label") or "", "unit": v.get("unit") or "mm",
+                        **{k: "" if v.get(k) is None else str(v[k]) for k in ("min", "nom", "max")}})
+    return out
+
+
 def synth_check(ext):
     """The perfect answer to the cross-check's second read (ecadlib.crosscheck: only the critical numbers and the pins),
     from the same drawing as the first answer: same dimensions, same pin count (a pad table's own convention), same pins."""
     from .. import crosscheck as CC
     p = ext["package"]
-    pkg = {k: copy.deepcopy(p.get(k)) for k in ("name", "package_type", "pin_count", "pitch", "body_length", "body_width",
-                                                 "lead_span", "exposed_pad")}
-    pkg["unresolved"] = []
+    pkg = {k: copy.deepcopy(p.get(k)) for k in ("name", "package_type", "pin_count")}
+    pkg.update(dims=_check_dims(p, CC.CHECK_DIMS), unresolved=[])
     chk = {"package": pkg, "pins": [{"num": q["num"], "name": q["name"]} for q in ext["pins"]], "embedded_instructions": []}
     return _complete(chk, CC.output_schema())
 
