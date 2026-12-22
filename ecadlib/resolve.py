@@ -453,9 +453,10 @@ def _name_scores(item, kind, src):
 
 def no_candidate(item, kind):
     """What a person reads when nothing has evidence: what to give so that ecadlib can find or draw the part."""
+    from .altium365 import mpn_of
     has = "number, series or package" if kind == "footprint" else "number or series"
-    return (f"No good {kind} candidate: no library name has this part's {has}. Give the full part number or the datasheet "
-            f"in the BOM, then fill the library again.")
+    give = "a link to its datasheet" if mpn_of({"parameters": item.get("parameters")}) else "its part number"
+    return f"No good {kind} candidate: no library name has this part's {has}. Add {give} to the BOM line, then run again."
 
 
 def _generic_connectors(n):

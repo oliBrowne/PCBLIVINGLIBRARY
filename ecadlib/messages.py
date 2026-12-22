@@ -353,12 +353,16 @@ CODES = {
     # a BOM line to correct: the part is right only once the line is, so the next step is never "release it anyway"
     # (audit 2026-12-21, U9: 2,335 held parts of real BOMs were told so). bom_triage and altium_export write them as
     # `verify: BOM line REFS: ...`, the release check as `fields: ...`; bom.fix_line, further down, takes the rest
-    "bom.unread_column": ("The BOM line[ {refs}] has no part number, but its column {col} holds {cell}, which looks like "
-                          "one. That column is not read.",
-                          "If it is the part number, copy it into the MPN column. If that column holds your values, put "
-                          "value = {col} under bom.columns in ecadlib.toml. If neither, empty the cell. Then run again.",
+    "bom.unread_column": ("{line} no part number, but {its} column {col} holds {cell}, which looks like one. ecadlib does not "
+                          "read that column.",
+                          "If it is the part number, copy it into the MPN column; if the BOM has none, rename that column to "
+                          "MPN. If it is not, give the line its part number or empty the cell. Then run again.",
                           [_LINE + r": the line has no part number, and the column (?P<col>" + _CELL + r") holds (?P<cell>"
                            + _CELL + r")"]),
+    "bom.header_one_cell": ("The header of the BOM is one cell, but its rows have {n}: the header is not separated like the rows.",
+                            "Put the same separator (a tab, comma or semicolon) between the names in the header, then run "
+                            "again.",
+                            [_LINE + r": row \d+ has (?P<n>\d+) cells but the header has 1\b"]),
     "bom.row_shifted": ("Row {row} of the BOM[ ({refs})] has {n} cells but the header has {h}, so its cells are in the wrong "
                         "columns.",
                         "Correct that row (a comma inside a cell needs quotes around the cell), then run again.",
@@ -373,13 +377,13 @@ CODES = {
                          "Make the lines agree, or give each its own part number. Then run again.",
                          [_LINE + r" are one part (?P<mpn>.+?) (?:but differ \((?P<cells>.+)\): fix the BOM|on two "
                           r"footprints \((?P<lands>.+)\): give the lines)"]),
-    "bom.word_unread": ("The BOM line[ {refs}] has no part number, and its {where} says {word}, so it may not be a plain "
-                        "chip {kind}.",
-                        "Add the part number to the BOM line[, or take {out} out if it is a plain chip]. Then run again.",
+    "bom.word_unread": ("{line} no part number, and {its} {where} says {word}, so it may not be a plain chip {kind}.",
+                        "Add the part number to the BOM line[, or take {out} out if it is a plain chip][, or write its value "
+                        "({value}) if it is a plain chip]. Then run again.",
                         [_NO_NUMBER + r"the BOM line's (?P<where>[^'\"]+?) (?P<cell>" + _CELL + r") says (?P<word>" + _CELL
                          + r"), which is not read as part of a plain two-pad chip (?P<kind>\w+).*?"
                          r"(?P<out>, or take the word out|$)"]),
-    "bom.not_plain_chip": ("The BOM line[ {refs}] has no part number. Only a plain chip resistor or capacitor can do "
+    "bom.not_plain_chip": ("{line} no part number. Only a plain chip resistor or capacitor can do "
                            "without one, and {why}.",
                            "Add the part number to the BOM line, then run again.",
                            [_NO_NUMBER + r"(?P<why>.+?)(?:: not a plain two-pad chip \w+)?[:;] (?:with no part number|give "
@@ -391,7 +395,7 @@ CODES = {
     "fields.no_value": ("{field} is empty, so the placed part would show no value.",
                         "Fill in the {field} on the BOM line (add a {field} column if there is none), then run again.",
                         [r"^fields: (?P<field>.+?) is empty: the part's Comment shows it"]),
-    "fields.fix_value": ("{what}.", "{do}, then run again.",
+    "fields.fix_value": ("{what}.", "{do}, then run again[ ({chip})].",
                          [r"^fields: (?P<what>(?:Value|Manufacturer Part Number) .+?): (?:.*; )?(?P<do>write the value in "
                           r"the BOM.*|fix the BOM (?:line|cell))$"]),
     "fields.bad_name": ("Altium cannot store the name {name}: it has {chars}.",
@@ -651,10 +655,10 @@ CODES = {
                       [r"^(?:verify: )?(?:this part (?:came from the shared store|was released because a shared store "
                        r"record agreed with it)|shared store\b|footprint: the BOM names \S+(?: \(\d+ pins\))? but the "
                        r"shared store's record)"]),
-    "bom.one_of_lines": ("The BOM line[ {refs}] has no part number, and {detail}.", "Correct the BOM line, then run again.",
+    "bom.one_of_lines": ("{line} no part number, and {detail}.", "Correct the BOM line, then run again.",
                          [r"^verify: BOM line (?P<refs>.+?) is one of \d+ lines with no part number built as one part .+?, "
                           r"and (?P<detail>.+?)\.?$"]),
-    "bom.fix_line": ("The BOM line[ {refs}] has to be corrected: {detail}.", "Correct the BOM line, then run again.",
+    "bom.fix_line": ("{line} to be corrected: {detail}.", "Correct the BOM line, then run again.",
                      [_LINE + r": (?P<detail>.+?)\.?$", r"^verify: (?P<detail>BOM lines? .+?|.+; (?:fix the BOM|write it "
                       r"in the description).*?)\.?$"]),
     # any other `verify` note, after the specific ones above (some of them come as verify notes too)
@@ -729,35 +733,54 @@ TRIED = {"files.no_symbol": ("There is no symbol for this part yet: the datashee
 # files.no_symbol / files.no_footprint / fields.no_description with their cause, when the part's other reasons or its plan
 # item know it (explain_all): most parts without a symbol have no part number to look one up with (audit 2026-12-21, U9)
 NO_NUMBER = ("fields.no_part_number", "bom.unread_column", "bom.word_unread", "bom.not_plain_chip")
+NO_NUMBER_RAW = ("fields: Manufacturer Part Number is empty", "fields: MPN is empty")
+_NAME_IT = "write a standard package (SOT-23, SOIC-8, 0603) or KiCad's name of the footprint on the BOM line"
+ROOT = ("bom.header_one_cell", "bom.row_shifted", "bom.unread_column")     # said first: the others may follow from them
+ONE_LINE = ("bom.unread_column", "bom.word_unread", "bom.not_plain_chip", "bom.one_of_lines", "bom.fix_line")   # each is
+#                                                                                 written once per BOM line (explain_all)
 BECAUSE = {"files.no_symbol": ("There is no symbol yet: without a part number there is nothing to look one up with.",
                                "Add the part number to the BOM line, then run again; or pick a symbol yourself."),
            "fields.no_description": ("The description is empty: without a part number none can be looked up.",
                                      "Add the part number to the BOM line, then run again; or type a description there."),
+           "bom.unread_column": ("{line} no part number and no value, but {its} column {col} holds {cell}. ecadlib does not read "
+                                 "that column.",
+                                 "If that column holds your values, rename it to Value[ (or put value = {named} under "
+                                 "bom.columns in ecadlib.toml)]. If it holds part numbers, rename it to MPN. Then run again."),
            "files.no_footprint": ("There is no footprint yet: the BOM line names none that ecadlib knows.",
-                                  "Write the package on the BOM line (SOT-23, SOIC-8, 0603), then run again; or pick a "
-                                  "footprint yourself."),
+                                  f"W{_NAME_IT[1:]}, then run again; or pick a footprint yourself."),
            "footprint named": ("There is no footprint yet: ecadlib does not know {fp}, the one the BOM line names.",
-                               "Write the package on the BOM line (SOT-23, SOIC-8, 0603), then run again; or pick a "
-                               "footprint yourself."),
+                               f"W{_NAME_IT[1:]}, then run again; or pick a footprint yourself."),
            "footprint of a library": ("There is no footprint yet: {fp}, the one the BOM line names, is in no library "
                                       "ecadlib searched.",
-                                      "If the library is your own, add it to `libs` under setup in ecadlib.toml. If not, "
-                                      "write the package on the BOM line (SOT-23, SOIC-8, 0603). Then run again."),
+                                      "If the library is your own, name its folder on the setup page (`ecadlib setup`) or with "
+                                      f"--lib. If not, {_NAME_IT}. Then run again; or pick a footprint yourself."),
            "footprint of a package": ("There is no footprint yet: the BOM line says {fp}, but that alone does not tell "
                                       "ecadlib which footprint this part needs.",
                                       "Say on the BOM line what the part is (its value or its part number), then run again; "
-                                      "or pick a footprint yourself.")}
+                                      "or pick a footprint yourself."),
+           "fields.no_value": ("The Value on the BOM line is {value}, which says no value.",
+                               "Write the value there, then run again.")}
+# a missing symbol or footprint of a part that has a number: how its datasheet gets read, by what the run noted on it
+# (librarian.tried); the first that fits
+HOW_TO_READ = (("datasheet: no datasheet URL known", "Add a link to its datasheet in a BOM column named Datasheet and run again, "
+                "so that ecadlib can {make} one from it"),
+               ("needs datasheet reader (no API key)", "Set up datasheet reading (`ecadlib setup`: with an AI key, or free with an "
+                "AI assistant you already use) and run again, so that ecadlib can {make} one"),
+               ("--offline: datasheet not read", "Run again without --offline, so that ecadlib can read its datasheet and {make} one"),
+               ("waiting for your OK to read it with AI", "Press Read with AI (it shows the cost first), so that ecadlib can "
+                "{make} one from its datasheet"),
+               ("", "Have ecadlib read its datasheet and {make} one"))
 # the same three when the BOM line has a distributor's order number: the part search is asked by it, so it gave nothing
 BY_ORDER = {"fields.no_part_number": ("There is no manufacturer part number, and none was found by the order number (LCSC, "
                                       "DigiKey, Mouser) on the BOM line.",
-                                      "Run again when the part search answers, or add the maker's part number to the BOM "
-                                      "line in a column named MPN."),
+                                      "Check the order number and run again (the part search may not have answered), or add the "
+                                      "maker's part number to the BOM line in a column named MPN."),
             "files.no_symbol": ("There is no symbol yet: nothing was found by the order number on the BOM line.",
-                                "Run again when the part search answers, or add the part number to the BOM line; or pick a "
+                                "Check the order number and run again, or add the part number to the BOM line; or pick a "
                                 "symbol yourself."),
             "fields.no_description": ("The description is empty: nothing was found by the order number on the BOM line.",
-                                      "Run again when the part search answers, or add the part number to the BOM line; or "
-                                      "type a description there.")}
+                                      "Check the order number and run again, or add the part number to the BOM line; or type a "
+                                      "description there.")}
 
 
 def held(code, **values):
@@ -767,21 +790,30 @@ def held(code, **values):
     return fill(text, values), fill(fix, values)
 
 
+def _one_by_one(text):
+    """The designators of a BOM line one by one ("C1,C4" -> C1, C4); words that are no list of them stay whole."""
+    refs = [r for r in re.split(r"[\s,;]+", str(text or "")) if r]
+    return refs if all(re.fullmatch(r"[A-Za-z_]+\d\S*", r) for r in refs) else [str(text).strip()]
+
+
 def _refs(text):
     """The designators of a BOM line (or of two, "C1 C2 and C7"), short enough to find it by: "C1, C2, C3 (and 43 more)";
     '' for a line that has none ("?")."""
     out = []
     for line in str(text or "").split(" and "):
-        refs = [r for r in re.split(r"[\s,;]+", line) if r]
-        if len(refs) > 4 and all(re.fullmatch(r"[A-Za-z_]+\d\S*", r) for r in refs):
-            line = f"{', '.join(refs[:3])} (and {len(refs) - 3} more)"
+        refs = _one_by_one(line)
+        line = f"{', '.join(refs[:3])} (and {len(refs) - 3} more)" if len(refs) > 4 else ", ".join(refs)
         out.append(line if len(line) <= 60 else line[:57].rstrip() + "...")
     return "" if set(out) <= {"", "?"} else " and ".join(out)
 
 
 def _bom_line(code, v):
-    """The words of a BOM line's hold (bom.*): short designators, the first two differences, whole phrases for the cases."""
+    """The words of a BOM line's hold (bom.*): short designators, the first two differences, whole phrases for the cases.
+    lines: how many BOM lines are held for it (explain_all says it once for all of them)."""
     v["refs"] = _refs(v.get("refs"))
+    many = v.get("lines", 1) > 1
+    v["line"] = f"The BOM line{'s' if many else ''}{' ' * bool(v['refs'])}{v['refs']} {'have' if many else 'has'}"
+    v["its"] = "their" if many else "its"
     if code in ("bom.described_differently", "bom.lines_differ"):
         said = str(v.get("differ") or v.get("cells") or v.get("lands") or "?")
         two = re.findall(r"([^;'\"]*)(" + _CELL + r") vs (" + _CELL + r")", said)
@@ -792,6 +824,9 @@ def _bom_line(code, v):
     elif code == "bom.word_unread":
         whole = v.get("where") == "Value" and v.get("word") == v.get("cell")      # (an empty Value is held too)
         v["out"] = v.get("word") if v.get("out") and not whole else None
+        v["value"] = {"resistor": "10k", "capacitor": "100nF", "inductor": "10uH"}.get(v.get("kind")) if whole else None
+    elif code == "bom.unread_column":
+        v["named"], v["col"] = ("", "without a name") if v.get("col") == "''" else (v.get("col"),) * 2
     elif code == "bom.not_plain_chip":
         why = re.sub(r" \(another symbol, such as [^)]*\)", "", str(v.get("why") or "?"))
         why = re.sub(r"^(the BOM line says " + _CELL + r") \(.*\): a capacitor with a \+ side.*", r"\1, so it has a + side", why)
@@ -819,6 +854,7 @@ def _derive(code, v):
         v["how"] = _match_words(code, str(v.get("how") or "name"))
     elif code == "fields.fix_value":
         v["do"] = str(v.get("do") or "?")[:1].upper() + str(v.get("do") or "?")[1:]
+        v["chip"] = "a plain chip with a value needs no part number" if v["do"].startswith("Write the value") else ""
     elif code == "fields.bad_name":
         v["chars"] = f"the character{'s' if len(str(v['bad'])) > 3 else ''} {v['bad']} in it" if v.get("bad") else \
             "a line break or a tab in it"
@@ -890,9 +926,8 @@ def _crosscheck_detail(detail):
     return v
 
 
-def explain(reason):
-    """A raw reason string (plan.json hold_reasons, librarian review lines, verify notes) -> {code, text, fix, note,
-    raw}. Never raises; unmatched text gets code "other" and is shown as written (cleaned)."""
+def _read(reason):
+    """A raw reason string -> its code, the values its pattern finds, the note, the raw string."""
     raw = str(reason or "").strip()
     note = ""
     m = OVERRIDE.search(raw)
@@ -902,12 +937,19 @@ def explain(reason):
     for code, rx in _COMPILED:
         hit = rx.search(body)
         if hit:
-            values = {k: v for k, v in hit.groupdict().items() if v is not None}
-            text, fix = held(code, **values)
-            return {"code": code, "text": clean(text), "fix": fix, "note": note, "raw": raw}
-    detail = re.sub(r"^[a-z0-9_]+: ", "", body)
-    text, fix = held("other", detail=clean(detail))
-    return {"code": "other", "text": text, "fix": fix, "note": note, "raw": raw}
+            return code, {k: v for k, v in hit.groupdict().items() if v is not None}, note, raw
+    return "other", {"detail": clean(re.sub(r"^[a-z0-9_]+: ", "", body))}, note, raw
+
+
+def _said(code, values, note, raw):
+    text, fix = held(code, **values)
+    return {"code": code, "text": clean(text), "fix": fix, "note": note, "raw": raw}
+
+
+def explain(reason):
+    """A raw reason string (plan.json hold_reasons, librarian review lines, verify notes) -> {code, text, fix, note,
+    raw}. Never raises; unmatched text gets code "other" and is shown as written (cleaned)."""
+    return _said(*_read(reason))
 
 
 def _bom_footprint(item):
@@ -921,10 +963,15 @@ def _bom_footprint(item):
     return None
 
 
-def _order_number(item):
-    """The distributor's order number the item's BOM line gives (LCSC C129366), or ''."""
+def _field(item, name):
+    """A plan item's parameter, '' when it has none."""
     return next((str(p.get("value") or "").strip() for p in (item or {}).get("parameters") or []
-                 if isinstance(p, dict) and p.get("name") == "Supplier Part Number 1"), "")
+                 if isinstance(p, dict) and p.get("name") == name), "")
+
+
+def _how_to_read(item, make):
+    tried = " ".join(str(t) for t in ((item or {}).get("librarian") or {}).get("tried") or [])
+    return next(how for said, how in HOW_TO_READ if said in tried).replace("{make}", make)
 
 
 def _package_name(text):
@@ -933,37 +980,55 @@ def _package_name(text):
     return bool(SP.chip_size(text) or any(SP.named_package(text)) or any(SP.ic_package(text, defaults=False)))
 
 
-def _because(e, codes, item):
-    """An explained missing symbol, footprint or description, with its cause when it is known (BECAUSE, BY_ORDER)."""
+def _because(e, v, bare, item):
+    """An explained reason (v: its values) with the cause that the part's other reasons (bare: it has no part number) or
+    its plan item know (BECAUSE, BY_ORDER)."""
     code, values = e["code"], {}
-    if code in BY_ORDER and codes & set(NO_NUMBER) and _order_number(item):
+    if code in BY_ORDER and bare and _field(item, "Supplier Part Number 1"):                      # (LCSC C129366)
         return dict(e, text=BY_ORDER[code][0], fix=BY_ORDER[code][1])
+    how = _how_to_read(item, "draw" if code == "files.no_symbol" else "build")
+    if code == "files.no_symbol" and not bare:
+        return dict(e, fix=how + ", or pick a symbol yourself.")
     if code == "files.no_footprint":
         fp = _bom_footprint(item)
         if fp is None:
-            return e
+            return e if bare else dict(e, fix=how + ", or pick a footprint yourself.")
         if fp:
             code, values = ("footprint of a library" if ":" in fp else "footprint of a package" if _package_name(fp) else
                             "footprint named"), {"fp": repr(fp)}
-    elif code not in BECAUSE or not codes & set(NO_NUMBER):
+    elif code == "bom.unread_column" and "Value" in ((item or {}).get("cleared") or ()):       # (the line has no Value)
+        values = _derive(code, dict(v))
+    elif code == "fields.no_value" and _field(item, "Value"):       # (TBD: the placed part does not show it)
+        values = {"value": repr(_field(item, "Value"))}
+    elif code not in ("files.no_symbol", "fields.no_description") or not bare:
         return e
     text, fix = BECAUSE[code]
-    if e["code"] == "files.no_footprint" and not codes & set(NO_NUMBER):      # it has a part number
-        fix = e["fix"] if code == "footprint of a package" else fix + " Or have ecadlib read its datasheet and build one."
-    return dict(e, text=clean(fill(text, values)), fix=fix)
+    if e["code"] == "files.no_footprint" and not bare:      # it has a part number
+        fix = f"{how}, or pick a footprint yourself." if code == "footprint of a package" else f"{fix} Or {how[0].lower()}{how[1:]}."
+    return dict(e, text=clean(fill(text, values)), fix=fill(fix, values))
 
 
 def explain_all(reasons, item=None):
-    """Several raw reasons -> explained, one per distinct sentence (same text + fix only once). item: the plan item they
-    are of, for the cause of a missing footprint (_because)."""
+    """Several raw reasons -> explained, one per distinct sentence: the same said of several BOM lines is one, with all
+    their designators. item: the plan item they are of, for a cause it knows (_because)."""
+    got, lines = {}, {}
+    for code, v, note, raw in map(_read, reasons or []):
+        key = (code, note, *sorted(x for x in v.items() if x[0] != "refs")) if code in ONE_LINE else raw
+        got.setdefault(key, (code, v, note, raw))
+        lines.setdefault(key, {})[v.get("refs", "")] = _one_by_one(v.get("refs", "").strip("?"))
+    for key, refs in lines.items():
+        if len(refs) > 1:
+            got[key][1].update(lines=len(refs) - ("" in refs), refs=", ".join(dict.fromkeys(sum(refs.values(), []))))
     out, seen = [], set()
-    got = [explain(r) for r in reasons or []]
-    codes = {e["code"] for e in got}
-    for e in got:
-        e = _because(e, codes, item)
+    bare = any(code in NO_NUMBER or raw.startswith(NO_NUMBER_RAW) for code, _, _, raw in got.values())
+    for code, v, note, raw in got.values():
+        e = _because(_said(code, v, note, raw), v, bare, item)
         if (e["text"], e["fix"]) not in seen:
             seen.add((e["text"], e["fix"]))
             out.append(e)
+    out.sort(key=lambda e: e["code"] not in ROOT)
+    if len(out) > 1 and out[0]["code"] in ROOT:
+        out[0]["fix"] += " Do this first: it may settle the other reasons too."
     return out
 
 

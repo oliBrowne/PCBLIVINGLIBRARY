@@ -202,7 +202,8 @@ def test_u3_review_says_no_good_candidate_and_same_pin_count(tmp_path):
         assert "same pin count" in out and "fits" not in out, out
         assert "the same pin" in out or "part number" in out.split("DRV8301DCAR")[0], out          # each with its evidence
         card = out.split("DRV8301DCAR", 1)[1]
-        assert "No good symbol candidate" in card and "datasheet" in card and "part number" in card, card
+        assert "No good symbol candidate" in card and "Add a link to its datasheet to the BOM line" in card, card
+        assert "Add its part number to the BOM line" in R.no_candidate({"parameters": []}, "symbol")      # (no number: that first)
         with mock.patch.object(R, "CachedHTTP", lambda *a, **k: src.http):
             rc, out, err = _run(R.main, [str(plan), "--part", "DRV8301DCAR", "list"])
         assert rc == 0 and "No good symbol candidate" in out and "No good footprint candidate" in out, out

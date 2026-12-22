@@ -88,15 +88,16 @@ def test_u9_the_words_of_the_most_common_reasons():
                            "Add it to the BOM line, in a column named MPN, then run again.")
     assert say(BOM_LINES[0]) == (
         "The BOM line J5, J6, J105 (and 2 more) has no part number, but its column 'MANUFACTURER #' holds 'PRPC023DAAN-RC', "
-        "which looks like one. That column is not read.",
-        "If it is the part number, copy it into the MPN column. If that column holds your values, put value = 'MANUFACTURER #' "
-        "under bom.columns in ecadlib.toml. If neither, empty the cell. Then run again.")
+        "which looks like one. ecadlib does not read that column.",
+        "If it is the part number, copy it into the MPN column; if the BOM has none, rename that column to MPN. If it is not, "
+        "give the line its part number or empty the cell. Then run again.")
     assert say(BOM_LINES[1])[0] == ("Row 98 of the BOM (C2) has 10 cells but the header has 8, so its cells are in the wrong "
                                     "columns.")
     text, fix = say(BOM_LINES[4])                                         # was 60+ words
     assert text == ("The BOM line C30 has no part number, and its Value says 'UUD1H101MNL1GS', so it may not be a plain chip "
                     "capacitor."), text
-    assert fix == "Add the part number to the BOM line. Then run again.", fix      # (it is the whole Value: never "take it out")
+    assert fix == ("Add the part number to the BOM line, or write its value (100nF) if it is a plain chip. Then run "
+                   "again."), fix                                         # (it is the whole Value: never "take it out")
     text, fix = say(BOM_LINES[4].replace("Value 'UUD1H101MNL1GS'", "Value '100uF UUD1H101MNL1GS'"))
     assert fix == ("Add the part number to the BOM line, or take 'UUD1H101MNL1GS' out if it is a plain chip. Then run "
                    "again."), fix
@@ -140,12 +141,12 @@ def test_u9_a_missing_symbol_or_footprint_says_why():
     assert _why([fp], none)[0][0] == "There is no footprint yet: the BOM line names none that ecadlib knows."
     assert _why([fp], odd)[0][0] == "There is no footprint yet: ecadlib does not know 'HDR2X30', the one the BOM line names."
     text, fix = _why([fp], own)[0]
-    assert "'pmd:ADI_LGA-16'" in text and "`libs`" in fix, (text, fix)
+    assert "'pmd:ADI_LGA-16'" in text and "`ecadlib setup`" in fix and "--lib" in fix, (text, fix)
     assert _why([fp])[0][0] == "There is no footprint for this part yet."          # nothing says what the BOM named
     assert "read its datasheet" in fix and "read its datasheet" not in _why([fp, NO_MPN], odd)[0][1]    # it has a part number
     for name in ("0603", "SOT223", "SO8"):                                         # a package ecadlib does know
         text, fix = _why([fp, NO_MPN], [f"kicad: no footprint for '{name}'"])[0]
-        assert "does not know" not in text and "Write the package" not in fix and "what the part is" in fix, (text, fix)
+        assert "does not know" not in text and "standard package" not in fix and "what the part is" in fix, (text, fix)
         assert _why([fp], [f"kicad: no footprint for '{name}'"])[0][1].startswith("Have ecadlib read its datasheet")
 
 
@@ -154,13 +155,68 @@ def test_u9_an_order_number_on_the_line_is_not_nothing():
     item = {"name": "U1", "status": "held", "hold_reasons": hold, "librarian": {"tried": [], "review": []},
             "parameters": [{"name": "Supplier 1", "value": "LCSC"}, {"name": "Supplier Part Number 1", "value": "C129366"}]}
     said = M.explain_all(hold, item)
-    assert all("order number" in e["text"] and "part search answers" in e["fix"] for e in said) and len(said) == 3, said
+    assert all("order number" in e["text"] and "Check the order number and run again" in e["fix"] for e in said), said
+    assert len(said) == 3, said
     assert "order number" not in " ".join(e["text"] for e in M.explain_all(hold, dict(item, parameters=[])))
 
 
 def _item(name, *hold):
     return {"name": name, "status": "held", "hold_reasons": list(hold), "librarian": {"tried": [], "review": [], "notes": []},
             "source": {}, "parameters": []}
+
+
+def _line(refs, col="MFP", cell="LTC3245EDE"):
+    return (f"verify: BOM line {refs}: the line has no part number, and the column {col!r} holds {cell!r}, where {cell!r} reads "
+            "like a part number: that column is not read; if it is the part's number, put it in the MPN column (or name the "
+            "column in [bom.columns]); if it is not, empty the cell")
+
+
+def _explained(*hold, **item):
+    return [(e["text"], e["fix"]) for e in M.explain_all(hold, {"name": "X1", "hold_reasons": hold, **item})]
+
+
+def test_u9_the_same_said_of_several_bom_lines_is_said_once():
+    (text, _), = _explained(_line("C1"), _line("C4,C7"), _line("R2, R3"))
+    assert text.startswith("The BOM lines C1, C4, C7 (and 2 more) have no part number, but their column 'MFP' holds"), text
+    assert len(_explained(_line("C1"), _line("C4", cell="LTC3245IDE"))) == 2        # (two numbers: two lines to correct)
+
+
+def test_u9_a_column_that_holds_the_values_is_told_from_one_with_part_numbers():
+    text, fix = _explained(_line("C1", "Designation", "1N4148W"), cleared=["Value"])[0]      # (the line has no Value)
+    assert "no part number and no value, but its column 'Designation' holds '1N4148W'" in text, text
+    assert "rename it to Value (or put value = 'Designation' under bom.columns" in fix and "rename it to MPN" in fix, fix
+    text, fix = _explained(_line("C1", "", "1N4148W"), cleared=["Value"])[0]
+    assert "its column without a name holds" in text and "bom.columns" not in fix, (text, fix)
+    assert "to Value" not in _explained(_line("C1"))[0][1]
+
+
+def test_u9_a_header_that_is_not_separated_is_named_and_said_first():
+    row = ("verify: BOM line C1: row 3 has 6 cells but the header has 1 (an unquoted comma?): its cells after the comma are in "
+           "the wrong columns; quote the cell or fix the row")
+    got = _explained(NO_MPN, "fields: Description is empty", row)
+    assert got[0][0].startswith("The header of the BOM is one cell, but its rows have 6") and len(got) == 3, got
+    assert "separator" in got[0][1] and "quotes" not in got[0][1] and "Do this first" in got[0][1], got
+    assert "Do this first" not in _explained(row)[0][1]                             # (nothing else to settle)
+
+
+def test_u9_a_part_with_a_number_says_how_its_datasheet_gets_read():
+    for tried, how in (("datasheet: no datasheet URL known", "Add a link to its datasheet in a BOM column named Datasheet"),
+                       ("needs datasheet reader (no API key): https://x.test/a.pdf (page 1)", "Set up datasheet reading (`ecadlib setup`"),
+                       ("datasheet: --offline: datasheet not read", "Run again without --offline"),
+                       ("datasheet: waiting for your OK to read it with AI (https://x.test/a.pdf)", "Press Read with AI"),
+                       ("kicad: no symbol", "Have ecadlib read its datasheet and draw one")):
+        text, fix = _why(["files: no symbol model (.SchLib)"], [tried])[0]
+        assert fix.startswith(how) and fix.endswith(", or pick a symbol yourself."), (tried, fix)
+
+
+def test_u9_a_value_that_says_none_is_shown():
+    raw = ("fields: Value is empty: the part's Comment shows it ('=Value'), so the placed part would show no value; add a Value "
+           "column to the BOM or write the value in the description")
+    assert _explained(raw, parameters=[{"name": "Value", "value": "?"}]) == [
+        ("The Value on the BOM line is '?', which says no value.", "Write the value there, then run again.")]
+    assert "add a Value column" in _explained(raw, parameters=[{"name": "Value", "value": ""}])[0][1]
+    fix = M.explain("fields: Value 'Cap' has no number, so it names no capacitance: write the value in the BOM")["fix"]
+    assert fix.endswith("then run again (a plain chip with a value needs no part number)."), fix
 
 
 def test_u9_the_review_says_an_equal_reason_once_at_the_top():

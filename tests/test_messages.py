@@ -61,6 +61,8 @@ EXAMPLES = {
     "bom.unread_column": "verify: BOM line D6: the line has no part number, and the column 'Designation' holds 'SS0840WS', "
                          "where 'SS0840WS' reads like a part number: that column is not read; if it is the part's number, "
                          "put it in the MPN column (or name the column in [bom.columns]); if it is not, empty the cell",
+    "bom.header_one_cell": "verify: BOM line C1: row 3 has 6 cells but the header has 1 (an unquoted comma?): its cells after "
+                           "the comma are in the wrong columns; quote the cell or fix the row",
     "bom.row_shifted": "verify: BOM line C2: row 98 has 10 cells but the header has 8 (an unquoted comma?): its cells after "
                        "the comma are in the wrong columns; quote the cell or fix the row",
     "bom.described_differently": "verify: BOM lines L8 and L7 have no part number and are built as one part IND-1210-15u "

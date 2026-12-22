@@ -107,7 +107,8 @@ def show_part(t, item, plan, cands, src=None):
     for kind, cs in cands.items():
         if not cs:
             from .resolve import no_candidate
-            t.wrap(no_candidate(item, kind) + " Your own KiCad libraries: --lib" + ("; or drop --offline." if a_offline(src) else "."), 4)
+            t.wrap(no_candidate(item, kind) + " To look in KiCad libraries of your own, add --lib FOLDER to this command" +
+                   ("; without --offline it looks online too." if a_offline(src) else "."), 4)
             continue
         t.write(f"    {kind} candidates:")
         rows = []
