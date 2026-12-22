@@ -237,7 +237,8 @@ CODES = {
                                        "pick the right footprint.",
                                        [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the "
                                         r"(?P<where>BOM footprint|BOM description|BOM value|part search package|"
-                                        r"part search description|part number|part number's .+? package code '\w+') (?:names|says) (?P<said>.+?) \("]),
+                                        r"part search description(?: of the line's LCSC number \S+)?|part number|"
+                                        r"part number's .+? package code '\w+') (?:names|says) (?P<said>.+?) \("]),
     "librarian.read_land_clash": ("The footprint built is {have}, but this part's datasheet read gives {said}.",
                                   "Check which package the part has in its datasheet, then fix the BOM line or pick "
                                   "the right footprint.",
@@ -303,10 +304,26 @@ CODES = {
     "librarian.value_clash": ("The Value {value} does not match the value in the {where}.",
                               "Check which value the part is, then fix the BOM's value or description.",
                               [r"^(?:verify: )?value: Value (?P<value>.+?) but the (?P<where>BOM description|"
-                               r"part search description) .* names another value"]),
-    "librarian.kind_word_clash": ("The part is filed under {cat}, but the BOM description calls it a {said}.",
+                               r"part search description(?: of the line's LCSC number \S+)?) .* names another value"]),
+    "mpn_decode.line_clash": ("The BOM line {refs} contradicts itself: {what}.",
+                              "Check which of the two is right, fix the BOM line, then run again.",
+                              [r"^(?:verify: )?BOM line (?P<refs>[^:]*): (?P<what>.*(?:name two different parts|the part is worse "
+                               r"than the line asks for|one of the two is wrong|the MPN cell lists different parts \(.+\)))(?:[:;]|$)"]),
+    "librarian.value_unchecked": ("Nothing the tool reads says which value {mpn} is, so the Value was not compared with it.",
+                                  "Compare the BOM's Value with the part's datasheet.",
+                                  [r"^value not checked against the part number: nothing the tool reads says which value "
+                                   r"(?P<mpn>.+?) is$"]),
+    "librarian.lcsc_unread": ("LCSC number {lcsc} was not compared with the BOM line: no part search said which part it is.",
+                              "Open {lcsc} on lcsc.com and compare its value and size with the line, or run again online.",
+                              [r"^LCSC number (?P<lcsc>\S+) not compared with the BOM line: no part search said which part it is$"]),
+    "librarian.rating_clash": ("The BOM line asks for {ask}, but the part search lists the part as {have}.",
+                               "Pick a part that is rated as the line asks, or fix the BOM line.",
+                               [r"^(?:verify: )?rating: .+? asks for (?P<ask>.+?) but the part search's part \(.*\) is "
+                                r"(?P<have>.+?): the part is worse than the line asks for"]),
+    "librarian.kind_word_clash": ("The part is filed under {cat}, but the {where} calls it a {said}.",
                                   "Check which part the BOM line is, then fix its value or description.",
-                                  [r"^(?:verify: )?part kind: filed under (?P<cat>\w+) but the BOM description .* "
+                                  [r"^(?:verify: )?part kind: filed under (?P<cat>\w+) but the (?P<where>BOM description|part "
+                                   r"search description of the line's LCSC number \S+) .* "
                                    r"names an? (?P<said>\w+): check which part the BOM line is"]),
     "librarian.check_failed": ("The {name} check could not read this BOM line, so the part is held.",
                                "Check the part by hand, then release it or fix the BOM line.",

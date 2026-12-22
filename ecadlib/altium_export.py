@@ -85,10 +85,21 @@ def description_value(desc, cat):
     return next(iter(found.values())) if len(found) == 1 else ""
 
 
-def description_values(desc, cat):
-    """Every value description_value reads in a description: {(category, value '%.6g'): its spelling}."""
+# '0,1uF', '4,7 k': a decimal comma, not a list ('0603,10k', 'C1,10uF'); read as 1uF before (audit 2026-12-21, P12)
+_DECIMAL_COMMA = re.compile(r"(?<![\w.])(\d{1,2}),(\d{1,3})(?=\s*(?:[pnuµμmkKM]?(?:[FfHhRrΩ]|[Oo][Hh][Mm]s?)|[pnuµμkKM])(?![A-Za-z]))")
+_ODD_OHMS = re.compile(r"(?i)\d+(?:\.\d+)?(?:m?r|e)|\d+r\d+")         # '22r', '0.1r', '20mR', '22E', '4r7'
+
+
+def description_values(desc, cat, loose=False):
+    """Every value description_value reads in a description: {(category, value '%.6g'): its spelling}. loose: a
+    resistor's odd spellings too ('22r', '10 k', '20 mOhm', '22E'), for a comparison only (a hold), never for a Value."""
     from .librarian import passive_value
-    toks = [t for t in re.split(r"[\s,;/()\[\]]+", str(desc or "")) if t]
+    from .mpn_decode import value_reads
+    comma = lambda m: f"{m[1]}{'.' if len(m[2]) < 3 or not m[1].strip('0') else '_'}{m[2]}"      # '4,700 pF': 4.7 or 4700, unread
+    desc, loose = _DECIMAL_COMMA.sub(comma, str(desc or "")), loose and cat == "Resistors"
+    if loose:                                             # '10 k', '22 r', '20 mOhm' (not '890/R')
+        desc = re.sub(r"(?<![\w.])(\d+(?:\.\d+)?)\s+(k|m?r|mohms?)(?![A-Za-z\d])", r"\1\2", desc, flags=re.I)
+    toks = [t for t in re.split(r"[\s,;/()\[\]]+", desc) if t]
     cats = (cat, "Resistors") if cat == "Inductors" and _BEAD.search(str(desc or "")) else (cat,)
     found = {}
     for i, t in enumerate(toks):
@@ -99,6 +110,8 @@ def description_values(desc, cat):
             v = passive_value(raw, c)
             if v is None and c != "Resistors":                        # '0.1UF', '4.7UH': BOM capitals
                 v = passive_value(raw.lower(), c)
+            if v is None and loose and (_ODD_OHMS.fullmatch(raw) or re.fullmatch(r"\d+(?:\.\d+)?m[Oo]hms?", raw)):
+                v = next(iter(value_reads(raw, c)), None)
             if v is not None:
                 found.setdefault((c, f"{v:.6g}"), t)
                 break

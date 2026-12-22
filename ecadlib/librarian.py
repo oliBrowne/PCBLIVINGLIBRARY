@@ -1188,7 +1188,7 @@ def package_clash(st, item, ln, row, kind):
     built = src.split(":")[-1]
     texts = [("BOM footprint", ln.get("footprint")), ("BOM description", ln.get("description")),
              ("BOM value", ln.get("value")), ("part search package", row.get("src_package")),
-             ("part search description", row.get("src_description"))]
+             (_lcsc_words(ln), row.get("src_lcsc")), ("part search description", row.get("src_description"))]
     texts = [(w, str(t).strip()) for w, t in texts if str(t or "").strip()]
     mpn = _par(item).get("Manufacturer Part Number", "")
     pins = _built_pins(built)                         # the maker's ordering code names a package too (MD.ic_package)
@@ -1227,6 +1227,9 @@ def package_clash(st, item, ln, row, kind):
             said = SP.chip_size(t)
             if said and str(said).startswith("conflict"):
                 continue
+            tant = set() if said else _tant_cases(t)          # a case-B tantalum's listing on a 1206 chip land
+            if len(tant) == 1 and _TANT_IMPERIAL.get(chip) not in tant:
+                said = f"tantalum case {min(tant)}"
             if said and said != chip:
                 return (f"footprint: the land built is {chip} ({built}) but the {w} says {said} ({t[:60]!r}): "
                         "check which size the part is")
@@ -1344,9 +1347,10 @@ def _clashes(st, item, ln, row, kind):
     run)."""
     out = []
     for name, f, args in (("package", package_clash, (st, item, ln, row, kind)),
-                          ("land kind", land_kind_clash, (st, item)), ("part kind", kind_clash, (item, ln)),
+                          ("land kind", land_kind_clash, (st, item)), ("part kind", kind_clash, (item, ln, row)),
                           ("land size", land_text_clash, (st, item, ln)),
-                          ("value", value_clash, (item, ln, row)), ("maker", maker_clash, (ln, row))):
+                          ("value", value_clash, (item, ln, row)), ("rating", rating_clash, (item, ln, row)),
+                          ("maker", maker_clash, (ln, row))):
         try:
             out.append(f(*args))
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
@@ -1570,6 +1574,11 @@ def land_kind_clash(st, item):
             "which part the BOM line is")
 
 
+def _lcsc_words(ln):
+    """How a hold names the text the part search gave for the BOM line's own LCSC number (row["src_lcsc"])."""
+    return f"part search description of the line's LCSC number {ln.get('lcsc')}"
+
+
 def value_clash(item, ln, row):
     """'value: ...' when a resistor's, capacitor's or inductor's (ferrite bead's) Value names another value than the
     BOM's description or the part search's description names (Value 22uH on a 'FIXED IND 2.2UH' part, a 10 nF part
@@ -1600,15 +1609,23 @@ def value_clash(item, ln, row):
     milli = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*m(?:R|r|[Oo]hms?|OHMS?)", value)
     if not have and milli and cat == "Resistors":     # a shunt's '20mR' / '200 mOhm' (built-wrong hunt 2026-12-06: a
         have = ("Resistors", float(milli.group(1).replace(",", ".")) / 1000)   # Value no reader took was never compared)
-    readings = [have[1]] if have else []
-    if not have and cat == "Resistors" and re.fullmatch(r"\d+(?:\.\d+)?", value):
-        from .mpn_decode import _eia                             # a resistor's bare '22' is 22 ohm, '103' may be EIA
-        readings = [float(value)] + ([_eia(value)] if re.fullmatch(r"\d{3,4}", value) and _eia(value) is not None else [])
-        have = ("Resistors", readings[0])
+    readings, wide = [have[1]] if have else [], False
+    if not have and cat != "Inductors":              # a bare '22' or '103', a capacitor's '0.1' or '104', '887 1%'
+        from . import mpn_decode as MD
+        readings, own = MD.value_reads(value, cat), MD.decode(ln.get("mpn"))
+        if own and any(MD._near(r, own["value"]) for r in readings) and not (
+                cat == "Resistors" and re.fullmatch(r"\d+(?:\.\d+)?", value)):
+            return None                              # its own part number agrees: a number in the description is a
+        have = (cat, readings[0]) if readings else None       # remark ('ICHG = 890/R = 1.0 A (590R -> 1.5 A)' on an 887 ohm)
+        wide = not (cat == "Resistors" and re.fullmatch(r"\d+(?:\.\d+)?", value))
     if not have:
         return None
-    for w, text in (("BOM description", ln.get("description")), ("part search description", row.get("src_description"))):
-        said = {(c, float(v)) for (c, v) in description_values(text, cat)}
+    for w, text in (("BOM description", ln.get("description")), (_lcsc_words(ln), row.get("src_lcsc")),
+                    ("part search description", row.get("src_description"))):
+        of_part = re.search(rf"(?i)(?<![a-z])(?:{_KIND_WORD[cat]}|shunt|mlcc|ceramic|{cat[0]})(?![a-z\d])", str(text or ""))
+        if wide and not of_part:                     # an odd spelling is compared only with a text on the part itself,
+            continue                                 # not with a remark ('was 100 k', 'instead of the 7 mOhm R5')
+        said = {(c, float(v)) for (c, v) in description_values(text, cat, loose=bool(of_part))}
         same = [v for c, v in said if c == have[0]]
         if same and not any(abs(v - r) <= 1e-6 * max(abs(v), abs(r), 1e-15) for v in same for r in readings):
             return (f"value: Value {value} but the {w} {str(text)[:60]!r} names another value: one of the two is a "
@@ -1616,23 +1633,45 @@ def value_clash(item, ln, row):
     return None
 
 
+def rating_clash(item, ln, row):
+    """'rating: ...' when the part search lists the part with a lower voltage, a wider tolerance or a lower dielectric
+    than the BOM line asks for (audit 2026-12-21, P2: 'CAP CER 10UF 6.3V X5R' on a line that says 50 V was released).
+    What the part number's own code says is compared for every line in mpn_decode.fill_lines."""
+    from . import mpn_decode as MD
+    kind = {"Resistors": "R", "Capacitors": "C"}.get(str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1])
+    if not kind:
+        return None
+    code, text = MD.decode(ln.get("mpn")) or {}, str(row.get("src_description") or "")
+    listed, fields = MD.ratings_in(text, kind=kind), MD.ratings_in(row.get("src_ratings"), kind=kind)
+    parts = [({k: fields[k] or listed[k] for k in listed if not code.get(k)}, text[:60] or row.get("src_ratings")),
+             (MD.ratings_in(row.get("src_lcsc"), kind=kind), f"LCSC {ln.get('lcsc')}: {str(row.get('src_lcsc') or '')[:60]}")]
+    for part, words in parts:
+        if kind == "R" and passive_value(str(ln.get("value") or "").split(" ")[0], "Resistors") == 0:
+            part["tol"] = None                           # a jumper has no tolerance
+        worse = MD.worse_than_line(ln, part, kind, f"the part search's part ({words})")
+        if worse:
+            return f"rating: {worse}"
+    return None
+
+
 _KIND_WORD = {"Resistors": r"resistors?|\bRES\b", "Capacitors": r"capacitors?|\bCAP\b",
               "Inductors": r"inductors?|\bIND\b|ferrite|bead"}
 
 
-def kind_clash(item, ln):
-    """'part kind: ...' when the BOM description calls the part a resistor, capacitor or inductor and the line was
-    filed (by designator, value or part number) as another of the three ('Capacitor 10k' on R20): the line names two
-    parts, so a person says which. A description naming two kinds names neither."""
+def kind_clash(item, ln, row=None):
+    """'part kind: ...' when the BOM description, or the listing of the line's own LCSC number, calls the part a
+    resistor, capacitor or inductor and the line was filed (by designator, value or part number) as another of the
+    three ('Capacitor 10k' on R20): the line names two parts, so a person says which. A text naming two kinds names
+    neither."""
     cat = str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1]
     if cat not in _KIND_WORD:
         return None
-    desc = str(ln.get("description") or "")
-    said = [k for k, rx in _KIND_WORD.items() if re.search(rf"(?i)(?<![A-Za-z])(?:{rx})(?![A-Za-z])", desc)]
-    if len(said) == 1 and said[0] != cat:
-        return (f"part kind: filed under {cat} but the BOM description {desc[:60]!r} names "
-                f"{_an(said[0])} {said[0][:-1].lower()}: "
-                "check which part the BOM line is")
+    for w, desc in (("BOM description", ln.get("description")), (_lcsc_words(ln), (row or {}).get("src_lcsc"))):
+        said = [k for k, rx in _KIND_WORD.items() if re.search(rf"(?i)(?<![A-Za-z])(?:{rx})(?![A-Za-z])", str(desc or ""))]
+        if len(said) == 1 and said[0] != cat:
+            return (f"part kind: filed under {cat} but the {w} {str(desc)[:60]!r} names "
+                    f"{_an(said[0])} {said[0][:-1].lower()}: "
+                    "check which part the BOM line is")
     return None
 
 
@@ -1646,13 +1685,14 @@ def maker_clash(ln, row):
                                         r"equivalent|equiv\.?", bom):
         return None                                      # a stand-in, not a maker
 
-    from . import mpn_decode as MD
+    from . import mpn_decode as MD, stdparts as SP
     mpn = str(ln.get("mpn") or "").strip()
     d = MD.decode(mpn) if mpn else None
     if d or (mpn and re.sub(r"[\s-]", "", bom).upper() == re.sub(r"[\s-]", "", mpn).upper()):
         words = d["series"].split(" ") if d else []
         coder = " ".join(words[:-1]) if len(words) > 1 else " ".join(words)   # 'Yageo RC/AC/..' -> Yageo
-        if not d or not P.same_maker(bom, coder):     # a maker's own ordering code (RC0402FR-07..L is Yageo's), or
+        shared = coder.split(" / ") if " / " in coder else []     # one code of two makers: each by the names it goes by (FH)
+        if not d or not (P.same_maker(bom, coder) or any(SP.maker_is(c.lower(), bom) for c in shared)):     # a maker's own ordering code (RC0402FR-07..L is Yageo's), or
             return (f"maker: the BOM names {bom} but the part number {mpn} is "   # the part number typed as the maker
                     + (f"{coder}'s ({d['series']} code)" if d else "in the maker column too")
                     + ": check whose part it is")
@@ -1722,6 +1762,8 @@ def line_clashes(st, item, ln, row, kind, rerun=False):
     except Exception as e:                           # noqa: BLE001 -- on a re-run too: a check's own failure holds
         size = f"check: the chip size check could not read this line ({type(e).__name__}): check the part by hand"
     now = list(dict.fromkeys(c for c in [size] + _clashes(cst, item, ln, row, kind) if c))
+    if row.get("src_lcsc"):
+        st["lcsc_compared"] = ln.get("lcsc")            # (lcsc_unread: no "not compared" note, on a later run either)
     st.setdefault("verify", [])
     added = [c for c in now if c not in st["verify"]]
     st["verify"].extend(added)
@@ -5997,6 +6039,31 @@ def store_block(item, st):
             item.pop(k, None)
 
 
+def value_unchecked(item, st, ln):
+    """'value not checked ...' for a resistor, capacitor or inductor whose Value nothing compared with its part number:
+    no ordering code reads the number (mpn_decode) and no source's text on it names a value (audit 2026-12-21, P10:
+    'not read' went out like 'agrees'). A note, no hold: most such lines are right."""
+    from . import mpn_decode as MD
+    from .altium_export import description_values
+    cat, par = str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1], _par(item)
+    mpn, value = str(par.get("Manufacturer Part Number") or "").strip(), str(par.get("Value") or "").strip()
+    if cat not in _KIND_WORD or not mpn or T.placeholder_mpn(mpn) or not RC._filled(value) or MD.decode(mpn) \
+            or T.norm_mpn(mpn) == T.norm_mpn(value):
+        return None
+    if description_values((st.get("found", {}).get("description") or ("",))[0], cat):     # value_clash compared it
+        return None
+    return f"value not checked against the part number: nothing the tool reads says which value {mpn} is"
+
+
+def lcsc_unread(st, ln):
+    """'LCSC number ... not compared ...' for a part whose BOM line gives an LCSC number that no part search answered
+    for (audit 2026-12-21, P5: offline or refused, the released part carried another part's number unsaid)."""
+    number = P.lcsc_number(ln.get("lcsc"))
+    if not number or st.get("lcsc_compared") == ln.get("lcsc"):
+        return None
+    return f"LCSC number {number} not compared with the BOM line: no part search said which part it is"
+
+
 def apply_state(item, st, ln):
     """Copy a part's state into its plan item: model files, sources, filled-in fields, what was tried."""
     for k in ("symbol", "footprint"):
@@ -6070,7 +6137,7 @@ def apply_state(item, st, ln):
         item.pop("cross_check", None)
     item["librarian"] = {"tried": st.get("tried", []), "passive": bool(st.get("passive")),
                          "review": list(dict.fromkeys(st.get("review", []) + item.get("bom_notes", []) +
-                                                      ([alt_note] if alt_note else []))),
+                                                      [n for n in (alt_note, value_unchecked(item, st, ln), lcsc_unread(st, ln)) if n])),
                          "notes": [n for k in ("symbol", "footprint") for n in (st.get(k) or {}).get("notes", [])]}
     if st.get("kicad_pair"):
         item["librarian"]["kicad_pair"] = st["kicad_pair"]
