@@ -1787,6 +1787,12 @@ def package_clash(st, item, ln, row, kind):
                 size = f" {b2[0]:g}x{b2[1]:g} mm" if no_lead and b2 else f" {w2:g} mm wide" if w2 else ""
                 return (f"footprint: the land built is {built} but the {w} names {_an(str(p2))} {p2}-pin {k2} "
                         f"outline{size} ({t[:60]!r}): check which package the part has")
+        elif lands and not named:
+            # a SOT's or a TO's land and an outline of another kind (one listing: 'TSOT23-8', case '10-VFDFN Exposed Pad')
+            said = _packages_said(t, diode, kind)
+            if said and not any(_read_fits(read_package(SP.spec(n)), s) for n in lands for _, s in said):
+                return (f"footprint: the land built is {built} but the {w} names {said[0][0]} "
+                        f"({t[:60]!r}): check which package the part has")
     return None
 
 

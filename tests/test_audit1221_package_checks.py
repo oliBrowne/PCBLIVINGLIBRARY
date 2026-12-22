@@ -712,6 +712,23 @@ def test_a_tab_package_is_known_by_the_leads_its_listing_counts():
     assert not L._search_confirms(row(five) | {"src_several": "yes"}, "TO-263-5_TabPin3", False, None)
 
 
+def test_a_sot_land_is_compared_with_a_case_of_another_kind_of_outline():
+    """One listing named two packages: its description 'TSOT23-8', which picks the table's land, and its case. A land
+    built from the datasheet read was compared with such a case, a SOT's or a TO's own land from the table was not."""
+    said = lambda land, case, folder="ICs", kind=None: _notes(f"standard:Lib:{land}", folder, kind, "XQ2143DJ", row={"src_package": case})
+    for land, case, name in (("TSOT-23-8", "10-VFDFN Exposed Pad", "10-pin DFN"), ("TSOT-23-8", "28-VFQFN Exposed Pad", "28-pin QFN"),
+                             ("TSOT-23-8", "6-UFBGA, WLCSP", "6-UFBGA"), ("SOT-23-5", "10-VFDFN Exposed Pad", "10-pin DFN"),
+                             ("LFPAK56", "8-SOIC", "8-pin SO"), ("TO-92_Inline", "8-SOIC", "8-pin SO")):
+        got = said(land, case)
+        assert len(got) == 1 and f"the land built is {land} but the part search package names" in got[0] and name in got[0], (land, case, got)
+    for land, case in (("TSOT-23-8", "SOT-23-8 Thin, TSOT-23-8"), ("SOT-23-5", "SC-74A, SOT-753"), ("SOT-23-5", "5-TSOP"),
+                       ("SOT-23-6", '6-TSOP (0.059", 1.50mm Width)'), ("SOT-23-6", "6-TSOP"), ("SOT-363_SC-70-6", "6-TSSOP, SC-88, SOT-363"),
+                       ("SOT-353_SC-70-5", "5-TSSOP, SC-70-5, SOT-353"), ("SC-74-6_1.55x2.9mm_P0.95mm", "6-TSOP, SC-74"),
+                       ("LFPAK56", "SC-100, SOT-669"), ("SOT-89-3", "TO-243AA"), ("SOT-223", "TO-261-4, TO-261AA")):
+        assert said(land, case) == [], (land, case)
+    assert said("SOT-883", "3-XFDFN", "Transistors") == said("D_SOD-882", "2-XFDFN", "Diodes", "D") == []
+
+
 # ------------------------------------------------------------------ P3: KiCad's one SMA land for a whole diode series
 
 SERIES = "KiCad draws Diode:SS34 and its whole series on this one land"
