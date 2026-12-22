@@ -86,23 +86,34 @@ def description_value(desc, cat):
 
 
 def description_values(desc, cat):
-    """Every value description_value reads in a description: {(category, value '%.6g'): its spelling}."""
+    """Every value description_value reads in a description: {(category, value '%.6g'): its spelling}. A comma between
+    digits is a decimal one ('4,7k'; '0603,10k' is two cells), and '4,700PF' and '4 700 pF' are 4.7 pF or 4.7 nF: both."""
     from .librarian import passive_value
     from .stdparts import CAPITAL_M
-    toks = [t for t in re.split(r"[\s,;/()\[\]]+", str(desc or "")) if t]
+    toks = []
+    text = re.sub(r"(?<![\w.,])[1-9]\d{0,2}(?:[ \u00a0]\d{3})+(?!\d)", lambda m: re.sub(r"\s", "\ue000", m.group(0)), str(desc or ""))
+    for t in re.split(r"[\s;/()\[\]]+|(?<!\d),|,(?!\d)", text):
+        while re.match(r"(?:\d{4,}|\D[^,]*),", t):
+            head, _, t = t.partition(",")
+            toks.append(head)
+        m = re.match(r"\d+,\d+", t)                                  # ('10,22k': no value has four digits)
+        toks += [t] if t and not (m and len(m.group(0).replace(",", "").strip("0")) > 3 and not two_readings(t)) else []
     cats = (cat, "Resistors") if cat == "Inductors" and _BEAD.search(str(desc or "")) else (cat,)
     found = {}
     for i, t in enumerate(toks):
-        if re.fullmatch(r"\d+(?:\.\d+)?", t) and i + 1 < len(toks) and _UNIT_WORD.fullmatch(toks[i + 1]):
+        if re.fullmatch(r"\d+(?:[.,]\d+|(?:\ue000\d{3})+)?", t) and i + 1 < len(toks) and _UNIT_WORD.fullmatch(toks[i + 1]):
             t = f"{t} {toks[i + 1]}"
-        for c in cats if not CAPITAL_M.search(t) or cat == "Inductors" else ():     # ('5MOHM': milli or mega)
-            raw = t.replace(" ", "")
-            v = passive_value(raw, c)
-            if v is None and c != "Resistors":                        # '0.1UF', '4.7UH': BOM capitals
-                v = passive_value(raw.lower(), c)
-            if v is not None:
-                found.setdefault((c, f"{v:.6g}"), t)
-                break
+        m = re.match(r"\d{1,3}(?:\ue000\d{3})+", t)                # ('10 000 ohm'; '4 700 ohm' can be two numbers too)
+        reads = two_readings(t) or [t.replace("\ue000", "")] + ([t[m.end() - 3:]] if m and t[m.end() - 3:m.end()] != "000" else [])
+        for t in reads if not CAPITAL_M.search(t) or cat == "Inductors" else ():     # ('5MOHM': milli or mega)
+            for c in cats:
+                raw = t.replace(" ", "")
+                v = passive_value(raw, c)
+                if v is None and c != "Resistors":                    # '0.1UF', '4.7UH': BOM capitals
+                    v = passive_value(raw.lower(), c)
+                if v is not None:
+                    found.setdefault((c, f"{v:.6g}"), t)
+                    break
     return found
 
 

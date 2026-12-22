@@ -175,6 +175,23 @@ def test_a_zero_is_a_link_on_a_resistor_and_no_value_of_another_part(tmp_path):
         assert _one(tmp_path, value, "R7, L1")[0] == "held", value
 
 
+@lite
+def test_a_comma_in_a_description_is_a_decimal_comma(tmp_path):
+    """With no Value column 'RES 4,7k' was built as 7 kohm, '0,1uF' as 1 uF, '4,700PF' as 700 pF and '10 000 ohm' as 0 ohm."""
+    from ecadlib.altium_export import description_value
+    for kind, text, want in [
+            ("R", "RES 4,7k 1% 0603", "4,7k"), ("R", "Resistor 8,25 kΩ 1 % 0402", "8,25 kΩ"), ("C", "Capacitor 4,1 pF 50 V C0G", "4,1 pF"), ("L", "Inductor 2,2 µH 20 % 2,4 A", "2,2 µH"),
+            ("R", "RES,10K,1%,0603", "10K"), ("R", "RES 0603,4,7k,1%", "4,7k"), ("C", "CAP 0603,100nF,50V", "100nF"), ("R", "RES 10 000 ohm", "10000 ohm"), ("R", "RES 1 000 000 ohm", "1000000 ohm"), ("R", "RES 5.1k_1% 0603", "5.1k_1%"), ("R", "R_0603_500", ""),
+            # two readings, or a number no part has: nothing is taken from it
+            ("C", "CAP CER 4,700PF 50V", ""), ("C", "CAP CER 4,700 PF 50V", ""), ("C", "CAP CER 4 700PF 50V", ""), ("R", "RES 1,000 OHM 1%", ""), ("R", "RES 10,22k", "")]:
+        assert description_value(text, KIND[kind]) == want, (text, description_value(text, KIND[kind]))
+    for ref, text, status, name in [("R1", "RES 4,7k 1% 0603", "ready", "RES-0603-4,7k"), ("C1", "CAP CER 0,1UF 16V X7R 0603", "ready", "CAP-0603-0,1UF"), ("C1", "CAP CER 4,700PF 50V X7R 0603", "held", "C1")]:
+        [i] = _run(tmp_path, ["Designator", "Footprint", "Description"], [ref, C if ref == "C1" else R, text])
+        assert (i["status"], i["name"]) == (status, name), (text, i["status"], i["name"], _why(i))
+    # and a Value of 4.7k beside it is the same one
+    assert _one(tmp_path, "4.7k", desc="RES 4,7k 1% 0603")[0] == "ready"
+
+
 def test_a_long_cell_is_read_in_a_moment():
     """100,000 digits took minutes in the pattern for '1/10W'; the cells of a spreadsheet are cut at 1,000 characters, the pattern is not."""
     began = time.monotonic()
