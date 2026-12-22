@@ -250,6 +250,15 @@ def test_a_value_that_is_another_part_is_held_and_both_are_named():
         assert "two different parts" in s and value in s and mpn in s, (value, mpn, s)
 
 
+def test_an_adjustable_regulator_beside_a_fixed_voltage_is_another_part():
+    for value, mpn in (("AMS1117-ADJ", "AMS1117-3.3"), ("AMS1117-3.3", "AMS1117-ADJ"), ("LM2596-ADJ", "LM2596S-5.0/NOPB"),
+                       ("LM2596S-12", "LM2596S-ADJ"), ("LM2596-ADJ", "LM2596S-12")):
+        assert "name two different parts" in _hold(designator="U1", value=value, mpn=mpn), (value, mpn)
+    for value, mpn in (("LM2596-ADJ", "LM2596SX-ADJ/NOPB"), ("AMS1117-ADJ", "AMS1117"), ("LD1117-ADJ", "LD1117STR"),
+                       ("LM317-ADJ", "LM317DCYR"), ("AP2112-ADJ", "AP2112K-ADJTRG1"), ("LM2596-5.0", "LM2596S-5.0/NOPB")):
+        assert not _hold(designator="U1", value=value, mpn=mpn), (value, mpn)
+
+
 def test_a_short_form_a_symbol_name_or_a_function_is_the_same_part():
     for value, mpn in (("AO3400A", "AO3400A"), ("AO3400", "AO3400A"), ("74HC595", "SN74HC595DR"), ("STM32F407VETx", "STM32F407VET6"),
                        ("ADS131M08xPBS", "ADS131M08IPBSR"), ("LT3042xMSE", "LT3042EMSE#PBF"), ("LTC6957xMS-2", "LTC6957HMS-2#PBF"),
@@ -398,6 +407,7 @@ def test_a_bead_on_a_beads_or_an_inductors_line_is_not_held():
         assert not _hold(**line), line
 
 
+@lite
 def test_a_bead_on_an_inductance_is_held_by_the_whole_run(tmp_path):
     got = _run(tmp_path, [{"Reference": "L301", "Value": "10u", "Footprint": "Inductor_SMD:L_0402_1005Metric", "MPN": "MPZ1005S300CT000", "Manufacturer": "TDK"},
                           {"Reference": "FB1", "Value": "120R", "Footprint": "Inductor_SMD:L_0603_1608Metric", "MPN": "BLM18PG121SN1D", "Manufacturer": "Murata",

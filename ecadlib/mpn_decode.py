@@ -311,12 +311,13 @@ def two_parts(value, mpn):
         return False
 
     def in_order(p, q):
+        fixed = re.search(r"-\d(?:\d|\.\d+)?(?:[Vv]\d?)?(?![\dA-Za-z])", q)
         q, at = flat(q), 0
         for t in re.split(r"[^A-Za-z0-9.]+", p):
             t = re.sub(r"(?i)^(\d+)v(\d+)$", r"\1.\2", t)                        # 3V3 is 3.3
             t = flat(re.sub(r"(?i)^(\d+(?:\.\d+)?)(?:v|[kmg]?hz)$", r"\1", t))
-            if t.isalpha() and len(t) >= 3 and t not in q:
-                continue
+            if t.isalpha() and len(t) >= 3 and t not in q and not (t == "ADJ" and fixed):
+                continue                             # (ADJ beside -3.3 / -12 is a regulator of another output)
             k = q.find(t, at)
             if k < 0:
                 return False
