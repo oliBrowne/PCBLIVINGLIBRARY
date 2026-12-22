@@ -4263,7 +4263,7 @@ class Run:
         from . import drawing_check as DC
         cc, fp = res.get("cross_check") or {}, st.get("footprint") or {}
         rd = getattr(self, "reader", None)
-        if "footprint" not in got or cc.get("status") not in ("self-checked", "unchecked") or cc.get("agreeing_reads") \
+        if "footprint" not in got or not fp.get("kicad_mod") or cc.get("status") not in ("self-checked", "unchecked") or cc.get("agreeing_reads") \
                 or cc.get("package_doubt") or cc.get("pins") == "disagreed" or st.get("verify") or rd is None \
                 or not str(fp.get("source") or "").startswith("datasheet:") or self.drawing_check_off() \
                 or any(c.get("status") == "disagreed" for c in cc.get("checks") or ()):
