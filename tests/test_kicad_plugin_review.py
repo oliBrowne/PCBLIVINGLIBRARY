@@ -6,7 +6,7 @@ import json, os, re, shutil, subprocess, sys, tempfile, types, zipfile
 from pathlib import Path
 from unittest import mock
 
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, skip
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "ecadlib" / "assets" / "kicad_action_plugin.py"
@@ -173,7 +173,7 @@ def test_python_probe_runs_outside_the_project(tmp_path, monkeypatch):
     wrapper.write_text(f'#!/bin/sh\nPYTHONPATH= exec "{py}" -S "$@"\n')
     wrapper.chmod(0o755)
     if os.name == "nt":
-        return
+        skip("runs off Windows only")
     got = kap.ecadlib_command({}, which=lambda n: str(wrapper) if n == "python3" else None, run=run, cmd_file="/nonexistent")
     assert got is None, got
     assert seen and all(cwd and Path(cwd).resolve() != tmp_path.resolve() for _, cwd in seen), seen

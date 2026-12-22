@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _ecadlib(cwd, *args):
-    env = dict(os.environ, PYTHONPATH=str(ROOT), ECADLIB_USER="t <t@example.com>")
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT), os.environ["PYTHONPATH"]]), ECADLIB_USER="t <t@example.com>")
     return subprocess.run([sys.executable, "-m", "ecadlib", *args], cwd=cwd, env=env, capture_output=True, text=True,
                           timeout=600)
 
