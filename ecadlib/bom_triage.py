@@ -1618,7 +1618,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                     cells[j] = shown[(idx, j)]
                 else:
                     unshown.append(headers[j])
-        d = {f: SS.unquote(cells[j]) for f, j in col.items()}     # "'=X" from our own reports
+        d = {f: _linked(f, SS.unquote(cells[j])) for f, j in col.items()}     # "'=X" from our own reports
         if side is not None and cells[side]:
             d["designator"] = ", ".join(x for x in (d["designator"], cells[side]) if x)
         if symbol_part is not None:                               # KiBoM's 'Part' is a part number only where the Value
@@ -2414,6 +2414,26 @@ HOLD_ORDER_CODES = False
 _DIST_HEADER = re.compile(r"(?<![a-z])(?:digi ?key\w*|dk|mouser\w*|farnell|newark|element ?14|rs|tme|arrow|avnet|lcsc|jlc|"
                           r"jlcpcb|jlpcb|vendor\w*|supplier\w*|distributor\w*|order)(?![a-z])")
 _LCSC_CODE = re.compile(r"(?i)C\d{3,}")
+_MD_LINK = re.compile(r"\[([^\[\]]*)\]\(<?(https?://[^\s<>]+?)>?\)")
+_LCSC_LINK = re.compile(r"(?i)https?://(?:[\w-]+\.)*(?:lcsc|szlcsc|jlcpcb|jlc)\.com/\S*")
+
+
+def _linked(f, cell):
+    """A cell that is one link, as the field f reads it: the text of a Markdown link ('[RC0603FR-0710KL](https://...)'),
+    for the datasheet its address, for the LCSC number the one in a page address of LCSC's or JLCPCB's shop
+    ('https://www.lcsc.com/product-detail/C98220.html'). Any other cell comes back as it is."""
+    m = _MD_LINK.fullmatch(cell.strip())
+    text, url = (m.group(1).strip(), m.group(2)) if m else ("", cell.strip())
+    if f == "lcsc" and not _LCSC_CODE.fullmatch(text) and _LCSC_LINK.fullmatch(url):
+        for part in url.split("?", 1):                            # the page's own name before the search it came from
+            codes = re.findall(r"(?i)(?<![A-Z0-9])C\d{3,}(?![A-Z0-9])", part)
+            if codes:
+                return codes[-1]                                  # '..._TDK-C4532X7R1C226MT000N_C342632.html'
+    if not m:
+        return cell
+    return url if f == "datasheet" else text
+
+
 _FILE_WORD = re.compile(r"(?i).*\.(?:kicad_(?:pcb|sch|mod|sym|pro|wks)|step|stp|wrl|igs|iges|pdf|sch|schdoc|pcbdoc|pcblib|"
                         r"schlib|prjpcb|brd|lbr|dsn|dxf|dwg|csv|tsv|xlsx?|ods|txt|md|png|jpe?g|svg|html?|zip|gbr|json|xml)")
 _WEB_WORD = re.compile(r"(?i)\b(?:https?|ftp)://\S+|\bwww\.\S+|\S+\.(?:com|net|org|cn|de)/\S*")

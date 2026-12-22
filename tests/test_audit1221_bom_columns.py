@@ -579,3 +579,33 @@ def test_a_row_with_text_only_in_an_unread_column_is_said(tmp_path):
     with contextlib.redirect_stderr(e):
         lines, _ = _read(tmp_path, "Designator,Value,Footprint,PARTNO\nR1,10k,0603,\n,,,LM358DR\n")
     assert len(lines) == 1 and "1 row(s) have text only in columns that were not read" in e.getvalue(), (lines, e.getvalue())
+
+
+@lite
+def test_a_linked_cell_is_read_as_its_text(tmp_path):
+    """Code audit 2026-12-22: 196 lines of 5 real parts lists give the LCSC number as a Markdown link
+    ('[C307331](https://www.lcsc.com/product-detail/C307331.html)'): it was dropped, and a linked part number was
+    looked up with its brackets."""
+    text = """| Ref | Value | Footprint | MPN | LCSC | Datasheet |
+|---|---|---|---|---|---|
+| R1 | 10k | 0603 | [RC0603FR-0710KL](https://x.example/a) | [C98220](https://lcsc.com/p/C98220.html) | [sheet](https://x.example/r(1).pdf) |
+| C1 | 100nF | [0402](https://x.example/0402) | CL05B104KO5NNNC | [LCSC](https://www.lcsc.com/product-detail/C1525.html) | |
+| C2 | 100nF | 0402 | CL05B104KO5NNNC | [shop](https://x.example/C1525) | |
+"""
+    r1, c1, c2 = _read(tmp_path, text, "bom.md")[0]
+    assert (r1["mpn"], r1["lcsc"], r1["datasheet"]) == ("RC0603FR-0710KL", "C98220", "https://x.example/r(1).pdf"), r1
+    assert (c1["footprint"], c1["lcsc"]) == ("0402", "C1525"), c1
+    assert "lcsc" not in c2 and c2["lcsc_invalid"] == "shop", c2     # not LCSC's shop: that number is no LCSC number
+
+
+@lite
+def test_a_shop_address_gives_its_lcsc_number(tmp_path):
+    pages = {"https://www.lcsc.com/product-detail/C49257102.html?s_z=n_C1234": "C49257102",
+             "https://www.lcsc.com/product-detail/MLCC_TDK-C4532X7R1C226MT000N_C342632": "C342632",
+             "https://jlcpcb.com/partdetail/YAGEO-CC0603KRX7R8BB104/C92490": "C92490",
+             "https://datasheet.lcsc.com/lcsc/2110151630_XKB-Connectivity-XKTF-015-N_C381082.pdf": "C381082",
+             "https://www.lcsc.com/search?q=C5199872": "C5199872",
+             "https://www.lcsc.com/": None, "https://lcsc.com.example/C98220": None}
+    for url, code in pages.items():
+        ln = _read(tmp_path, f"Designator,Value,Footprint,MPN,LCSC\nR1,10k,0603,RC0603FR-0710KL,{url}\n")[0][0]
+        assert ln.get("lcsc") == code, (url, ln)
