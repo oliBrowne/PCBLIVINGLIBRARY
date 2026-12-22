@@ -50,3 +50,37 @@ def test_control_two_equal_lands_release():
 
 def test_control_another_land_is_held():
     assert not run([dict(p, x=p["x"] * 1.1) for p in PADS])[1]
+
+
+def _compared(spec, pads):
+    first = CC.critical(dict(spec))
+    second = CC.critical(dict(spec, pad_table={"unit": "mm", "view": "top", "y_axis": "up", "origin": "center", "pads": pads}))
+    return CC.compare(first, second, "read")
+
+
+def test_a_thermal_land_the_first_read_left_out_is_compared_as_built():
+    """The first read missed the size of the maker's thermal land, so the package's own pad (2.4 x 3.1) is built. Seven of
+    nine such lands agreed with a second read that drew another size (planted lands, 2026-12-22)."""
+    spec = {"name": "HSOIC-8", "package_type": "gullwing", "pin_count": 8, "pitch": 1.27, "body_length": {"nom": 4.9},
+            "body_width": {"nom": 3.9}, "lead_span": {"nom": 6.0}, "terminal_length": {"nom": 0.8}, "terminal_width": {"nom": 0.41},
+            "exposed_pad": {"length": 3.1, "width": 2.4}, "land": {"pad_length": 1.55, "pad_width": 0.6, "pad_center": 2.7}}
+    built = CC.land_pads(spec, whole=True)
+    assert built and len(built) == 9 and len(CC.land_pads(spec)) == 8
+    drawn = [{"number": n, "x": x, "y": -y, "w": w, "h": h} for n, x, y, w, h in built]
+    big = max(drawn, key=lambda p: p["w"] * p["h"])
+    assert "pads" in _compared(spec, drawn)["agreed"]
+    other = [dict(p, w=p["w"] * 0.8, h=p["h"] * 0.8) if p is big else p for p in drawn]
+    assert "pads" in [d["field"] for d in _compared(spec, other)["disagreed"]]
+    assert "pads" in _compared(spec, [p for p in drawn if p is not big])["agreed"]      # (the package's sizes are compared)
+
+
+def test_a_tab_is_no_thermal_pad_to_leave_out():
+    """A tab's land is the maker's own, sized with the leads' (ZXT690BKTC): both reads' same three pads agree."""
+    spec = {"name": "TO-252-3", "package_type": "gullwing", "pin_count": 3, "pitch": 2.286, "body_length": {"nom": 6.58},
+            "body_width": {"nom": 6.1}, "lead_span": {"nom": 9.91}, "terminal_length": {"nom": 1.59},
+            "terminal_width": {"nom": 0.783}, "tab": {"number": "2", "side": "R", "offset": 0, "width": {"nom": 5.33}},
+            "pin_positions": [{"number": "1", "side": "L", "offset": -2.286}, {"number": "3", "side": "L", "offset": 2.286}],
+            "land": {"pad_length": 2.6, "pad_width": 1.06, "pad_center": 3.275, "tab_length": 5.7, "tab_width": 5.632,
+                     "tab_center": 3.275}}
+    built = CC.land_pads(spec)
+    assert built and len(built) == 3, built

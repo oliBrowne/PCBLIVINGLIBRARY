@@ -241,14 +241,6 @@ def _pdf(items):
     return out.getvalue()
 
 
-def _has_pdfium():
-    try:
-        import pypdfium2  # noqa: F401
-        return True
-    except ImportError:
-        return False
-
-
 DRIVER = [("VDD", "1", "I", "Bias supply input"), ("OUTH", "2", "O", "Sourcing current output of driver"),
           ("OUTL", "3", "O", "Sinking current output of driver"), ("GND", "4", "-", "Ground"),
           ("IN-", "5", "I", "Inverting input"), ("IN+", "6", "I", "Noninverting input")]
@@ -267,8 +259,6 @@ def _by_column(rows=DRIVER, x0=100, top=700):
 
 
 def test_a_page_written_column_by_column_agrees_with_no_wrong_list():
-    if not _has_pdfium():
-        return
     pdf = _pdf(_by_column())
     for what, wrong in _wrong_reads(DRIVER_PINS):
         v = PT.check_pdf(pdf, wrong, pin_count=6, blank=True)
@@ -279,8 +269,6 @@ def test_a_page_written_column_by_column_agrees_with_no_wrong_list():
 
 
 def test_a_drawings_labels_do_not_agree_with_a_mirrored_read():
-    if not _has_pdfium():
-        return
     # an SO-8 drawn with its names outside and its numbers inside: 'VIN 1 8 VOUT' on one line of the page
     left, right = ["VIN", "GND", "EN", "FB"], ["VOUT", "SW", "BST", "PG"]
     items = []

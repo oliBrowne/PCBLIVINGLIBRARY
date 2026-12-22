@@ -386,14 +386,6 @@ def _table(order, typ, *under, desc="PCB header, nominal current 12 A", more=())
         [(420, 600, 8, order), (500, 600, 8, "250")] + list(more)
 
 
-def _pdf_lib():
-    try:
-        import pypdfium2  # noqa: F401
-        return True
-    except ImportError:
-        return False
-
-
 # ---------------------------------------------------------------- N1: what the text layer makes of a name
 def test_a_line_end_hyphen_or_an_odd_character_after_a_name_goes_on():
     lib = _lib(**SIBLINGS)
@@ -435,8 +427,6 @@ def test_a_name_whose_line_goes_on_into_a_longer_type_kicad_has_is_no_type():
 
 @lite
 def test_a_wrapped_or_gapped_508_type_never_releases_the_500_land_whatever_the_read_says(tmp_path, monkeypatch):
-    if not _pdf_lib():
-        return
     lib, line = _lib(**SIBLINGS), "J1,1,TERM BLK 2POS 5.08MM,,1757242,Phoenix Contact,HEADER 2POS 5.08MM"
     wrong, right = _read(5.0), _read(5.08)             # a read that gives the 5.00 mm sibling's holes, and a right one
     for spec in (wrong, right):
@@ -518,8 +508,6 @@ def test_a_type_beside_an_ordinary_cell_is_found_and_beside_a_piece_of_a_name_is
 
 @lite
 def test_how_a_text_sits_tells_a_far_cell_or_the_next_row_from_a_piece_of_the_name(tmp_path, monkeypatch):
-    if not _pdf_lib():
-        return
     lib, want = _lib(**PHOENIX), [f"TerminalBlock_Phoenix:{PT35H}"]
     end = 300 + _wide(T35)
     # a cell that starts with a dash, set far from the type (a temperature column), or close to it
@@ -553,8 +541,6 @@ SPT_EX = "PhoenixContact_SPT_2.5_2-H-5.0-EX_1x02_P5.0mm_Horizontal"
 
 @lite
 def test_a_type_printed_whole_is_its_own_land_though_a_longer_type_has_the_same_holes(tmp_path, monkeypatch):
-    if not _pdf_lib():
-        return
     lib = _lib(Connector_Phoenix_SPT=[SPT_PLAIN, SPT_EX])
     lands = {f"{SPT}:{SPT_PLAIN}": _row(2, 5.0), f"{SPT}:{SPT_EX}": _row(2, 5.0)}         # KiCad's: the same holes
     pdf = lambda *more: ORDER_LINES(_pdf(_table("1990001", "SPT 2,5/ 2-H-5,0", more=more)), "1990001")
@@ -580,8 +566,6 @@ def test_a_type_printed_whole_is_its_own_land_though_a_longer_type_has_the_same_
 # ---------------------------------------------------------------- the first fixer's open risk (#6)
 @lite
 def test_a_type_whose_cell_goes_on_under_it_is_no_type_though_kicad_has_no_land_for_the_longer_one(tmp_path, monkeypatch):
-    if not _pdf_lib():
-        return
     line = "J57,1,TERM BLK 2POS,,1984999,Phoenix Contact,TERM BLK 2POS SIDE ENT 3.5MM PCB"
     run = lambda name, *under: _bom(tmp_path / name, monkeypatch, block([RING, PIN1]), _lib(**PHOENIX),
                                     {f"TerminalBlock_Phoenix:{PT35H}": K_PT35H}, line,

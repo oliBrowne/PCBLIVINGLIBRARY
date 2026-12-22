@@ -134,6 +134,7 @@ def critical(spec):
     out["pad_layout"] = pad_layout(spec)
     out["blank_pads"] = None if out["pad_layout"] else pad_layout(spec, blank=True)    # pads the drawing gives no number
     out["land_layout"] = land_pads(spec)
+    out["land_whole"] = land_pads(spec, whole=True)
     out["land_ep"] = all((spec.get("land") or {}).get(k) for k in ("ep_across", "ep_along")) if out["land_layout"] else False
     n = out["pin_count"]
     if out["package_type"] == "qfn" and n:                   # the rows as footprint_gen._qfn lays them out
@@ -431,10 +432,11 @@ def _centred(pads):
     return [(p[0], p[1] - x0, p[2] - y0, p[3], p[4]) for p in pads]
 
 
-def land_pads(spec):
+def land_pads(spec, whole=False):
     """The pads footprint_gen builds from the read's maker land (pad length, width and centre), as pad_layout gives a
     pad table's, or None: not such a read, or one that does not build. The thermal pad is in it only when the land
-    itself sizes it (else it is the package's exposed pad, which compare() checks as a size of the package)."""
+    itself sizes it (else it is the package's exposed pad, which compare() checks as a size of the package), or with
+    `whole`: every pad as built."""
     from . import footprint_gen as FG
     try:
         if not FG.lead_land(spec) or spec.get("package_type") not in LAND_BUILT:
@@ -442,7 +444,7 @@ def land_pads(spec):
         pads = built_layout(FG.build(spec)[0])
     except Exception:                                 # noqa: BLE001 -- does not build: there is nothing to compare
         return None
-    if pads and not (spec["land"].get("ep_across") and spec["land"].get("ep_along")):
+    if pads and not whole and not spec.get("tab") and not (spec["land"].get("ep_across") and spec["land"].get("ep_along")):
         pads = _centred(_no_thermal(pads))
     return pads
 
@@ -1007,8 +1009,10 @@ def compare(first, second, kind="read", tab_left_out=False):
     ours = first.get("pad_layout") or first.get("land_layout")
     if kind == "read" and ours:     # pads the read placed one by one (or by the maker's land), against the second read's
         theirs = second.get("pad_layout") or second.get("blank_pads")
-        if theirs and not first.get("pad_layout") and first.get("has_ep") and len(theirs) == len(ours) + 1:
-            theirs = _centred(_no_thermal(theirs))      # (a thermal pad the first read's land does not size)
+        whole = first.get("land_whole") or ours
+        if theirs and not first.get("pad_layout") and len(theirs) == len(whole):
+            ours = whole               # a thermal pad on the maker's land that the first read left out: the one built, the
+            #                            package's own size, must be the one drawn (review 2026-12-22: 7 of 9 other sizes agreed)
         if theirs:
             # the pads turn with the body: a second read that gives the same body and the pads a quarter turn against
             # it agrees on neither land (one read has its copper across the body). Only a square body does not say
@@ -1018,9 +1022,9 @@ def compare(first, second, kind="read", tab_left_out=False):
             nom = lambda v: v[0] if isinstance(v, (tuple, list)) and v and _num(v[0]) else \
                 (_val(v) or (None,))[0]
             body = [nom(r.get(k)) for r in (first, second) for k in ("body_length", "body_width")]
-            whole = None not in body
-            square = whole and abs(body[0] - body[1]) <= 0.1 and abs(body[2] - body[3]) <= 0.1
-            turns = (0, 1, 2, 3) if square else (1, 3) if whole and "body" in turned else (0, 2)
+            given = None not in body
+            square = given and abs(body[0] - body[1]) <= 0.1 and abs(body[2] - body[3]) <= 0.1
+            turns = (0, 1, 2, 3) if square else (1, 3) if given and "body" in turned else (0, 2)
             if first.get("package_type") in ("chip", "molded", "gullwing") and not first.get("pad_layout"):
                 turns = (0, 1, 2, 3)      # built along its own rows (or two pads), however the sheet turns the land drawing
             if second.get("pad_layout"):

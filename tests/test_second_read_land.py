@@ -37,8 +37,11 @@ def test_a_second_reads_copy_of_the_land_decides():
     turned = dict(second, pad_table=table([dict(p, x=-p["y"], y=p["x"], w=p["h"], h=p["w"]) for p in pads]))
     assert "pads" in status(ref, turned)["agreed"], status(ref, turned)
     assert status(dict(ref, land=dict(ref["land"], pad_center=2.9)), turned)["status"] == "disagreed"
-    # a sheet whose land sizes no thermal pad: the leads' pads agree, the thermal pad stays the package's own size
+    # a land read with no thermal pad: the second read drew the maker's, larger than the package's own that is built
     lead_only = dict(ref, land={k: ref["land"][k] for k in ("pad_length", "pad_width", "pad_center")})
+    assert "pads" in [d["field"] for d in status(lead_only, second)["disagreed"]]
+    # a sheet whose land sizes none: the leads' pads agree, the thermal pad stays the package's own size
+    second = dict(second, pad_table=table(pads[:-1]))
     assert "pads" in status(lead_only, second)["agreed"]
     no_ep = {k: v for k, v in second.items() if k != "exposed_pad"}
     left = crosscheck.uncompared(crosscheck.critical(lead_only), [dict(status(lead_only, no_ep), status="agreed")])
