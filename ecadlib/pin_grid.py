@@ -984,8 +984,7 @@ def _titled_other(t, part, package):
 
 
 def _contradicts(t, pins, part, package):
-    """A table that is not a whole table of these pins (it leaves out the no-connects, or lists more) and yet gives one of
-    their numbers the name of ANOTHER pin of the symbol, in the column that is this part's -> what it says, or None. It is
+    """A table that is not a whole table of these pins (it leaves out some, a no-connect say) and yet gives one of their numbers the name of ANOTHER pin of the symbol, in the column that is this part's -> what it says, or None. It is
     this part's own table as far as anyone can tell, and the read is another's (stress test 2026-12-22: the part's own
     table without its NC pin was passed over, and the other package's table under it confirmed the read)."""
     by = {}
@@ -1000,6 +999,8 @@ def _contradicts(t, pins, part, package):
     if len(ks) != 1:
         return None
     loose, col = PT.loose_names(pins), _column(t, ks[0])[0]
+    if not set(col) <= set(by):                        # pins this part has not: a larger package's table (W25Q128's SO-16
+        return None                                    # beside its SO-8)
     for n, nm in by.items():
         row = _pick(col.get(n) or (), part) if col.get(n) else None
         if not nm or row is None or same_name(nm, row, loose, names) or _some_functions(nm, row):

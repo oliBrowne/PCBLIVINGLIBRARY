@@ -51,3 +51,12 @@ def test_this_parts_own_table_with_other_numbers_is_an_objection():
     for a, b in (("Table 5-1. Pin Functions: DBV Package", "Table 5-2. Pin Functions: DCK Package"),
                  ("Table 5-1. Pin Functions", "Table 5-2. Pin Functions")):
         assert _asked(other, _table(own, a), _table(other, b, top=540)) != "agreed", (a, b)
+
+
+def test_a_larger_packages_table_is_no_objection():
+    """W25Q128JV: the SO-16's table on the next page gives pin 2 another name than the SO-8 has."""
+    if not _has_pdfium():
+        return
+    own = [("IN", "1"), ("GND", "2"), ("EN", "3"), ("NR/FB", "4"), ("OUT", "5")]
+    larger = [("NC", "1"), ("IN", "2"), ("NC", "3"), ("NC", "4"), ("GND", "5"), ("EN", "6"), ("NR/FB", "7"), ("OUT", "8")]
+    assert _asked(own, _table(own, "Table 5-1. Pin Functions"), _table(larger, "Table 5-2. Pin Functions", top=540)) == "agreed"
