@@ -93,11 +93,12 @@ def own_var(nick, folder, kicad=None, environ=None, home=None, platform=None):
 def _one_at_a_time(fn):
     """KiCad's settings are read, changed and written back whole: one ecadlib at a time on this computer, or two installs
     lose each other's rows (X8)."""
-    import functools
+    import functools, inspect
+    args = inspect.signature(fn)
 
     @functools.wraps(fn)
     def run(*a, **k):
-        if k.get("dry_run"):
+        if args.bind(*a, **k).arguments.get("dry_run"):      # writes nothing, not even the lock's file
             return fn(*a, **k)
         with fsutil.computer_lock("kicad-settings"):
             return fn(*a, **k)
