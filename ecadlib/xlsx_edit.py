@@ -343,14 +343,15 @@ class Book:
         Excel and LibreOffice work out what has none when they open the file. A row nobody touched keeps the results of the
         formulas that read nothing but that row."""
         for title in self.sheets:
-            def blank(c):
-                x = re.sub(rf"<({P}v)>[^<]*</\1>", "", c[3] or "")
-                if x == c[3] or not _F.search(x):
-                    return c[0]
-                self.blank.add(title)
-                return _element(c[1], _set(c[2], "t", None), x)
-            for r in self.changed.get(title, set()) | {r for r, row in self.values[title].items() for c in row.values()
-                                                       if c.data_type == "f" and not _local(c.value, r)}:
+            changed = self.changed.get(title, set())
+            far = {(r, c) for r, row in self.values[title].items() for c, v in row.items() if v.data_type == "f" and not _local(v.value, r)}
+            for r in changed | {r for r, _ in far}:
+                def blank(c):
+                    x = re.sub(rf"<({P}v)>[^<]*</\1>", "", c[3] or "")
+                    if x == c[3] or not _F.search(x) or r not in changed and (r, _number(_AT.match(c[0])[2])) not in far:
+                        return c[0]
+                    self.blank.add(title)
+                    return _element(c[1], _set(c[2], "t", None), x)
                 rows = self.lines(title)
                 rows[r] = _CELL.sub(blank, rows[r])
 

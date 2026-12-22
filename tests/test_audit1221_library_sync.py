@@ -609,7 +609,7 @@ def test_r3_what_excel_keeps_in_a_workbook_stays(tmp_path):
     assert outside(now[at["Resistors"]]) == outside(was[at["Resistors"]])
     assert all(c in sheet for c in (cells["S2"], cells["S3"], cells["V5"])) and 'x14ac:dyDescent="0.25"' in sheet
     # the result of a formula stays where nothing it reads changed; else Excel works it out, and it says so
-    assert "<f>V3*2</f><v>600</v>" in sheet and "<f>V2*2</f></c>" in sheet and "<f>SUM(V$2:V$5)</f></c>" in sheet, sheet[-3000:]
+    assert all(c in sheet for c in ("<f>V3*2</f><v>600</v>", "<f>V5*2</f><v>1000</v>", "<f>V2*2</f></c>", "<f>SUM(V$2:V$5)</f></c>")), sheet[-3000:]
     assert b'fullCalcOnLoad="1"' in now["xl/workbook.xml"] and b'calcId="191029"' in now["xl/workbook.xml"]
     assert "save it there once" in out["warning"] and "Resistors, Special" in out["warning"] and not _copies(lib), out["warning"]
     # R3 took its picture, its number and its formula along
