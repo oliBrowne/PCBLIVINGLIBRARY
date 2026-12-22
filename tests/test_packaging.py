@@ -5,6 +5,7 @@ from pathlib import Path
 
 import ecadlib
 from ecadlib import cli
+from tests.fixtures_lite import skip
 
 ROOT = Path(__file__).resolve().parent.parent
 PKG = ROOT / "ecadlib"
@@ -56,8 +57,7 @@ def test_changelog_has_current_version():
 def test_package_data_covers_runtime_files():
     cfg = _pyproject()
     if cfg is None:
-        print("skip  tomllib/tomli missing")
-        return
+        skip("no TOML reader (Python 3.10 without tomli)")
     patterns = cfg["tool"]["setuptools"]["package-data"]["ecadlib"]
     shipped, unused = set(), []
     for pat in patterns:
@@ -84,8 +84,7 @@ def test_release_marks_prereleases():
     line = next(l for l in (ROOT / ".github" / "workflows" / "release.yml").read_text().splitlines() if "--prerelease" in l)
     expr = re.search(r"\$\((.*)\)", line).group(1)
     if not shutil.which("bash") or os.name == "nt":                   # Windows' bash.exe is WSL, often with no Linux
-        print("skip  no bash")
-        return
+        skip("no bash here")
     for tag, pre in (("v0.2.0", False), ("v1.0.0.post1", False), ("v0.3.0rc1", True), ("v0.3.0b2", True), ("v0.3.0.dev1", True)):
         out = subprocess.run(["bash", "-c", f"echo $({expr})"], env={**os.environ, "GITHUB_REF_NAME": tag}, capture_output=True, text=True).stdout
         assert (out.strip() == "--prerelease") == pre, (tag, out)

@@ -1218,7 +1218,8 @@ def _proof(verdict, reason, images=None, model="", cost=0.0, score=None, finding
 
 def parse_verdict(msg, required=(), fail_on=("error",)):
     """A Messages API response -> (verdict, score, reason, findings, raw answer or None). Strict: never "pass"
-    unless the model said pass AND every required aspect is a match; refusals / truncation / bad JSON -> doubt."""
+    unless the model said pass AND every required aspect is a match or "not_applicable" (one of ALWAYS_APPLY: a match);
+    refusals / truncation / bad JSON -> doubt."""
     if not isinstance(msg, dict):
         return "doubt", None, "no usable answer", [], None
     sr = msg.get("stop_reason")

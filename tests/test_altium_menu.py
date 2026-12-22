@@ -456,7 +456,7 @@ def test_add_part_ready_through_run_job_exactly_as_the_script_runs_it():
     menu, cfg = _setup()
     job = _job(menu, {"action": "add-part", **CAP})
     # the command line ecadlib_run.cmd runs (with ECADLIB = python -m ecadlib): altium-menu run-job "<job>"
-    env = dict(os.environ, PYTHONPATH=str(ROOT))
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT), os.environ["PYTHONPATH"]]))
     p = subprocess.run([sys.executable, "-m", "ecadlib", "altium-menu", "run-job", str(job)], capture_output=True,
                        text=True, env=env, cwd=str(job), timeout=300)
     assert p.returncode == 0, p.stderr[-2000:]
@@ -820,7 +820,7 @@ def test_doctor_checks_the_menus_command():
     assert DR.split_command("py -3 -m ecadlib") == ["py", "-3", "-m", "ecadlib"]
     assert DR.find_menu_ini(d) == ini and DR.find_menu_ini(None, cwd=d) == ini and DR.find_menu_ini(None, cwd=d / "x") is None
     # really running it (this Python, from the checkout): the same check the user gets
-    env = dict(os.environ, PYTHONPATH=str(ROOT))
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT), os.environ["PYTHONPATH"]]))
     with mock.patch.dict(os.environ, env):
         c = DR.check_altium_menu(ini)
     assert c["level"] == "OK", c

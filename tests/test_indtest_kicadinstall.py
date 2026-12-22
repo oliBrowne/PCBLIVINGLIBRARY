@@ -2,7 +2,7 @@
 import contextlib, io, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, skip
 
 ROOT = Path(__file__).resolve().parents[1]
 DEAD = {k: "http://127.0.0.1:9" for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")}
@@ -35,7 +35,7 @@ def _run(argv, cwd=None, env=None):
 def _sub(args, cwd, env=None):
     """python -m ecadlib args in cwd, this checkout first on the path -> CompletedProcess."""
     e = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "ECADLIB_"))}
-    e.update(DEAD, PYTHONPATH=str(ROOT), NO_COLOR="1", ECADLIB_HOME=str(Path(cwd) / "home"))
+    e.update(DEAD, PYTHONPATH=os.pathsep.join([str(ROOT), os.environ["PYTHONPATH"]]), NO_COLOR="1", ECADLIB_HOME=str(Path(cwd) / "home"))
     e.update(env or {})
     return subprocess.run([sys.executable, "-m", "ecadlib", *map(str, args)], cwd=str(cwd), env=e, capture_output=True,
                           text=True, timeout=300)
@@ -357,7 +357,7 @@ def test_next_commands_of_demo_and_init_survive_a_space_in_the_folder(tmp_path):
     import shlex
     from ecadlib import firstrun as FR
     if os.name != "posix":                       # POSIX shell rules; cmd.exe quoting is list2cmdline's
-        return
+        skip("runs off Windows only")
     cmds = [c for c, _ in FR.next_steps({"workspace": "my ws", "tool": "both"})]
     lib = next(shlex.split(c) for c in cmds if c.startswith("ecadlib librarian"))
     assert lib[lib.index("-o") + 1:] == ["my ws/librarian/YOUR_BOM"], lib
@@ -373,7 +373,7 @@ def test_next_commands_of_demo_and_init_survive_a_space_in_the_folder(tmp_path):
 @lite
 def test_demo_in_a_non_ascii_folder_with_the_c_locale(tmp_path):
     if not sys.platform.startswith("linux"):     # byte paths and the C locale
-        return
+        skip("runs on Linux only")
     cwd = tmp_path / "Projekte Ωµ"
     cwd.mkdir()
     r = _sub(["demo"], cwd, env={"LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"})
@@ -386,7 +386,7 @@ def test_demo_in_a_non_ascii_folder_with_the_c_locale(tmp_path):
 def test_documented_shell_completion_install_works_on_a_new_account(tmp_path):
     import re
     if os.name != "posix" or not shutil.which("bash"):
-        return
+        skip("no bash here")
     doc = (ROOT / "docs" / "command-line.md").read_text(encoding="utf-8")
     cmds = re.findall(r"`([^`]*ecadlib completion (?:bash|fish) > [^`]+)`", doc)
     assert len(cmds) == 2, cmds
@@ -394,7 +394,7 @@ def test_documented_shell_completion_install_works_on_a_new_account(tmp_path):
     home.mkdir()
     for cmd in cmds:
         e = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "XDG_", "ECADLIB_"))}
-        e.update(HOME=str(home), PYTHONPATH=str(ROOT), ECADLIB_HOME=str(tmp_path / "eh"))
+        e.update(HOME=str(home), PYTHONPATH=os.pathsep.join([str(ROOT), os.environ["PYTHONPATH"]]), ECADLIB_HOME=str(tmp_path / "eh"))
         r = subprocess.run(["bash", "-c", cmd.replace("ecadlib completion", f"'{sys.executable}' -m ecadlib completion")],
                            cwd=tmp_path, env=e, capture_output=True, text=True, timeout=120)
         target = Path(cmd.split(">", 1)[1].strip().replace("~", str(home), 1))
