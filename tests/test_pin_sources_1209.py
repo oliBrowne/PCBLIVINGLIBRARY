@@ -2,6 +2,7 @@
 2026-12-07, reports S1-S5): the same evidence pin_text reads, where pypdf's plain text hides it. Every reader is
 shown with the wrong symbols it must NOT confirm. The small PDFs are written here, text item by text item; the page
 texts are the shapes of real datasheets' text layers (24AA02E48, EMC2101, MCP6001, PSoC 4200 ...)."""
+import functools
 from ecadlib import pin_sources as PS, pin_text as PT
 from tests.fixtures_lite import lite
 
@@ -1547,3 +1548,20 @@ def test_overline_characters_on_one_function_are_marks_of_that_function():
     assert PS._char_marks(chars("A¯L¯/B")) == (True, True, True, False)                 # ('/' right after a mark)
     assert PS._char_marks(chars("¯A¯¯L¯/B")) == (True, True, True, False)
     assert PS._char_marks(chars("AL/B")) == (False,) * 4 and PS._char_marks(chars("A̅L/B")) == (True, False, False, False)
+
+# The printed-lines reader confirms nothing by itself since 2026-12-22 (pin_sources.LINES_CONFIRM). This file tests the
+# reader and its guards, so every test here runs with it switched on.
+def _lines_on(test):
+    @functools.wraps(test)
+    def run():
+        was, PS.LINES_CONFIRM = PS.LINES_CONFIRM, True
+        try:
+            test()
+        finally:
+            PS.LINES_CONFIRM = was
+    return run
+
+
+for _name, _test in list(globals().items()):
+    if _name.startswith("test_") and callable(_test) and _test.__module__ == __name__:
+        globals()[_name] = _lines_on(_test)
