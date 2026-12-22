@@ -11,8 +11,6 @@ Writes into DIR:
   <lib>.3dshapes/    the STEP models the footprints point at (${KIPRJMOD}/<lib>.3dshapes/X.step; with --project, or
                      a project given before for DIR, the path from that KiCad project's folder: the KiCad window's
                      <project>/ecadlib/ -> ${KIPRJMOD}/ecadlib/<lib>.3dshapes/X.step)
-  <lib>.sim/         SPICE model files of parts with an attached simulation model (`ecadlib sim-models --attach`);
-                     their symbols carry Sim.Device / Sim.Library "<lib>.sim/<file>" / Sim.Name / Sim.Pins / Sim.Params
   sym-lib-table, fp-lib-table   the library's row (uri ${KIPRJMOD}/...; with --project from the same folder as the
                      model paths: ${KIPRJMOD}/ecadlib/<lib>.pretty) added or replaced; other rows are kept, so
                      -o can be the KiCad project folder itself (or copy DIR's contents / the `lib` lines there)
