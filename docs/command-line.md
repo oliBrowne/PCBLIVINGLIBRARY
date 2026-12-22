@@ -121,7 +121,9 @@ For people who are used to installers, not terminals. The guide for them is `doc
   desktop app) and `ecadlib.exe` (the command line). Inno Setup wraps them into `ecadlib-setup-<version>.exe`. It
   installs per user by default (`%LOCALAPPDATA%\Programs\ecadlib`, no administrator) and adds Start menu entries for
   **ecadlib** and **ecadlib setup**. A desktop icon and adding `ecadlib` to PATH are optional. CI installs the result
-  silently, runs it, checks the Start menu entries and PATH, and uninstalls it.
+  silently, runs it, checks the Start menu entries and PATH, and uninstalls it. Each release has the same file once more
+  as `ecadlib-setup.exe`, so <https://github.com/oliBrowne/PCBLIVINGLIBRARY/releases/latest/download/ecadlib-setup.exe>
+  is always the newest release's installer (from the first release after 0.4.2 on).
 * **`ecadlib start`** (`launcher.py`, what the Start menu runs) starts the web UI on 127.0.0.1:8765 and opens the
   browser. The first run opens the setup page. A small window has Open, Setup, Workspace folder and Quit, and closing
   it stops ecadlib. A second start reuses the running copy. Options: `--workspace W`, `--port N` (default 8765),

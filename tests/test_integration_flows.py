@@ -49,7 +49,7 @@ def _ws():
         "a365-dry": run("altium365", "push", plan, "--workspace", "https://example.365.altium.com/", "--dry-run",
                         "-o", "a365.json"),
         "altium-pkg": run("altium-pkg", plan, "--out", "pkg"),
-        "kicad-pcm": run("kicad-pcm", plan, "--out", "pcm"),
+        "kicad-pcm": run("kicad-pcm", plan, "--out", "pcm", "--offline", "--cache", "cache"),
     })
     _WS.update(work=w, steps=steps, plan=json.loads((w / plan).read_text(encoding="utf-8")))
     return _WS

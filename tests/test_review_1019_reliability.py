@@ -12,6 +12,7 @@ from ecadlib import (ai_cost as AC, altium_forms as AF, altium_menu as AM, altiu
 from ecadlib.eval import runner as R
 from ecadlib.llm import run as LR
 from tests import test_datasheet as TD, test_eval as TE, test_librarian as TL
+from tests.fixtures_lite import in_dir
 
 KEY = "sk-test-1019"
 
@@ -261,7 +262,7 @@ def test_librarian_leaves_easyeda_out_when_off():
 
 def test_init_flag_writes_the_choice_without_asking():
     never = lambda *_: (_ for _ in ()).throw(AssertionError("asked"))
-    with tempfile.TemporaryDirectory() as d, _shipped():
+    with tempfile.TemporaryDirectory() as d, _shipped(), in_dir(d):     # init makes ./ecadlib_workspace: not in the checkout
         for flag, want in (("--unofficial", True), ("--no-unofficial", False)):
             out = Path(d) / f"{want}.toml"
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
