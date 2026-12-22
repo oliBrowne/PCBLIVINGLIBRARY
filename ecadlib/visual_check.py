@@ -1471,11 +1471,13 @@ def prove(item_or_part, workspace=None, rules=None, client=None, out_dir=None, k
         client = OpenAICompatClient(inf["ep"]["base_url"], k, inf["prof"], log_file=out_dir / "api_log.jsonl", say=say,
                                     model=inf["ep"]["model"])
     if client is None:
-        try:
-            from . import llm as LL               # the proof endpoint's key only (R-FX13-2); key_for falls back to
+        from . import llm as LL
+        try:                                      # the proof endpoint's key only (R-FX13-2); key_for falls back to
             k = key or (LL.key_for(inf["ep"]) if inf else None)     # ANTHROPIC_API_KEY, never [datasheet]'s other key
         except Exception:
             k = None
+        if LL.paid_off(rules):                    # [ai] paid_reads = false, also for a key given by hand
+            return _proof("skipped", LL.PAID_OFF + "; no visual proof was run", **base)
         if not k:
             return _proof("skipped", f"{cfg['api_key_env']} is not set: no Claude API key, so no visual proof was run "
                                      "(the pictures are written for a person to compare)", **base)

@@ -51,6 +51,9 @@ About > Advanced system settings > Environment Variables; macOS / Linux: the lin
 The accuracy gate (`ecadlib eval gate`) and the golden builds never read the key store
 (`ECADLIB_NO_STORED_KEYS=1`), so they can never make a paid call.
 
+To make sure nothing paid can start whatever key is stored, set `[ai] paid_reads = false` in `ecadlib.toml` ("No AI for
+now" on the setup page writes it): [docs/models.md](models.md).
+
 ## The cost, before and after every AI step
 
 The Altium dialog, the KiCad window and the web UI never start a paid model call on their own.

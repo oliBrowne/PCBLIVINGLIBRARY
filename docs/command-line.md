@@ -26,8 +26,9 @@ writes nothing.
 * **`init` setup.** Besides the conventions of [library rules](librarian.md#rulespy-and-ecadlib-init-one-file-for-your-library-conventions), `init` asks (or takes from the flags, or with `--yes` uses
   the defaults): the tool (`both`), your library folders (none), the workspace (`ecadlib_workspace`), whether to look
   parts up online (KiCad library on gitlab.com, EasyEDA/LCSC) and whether to use the Claude datasheet reader (default
-  yes only when its key is set). The answers go in `[setup]` (`tool`, `libs`, `workspace`; relative paths start at the
-  file's folder) and, when you changed them, `[sources] order`. Then it creates the workspace, prints which API keys are
+  yes only when its key is set; a no writes `[ai] paid_reads = false`: nothing paid is ever started, and the free reads
+  by an AI assistant you already use, `librarian --read-with-assistant`, stay on). The answers go in `[setup]` (`tool`,
+  `libs`, `workspace`; relative paths start at the file's folder) and, when you changed them, `[sources] order`. Then it creates the workspace, prints which API keys are
   set (names only), runs the doctor and prints the next two or three commands for your tool. Re-running `init` keeps
   the answers as the new defaults.
 * **`[setup]` as defaults.** `libs` and `workspace` fill in `--lib` / `--workspace` for the same commands as

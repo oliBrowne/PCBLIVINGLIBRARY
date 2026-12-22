@@ -178,3 +178,171 @@ def test_u3_the_web_page_does_not_call_an_equal_pin_count_a_match():
     page = (ROOT / "ecadlib" / "ui" / "static" / "index.html").read_text(encoding="utf-8")
     pick = page[page.index("function showCandidates"):page.index('$("#pickkind").addEventListener')]
     assert "<th>Match</th>" not in pick and "same pin count" in pick, pick
+
+
+# ------------------------------------------------------------------ U4: "no AI" switches off paid reads, not the free ones
+KEYS = {"ANTHROPIC_API_KEY": "sk-ant-test", "OPENAI_API_KEY": "sk-test", "OPENROUTER_API_KEY": "sk-or-test",
+        "GEMINI_API_KEY": "g-test", "AWS_ACCESS_KEY_ID": "AKIATEST", "AWS_SECRET_ACCESS_KEY": "s", "AWS_REGION": "us-east-1"}
+PAID = {"claude": {}, "openai": {"provider": "openai", "model": "gpt-5"}, "bedrock": {"provider": "bedrock"},
+        "gemini": {"provider": "gemini", "model": "gemini-2.5-pro"},
+        "gateway": {"provider": "openai-compatible", "base_url": "https://gw.example.com/v1", "model": "m"}}
+
+
+def _pdf(lines):
+    s = "BT /F1 11 Tf 50 750 Td 16 TL " + " ".join(f"({x}) Tj T*" for x in lines) + " ET"
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            f"<< /Length {len(s)} >>\nstream\n{s}\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    b, at = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        at.append(len(b))
+        b += f"{i} 0 obj\n{o}\nendobj\n".encode()
+    xref = b"".join(f"{v:010d} 00000 n \n".encode() for v in at)
+    return b + f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode() + xref + \
+        f"trailer << /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{len(b)}\n%%EOF\n".encode()
+
+
+def _workspace(tmp_path, text=""):
+    """A workspace with one part nothing free can build, its PDF in the [datasheet] folder, and this ecadlib.toml."""
+    ws = Path(tmp_path)
+    (ws / "ds").mkdir(parents=True, exist_ok=True)
+    (ws / "uploads").mkdir(exist_ok=True)
+    (ws / "ds" / "ZX9981AD.pdf").write_bytes(_pdf(["ZX9981AD dual amplifier, SOIC-8 package", "Pin configuration and functions",
+                                                   "Pin 1 OUTA Pin 2 INA- Pin 3 INA+ Pin 4 GND Pin 5 INB+ Pin 6 INB- Pin 7 OUTB Pin 8 VCC",
+                                                   "Package outline SOIC-8: body 3.9 x 4.9 mm, pitch 1.27 mm, lead span 6.0 mm"]))
+    (ws / "ecadlib.toml").write_text(text + f'\n[datasheet]\nfolder = "{(ws / "ds").as_posix()}"\n', encoding="utf-8")
+    (ws / "uploads" / "one.csv").write_text("Designator,Value,Footprint,Quantity,Manufacturer,MPN\nU1,ZX9981AD,SOIC-8,1,Acme,ZX9981AD\n")
+    return ws
+
+
+@contextlib.contextmanager
+def _no_request(env=None):
+    """Every key is there, and a request that leaves this computer fails the test."""
+    import os, requests
+    asked = []
+
+    def refuse(self, method, url, *a, **k):
+        asked.append(f"{method} {url}")
+        raise requests.ConnectionError("no network in this test")
+    with mock.patch.dict(os.environ, KEYS if env is None else env), mock.patch.object(requests.Session, "request", refuse):
+        yield asked
+
+
+@lite
+def test_u4_no_ai_on_the_setup_page_keeps_the_free_reads(tmp_path):
+    from ecadlib import easy_setup as S, rules as RU
+    S.save(str(tmp_path), {"provider": "none", "tool": "kicad", "libs": [], "workspace": str(tmp_path)})
+    r = RU.load(tmp_path / "ecadlib.toml")
+    assert "datasheet" in r["sources"]["order"] and r["ai"]["paid_reads"] is False, r["sources"]
+    assert S.current_ai(S._ws_rules_raw(tmp_path)) == ("none", "")
+    S.save(str(tmp_path), {"provider": "openai", "model": "gpt-5", "tool": "kicad", "libs": [], "workspace": str(tmp_path)})
+    r = RU.load(tmp_path / "ecadlib.toml")                                 # a model picked later is used
+    assert r["ai"]["paid_reads"] is True and S.current_ai(S._ws_rules_raw(tmp_path)) == ("openai", "gpt-5"), r["ai"]
+    S.save(str(tmp_path), {"provider": "ollama", "model": "qwen2.5vl:7b", "tool": "kicad", "libs": [], "workspace": str(tmp_path)})
+    S.save(str(tmp_path), {"provider": "none", "tool": "kicad", "libs": [], "workspace": str(tmp_path)})
+    from ecadlib import llm as LL                                          # "no AI" is no local model either
+    assert LL.key_for(LL.endpoint(RU.load(tmp_path / "ecadlib.toml"))) is None
+
+
+@lite
+def test_u4_enter_at_every_question_of_init_keeps_the_free_reads(tmp_path):
+    import os
+    from ecadlib import firstrun as FR
+    said = []
+    with mock.patch.dict(os.environ, {"ECADLIB_HOME": str(tmp_path / "home"), "ANTHROPIC_API_KEY": ""}):
+        ans = FR.ask_setup({}, inp=lambda q: "", out=said.append)
+        raw = FR.setup_raw(ans)
+        assert raw["ai"] == {"paid_reads": False} and "sources" not in raw, raw
+        assert "--read-with-assistant" in " ".join(said) and "paid" in " ".join(said), said
+        ans = FR.ask_setup({"ai": {"paid_reads": False}}, inp=lambda q: "y" if "model read" in q else "", out=said.append)
+        assert FR.setup_raw(ans)["ai"] == {"paid_reads": True}
+        # an order an older "no" left without datasheet is not changed by an Enter, but said; a yes brings it back
+        said.clear()
+        old = {"sources": {"order": ["kicad", "standard", "easyeda"]}}
+        ans = FR.ask_setup(old, inp=lambda q: "", out=said.append)
+        assert ans["sources"] is None and "switched off, the free ones too" in " ".join(said), (ans, said)
+        ans = FR.ask_setup(old, inp=lambda q: "y" if "model read" in q else "", out=said.append)
+        assert ans["sources"] == ["kicad", "standard", "datasheet", "easyeda"] and "ai" not in FR.setup_raw(ans), ans
+
+
+@lite
+def test_u4_no_paid_request_from_any_entry_point(tmp_path):
+    """Every way a paid read can start, with every key set and [ai] paid_reads = false: no key is taken, no request."""
+    from ecadlib import app as A, datasheet as D, house_style as HS, librarian as L, llm as LL, rules as RU, visual_check as VC
+    toml = lambda ai: "[ai]\npaid_reads = false\n" + "".join(f'{k} = "{v}"\n' for k, v in ai.items())
+    for name, ai in PAID.items():
+        ws = _workspace(tmp_path / name, toml(ai))
+        with _no_request() as asked:
+            on = RU.load({"ai": dict(ai)})
+            rules = RU.load(ws / "ecadlib.toml")
+            if name != "gateway":                            # (a key of ours is refused to an unknown server anyway)
+                assert LL.key_for(LL.endpoint(on)), name     # the key is there: only the setting stops it
+            for section in ("datasheet", "proof", "style"):
+                assert LL.key_for(LL.endpoint(rules, section)) is None, (name, section)
+            assert LL.key_for(LL.endpoint(rules), explicit="sk-by-hand") is None
+            for kw in ({}, {"batch": True}, {"key": "sk-by-hand"}):
+                rd = D.Reader(ws / "o", ws / "c", rules=rules, **kw)
+                assert not rd.key, (name, kw)
+                try:
+                    rd.client()
+                    raise AssertionError(f"{name}: a client for paid requests was made")
+                except D.DatasheetError as e:
+                    assert "paid_reads" in str(e), e
+            try:
+                HS._sender({"ep": LL.endpoint(rules, "style"), "prof": {}})
+                raise AssertionError(name)
+            except HS.StyleError as e:
+                assert "paid_reads" in str(e), e
+            w = A.Workspace(ws, offline=False)
+            bom = "uploads/one.csv"
+            out = w._librarian_dir(ws / bom)
+            with mock.patch.object(A.Workspace, "_librarian_providers", lambda self: ""):
+                rc, so, se = _run(L.main, [str(ws / bom), "-o", str(out), "--sources", "standard,datasheet", "--providers", "", "--rules",
+                                           str(ws / "ecadlib.toml"), "--cache", str(ws / "http_cache")])
+                assert rc == 2 and "paid AI reads are switched off" in so + se and "--read-with-assistant" in so + se, (rc, so, se)
+                q = w.ai_quote(bom)
+                assert not q["key_set"] and "aid AI reads are switched off" in q["text"], q
+                for sync in (True, False):
+                    try:
+                        w.datasheet_batch(bom, sync=sync, yes=True, approved_usd=100)
+                        raise AssertionError("a paid batch started")
+                    except ValueError as e:
+                        assert "paid_reads" in str(e), e
+            for args in (["batch", str(ws / bom), "-o", str(out), "--yes"], [str(ws / "ds" / "ZX9981AD.pdf"), "--part", "ZX9981AD", "-o", str(ws / "one")]):
+                rc, so, se = _run(D.main, args + ["--rules", str(ws / "ecadlib.toml")])
+                assert rc and "paid AI reads are switched off" in so + se, (name, args, rc, so, se)
+        assert not [a for a in asked if any(h in a for h in ("anthropic", "openai", "amazonaws", "googleapis", "gw.example", "openrouter"))], asked
+    import inspect
+    assert "paid_off" in inspect.getsource(VC)                # the visual check asks llm.paid_off before its own key
+
+
+@lite
+def test_u4_an_old_workspace_says_that_the_reads_are_off_when_one_is_asked_for(tmp_path):
+    from ecadlib import app as A, doctor as DO, librarian as L, rules as RU, userconfig as UC
+    import os
+    old = '[sources]\norder = ["kicad", "standard", "easyeda"]\n'
+    ws = _workspace(tmp_path / "ws", old)
+    args = lambda w: [str(w / "uploads/one.csv"), "-o", str(w / "librarian" / "one"), "--offline", "--providers", "", "--rules", str(w / "ecadlib.toml"),
+                      "--cache", str(w / "http_cache")]
+    env = {"ECADLIB_HOME": str(tmp_path / "home"), "ANTHROPIC_API_KEY": ""}
+    with _no_request(env):
+        rc, so, se = _run(L.main, args(ws) + ["--read-with-assistant"])
+        assert "switched off, the free ones too" in so + se and str(ws / "ecadlib.toml") in so + se, so + se
+        rc, so, se = _run(L.main, args(ws))                                 # nobody asked for a read: nothing said
+        assert "switched off" not in so + se, so + se
+        assert (ws / "ecadlib.toml").read_text(encoding="utf-8").startswith(old)               # the file stays the person's
+        with mock.patch.object(A.Workspace, "_librarian_providers", lambda self: ""):
+            r = A.Workspace(ws, offline=True).assistant_reads("uploads/one.csv")
+        assert "switched off, the free ones too" in r["next"] and not r["waiting"], r["next"]
+        row = [x for x in DO.check_keys(RU.load(ws / "ecadlib.toml")) if x["check"] == "datasheet reads"]
+        assert row and row[0]["level"] == "WARN", row
+        with mock.patch("ecadlib.firstrun.out_workspace", lambda *a: ws):
+            said = []
+            assert UC.main(["set", "ANTHROPIC_API_KEY"], inp=lambda q: "sk-ant-x", out=said.append) == 0
+        assert "it is not used yet" in " ".join(said) and "switched off" in " ".join(said) and "sk-ant-x" not in " ".join(said), said
+        rc, so, se = _run(L.main, args(ws))                                 # the key was added later: said at the end of a run
+        assert "switched off, the free ones too" in so + se, so + se
+        # the workspace "No AI" writes now: the free reads are handed over
+        new = _workspace(tmp_path / "new", "[ai]\npaid_reads = false\n")
+        rc, so, se = _run(L.main, args(new) + ["--read-with-assistant"])
+        assert "1 datasheet read(s) wait for your assistant" in so + se, so + se

@@ -430,6 +430,15 @@ def _keys(a, inp, out):
         set_key(a.name, value)
         out(f"stored {a.name} for this user; every ecadlib command uses it from now on (only ecadlib reads it)")
         from . import keyhosts as KH
+        from .doctor import AI_KEYS
+        if a.name in AI_KEYS:                         # the workspace says "no AI": the key alone changes nothing
+            from . import firstrun as FR, rules as RU
+            try:
+                off = FR.reads_off(RU.load(None, start=FR.out_workspace(".") or "."))
+            except (RU.RulesError, OSError):
+                off = ""
+            if off:
+                out(f"it is not used yet: {off}")
         if a.name not in KH.HOMES:                    # a name of your own: where it may go (review 2026-11-23, 2.2)
             out(f"for a server of your own (a gateway, a self-hosted GitLab), allow it once: ecadlib keys allow {a.name} HOST")
         return 0

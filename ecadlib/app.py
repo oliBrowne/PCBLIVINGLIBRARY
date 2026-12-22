@@ -734,6 +734,10 @@ class Workspace:
                           f"{', ...' if len(nolink) > 8 else ''}): if you find a part's datasheet, save it as "
                           "datasheet/assistant/pdfs/<part number>.pdf or pass it to put_datasheet (part, and url or "
                           "content_base64), then call assistant_reads again; otherwise tell the user which PDFs to find.")
+        from .firstrun import reads_off
+        if reads_off(rules, paid=False):               # nothing was handed over: not "nothing waits" (audit U4)
+            r["next"] = (f"No datasheet was handed to you: {reads_off(rules, paid=False)}. Tell the user; change their "
+                         "settings only when they ask you to.")
         return r
 
     def _assistant_base(self, bom, rid=None):
@@ -1379,6 +1383,9 @@ class Workspace:
         bom_path = self._bom_path(bom)
         out = self._librarian_dir(bom_path)
         rd = self._datasheet_reader(out, batch=not sync, wait=wait, yes=yes)
+        if not rd.key and rd.ep["paid_off"]:
+            from .llm import PAID_OFF
+            raise ValueError(PAID_OFF)
         if not rd.key:
             raise ValueError(f"{D.settings(self.rules())['api_key_env']} is not set: the datasheet reader needs a Claude API key "
                              "(datasheet_estimate works without one)")

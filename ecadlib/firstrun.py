@@ -58,6 +58,20 @@ def reader_key(rules=None, environ=None, keys=None):
     return f"needs {ep['key_env']}, which is {'set' if k else 'not set yet'}", bool(k)
 
 
+def reads_off(rules, paid=True):
+    """Why no datasheet is read in this workspace and where to switch that on, or "": said wherever a read is asked for.
+    [sources] order without datasheet switches off the free reads too; the setup's "no AI" wrote that until 2026-12
+    (audit 2026-12-21, U4), and the file is never changed unasked. paid: [ai] paid_reads = false counts as well."""
+    if not isinstance(rules, dict):
+        return ""
+    if "datasheet" not in ((rules.get("sources") or {}).get("order") or ["datasheet"]):
+        return (f"datasheet reads are switched off, the free ones too: [sources] order in {rules.get('_file') or 'ecadlib.toml'} "
+                "has no \"datasheet\" (an older ecadlib wrote that for \"no AI\"). To switch them on, add \"datasheet\" to that "
+                "list, or pick an AI model on the setup page (`ecadlib setup`)")
+    from . import llm as LL
+    return LL.PAID_OFF if paid and LL.paid_off(rules) else ""
+
+
 def _split(text):
     return [p.strip() for p in re.split(r"[,;]", text or "") if p.strip()]
 
@@ -80,7 +94,7 @@ def ask_setup(existing=None, given=None, inp=input, out=print, interactive=True,
            "libs": list(given.get("libs") or st.get("libs") or []),
            "workspace": given.get("workspace") or st.get("workspace") or "ecadlib_workspace",
            "sources": list(given["sources"]) if given.get("sources") else None,
-           "unofficial": given.get("unofficial")}
+           "unofficial": given.get("unofficial"), "paid_reads": None}
     keys = key_status(rules, environ)
     ds_need, ds_key = reader_key(rules, environ, keys)
     if interactive:
@@ -111,17 +125,24 @@ def ask_setup(existing=None, given=None, inp=input, out=print, interactive=True,
                 was = bool((existing.get("providers") or {}).get("unofficial", RU.DEFAULTS["providers"]["unofficial"]))
                 ans["unofficial"] = _yes(inp("  Also use EasyEDA/LCSC parts? They come from undocumented endpoints, not an "
                                              f"official API; review them before use [{'Y/n' if was else 'y/N'}]: "), default=was)
+            was_off = (existing.get("ai") or {}).get("paid_reads") is False
+            ds_key = ds_key and not was_off
             ds = _yes(inp(f"  Let a model read the datasheet for parts no library has? ({ds_need}) "
                           f"[{'Y/n' if ds_key else 'y/N'}]: "), default=ds_key)
-            want = lambda s: (online or s not in ("kicad", "easyeda")) and (ds or s != "datasheet")
-            order = [s for s in cur_sources if want(s)]
+            ans["paid_reads"] = ds if was_off or not ds else None    # a "no" is a setting of its own: datasheet stays in
+            want = lambda s: online or s not in ("kicad", "easyeda") + (() if ds else ("datasheet",))   # the order, for
+            order = [s for s in cur_sources if want(s)]                                              # the free reads
             for i, s in enumerate(RU.DEFAULTS["sources"]["order"]):   # a yes brings back a source an earlier no dropped,
-                if s not in order and want(s) and (s != "easyeda" or ans["unofficial"]):   # at its default place
+                if s not in order and want(s) and (s != "easyeda" or ans["unofficial"]) and (s != "datasheet" or ds):   # at its place
                     before = RU.DEFAULTS["sources"]["order"][:i]
                     order.insert(max([order.index(x) + 1 for x in before if x in order], default=0), s)
             if "standard" not in order:
                 order.append("standard")
             ans["sources"] = order if order != cur_sources else None
+            if not ds:
+                out("    nothing paid will be started ([ai] paid_reads = false). " + (
+                    "Free: `ecadlib librarian BOM --read-with-assistant` hands each datasheet to an AI assistant you "
+                    "already use" if "datasheet" in order else "Note: " + reads_off({"sources": {"order": order}})))
     return ans
 
 
@@ -132,6 +153,8 @@ def setup_raw(ans):
         raw["sources"] = {"order": list(ans["sources"])}
     if ans.get("unofficial") is not None:
         raw["providers"] = {"unofficial": bool(ans["unofficial"])}
+    if ans.get("paid_reads") is not None:
+        raw["ai"] = {"paid_reads": bool(ans["paid_reads"])}
     return raw
 
 
@@ -594,11 +617,20 @@ def blockers(rows, rules=None, offline=False):
                                                               "a folder and set folder under [datasheet] in ecadlib.toml")
                     + ", add a Datasheet column to the BOM, or add a free DigiKey or Mouser key so ecadlib can find "
                     "the links (docs/part-lookup-keys.md); then run the same command again"))
-    if nokey:
+    from . import llm as LL
+    held = sum(r.get("status") == "held" for r in rows)
+    if held and reads_off(rules, paid=False):          # said when a read is asked for: an assistant's, or a key is there
+        from .datasheet import settings
+        if settings(rules).get("reader") == "assistant" or reader_key(rules)[1]:
+            why, _, fix = reads_off(rules, paid=False).partition(". To switch them on, ")
+            out.append((f"no datasheet was read for the {held} held part(s): {why}", fix))
+    if nokey and LL.paid_off(rules):
+        out.append((f"{len(set(nokey))} part(s) need the datasheet reader, and {LL.PAID_OFF.partition(': pick')[0]}",
+                    "pick" + LL.PAID_OFF.partition(": pick")[2]))
+    elif nokey:
         from .doctor import _ai_key_env
         env = _ai_key_env(rules)
         try:
-            from . import llm as LL
             ep = LL.endpoint(rules if isinstance(rules, dict) else None, "datasheet")
             env = ep["key_env"] if ep["provider"] != "anthropic" and ep["key_env"] else env
             bedrock = ep.get("preset") == "bedrock"
