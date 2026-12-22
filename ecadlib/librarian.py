@@ -1176,7 +1176,9 @@ def own_symbol_ref(item, ln, search=""):
         ref = item["symbol"]["ref"] = POLARIZED_SYMBOL
     elif kind == "L" and ref == AX.GENERIC_SYMBOL["Inductors"] and Run.ferrite(item, ln):
         ref = item["symbol"]["ref"] = FERRITE_SYMBOL
-    return ref
+    elif kind is None and ref in AX.GENERIC_SYMBOL.values() and not item.get("generic_hold"):
+        ref = item["symbol"]["ref"] = AL.lib_name(item["name"])   # a common-mode choke, an array: four pins of its own,
+    return ref                                                    # never in the file every two-pin inductor shares
 
 
 def passive_kind(item, ln=None, search=""):
@@ -1227,8 +1229,9 @@ def passive_kind(item, ln=None, search=""):
             item.pop("generic_hold", None)
     if item.get("generic_hold") and not mpn and not polar:
         return None
-    if cat in ("Resistors", "Capacitors", "Inductors", "Diodes") and SP.multi_terminal(desc, value, *counted):
-        return None
+    if cat in ("Resistors", "Capacitors", "Inductors", "Diodes") and SP.multi_terminal(desc, value, *counted, search):
+        return None                          # (search too: 'CMC 370MA 2LN' on a line that says only its part number is a
+        #                                      common-mode choke, never KiCad's two-pin inductor on a four-pad land)
     if cat in ("Thermistors", "Varistors"):  # altium_export.sensor_folder filed it: NTC / PTC / VAR, TH (type unsaid)
         kind = SP.sensor_kind((item.get("description"), (ln or {}).get("value"), (ln or {}).get("description")),
                               _par(item).get("Manufacturer Part Number", ""), (ln or {}).get("designator", ""))
