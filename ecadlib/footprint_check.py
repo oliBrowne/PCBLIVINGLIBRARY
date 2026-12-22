@@ -767,11 +767,35 @@ def _a1_spot(balls):
     return {"num": "A1", "x": col_1[0]["x"], "y": row_a[0]["y"], "w": 0, "h": 0}
 
 
+def _ball_places(balls, names):
+    """_ball_map for a grid of at most four rows or columns, where two balls with each other's name leave a row no
+    majority (audit 2026-12-21, T15: A2 and B1 of a 2x3 grid): every ball against its place, letters and numbers in
+    their order from any corner. None for a larger grid, for one with other rows than letters or other columns than
+    numbers (staggered), and for pads that are no balls: a USB-C socket's A and B sides count against each other."""
+    if any(p["drill"] or abs(p["w"] - p["h"]) > 0.02 for p in balls):
+        return None
+    letters = sorted({k for k, _ in names}, key=lambda t: (len(t), t))
+    numbers, best = sorted({int(k) for _, k in names}), None
+    for a, b in (("y", "x"), ("x", "y")):
+        rows, cols = (sorted({round(p[k], 2) for p in balls}) for k in (a, b))
+        if min(len(rows), len(cols)) > 4 or len(rows) != len(letters) or len(cols) != len(numbers):
+            continue
+        for ls in (letters, letters[::-1]):
+            for ns in (numbers, numbers[::-1]):
+                off = ({p["num"] for (k, _), p in zip(names, balls) if ls[rows.index(round(p[a], 2))] != k},
+                       {p["num"] for (_, k), p in zip(names, balls) if ns[cols.index(round(p[b], 2))] != int(k)})
+                if best is None or len(off[0] | off[1]) < len(best[0] | best[1]):
+                    best = off
+    return best
+
+
 def _ball_map(balls):
     """Pads named like balls (A1, B12) -> ({names whose letter}, {names whose number} is not in its usual row / column), or
     None when they are no ball grid: a connector's A and B side, G1 / S1 / D1 pads. Letters name rows and numbers columns;
     in a drawing turned by a quarter turn it is the other way round: the way that fits more balls is taken."""
     names, best = [BALL.match(p["num"]).groups() for p in balls], (0, None)
+    if (placed := _ball_places(balls, names)) and any(placed):
+        return placed
     for axes in (("y", "x"), ("x", "y")):
         off, pure = [], []
         for part, axis in enumerate(axes):

@@ -3,7 +3,7 @@ is compared with the package the line names by its pads and not by its name (SEC
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1222_own"""
 import re
 
-from ecadlib import altium_lib as AL, change_diff as CD, change_gate as CG, fingerprint as FP, \
+from ecadlib import altium_lib as AL, change_diff as CD, change_gate as CG, fingerprint as FP, footprint_check as FC, \
     footprint_rules as FR, librarian as L, rules as RU, stdparts as SP
 from tests import test_hold_matrix as HM
 from tests.fixtures_lite import lite
@@ -288,6 +288,47 @@ def test_a_renamed_or_restyled_symbol_with_the_same_pins_stays_cosmetic(tmp_path
     box = lambda prefix: AL.ic_symbol("ONE", [{"num": n, "name": n, "type": "passive", "side": "left"} for n in "12"], designator=prefix)
     assert CD.worst(_changes(tmp_path, box("U?"), box("D?"))) == "cosmetic"                      # the same symbol, the part filed anew
     assert CD.worst(_changes(tmp_path, box("J?"), box("CN?"))) == "cosmetic"
+
+
+# ------------------------------------------------------------------ T15: two balls with each other's name on a small grid
+
+def _grid(rows, cols, gone=(), swap=(), pad='smd circle', size="0.25 0.25", turn=0, shift=0.0):
+    """The findings on the ball names of a grid: rows lettered from the top, balls left out, two names exchanged."""
+    names = dict(zip(swap, swap[::-1]))
+    text = '(footprint "BGA-X" (layer "F.Cu") (attr smd)'
+    for i in range(rows):
+        for j in range(cols):
+            n = f"{'ABCDEFGH'[i]}{j + 1}"
+            if n not in gone:
+                x, y = (j - (cols - 1) / 2 + shift * (i % 2)) * 0.5, (i - (rows - 1) / 2) * 0.5
+                for _ in range(turn):
+                    x, y = -y, x
+                text += f' (pad "{names.get(n, n)}" {pad} (at {x:g} {y:g}) (size {size}) (layers "F.Cu" "F.Paste" "F.Mask"))'
+    return [m for lvl, rule, m in FC.check(text + ")") if rule == "bga" and lvl == "error"]
+
+
+SMALL = [(2, 3, ()), (3, 2, ()), (3, 3, ("B2",)), (3, 3, ()), (3, 4, ()), (4, 4, ("B2", "B3", "C2", "C3")), (2, 6, ()), (4, 4, ())]
+
+
+def test_two_exchanged_balls_of_a_small_grid_are_held():
+    for rows, cols, gone in SMALL:
+        last = f"{'ABCDEFGH'[rows - 1]}{cols}"
+        for swap in (("A2", "B1"), ("A1", last), ("A1", f"A{cols}"), ("A2", last)):
+            for turn in range(4):
+                assert _grid(rows, cols, gone, swap, turn=turn), (rows, cols, gone, swap, turn)
+
+
+def test_right_small_grids_and_sockets_with_an_a_and_a_b_side_stay():
+    for rows, cols, gone in SMALL + [(2, 2, ()), (4, 5, ("A3", "C4")), (6, 5, ()), (3, 4, ("B1", "B2", "B3", "B4"))]:
+        for turn in range(4):
+            assert _grid(rows, cols, gone, turn=turn) == [], (rows, cols, gone, turn)
+    assert not [m for m in _grid(4, 4, shift=0.5) if "disagree" in m]                       # staggered columns
+    for name in ("USB_C_Receptacle_GCT_USB4085", "USB_C_Receptacle_GCT_USB4115-03-C"):       # A1 A4 .. A12 over B12 .. B1
+        side = [1, 4, 5, 6, 7, 8, 9, 12]
+        pad = 'thru_hole circle (at {} {}) (size 0.65 0.65) (drill 0.4)' if "4085" in name else 'smd rect (at {} {}) (size 0.3 1)'
+        pads = [(f"A{n}", 0.5 * k, 0) for k, n in enumerate(side)] + [(f"B{n}", 0.5 * k, 1.5) for k, n in enumerate(side[::-1])]
+        text = f'(footprint "{name}" (layer "F.Cu") ' + " ".join(f'(pad "{n}" {pad.format(x, y)} (layers "*.Cu" "*.Mask"))' for n, x, y in pads) + ")"
+        assert not [m for _, rule, m in FC.check(text) if "disagree" in m], name
 
 
 if __name__ == "__main__":
