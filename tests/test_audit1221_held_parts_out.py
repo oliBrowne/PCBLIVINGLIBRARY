@@ -395,7 +395,7 @@ def _ways_out(plan, to):
 
 
 def _held_everywhere(plan, to, goes=()):
-    assert _pushed(plan) == {i["name"]: "release" if i["name"] in goes else "skip" for i in _items(plan)}
+    assert _pushed(plan) == {i["name"]: "release" if i["name"] in goes else "skip" for i in _items(plan) if i["name"]}
     for cmd, (code, text, names) in _ways_out(plan, to).items():
         went = any(w in names for w in HELD_FILES), "0603" in names
         assert went == (HOLDS in goes, RELEASED in goes), (cmd, code, names, text)
