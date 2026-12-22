@@ -2591,8 +2591,8 @@ class Run:
                 or land != str(st.get("hint_fp") or "").split(":")[-1] \
                 or any(str(v).startswith("footprint") for v in st["verify"]):
             return ""
-        if str(ln.get("footprint") or "").strip() and (f"D_{SP.series_package(mpn)}" == land
-                                                       or _search_confirms(row, land, True, "D")):
+        listed = norm_mpn(row.get("src_mpn") or "") == norm_mpn(mpn) and _search_confirms(row, land, True, "D")
+        if str(ln.get("footprint") or "").strip() and (listed or f"D_{SP.series_package(mpn)}" == land):
             return ""
         return self.diode_series_land(st, row, mpn, sym[len("kicad:"):], src.split(":", 1)[1])
 
@@ -3904,9 +3904,9 @@ NEAR_SQUARE = (0.75, 1.34)      # a pad with no lead direction (an exposed pad, 
 
 def ordering_says(facts, part):
     """{"pins", "package", "page", "part"} the datasheet's own ordering table gives for exactly this part number
-    (ds_route.ordering_facts, read in code; package with its pin count: TSSOP-16), or None. The rows it found agree on the pin count; the package word is the
-    first row's, so it is kept only when that row is this very number (a tape-and-reel letter apart): the row of LM358
-    may be the SOIC's, the TSSOP's or the VSSOP's."""
+    (ds_route.ordering_facts, read in code; package with its pin count: TSSOP-16), or None. The rows it found agree on
+    the pin count; the package word is the first row's, so it is kept only when that row is this very number (a
+    tape-and-reel letter apart): the row of LM358 may be the SOIC's, the TSSOP's or the VSSOP's."""
     from . import ds_route as DR
     if not facts or not isinstance(facts.get("pins"), int):
         return None

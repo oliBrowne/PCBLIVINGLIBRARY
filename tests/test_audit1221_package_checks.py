@@ -126,6 +126,17 @@ def test_a_saved_land_of_another_size_than_the_line_holds_the_part(tmp_path):
     assert good["status"] == "ready", good["hold_reasons"]
 
 
+def test_a_picked_land_that_contradicts_the_line_is_held_on_the_next_run_whatever_library_it_is_from():
+    # main asked it of a picked KiCad land only; the line put right (or the size left out) takes the hold away again
+    item, ln = _item("KT-0603R", "KENTO", "LEDs"), {"value": "RED", "footprint": "LED_0603_1608Metric", "mpn": "KT-0603R"}
+    for src in ("kicad:LED_SMD:", "local:mylib:", "spec:"):
+        st = {"footprint": {"source": src + "LED_0805_2012Metric", "chosen": True}, "symbol": {"source": "standard:LED"},
+              "kind": "LED", "verify": [], "tried": []}
+        for desc, held in (("LED red 0603", True), ("LED red 0603", True), ("LED red 0805", False), ("LED red", False)):
+            L.line_clashes(st, item, dict(ln, description=desc), {}, "LED", rerun=True)
+            assert (len(st["verify"]) == 1 and "says 0603" in st["verify"][0]) if held else st["verify"] == [], (src, desc, st["verify"])
+
+
 # ------------------------------------------------------------------ REL-2: a land built from the datasheet read
 
 QFN16 = {"name": "VQFN (RGT)", "package_type": "qfn", "pin_count": 16, "pitch": 0.5, "body_length": {"nom": 3.0},
@@ -332,7 +343,7 @@ def test_a_refused_case_text_is_told_from_an_empty_one():
 MANY = [("R_1206_3216Metric", "RES ARRAY 4 RES 10K OHM 1206"), ("R_0603_1608Metric", "Resistor Networks & Arrays 10K 5% 4 resistors 0603"),
         ("R_0603_1608Metric", "10k 4 62.5mW 5% 0603x4 ROHS"), ("R_2512_6332Metric", "RES 0.01 OHM 1% 1W 2512 4-terminal Kelvin"),
         ("R_2512_6332Metric", "Current Sense Resistors - SMD 1watt .01ohms 1% 4-Terminal 2512"),
-        ("R_1206_3216Metric", "RES 0.01 OHM 1% 1W 1206 WIDE TERM"), ("C_0603_1608Metric", "CAP FEEDTHRU 0.1UF 20% 16V 0603"),
+        ("R_1206_3216Metric", "RES 0.01 OHM 1% 1W 1206 WIDE TERM"), ("R_2512_6332Metric", "RES 0.01 OHM 1% 1W 2512 4 TERM"), ("C_0603_1608Metric", "CAP FEEDTHRU 0.1UF 20% 16V 0603"),
         ("C_0805_2012Metric", "CAP ARRAY 0.1UF 16V X7R 0805"), ("C_1206_3216Metric", "CAP TANT 10UF 16V 10% 1206"),
         ("L_0805_2012Metric", "CMC 330MA 2LN 90 OHM SMD 0805"), ("L_1206_3216Metric", "FERRITE ARRAY 600 OHM 1206 4LN"),
         ("LED_0603_1608Metric", "LED GREEN/RED CLEAR 0603 SMD"), ("LED_0805_2012Metric", "LED RGB DIFFUSED 0805 SMD"),
@@ -447,6 +458,7 @@ def test_kicads_own_pair_says_nothing_of_a_diode_sold_in_three_sizes():
                 assert SERIES in _pair("SS34", "D_SMA", maker, cell, dict(sma, src_several="yes"), src=src), (maker, cell, src)
     assert "SMA, SMB or SMC" in _pair("SS210", "D_SMA", "onsemi")                    # KiCad's maker (wontop.com) is unknown
     assert _pair("SS34", "D_SMA", "", "SMA", {"src_description": "40V 3A SMA Schottky Diodes ROHS"}) == ""  # LCSC's words
+    assert _pair("SS34", "D_SMA", "", "SMA", {"src_mpn": "SS34FA", "src_description": "40V 3A SMA Schottky Diodes ROHS"})   # another
     assert _pair("SMAJ58A", "D_SMA", "", "D_SMA") == ""                 # the BOM says SMA and so does the series name
     assert _pair("SMBJ58A", "D_SMA", "", "D_SMA")                       # (package_clash holds it too: another series)
     assert _pair("BAT54", "D_SOD-123", "", "SOD-123") == ""             # no DO-214 land

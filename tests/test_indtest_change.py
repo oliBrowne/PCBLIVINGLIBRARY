@@ -78,7 +78,8 @@ def test_t002_refresh_and_rebuild_keep_a_hand_edit_of_a_released_part():
 # ------------------------------------------------------------------ T011: resolve choose rewrote a file another released part uses
 def test_t011_chosen_footprint_gets_its_own_file():
     bom = ("Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,LCSC Part Number,Description,Datasheet\n"
-           "D1,1,RED,LED_0603_1608Metric,Hubei KENTO Elec,KT-0603R,C2286,LED red 0603,https://example.com/r.pdf\n"
+           "D1,1,RED,LED_0603_1608Metric,Hubei KENTO Elec,KT-0603R,C2286,LED red,https://example.com/r.pdf\n"   # (no size:
+           # a picked land that contradicts the line's own words is held on the next run, whatever library it is from)
            "D2,1,GREEN,LED_0603_1608Metric,Hubei KENTO Elec,KT-0603G,C2287,LED green 0603,https://example.com/g.pdf\n")
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)

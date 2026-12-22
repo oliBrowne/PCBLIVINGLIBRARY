@@ -2677,7 +2677,7 @@ MORE_THAN_TWO_ENDS = re.compile(
     r"\bfeed[\s-]*th(?:ru|rough)\b|\bcommon[\s-]*(?:mode|cathode|anode)\b|\bCMC\b|\brgbw?\b|\b(?:bi|tri|two|multi)-?colou?r\b|"
     r"\blong[\s-]*side\b|\bwide[\s-]*term|\bwide\s+\d{4}\b|\b\d{4}\s+wide\b|\b\d{4}\s*x\s*[2-9]\b|\b[2-9]\s*x\s*\d{4}\b|"
     r"(?<![\w./-])(?:[2-9]|1[0-6])\s*-?\s*(?:res|resistors?|caps?|capacitors?|elements?|lines?|ln|circuits?)\b|"
-    r"(?<![\w./-])(?:[3-9]|1[0-6]|three|four|five|six|eight)[\s-]*(?:terminals?|terminations?|leads?|pins?|(?:pc\s*)?pads?)\b|"
+    r"(?<![\w./-])(?:[3-9]|1[0-6]|three|four|five|six|eight)[\s-]*(?:term(?:inal|ination)?s?|leads?|pins?|(?:pc\s*)?pads?)\b|"
     + _MANY_COLOUR + r"\s*[/&]\s*" + _MANY_COLOUR + r"\b")
 TANTALUM_WORD = re.compile(r"(?i)\btant(?:alum)?\b|\bniobium\b|\bpolymer\b")
 
