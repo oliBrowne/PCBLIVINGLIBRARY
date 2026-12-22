@@ -95,6 +95,12 @@ a minor release may change command-line options and file formats.
 - `ecadlib style export-dataset`, which wrote your library as training data for a model of your own.
 
 ### Fixed
+- Two wrong reads that could go out with nobody's look. A power package's tab read under an end lead's number (AP1117-18:
+  the VOUT tab numbered 1, the GND lead) is now held, unless that lead and the middle one carry the same name: the tab
+  is joined to the middle lead, and the second read was never asked for its number. And a pin header read at 5.08 mm
+  keeps the "implausible" line it had: its pads come from the pitch alone, so a 5.00 mm series read as its 5.08 mm
+  sister was released. Connectors with a pad table and bridge rectifiers still pass at 5.08 mm.
+
 
 - A datasheet page that only pictures a circuit board ("Printed Circuit Board for DFN Device") is no longer taken for
   the drawing of the part's package, so with `[datasheet] web_search_package` on the missing drawing is searched for.
