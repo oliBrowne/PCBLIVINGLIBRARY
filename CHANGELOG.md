@@ -126,6 +126,25 @@ a minor release may change command-line options and file formats.
   still in the library.
 - Libraries from older versions sync again. A part whose Altium copper an older version drew wrongly is held, with the
   commands that renew it.
+- **A line of the parts list is checked against its part number, field by field.** Value, chip size, voltage, tolerance and
+  dielectric are read from the maker's own order code and from the part search, and a part that is worse than its line (a
+  6.3 V capacitor for "50V") or is another part is held with both sides named. So is a line whose words say the opposite of
+  its part ("N-channel" on a P-channel MOSFET, "Zener 3V3" on a 5.1 V one, "common anode" on a common cathode pair).
+- The LCSC number of a line is looked up on every line. One that is another part holds the line and is named; nothing of
+  that other part's listing is used.
+- A value that cannot be read for certain holds its line: several values in one cell, one designator on two lines with
+  different values, a value still marked open ("TBD", "10k??"), a comma or a point that reads two ways. Words and marks in
+  the part number column ("Fuse", "D_Zener", "1206", "same") are no part number.
+- KiCad schematics and Altium projects get every check a CSV gets, and a sheet they name on a network path is not opened.
+- A land is compared with what the line, the listing and the part number say about the package, also when it comes from your
+  own library or from a datasheet read. An array, a four-terminal part or a side-looking LED never gets a plain two-pad
+  land. A diode, LED or polarised capacitor whose land does not say which end pad 1 is waits for a person, and one built
+  the wrong way round is held whatever its footprint is called.
+- When you correct the BOM line of a released part, the released part is held as the old line's, and its files stay as they
+  are until you approve or reject the new one (docs/change-control.md). A finished part is built again when its
+  description, its maker or the item in your own library changed.
+- A pad edit made by hand belongs to the read of the datasheet it was made on. After another read it is not used, and the
+  part says so.
 
 ### Fixed
 
@@ -457,6 +476,17 @@ a minor release may change command-line options and file formats.
   its `.ecadstate` file is gone. A column heading with a line break or a `|` no longer damages the `.DbLib`, and a
   damaged one is repaired.
 - A librarian's `plan.json` is no longer written over by another command, and a second plan in its folder is refused.
+- Values as people write them are read: "10 kOm", "1 Meg", "5.1 kR", "100 nanofarad", "0,1uF", "10'000", and a unit that stands
+  in the column's heading. So are the BOM KiCad's PCB editor writes, the lists of EAGLE and KiBoM, Markdown tables, a table
+  below a page of notes, and a second table on one sheet.
+- A run says which column it read as what.
+- A part number two makers use for different packages, and an LCSC number, no longer bring in the wrong listing. An answer
+  of a part search that was cut off is not kept for a week any more, and a search that fails takes back nothing an earlier
+  answer said: neither a hold nor a release.
+- "A package only this BOM names" and the listing's package, value and maker are asked on the page's "Generate missing" and
+  after a batch of datasheet reads too, not only in the librarian's own run.
+- An approved change, and a symbol or footprint you picked, stay released on the next run; they used to be asked again. Two
+  approvers see the same question.
 
 ## [0.4.2] - 2026-12-21
 
