@@ -56,7 +56,7 @@ def part_rows(plan, lib, include_held=False, rules=None):
     from . import change_gate as CG, release_check as RC
     plan = Path(plan)
     rules = resolve(rules, plan.parent)
-    X.check_plan(json.loads(plan.read_text(encoding="utf-8")), plan)   # {} or a broken entry: nothing written
+    X.check_plan(X.load_plan(plan), plan)   # {} or a broken entry: nothing written
     # change control (#105): a hand edit of a released part's fields is held, and its released fields go out
     with CG.publishing(plan.parent):
         items = CG.settled_plan(plan, "kicad-dblib", rules=rules)

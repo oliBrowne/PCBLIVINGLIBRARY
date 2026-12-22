@@ -273,3 +273,155 @@ def test_u19_what_waits_for_your_assistant_starts_on_its_own_line(tmp_path, monk
     _, _, err = _run(tmp_path, monkeypatch, ICS, _HTTP("offline: not in cache"), "--offline", "--read-with-assistant", tty=True)
     i = err.index("1 datasheet read(s) wait for your assistant")
     assert TM._ANSI.sub("", err) != err and err[:i].endswith(("\r\x1b[2K", "\n")), repr(err[max(0, i - 90):i + 20])
+
+
+# ------------------------------------------------------------------ U18, U19: errors that say what is wrong and what to do
+def _cli(*argv):
+    """(exit code, stdout + stderr) of `ecadlib argv`, with the line's words also in sys.argv, as in a terminal."""
+    import sys
+    from ecadlib import cli
+    out, old = io.StringIO(), sys.argv
+    sys.argv = ["ecadlib", *map(str, argv)]
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = cli.main(list(map(str, argv)))
+    except SystemExit as e:                                  # (a text: Python prints it and exits 1)
+        rc = e.code if isinstance(e.code, int) else print(e.code, file=out) or 1
+    finally:
+        sys.argv = old
+    return rc, out.getvalue()
+
+
+EAGLE = ('<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE eagle SYSTEM "eagle.dtd">\n<eagle version="9.6.2">\n<drawing>\n'
+         "<schematic>\n</schematic></drawing></eagle>\n")
+
+
+@lite
+def test_u18_a_pdf_or_an_eagle_file_given_as_the_bom_is_named(tmp_path):
+    pdf, sch = tmp_path / "part.pdf", tmp_path / "board.sch"
+    pdf.write_bytes(b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n")
+    sch.write_text(EAGLE, encoding="utf-8")
+    for f, what, fix in ((pdf, "this is a PDF, not a BOM", "as CSV or Excel"), (sch, "this is an EAGLE file, not a BOM", "bom.ulp")):
+        for cmd in (["librarian", f, "-o", tmp_path / "o", "--offline"], ["triage", f]):
+            rc, out = _cli(*cmd)
+            assert rc == 2 and what in out and fix in out.split("hint:")[1], out
+            assert "header" not in out and "[bom.columns]" not in out, out
+    pdf.write_bytes(b"%PDF-1.7\n\x00\x01\x02 stream")                                    # one with binary data in its first page
+    assert "this is a PDF, not a BOM" in _cli("librarian", pdf, "-o", tmp_path / "o", "--offline")[1]
+
+
+@lite
+def test_u18_a_web_address_and_a_folder_are_named_as_what_they_are(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    rc, out = _cli("librarian", "https://github.com/x/y/raw/main/bom.csv", "-o", "o")
+    assert rc == 2 and "https://github.com/x/y/raw/main/bom.csv is a web address" in out and "download the file" in out, out
+    assert "file not found" not in out, out
+    lib = tmp_path / "my out" / "board B"
+    lib.mkdir(parents=True)
+    (lib / "plan.json").write_text("[]", encoding="utf-8")
+    for cmd in ("kicad-export", "review", "release-check"):
+        rc, out = _cli(cmd, lib, *(["-o", "k", "--name", "x"] if cmd == "kicad-export" else []))
+        assert rc == 2 and "expected a file but got a folder" in out, out
+        assert f"give the plan inside it: '{lib / 'plan.json'}'" in out or f'give the plan inside it: "{lib / "plan.json"}"' in out, out
+    (tmp_path / "empty").mkdir()
+    assert "name the file inside that folder" in _cli("review", "empty")[1]
+
+
+@lite
+def test_u18_a_plan_that_is_cut_short_is_named_with_what_to_do(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "bom.csv").write_text("Designator,Value,Footprint\nR1,10k,0603\n", encoding="utf-8")
+    (tmp_path / "cut").mkdir()
+    (tmp_path / "cut" / "plan.json").write_text('[\n {\n  "name": "R1",\n  "sta', encoding="utf-8")
+    for cmd in (["review", "cut/plan.json"], ["resolve", "cut/plan.json", "list"], ["approve", "cut/plan.json", "status"],
+                ["release-check", "cut/plan.json"], ["dedupe", "cut/plan.json"], ["parity", "cut/plan.json"],
+                ["kicad-export", "cut/plan.json", "-o", "k", "--name", "x"],
+                ["librarian", "bom.csv", "-o", "cut", "--offline", "--sources", "standard"]):
+        rc, out = _cli(*cmd)
+        said = [ln for ln in out.splitlines() if ln.startswith(f"ecadlib {cmd[0]}: ")]
+        assert rc == 2 and said and "plan.json: not valid JSON: cut short or damaged at line 4 column 3" in said[0], (cmd, out)
+        assert cmd[0] == "parity" or "put back an earlier copy" in out and "`ecadlib librarian`" in out, (cmd, out)
+        assert "Unterminated" not in out and "char " not in out, (cmd, out)
+    for cmd in (["kicad-dblib", "cut/plan.json", "-o", "k"], ["export-parts", "cut/plan.json"]):
+        assert "cut/plan.json: not valid JSON: cut short or damaged at line 4 column 3" in _cli(*cmd)[1], cmd
+    (tmp_path / "cut" / "plan.json").rename(tmp_path / "cut" / "old.json")               # the next step it gives works
+    _cli("librarian", "bom.csv", "-o", "cut", "--offline", "--sources", "standard")
+    assert (tmp_path / "cut" / "plan.json").is_file()
+
+
+@lite
+def test_u18_a_windows_path_in_double_quotes_is_shown_as_it_must_be_written(tmp_path):
+    from ecadlib import rules as RU
+    f = tmp_path / "ecadlib.toml"
+    for line, right in ((r'libs = ["C:\Users\me\lib"]', r"libs = ['C:\Users\me\lib']"),
+                        (r'workspace = "D:\projects\board"', r"workspace = 'D:\projects\board'")):
+        f.write_text("[setup]\n" + line + "\n", encoding="utf-8")
+        try:
+            RU.load(f)
+            raise AssertionError("loaded")
+        except RU.RulesError as e:
+            assert "line 2" in str(e) and right in str(e) and "single quotes" in str(e), e
+            assert "hex" not in str(e) and "not valid TOML" in str(e), e
+    f.write_text("[setup]\nlibs = [\n", encoding="utf-8")                                 # another mistake: its own words
+    try:
+        RU.load(f)
+        raise AssertionError("loaded")
+    except RU.RulesError as e:
+        assert "single quotes" not in str(e), e
+
+
+@lite
+def test_u18_a_file_given_in_place_of_a_command_says_which_command_takes_it(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for name, cmd in (("my bom.csv", "librarian"), ("board.kicad_sch", "librarian"), ("plan.json", "review"), ("part.pdf", "datasheet")):
+        (tmp_path / name).write_text("x", encoding="utf-8")
+        rc, out = _cli(name)
+        assert rc == 2 and f"{name} is a file, not a command" in out and f"`ecadlib {cmd} " in out, out
+    assert '"my bom.csv"' in _cli("my bom.csv")[1] or "'my bom.csv'" in _cli("my bom.csv")[1]
+    assert "unknown command 'frobnicate'" in _cli("frobnicate")[1]
+
+
+@lite
+def test_u18_footprint_gen_says_what_it_takes(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    rc, out = _cli("footprint", "gen", "SOIC-8", "-o", "fp")
+    assert rc == 1 and "Errno" not in out and "SOIC-8: not written: file not found: SOIC-8" in out, out
+    own = next(ln for ln in out.splitlines() if "hint:" in ln)
+    assert "package file" in own and "SOIC-8_3.9x4.9mm_P1.27mm.json" in own, out
+    again = own.split("ecadlib footprint gen ")[1].strip("`'\" ")
+    assert not _cli("footprint", "gen", again, "-o", "fp")[0] and list((tmp_path / "fp").glob("SOIC-8*.kicad_mod")), again
+    assert "package_specs" in _cli("footprint", "gen", "XYZ-99", "-o", "fp")[1]
+    (tmp_path / "bom.csv").write_text("Designator,Value\nR1,10k\n", encoding="utf-8")
+    out = _cli("footprint", "gen", "bom.csv", "-o", "fp")[1]
+    assert "bom.csv: not written: not a package file" in out and "package_specs" in out and "char 0" not in out, out
+
+
+@lite
+def test_u18_a_blocked_datasheet_read_says_what_could_not_be_reached(tmp_path, monkeypatch):
+    import requests
+    from ecadlib import datasheet as D
+    def refuse(url, **kw):
+        raise error
+    monkeypatch.setattr(D.requests, "post", refuse)
+    monkeypatch.setattr(D.time, "sleep", lambda s: None)
+    long = "HTTPSConnectionPool(host='api.anthropic.com', port=443): Max retries exceeded with url: /v1/messages"
+    for error, says in ((requests.exceptions.ProxyError(long), "api.anthropic.com could not be reached (ProxyError)"),
+                        (requests.exceptions.ReadTimeout(long), "api.anthropic.com did not answer in time (ReadTimeout)")):
+        try:
+            D.Client("k").messages({"model": "m", "max_tokens": 1, "messages": []})
+            raise AssertionError("no error")
+        except D.APIError as e:
+            assert says in str(e) and "HTTPSConnectionPool" not in str(e), e
+            assert ("may have reached the API" in str(e)) == isinstance(error, requests.exceptions.ReadTimeout), e
+            assert ("internet connection or proxy" in str(e)) == isinstance(error, requests.exceptions.ProxyError), e
+
+
+@lite
+def test_u18_status_fails_when_a_plan_cannot_be_read(tmp_path):
+    lib = tmp_path / "ws" / "librarian" / "b"
+    lib.mkdir(parents=True)
+    (lib / "plan.json").write_text('[{"name": "R1", "status": "ready"}]', encoding="utf-8")
+    assert _cli("status", "--workspace", tmp_path / "ws")[0] == 0
+    (lib / "plan.json").write_text('[{"name": "R1", "sta', encoding="utf-8")
+    rc, out = _cli("status", "--workspace", tmp_path / "ws")
+    assert rc == 1 and "librarian/b/plan.json: unreadable (cut short or damaged)" in out and "no library yet" not in out, out

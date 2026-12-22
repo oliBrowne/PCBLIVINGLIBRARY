@@ -779,6 +779,9 @@ def _read_csv(p, widths=None):
     to fill with each row's cell count before padding (not df.attrs: pandas deep-copies attrs into every row
     iterrows() makes, so a per-row list there makes reading a BOM quadratic)."""
     data = Path(p).read_bytes()
+    if data.lstrip()[:5] == b"%PDF-":
+        raise NotABom(f"{p}: this is a PDF, not a BOM", "export the BOM as CSV or Excel and give that file (a datasheet is "
+                      "read with `ecadlib datasheet FILE.pdf --part NAME`)")
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):                             # Excel "Unicode Text" is UTF-16 + tabs
         data = data.decode("utf-16").encode("utf-8")
     elif utf16_without_bom(data):                                         # PowerShell / some exporters: no BOM
@@ -797,6 +800,9 @@ def _read_csv(p, widths=None):
         raise ValueError(f"{p}: this is a Git LFS pointer, not the BOM: the repository keeps the real file in Git LFS; "
                          "run `git lfs pull` (or download the file from the repository's web page) and try again")
     head = text.lstrip()[:4096].lower()
+    if re.match(r"<\?xml.*<eagle\b", head, re.S):
+        raise NotABom(f"{p}: this is an EAGLE file, not a BOM", "in EAGLE's schematic run bom.ulp (File > Run ULP), save the "
+                      "list as CSV and give that file")
     if re.match(r"(<\?xml[^>]*>\s*)?<(!doctype\s+html|html\b|table\b)", head) or \
             "urn:schemas-microsoft-com:office:spreadsheet" in head:      # '.xls' saved by web tools: HTML / XML 2003
         table = _html_table_rows(p, text) if "<table" in text.lower() else None   # KiCad / KiBoM / Altium HTML BOMs

@@ -345,6 +345,21 @@ def not_sent(e):
                for c in type(why).__mro__)
 
 
+def no_answer(e, url, clean=str):
+    """(words, may the request have arrived?) for a requests error of a model call: the address that could not be reached
+    or did not answer, and the error's name; any other error keeps its own text. A proxy that refused or could not be
+    reached passed nothing on."""
+    from urllib.parse import urlsplit
+    from .llm import is_local
+    host, name = urlsplit(url).hostname or "the server", type(e).__name__
+    if not_sent(e) or isinstance(e, requests.exceptions.ProxyError):
+        return f"{host} could not be reached ({name}): check " + (
+            "that it is running" if is_local(url) else "your internet connection or proxy"), False
+    if isinstance(e, requests.exceptions.Timeout):
+        return f"{host} did not answer in time ({name})", True
+    return f"{name}: {clean(e)[:200]}", True
+
+
 def safe_url(url):
     """url without user:password@ (a gateway's basic-auth credentials), for logs and messages."""
     from urllib.parse import urlsplit, urlunsplit
@@ -428,8 +443,9 @@ class Client:
                          requests.get(url, **_no_redirects(requests.get, dict(headers=h, timeout=self.timeout))))
             except requests.RequestException as e:
                 again = retry_on is None and (not paid or not_sent(e))
-                err = APIError(f"API request failed: {type(e).__name__}: {self._scrub(e)[:200]}"
-                               + ("" if again or not paid else " (the request may have reached the API and been billed, "
+                why, arrived = no_answer(e, url, self._scrub)
+                err = APIError(f"API request failed: {why}"
+                               + ("" if again or not paid or not arrived else " (the request may have reached the API and been billed, "
                                   "so it is not sent again; run again to retry)"), retryable=again)
                 err.maybe_billed = paid and not not_sent(e)   # the cost cap keeps its hold
                 rec.update(error=str(err), ms=int((time.time() - t0) * 1000))
@@ -520,8 +536,9 @@ class Client:
                     r = requests.post(burl, **_no_redirects(requests.post, dict(headers=h, data=raw, timeout=self.timeout)))
             except requests.RequestException as e:
                 again = retry_on is None and (not paid or not_sent(e))
-                err = APIError(f"Bedrock request failed: {type(e).__name__}: {self._scrub(e)[:200]}"
-                               + ("" if again or not paid else " (the request may have reached Bedrock and been billed, "
+                why, arrived = no_answer(e, burl, self._scrub)
+                err = APIError(f"Bedrock request failed: {why}"
+                               + ("" if again or not paid or not arrived else " (the request may have reached Bedrock and been billed, "
                                   "so it is not sent again; run again to retry)"), retryable=again)
                 err.maybe_billed = paid and not not_sent(e)
                 rec.update(error=str(err), ms=int((time.time() - t0) * 1000))

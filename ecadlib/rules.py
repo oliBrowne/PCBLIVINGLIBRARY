@@ -261,6 +261,11 @@ def parse_text(text, name="ecadlib.toml"):
     try:
         return tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
+        at = re.search(r"line (\d+)", str(e))
+        line = (text.splitlines() + [""] * 2)[int(at[1]) - 1].strip() if at else ""
+        path = re.sub(r"""\"([^"']*\\[^"']*)\"""", r"'\1'", line)        # "C:\Users\me": \U starts an escape in "..."
+        if path != line:
+            raise RulesError(f"{name}: not valid TOML: line {at[1]}: a path with \\ goes in single quotes: {path}") from None
         raise RulesError(f"{name}: not valid TOML ({e})") from None
 
 

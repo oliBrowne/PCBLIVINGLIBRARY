@@ -531,7 +531,7 @@ def bom_hint(err):
                 "ecadlib.toml, e.g. [bom.columns] mpn = \"Part No\" (`ecadlib triage BOM` shows what was recognised)")
     if "the BOM file is empty" in t or "no part rows" in t or "no BOM lines found" in t:
         return "\n  hint: export the BOM again with its part rows (one row per part or per group of designators)"
-    return ""
+    return f"\n  hint: {err.hint}" if getattr(err, "hint", "") else ""        # the reader's own (a PDF, a plan.json)
 
 
 NET_RE = re.compile(r"(ProxyError|ConnectionError|ConnectTimeout|ReadTimeout|timed out|Name or service not known|"

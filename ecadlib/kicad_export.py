@@ -92,7 +92,17 @@ def load_plan(plan):
     where-used, the librarian's own re-run): a JSON list of parts, each with a name. Any other JSON (another of
     ecadlib's files picked by mistake, null, {}) is PlanError, said in plain words (exit 2), before anything is
     done. The publishers check every field as well (check_plan without names_only)."""
-    items = json.loads(Path(plan).read_text(encoding="utf-8"))
+    fsutil.require_file(plan)                  # a folder: said as such (Windows: "permission denied")
+    try:
+        items = json.loads(Path(plan).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        from .cliutil import bad_json
+        msg, hint = bad_json(e, plan)
+        err = PlanError(msg)
+        err.hint = hint
+        raise err from e
+    except ValueError as e:                    # not even text
+        raise PlanError(f"{plan}: not a librarian plan ({e})") from e
     check_plan(items, plan, names_only=True)
     return items
 
@@ -1233,10 +1243,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
     plan_dir, lib = plan.parent, libname(name)
     from .rules import resolve
     rules = resolve(rules, plan_dir)
-    try:
-        items = json.loads(plan.read_text(encoding="utf-8"))
-    except ValueError as e:
-        raise PlanError(f"{plan}: not a librarian plan ({e})") from e
+    items = load_plan(plan)
     check_plan(items, plan)                   # a wrong file ({}) or a broken entry: refused before anything is touched
     if not items and ((out / f"{lib}.kicad_sym").is_file() or any((out / f"{lib}.pretty").glob("*.kicad_mod"))):
         raise PlanError(f"{plan} has no parts: exporting it would empty the library {lib} in {out}; nothing written "
@@ -1812,7 +1819,7 @@ def main(argv=None):
                      rules=a.rules, log=(lambda *x, **k: None) if a.json else print, project=a.project,
                      take_over=a.take_over, models_var=a.models_var)
     except PlanError as e:
-        print(f"ecadlib kicad-export: {e}", file=sys.stderr)
+        print(f"ecadlib kicad-export: {e}\n  hint: {e.hint}", file=sys.stderr)
         return 2
     # exit 1 also while a change is held: the library on disk is not what was exported, a person has to look
     bad = bool(rep["errors"] or rep.get("held_changes") or rep.get("refused"))

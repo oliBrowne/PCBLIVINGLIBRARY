@@ -390,7 +390,7 @@ def test_cli11_web3_a_damaged_plan_is_named_by_migrate_doctor_and_status(tmp_pat
     code, _, _ = _quiet_run(MG.main, [str(tmp_path), "--check"])
     assert code == 1
     s = WS.status(tmp_path)
-    assert s["problems"] == ["librarian/b/plan.json: unreadable (JSONDecodeError)"], s["problems"]
+    assert s["problems"] == ["librarian/b/plan.json: unreadable (cut short or damaged)"], s["problems"]
 
 
 @lite

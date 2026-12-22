@@ -99,10 +99,12 @@ def _tmp_for(path):
 
 
 def require_file(path):
-    """FileNotFoundError (the CLI says "file not found: <path>") unless `path` is a file: a command checks its plan.json
-    first, so a mistyped path leaves no lock, cache or output folder behind."""
+    """FileNotFoundError (the CLI says "file not found: <path>"), or IsADirectoryError for a folder, unless `path` is a
+    file: a command checks its plan.json first, so a mistyped path leaves no lock, cache or output folder behind."""
     if not Path(path).is_file():
         import errno
+        if Path(path).is_dir():
+            raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
 
 
