@@ -630,6 +630,56 @@ def test_paste_on_a_plated_hole_with_cut_corners_or_a_drawn_shape_is_the_same(tm
         assert len(_paste(rec)[1] ^ _copper(rec)[1]) < 250, pad                # the paste is the pad's own shape (0.01 mm cells)
 
 
+# ---------------------------------------------------------------- unplated holes: with copper round them, and in the middle of a pad
+def _np(shape, size, drill, at="0 0", layers='"*.Cu" "*.Mask"', kind="np_thru_hole", more=""):
+    return f'(pad "" {kind} {shape} (at {at}) (size {size}) (drill {drill}) (layers {layers}) {more})'
+
+
+def _finger(text=None, file=None):
+    from ecadlib import fingerprint as FP
+    return FP.of_files(str(file)) if file else FP.build("T", None, *FP.kicad_footprint(text), tool="kicad")
+
+
+@lite
+def test_copper_round_an_unplated_hole_is_in_the_altium_library(tmp_path):
+    """KiCad draws the ring of a pad that is larger than its hole (Connector_SFP_and_Cage: 2 mm on 1.55 mm). It was dropped."""
+    drawn = f"(options (clearance outline) (anchor circle)) (primitives {_poly(0, -0.4, 2, 0.4)})"
+    for pad, want in ((_np("circle", "2 2", "1.55"), math.pi), (_np("rect", "3 2", "1.55", "0 0 30"), 6), (_np("rect", "1.5 1.5", "1.5"), 2.25),
+                      (_np("oval", "3 2", "oval 2 1", "0 0 90"), math.pi + 2), (_np("circle", "2 2", "2 (offset 0.4 0)"), math.pi),
+                      (_np("custom", "1.6 1.6", "1", more=drawn), 2.998)):
+        assert abs(_shape(tmp_path, pad)[0] - want) < 0.03, pad
+        rec = AL.read_pcblib(tmp_path / "X.PcbLib")[0]
+        assert abs(_copper(rec, "B")[0] - want) < 0.03 and not [r for r in rec["records"] if r["type"] == "pad" and r["plated"] and r["hole"]], pad
+        back = KE.footprint_from_pcblib(tmp_path / "X.PcbLib", "X", [])
+        assert _errors(PY.footprint_pair(back, rec, export=True)) == [], pad
+        assert _finger(_fp(pad))["hashes"]["gid"] == _finger(file=tmp_path / "X.PcbLib")["hashes"]["gid"] or "custom" in pad, pad
+    for hole in (_np("circle", "1.55 1.55", "1.55"), _np("circle", "1.4 1.4", "1.55"), _np("oval", "2 1", "oval 2 1", "0 0 90"),
+                 _np("circle", "2 2", "1.55", layers='"*.Mask"')):                       # only a hole: no copper in either tool
+        assert _shape(tmp_path, hole)[0] == 0, hole
+
+
+@lite
+def test_copper_at_a_hole_that_is_not_the_same_in_altium_holds(tmp_path):
+    ring = _fp(*_PINS, _np("circle", "2 2", "1.55"))
+    older = _read_back(tmp_path, ring, lambda f: f["pads"][-1].update(w=1.55, h=1.55))          # a library from before 2026-12-22
+    assert _errors(PY.footprint_pair(ring, older)), "the ring is missing"
+    for kind in ("np_thru_hole", "thru_hole"):                         # an Altium pad with a hole has its copper on both sides
+        t = _fp(*_PINS, _np("circle", "2 2", "1.55", layers='"F.Cu" "F.Mask"', kind=kind))
+        got = _errors(PY.footprint_pair(t, _read_back(tmp_path, t)))
+        assert any("B.Cu copper" in m for m in got), (kind, got)
+
+
+@lite
+def test_a_hole_that_gets_or_loses_its_copper_is_a_change(tmp_path):
+    from ecadlib import change_diff as CD
+    bare, ring = _fp(*_PINS, _np("circle", "1.55 1.55", "1.55")), _fp(*_PINS, _np("circle", "2 2", "1.55"))
+    _read_back(tmp_path, bare).clear(), (tmp_path / "X.PcbLib").rename(tmp_path / "bare.PcbLib"), _read_back(tmp_path, ring)
+    for a, b in ((_finger(bare), _finger(ring)), (_finger(file=tmp_path / "bare.PcbLib"), _finger(file=tmp_path / "X.PcbLib"))):
+        assert [(c["class"], c["text"]) for c in CD.diff(a, b) if "pad" in c["what"]] == [("geometry-major", "pad (unnumbered) has copper round its hole")]
+        assert [c["class"] for c in CD.diff(b, a) if "pad" in c["what"]] == ["geometry-major"]
+        assert CD.diff(b, copy.deepcopy(b)) == []
+
+
 # ---------------------------------------------------------------- T15: a ball map that is not the package's is held where the grid can show it
 def _grid(n, names=None, half=False):
     """An n x n ball grid as ecadlib builds it, its balls renamed; half: every second row shifted by half a pitch."""

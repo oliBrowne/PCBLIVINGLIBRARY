@@ -223,7 +223,7 @@ def kicad_footprint(text):
             pad.update(shape="custom", corner=0.0, anchor="rect", outline=_bbox(pts))
             w, h = w * inside, h * inside
         if kind == "np_thru_hole":
-            pad["side"] = "NPTH"
+            pad["side"], pad["bare"] = "NPTH", K.bare_hole(p)
         elif kind == "thru_hole":
             pad["side"] = "THT"
         else:
@@ -234,7 +234,7 @@ def kicad_footprint(text):
             pad["drill"] = (dmin, dmax, ang)
         else:
             pad["drill"] = None
-        pad["offset"] = (dx, dy)              # copper centre - (at): the hole stays at (at)
+        pad["offset"] = (0.0, 0.0) if pad.get("bare") else (dx, dy)      # copper centre - (at): the hole stays at (at)
         if not drill:                         # no hole (SMD): the offset only moves the copper
             pad["x"], pad["y"], pad["offset"] = x + dx, y + dy, (0.0, 0.0)
         pad["w"], pad["h"], pad["rot"] = canon_pad(w, h, rot, pad["shape"] == "round")
@@ -367,7 +367,7 @@ def altium_footprint(fp, courtyard=AL.MECH15):
             pts = [_a2k(px, py) for poly in custom[id(r)] for px, py in poly]
             pad["outline"] = _bbox(pts)
         if r["layer"] == AL.MULTI:
-            pad["side"] = "THT" if r["plated"] else "NPTH"
+            pad["side"], pad["bare"] = "THT" if r["plated"] else "NPTH", _bare_a(r)
         else:
             pad["side"] = "F" if r["layer"] == AL.TOP else "B" if r["layer"] == AL.BOTTOM else f"layer {r['layer']}"
         if r["hole"]:
@@ -519,12 +519,12 @@ def compare_pad(k, a, out):
             _d(out, "error", what, "drill", kd[:2], ad[:2], "width, length mm")
         elif (kd[2] is None) != (ad[2] is None) or kd[2] is not None and _angle_diff(kd[2], ad[2]) > TOL["rotation"]:
             _d(out, "error", what, "slot direction", kd[2], ad[2], "degrees")
-    npth = k["side"] == "NPTH" and a["side"] == "NPTH"
+    npth = k.get("bare") and a.get("bare")    # both only a hole
     kshape, ashape = k["shape"], a["shape"]
     if kshape != ashape and not npth:
         _d(out, "error", what, "shape", kshape, ashape)
         return
-    elif kshape == "roundrect" and not npth and abs(k["corner"] - a["corner"]) > TOL["corner"]:   # NPTH: no copper
+    elif kshape == "roundrect" and not npth and abs(k["corner"] - a["corner"]) > TOL["corner"]:
         _d(out, "error", what, "corner radius", k["corner"], a["corner"], "% of the shorter side / 2")
     if kshape == "custom" and ashape == "custom":
         if k.get("anchor") != a.get("anchor"):
@@ -535,7 +535,7 @@ def compare_pad(k, a, out):
     size_k, size_a = (k["w"], k["h"], k["rot"]), (a["w"], a["h"], a["rot"])
     if not (_near(k["w"], a["w"], TOL["size"]) and _near(k["h"], a["h"], TOL["size"]) and
             _angle_diff(k["rot"], a["rot"], 90.0) <= TOL["rotation"]):
-        if not npth:                          # NPTH: Altium's pad is the hole (no copper); the drill is compared
+        if not npth:                          # (Altium's pad is the hole, which is compared as the drill)
             _d(out, "error", what, "size/rotation", size_k, size_a, "w, h mm, rotation deg")
     if k["side"] in ("F", "B") and a["side"] in ("F", "B"):
         # a library written before 2026-12-21 opens the whole pad where KiCad has a paste ratio: said, not held
@@ -664,14 +664,24 @@ def _kicad_shape_polys(g, kind, xf, default_w=0.0):
     return [p for p in out if p]
 
 
+def _bare_a(r):
+    """An Altium pad that is only its unplated hole, as kicad_import.bare_hole says it of KiCad's."""
+    hole, w, h = _mm(r["hole"]), _mm(r["w"]), _mm(r["h"])
+    slot = max(hole, _mm(r["slot"])) if r["hole_shape"] == 2 else hole
+    dw, dh = (slot, hole) if round(r["hole_rot"]) % 180 == 0 else (hole, slot)
+    return not r["plated"] and r["shape"] == 1 and not any(r.get("offset") or ()) and w <= dw + 1e-4 and h <= dh + 1e-4
+
+
 def _copper_k(t):
-    """A parsed .kicad_mod -> ({"F" / "B": [copper polygons]}, whether it has more than plain pads: copper graphics
-    or custom pads)."""
+    """A parsed .kicad_mod -> ({"F" / "B": [copper polygons]}, whether it has more than plain pads: copper graphics, custom
+    pads, copper round an unplated hole or on one side of a plated one)."""
+    from . import kicad_import as K
     layers, extra = {"F": [], "B": []}, False
     for p in sexpr.find(t, "pad"):
-        if len(p) < 4 or p[2] == "np_thru_hole":
+        if len(p) < 4 or K.bare_hole(p):
             continue
         sides = _cu_sides((sexpr.first(p, "layers") or ["layers"])[1:])
+        extra = extra or p[2] == "np_thru_hole" or p[2] == "thru_hole" and len(sides) < 2
         if not sides:
             continue
         at, size = sexpr.first(p, "at"), sexpr.first(p, "size")
@@ -717,8 +727,9 @@ def _copper_a(recs):
     for r in recs:
         t, lay = r["type"], r.get("layer")
         if t == "pad":
-            if lay not in side or (lay == AL.MULTI and not r.get("plated")):
+            if lay not in side or lay == AL.MULTI and _bare_a(r):
                 continue
+            extra = extra or lay == AL.MULTI and not r["plated"]
             x, y = _a2k(r["x"], r["y"])
             ox, oy = r.get("offset") or (0, 0)
             off = _turn((_mm(ox), -_mm(oy)), r["rot"]) if r.get("hole") else (0.0, 0.0)

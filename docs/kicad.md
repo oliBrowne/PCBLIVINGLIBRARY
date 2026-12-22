@@ -160,7 +160,8 @@ else the plan parameters); with `--kicad` and `--altium`, the `.kicad_dbl` SQLit
 same symbol / footprint, same fields). Conventions live in one place (`_a2k`, `canon_pad`): KiCad frame, mm, y down;
 Altium 1 mil = 10000 units with y up; a pad is reduced to rotation in [0, 90). Tolerances (`parity.TOL`): 0.001 mm for
 positions, sizes, drills and margins, 0.005 mm courtyard, 0.01 degrees, 1 % corner radius. Where a pad is more than a
-plain one (a custom shape, a ring, a trapezoid, cut corners) or the footprint has copper besides its pads, the copper of
+plain one (a custom shape, a ring, a trapezoid, cut corners, copper round an unplated hole or on one side of a plated one)
+or the footprint has copper besides its pads, the copper of
 both files is drawn and compared as a whole: copper farther than 0.03 mm from any copper of the other file holds the part,
 wherever it is and whatever drew it. A piece of a custom pad that reaches the pad's anchor neither itself nor through other
 pieces holds the part too: KiCad calls it one pad, Altium gives such copper no net.

@@ -564,6 +564,15 @@ def uneven(pm):
     return pm is not None and abs(pm[0] - pm[1]) > 1e-4
 
 
+def bare_hole(p):
+    """An unplated hole that is no copper: KiCad draws such a pad on its copper layers, as a ring on the bare hole, unless it
+    is a circle or an oval no larger than the hole."""
+    from .parity import _kicad_drill
+    (drill, off), size = _kicad_drill(p), sexpr.first(p, "size")
+    inside = p[3] in ("circle", "oval") and drill and not any(off) and all(float(s) <= d + 1e-4 for s, d in zip(size[1:3], drill))
+    return p[2] == "np_thru_hole" and bool(inside or not any(str(l).endswith(".Cu") for l in (sexpr.first(p, "layers") or ["layers"])[1:]))
+
+
 def _mask_margin(p):
     m = sexpr.first(p, "solder_mask_margin")
     return float(m[1]) if m else None
@@ -688,8 +697,8 @@ def _pad_core(fp, p, notes, num, kind, shape, x, y, w, h, rot, layers, pm=None):
         pad.update(layer=AL.MULTI, plated=kind == "thru_hole", hole=min(dw, dh))
         if ox or oy:                          # copper shifted from the hole, in the pad frame: Altium's offset from
             pad["offset"] = (ox, -oy)         # hole centre (y up), as KiCad's Altium importer reads it back
-        if kind == "np_thru_hole":            # no copper ring on an NPTH: pad = hole
-            pad.update(w=dw, h=dh, shape="round", corner=0)
+        if bare_hole(p):                      # no copper round it: pad = hole
+            pad.update(w=dw, h=dh, shape="round", corner=0, offset=None)
         if abs(dw - dh) > 1e-9:
             pad.update(hole_shape="slot", slot=max(dw, dh), hole_rot=0.0 if dw > dh else 90.0)
             if rot % 90 == 0:                 # bake 90-degree steps in so pad and hole rotation are both axis-aligned

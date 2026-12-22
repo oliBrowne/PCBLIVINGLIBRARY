@@ -729,7 +729,7 @@ GAP_KEEP = 0.80          # a pad size change that leaves less than this share of
 def _copper_box(p):
     """A pad's copper as an axis-aligned box (x0, y0, x1, y1), or None (no copper, no size). A pad turned by an angle
     that is no quarter turn takes the box around it (more copper: the gap it gives is never too wide)."""
-    if p.get("side") == "NPTH" or p.get("w") is None or p.get("h") is None:
+    if p.get("w") is None or p.get("h") is None:
         return None
     import math
     w, h, r = p["w"], p["h"], math.radians(p.get("rot") or 0.0)
@@ -751,7 +751,7 @@ def _box_gap(a, b):
 
 def _share_copper(p, q):
     sides = {p.get("side"), q.get("side")}
-    return "NPTH" not in sides and (len(sides) == 1 or not sides <= {"F", "B"})
+    return len(sides) == 1 or not sides <= {"F", "B"}
 
 
 def _gap_cut(a, b, peers):
@@ -797,9 +797,11 @@ def _pad(a, b, out, origin=None, pads=None, peers=None):
     if any(abs(p - q) > TOL["noise"] for p, q in zip(a["offset"], b["offset"])):
         _chg(out, "geometry-major", "footprint", what, a["offset"], b["offset"],
              f"{what} copper offset from the hole {_f(a['offset'])} -> {_f(b['offset'])} mm")
-    if a["side"] == "NPTH" and b["side"] == "NPTH":
-        return
     sa, sb = a["shape"], b["shape"]
+    if "hole" in (sa, sb):                    # an unplated hole without copper has no size of its own
+        if sa != sb:
+            _chg(out, "geometry-major", "footprint", what, sa, sb, f"{what} {'lost the' if sb == 'hole' else 'has'} copper round its hole")
+        return
     rounding = {sa, sb} <= {"rect", "roundrect"}
     if sa != sb:
         _chg(out, "geometry-minor" if rounding else "geometry-major", "footprint", what, sa, sb, f"{what} shape {sa} -> {sb}")
