@@ -124,3 +124,15 @@ def test_a_name_that_begins_another_pins_name():
     assert "VIN_REG" in [w[0] for w in PD.page_words(data, 1)]
     swapped = ["VIN_REG", "VIN"] + names[2:]
     assert judge(read(swapped), swapped, page=names)["status"] == "unchecked"
+
+
+def test_a_dotted_list_that_numbers_the_pins_is_no_ratings_table():
+    """Review of #480, second round: any row but 'names .... value' may be a list of pins, however it is written."""
+    wrong = ["EN", "VIN"] + NAMES[2:]
+    dots = "." * 40
+    for row in ("{n} {i} " + dots + " 42V", "{n}({i}) " + dots + " 42V", "{n} (P{i}) " + dots + " 42V",
+                "{n}, Terminal {i} " + dots + " 42V", "{n} " + dots + " {i} 42V", "{n} " + dots + " Pin {i}, 42V"):
+        rows = [(row.format(n=x, i=i + 1), 40, 700 - 13 * i) for i, x in enumerate(NAMES)]
+        assert judge(read(wrong), wrong, page=wrong, more=rows)["status"] != "agreed", row
+    for value in ("42V", "-0.3V to 42V", "4.5V", "VIN + 0.5V, 40V"):        # ratings, as Linear Technology prints them
+        assert judge(read(NAMES), NAMES, more=[("VIN, EN " + dots + " " + value, 40, 700)])["status"] == "agreed", value
