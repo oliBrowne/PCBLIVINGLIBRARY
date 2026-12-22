@@ -637,6 +637,17 @@ def words_clash(line):
     return ""
 
 
+def no_such_chip(line):
+    """Why a capacitor of 1 mF or more on an 0805 or smaller is not that part: there is none (audit 2026-12-22: '1mF' on C_0805
+    was released as 1000 uF, and 1 uF or 1 nF is far more likely meant). The size is the footprint's, else the description's."""
+    from . import stdparts as SP
+    value, (toks, ours) = str(line.get("value") or "").strip(), _on_kind("C", line.get("designator"))
+    reads = value_reads(value, "Capacitors") if toks and ours else []
+    size = SP.chip_size(str(line.get("footprint") or "") or str(line.get("description") or "")) if reads and min(reads) >= 1e-3 else ""
+    return (f"Value {value} reads as {min(reads) * 1e6:g}uF, which no {size} capacitor has: one of the two is wrong; fix the BOM line"
+            if size in ("01005", "0201", "0402", "0603", "0805") else "")
+
+
 # DigiKey's own numbers for chip resistors say the value in clear: Yageo's 311-10.0KHRCT-ND, Vishay's 541-, Panasonic's P, ROHM's RHM
 _DK_SHORT = re.compile(r"(?i)(?:P|RHM|311-|541-)(\d+(?:\.\d+)?)([KM]?)[A-Z]{1,3}(?:CT|TR|DKR)-ND")
 
@@ -701,7 +712,7 @@ def fill_lines(lines):
             ln["bom_note"] = "; ".join(x for x in (ln.get("bom_note"), note) if x)
         d = decode(mpn) if mpn else None
         if not d:                                     # (a number of its own that the codes read is compared below)
-            for other in (bead_clash(ln) or words_clash(ln), order_code_clash(ln)):
+            for other in (bead_clash(ln) or words_clash(ln) or no_such_chip(ln), order_code_clash(ln)):
                 if other:
                     _hold(ln, other)
             continue

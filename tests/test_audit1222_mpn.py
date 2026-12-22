@@ -199,6 +199,32 @@ def test_a_distributors_short_number_of_another_value_is_held():
     assert not _hold(designator="C1", value="100nF", footprint="C_0603_1608Metric", other_cells="Digikey PN: 311-10.0KHRCT-ND")    # (read on R lines only)
 
 
+# ------------------------------------------------------------------ 6: 1 mF on a small chip, values written out in words
+
+def test_a_millifarad_on_a_small_chip_is_held():
+    for value, land in (("1mF", "Capacitor_SMD:C_0805_2012Metric"), ("10mF", "Capacitor_SMD:C_0603_1608Metric"), ("1000uF", "C0402"), ("2.2 mF", "0805")):
+        hold = _hold(designator="C1, C2", value=value, footprint=land)
+        assert value in hold and "uF" in hold and "capacitor" in hold and "one of the two is wrong" in hold, (value, land, hold)
+    assert "1000uF" in _hold(designator="C1", value="1mF", description="CAP CER 0603")                # the size is in the description
+    for ref, value, land in (("C1", "1mF", "Capacitor_THT:CP_Radial_D10.0mm_P5.00mm"), ("C1", "1mF", "Capacitor_SMD:C_1210_3225Metric"), ("C1", "1uF", "C_0805_2012Metric"),
+                             ("C1", "100uF", "C_0805_2012Metric"), ("C1", "1000", "C_0603_1608Metric"), ("C1", "1000pF", "C_0402_1005Metric"), ("C1", "1mF", ""),
+                             ("R1", "1m", "R_0805_2012Metric"), ("L1", "1mH", "L_0805_2012Metric"), ("C1", "0.1mF", "C_0805_2012Metric")):
+        assert not _hold(designator=ref, value=value, footprint=land), (ref, value, land)
+
+
+def test_a_value_the_description_writes_out_is_compared():
+    clash = lambda cat, value, desc: L.value_clash({"folder": f"Components/{cat}", "parameters": [{"name": "Value", "value": value}]}, {"description": desc}, {}) or ""
+    for cat, value, desc in (("Resistors", "200K", "RESISTOR, 10 KILO OHM"), ("Resistors", "200K", "Res 1 Meg"), ("Resistors", "1k", "RES 4.7 megohm 0603"), ("Resistors", "4k7", "10 kilo-ohms resistor"),
+                             ("Capacitors", "1uF", "CAP CER 104 50V"), ("Capacitors", "1uF", "0.47 microfarad"), ("Capacitors", "1uF", "Ceramic capacitor 105 pF 0603"),
+                             ("Capacitors", "10nF", "MLCC 104 X7R 0402"), ("Capacitors", "10nF", "Capacitor, ceramic, 0603 X7R 50V 104 K"), ("Capacitors", "10uF", "CAP 4.7 MFD 16V"), ("Capacitors", "1nF", "47 picofarads"), ("Inductors", "1uH", "10 microhenry coil")):
+        assert value in clash(cat, value, desc) and "another value" in clash(cat, value, desc), (value, desc)
+    for cat, value, desc in (("Resistors", "10k", "RESISTOR, 10 KILO OHM"), ("Resistors", "1M", "Res 1 Meg"), ("Resistors", "10k", "Resistor array, 1 Megabit"), ("Capacitors", "0.1uF", "CAP CER 104 50V"),
+                             ("Capacitors", "100n", "MLCC 104 X7R 0402"), ("Capacitors", "0.47uF", "0.47 microfarad"), ("Capacitors", "100uF", "CAP ALUM 105 C 25V"), ("Capacitors", "100uF", "CAP ALU 20% 25V 105 °C"),
+                             ("Capacitors", "4.7uF", "Capacitor 471 hours tested"), ("Capacitors", "10uF", "CAP 220 V AC"), ("Capacitors", "1uF", "for filter 104"), ("Inductors", "10uH", "10 microhenry coil"),
+                             ("Capacitors", "22pF", "capacitor, 220 pieces"), ("Capacitors", "0.1uF", "Ceramic capacitor X7R -55 to 125")):
+        assert not clash(cat, value, desc), (value, desc, clash(cat, value, desc))
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main
