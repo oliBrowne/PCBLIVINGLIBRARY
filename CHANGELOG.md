@@ -409,6 +409,14 @@ a minor release may change command-line options and file formats.
   another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
 - A part built while the API failed on its second read is asked again on the next runs (five at most, then with
   `--refresh`). It counted as finished before and waited for a person for good.
+- Two reads of a power inductor no longer disagree because one took the body with its metal ends and the other without
+  (Vishay IHLP): when the pads, the pin count and the width agree and the longer body is the one built, by 10 % at most,
+  the difference is set aside.
+- A three-lead part whose sheet prints a pitch up to 0.08 mm off the standard land's (Diodes' SOT-23, 1.83 mm for
+  1.90 mm) is no longer held as another package.
+- A maker's land that prints its outer span and the gap between the pads, and not the pad length, gives the pad length.
+- A crystal's datasheet names its series (ABM8), never one frequency (ABM8-16.000MHZ-B2-T): that no longer reads as a
+  datasheet that doesn't mention the part.
 
 ## [0.4.2] - 2026-12-21
 
