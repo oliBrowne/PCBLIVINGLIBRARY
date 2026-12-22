@@ -1266,6 +1266,10 @@ def hold_reasons(res, fp_needed=True):
 
 BALLS_UNNAMED = re.compile(r"^symbol: pins missing .*\(balls of the ")
 DIP_PLACE = re.compile(r"position|spacing|pitch|\brows?\b|count|offset|where", re.I)
+# an entry that says only that the pad table's pad size is not printed, the whole of it (27C256, 110-part stand-in
+# 2026-12-21: "pad_table pad size" beside "drill"): a plain DIP's is KiCad's, as its hole is
+DIP_PAD_SIZE = re.compile(r"\s*(?:pad[_ ]?table[\s.:]+)?(?:copper )?pads? (?:copper )?(?:sizes?|diameters?)(?:\s*[:,(]?\s*"
+                          r"(?:is |are )?not (?:printed|given|shown|specified|stated|dimensioned)\)?)?\s*\.?\s*", re.I)
 # what an unresolved entry may name without holding the part: it changes no copper and no pin (and ADVISORY)
 NOT_COPPER = ("description", "name", "source", "model_3d", "density", "drawing")
 ONLY_LIMITS = re.compile(r"\b(min|max|tol\w*|limits?)\b", re.I)
@@ -1290,8 +1294,9 @@ def unread_copper(spec):
         if str(u) in ruled:
             continue
         top = named_field(u)
-        if top in ("drill", "hole", "holes", "land") and not DIP_PLACE.search(str(u)):   # a plain DIP's hole and
-            # pad sizes: KiCad's standard ones fill them (never where the pins are: positions, rows, pitch)
+        if (top in ("drill", "hole", "holes", "land") or top == "pad_table" and DIP_PAD_SIZE.fullmatch(str(u))) and \
+                not DIP_PLACE.search(str(u)):
+            # a plain DIP's hole and pad sizes: KiCad's standard ones fill them (never where the pins are: positions, rows, pitch)
             if dip is None:                           # (the librarian puts them in: datasheet.standard_dip_holes)
                 dip = bool(standard_dip_holes(spec))
             if dip:

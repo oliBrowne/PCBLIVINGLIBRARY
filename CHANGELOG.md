@@ -240,6 +240,13 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A maker's land left in a read's notes is asked for, and three plain DIPs are built instead of held** (110-part
+  benchmark, all still held for a person). LTV-352T's paid read of 8 December wrote the maker's land in its notes and left
+  the lead foot blank, so the read failed and EasyEDA's land, 0.7 mm off, was used: such a read is now asked once for the
+  land itself, and is never built on IPC pads while its notes give a maker's land. 16550, 27C256 and AM26LS31CN said
+  honestly that no hole or land is printed and were held with nothing built: a DIP named with its sizes
+  (PDIP-40_13.97x52.58mm), a DIP drawn with its body and lead span but no land, and an unread "pad_table pad size" now
+  get KiCad's plain DIP land.
 - **A do-not-fit line gets a free read from your assistant** (#440). A line at quantity 0 skipped the datasheet read so
   no paid read was spent on it, which also skipped your assistant's free read: the ESP32-C3FH4 at quantity 0 was told
   a read would be listed and none ever was. A paid reader still skips it. A password-protected PDF handed to
