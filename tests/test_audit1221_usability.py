@@ -205,6 +205,15 @@ def test_u9_a_header_that_is_not_separated_is_named_and_said_first():
     assert "Do this first" not in _explained(row)[0][1]                             # (nothing else to settle)
 
 
+def test_u9_the_missing_value_of_a_chip_is_said_before_what_follows_from_it():
+    hold = (NO_MPN, "fields: Description is empty", "fields: Value 'Cap' has no number, so it names no capacitance: write the value "
+            "in the BOM")
+    got = _explained(*hold, folder="Components/Capacitors")
+    assert got[0][0].startswith("Value 'Cap' has no number") and "Do this first" in got[0][1] and len(got) == 3, got
+    got = _explained(*hold, folder="Components/ICs")                    # an IC is found by its number, not by its Value
+    assert got[0][0].startswith("There is no manufacturer part number") and "Do this first" not in str(got), got
+
+
 def test_u9_a_part_with_a_number_says_how_its_datasheet_gets_read():
     for tried, how in (("datasheet: no datasheet URL known", "Add a link to its datasheet in a BOM column named Datasheet"),
                        ("needs datasheet reader (no API key): https://x.test/a.pdf (page 1)", "Set up datasheet reading (`ecadlib setup`"),

@@ -752,6 +752,8 @@ NO_NUMBER = ("fields.no_part_number", "bom.unread_column", "bom.word_unread", "b
 NO_NUMBER_RAW = ("fields: Manufacturer Part Number is empty", "fields: MPN is empty")
 _NAME_IT = "write a standard package (SOT-23, SOIC-8, 0603) or KiCad's name of the footprint on the BOM line"
 ROOT = ("bom.header_one_cell", "bom.row_shifted", "bom.unread_column")     # said first: the others may follow from them
+CHIP_ROOT = ("fields.no_value", "fields.fix_value")     # and these of a resistor, capacitor or inductor: with its value it
+#                                                         needs neither a part number nor a description
 ONE_LINE = ("bom.unread_column", "bom.word_unread", "bom.not_plain_chip", "bom.one_of_lines", "bom.fix_line")   # each is
 #                                                                                 written once per BOM line (explain_all)
 BECAUSE = {"files.no_symbol": ("There is no symbol yet: without a part number there is nothing to look one up with.",
@@ -1054,8 +1056,10 @@ def explain_all(reasons, item=None):
         if (e["text"], e["fix"]) not in seen:
             seen.add((e["text"], e["fix"]))
             out.append(e)
-    out.sort(key=lambda e: e["code"] not in ROOT)
-    if len(out) > 1 and out[0]["code"] in ROOT:
+    chip = str((item or {}).get("folder") or "").rsplit("/", 1)[-1] in ("Resistors", "Capacitors", "Inductors")
+    root = ROOT + CHIP_ROOT * chip
+    out.sort(key=lambda e: e["code"] not in root)
+    if len(out) > 1 and out[0]["code"] in root:
         out[0]["fix"] += " Do this first: it may settle the other reasons too."
     return out
 
