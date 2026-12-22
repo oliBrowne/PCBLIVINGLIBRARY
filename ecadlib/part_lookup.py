@@ -236,6 +236,19 @@ def nexar_info(part, provider, currency):
     return info
 
 
+def _in_one_case(source, best, p, parts, mpn_of, mfr_of, info_of):
+    """(listing, note): of a number that its maker lists in two packages, the listing in the BOM line's package, or none and
+    the note that says so (providers.in_one_case). info_of(listing) -> its PartInfo: its package field, else the package
+    its description names."""
+    def case_of(x):
+        info = info_of(x)
+        return info.specs.get("package_text") or P.bom_land({"description": info.description})
+    own = [x for x in parts if isinstance(x, dict) and same_mpn(mpn_of(x), p["mpn"]) and L.maker_key(mfr_of(x)) == L.maker_key(mfr_of(best))]
+    land = str(p.get("package") or "")
+    got, cases = P.in_one_case(own, best, land, case_of)
+    return got, "" if got else P.cases_note(source, p["mpn"], str(mfr_of(best) or "").strip(), cases, land)
+
+
 def parse_nexar_part(data, p, res, currency="USD"):
     results = ((data or {}).get("supSearchMpn") or {}).get("results") or []
     parts = [x.get("part") for x in results if isinstance(x, dict)]
@@ -245,6 +258,10 @@ def parse_nexar_part(data, p, res, currency="USD"):
         res.found = False
         res.note = _miss_note("Nexar", p, parts, mpn_of, mfr_of)   # only another maker's listing: said, never taken
         return res                                                 # (2026-11-23 review 1.11)
+    best, note = _in_one_case("Nexar", best, p, parts, mpn_of, mfr_of, lambda x: nexar_info(x, res.provider, currency))
+    if not best:
+        res.found, res.note = False, note
+        return res
     info = nexar_info(best, res.provider, currency)
     # known limit: only the results asked for (part(): 5, as Nexar counts every part it returns against the plan's
     # quota); a second maker of the exact MPN ranked lower is missed and the MPN reads as one maker's
@@ -636,6 +653,11 @@ class MouserSourcing(L.MouserLifecycle):
                 res.note = _miss_note("Mouser", p, parts, lambda x: x.get("ManufacturerPartNumber"),
                                       lambda x: x.get("Manufacturer"))
                 return res
+            best, note = _in_one_case("Mouser", best, p, parts, lambda x: x.get("ManufacturerPartNumber"),
+                                      lambda x: x.get("Manufacturer"), lambda x: mouser_info(x, self.name))
+            if not best:
+                res.found, res.note = False, note
+                return res
             info = mouser_info(best, self.name)
             info.makers = L.exact_makers(parts, p["mpn"], lambda x: x.get("ManufacturerPartNumber"),
                                          lambda x: x.get("Manufacturer"))
@@ -694,9 +716,12 @@ class JLCSourcing(L.JLCLifecycle):
         best = None if err else (next((i for i in items if str(i.get("componentCode", "")).upper() == lcsc), None) if lcsc
                                  else L._pick(items, p, lambda i: i.get("componentModelEn"), lambda i: i.get("componentBrandEn"),
                                               own_only=True))
+        if best and not lcsc:
+            best, res.note = _in_one_case("JLCPCB", best, p, items, lambda i: i.get("componentModelEn"),
+                                          lambda i: i.get("componentBrandEn"), lambda i: jlc_info(i, self.name))
         if best:
             return jlc_info(best, self.name)
-        if not err and not lcsc:       # listed only by another maker (a clone under the same MPN): said, never taken
+        if not err and not lcsc and not res.note:   # listed only by another maker (a clone under the same MPN): said, never taken
             res.note = _miss_note("JLCPCB", p, items, lambda i: i.get("componentModelEn"), lambda i: i.get("componentBrandEn"))
         if lcsc:                       # the search refused or missed: the C-number is asked of LCSC directly instead
             direct = self._lcsc_direct(lcsc)

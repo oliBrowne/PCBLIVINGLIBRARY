@@ -32,7 +32,6 @@ from .altium_export import RESERVED, to_rows
 from .altium_lib import file_stem
 from .altium_dblib_sync import readback_problems     # the read-back dblib-sync does, before any file goes up
 from .bom_triage import read_bom
-from .cliutil import shell_word
 from . import userconfig as UC
 
 from . import keyhosts as KH

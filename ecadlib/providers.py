@@ -521,6 +521,29 @@ def bom_land(line):
     return m.group(0) if m else ""
 
 
+def in_one_case(own, best, land, case_of):
+    """(listing, the packages) for one maker's listings of one part number. A maker can sell one number in two packages
+    (HGSEMI's NE555X in DIP-8 and SOP-8), and the order of an answer says nothing: then the listing in the BOM line's
+    package (land) is taken, and none when the line names no package of theirs; the packages are named for the note.
+    own: that maker's exact listings; best: the one chosen among them; case_of(listing) -> its package as written."""
+    from .altium_export import lands_differ
+    cases = []
+    for i in own:
+        c = str(case_of(i) or "").strip()
+        if c and all(lands_differ(c, k) for k in cases):
+            cases.append(c)
+    if len(cases) < 2:
+        return best, []
+    return next((i for i in own if land and case_of(i) and not lands_differ(land, str(case_of(i)))), None), cases
+
+
+def cases_note(source, mpn, maker, cases, land=""):
+    """Why no listing of a number that one maker sells in several packages is taken."""
+    line = f"the BOM names {clean_text(land, 40)}" if land else "the BOM does not say which one this is"
+    return clean_text(f"{source} lists {mpn}{f' from {maker}' if maker else ''} in {len(cases)} packages "
+                      f"({', '.join(clean_text(c, 40) for c in cases[:4])}) and {line}: write its package in the BOM line", 300)
+
+
 def parse_jlcpcb(r, mpn, res, code="", maker="", package=""):
     """One JLCPCB search answer -> res (exact MPN match only, or with code the part with that LCSC number; the field
     paths easyeda2kicad reads). maker: the BOM's manufacturer; package: the BOM's land (bom_land). Of several exact
@@ -571,6 +594,14 @@ def pick_listing(items, mpn, res, code="", maker="", package=""):
             return res
     best = next((i for i in exact if by_maker(i) and in_land(i)), None) or next((i for i in exact if by_maker(i)), None) \
         or next((i for i in rest if in_land(i)), None) or (rest or [None])[0]
+    if best and not code:
+        theirs = clean_maker(best.get("componentBrandEn", ""))
+        best, cases = in_one_case([i for i in exact if maker_key(clean_maker(i.get("componentBrandEn", ""))) == maker_key(theirs)],
+                                  best, land, lambda i: i.get("componentSpecificationEn"))
+        if not best:
+            res.found, res.extra = False, {**(res.extra or {}), "several_cases": True,
+                                           "note": cases_note("LCSC", mpn, theirs, cases, land)}
+            return res
     code = str((best or {}).get("componentCode") or "").strip().upper()
     if best and not re.fullmatch(r"C\d{1,9}", code):   # untrusted: only a real LCSC number goes on (into EasyEDA's URL)
         res.error = f"unparseable: componentCode {code[:20]!r} is not an LCSC number"
@@ -832,7 +863,7 @@ class _Official(Provider):
             return res
         try:
             info = self._client().part({"mpn": mpn, "manufacturer": (line.get("manufacturer") or "").strip(),
-                                        "lcsc": (line.get("lcsc") or "").strip()})
+                                        "lcsc": (line.get("lcsc") or "").strip(), "package": bom_land(line)})
             if info.error:
                 from . import fallbacks, lookup_keys
                 if said := lookup_keys.refused(self.name, info.error):

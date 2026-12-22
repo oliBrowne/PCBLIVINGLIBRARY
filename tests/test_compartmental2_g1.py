@@ -48,8 +48,15 @@ def test_lcsc_search_keeps_the_boms_maker_over_the_package_and_says_when_the_pac
     items = [_hit("C1", "LM358", "UMW", "SOP-8"), _hit("C2", "LM358", "TI", "DIP-8")]
     res = _search(items).lookup({"mpn": "LM358", "manufacturer": "TI", "footprint": "SOIC-8"})
     assert res.lcsc == "C2" and "DIP-8" in res.extra.get("package_note", "") and "SOIC-8" in res.extra["package_note"], res
-    # no package given or the package agrees: no note, the first exact hit as before
+    # the package agrees: no note
     items = [_hit("C1", "LM358", "TI", "DIP-8"), _hit("C2", "LM358", "TI", "SOP-8")]
+    res = _search(items).lookup({"mpn": "LM358", "manufacturer": "TI", "footprint": "SOIC-8"})
+    assert res.lcsc == "C2" and not res.extra.get("package_note"), res
+    # no package given: the order of the answer says nothing (stress test 2026-12-22, S2), so no listing is taken and
+    # both packages are named; clones in one package are no such case, the first is taken as before
+    res = _search(items).lookup({"mpn": "LM358", "manufacturer": "TI"})
+    assert res.found is False and not res.lcsc and all(w in res.extra["note"] for w in ("DIP-8", "SOP-8", "BOM")), res
+    items = [_hit("C1", "LM358", "TI", "SOP-8"), _hit("C2", "LM358", "TI", "SOP-8")]
     res = _search(items).lookup({"mpn": "LM358", "manufacturer": "TI"})
     assert res.lcsc == "C1" and not res.extra.get("package_note"), res
 

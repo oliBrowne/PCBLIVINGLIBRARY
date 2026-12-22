@@ -1007,17 +1007,19 @@ def _line_for(item, lines, rows):
 def sensor_hold(st, item, ln, row, kind):
     """Holds for a thermistor or varistor the line does not settle: a thermistor whose type (NTC or PTC) nothing
     says (no symbol is chosen), or a line whose words, part number or part search call it both a thermistor and a
-    varistor (a resistor-shaped part built as either could be wrong)."""
+    varistor (a resistor-shaped part built as either could be wrong), or both an NTC and a PTC."""
     from . import stdparts as SP
     mpn = _par(item).get("Manufacturer Part Number", "")
-    said = SP.sensor_kind((item.get("description"), ln.get("value"), ln.get("description"), row.get("src_description")),
-                          mpn, ln.get("designator", ""))
-    if kind == "TH":
+    line = ((item.get("description"), ln.get("value"), ln.get("description"), row.get("src_description")), mpn, ln.get("designator", ""))
+    said = SP.sensor_kind(*line)
+    both = f"part kind: the line's words, part number {mpn or '(none)'} or part search say both %s: check which part it is"
+    if kind == "TH" and {"NTC", "PTC"} <= SP.sensors_said(*line):
+        st["verify"].append(both % "NTC and PTC")
+    elif kind == "TH":
         st["verify"].append("thermistor: NTC or PTC is not said by the line, its part number or the part search; "
                             "write it in the description")
     elif said == "conflict" and str(item.get("folder") or "").rsplit("/", 1)[-1] in ("Resistors", "Thermistors", "Varistors", "Misc"):
-        st["verify"].append(f"part kind: the line's words, part number {mpn or '(none)'} or part search say both "
-                            "thermistor and varistor: check which part it is")
+        st["verify"].append(both % "thermistor and varistor")
     elif kind in ("NTC", "PTC", "VAR") and said not in (None, kind):
         st["verify"].append(f"part kind: filed as {SP.SENSOR_SYMBOL[kind]} but the part search says {said}: check which part it is")
 
@@ -1557,7 +1559,7 @@ def _clashes(st, item, ln, row, kind):
     out = []
     for name, f, args in (("package", package_clash, (st, item, ln, row, kind)),
                           ("land kind", land_kind_clash, (st, item)), ("part kind", kind_clash, (item, ln, row)),
-                          ("symbol kind", symbol_clash, (st, row)),
+                          ("symbol kind", symbol_clash, (st, row, ln)),
                           ("land size", land_text_clash, (st, item, ln)),
                           ("mounting", mounting_clash, (st, item, ln, row)),
                           ("value", value_clash, (item, ln, row)), ("rating", rating_clash, (item, ln, row)),
@@ -2089,28 +2091,39 @@ DRAWN_KIND = {"R": "resistor", "R_US": "resistor", "C": "capacitor", "C_Polarize
               **dict.fromkeys(("D", "D_Schottky", "D_Zener", "D_TVS", "D_TVS_Bidirectional"), "diode")}
 
 
-def symbol_clash(st, row):
+def symbol_clash(st, row, ln=None):
     """'part kind: ...' when the part got a generic symbol (a resistor's, a coil's, a diode's ...) and the part search's
-    listing of this part number names another kind and not that one ('VARISTOR 25V 120A 0805' on L3, drawn as a coil):
-    the pads may fit, but the schematic would show another part."""
+    listing of this part number names another kind and not that one ('VARISTOR 25V 120A 0805' on L3, drawn as a coil), or
+    the listing or the BOM description another member of the symbol's family (a Zener drawn for a 'DIODE STANDARD', also
+    when the BOM line was corrected after the part was built): the pads may fit, but the schematic would show another part."""
+    from . import stdparts as SP
     src = str((st.get("symbol") or {}).get("source") or "").split(":")
     drawn = DRAWN_KIND.get(src[-1]) if src[:-1] in (["standard"], ["kicad", "Device"]) else None
+    if not drawn:
+        return None
     text = str((row or {}).get("src_description") or "")
-    said = [k for k, rx in LISTED_KIND.items() if rx.search(text)] if drawn else []
+    said = [k for k, rx in LISTED_KIND.items() if rx.search(text)]
     if said and drawn not in said:
         return (f"part kind: the symbol drawn is {_an(drawn)} {drawn}'s but the part search description {text[:60]!r} names "
                 f"{_an(said[0])} {said[0]}: check which part the BOM line is")
+    for where, t in (("part search description", text), ("BOM description", str((ln or {}).get("description") or ""))):
+        shows = SP.symbol_differs(src[-1], t)
+        if shows:
+            return (f"part kind: the symbol drawn is {_an(shows[0])} {shows[0]}'s but the {where} {t[:60]!r} names "
+                    f"{_an(shows[1])} {shows[1]}: check which part the BOM line is")
     return None
 
 
 def lcsc_clash(item, ln, row):
     """'LCSC C7950 is LM358DR, not 2N7002 ...' when the BOM line's own LCSC number is another part's. A resistor, capacitor
-    or inductor is compared by value, size and rating (value_clash ...): another maker's equivalent is normal there."""
+    or inductor whose value is known is compared by value, size and rating (value_clash ...): another maker's equivalent
+    is normal there."""
     from . import mpn_decode as MD
-    if _passive(item) in _KIND_WORD:
+    passive = _passive(item) in _KIND_WORD
+    if passive and _par(item).get("Value"):
         return None
     how = MD.listing_differs(ln, row.get("src_lcsc_mpn"), row.get("src_lcsc_package"))
-    return _lcsc_is(ln, row["src_lcsc_mpn"]) if how == "other" else None
+    return _lcsc_is(ln, row["src_lcsc_mpn"]) if how == "other" or how and passive else None
 
 
 def _passive(item):
@@ -2211,7 +2224,7 @@ def line_clashes(st, item, ln, row, kind, rerun=False):
     if row.get("src_lcsc") or row.get("src_lcsc_mpn") and _passive(item) not in _KIND_WORD:
         st["lcsc_compared"] = ln.get("lcsc")            # (lcsc_unread: no "not compared" note, on a later run either)
     if row.get("src_lcsc_mpn"):
-        st["lcsc_part"] = [ln.get("lcsc"), row["src_lcsc_mpn"], row.get("src_lcsc_package")]     # (lcsc_similar)
+        st["lcsc_part"] = [ln.get("lcsc"), row["src_lcsc_mpn"], row.get("src_lcsc_package"), row.get("src_lcsc")]     # (lcsc_similar)
     st.setdefault("verify", [])
     added = [c for c in now if c not in st["verify"]]
     st["verify"].extend(added)
@@ -2228,6 +2241,7 @@ def checks_cut_short(st, had, src, e):
     2026-12-06 R1, the batch pass and fill_plan released such a part with no hold). -> the halves built."""
     built = [k for k, was in zip(("symbol", "footprint"), had) if st.get(k) and st[k] is not was]
     if built:
+        st["cut_short"] = f"{src}: {type(e).__name__}"          # the next run builds the part again (built_anew)
         st.setdefault("verify", [])
         st["verify"].append(f"{' and '.join(built)} from {src}: an error stopped its checks ({type(e).__name__}): "
                             f"compare with the datasheet")
@@ -2594,6 +2608,7 @@ class Run:
                 chain, _ = K.load_symbol(f"{f}:{name}", None)
                 st["hint_fp"] = K._props(chain).get("Footprint", "")
                 self.put_kicad_sym(st, chain, sym_name, fp_name, f"local:{ls}")
+                self.note_content(st, "symbol", ls)
                 how = re.search(r"\((.*)\)\s*$", row.get("local_symbol") or "")
                 if how and "check" in how.group(1):      # matched on the Comment / Value, the MPN a variant (R-BF-6)
                     st["verify"].append(f"symbol {ls} matched by {how.group(1)}")
@@ -2602,9 +2617,16 @@ class Run:
             spec = SPECS / f"{lf.split(':')[-1]}.json"
             hm = json.loads(spec.read_text(encoding="utf-8")).get("height_max") if spec.exists() else None
             self.put_fp(st, text, fp_name, f"local:{lf}", None, F.dim(hm)[2] if hm else None, f"package spec {spec.name}")
+            self.note_content(st, "footprint", lf)
         if ls or lf:
             st["tried"].append(f"local library: symbol {'from ' + ls if st['symbol'] else 'not used' if ls else 'none'}, "
                                f"footprint {'from ' + lf if st['footprint'] else 'none'}")
+
+    def note_content(self, st, half, ref):
+        """Keep what a symbol or footprint of the user's own library held when the part was built from it (built_anew)."""
+        content = self.index.content(half, ref) if st.get(half) and hasattr(self.index, "content") else ""
+        if content:
+            st[half]["content"] = content
 
     def _wild_other_pinout(self, lib, mpn, sym_ref, chain):
         """Another x-wildcard name the MPN fits whose pin number -> name map differs from sym_ref's (MCP6L01x-xOT
@@ -6379,6 +6401,28 @@ def _last_answer(st, row):
     return row
 
 
+def built_anew(st, ln, index):
+    """Why a finished part whose fingerprint still fits is built again, or "": an error stopped its checks last time; or
+    something it was built from and that the fingerprint does not hold is another now: the BOM line's description or
+    manufacturer (they choose the symbol, the kind of part and the listing: stress test 2026-12-22, a 'DIODE ZENER' put
+    right to 'DIODE STANDARD' stayed ready with the Zener's symbol), or what a symbol or footprint in a library of the
+    user's own holds (one put right under its old name was never taken). A state of an older ecadlib that kept no record of
+    one says nothing of it."""
+    if st.get("cut_short"):
+        return f"an error stopped its checks last time ({st['cut_short']})"
+    line = (st.get("given") or {}).get("line") if isinstance(st.get("given"), dict) else None
+    plain = lambda t: " ".join(str(t or "").split()).casefold()
+    for cell in ("description", "manufacturer") if isinstance(line, dict) else ():
+        if plain(line.get(cell)) != plain(ln.get(cell)):
+            return f"its {cell} in the BOM changed"
+    for half in ("symbol", "footprint"):
+        rec = st.get(half) or {}
+        ref = str(rec.get("source") or "").partition("local:")[2]
+        if ref and rec.get("content") and index.content(half, ref) not in ("", rec["content"]):
+            return f"the {half} {ref} in your library changed"
+    return ""
+
+
 def _fingerprint(item, ln, row):
     return json.dumps([item["symbol"]["ref"], item["footprint"]["ref"], ln.get("mpn"), ln.get("lcsc"), ln.get("value"),
                        ln.get("footprint"), ln.get("datasheet"), row.get("local_symbol"), row.get("local_footprint")])
@@ -6706,12 +6750,18 @@ def lcsc_unread(st, ln):
 
 
 def lcsc_similar(item, st, ln):
-    """The note for an LCSC number listed as a part whose number only looks like the BOM's (AMS1117-3.3 on an NCP1117ST33T3G line)."""
+    """The note for an LCSC number listed as a part whose number only looks like the BOM's (AMS1117-3.3 on an NCP1117ST33T3G
+    line), and for a resistor, capacitor or inductor of another number whose listing says no value to compare with."""
     from . import mpn_decode as MD
-    number, listed, package = st.get("lcsc_part") or ("", "", "")
-    if number != ln.get("lcsc") or _passive(item) in _KIND_WORD or MD.listing_differs(ln, listed, package) != "similar":
+    from .altium_export import description_values
+    number, listed, package, says = [*(st.get("lcsc_part") or ()), "", "", "", ""][:4]
+    if not listed or number != ln.get("lcsc"):
         return None
-    return _lcsc_is(ln, listed)
+    cat, how = _passive(item), MD.listing_differs(ln, listed, package)
+    if cat in _KIND_WORD:
+        said = [v for c in dict.fromkeys((cat, "Resistors")) for v in description_values(str(says or ""), c)]    # (a bead's ohms)
+        return _lcsc_is(ln, listed) if how and ln.get("mpn") and not said else None
+    return _lcsc_is(ln, listed) if how == "similar" else None
 
 
 def lcsc_silence(items, state, log=print):
@@ -6976,6 +7026,9 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         own_symbol_ref(it, ln, str(row.get("src_description") or ""))   # before a resumed part is skipped: the same
         #                                                                 Library Ref as when built
         redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed
+        if not redo and st and st.get("key") == fpr and _done(st, out) and (why := built_anew(st, ln, index)):
+            log(f"  {it['name']}: {why}: built again")
+            redo = True
         was = old.get(it["name"]) or {}             # (a part only change control holds waits for a person, not for a build)
         held = bool(st) and was.get("status") == "held" and \
             not all(str(h).startswith(RC.CHANGE_HOLD) for h in was.get("hold_reasons") or [""])

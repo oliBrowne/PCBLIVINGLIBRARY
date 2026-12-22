@@ -381,10 +381,11 @@ CODES = {
                                   [r"^(?:verify: )?part kind: filed under (?P<cat>\w+) but the (?P<where>BOM description|part "
                                    r"search description of the line's LCSC number \S+) .* "
                                    r"names an? (?P<said>\w+): check which part the BOM line is"]),
-    "librarian.symbol_kind_clash": ("The symbol drawn is {drawn}'s, but the part search calls the part {said}.",
-                                    "Check which part the BOM line is, then fix its designator, value or part number.",
-                                    [r"^(?:verify: )?part kind: the symbol drawn is (?P<drawn>.+?)'s but the part search "
-                                     r"description .* names (?P<said>an? .+?): check which part the BOM line is"]),
+    "librarian.symbol_kind_clash": ("The symbol drawn is {drawn}'s, but the {where} calls the part {said}.",
+                                    "Check which part the BOM line is, then fix its designator, value, description or part "
+                                    "number.",
+                                    [r"^(?:verify: )?part kind: the symbol drawn is (?P<drawn>.+?)'s but the (?P<where>part "
+                                     r"search|BOM) description .* names (?P<said>an? .+?): check which part the BOM line is"]),
     "librarian.check_failed": ("The {name} check could not read this BOM line, so the part is held.",
                                "Check the part by hand, then release it or fix the BOM line.",
                                [r"^(?:verify: )?check: the (?P<name>[a-z ]+) check could not read this line"]),
@@ -402,7 +403,7 @@ CODES = {
                                   "Write NTC or PTC in the BOM line's description (or add the part number), then run again. If it "
                                   "is no thermistor, change that designator or word instead.",
                                   [r"^(?:verify: )?thermistor: NTC or PTC is not said"]),
-    "librarian.sensor_kind": ("It is not clear whether this is a thermistor or a varistor: {detail}.",
+    "librarian.sensor_kind": ("It is not clear which kind of thermistor or varistor this is: {detail}.",
                               "Check which part it is in the datasheet, then fix the BOM line's description or part number.",
                               [r"^(?:verify: )?part kind: (?P<detail>.+?): check which part it is"]),
     "footprint.other": ("The footprint check found a problem: {detail}.",
@@ -502,10 +503,6 @@ CODES = {
                          [r"^fields: (?P<field>.+?) is empty: (?P<why>.+?)\.?$"]),
     "fields.other": ("{detail}.", "Correct it on the BOM line, then run again.", [r"^fields: (?P<detail>.+?)\.?$"]),
     # parity (rule `parity`: the KiCad and Altium files of the part read back differently)
-    "verify.lost_copper": ("The Altium footprint lacks copper that the KiCad one has ({what}): draw it in Altium or choose another "
-                           "footprint.",
-                           "ecadlib cannot write that copper; building the part again changes nothing.",
-                           [r"^(?:verify: )?footprint .+?: copper not written to the \.PcbLib \((?P<what>[^)]*)\)"]),
     "parity.copper": ("The copper on {layer} differs between the KiCad and the Altium footprint: build the part again (ecadlib "
                       "librarian BOM --refresh PART), approve the change (ecadlib part approve), then sync.",
                       "Older versions wrote a pad with curves or cut corners as a solid rectangle for Altium. Report it if the copper "

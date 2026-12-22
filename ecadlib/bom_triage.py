@@ -3320,7 +3320,11 @@ def triage(lines, index, provs, http, shared=None):
                         elif r.found:
                             if of_line:
                                 lcsc_says, lcsc_part = listing_text(r), r
-                            if bare and (r.extra or {}).get("description"):
+                            another = listed_for(ln, r)
+                            if another:
+                                notes.append(f"{prov.name}: LCSC number {work['lcsc']} is {another}, not {own}: "
+                                             "nothing of its listing is used")
+                            elif bare and (r.extra or {}).get("description"):
                                 desc, desc_from = r.extra["description"], prov.name
                     continue
                 if inside:
@@ -3441,13 +3445,16 @@ def triage(lines, index, provs, http, shared=None):
                     seen(*([m for m in (r.extra or {}).get("makers") or [] if isinstance(m, str)] if isinstance(r.extra, dict) else [])
                          or [named])
                 else:
-                    if not (src and src.found and (not r.found or not (r.has_footprint or r.has_symbol))):
+                    another = listed_for(ln, r) if r.found else ""
+                    if not another and not (src and src.found and (not r.found or not (r.has_footprint or r.has_symbol))):
                         src = r                                # a found part is kept over a later miss or a later
                                                                # answer without CAD data (official APIs give none)
-                    if r.found:
-                        if not lcsc_says and isinstance(prov, P.EasyEDA) and r.lcsc and r.lcsc == P.lcsc_number(ln.get("lcsc")):
-                            lcsc_says = listing_text(r) or (r.mpn if own else "")   # no LCSC search answered, EasyEDA did
-                            lcsc_part = lcsc_part or r
+                    if r.found and not lcsc_says and isinstance(prov, P.EasyEDA) and r.lcsc and r.lcsc == P.lcsc_number(ln.get("lcsc")):
+                        lcsc_says = listing_text(r) or (r.mpn if own else "")   # no LCSC search answered, EasyEDA did
+                        lcsc_part = lcsc_part or r
+                    if another:                                # its text, links and CAD data are the other part's
+                        notes.append(f"MPN mismatch: BOM {own} vs {prov.name} {another}: nothing of its listing is used")
+                    elif r.found:
                         if not desc and (r.extra or {}).get("description"):
                             desc, desc_from = r.extra["description"], prov.name
                         # that exact MPN's maker, only where the source says it is the only one: its list of makers
@@ -3472,9 +3479,9 @@ def triage(lines, index, provs, http, shared=None):
                     if r.found is False and getattr(prov, "official", True):
                         why = (r.extra or {}).get("note") if isinstance(r.extra, dict) else ""   # a silent miss read
                         notes.append(f"{prov.name}: not found" + (f" ({why})" if why else ""))  # like a lookup never made
-                    if r.found and ln.get("mpn") and r.mpn and not _same(r.mpn, ln["mpn"]):
+                    if r.found and not another and ln.get("mpn") and r.mpn and not _same(r.mpn, ln["mpn"]):
                         notes.append(f"MPN mismatch: BOM {ln['mpn']} vs {prov.name} {r.mpn}")
-                    if r.found and r.has_footprint:
+                    if r.found and not another and r.has_footprint:
                         break
 
         if sym and fp_key:
@@ -3556,6 +3563,22 @@ def listing_text(r):
     size = str(r.package or "").strip()
     return " ".join(x for x in (size if re.fullmatch(r"\d{4,5}", size) else "", says(r.mpn),
                                 str((r.extra or {}).get("description") or "")) if x)[:400]
+
+
+def listed_for(ln, r):
+    """The part number of a source's listing when it is another part than the BOM line's own part number, else ''. An
+    LCSC number is looked up by itself, so one that slipped a row answers for another part: its text gave a 22 uH coil
+    the Value 10UH (stress test 2026-12-22). One part: the same number, one in the other (LM358 / LM358DR), or another
+    maker's number whose code reads as the same value, size and kind. A line with no part number of its own is what its
+    LCSC number is, unless its Value starts with another type number (mpn_decode.listing_differs)."""
+    from . import mpn_decode as MD
+    own = "" if placeholder_mpn(ln.get("mpn")) else str(ln.get("mpn") or "").strip()
+    listed = str(r.mpn or (r.extra or {}).get("mpn") or "").strip() if isinstance(r.extra, (dict, type(None))) else ""
+    if not listed or re.fullmatch(r"(?i)C\d+", own):
+        return ""
+    if not own:
+        return listed if MD.listing_differs(ln, listed, r.package) == "other" else ""
+    return "" if _same(own, listed) or not MD._apart(own, listed) or MD.part_relation(own, listed) == "same" else listed
 
 
 def _case_text(text, desc=""):

@@ -275,7 +275,9 @@ class CachedHTTP:
         host = urlparse(url).netloc
         fails, err = self._failed.get(host, (0, ""))
         if fails >= FAILS_MAX:
-            return Response(0, "", error=f"{err} ({host} failed {fails} times in a row, not asked again this run)")
+            self.log.append((method, url, "not asked again this run", False))
+            return Response(0, "", error=err)     # in the last try's words: which request came after the last try changes from
+            #                                       run to run, and a note in plan.json must not
         wait = max(self.min_interval, HOST_INTERVAL.get(host, 0)) - (time.time() - self._last.get(host, 0))
         if wait > 0:
             time.sleep(wait)

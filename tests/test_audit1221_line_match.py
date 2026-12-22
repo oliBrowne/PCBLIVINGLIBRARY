@@ -714,7 +714,8 @@ def test_a_site_that_fails_three_times_in_a_row_is_not_asked_again(tmp_path, mon
     assert http.get(slow.format(0)).ok                                     # kept in the cache
     got = [http.get(slow.format(n)) for n in range(1, 6)]
     assert len(asked) == 4 and all(not r.ok and "timed out" in r.error for r in got), (asked, [r.error for r in got])
-    assert "not asked again this run" in got[-1].error and "not asked" not in got[2].error
+    # the same words as the last try: a note in plan.json must not change with which request came after it
+    assert got[-1].error == got[2].error and [e[2] == "not asked again this run" for e in http.log[-5:]] == [False] * 3 + [True] * 2, http.log
     assert http.get(slow.format(0)).ok                                     # what the cache holds is still read
     answer.update({other.format(n): s for n, s in enumerate((503, 429, 200, 503, 403, 403, 403, 403, 200))})
     assert [http.get(other.format(n)).status for n in range(9)] == [503, 429, 200, 503, 403, 403, 403, 403, 200]
@@ -760,3 +761,46 @@ def test_an_lcsc_number_of_another_part_holds_any_kind_of_line(tmp_path):
     for n in ("2N7002", "1N4148W", "RC0603FR-0710KL"):
         assert not [h for h in (got[n].get("hold_reasons") or []) + got[n]["librarian"]["review"] if "LCSC" in h], got[n]
     _ready(got["RC0603FR-0710KL"])                                           # another maker's 10k is normal there
+
+
+# ------------------------------------------- stress test 2026-12-22, S1: the listing of another part is not this part's
+
+@lite
+def test_the_text_of_another_parts_lcsc_number_gives_no_value_and_the_number_is_named(tmp_path):
+    shop = _Shop({"C1": ("RC0402FR-074K7L", "0402", "4.7k ohm 62.5mW 1% 0402 Thick Film Resistor"), "C2": ("ABC-0402-10K", "0402", ""),
+                  "C3": ("RC0402FR-0710KL", "0402", "10k ohm 62.5mW 1% 0402 Thick Film Resistor"),
+                  "C4": ("CR0402-FX-1002GLF", "0402", "10k ohm 62.5mW 1% 0402 Thick Film Resistor")})
+    line = {"Reference": "R1", "MPN": "CR0402-FX-1002GLF", "LCSC": "C1", "Value": ""}               # Bourns 10k: no code read
+    one = lambda name, **more: next(iter(_run(tmp_path / name, [dict(line, **more)], http=shop).values()))
+    for d in ("slipped", "own", "unknown", "equal"):
+        (tmp_path / d).mkdir()
+    got = one("slipped")                                               # was released with the Value 4.7k
+    _held(got, "LCSC C1 is RC0402FR-074K7L, not CR0402-FX-1002GLF: fix the BOM's LCSC number", "Value is empty")
+    assert "4.7k" not in json.dumps(got["parameters"]), got["parameters"]
+    got = one("own", LCSC="C4")                                                 # its own number: the listing gives the value
+    _ready(got)
+    assert {p["name"]: p["value"] for p in got["parameters"]}["Value"] == "10k", got["parameters"]
+    got = one("unknown", LCSC="C2", Value="10k")                                # nothing to compare: said, not held
+    _ready(got)
+    assert "LCSC C2 is ABC-0402-10K, not CR0402-FX-1002GLF: fix the BOM's LCSC number" in got["librarian"]["review"], got["librarian"]
+    got = one("equal", LCSC="C3", Value="10k")                                  # another maker's 10k is normal there
+    _ready(got)
+    assert not [r for r in got["librarian"]["review"] if "LCSC" in r], got["librarian"]
+
+
+def test_another_makers_equal_code_keeps_its_text_and_a_plugins_other_part_does_not():
+    from types import SimpleNamespace
+    from ecadlib import bom_triage as T
+    r = lambda mpn, package="": SimpleNamespace(mpn=mpn, package=package, extra={})
+    for own, listed, other in (("RC0603FR-0710KL", "0603WAF1002T5E", False), ("RC0603FR-0710KL", "0603WAF1001T5E", True),
+                               ("LM358", "LM358DR", False), ("SRR1260-220M", "SRN1260-100M", True), ("22-23-2021", "0022232021", False),
+                               ("742792651", "LQH32CN1R0M33L", True), ("", "LM358DR", False), ("C25804", "0603WAF1002T5E", False)):
+        assert bool(T.listed_for({"mpn": own}, r(listed))) == other, (own, listed)
+    assert T.listed_for({"mpn": "", "value": "SI2302"}, r("SI2305CDS-T1-GE3")) and not T.listed_for({"value": "10k"}, r("SI2305CDS-T1-GE3"))
+
+
+def test_a_decimal_comma_in_a_part_number_is_no_other_part():
+    from ecadlib.kicad_index import norm_mpn, same_mpn
+    assert same_mpn("SMAJ5,0A", "SMAJ5.0A") and same_mpn("1,5KE6,8A", "1.5KE6.8A") and not same_mpn("SMAJ5,0A", "SMAJ50A")
+    for code in ("BAV99,215", "PCA9306DP1,125", "TJA1051TK/3,118"):                       # Nexperia's and NXP's packing codes
+        assert "." not in norm_mpn(code) and same_mpn(code, code.replace(",", "")), code

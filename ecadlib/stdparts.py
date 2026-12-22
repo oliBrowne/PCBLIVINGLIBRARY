@@ -2976,9 +2976,38 @@ UNDRAWN_DIODE = re.compile(r"(?i)\b(?:varactors?|varicaps?|var(?:iable)?[ -]?cap
                            r"varistors?)\b")
 
 
+# a plain diode, as a listing names it ('DIODE STANDARD 200V 1A', 'DIODE STD', 'DIODE GEN PURP'), and the words that a
+# plain and a Schottky diode share ('Rectifiers 1A 40V', 'Switching Diode')
+PLAIN_DIODE_WORD = re.compile(r"(?i)\bstandard\b|\bstd\b|\bgen(?:eral|\.)?[\s-]*purp(?:ose|\.)?\b")
+RECTIFIER_WORD = re.compile(r"(?i)\brectif\w*|\bswitching\b|\brecovery\b|\bsmall[\s-]*signal\b")
+DIODE_NAMES = {"D": "plain diode", "D_Schottky": "Schottky", "D_Zener": "Zener", "D_TVS": "TVS"}
+
+
 def diode_words(text):
-    """The diode kinds a text names, as symbol keys."""
-    return {k for k, rx in (("D_Zener", ZENER_WORD), ("D_Schottky", SCHOTTKY_WORD), ("D_TVS", TVS_WORD)) if rx.search(str(text or ""))}
+    """The diode kinds a text names, as symbol keys: a Zener, a Schottky or a TVS by its word; with none of the three a
+    'DIODE STANDARD' is the plain diode, and a rectifier or switching diode the plain one or a Schottky."""
+    t = str(text or "")
+    named = {k for k, rx in (("D_Zener", ZENER_WORD), ("D_Schottky", SCHOTTKY_WORD), ("D_TVS", TVS_WORD)) if rx.search(t)}
+    if named or not re.search(r"(?i)\bdiodes?\b|\brectif", t):
+        return named
+    return {"D"} if PLAIN_DIODE_WORD.search(t) else {"D", "D_Schottky"} if RECTIFIER_WORD.search(t) else set()
+
+
+def _diode_names(kinds):
+    return "/".join(DIODE_NAMES[k] for k in sorted(kinds))
+
+
+def symbol_differs(key, text):
+    """(what the symbol `key` shows, what the text names instead) when a text names another member of that symbol's family:
+    a Zener drawn for 'DIODE STANDARD 200V', a plain fuse for 'PTC RESET FUSE 30V'. None when it names this one, or none."""
+    key = {"D_TVS_Bidirectional": "D_TVS"}.get(key, key)
+    if key in DIODE_NAMES:
+        said = diode_words(text)
+        return (DIODE_NAMES[key], _diode_names(said)) if said and key not in said else None
+    if key in ("Fuse", "Polyfuse") and FUSE_WORDS.search(str(text or "")):
+        ptc = bool(PTC.search(str(text)))
+        return {("Fuse", True): ("plain fuse", "resettable fuse"), ("Polyfuse", False): ("resettable fuse", "plain fuse")}.get((key, ptc))
+    return None
 
 
 def symbol_kind(kind, mpn, fp_name, description="", search=""):
@@ -2992,8 +3021,8 @@ def symbol_kind(kind, mpn, fp_name, description="", search=""):
             return None, "diode in a package with more than 2 pins: pinout not standard"
         bom, listed = diode_words(description), diode_words(search)
         if bom and listed and not bom & listed:
-            return None, (f"diode: the BOM says {'/'.join(k[2:] for k in sorted(bom))}, the part search "
-                          f"{'/'.join(k[2:] for k in sorted(listed))} ({str(search)[:60]!r}): which symbol is right is not known")
+            return None, (f"diode: the BOM says {_diode_names(bom)}, the part search {_diode_names(listed)} "
+                          f"({str(search)[:60]!r}): which symbol is right is not known")
         description = f"{description or ''} {search or ''}".strip()
         other = MULTI_WORD.search(search or "") or not tvs_bidirectional(mpn, description) and UNDRAWN_DIODE.search(description)
         if other:
@@ -3691,16 +3720,15 @@ SENSOR_MPN = (("NTC", re.compile(r"^(?:NC[PU](?:03|15|18|21|31)[A-Z]{2}\d{3}|NTC
 SENSOR_REFS = {"TH": "TH", "RT": "TH", "NTC": "NTC", "PTC": "PTC", "VDR": "VAR", "MOV": "VAR"}
 
 
-def sensor_kind(texts=(), mpn="", designator=""):
-    """'NTC' / 'PTC' (thermistors), 'VAR' (varistor), 'TH' (a thermistor whose type nothing says: no symbol is
-    chosen), 'conflict' (one source says thermistor, another varistor: held, built as neither) or None (not one),
-    from the line's words (value, description, the part search's text), its part number's series (SENSOR_MPN) and its
-    designators (TH / RT / NTC / PTC / VDR / MOV; RV is also a potentiometer's, so it says nothing). A bare 'PTC'
-    says nothing either: with fuse words it is a resettable fuse (part_kind 'F'), with 'thermistor' a thermistor."""
+def sensors_said(texts=(), mpn="", designator=""):
+    """{'NTC', 'PTC', 'VAR', 'TH' (a thermistor of no said type)}: every kind of thermistor or varistor a line names, by
+    its words (value, description, the part search's text), its part number's series (SENSOR_MPN) and its designators
+    (TH / RT / NTC / PTC / VDR / MOV; RV is also a potentiometer's, so it says nothing). A bare 'PTC' says nothing
+    either: with fuse words it is a resettable fuse (part_kind 'F'), with 'thermistor' a thermistor."""
     t = " ".join(str(x or "") for x in texts)
     th = bool(THERMISTOR_WORDS.search(t))
     if FUSE_WORDS.search(t) and not th:             # 'PTC resettable fuse' on PTC1 / F1: a fuse, whatever its letters
-        return None
+        return set()
     said = {"VAR"} if VARISTOR_WORDS.search(t) else set()
     if NTC_WORD.search(t):
         said.add("NTC")
@@ -3713,6 +3741,14 @@ def sensor_kind(texts=(), mpn="", designator=""):
     refs = {re.match(r"[A-Z]+", r).group(0) for r in re.findall(_REF_LETTERS, str(designator or "").upper())}
     if refs and refs <= set(SENSOR_REFS):
         said |= {SENSOR_REFS[r] for r in refs}
+    return said
+
+
+def sensor_kind(texts=(), mpn="", designator=""):
+    """'NTC' / 'PTC' (thermistors), 'VAR' (varistor), 'TH' (a thermistor whose type nothing says, or that is called both:
+    no symbol is chosen), 'conflict' (one source says thermistor, another varistor: held, built as neither) or None (not
+    one), from what sensors_said reads."""
+    said = sensors_said(texts, mpn, designator)
     if not said:
         return None
     if "VAR" in said:

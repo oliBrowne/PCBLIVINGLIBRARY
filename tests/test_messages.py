@@ -111,8 +111,6 @@ EXAMPLES = {
     "bom.number_in_value": "fields: Manufacturer Part Number is empty: the Value says 'LM358DR': if that is the part's number, "
                            "put it in the part number column",
     "fields.empty": "fields: Manufacturer is empty",
-    "verify.lost_copper": "verify: footprint SMA_Molex_EdgeMount: copper not written to the .PcbLib (B.Cu x2); draw it in Altium or "
-                          "choose another footprint",
     "parity.copper": "parity: F.Cu copper extent: KiCad nothing more / Altium (-0.81, -0.105, 0.81, 1.525) (copper on one side only, "
                      "x0, y0, x1, y1 mm; 1.1154 mm2)",
     "parity.pad_count": "parity: footprint pad count: KiCad 8 / Altium 9",
@@ -503,7 +501,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 47, "datasheet.py": 12,
+    "librarian.py": 48, "datasheet.py": 12,
 }
 
 
