@@ -300,6 +300,9 @@ a minor release may change command-line options and file formats.
   with that place left out: it stays a failed read.
 - CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
   macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
+- A power part is no longer held because the second datasheet read calls its metal tab by its place ("CASE", "TAB",
+  "mounting base") where the first names its net ("K"). The place is no name, so the pin names count as not checked
+  and wait for a person's look; a different net on the tab, or on any other pin, still holds the part.
 
 ## [0.4.2] - 2026-12-21
 
