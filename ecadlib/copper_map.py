@@ -94,7 +94,7 @@ def raster(polys, frame, step, clip=None):
 
 def inside(poly, x, y):
     """Point in polygon (even-odd)."""
-    n, hit = len(poly), False
+    hit = False
     for (xa, ya), (xb, yb) in zip(poly, poly[1:] + poly[:1]):
         if (ya <= y < yb) or (yb <= y < ya):
             if x < xa + (y - ya) * (xb - xa) / (yb - ya):

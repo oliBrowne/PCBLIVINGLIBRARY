@@ -1314,7 +1314,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
             path.parent.mkdir(parents=True, exist_ok=True)
             fsutil.write_bytes_atomic(path, data)
         rep["written"][rel] = hashlib.sha256(data).hexdigest()
-    symbols, fps, written, fp_refs, fp_src, model_src = {}, {}, set(), {}, {}, {}
+    symbols, fps, fp_refs, fp_src, model_src = {}, {}, {}, {}, {}
     # a held part exported here before keeps what was exported (dblib-sync leaves a held part's row and files alone and
     # push sends nothing for it): only a part that passes the check is written anew, none is taken out for a hold
     before = {r["part"]: r for r in (mine.get("parts") or []) + (mine.get("kept") or [])
@@ -1457,7 +1457,6 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         fp_failed = None
         if sname in symbols:
             rep["errors"].append(f"{it['name']}: symbol name {sname} already used by another part"); continue
-        src = it.get("source") or {}
         from .legacy_store import item_origin            # (an older shared-store record made from the KiCad libraries too)
         rep["kicad_content"] |= any(item_origin(it, k).startswith("kicad:") for k in ("symbol", "footprint"))
         # footprint first: the symbol's Footprint field names it

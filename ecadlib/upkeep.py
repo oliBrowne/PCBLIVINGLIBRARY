@@ -419,7 +419,6 @@ def run(input_path, checks=None, state_dir="out/upkeep_state", out="out/upkeep",
         workspace=None, apply=False, rules=None, ctx=None, now=None, save=True):
     """Run the checks, write <out>.md and <out>.json, save the state (save=False leaves that to save_state)."""
     cfg = upkeep_rules(rules)
-    asked = bool(checks)
     checks = list(checks or cfg["checks"])
     cut = [c for c in checks if c in CUT_CHECKS]
     checks = [c for c in checks if c not in CUT_CHECKS]
