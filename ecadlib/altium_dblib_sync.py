@@ -319,7 +319,8 @@ def write_xlsx(path, tables, book=None, old=None, base=None, keep=False):
     import openpyxl
     from openpyxl.cell.cell import TYPE_STRING
     if book is not None:
-        XE.update(book, tables, {t: [o for o in old if table_key(o) == table_key(t)] for t in tables},
+        XE.update(book, tables, {t: [o for o in [*old, *(s.title for s in book.worksheets if s.title not in old)]
+                                     if table_key(o) == table_key(t)] for t in tables},
                   {t: {r.at[1] for r in rows} for t, (_, rows) in old.items()}, cell_text)
     wb = book if book is not None else openpyxl.Workbook()
     if book is None:
@@ -764,6 +765,9 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     # any other sheet (notes, a change log, prices or stock by part number) is the person's: never read as parts, never changed
     others = {t for t, (h, _) in old.items() if not parts_sheet(h)}
     old = {t: v for t, v in old.items() if t not in others}
+    # a sheet without a value in it (cleared by hand, formatting or a picture only) takes the parts of its name, in any case
+    empty = {table_key(s.title): sheet_name(s.title) for s in (book.worksheets if book is not None else ()) if s.title not in {*old, *others}}
+    others |= {s.title for s in (book.chartsheets if book is not None else ())}
 
     def free(t):                                        # a category named like a sheet of the person's own: a sheet beside it
         n, c = 2, t
@@ -1099,7 +1103,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
 
     for it in items:
         t0 = free(sheets.get(id(it)) or table_of(it))       # Excel sheet names ignore case: Passives = passives
-        res = {"name": it["name"], "action": "", "detail": "", "table": next((k for k in tables if table_key(k) == table_key(t0)), t0)}
+        res = {"name": it["name"], "action": "", "detail": "", "table": next((k for k in tables if table_key(k) == table_key(t0)), empty.get(table_key(t0), t0))}
         results.append(res)
         if it.get("status") == "held":
             left_out(res, "held", it.get("hold_reasons") or ["release check"])

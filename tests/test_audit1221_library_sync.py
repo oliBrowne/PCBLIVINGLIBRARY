@@ -440,6 +440,38 @@ def test_r1_a_dated_copy_is_kept_when_a_row_goes_with_what_a_person_wrote_in_it(
     assert _actions(out)["R2"] == "removed" and len(_copies(lib)) == 1 and all(w in out["warning"] for w in ("R2", "Stock", "1200")), out
 
 
+# ---------------------------------------------------------------- review 2: a sheet of that name that is empty
+def _tables(lib, name="ecadlib"):
+    """The sheets the .DbLib names, and the sheets of the workbook that hold parts."""
+    import openpyxl
+    secs = S._sections((lib / f"{name}.DbLib").read_text(encoding="utf-8"))
+    return [S._kv(b)["TableName"].rstrip("$") for n, b in secs if n.startswith("Table")], \
+        [ws.title for ws in openpyxl.load_workbook(lib / f"{name}.xlsx").worksheets if ws["A2"].value]
+
+
+@lite
+def test_r2_an_empty_sheet_takes_the_parts_of_its_name(tmp_path):
+    from openpyxl.chart import BarChart
+    clear = lambda wb: [setattr(c, "value", None) for r in wb["Resistors"].iter_rows() for c in r]
+    mine = lambda wb: setattr(wb.create_sheet("RESISTORS").column_dimensions["A"], "width", 60)      # (the person's, only formatted)
+
+    def chart(wb):
+        wb.create_chartsheet("Resistors").add_chart(BarChart())
+    for case, first, edit, sheet in (("cleared by hand", [CAP(), RES()], clear, "Resistors"), ("another case", [CAP()], mine, "RESISTORS"),
+                                     ("a chart", [CAP()], chart, "Resistors~2")):
+        d = tmp_path / case.split()[0]
+        d.mkdir()
+        lib = d / "lib"
+        _models(d)
+        S.sync(_plan(d, first), lib)
+        _edit(lib, edit)
+        for i in range(3):
+            out = S.sync(_plan(d, [CAP(), RES()]), lib)
+            named, held = _tables(lib)
+            assert sorted(held) == sorted(["Capacitors", sheet]) and set(held) <= set(named), (case, i, named, held)
+        assert out["written"] == [] and set(_actions(out).values()) == {"up_to_date"}, (case, out)
+
+
 # ---------------------------------------------------------------- older items: names that broke the .DbLib
 @lite
 def test_two_columns_that_differ_only_in_case_are_one(tmp_path):
