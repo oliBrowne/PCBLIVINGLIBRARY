@@ -321,9 +321,9 @@ class Nexar:
     def folder_id(self, ws, path):
         return self.folder(ws, path)["id"]
 
-    def transition(self, ws, defs, component_id, name, note):
-        """Move a component revision through the life-cycle transition called `name` (or the one ending in state
-        `name`). -> the transition's name; NexarError when the workspace has no such transition."""
+    def find_transition(self, defs, name):
+        """The workspace's life-cycle transition called `name` (or the one ending in state `name`), read only;
+        NexarError when it has no such transition."""
         lc = (defs.get("componentLifeCycle") or {}).get("id")
         if not lc:
             raise NexarError("the workspace has no component life cycle definition")
@@ -333,6 +333,11 @@ class Nexar:
             next((t for t in ts if t and ((t.get("lifeCycleStateAfter") or {}).get("name") or "").lower() == low), None)
         if not t:
             raise NexarError(f"no life-cycle transition {name!r} (have: {', '.join(sorted(x['name'] for x in ts if x))})")
+        return t
+
+    def transition(self, ws, defs, component_id, name, note):
+        """Move a component revision through the life-cycle transition `name` (find_transition). -> its name."""
+        t = self.find_transition(defs, name)
         inp = {"componentId": component_id, "lifeCycleStateTransitionId": t["lifeCycleStateTransitionId"], "comment": note}
         errs = self.gql(M_LIFECYCLE, {"input": inp})["desUpdateComponentLifeCycleState"]["errors"]
         if errs:
@@ -900,8 +905,9 @@ class _Rehearsal:
         return component_id
 
     def transition(self, ws, defs, component_id, name, note):
-        self._sends.append(["transition", component_id, name, note])
-        return name
+        t = self._client.find_transition(defs, name)
+        self._sends.append(["transition", component_id, t["name"], note])
+        return t["name"]
 
 
 def _upload_checked(client, p, want):
@@ -1037,6 +1043,7 @@ def push(items, client, ws, dry_run=False, note="ecadlib sync", policy=None, rul
         res.update(action="skip", detail="held: " + "; ".join(why), recheck=why)
     for it, block, why in zip(items, blocks, rechecks):
         res = {"name": it["name"], "action": "", "detail": ""}
+        asked = len(rehearse or [])
         if it.get("status") == "held":         # release_check held it back: no release, no parameter update
             res["action"], res["detail"] = "skip", "held: " + "; ".join(it.get("hold_reasons") or ["release check"])
             results.append(res)
@@ -1202,6 +1209,8 @@ def push(items, client, ws, dry_run=False, note="ecadlib sync", policy=None, rul
             recheck(res, e.args[0])
         except Exception as e:                 # keep going; report per part
             res["action"], res["detail"] = "error", f"{type(e).__name__}: {e}"
+        if rehearse and res["action"] == "error":  # a part that is not sent has no requests
+            del rehearse[asked:]
         sim = (it.get("sim_model") or {}).get("attached", {}).get("altium")
         if sim and res["action"] in ("release", "update_parameters", "up_to_date", "new_revision"):
             res["sim_model"] = (f"{sim['type']} link {sim['model_name']} travels inside the .SchLib; the model file "

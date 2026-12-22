@@ -845,10 +845,15 @@ def _altium365_push(ws, args):
         return ws.altium365_push(args["bom"], args.get("workspace"), dry_run=True)
     q = ws.altium365_question(args["bom"], args.get("workspace"))
     if not q["parts"]:
+        if q["there"]:                         # nothing to send, so nothing to ask: only recorded that this plan uses them
+            def nothing():
+                raise ValueError("not sent: nobody was asked")
+            ws.altium365_push(args["bom"], q["workspace"], dry_run=False, agreed=dict(q, on_send=nothing))
         return {"dry_run": False, "results": [], "left_out": q["left_out"],
                 "next": "nothing to push: left_out says why for each part"}
     CF.ask_push(ws.root, q)
     out = ws.altium365_push(args["bom"], q["workspace"], dry_run=False, agreed=dict(q, on_send=CF.yes_is_used))
+    out["results"] = [r for r in out["results"] if r["action"] != "up_to_date"]
     return dict(out, left_out=q["left_out"])
 
 

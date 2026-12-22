@@ -596,6 +596,7 @@ def _nexar(monkeypatch):
             return nx
     nx.update_params = lambda cid, params, note, replace=False: (
         nx.calls.append(("update_params", cid)), nx.component(cid).update(details={"parameters": params}))
+    nx.find_transition = lambda defs, name: {"name": name}
     monkeypatch.setattr(A, "Nexar", Nx)
     monkeypatch.setenv("NEXAR_TOKEN", "t")
     return nx
@@ -892,3 +893,47 @@ def test_the_question_says_what_the_push_then_does(tmp_path, monkeypatch):
     person_confirms(ws.root)
     out = {r["name"]: r["action"] for r in M.call_tool(ws, "altium365_push", args)["results"]}
     assert out[n] == "new_revision" and out == {x["name"]: x["action"] for x in e.request["show"]["parts"]}, out
+
+
+@lite
+def test_parts_another_plan_put_there_are_recorded_as_used_by_this_one(tmp_path, monkeypatch):
+    """Nothing is sent for them, but without the record the other plan could change them without this plan's sign-off."""
+    from ecadlib import ledger as LG
+    ws, args, nx = _built(tmp_path / "a", monkeypatch)
+    ws.altium365_push(args["bom"], None, dry_run=False)
+    comps = dict(nx.comps)
+
+    def second(name, gone=()):
+        w, a, _ = _built(tmp_path / name, monkeypatch)
+        nx2 = __import__("ecadlib.altium365", fromlist=["Nexar"]).Nexar("t")
+        nx2.comps, nx2.models = {k: v for k, v in comps.items() if k not in gone}, nx.models
+        nx2.calls.clear()
+        try:
+            M.call_tool(w, "altium365_push", a)
+        except CF.NeedsPerson:
+            person_confirms(w.root)
+            M.call_tool(w, "altium365_push", a)
+        lib = w._librarian_dir(w._bom_path(a["bom"]))
+        return {e["part"] for e in LG.Ledger(lib).lines() if e.get("event") == "publish"}, _sent(nx2)
+    assert second("b") == (set(comps), [])
+    used, sent = second("c", gone={"CAP-0402-100nF"})
+    assert used == set(comps) and [c[1] for c in sent] == ["CAP-0402-100nF"], (used, sent)
+
+
+@lite
+def test_the_page_names_a_transition_only_when_one_happens(tmp_path, monkeypatch):
+    from ecadlib import altium365 as A
+    from tests.test_change_control import write_symbol
+    ws, args, nx = _built(tmp_path, monkeypatch)
+    f = ws.rules_file()
+    f.write_text(f.read_text(encoding="utf-8") + '\n[change]\nelectrical = "warn"\na365_transition = "Promote"\n', encoding="utf-8")
+    ask = lambda: ws.altium365_question(args["bom"], None)
+    assert ask()["transition"] == ""           # every part is new
+    ws.altium365_push(args["bom"], None, dry_run=False)
+    lib = ws._librarian_dir(ws._bom_path(args["bom"]))
+    it = next(i for i in json.loads((lib / "plan.json").read_text(encoding="utf-8")) if i["name"] == "RES-0603-10k")
+    write_symbol(lib, it, [("1", "A", "passive"), ("2", "B", "input")])
+    assert ask()["transition"] == "Promote"
+    nx.find_transition = lambda defs, name: (_ for _ in ()).throw(A.NexarError("no life-cycle transition"))
+    q = ask()
+    assert q["transition"] == "" and "new_revision" in {x["action"] for x in q["parts"]}, q

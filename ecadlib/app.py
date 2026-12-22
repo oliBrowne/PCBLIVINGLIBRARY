@@ -1603,7 +1603,8 @@ class Workspace:
         """What a real push would do now, for the person to agree to (confirm.ask_push): the push itself, rehearsed
         (altium365.push's rehearse: it reads the workspace and sends nothing). What cannot run raises here. A hand edit
         since the last writer is settled first, as every export does. -> {"workspace", "parts": [{"name", "action"}],
-        "left_out": [{"name", "why"}], "transition", "digest"}; the digest covers the requests and the model files."""
+        "left_out": [{"name", "why"}], "there": [names already up to date there], "transition", "digest"}; the digest
+        covers the requests and the model files."""
         import contextlib
         from . import altium365 as A, change_gate as CG, confirm as CF
         lib_plan = self._librarian_dir(self._bom_path(bom)) / "plan.json"
@@ -1622,7 +1623,9 @@ class Workspace:
                               str(r.get("detail") or r["action"])} for r in rows if r["action"] not in sent] +
                             [{"name": n, "why": "its name holds a hidden character or is too long to show: correct it in the BOM"}
                              for n in odd],
-                "transition": str((rules.get("change") or {}).get("a365_transition") or ""), "digest": digest}
+                "there": [r["name"] for r in rows if r["action"] == "up_to_date"],
+                "transition": next((str(r["detail"]["transition"]) for r in rows if r["action"] == "new_revision"
+                                    and r["detail"].get("transition")), ""), "digest": digest}
 
     def _a365_items(self, bom, rules):
         """(items, sign-off policy, library folder or None) of a push."""
@@ -1674,7 +1677,8 @@ class Workspace:
         client = None if dry_run else A.Nexar(_nexar_token())
         shas = None
         if agreed is not None:
-            names = {x["name"] for x in agreed["parts"]}
+            # the ones up to date there go along: nothing is sent for them, and that this plan uses them is recorded
+            names = {x["name"] for x in agreed["parts"]} | set(agreed["there"])
             items = [i for i in items if i["name"] in names]
             _, now, shas = self._a365_rehearse(client, items, workspace_url, rules, policy, folder)
             if now != agreed["digest"]:
