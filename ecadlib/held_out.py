@@ -6,7 +6,7 @@ again (release_check.publish_problems), fails a part of any other plan on a run'
 that is given the folder (altium-pkg, `altium365 plan --models`, altium-native write) takes the run's plan or names it
 (plan_of). Library files ecadlib wrote that no run is known for (a copy of models/, a DbLib folder, an older ecadlib's
 altium_models/) are held the same way: what the librarian said of them is not known. Your own libraries are yours."""
-import json, os
+import functools, json, os
 from pathlib import Path
 
 UNUSED = "no part the librarian released uses it"
@@ -46,10 +46,17 @@ def plan_of(folder):
 
 
 def ecadlib_wrote(f):
-    """ecadlib wrote this library file: its recipe or edit record is beside it (the librarian leaves one with each)."""
+    """ecadlib wrote this library file: its recipe or edit record is beside it (the librarian leaves one with each), or,
+    for a bare copy, the file itself says so."""
     from . import altium_native as AN
     f = Path(f)
-    return any(f.with_name(f.name + e).is_file() for e in (AN.EXT, AN.STATE_EXT))
+    return any(f.with_name(f.name + e).is_file() for e in (AN.EXT, AN.STATE_EXT)) or f.is_file() and _by_ecadlib(f, os.stat(f))
+
+
+@functools.lru_cache(4096)                     # (asked once per part, also of a library that holds thousands)
+def _by_ecadlib(f, stat):
+    from .cfb import wrote
+    return wrote(f.read_bytes())
 
 
 def run_of(f):

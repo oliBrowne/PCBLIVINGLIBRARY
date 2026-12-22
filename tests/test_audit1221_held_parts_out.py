@@ -148,6 +148,16 @@ def test_sec22_altium_files_step_leaves_a_held_part_s_footprint_out(tmp_path):
 
 
 # ------------------------------------------------------------------ U5: altium-pkg on a run's folder
+def saved_in_altium(folder):
+    """The libraries under this folder as if Altium had saved them: no record of ecadlib's beside them, and the same
+    streams in another layout (one free sector more)."""
+    for f in list(Path(folder).rglob("*")):
+        if f.suffix in (".SchLib", ".PcbLib"):
+            f.write_bytes(f.read_bytes() + bytes(512))
+        elif f.suffix in (".ecadbuild", ".ecadstate"):
+            f.unlink()
+
+
 def _libs(folder):
     return sorted(p.name for p in Path(folder).rglob("*") if p.suffix in (".SchLib", ".PcbLib"))
 
@@ -207,7 +217,7 @@ def test_u5_a_folder_with_a_runs_files_in_it_is_refused_and_the_plan_named(tmp_p
     run, mine = _folder(ws, bom), tmp_path / "mine"
     (mine / "SchLib").mkdir(parents=True)
     AL.write_schlib(mine / "SchLib/Mine.SchLib", [AL.resistor_symbol()])
-    (mine / "SchLib/Mine.SchLib.ecadbuild").unlink()
+    saved_in_altium(mine)
     assert _cli("altium-pkg", mine, "--out", tmp_path / "ok")[0] == 0 and _libs(tmp_path / "ok") == ["Mine.SchLib"]
     srcs = [run.parent, ws.root]                                      # a folder of runs, the workspace
     try:
@@ -315,9 +325,7 @@ def test_u5_a_plain_folder_of_your_own_libraries_is_packed_as_before(tmp_path):
     own = tmp_path / "own"
     (own / "SchLib").mkdir(parents=True)
     AL.write_schlib(own / "SchLib/B130LAW.SchLib", [AL.resistor_symbol()])         # (no plan here: names mean nothing)
-    for f in own.rglob("*"):
-        if f.suffix in (".ecadbuild", ".ecadstate"):
-            f.unlink()                                                             # made in Altium, not by ecadlib
+    saved_in_altium(own)
     code, text = _cli("altium-pkg", own, "--out", tmp_path / "pkg")
     rep = json.loads((tmp_path / "pkg/altium_pkg.json").read_text(encoding="utf-8"))
     assert code == 0 and rep["documents"] == ["SchLib\\B130LAW.SchLib"] and not rep["left_out"], (code, text, rep)
@@ -541,6 +549,28 @@ def test_rel12_a_run_whose_plan_cannot_be_read_is_not_passed_over(tmp_path):
 
 
 @lite
+def test_rel12_a_bare_copy_of_a_runs_libraries_is_still_not_your_own(tmp_path):
+    """Only the .SchLib / .PcbLib files taken out of models/ (a sort by type in Explorer), without the record beside each:
+    the held part went out with them. The file itself says that ecadlib wrote it: Altium lays a library out another way."""
+    from ecadlib import held_out as HO
+    ws, bom = _workspace(tmp_path / "ws")
+    bare = tmp_path / "bare"
+    for f in [*(_folder(ws, bom) / "models").rglob("*.SchLib"), *(_folder(ws, bom) / "models").rglob("*.PcbLib")]:
+        (bare / f.parent.name).mkdir(parents=True, exist_ok=True)
+        shutil.copy(f, bare / f.parent.name)
+    plan, items, text = _a365(tmp_path, ws, bom, bare)
+    assert {i["status"] for i in items.values()} == {"held"} and "ecadlib release-check" in text, text
+    _held_everywhere(plan, tmp_path / "ways")
+    code, text = _cli("altium-pkg", bare, "--out", tmp_path / "pkg")
+    assert code == 2 and "--plan PLAN" in text and not (tmp_path / "pkg").exists(), text
+    f = bare / "SchLib/B130LAW.SchLib"
+    assert HO.ecadlib_wrote(f)
+    for other in (b"", b"no library", f.read_bytes()[:700], f.read_bytes() + bytes(512)):      # (asked again: no old answer)
+        f.write_bytes(other)
+        assert not HO.ecadlib_wrote(f), other[:20]
+
+
+@lite
 def test_rel12_your_own_libraries_plan_as_before(tmp_path):
     """No librarian run: files of the right names are your word for them, as documented (the release check still runs)."""
     from ecadlib import altium_lib as AL
@@ -550,6 +580,7 @@ def test_rel12_your_own_libraries_plan_as_before(tmp_path):
     for f in list((run / "models").rglob("*.SchLib")) + list((run / "models").rglob("*.PcbLib")):
         (own / f.parent.name).mkdir(parents=True, exist_ok=True)
         shutil.copy(f, own / f.parent.name / f.name)
+    saved_in_altium(own)
     plan, items, text = _a365(tmp_path, ws, bom, own)
     assert {i["status"] for i in items.values()} == {"ready"} and "2 with models, 0 need Altium models" in text, text
     # an `altium365 plan` file above the folder is not a librarian run either: planning again gives the same
@@ -565,7 +596,7 @@ def test_u5_your_own_libraries_beside_a_plan_are_packed_as_before(tmp_path):
     own = _folder(ws, bom) / "mine"
     (own / "SchLib").mkdir(parents=True)
     AL.write_schlib(own / "SchLib/Mine.SchLib", [AL.resistor_symbol()])
-    (own / "SchLib/Mine.SchLib.ecadbuild").unlink()
+    saved_in_altium(own)
     code, text = _cli("altium-pkg", own, "--out", tmp_path / "pkg")
     assert code == 0 and _libs(tmp_path / "pkg") == ["Mine.SchLib"], (code, text)
 
@@ -579,6 +610,7 @@ def test_rel12_a_plan_json_the_librarian_did_not_write_changes_nothing(tmp_path)
     for f in (models / "SchLib/Resistor.SchLib", models / "PcbLib/R_0603_1608Metric.PcbLib"):
         (proj / "lib" / f.parent.name).mkdir(parents=True)
         shutil.copy(f, proj / "lib" / f.parent.name)
+    saved_in_altium(proj)
     shutil.copy(proj / "lib/SchLib/Resistor.SchLib", proj / "lib/SchLib/Mine.SchLib")
     for text in ('{"steps": [1]}', '["buy parts"]', "null", "{not json", "[" * 100000,
                  '[{"name": "Phase 1", "symbol": "x", "footprint": 3, "status": "done"}]'):

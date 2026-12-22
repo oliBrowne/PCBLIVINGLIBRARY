@@ -472,7 +472,9 @@ def test_altium_pkg_from_models_folder_and_broken_links():
     probs, _ = AP.check_folder(out, "ecadlib.LibPkg", [])
     assert any("SOIC-8_3.9x4.9mm_P1.27mm" in p and "not in the folder" in p for p in probs), probs
     own = plan.parent.parent / "own"                                                # the same files as a person's own
-    shutil.copytree(out, own, ignore=shutil.ignore_patterns("*.json", "*.ecad*"))   # library: rebuilt from what is there
+    shutil.copytree(out, own, ignore=shutil.ignore_patterns("*.json"))              # library: rebuilt from what is there
+    from tests.test_audit1221_held_parts_out import saved_in_altium
+    saved_in_altium(own)
     rep = AP.build(own, own, log=lambda *a: None)
     assert any("links footprint SOIC-8_3.9x4.9mm_P1.27mm" in p for p in rep["problems"]), rep["problems"]
     rep = AP.build(out, out, log=lambda *a: None)                                  # the package: built again from its plan

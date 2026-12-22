@@ -449,15 +449,6 @@ def script_bytes(fname, text):
                          f"this file in; rename the file or library that brings it in") from None
 
 
-def ecadlib_made(src):
-    """Files in a folder that say ecadlib wrote its libraries (a DbLib sync record, build recipes, edit records)."""
-    src = Path(src)
-    marks = [src / "ecadlib_sync.json"] if (src / "ecadlib_sync.json").is_file() else []
-    for pat in ("*.ecadbuild", "*.ecadstate"):
-        marks += sorted(src.rglob(pat))[:3]
-    return marks
-
-
 def build(src, out, name="ecadlib", win_dir=None, rules=None, log=print, native=True, plan=None, unchecked=False,
           take_over=False):
     """Write the Altium hand-off folder; returns the report dict (also altium_pkg.json). native: write the build
@@ -516,7 +507,7 @@ def build(src, out, name="ecadlib", win_dir=None, rules=None, log=print, native=
             raise HO.UseItsPlan(f"{src}: files of the librarian run {run} are in it, whose parts leave only through its own "
                                 f"plan.json", f"package that plan ({run / 'plan.json'}), and your own libraries from a "
                                 "folder without it")
-        marks = ", ".join(m.relative_to(src).as_posix() for m in ecadlib_made(src)[:3])
+        marks = ", ".join([p.relative_to(src).as_posix() for p in libs(src) if HO.ecadlib_wrote(p)][:3])
         if marks and not unchecked:
             raise ValueError(f"{src}: these are ecadlib-made libraries ({marks}) but their library is not known (no "
                              "librarian's plan.json beside them, no altium_pkg.json naming it), so nothing says which of "

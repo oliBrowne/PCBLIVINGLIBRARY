@@ -67,6 +67,8 @@ def _models(d, symbols, footprints):
 def _ch340c(d):
     pins = [{"num": str(n), "name": f"P{n}", "type": "io", "side": "left" if n <= 8 else "right"} for n in range(1, 17)]
     _models(d, {"CH340C": AL.ic_symbol("CH340C", pins)}, {"SOIC-16": "SOIC-16_3.9x9.9mm_P1.27mm"})
+    from tests.test_audit1221_held_parts_out import saved_in_altium
+    saved_in_altium(d)                         # your own libraries (what ecadlib wrote goes out by its run's plan)
 
 
 class FakeNexar:
