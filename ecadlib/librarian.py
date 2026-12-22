@@ -1004,14 +1004,11 @@ def sensor_hold(st, item, ln, row, kind):
 def chip_size_clash(st, item, ln):
     """'footprint: ...' when the land built is a chip size and the BOM's description or value cell names another one
     (footprint C_0402_1005Metric, description 'CAP CER 0.1UF 50V X7R 0603'): a copy-paste slip in one of the two, so
-    a person says which. Only lands whose source names the land (kicad:Lib:R_0603_1608Metric, standard:...) are read:
-    an EasyEDA source is its LCSC number (easyeda:C1206 is no size) and a datasheet read its file. A text naming two
-    sizes holds only when neither is the land's ('0805/1206' on an 0402). A Value that is only a number ('1210', a
-    1210 ohm resistor) is a value, not a size."""
+    a person says which. Every land whose source names it is read (_named_land: KiCad's, the standard table's, the
+    person's own library's). A text naming two sizes holds only when neither is the land's ('0805/1206' on an 0402).
+    A Value that is only a number ('1210', a 1210 ohm resistor) is a value, not a size."""
     from . import stdparts as SP
-    fp = st.get("footprint") or {}
-    src = str(fp.get("origin") or fp.get("source") or "")   # origin: what an old shared-store record was made from
-    built = src.split(":")[-1] if src.startswith(("kicad:", "standard:")) else ""
+    built = _named_land(st.get("footprint"))
     have = SP.chip_size(built, strict=True) if built else None
     if not have or str(have).startswith("conflict"):
         return None
@@ -1089,6 +1086,98 @@ def _lands_named(text, diode, weak=False, kind=None):
             out.update(n for n in re.findall(r"(?:has|and) (\S+?)(?=[ ,)])", str(why).split("ambiguous", 1)[1])[:4]
                        if n in SP.packages())
     return out
+
+
+_DRAWN = ("gullwing", "qfp", "qfn", "dip", "bga")           # package types a read and a text's words both name
+# outlines no table of lands here has: their lead form (None: flat or gull-wing leads, a read may call them either),
+# lead count and body
+_OTHER_OUTLINES = ((re.compile(r"(?i)(?<![A-Z0-9])T?SOT-?23-([4-9])(?!\d)"), "gullwing", int, [[1.6, 2.9]]),
+                   (re.compile(r"(?i)(?<![A-Z0-9])(\d{1,4})-[A-Z]{0,3}BGA(?![A-Z])"), "bga", int, []),
+                   (re.compile(r"(?i)(?<![A-Z0-9])SOT-?(553|563|665|666)(?!\d)"), None,
+                    {"553": 5, "563": 6, "665": 5, "666": 6}.get, [[1.2, 1.6]]))
+
+
+def read_package(spec):
+    """What package a datasheet read identified, kept in the record of a land built from it (put_datasheet), so that the
+    checks can compare that land with the BOM line and the part search too: {"name", "type", "pins", "pitch", "body":
+    [width, length], "pad": an exposed pad or tab, which a pin count may count or not}. name is spelled like a land's:
+    the checked package the read's numbers are (SOT-23-5, TSSOP-16_4.4x5mm_P0.65mm), a chip's size (0603_1608Metric),
+    else the outline its lead form names with its pin count and body (QFN-16_3x3mm); '' when none of them names it."""
+    from . import stdparts as SP
+    num = lambda k: (CC._val(spec.get(k)) or (None,))[0]
+    t, n = spec.get("package_type"), spec.get("pin_count") if isinstance(spec.get("pin_count"), int) else None
+    body = [num("body_width"), num("body_length")]
+    body = body if all(body) else None
+    size = f"_{body[0]:g}x{body[1]:g}mm" if body else ""
+    try:
+        name = SP.identify(spec)[0] or ""
+    except Exception:                                 # noqa: BLE001 -- a read the table cannot judge has no table name
+        name = ""
+    if not name and t == "chip" and n in (None, 2) and body:
+        chip = SP._chip_dims(f"{body[1]:g}x{body[0]:g}mm")
+        name = f"{chip}_{SP.IMP2MET[chip]}Metric" if chip in SP.IMP2MET else ""
+    if not name and n and t in ("qfn", "qfp", "dip"):
+        name = f"{t.upper()}-{n}{size}"
+    return {"name": name, "type": t, "pins": n, "pitch": num("pitch"), "body": body,
+            "pad": bool(spec.get("exposed_pad") or spec.get("tab"))}
+
+
+def _packages_said(text, diode, kind):
+    """What packages a text names, by their numbers: [(as said, {"type", "pins", "pitch", "bodies": [[short, long]],
+    "width"})]. A family with a pin count (16-TSSOP) stands for every KiCad outline of that name and count, or for the
+    body width the text gives; a table land (SOT-23-5, SMA) for its own numbers; a chip size for its body. A bare
+    family name (SOT23, MSOP) gives no pin count: not understood."""
+    from . import stdparts as SP
+    num = lambda s, k: (CC._val(s.get(k)) or (None,))[0]
+    text = re.sub(r"(?i)(?<=\d-)([VX])F(DFN|QFN)(?![A-Z])", r"\1\2", str(text or ""))    # DigiKey's 10-VFDFN, 20-XFQFN
+    out = []
+    for rx, t, leads, bodies in _OTHER_OUTLINES:
+        out += [(m.group(0), {"type": t, "pins": leads(m.group(1)), "bodies": bodies}) for m in rx.finditer(text)]
+    for n in sorted(_lands_named(text, diode, weak=True, kind="D" if diode else kind)):
+        s = SP.spec(n)
+        b = sorted(v for v in (num(s, "body_length"), num(s, "body_width")) if v)
+        out.append((n, {"type": s.get("package_type"), "pins": s.get("pin_count"), "pitch": num(s, "pitch"),
+                        "bodies": [b] if len(b) == 2 else []}))
+    for k, n, width, body in _families_named(text):
+        t = {"QFN": "qfn", "DFN": "qfn", "QFP": "qfp", "DIP": "dip"}.get(k, "gullwing")
+        said = {"type": t, "pins": n, "family": k, "bodies": [], "width": width if t in ("gullwing", "qfp") else None}
+        if t == "qfn" and body:
+            said["bodies"] = [sorted(body)]
+        elif t == "gullwing" and not width:               # TSSOP-8: 4.4 mm, or NXP's 3 mm; SSOP-16: 3.9, 4.4 or 5.3
+            said["bodies"] = [sorted(g["body"]) for g, _ in SP._generic() if g["pins"] == n and
+                              (_FAMILY_KIND.get(g["fam"]) == k or {_FAMILY_KIND.get(g["fam"]), k} in
+                               ({"TSSOP", "MSOP"}, {"SSOP", "QSOP"}))]
+            if out and not said["bodies"]:                # '5-TSSOP, SC-70-5, SOT-353': no outline of its own, the other
+                continue                                  # name says which
+        out.append((f"{_an(str(n))} {n}-pin {k} outline" + (f" {width:g} mm wide" if said["width"] else "") +
+                    (f" {body[0]:g}x{body[1]:g} mm" if t == "qfn" and body else ""), said))
+    return out
+
+
+def _read_fits(read, said):
+    """The package a text names (_packages_said) can be the one a datasheet read identified (read_package). Only what
+    both sides give is compared: the lead form, the pin count (one either way where an exposed pad or a tab may be
+    counted), the coarse or fine pitch of a leaded family, the body."""
+    n, m = read.get("pins"), said.get("pins")
+    drawn = read.get("type") in _DRAWN and said.get("type") in _DRAWN
+    if n and m and abs(n - m) > (1 if read.get("pad") or not drawn else 0):
+        return False
+    if drawn and read["type"] != said["type"]:
+        return False
+    pitch, body, fam = read.get("pitch"), read.get("body"), said.get("family")
+    if pitch and read.get("type") == "gullwing" and fam and (n or 0) > 6 and (fam == "SO") != (pitch >= 1.0):
+        return False                                  # an SO has 1.27 mm between its leads, the shrink outlines under 1
+    # a three-lead package has two leads on one side, two pitches apart: its 'e' (0.95) or its 'e1' (1.9) is read
+    fits = [pitch] + ([2 * pitch, pitch / 2] if n == 3 else []) if pitch else []
+    if fits and said.get("pitch") and drawn and all(abs(x - said["pitch"]) > 0.1 for x in fits):
+        return False
+    if body and said.get("width"):                    # (a read that turned the body gives its width as the length)
+        return abs(body[0] - said["width"]) <= 0.35 or abs(body[1] - said["width"]) <= 0.15
+    if body and said.get("bodies"):
+        near = 0.25 if fam in ("QFN", "DFN") else 0.45
+        sides = sorted(body)[:1 if (n == 2 or m == 2) else 2]     # (two leads: the overall length is read as the body's)
+        return any(all(abs(x - y) <= near for x, y in zip(sides, b)) for b in said["bodies"])
+    return True
 
 
 def _tant_cases(text):
@@ -1182,16 +1271,19 @@ def package_clash(st, item, ln, row, kind):
     case-A footprint on a case-B tantalum code), so a person says which. A text naming no outline, or the land built
     among those it names, is no clash."""
     from . import stdparts as SP, mpn_decode as MD
-    src = str((st.get("footprint") or {}).get("source") or "")
-    if not src.startswith(("kicad:", "standard:")):
+    fp = st.get("footprint")
+    built, lib, own = _named_land(fp), _named_lib(fp), _own_named(fp)
+    read = {} if _land_source(fp) else (fp or {}).get("read") or {}      # a land built from the datasheet read
+    if not built and not read:
         return None
-    built = src.split(":")[-1]
     texts = [("BOM footprint", ln.get("footprint")), ("BOM description", ln.get("description")),
              ("BOM value", ln.get("value")), ("part search package", row.get("src_package")),
              (_lcsc_words(ln), row.get("src_lcsc")), ("part search description", row.get("src_description"))]
     texts = [(w, str(t).strip()) for w, t in texts if str(t or "").strip()]
     mpn = _par(item).get("Manufacturer Part Number", "")
-    pins = _built_pins(built)                         # the maker's ordering code names a package too (MD.ic_package)
+    # the maker's ordering code names a package too (MD.ic_package), for a no-lead land as well: a QFN built for TI's
+    # suffix PW, a TSSOP (audit 2026-12-21, REL-2)
+    pins = read.get("pins") or _built_pins(built) or next((f[1] for f in _families_named(built)), None)
     for maker in dict.fromkeys(str(m or "").strip() for m in (ln.get("manufacturer"), row.get("src_manufacturer"),
                                                               _par(item).get("Manufacturer"))):
         code = MD.ic_package(mpn, maker, pins) if maker and pins else None
@@ -1214,15 +1306,20 @@ def package_clash(st, item, ln, row, kind):
             return (f"footprint: the land built is the {have} tantalum case ({built}) but the {w} names {c} "
                     f"({t[:60]!r}): check which case the part is")
         return None
-    lib = src.split(":")[-2] if src.count(":") >= 2 else ""
-    if lib in ("Crystal", "Oscillator"):                      # a crystal's body and pad count by its land's name
+    # a crystal's body and pad count by its land's name, a connector's position count by its land's rows x cols (a KiCad
+    # land kept in the person's own library is known by its name: that library has its own name)
+    if lib in ("Crystal", "Oscillator") or own and built.startswith(("Crystal_", "Oscillator_")):
         return _crystal_clash(built, texts)
-    if lib.startswith("Connector"):                           # a connector's position count by its land's rows x cols
+    if lib.startswith("Connector") or own and "TerminalBlock" not in built and \
+            re.search(r"_\dx\d\d(?:-\d+MP)?_P\d", built):
         return _positions_clash(built, texts)
-    chip = SP.chip_size(built, strict=True)
+    order = st.get("ordering") or {}           # what the PDF's own ordering table says about exactly this part number
+    if order.get("package"):
+        texts.append((f"datasheet's ordering table (page {order.get('page')})", order["package"]))
+    chip = SP.chip_size(built, strict=True) if built else None
     if chip and not str(chip).startswith("conflict"):        # a chip land: the part search's size words too
         for w, t in texts:
-            if not w.startswith("part search"):
+            if not w.startswith("part search") and not (read and w == "BOM footprint"):
                 continue                                      # (the BOM's own texts: chip_size_clash)
             said = SP.chip_size(t)
             if said and str(said).startswith("conflict"):
@@ -1235,14 +1332,19 @@ def package_clash(st, item, ln, row, kind):
                         "check which size the part is")
         return None
     diode = kind in ("D", "LED") or built.startswith("D_")
+    if read:
+        return _read_clash(read, texts, order, diode, kind)
     mine = _families_named(built)
-    table = built in SP.packages()             # a table land: compared by name too (another maker's land: by family)
+    # a table land: compared by name too (another maker's land: by family); a person's own library spells it their way
+    # (SOT23-5, SC70-5, DO-214AC)
+    lands = {built} if built in SP.packages() else \
+        _lands_named(built, diode, weak=True, kind="D" if diode else kind) if own else set()
     for w, t in texts:
         if w == "BOM value" and not re.search(r"[A-Za-z]{2}", t):
             continue
         named = _lands_named(t, diode, weak="description" in w or w == "BOM value", kind="D" if diode else kind) \
-            if table else set()
-        if named and built not in named and not any(SP._same_land([built, n]) or _same_outline(built, n) for n in named):
+            if lands else set()
+        if named and not named & lands and not any(SP._same_land([b, n]) or _same_outline(b, n) for b in lands for n in named):
             return (f"footprint: the land built is {built} but the {w} names {'/'.join(sorted(named))} "
                     f"({t[:60]!r}): check which package the part has")
         if mine:
@@ -1263,6 +1365,26 @@ def package_clash(st, item, ln, row, kind):
                 size = f" {b2[0]:g}x{b2[1]:g} mm" if no_lead and b2 else f" {w2:g} mm wide" if w2 else ""
                 return (f"footprint: the land built is {built} but the {w} names {_an(str(p2))} {p2}-pin {k2} "
                         f"outline{size} ({t[:60]!r}): check which package the part has")
+    return None
+
+
+def _read_clash(read, texts, order, diode, kind):
+    """package_clash for a land built from a datasheet read (audit 2026-12-21, REL-2: such a land was compared with
+    nothing, so a read of the QFN's page released a part whose number, BOM line, part search and ordering table all
+    said TSSOP). The read's own numbers are compared, not its words: a package has many names and one outline. A text
+    holds the part only when every package it names is understood and none can be the one read."""
+    built = read.get("name") or f"{read.get('pins') or 'some'}-pin {read.get('type') or 'package'}"
+    for w, t in texts:
+        if w == "BOM value" and not re.search(r"[A-Za-z]{2}", t):
+            continue
+        said = _packages_said(t, diode, kind)
+        if said and not any(_read_fits(read, s) for _, s in said):
+            return (f"footprint: the land built is {built} (from the datasheet read) but the {w} names {said[0][0]} "
+                    f"({t[:60]!r}): check which package the part has")
+    n, m = read.get("pins"), order.get("pins")
+    if n and m and abs(n - m) > (1 if read.get("pad") or read.get("type") not in _DRAWN else 0):
+        return (f"footprint: the land built is {built} (from the datasheet read) but the datasheet's ordering table (page "
+                f"{order.get('page')}) names {m} pins ({order.get('part')!r}): check which package the part has")
     return None
 
 
@@ -1296,11 +1418,9 @@ def land_text_clash(st, item, ln):
     - series: an inductor land named L_<maker>_<series> against a part number that starts with letters and does not
       hold the series' letters (an order code that starts with a digit, Würth's or Murata's, is not judged)."""
     from . import stdparts as SP
-    fp = st.get("footprint") or {}
-    src = str(fp.get("origin") or fp.get("source") or "")
-    if not src.startswith(("kicad:", "standard:")):
+    built = _named_land(st.get("footprint"))
+    if not built:
         return None
-    built = src.split(":")[-1]
     texts = [str(t) for t in (ln.get("description"), ln.get("value")) if str(t or "").strip()]
     pitches = [float(x) for x in re.findall(r"_P(\d+(?:\.\d+)?)mm", built)]
     if pitches:
@@ -1415,13 +1535,23 @@ def easyeda_case(row):
     return str((row or {}).get("src_package_from") or "").strip().lower() == "easyeda"
 
 
+def _search_refuses(row, built):
+    """True when the part search's listing of this very part says it is not the plain part the land is for: its case
+    text was refused ('1206 (3216 Metric), 4 PC Pad'; never the same as a listing with no case text, whose description
+    may name the size), or its description is an array's, a 4-terminal resistor's, a feed-through capacitor's, a
+    two-colour LED's while the land has two pads (audit 2026-12-21, P15). Then nothing else confirms the land."""
+    from . import stdparts as SP
+    return bool(str((row or {}).get("src_package_refused") or "").strip()) or \
+        SP.not_two_ends((row or {}).get("src_description"), built)
+
+
 def _search_confirms(row, built, diode, kind):
     """True when a part search's listing of this very part names the land built: the land its case and device
     package give (case_or_device_land, as the sources read them; a device package naming another land than the
     case gives none), or, when the listing has no package field, a description that names it (_names_built). A
-    listing several makers share is not this part's."""
+    listing several makers share is not this part's, and one that refuses the plain land confirms nothing."""
     from . import stdparts as SP
-    if not row or row.get("src_several") or easyeda_case(row):
+    if not row or row.get("src_several") or easyeda_case(row) or _search_refuses(row, built):
         return False
     case, device = str(row.get("src_package") or "").strip(), str(row.get("src_package_device") or "").strip()
     if case or device:
@@ -1464,8 +1594,11 @@ def _mpn_names_package(st, item, ln, row, built, diode, kind):
     """True when the part number's own code names the land built: a chip size its maker's rule reads (RC0603...,
     LTST-C193...; only a maker the line or the part search names, review 2026-12-06), a thermistor / varistor
     series' size on a line of that kind, a tantalum case, an IC maker's ordering code whose package is the land
-    built (TI 'DR' on a SOIC land, never on SOT-23-8)."""
+    built (TI 'DR' on a SOIC land, never on SOT-23-8). Its size code says nothing of the terminals, so not when the
+    part search refuses the plain land (_search_refuses)."""
     from . import stdparts as SP, mpn_decode as MD
+    if _search_refuses(row, built):
+        return False
     par = _par(item)
     mpn = par.get("Manufacturer Part Number", "")
     makers = [m for m in dict.fromkeys(str(m or "").strip() for m in (ln.get("manufacturer"), (row or {}).get("src_manufacturer"),
@@ -1556,19 +1689,19 @@ def _an(word):
     return "an" if re.match(r"[aeio]|8|11(?!\d)|18(?!\d)", w) else "a"
 
 
-_LAND_KIND = {"R": "Resistors", "C": "Capacitors", "CP": "Capacitors", "L": "Inductors"}
+_LAND_KIND = {"R": "Resistors", "C": "Capacitors", "CP": "Capacitors", "L": "Inductors",
+              "RES": "Resistors", "CAP": "Capacitors", "IND": "Inductors"}
+# KiCad's chip lands (R_0603_1608Metric), and the ways people name their own: C0402, CAP_0402, IPC-7351's CAPC1005X55N
+_LAND_KIND_NAME = re.compile(r"(R|CP|C|L)_|(RES|CAP|IND|R|CP|C|L)[_-]?\d{4}(?!\d)|(RES|CAP|IND)C\d{4}X\d")
 
 
 def land_kind_clash(st, item):
     """'footprint: ...' when a resistor, capacitor or inductor is built on another kind's chip land (a 100nF C15 whose
     BOM footprint is R_0402_1005Metric): the BOM line names two parts, so a person says which."""
-    src = str((st.get("footprint") or {}).get("source") or "")
-    if not src.startswith(("kicad:", "standard:")):
-        return None
-    name = src.split(":")[-1]
+    name = _named_land(st.get("footprint"))
     cat = str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1]
-    m = re.match(r"(R|C|CP|L)_", name)
-    if not m or cat not in _LAND_KIND.values() or _LAND_KIND[m.group(1)] == cat:
+    m = _LAND_KIND_NAME.match(name)
+    if not m or cat not in _LAND_KIND.values() or _LAND_KIND[m.group(m.lastindex)] == cat:
         return None
     return (f"footprint: the part is filed under {cat} but the land built is {name}, another kind's land: check "
             "which part the BOM line is")
@@ -2025,7 +2158,8 @@ class Run:
         # maker land was confirmed to be that package's): a clash the standard land had still holds the part
         line_clashes(st, item, ln, row, kind)                 # the line's own sources disagree: never the first read's
         try:                                        # Oliver 12-06: a package only the BOM names is held, with the reason
-            doubt = package_unconfirmed(st, item, ln, row, kind)   # (st: a maker land a read confirmed is not asked)
+            doubt = self.diode_pair_doubt(st, ln, row, str(_par(item).get("Manufacturer Part Number") or "").strip()) \
+                or package_unconfirmed(st, item, ln, row, kind)   # (st: a maker land a read confirmed is not asked)
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             doubt = f"check: the package check could not read this line ({type(e).__name__}): check the part by hand"
         if doubt and doubt not in st["verify"]:
@@ -2194,7 +2328,11 @@ class Run:
                 # The part search speaks first: its one maker fills it (below), and when it lists this MPN under
                 # several makers (clones), the link's maker is used only if it is one of them.
                 listed = [m for m in str(row.get("src_makers") or "").split("; ") if m]
-                if maker and own and (how.startswith("exact name") or how.startswith("name + packing suffix")) \
+                # A diode number sold in SMA, SMB and SMC cases (diode_series_land) is every maker's own part: with
+                # several listed, KiCad's link does not say who made this one (audit 2026-12-21, P3)
+                many = DO214_LAND.fullmatch(str(props.get("Footprint") or "").split(":")[-1]) and (
+                    len(listed) > 1 or row.get("src_several") or "several makers sell" in str(row.get("notes") or ""))
+                if maker and own and not many and (how.startswith("exact name") or how.startswith("name + packing suffix")) \
                         and not row.get("src_manufacturer") and (not listed or any(P.same_maker(maker, m) for m in listed)):
                     host = re.match(r"https?://([^/:]+)", props["Datasheet"]).group(1)
                     st["found"].setdefault("manufacturer", (maker, f"the datasheet link of KiCad symbol {sym_ref} ({host})"))
@@ -2254,8 +2392,8 @@ class Run:
                 elif why.startswith(("shortest", "footprint named")):   # a guess by name or text: held until a person looks
                     st["verify"].append(f"footprint {cand} chosen by {why}: compare with the datasheet land pattern")
                 elif why == "symbol's Footprint property":
-                    other = self.other_makers_land(st, ln, row, kind, mpn, cand) or \
-                        self.diode_series_land(st, row, mpn, sym_ref, cand)      # (a Diode library series' one land)
+                    other = self.other_makers_land(st, ln, row, kind, mpn, cand)   # (a Diode series' one
+                    # land: diode_pair_doubt, once the sources are done)
                     if other:
                         st["verify"].append(other)
                     if str((st.get("symbol") or {}).get("source") or "").startswith("kicad:"):
@@ -2341,6 +2479,19 @@ class Run:
                 self.put_fp(st, std, fp_name, f"standard:{ref}", None, h, "standard package table", sp)
                 got.append(f"footprint {ref} (EasyEDA's {pkg.get('title', '')} is that package, numbered alike, "
                            f"with other pad sizes: the standard land is built; {how})")
+                land, diode = ref.split(":")[-1], kind in ("D", "LED") or "_SMD:D_" in ref
+                asked = (land, diode, "D" if diode else kind)
+                if not self.standard_line(st, item, ln, row, kind, mpn, fp_name)[0]["footprint"] and not (
+                        _search_confirms(row, *asked) or _mpn_names_package(st, item, ln, row, *asked)):
+                    # EasyEDA's own label alone chose the package (audit 2026-12-21, REL-8): its own land would wait for
+                    # a person, and so does the standard land built for the same label. (Said as a package only the BOM
+                    # names, by its LCSC number: a person's pick of another symbol does not clear it.)
+                    label = str(pkg.get("title") or head.get("package") or res.package).replace("'", "")[:50]
+                    st["verify"].append(f"package: only this BOM says which package {mpn or lcsc} has (its LCSC number {lcsc}, "
+                                        f"EasyEDA's {label!r}; land built: standard:{ref}) and no part search has confirmed "
+                                        f"it: add a free DigiKey or Mouser key (docs/part-lookup-keys.md) and run again so "
+                                        f"ecadlib can confirm it, or compare the land with the datasheet and release the "
+                                        f"part yourself")
                 if st.get("kind") in SHARED_KINDS or kind in SHARED_KINDS:
                     # a chip R / C / L takes the one shared symbol whatever source drew it: EasyEDA's adds nothing,
                     # and the standard source's symbol needs no person's look
@@ -2596,7 +2747,7 @@ class Run:
         """KiCad drew a symbol after one maker's part (its datasheet link: Vishay's sheet for SS34) and gave it a land
         in its Footprint property (D_SMA). Another maker's part of the same number may be in another package (onsemi's
         and Taiwan Semiconductor's SS34 are SMC, and so is Vishay's SS34-E3: KiCad's own pair is not always its
-        maker's land either): unless the part search's case text for this exact MPN names that land, the land is held
+        maker's land either, diode_pair_doubt): unless the part search's case text for this exact MPN names that land, the land is held
         for a look -> why, or ''. A line that names no maker (a BOM with no Manufacturer column, which is common) is
         taken as KiCad's maker's part when no listing names a maker at all, or when the part search lists the number
         under several makers and KiCad's maker is one of them (its Manufacturer is then filled from the symbol's
@@ -2675,6 +2826,26 @@ class Run:
                 f"diodes in SMA, SMB or SMC packages, and " +
                 (f"the part search's case for {mpn} ({case!r}) does not name it" if case else
                  f"no part search case for {mpn} confirms it") + ": compare with the datasheet")
+
+    def diode_pair_doubt(self, st, ln, row, mpn):
+        """KiCad's symbol and its own D_SMA / D_SMB / D_SMC land say nothing of this maker's part (diode_series_land),
+        wherever the land was built from (KiCad's library, the standard table) and also when the BOM line names it too:
+        that is still a package only the BOM names, and KiCad's pair is no second word for it (audit 2026-12-21, P3:
+        SS34 released on SMA for Vishay and onsemi, who sell it in SMC). The land is confirmed by the series name in the
+        part number (SMAJ58A: stdparts.series_package, the maker's own coding) and, when the BOM's footprint cell names
+        it, by the part search's listing (_search_confirms: its case, or a description that names the land). A part
+        already held for its land is not held twice."""
+        from . import stdparts as SP
+        src, sym = (str((st.get(k) or {}).get("source") or "") for k in ("footprint", "symbol"))
+        land = src.split(":")[-1]
+        if not src.startswith(("kicad:", "standard:")) or not sym.startswith("kicad:") \
+                or land != str(st.get("hint_fp") or "").split(":")[-1] \
+                or any(str(v).startswith("footprint") for v in st["verify"]):
+            return ""
+        listed = norm_mpn(row.get("src_mpn") or "") == norm_mpn(mpn) and _search_confirms(row, land, True, "D")
+        if f"D_{SP.series_package(mpn)}" == land or listed and str(ln.get("footprint") or "").strip():
+            return ""
+        return self.diode_series_land(st, row, mpn, sym[len("kicad:"):], src.split(":", 1)[1])
 
     def listed_diode_land(self, st, item, ln, row, mpn, sym_ref, chain):
         """KiCad's two-pin diode symbol for this part number carries one maker's land in its Footprint property (SS34:
@@ -3399,12 +3570,14 @@ class Run:
     @staticmethod
     def case_from_search(st, item, ln, row, easyeda_ok=False):
         """The part search's case text for this exact MPN, when the BOM says nothing of the package itself (no footprint,
-        no package or chip size in the description: then the two could disagree) and the MPN is not sold by several
-        makers the BOM does not pick between (a clone's case is not this part's) -> text or ''."""
+        no package or chip size in the description: then the two could disagree), the MPN is not sold by several
+        makers the BOM does not pick between (a clone's case is not this part's) and the listing does not say the part
+        has more than the two ends its size has pads for (_search_refuses) -> text or ''."""
         from . import stdparts as SP
         from .kicad_index import PKG_RE
         case = SP.case_text(row.get("src_package"))
-        if not case or row.get("src_several") or (easyeda_case(row) and not easyeda_ok):
+        if not case or row.get("src_several") or (easyeda_case(row) and not easyeda_ok) \
+                or _search_refuses(row, case_land(case, "R") or ""):      # an array's size names no two-pad land
             return ""
         if any(str(x or "").strip() for x in (ln.get("footprint"), item["footprint"].get("kicad"), st.get("hint_fp"))):
             return ""
@@ -3957,6 +4130,9 @@ class Run:
         if own:
             res = dict(res, cross_check=own)
             got.append("footprint")
+        table = ordering_says(job.get("facts"), job["part"])   # the PDF's own ordering table, for package_clash
+        if table:
+            st["ordering"] = table
         fp = st.get("footprint") or {}
         if str(fp.get("source") or "").startswith(("kicad:", "standard:")) and fp.get("kicad_mod"):
             try:                                      # the land another source picked against this part's own read
@@ -4134,6 +4310,7 @@ class Run:
             h = F.dim(res["spec"]["height_max"])[2] if res["spec"].get("height_max") else None
             need_pins()
             self.put_fp(st, text, fp_name, f"datasheet:{url}", None, h, "datasheet height_max", res["spec"])
+            st["footprint"]["read"] = read_package(res["spec"])      # compared with the line and the search (package_clash)
             st["alt_own_land"] = bool(st.get("alternate"))
             got.append("footprint")
         need_pins()
@@ -4233,6 +4410,21 @@ LAND_POS_TOL, LAND_SIZE_TOL = 0.15, 0.15        # mm: a maker's land drawn by Ki
 # of the next package down the family (SC-70 for SOT-23: 0.3 mm less pitch) is not near
 NEAR_POS, NEAR_PITCH, NEAR_SIZE = 0.3, 0.05, (0.4, 2.5)
 NEAR_SQUARE = (0.75, 1.34)      # a pad with no lead direction (an exposed pad, a square pad): its size is the package's
+
+
+def ordering_says(facts, part):
+    """{"pins", "package", "page", "part"} the datasheet's own ordering table gives for exactly this part number
+    (ds_route.ordering_facts, read in code; package with its pin count: TSSOP-16), or None. The rows it found agree on
+    the pin count; the package word is the first row's, so it is kept only when that row is this very number (a
+    tape-and-reel letter apart): the row of LM358 may be the SOIC's, the TSSOP's or the VSSOP's."""
+    from . import ds_route as DR
+    if not facts or not isinstance(facts.get("pins"), int):
+        return None
+    exact = DR.mpn_variants(facts.get("part")) & DR.mpn_variants(part)
+    word = re.match(r"[A-Z][A-Z0-9]*(?:-\d[A-Z0-9]*)?", str(facts.get("package") or "").upper()) if exact else None
+    word = word.group(0) if word else ""              # 'SOT-23- THIN (DDC)' and five pins: SOT-23-5
+    return {"pins": facts["pins"], "page": facts.get("page"), "part": str(facts.get("part") or ""),
+            "package": f"{facts['pins']}-{word}" if word.endswith("BGA") else f"{word}-{facts['pins']}" if word else ""}
 
 
 def read_land_clash(spec, kicad_text, built):
@@ -5887,18 +6079,39 @@ def passive_description(item, st, ln):
         return ""
     pkg = next((p for p in (package_of(str(t or "").split(":")[-1]) for t in (
         (st.get("footprint") or {}).get("name"), item.get("footprint", {}).get("kicad"), ln.get("footprint"),
-        _named_land((st.get("footprint") or {}).get("source")))) if p), "")
+        _named_land(st.get("footprint")))) if p), "")
     f = RU.line_fields(dict(ln, value=raw), cat, pkg)
     value = RU.fmt_number(v, cat, "si_unit") + ("Ω" if cat == "Resistors" else "")
     return " ".join(x for x in (f["cat3"], value, f["tolerance"], f["voltage"], f["dielectric"],
                                 f["power"], pkg) if x)
 
 
-def _named_land(source):
-    """The land a footprint source names ('standard:Resistor_SMD:R_0603_1608Metric' -> R_0603_1608Metric); '' for a
-    source that names none (easyeda:C98220 is an LCSC number, datasheet: a file)."""
-    s = str(source or "")
-    return s.split(":")[-1] if s.startswith(("kicad:", "standard:")) else ""
+def _land_source(fp):
+    """A footprint record's source when it names the land: KiCad's library, the standard table, the person's own library
+    or a land saved in the workspace (local:Lib:Name), a package spec somebody picked (spec:Name); '' for one that names
+    none (easyeda:C1206 is an LCSC number, datasheet: a file). origin: what an old shared-store record was made from."""
+    src = str((fp or {}).get("origin") or (fp or {}).get("source") or "")
+    return src if src.startswith(("kicad:", "standard:", "local:", "spec:")) else ""
+
+
+def _named_land(fp):
+    """The name of the land a footprint record was built from ('standard:Resistor_SMD:R_0603_1608Metric' ->
+    R_0603_1608Metric), whatever source it came from (_land_source); for a land built from a datasheet read, the package
+    the read identified (read_package); '' when neither names one. Every check that compares the land with the BOM line
+    or the part search reads it here (audit 2026-12-21, SEC-21 and REL-2: each had its own test for KiCad's and the
+    standard table's lands, so a wrong land from the person's own files was compared with nothing and released)."""
+    return _land_source(fp).split(":")[-1] or str(((fp or {}).get("read") or {}).get("name") or "")
+
+
+def _named_lib(fp):
+    """The library that land is in ('Resistor_SMD'), or ''."""
+    src = _land_source(fp)
+    return src.split(":")[-2] if src.count(":") >= 2 else ""
+
+
+def _own_named(fp):
+    """The land's name is the person's own (their library, a saved land, a package spec): not always KiCad's spelling."""
+    return _land_source(fp).startswith(("local:", "spec:"))
 
 
 def is_kicad_source(source):
