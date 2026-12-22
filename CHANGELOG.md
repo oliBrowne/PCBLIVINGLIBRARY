@@ -25,6 +25,215 @@ a minor release may change command-line options and file formats.
   reports that only version 0.4.1 has.
 
 ### Fixed
+- A bar drawn over a pin name (active low) is no longer lost when the page draws the same bar again further along
+  the line. International Rectifier's IR2104 draws its 8-lead package twice side by side, a bar over each SD: the two
+  bars were joined into one line across the gap between the drawings, over neither name, so the page read as
+  printing SD with no bar, and a symbol whose SD pin had lost its active-low mark could have agreed with it. A stroke
+  now continues a bar only where that bar ends; pieces of one bar still join, in whatever order they are drawn.
+- More KiCad library parts whose pinout is only a drawing are released without a look, where the drawing read already
+  agreed with the library pin for pin and the check then failed to find the drawing in the PDF's own text. A two-row
+  outline (DIP, SOIC, TSSOP) is now found by its numbering (1 beside the last pin, 2 beside the one before, down two
+  lines), however wide its body is drawn: ATtiny85's two columns of numbers stand three pin pitches apart and were
+  taken for two halves. A long label is placed by the number at its near end (ATmega328P's "(PCINT7/XTAL2/TOSC2)"
+  was put by pin 9, not 10). A word is a copy of a label only when it is spelled as the label and stands beside a
+  number: "Ground" in a pin table's function column, "ground." in a note and a legend under the outline are no
+  labels. They confirm no pin, and in a sentence or a table's description they do not count against one either
+  (ATmega328P-AU, W25Q32JV, W25Q128JV were held on "GND by 4/5").
+  Every number on the page now competes for a label, so a name beside pin 14 of a bigger outline is not taken for a
+  name of this one.
+- Two ways a bigger package's drawing could pass for this part's are closed. The first row of a 16-pin outline
+  (1 to 8 down one column) is no 8-pin drawing, and 1 to 48 of a 64-pin outline are no 48-pin drawing: the check
+  dropped the numbers above the part's pin count before it looked for a drawing. A part in a four-sided package is
+  never checked against a two-row outline on the same page, as a two-row part never was against a four-sided one.
+- A pin named with a minus sign that stands alone on its line in a drawing ("D-" on the ATmega32U4's outline, "V-")
+  is found by its pin. The PDF library gives a line-ending "-" as a special character, so the name read "D" plus an
+  unreadable sign and the drawing was held with "43 of 44 names placed". The sign is read as "-" only where the
+  library itself says it is a hyphen.
+- International Rectifier's "Lead Assignments" page is sent to the pinout drawing read (IR2104: the page was never
+  picked, and the read saw the package outline with no names).
+- Where a library symbol names its one supply rail VCC and the drawing prints VDD (ATtiny1616), the PDF's text is
+  asked for the drawing's spelling, and that word must stand by the pin. The comparison already took the two for one
+  pin; the text check then looked for a word the page does not print. With the rails the other way round the text
+  still refuses.
+- A symbol built from a datasheet read is released when its pins agree with the datasheet's pin table as the page
+  prints it, line by line. The free text check read a PDF's text in the order the file stores it, where a table's
+  cells can run together ("422" for three number cells, "1V DD", "A L E R T"), or a table written column by column
+  has no line with a pin's number and its name; such a part was held for a person although its pin table is in the
+  text. Where that plain text shows no pin table, the same check, with every one of its rules, now runs on lines
+  rebuilt from where the characters stand on the page (a table set landscape is read in its own direction), and the
+  bars over active-low names are looked for on those lines too. Only an agreement counts: a doubt or a difference
+  that only shows there keeps the part held (as a doubt: the pinout drawing is then not asked either).
+- A symbol built from a datasheet read is released in three more cases where the datasheet's own text holds its
+  pinout. (1) A pin table with one number column per device of a family ("MCP6001 MCP6001R MCP6001U"): the column is
+  taken by where its numbers stand under the header, for the device whose printed name begins the part number (the
+  longest such name; a name over several columns, a name the part's number continues with another digit, MCP602 for
+  an MCP6021, or a variant letter no column names stays held), and the check is told
+  the part and package it is checking. (2) Pin descriptions written as paragraphs ("SHDN (Pin 1): ...", with a
+  device named where the devices differ) or as a numbered list under a "Pin" heading ("1: Anode"): they must give
+  every pin of the part exactly once. (3) A pinout drawing of which only some pins could be read no longer counts as
+  a difference when everything it does show agrees; a drawing that shows every lead is a whole drawing, whatever it
+  prints for the exposed pad, and its difference stands. An agreement with a table or a list whose own title names
+  another device ("Pin Functions - UCC27512", "UCC27512 Pin Functions") is not taken. The check is also told the
+  part's package now, so a table with one number column per package, which used to hold every such part as a doubt,
+  releases when exactly one column is headed by this part's package. The package comes from the listing's own device
+  package; a listing's group ("8-TSSOP, 8-MSOP" for a TI VSSOP) picks no column by itself.
+- A crystal's or ceramic resonator's symbol built from a datasheet read is released when the datasheet's own text
+  says which pads are the crystal's and the read says the same for every pad. A crystal's sheet has no pin table:
+  it says it in a note under the connection drawing ("#2 and #4 are connected to the cover", "Pin 2 and 3 are not
+  connected to the GND (Floating)", "#1, #3 : X'tal"), in a terminal list ("(1) Input (2) GND (3) Output") or in the
+  drawing's labels (GND / HOT beside #1 to #4). Only numbers marked as pads count, a part is a crystal by the part
+  search's description (never an oscillator), and the text must settle every pad: one statement of a supply, enable,
+  output or thermistor pad, two statements that differ, or pads nobody names confirm nothing. Only the standard
+  pattern is released this way (the crystal on pads 1 and 3), and for a four-pad part only when the sheet's own
+  drawing numbers the pads as the land does (#4 #3 over #1 #2 seen from the top; a bottom view's mirror image beside
+  it is fine, any other numbering is not). A sheet whose pad drawing is only a picture stays held as before. A
+  DigiKey "CERAMIC RES" is now known as a resonator.
+- A single diode in a three-lead package whose datasheet draws ANODE and CATHODE beside their pin numbers gets its
+  pin order from those words again when the package outline beside them has its caption underneath ("SOT-23",
+  "CASE 318", "STYLE 8"). The caption stood close to the outline's third pin and was taken for that lead's label,
+  which is only allowed to say "not connected", so the order was refused. A caption that is nothing but package
+  names, a CASE number and a STYLE number labels no lead; any other wording by the third lead ("COMMON", "K1, A2")
+  still refuses as before.
+- A BOM line that names no maker, whose part number the part search lists under several makers none of which is the
+  maker KiCad drew the symbol for, is no longer built on KiCad's land unchecked. KiCad's SS34 (Vishay's sheet) is drawn
+  on the SMA land, while onsemi's and Taiwan Semiconductor's SS34 are SMC; a line "SS34" with no maker, listed under
+  Slkor, onsemi and Taiwan Semiconductor with a clone's SMA case first, was released on the SMA land. It is now held
+  for a look. A line with no maker and no listing, or listed under several makers that include KiCad's, is still taken
+  as KiCad's maker's part (its Manufacturer filled from the symbol's datasheet link), as before.
+- A datasheet names a part only where its part number stands as a token of its own. "74HC595D" was found inside TI's
+  "SN74HC595D", so Nexperia's 74HC595D,118, 74LVC1G04GW,125 and 74HC4051D,653 were checked against TI's datasheets
+  (the KiCad symbol's link); 74HC4051D,653 was released on TI's pin drawing. Another maker's longer part number no
+  longer counts, nor does a number that goes on in digits (BAS16 inside BAS160); a part number of digits only may still
+  stand glued to a drawing's title-block label ("SIZE1050281001") or be printed with leading zeros (Molex's
+  0532610471 for 53261-0471).
+- KiCad symbols named after the part number and its package (Regulator_Linear:LD1117S33TR_SOT223) are found for that
+  part number. One counts as the part's exact name, so the part is built on KiCad's symbol and land with no hold,
+  only when the tag names the symbol's own land, the part search's case for the exact part number names that land
+  too, and nothing on the BOM line (footprint, description or value) names another package; anything else stays held
+  for a look.
+- A KiCad land drawn for another maker's part of the same number is confirmed by the part number's own ordering code
+  when no listing gives a case: PCA9685PW, whose BOM names Texas Instruments while KiCad drew NXP's part, is built on
+  KiCad's TSSOP-28 4.4 mm land because TI's and NXP's code "PW" is that 4.4 mm TSSOP. Only a code in ecadlib's
+  maker tables that names that very land counts (PCA9685BS, a "PWP" HTSSOP or an unknown code still hold the part),
+  and a listing's case that names another package still holds it. The longest code is read (TI's "NT" and "PT" are
+  not "N" or "P" with a reel letter), and a DIP code confirms a DIP land only by its row spacing (a count-only
+  "24-DIP" confirms nothing).
+- A two-pin diode whose KiCad symbol carries another maker's land is built on the land the BOM maker's own listing
+  names: onsemi's SS34 is listed "DO-214AB, SMC" while KiCad's SS34 carries D_SMA, so it was held as built on the
+  wrong land; it is now built on D_SMC with KiCad's cathode-first symbol. Only when the BOM names the maker, the
+  listing is that maker's for the exact part number, the case names a standard diode land, the symbol is a two-pin
+  diode with pin 1 the cathode, and nothing on the BOM line names another land.
+- KiCad logic symbols (74xx, 74xGxx, 4xxx) draw their gate pins without names, so a datasheet's pin table agreed on
+  VCC and GND only and the part was held (SN74HC14DR, SN74LVC1G08DBVR). The unnamed pins are now read from the same
+  table's own rows and number column and fitted gate by gate (each output its gate's Y, each input an A / B of that
+  gate; a NAND / NOR symbol's De Morgan body style, which repeats every pin, is read once, and an error inside this
+  check leaves the part to the checks that follow). It is refused when the table's rows are not one table, a number is printed twice or left out, a row cannot
+  be placed in the columns, the labels do not fit the gates, or another column of the same size moves anything but an
+  input to the other input of its own gate.
+- A pin table that names every pin of a KiCad symbol but one supply pin, printed with a dash where its number goes
+  (TI's SN74HC595 table prints "VCC — 20 —": the dash in the SOIC column is in TI's table itself), now confirms that
+  pin by elimination: the other pins agree in one table and column, the column prints every other pin number once and
+  leaves out only the supply's, no other row of that table prints the number left, the supply's own row has the dash
+  in that column, and nothing on the page gives it another number of this part. Only a supply pin (a package never
+  leaves its supply out); two pins left stay held.
+- A footprint built from a datasheet read is now checked against KiCad's own land for the part's series in every
+  KiCad library, not only the inductors': a switch, relay, trimmer, crystal or oscillator land named after the maker
+  and the series (SW_SPST_Omron_B3FS-100xP, Potentiometer_Bourns_TC33X_Vertical, Oscillator_SMD_SeikoEpson_SG210-4Pin),
+  after the part number's whole first word (SW_SPST_PTS645Sx43SMTR92), or after a bare series stem on a land of the
+  part's own kind (SW_SPST_TL3342 for a switch), and Taiyo Yuden's NR land for an NRS part when the part's datasheet
+  and KiCad's land both say "NR series". KiCad's land only checks the read's land, pad for pad and hole for hole, and
+  only when every KiCad land the series name finds is the same land: a read that differs by one pad, or a series name
+  KiCad drew two different lands for, stays held for a look. SG-210STF 25.0000ML3, NRS4018T100MDGJ and NRS5020T4R7MMGJ are released
+  this way.
+- KiCad's tact switch lands number the pads one contact joins alike (1, 1, 2, 2) where a datasheet read numbers them
+  1 to 4, so they never matched the read's land. Such a land now checks the read's land when the copper is the same,
+  pad for pad and hole for hole, every pad KiCad numbers once keeps its number, and KiCad's numbers join exactly the
+  pads the read itself says are joined, under every turn of the land that fits; a read that pairs other pads, says
+  nothing about the pairs, or sits on a square of pads that fits turned both ways is not checked this way. Only the footprint half is checked: the switch's symbol still
+  needs its own check.
+- A 32.768 kHz crystal whose part number is its series' KiCad land name and a value code (ABS25-32.768KHZ-T on
+  Crystal_SMD_Abracon_ABS25-4Pin_8.0x3.8mm) is taken as that land's part as an MHz crystal already was; before, only
+  an MHz value counted, and the kHz part was held for a look at its land. The pad count must still be the case's.
+- A memory card socket on KiCad's own card land (microSD_HC_Molex_47219-2001) now gets KiCad's card symbol for that
+  land: the one card or SIM symbol of KiCad's Connector library whose footprint filter names the land and whose pins
+  are exactly its pads (Micro_SD_Card, not the card-detect variants with more pads), and only a symbol with the card's
+  own contacts and shield. Two such symbols, none, or one with card detect, write protect or switch pins: no symbol,
+  as before.
+- A part whose case says "Exposed Pad" where KiCad's land for the part's own series is drawn without the centre pad
+  (SHT40-AD1B-R2 on Sensirion_DFN-4_1.5x1.5mm_P0.8mm_SHT4x_NoCentralPad, as the maker advises) is now taken as that
+  land's package when the case is otherwise that land's package and the symbol has no pad pin; the datasheet's pin
+  table must still agree with the symbol, and must have no pad row (an exposed or thermal pad).
+- A drawing that spells its labels out still holds a wrong pin order. A regulator's outline labelled INPUT, GROUND,
+  OUTPUT confirmed no pin (a spelled-out word may be prose) and objected to none, so a symbol with IN and OUT
+  exchanged was confirmed by the other package's outline on the same page, which prints IN, GND, OUT in that other
+  order. A spelled-out word beside another pin's number in a drawing now counts against the symbol, unless it stands
+  in a sentence or in a table row that describes the pin.
+- A stray number beside the part's own outline no longer hides that outline. A 5-pin outline with "Figure 6" printed
+  beside it was taken for part of a 6-pin drawing and left out, labels and all, and the other package's outline on
+  the page then confirmed its own pinout for this part. A drawing is left out only when it is positively a bigger
+  package's: a two-row outline of more pins found whole, or a row that keeps counting past the last pin at its own
+  pitch. Any other drawing with the next number beside it confirms nothing, but its labels still object.
+- A page that also prints the pin names where no pin number stands confirms nothing. Where a datasheet draws the
+  numbers of this part's outline as curves, only the other package's outline has numbers in the text, and it
+  confirmed that package's pinout for this part. When at least half of the names also stand beyond the reach of
+  every printed number, outside sentences and described table rows, that page cannot confirm (another page can).
+- The bar or slash a page prints on a pin name is compared with the symbol. A symbol and a drawing read that both
+  lacked the active-low mark the page prints ("/CS", "/WP" and "/HOLD" on Winbond's W25Q32JV, the bar over RESET on
+  Atmel's outlines) were confirmed by that very page. For each label found by its pin number, the mark the page
+  prints (a leading "/", a trailing "#", a small n, a line drawn over the name, over one function of
+  "(PCINT5/RESET/ADC0/dW)", or beside a name set bottom to top) must now be the symbol's mark for that function. A
+  mark that cannot be told (the page's lines cannot be read, a trailing "*", a line over only part of a name) leaves
+  the page unable to confirm. Expect more holds where a datasheet read dropped a bar the page draws: such a symbol
+  was passed by the drawing check before and is now held with "RESET by pin 1 is printed active low (a bar, '/' or
+  '#'), the symbol's is not".
+- A datasheet read that lost the bar over one function of a pin name is not released. A pin with two functions is
+  printed "ALERT/TACH" with the bar over ALERT alone; the text check compares a bar over a whole name only, so a
+  read that named the pin "ALERT/TACH" with no bar agreed with the page, and the active-low alert would have gone
+  into the library as active high. Where a table is read from the page's printed lines, in a device's column or
+  from a pin list, the bars drawn on the page are now compared function by function: the symbol must mark exactly
+  the functions the page bars ("~{ALERT}/TACH"). A bar over part of a name that the symbol does not mark the same
+  way is a doubt, a mark the page does not show is not confirmed, and a page whose bars cannot be read confirms
+  nothing.
+- Two pin tables that the page prints side by side, or a table with a pair of number and name columns for each
+  package, confirm neither package's pins from the printed lines. One printed line then holds two tables' rows
+  ("2 IN- 2 OUT"), the row reader takes one number a line, and a read with the other package's numbers agreed as
+  well as the right one. A page whose line says a table heading twice ("Pin Name Pin Name", "PIN NO. NAME PIN NO.
+  NAME") is not read this way, and a page whose rows give one of the part's pin numbers the name of another of its
+  pins (a second table printed beside or below the first, on other lines) is a doubt. A second table under a title
+  that names another device is that device's and does not count.
+- One datasheet no longer confirms two different pin maps. The further ways of reading the text (printed lines, a
+  device's column, pin lists, a crystal's pad note) were tried in turn and the first agreement counted, so a read
+  could agree with a pin list while the page's table printed other numbers for the same names, and the reverse.
+  Every one of them is now asked, and an agreement counts only when none of the others says otherwise; a difference
+  or a doubt from any of them holds the part with that reason. The one explained difference is the printed lines'
+  about a table with a number column per device, which that device's own column settles. A crystal's pad note that
+  gives a pad another role than the read counts as such a difference. If one of them cannot read the PDF at all,
+  nothing is confirmed.
+- An oscillator is not taken for a crystal when the part search calls it "OSCILLATORS", "OSC" or "VCTCXO", and a
+  description from a part search that listed the part number under several makers does not make a part a crystal:
+  a crystal's pad note confirms a read only for a part the search itself calls a crystal or a resonator.
+- A datasheet read that KiCad's series land seemed to confirm is no longer released when it is another land in
+  KiCad's numbers: a connector read counted from the other end, mirrored, or with two contacts swapped, beside shell
+  or mounting pads KiCad numbers alike (MP, MP; SH x4), and a through-hole read whose holes are not KiCad's (a hole on
+  one side only, a drill more than 0.2 mm off, a slot by either of its sizes). Such a part stays held for a look
+  (code review of 2026-12-09).
+- KiCad's Diode library draws a whole diode series on one land (SS22 to SS36 all on D_SMA) while makers sell the same
+  numbers in SMA, SMB or SMC. Such a line ("SS35, Vishay", or "SS34" with no maker) was released on D_SMA with nothing
+  confirming the land. KiCad's DO-214 land is now released only when the part search's case for that exact part number
+  names it. Expect more holds on these diodes for anyone who has set up no distributor key: about 210 of KiCad's
+  diode symbols are concerned.
+- A KiCad symbol's datasheet link is no longer taken as the part's datasheet when the symbol's maker is not the
+  part's maker. A part released on its maker's ordering code alone may then carry no datasheet link.
+- The pinout drawing check leaves a part unchecked when any label placed by its own pin has a mark it cannot tell
+  (a bar set half off the name, "RE*", "NRST"); a pin table or a second drawing no longer outvotes it. A capitalised
+  "Input" or "Ground" beside another pin's number objects as "INPUT" does.
+- Pin tables of two parts or packages are kept apart in more layouts: a table continued on the next page, tables one
+  below the other, a table with a "Type" column between name and number, sibling parts whose tables name the same
+  signals another way (GATE / G, ADJ / NC). A read that agrees with one table while another gives one of its pins a
+  different name (4 = FB beside 4 = BYP) is held. This is asked of every agreement with
+  a pin table now, also where the PDF's plain text shows both tables, which released such a part before. This also holds SN74HC00DR and SN74HC02DR when their tables stand on two pages.
+- A legend printed "1: NAME" (a test circuit's terminals) is no longer read as a pin table's row. Only the dash form
+  ("1- NAME") still is.
 
 - **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
   page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
