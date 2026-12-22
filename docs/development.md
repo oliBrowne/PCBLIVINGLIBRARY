@@ -231,10 +231,10 @@ librarian, scorer), not a model: the footprint is right when the reader's answer
 real datasheet correctly is the live benchmark, [docs/benchmark.md](benchmark.md). The gate fails when a family's pass rate drops more than `--tol` (default 0.01) below the
 baseline, when any case that passes in the baseline fails, or when a case held in the baseline is now released; new
 passes are listed (`--update` locks them in). Its first line says how many of the 331 are released and how many held.
-Committed baseline: 327/331 (bga 25/25, chip 36/36, connector 33/35, diode 25/25, power 15/15, qfn 38/40, qfp 25/25,
-soic 30/30, sot 40/40, tht 30/30, tssop 30/30), about 45 s. The four failures: footprint_adv's pad-table checks reject
-two Neutrik jacks (no pad 1: pads `G`, `S`, `T`; overlapping pads) and two `_ThermalVias` QFNs whose copied reference
-lists the exposed pad's pieces twice at one place or over the pin pads (a reader would give the land once). (Two TO
+Committed baseline: 328/331 (bga 25/25, chip 36/36, connector 33/35, diode 25/25, power 15/15, qfn 39/40, qfp 25/25,
+soic 30/30, sot 40/40, tht 30/30, tssop 30/30), about 45 s. The three failures: footprint_adv's pad-table checks reject
+two Neutrik jacks (no pad 1: pads `G`, `S`, `T`, and `1+`, `1-`) and one `_ThermalVias` package in whose copied
+reference pads of two numbers overlap. (Two TO
 cans failed before `sexpr.courtyard_bbox` counted arc-drawn courtyards; the set's three affected references were
 rebuilt.) A real model's accuracy is still `eval run --record` / `--replay` with
 a key (not run here: no key).
