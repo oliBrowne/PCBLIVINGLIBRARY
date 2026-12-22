@@ -20,6 +20,11 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
+
+- **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
+  page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
+  moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and
+  the faint grey text of the first screen can be read.
 - **110-part benchmark: six parts of the Opus 5.6 stand-in read now come out right (all still held for a person).** BTS6143D
   was built wrong: the table land with a pad under the cut middle lead replaced the maker's complete land (leads and tab,
   no pad there); a read that carries the whole land and places no lead where the table has one is now built as read.
@@ -38,6 +43,7 @@ a minor release may change command-line options and file formats.
   page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
   moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and
   the faint grey text of the first screen can be read.
+
 - A right read of a part whose exposed pad is marked Do Not Connect (LTC2942-1) is no longer called incomplete for the
   pin the symbol leaves out on purpose: it asked for another read, which costs money with an API key. A pad named for a
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
