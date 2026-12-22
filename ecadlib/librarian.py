@@ -4705,6 +4705,10 @@ class Run:
         if unmarked:
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
             checked = None
+        turned = checked and "footprint" in got and mirror_doubt(res, job)
+        if turned:                                    # (two reads can copy one bottom view alike)
+            st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {turned}")
+            checked = None
         v = drawn.get("v") or {}
         if v.get("status") in ("disagreed", "waiting", "unchecked") and v.get("why"):
             line = f"pinout drawing: {v['status']}: {v['why']}"
@@ -6786,6 +6790,44 @@ def polarity_unmarked(symbol, res, got):
         return None
     return (f"the symbol ({src.split(':')[-1]}) is polarized but the land built from the read draws no polarity mark "
             "(the read did not say the part is polarized)")
+
+
+BOTTOM_VIEW = re.compile(r"(?i)\bbottom\s*(?:side\s*)?view\b|\bview(?:ed)?\s*(?:from\s*)?(?:the\s*)?(?:bottom|below|underside)\b")
+
+
+def mirror_doubt(res, job):
+    """Why a pad table copied from a datasheet may be the land seen from below, or None. Many sheets print the pad
+    numbers on the outline's bottom view and draw the land without any, and two reads that copy them from there agree
+    on a mirrored land (audit REL-18). A row of leads and one big pad has a direction of its own
+    (footprint_check.row_and_tab_turn): clockwise is refused. A land whose direction no rule can tell (a connector's
+    one row, a zig-zag) is refused only when its mirror image is another land and the PDF prints a bottom view. Not
+    asked: a through-hole land (it waits for a person), a land KiCad's own land for the series confirmed."""
+    from . import footprint_check as FC, pin_text as PT
+    spec = (res or {}).get("spec") or {}
+    if not spec.get("pad_table") or any(c.get("source") == "kicad land" and c.get("status") == "agreed"
+                                        for c in (res.get("cross_check") or {}).get("checks") or ()):
+        return None
+    pads = CC.pad_layout(spec)
+    if not pads:
+        return None
+    try:
+        text, same = F.build(spec)[0], spec.get("same_net") or ()
+        turn = FC.row_and_tab_turn(text, same)
+        if turn is False:
+            return ("its leads and its big pad are numbered clockwise seen from the top: the numbers may be the bottom "
+                    "view's (compare pad 1's place with the drawing's top view)")
+        if turn or CC.pads_alike(pads, [(n, -x, y, w, h) for n, x, y, w, h in pads])[0]:
+            return None                               # the right way round, or the same land seen from below
+        table = dict(spec["pad_table"], view="top" if spec["pad_table"].get("view") == "bottom" else "bottom")
+        other = F.build(dict(spec, pad_table=table))[0]
+        if any(FC.CLOCKWISE in m for _, _, m in FC.check(other)) or FC.row_and_tab_turn(other, same) is not None:
+            return None                               # the numbering rule reads this land, and passed it as it is
+        seen = [p for p, t in sorted(PT.page_texts(job.get("data")).items()) if BOTTOM_VIEW.search(str(t or ""))] \
+            if job.get("data") else []
+    except Exception as e:                            # noqa: BLE001 -- a check that breaks releases nothing
+        return f"the check for a mirrored land could not run ({type(e).__name__})"
+    return (f"PDF page {seen[0]} prints a bottom view, and nothing in the pad numbers tells whether the land was read "
+            "from it (a mirrored land): compare pad 1's place with the drawing's top view") if seen else None
 
 
 # a release on your assistant's own two agreeing reads (Oliver 2026-12-12: "yes they can skip i think but flag it but
