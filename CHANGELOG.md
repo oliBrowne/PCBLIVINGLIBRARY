@@ -143,6 +143,13 @@ a minor release may change command-line options and file formats.
 - **The docs say what the code does.** README, docs/benchmark.md and docs/librarian.md give the release rule as it is (by
   default two agreeing reads of one datasheet by your own assistant can release a part, marked so in its review), what
   the 328 of 331 measures and what is only a note. The setup page says what checking a BOM sends and how to switch it off.
+- **A list without part numbers gives chips now.** Most KiCad and JLCPCB lists have no part number column: the chip's name
+  stands under Value or Comment, and every chip, diode and transistor of them was held (402 of 585 real lists). A Value
+  that is a part number written in full (`STM32F103C8T6`, `2N7002`, `AMS1117-3.3`) is now that line's part number, with
+  every check a typed one gets, and the review says so. Not a connector's (`J5 | BMP280` is a header for that module), nor
+  a number with an x for what is not said (`STM32G474RBTx`): those are held as before, the second with a clearer reason.
+  `[bom.columns] mpn = "Value"` reads connectors from that column too, and it stays the Value. A part you released before
+  stays as you released it.
 
 ### Removed
 

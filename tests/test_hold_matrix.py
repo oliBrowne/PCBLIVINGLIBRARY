@@ -266,7 +266,7 @@ for check in ("chip_size_clash", "package_clash", "land_kind_clash", "kind_clash
     row("librarian.check_failed", DIODE, f"{check} stops on this part", crash=(f"librarian.{check}", BUG))
 row("fields.no_description", DIODE, "no source describes it", bom={"Description": ""}, search={"src_description": ""})
 row("fields.no_part_number|fields.empty", DIODE, "no part number", bom={"MPN": "", "Value": "5V"})
-row("bom.number_in_value", DIODE, "no part number, and the Value is one", bom={"MPN": ""})
+row("bom.number_open", DIODE, "no part number, and the Value leaves a letter of it open", bom={"MPN": "", "Value": "1SMA59xxBT3G"})
 row("bom.part_number_cell", RES, "the part number cell holds another size than the footprint", bom={"MPN": "0805"},
     also=["files.no_footprint", "files.no_symbol"])
 row("fields.no_value|fields.empty", RES, "no value anywhere", also=["librarian.package_unconfirmed"],
@@ -296,6 +296,8 @@ SS34 = good("a diode on its maker's own KiCad symbol", sources=["kicad"], bom={
         "SS34", ["1", "2"], "D", "Diode_SMD:D_SMA", "https://www.vishay.com/docs/88751/ss32.pdf", "Schottky diode")})
 EIGHT = [str(i) for i in range(1, 9)]
 
+row("bom.number_in_value", KICAD, "no part number, and the Value of a connector is one: it may be what is plugged in",
+    also=["files.no_symbol"], bom={"Designator": "J1", "MPN": ""})
 row("footprint.not_in_altium", SS34, "copper on the back of the land, which the .PcbLib would not have", also=["parity.copper"],
     lands={"Diode_SMD:D_SMA": SP.build("D_SMA")[0].rstrip()[:-1] + '(fp_poly (pts (xy -1 1) (xy 1 1) (xy 1 2) (xy -1 2)) '
            '(stroke (width 0) (type solid)) (fill solid) (layer "B.Cu"))\n)\n'})

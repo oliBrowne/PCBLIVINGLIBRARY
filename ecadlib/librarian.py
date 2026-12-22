@@ -8496,6 +8496,12 @@ def _keep_holds(st, holds):
         st["rerun_clashes"] = [*(st.get("rerun_clashes") or []), *new]
 
 
+def _line_given(st):
+    """The BOM line a part was built from as its state keeps it (Run.resolve); {} when an older ecadlib kept none."""
+    line = (st.get("given") or {}).get("line") if isinstance(st.get("given"), dict) else None
+    return line if isinstance(line, dict) else {}
+
+
 def built_anew(st, ln, index):
     """Why a finished part whose fingerprint still fits is built again, or "": an error stopped its checks last time; or
     something it was built from and that the fingerprint does not hold is another now: the BOM line's description or
@@ -8505,12 +8511,11 @@ def built_anew(st, ln, index):
     one says nothing of it."""
     if st.get("cut_short"):
         return f"an error stopped its checks last time ({st['cut_short']})"
-    line = (st.get("given") or {}).get("line") if isinstance(st.get("given"), dict) else None
-    plain = lambda t: " ".join(str(t or "").split()).casefold()
-    for cell in ("description", "manufacturer") if isinstance(line, dict) else ():
+    line, plain = _line_given(st), lambda t: " ".join(str(t or "").split()).casefold()
+    for cell in ("description", "manufacturer") if line else ():
         if plain(line.get(cell)) != plain(ln.get(cell)):
             return f"its {cell} in the BOM changed"
-    if isinstance(line, dict) and plain(line.get("other_cells")) != plain(ln.get("other_cells")) and \
+    if line and plain(line.get("other_cells")) != plain(ln.get("other_cells")) and \
             any(re.search(r"\bcolumn ['\"]", str(v)) for v in st.get("verify") or ()):
         return "its BOM line changed in a column that may hold it"
     for half in ("symbol", "footprint"):
@@ -8522,7 +8527,9 @@ def built_anew(st, ln, index):
 
 
 def _fingerprint(item, ln, row):
-    return json.dumps([item["symbol"]["ref"], item["footprint"]["ref"], ln.get("mpn"), ln.get("lcsc"), ln.get("value"),
+    """What the part is built from, the BOM's cells as they are typed: a part number read from the Value (mpn_from) is no
+    cell of its own, so a part released before ecadlib read it there stays as it was released (a held one is built again)."""
+    return json.dumps([item["symbol"]["ref"], item["footprint"]["ref"], None if ln.get("mpn_from") else ln.get("mpn"), ln.get("lcsc"), ln.get("value"),
                        ln.get("footprint"), ln.get("datasheet"), row.get("local_symbol"), row.get("local_footprint")])
 
 
@@ -8536,9 +8543,9 @@ def built_from(st):
         return None
     if not isinstance(cells, list) or len(cells) != 9:
         return None
-    line = (st.get("given") or {}).get("line") if isinstance(st.get("given"), dict) else None
+    line = _line_given(st)
     return {k: str(v or "").strip() for k, v in [*zip(("mpn", "lcsc", "value", "footprint", "datasheet"), cells[2:7]),
-                                                 *((k, line.get(k)) for k in ("description", "manufacturer") if isinstance(line, dict))]}
+                                                 *((k, line.get(k)) for k in ("description", "manufacturer") if line)]}
 
 
 BUILD_REV = 6              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
@@ -8888,6 +8895,9 @@ def lcsc_similar(item, st, ln):
     return _lcsc_is(ln, listed) if how == "similar" else None
 
 
+NUMBER_FROM = "the BOM line gives none: its"     # (said once for the run too: reports.review_doc)
+
+
 def lcsc_silence(items, state, log=print):
     """When no part search answered for any LCSC number of the BOM (offline, refused), that is said once for the run (here
     and in review.md) and not on every part as a thing to check; the fact stays in each part's notes in plan.json."""
@@ -8959,6 +8969,8 @@ def apply_state(item, st, ln):
             item["description"], fields["Description"] = desc, "the BOM line's value and package"
     if ln.get("value_from_mpn"):                 # the BOM had no Value: read from the part number (mpn_decode)
         fields["Value"] = ln["value_from_mpn"]
+    if ln.get("mpn_from"):                       # the BOM has no part number: read from the Value (bom_triage)
+        fields["Manufacturer Part Number"] = f"{NUMBER_FROM} {ln['mpn_from']}"
     if st.get("no_bom_part"):                   # a mounting hole / test pad: no maker part (release check)
         item["no_bom_part"] = st["no_bom_part"]
         if not str(item.get("description") or "").strip():
@@ -9168,10 +9180,10 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     except FE.DamagedEdits:                      # (put_datasheet holds the parts it builds)
         edits = {}
     edit_of = lambda it: FE.for_part(edits, it["name"], _par(it).get("Manufacturer Part Number"))
-    told = {k: rec["searched"] for rec in state.values() if rec.get("searched") and (b := built_from(rec)) and (k := _looked_up_by(b))}
+    told = {k: rec["searched"] for rec in state.values() if rec.get("searched") and (b := built_from(rec)) and
+            (k := _looked_up_by(dict(b, mpn=b["mpn"] or _line_given(rec).get("mpn"))))}      # (one read from the Value too)
     for rec in state.values():                   # ... and of the numbers on a part's other lines
-        line = (rec.get("given") or {}).get("line") if isinstance(rec.get("given"), dict) else None
-        for x, was in line.get("other_lines") or () if isinstance(line, dict) else ():
+        for x, was in _line_given(rec).get("other_lines") or ():
             if _looked_up_by(x):
                 told.setdefault(_looked_up_by(x), _searched(was))
     for it in items:
@@ -9195,7 +9207,9 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         if not redo and st and st.get("key") == fpr and _done(st, out) and (why := built_anew(st, ln, index) or (
                 "its pads were edited by hand" if FE.unbuilt(edit_of(it), st) else "") or (
                 "a BOM of yours gives its datasheet link now" if not theirs and was.get("status") == "held" and any(
-                    DA.LINK_LINE in str(x) for k in ("verify", "review") for x in st.get(k) or ()) else "")):
+                    DA.LINK_LINE in str(x) for k in ("verify", "review") for x in st.get(k) or ()) else "") or (
+                f"its part number is read from the {ln['mpn_from']} now" if was.get("status") == "held" and ln.get("mpn_from")
+                and _line_given(st).get("mpn") != ln["mpn"] else "")):
             log(f"  {it['name']}: {why}: built again")
             redo = True
         held = bool(st) and was.get("status") == "held" and \

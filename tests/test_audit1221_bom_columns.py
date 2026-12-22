@@ -52,7 +52,8 @@ def test_what_is_no_part_number():
 def test_a_word_or_a_mark_in_the_part_number_cell_is_left_out_and_kept_as_the_library_reference(tmp_path):
     for cell in ["D_Zener", "Polyfuse", "same", "#N/A", "1206", "D_SMA", "Diode_SMD:D_SMA", "TBD?"]:
         lines, _ = _read(tmp_path, f"Designator,Value,Footprint,MPN,Description\nD1,SMBJ5.0A,D_SMA,{cell},Zener diode\n")
-        assert not lines[0].get("mpn") and repr(cell) in lines[0]["bom_note"], (cell, lines)
+        assert lines[0].get("mpn", "") == ("SMBJ5.0A" if cell == "#N/A" else "") and repr(cell) in lines[0]["bom_note"], (cell, lines)
+        #                                  (a lookup that broke is an empty cell: the Value names the part)
     lines, _ = _read(tmp_path, "Designator,Value,Footprint,MPN\nD1,SMBJ5.0A,D_SMA,D_Zener\nR1,10k,0603,\"#REF!\"\n")
     assert lines[0]["libref"] == "D_Zener" and not lines[1].get("libref"), lines      # a mark names no symbol either
     lines, _ = _read(tmp_path, "Designator,Value,Footprint,MPN,LibRef\nD1,SMBJ5.0A,D_SMA,D_Zener,Zener5V\n")
@@ -124,7 +125,7 @@ def test_kiboms_part_column_is_the_symbols_name(tmp_path):
                     "8,Buck,LMR51430,U3,LMR51430 500kHz,SOT-23-6,1,,~\n")
     lines, mapping = _read(tmp_path, text)
     assert mapping.get("libref") == "Part" and "mpn" not in mapping, mapping
-    assert [l.get("mpn") or "" for l in lines] == ["", "", "", "", "", "", "USBLC6-2SC6", "LMR51430"], lines
+    assert [l.get("mpn") or "" for l in lines] == ["SMBJ5.0A", "", "", "", "", "ME3121AM6G", "USBLC6-2SC6", "LMR51430"], lines
     assert [l["libref"] for l in lines][:6] == ["D_Zener", "R", "R", "C", "C_Polarized", "AOZ1280CI"], lines
     got = _plan(tmp_path, text)
     ready = sorted((v[2], v[1], v[3]) for v in got.values() if v[0] == "ready" and v[3][:2] in ("R_", "C_"))
@@ -207,7 +208,7 @@ def test_an_order_number_among_symbol_names_is_kept_or_named(tmp_path):
         lines, _ = _read(tmp_path, base + f"3,x,{number},{ref},{value},{land},1,,~\n")
         assert not lines[2].get("mpn") and number in str(lines[2].get("bom_hold")), (number, lines[2])
     lines, _ = _read(tmp_path, base + "3,Buck converter,AOZ1280CI,U1,ME3121AM6G,SOT-23-6,1,,~\n")       # a symbol another part uses
-    assert not lines[2].get("mpn") and not lines[2].get("bom_hold"), lines[2]
+    assert lines[2].get("mpn") == "ME3121AM6G" and not lines[2].get("bom_hold"), lines[2]                # drew: the Value's
 
 
 @lite
@@ -215,11 +216,11 @@ def test_an_order_number_in_the_value_cell_is_the_part_number_or_is_named(tmp_pa
     # 613 lines in 42 of 2,802 real files have it there: held as "Manufacturer Part Number is empty", or released without the number
     head = "Designator,Value,Footprint,MPN\n"
     got = _plan(tmp_path, head + "R1,RC0603FR-0722KL,R_0603_1608Metric,\nC1,0.1uF - CC0805KRX7R9BB104,C_0805_2012Metric,TBD\n"
-                                 "C2,1uF,C_0603_1608Metric,\nD1,BAT54S,SOT-23,\n")
+                                 "C2,1uF,C_0603_1608Metric,\nJ1,USB4105-GF-A,USB_C_Receptacle_GCT_USB4105,\n")
     ready = sorted((v[1], v[2], v[3]) for v in got.values() if v[0] == "ready")
     assert ready == [("", "1uF", "C_0603_1608Metric"), ("CC0805KRX7R9BB104", "0.1uF", "C_0805_2012Metric"),
                      ("RC0603FR-0722KL", "22kΩ", "R_0603_1608Metric")], got
-    assert "the Value says 'BAT54S'" in got["BAT54S"][4], got
+    assert "the Value says 'USB4105-GF-A'" in got["USB4105-GF-A"][4], got      # (a connector's Value may be what is plugged in)
     for ref, value, land in [("R1", "RC0603FR-0722KL", "R_0402_1005Metric"), ("R1", "10k RC0603FR-0722KL", "R_0603_1608Metric"),
                              ("C1", "0.1uF tantalum CC0805KRX7R9BB104", "C_0805_2012Metric"), ("C1", "RC0603FR-0722KL", "0603")]:
         lines, _ = _read(tmp_path, head + f"{ref},{value},{land},\nR2,10k,R_0603_1608Metric,\n")
@@ -273,7 +274,7 @@ def test_a_run_says_which_columns_it_read(tmp_path):
     L.run(bom, out=tmp_path / "lib", sources=["standard"], offline=True, cache=tmp_path / "cache", log=lambda m="", *a, **k: said.append(str(m)))
     said = [m for m in said if "columns" in m]
     assert len(said) == 1 and said[0].startswith("  BOM: ") and len(said[0]) < 300, said      # ("  BOM:": shown on a terminal)
-    for t in ("designator from Ref", "value from Comment", "quantity from Qty", "no part number or footprint column", "used for checks only: Tolerance, PartNo, Unit Price"):
+    for t in ("designator from Ref", "value from Comment", "quantity from Qty", "part number from Comment on 1 line", "no footprint column", "used for checks only: Tolerance, PartNo, Unit Price"):
         assert t in said[0], (t, said)
     assert "Empty" not in said[0], said
 

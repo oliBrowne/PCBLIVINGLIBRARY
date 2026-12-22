@@ -560,6 +560,10 @@ CODES = {
     "bom.number_in_value": ("The part number is empty, and the Value of this BOM line says {typed}.",
                             "If that is the part's number, put it in the part number column, then run again.",
                             [r"^fields: [^:]+ is empty: the Value says (?P<typed>.+?): if that"]),
+    "bom.number_open": ("The part number is empty, and the Value of this BOM line says {typed}, where the x stands for what is left "
+                        "open: another x is another part.",
+                        "Put the whole part number in the part number column (STM32G474RBT6, not STM32G474RBTx), then run again.",
+                        [r"^fields: [^:]+ is empty: the Value says (?P<typed>.+?): the x stands"]),
     "fields.empty": ("{field} is empty.", "Fill in {field} on the BOM line or the part.",
                      [r"^fields: (?P<field>.+?) is empty(?!:)"]),
     "fields.empty_why": ("{field} is empty: {why}.", "Fill in {field} on the BOM line, then run again.",
