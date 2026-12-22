@@ -6612,7 +6612,9 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         own_symbol_ref(it, ln, str(row.get("src_description") or ""))   # before a resumed part is skipped: the same
         #                                                                 Library Ref as when built
         redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed
-        stale = bool(st) and (old.get(it["name"]) or {}).get("status") == "held" and not _built_now(st, rules)
+        was = old.get(it["name"]) or {}             # (a part only change control holds waits for a person, not for a build)
+        stale = bool(st) and was.get("status") == "held" and not _built_now(st, rules) and \
+            not all(str(h).startswith(RC.CHANGE_HOLD) for h in was.get("hold_reasons") or [""])
         if stale and st.get("key") == fpr and _done(st, out) and not redo:
             bw = st.get("built_with") or {}
             why = (f"built by ecadlib {bw['ecadlib']}" if bw.get("ecadlib") and bw["ecadlib"] != __version__ else
@@ -6715,6 +6717,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             styled = HS.adapt_items(items, prof, rules)
             if styled:
                 log(f"  style {len(styled)} part(s) written in your house style (descriptions, value formats)")
+        gate.skipped = {n for n, st in state.items() if st.get("skipped")}
+        gate.built = set(state) - gate.skipped
         gate.settle(items)                         # held changes put the released files and fields back first
         t_check = time.time()
         TI.record(out, "build", t_build, t_check, parts=len(todo))

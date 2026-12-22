@@ -909,11 +909,13 @@ def publish_problems(item, base=".", rules=None, policy=None):
 PUBLISHABLE = ("ready",)                      # change_gate.RELEASED_STATUSES: what a publisher may send (re-checked)
 
 
-def change_hold(it, base=".", ledger=None):
+def change_hold(it, base=".", ledger=None, revert=False):
     """Why a part waits for `ecadlib part approve` with no released revision to fall back on (a new part held against
-    the released part whose MPN it carries, adopted files waiting for approval), or None. The release check never
-    clears this: only an approval does. Read from the item's change block and from the library's held proposals, so
-    a plan edited by hand does not drop it."""
+    the released part whose MPN it carries, adopted files waiting for approval; a part whose BOM line was corrected,
+    since the released revision is the old line's part), or None. The release check never clears this: only an
+    approval does (or, for a corrected line, a reject, or the line put back). Read from the item's change block and from
+    the library's held proposals, so a plan edited by hand does not drop it. revert: a person puts an older revision
+    back, which ends the waiting change of a corrected line."""
     ch = it.get("change") or {}
     if ch.get("state") == "held" and ch.get("base") is None:
         return ch.get("summary") or "a held change"
@@ -923,6 +925,10 @@ def change_hold(it, base=".", ledger=None):
         prop = lg.proposal(it["name"]) if (lg.store / "proposed").is_dir() else None
         if prop and prop.get("base") is None and not lg.head(it["name"]):
             return "; ".join(c.get("text", "") for c in (prop.get("changes") or [])[:3]) or "a held change"
+        if prop and prop.get("edited") and not prop.get("rejected") and not revert \
+                and prop.get("base") == (lg.head(it["name"]) or {}).get("revision"):
+            return (f"the BOM line changed ({prop['edited']}) and released r{prop['base']} is the old line's part: approve "
+                    f"the change built from the new line, or reject it to keep r{prop['base']} for that line")
     except Exception:                          # a damaged ledger: the item's own block above decides
         pass
     return None
@@ -1065,12 +1071,12 @@ def record_releases(items, base, names, who=None, log=None):
         g.close()
 
 
-def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, change_holds=True, ai=None):
+def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, change_holds=True, ai=None, revert=False):
     """Run check_item on every item, set status ready / held, record --allow overrides. Returns report rows.
     rules: a loaded rules dict, a path, or None to use the ecadlib.toml found from `base` (defaults when none).
     change_holds: a part waiting for `ecadlib part approve` with no released revision (change_hold) stays held with
     its "change control:" reason, whatever the check finds and whatever --allow says. Only `part approve` passes False,
-    while it checks the version it is about to release.
+    while it checks the version it is about to release (`part revert` passes revert: see change_hold).
     ai: {part name: the "verify:" looks the AI reviewer passed this run} (ecadlib.ai_review.review), given only by the
     librarian run that read the answers; a part whose every failure is one of them is ready ("ai_reviewed")."""
     from . import ledger as LG, rules as RU
@@ -1123,7 +1129,7 @@ def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, chan
             it["hold_reasons"] = [m + (" (cannot be overridden)" if m in hard else " (not covered by --allow)") for m in open_]
         if result == "held" and forged is not None:
             it["hold_reasons"] = it["hold_reasons"] + [f"verify: {_not_recorded(forged)}"]
-        held_change = change_hold(it, base, lg) if change_holds else None
+        held_change = change_hold(it, base, lg, revert) if change_holds else None
         if held_change:                        # waits for `ecadlib part approve`: never ready from here
             it["status"], result = "held", "held"
             it["hold_reasons"] = [h for h in it["hold_reasons"] if not h.startswith(CHANGE_HOLD)] + [

@@ -8668,6 +8668,7 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
     from . import ledger as LG                         # library lock first and across settle..baseline, then plan.lock
     with LG.locked(out), L._decisions_lock(plan_f):    # a reject / approval recorded while the reads ran (the web UI,
         L.keep_decisions(items, plan_f)                # `ecadlib approve`) is kept, not overwritten with the old copy
+        gate.built = {it["name"] for it, *_ in todo}
         gate.settle(items)
         checks = RC.apply(items, out, rules=rules)
         gate.baseline(items)

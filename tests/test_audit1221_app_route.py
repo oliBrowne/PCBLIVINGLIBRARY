@@ -8,7 +8,7 @@ from unittest import mock
 import requests
 
 from ecadlib import altium_lib as AL, change_cli as CC, change_gate as CG, datasheet as D, footprint_rules as FR
-from ecadlib import fp_edit as FE, ledger as LG, librarian as L, plugins as PL, providers as P, release_check as RC
+from ecadlib import fingerprint as FP, fp_edit as FE, ledger as LG, librarian as L, plugins as PL, providers as P, release_check as RC
 from ecadlib import stdparts as SP, userconfig as UC
 from ecadlib.app import Workspace
 from tests import test_change_control as CH, test_crosscheck as TC, test_datasheet as TD, test_datasheet_batch as TB
@@ -98,21 +98,44 @@ class App:
         self.ws.ai_read(self.bom, approved_usd=self.asked["approve_usd"], over_limit_ok=True)
         return self.item()
 
+    def run(self, **k):
+        """One librarian run with a key: the lookups and the read in one step."""
+        self.ws.librarian_run(self.bom, ai=True, **k)
+        return self.item()
+
+    def answers(self, first, second=None):
+        """What the datasheet reads answer from now on (the answers kept so far are forgotten)."""
+        self.said.update(read=first, check=second)
+        for f in (self.ws.root / "http_cache/datasheet_results").glob("*.json"):
+            f.unlink()
+
+    def ledger(self):
+        return LG.Ledger(self.out)
+
+    def pins(self):
+        """The symbol's pins as they are on disk: {number: name}."""
+        return {n: q["name"] for n, q in FP.of_item(self.item(), self.out)["symbol"]["pins"].items()}
+
 
 @contextlib.contextmanager
 def app(line, pdf, first, listings=None, second=None):
+    """pdf: the bytes of URL, or {url: bytes}."""
     listings = {} if listings is None else listings
+    said, pdfs = {"read": first, "check": second}, pdf if isinstance(pdf, dict) else {URL: pdf}
     with tempfile.TemporaryDirectory() as d:
         env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
         env["ECADLIB_HOME"] = str(Path(d) / "home")
-        api = TC.API(lambda kind, m, b: first if kind == "read" else (second or _second(first)))
+        api = TC.API(lambda kind, m, b: said["read"] if kind == "read" else (said["check"] or _second(said["read"])))
         with mock.patch.dict(os.environ, env, clear=True), TB.patched(api), \
                 mock.patch.object(requests.Session, "request", side_effect=requests.exceptions.ProxyError("no network")), \
                 mock.patch.object(PL, "select", lambda *a, **k: [_search(listings)]):
             UC.set_key("ANTHROPIC_API_KEY", TB.KEY)
             ws = Workspace(str(Path(d) / "ws"), [], providers=["digikey"])
-            D.PdfStore(ws.root / "http_cache", TB.PdfHTTP({URL: pdf}), offline=False).fetch(URL)
-            yield App(ws, line, listings)
+            for u in pdfs:
+                D.PdfStore(ws.root / "http_cache", TB.PdfHTTP(pdfs), offline=False).fetch(u)
+            a = App(ws, line, listings)
+            a.said = said
+            yield a
 
 
 def _pdf(*pages):
@@ -364,6 +387,173 @@ def test_a_held_change_puts_the_source_back_and_an_approval_takes_the_new_one(tm
     it = CH.item(CH.items_of(lib / "plan.json"), RB.P)
     assert it["source"] == new and it["built_from"]["value"] == "AO3401A-2", (it["source"], it["built_from"])
     assert LG.Ledger(lib).head(RB.P)["built_from"]["value"] == "AO3401A-2"
+
+
+# ---------------------------------------------------------------- a corrected BOM line: its change waits whole, and the old part with it
+URL2 = "https://maker.example/right.pdf"                       # the first link was another maker's part: other pins
+RIGHT = [("1", "E"), ("2", "B"), ("3", "C")]
+TWO_PDFS = {URL: BJT_PDF, URL2: _pdf("XYZ99W NPN transistor\nsurface mount, for switching and amplification, the right one",
+                                     "Pinning\nPIN SYMBOL DESCRIPTION\n1 E emitter\n2 B base\n3 C collector", "Package outline")}
+OLD_LINE = "and released r1 is the old line's part"
+
+
+@contextlib.contextmanager
+def _corrected(by="read"):
+    """XYZ99W released from the wrong datasheet, its link then corrected and the right one read: by the app's two clicks
+    ("read") or one run with a key ("run")."""
+    with app(BJT, TWO_PDFS, _read("SOT-23", BJT_PINS), SOT23) as a:
+        a.click()
+        assert a.read()["status"] == "ready" and a.pins() == dict(BJT_PINS)
+        a.answers(_read("SOT-23", RIGHT))
+        a.bom_line(BJT.replace(URL, URL2))
+        if by == "run":
+            a.run()
+        else:
+            a.click()
+            a.read()
+        yield a
+
+
+def _output(pkg, pins):
+    """A read that calls the last pin an output: another pin type, nothing a check doubts."""
+    x = _read(pkg, pins)
+    x["pins"][-1]["type"] = "output"
+    return x
+
+
+def _events(a):
+    return [e["event"] for e in a.ledger().history("XYZ99W")]
+
+
+def test_a_corrected_link_never_ships_the_old_pins_under_the_new_link():
+    for by in ("read", "run"):
+        with _corrected(by) as a:
+            waits = a.ledger().proposal("XYZ99W")
+            for again in (a.item, a.click, a.click, a.run):         # as the correction left it, and after every further run
+                it = again()
+                assert it["status"] == "held" and f"({URL} -> {URL2}) {OLD_LINE}" in _holds(it), (by, _holds(it))
+                assert a.pins() == dict(BJT_PINS) and it["source"]["symbol"].endswith(URL) and it["built_from"]["datasheet"] == URL
+                assert a.ledger().proposal("XYZ99W")["digest"] == waits["digest"] and _events(a) == ["release", "hold"], _events(a)
+            CC.approve(a.out / "plan.json", ["XYZ99W"], who=CH.ANN, comment="the right sheet")
+            for again in (a.item, a.click):
+                it = again()
+                assert it["status"] == "ready" and a.pins() == dict(RIGHT) and it["source"]["symbol"].endswith(URL2), _holds(it)
+            assert a.ledger().head("XYZ99W")["built_from"]["datasheet"] == URL2
+            assert _events(a) == ["release", "hold", "approve", "release"], _events(a)
+
+
+def test_a_rejected_correction_keeps_the_released_part_whole():
+    with _corrected() as a:
+        row = CC.reject(a.out / "plan.json", ["XYZ99W"], who=CH.ANN, comment="the first sheet was right")[0]
+        assert "released r1 stays this part" in row["kept"], row
+        for again in (a.item, a.click, a.click, lambda: a.run(refresh=[])):       # also when the same change is built again
+            it = again()
+            assert it["status"] == "ready" and a.pins() == dict(BJT_PINS) and it["source"]["symbol"].endswith(URL), _holds(it)
+        assert a.ledger().head("XYZ99W")["revision"] == 1
+        a.answers(_read("SOT-23", [("1", "E"), ("2", "C"), ("3", "B")]))           # another change from that line: asked again
+        it = a.run(refresh=[])
+        assert it["status"] == "held" and OLD_LINE in _holds(it), _holds(it)
+
+
+def test_a_bom_line_put_back_ends_its_change():
+    for by, again in (("read", "click"), ("run", "click"), ("read", "run")):
+        with _corrected(by) as a:
+            a.bom_line(BJT)
+            a.answers(_read("SOT-23", BJT_PINS))
+            it = getattr(a, again)()
+            assert it["status"] == "ready" and a.pins() == dict(BJT_PINS) and not it.get("change"), (by, again, _holds(it))
+            assert a.ledger().proposal("XYZ99W") is None and a.ledger().head("XYZ99W")["revision"] == 1
+
+
+def test_a_change_with_the_bom_line_as_it_was_keeps_the_released_part_ready():
+    with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS), SOT23) as a:
+        a.click()
+        assert a.read()["status"] == "ready"
+        a.answers(_output("SOT-23", BJT_PINS))
+        a.run(refresh=[])                                           # the same sheet read again: pin 3 is an output now
+        waits = a.ledger().proposal("XYZ99W")
+        for again in (a.item, a.click, a.click):
+            it = again()
+            assert it["status"] == "ready" and a.pins() == dict(BJT_PINS) and it["change"]["state"] == "held", _holds(it)
+            assert a.ledger().proposal("XYZ99W") == waits and a.ledger().head("XYZ99W")["revision"] == 1
+
+
+def test_a_corrected_package_waits_with_both_its_halves():
+    listing = {}
+    with app(BUCK, BUCK_PDF, TC.first(), listing, TC.check_answer()) as a:
+        a.click()
+        assert a.read()["status"] == "ready"
+        listing["XYZ500PW"] = {"package": '16-TSSOP (0.173", 4.40mm Width)', "desc": "IC REG BUCK 3A 16TSSOP"}
+        a.bom_line(TSSOP)
+        a.answers(_read("TSSOP-16_4.4x5mm_P0.65mm", [(p["num"], p["name"]) for p in TD.GOOD["pins"] if p["num"] != "17"]))
+        a.click()
+        it = a.read()
+        files = {k: r["sha256"] for k, r in a.ledger().proposal("XYZ500PW")["files"].items()}
+        for again in (a.item, a.click, a.click):
+            it = again()
+            assert it["status"] == "held" and it["footprint"]["ref"] == "QFN-16" and f"(QFN-16 -> TSSOP-16) {OLD_LINE}" in _holds(it)
+            assert {k: r["sha256"] for k, r in a.ledger().proposal("XYZ500PW")["files"].items()} == files   # not the old symbol
+        CC.approve(a.out / "plan.json", ["XYZ500PW"], who=CH.ANN, comment="checked")                        # on the new land
+        it = a.click()
+        assert it["status"] == "ready" and "TSSOP-16" in it["source"]["footprint"], (it["source"], _holds(it))
+
+
+def test_an_edit_by_hand_while_a_corrected_line_waits_does_not_free_the_old_part():
+    with _corrected() as a:
+        it = a.item()
+        f = a.out / it["symbol"]["file"]
+        AL.write_schlib(f, [AL.ic_symbol(it["symbol"]["ref"], [dict(p, name=p["name"] + "X") for p in RB.PINS], footprint="SOT-23")])
+        CG.publish_guard(a.out / "plan.json", items := [it], "kicad", log=lambda *x: None)
+        assert items[0]["status"] == "held" and OLD_LINE in _holds(items[0]), _holds(items[0])
+        assert a.ledger().proposal("XYZ99W")["writer"] == "hand-edit"
+        it = a.click()
+        assert it["status"] == "held" and a.pins() == dict(BJT_PINS) and it["source"]["symbol"].endswith(URL), _holds(it)
+        a.bom_line(BJT)                                             # the line put back: only the hand edit waits
+        it = a.click()
+        assert it["status"] == "ready" and a.ledger().proposal("XYZ99W")["writer"] == "hand-edit", _holds(it)
+
+
+def test_a_library_an_older_ecadlib_left_ready_is_held_at_the_next_run():
+    with _corrected() as a:
+        f, p = a.out / LG.LEDGER, a.ledger().proposal("XYZ99W")
+        rows = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]
+        f.write_text("".join(json.dumps({k: v for k, v in r.items() if k not in ("built", "built_from")}, sort_keys=True) + "\n"
+                             for r in rows), encoding="utf-8")
+        a.ledger().save_proposal({k: v for k, v in p.items() if k not in ("edited", "built_from")})
+        plan = a.out / "plan.json"
+        plan.write_text(json.dumps([dict(a.item(), status="ready", hold_reasons=[])]), encoding="utf-8")
+        for _ in range(2):
+            it = a.click()
+            assert it["status"] == "held" and OLD_LINE in _holds(it) and a.pins() == dict(BJT_PINS), _holds(it)
+            assert a.ledger().head("XYZ99W")["revision"] == 1 and a.ledger().proposal("XYZ99W")["digest"] == p["digest"]
+
+
+def test_a_cell_edited_twice_is_asked_twice():
+    # a change of the fields alone (nothing was built): the second edit is the one that waits, as before
+    with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS), SOT23) as a:
+        a.click()
+        assert a.read()["status"] == "ready"
+        for maker in ("Acme Corp", "Acme Semiconductors"):
+            a.listings["XYZ99W"]["maker"] = maker
+            a.bom_line(BJT.replace("ACME", maker))
+            it = a.click()
+            p = a.ledger().proposal("XYZ99W")
+            said = {x["name"]: x["value"] for x in (p or it if p is None else p["item"])["parameters"]}["Manufacturer"]
+            assert said == maker, (said, it["status"], _holds(it))
+
+
+def test_an_older_revision_can_be_put_back_while_a_corrected_line_waits():
+    with _corrected() as a:
+        plan = a.out / "plan.json"
+        CC.approve(plan, ["XYZ99W"], who=CH.ANN, comment="ok")
+        a.bom_line(BJT.replace(URL, URL2).replace("SOT-23", "TO-236"))
+        a.answers(_output("SOT-23", RIGHT))
+        it = a.run()
+        assert it["status"] == "held" and "released r2 is the old line's part" in _holds(it), _holds(it)
+        CC.revert(plan, "XYZ99W@1", who=CH.ANN, comment="back to the first")
+        for again in (a.item, a.click):
+            it = again()
+            assert it["status"] == "ready" and a.pins() == dict(BJT_PINS), _holds(it)
 
 
 # ---------------------------------------------------------------- U1: a reversed diode is stopped under any footprint name

@@ -227,6 +227,9 @@ EXAMPLES = {
     "approval.changed": "changed since the release check: run release-check again",
     "change.bom_edited": "verify: change: the BOM line changed (SOT-23 -> SOT-323) and this run could not build the part "
                          "again (no symbol): read its datasheet, or put the BOM line back; released r1 is the old line's part",
+    "change.line_waits": "change control: the BOM line changed (SOT-23 -> SOT-323) and released r1 is the old line's part: "
+                         "approve the change built from the new line, or reject it to keep r1 for that line; a person approves "
+                         "it (ecadlib part show out/plan.json AO3401A)",
     "change.held": "change control: new part with the MPN of released RES-0603-10k r1 (pad 1 moved 0.2 mm in x); a person "
                    "approves it: ecadlib part show",
     "dedupe.duplicate": "duplicate of R_10k_0603 (dedupe)",

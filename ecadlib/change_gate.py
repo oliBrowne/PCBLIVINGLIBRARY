@@ -50,6 +50,7 @@ ALLOWED = {"identity": ("hold", "warn"), "electrical": ("hold", "warn")}
 CLASS_KEY = {c: c.replace("-", "_") for c in CD.CLASSES}
 RELEASED_STATUSES = ("ready",)
 REBUILDERS = ("librarian",)                 # writers that build parts from their sources again
+BUILDERS = ("librarian", "datasheet", "resolve")       # writers whose last build librarian_state.json describes
 # what a librarian run says of a part whose datasheet it did not read this time (librarian.Run): no key, --offline, a
 # read queued or priced and not sent. Only then is a lost symbol / footprint "not built again" rather than "built and
 # held": a read that came back and was held (a cross-check disagreeing, a check failing) still proposes the change, so
@@ -354,6 +355,8 @@ class Guard:
         self.pre_steps = {}                    # PcbLib path -> {STEP path: bytes} of a head recorded without its STEPs
         self.sides_seen = {}                   # library file path -> its recipe / STEP shas as _settle_sides left them
         self.written = {}                      # library file path -> (sha, recipe / STEP shas) as this writer wrote them
+        self.built, self.skipped = set(), set()   # parts this run built / left as librarian_state.json has them: said by
+        #                                           the builder (BUILDERS) before it settles
         self._lock = None
         self._begun = False                    # begin() ran: what the writer found on disk was checked there
         self._was_empty = None                 # the ledger had no line when this guard first looked
@@ -749,6 +752,10 @@ class Guard:
                 continue
             if any(str(v).startswith(BOM_EDITED) for v in it.get("verify") or []):     # asked again at every settle
                 it["verify"] = [v for v in it["verify"] if not str(v).startswith(BOM_EDITED)]
+            if it["name"] in self.built:
+                self._line_moved_on(it, head)
+            elif it["name"] in self.skipped and self.build_held(it["name"]):
+                self._still_waits(it, head)
             new = FP.of_item(it, self.base)
             if new["hashes"]["digest"] == head.get("digest"):
                 self._rebuilt_as_head(it, head)
@@ -1076,6 +1083,46 @@ class Guard:
         return {str((self.base / r["path"]).resolve()) if not Path(r["path"]).is_absolute() else str(Path(r["path"]).resolve())
                 for r in (entry.get("files") or {}).values()}
 
+    def build_held(self, part):
+        """The last build of this part was held and never released: librarian_state.json describes that build while the
+        files on disk are the released ones, so the two are never put together (review 2026-12-22: the next free click
+        released the old pins under the new datasheet's name)."""
+        since = set()
+        for e in reversed(self.ledger.history(part)):
+            if e.get("event") in LG.RELEASES:
+                since |= self.ledger.digests(e)
+            if e.get("writer") not in BUILDERS:
+                continue
+            if e.get("event") == "hold" and e.get("built", True):      # (no "built": an older ecadlib's line)
+                return e.get("digest") not in since
+            if e.get("event") in (*LG.RELEASES, "rebuilt", "superseded"):
+                return False
+        return False
+
+    def _still_waits(self, it, head):
+        """A part this run skipped whose last build is held: the released revision's fields go back beside its files, and
+        the change waits on as it is."""
+        edited, prop = self._bom_edited(it, head), self.ledger.proposal(it["name"])
+        if prop and prop.get("base") == head.get("revision") and (prop.get("edited") or "") != edited:
+            self.ledger.save_proposal(dict(prop, edited=edited))
+        LG.put_back(it, head)
+
+    def _line_moved_on(self, it, head):
+        """A waiting change built from a corrected BOM line, once this run built the part from yet another line (put back,
+        or corrected again): the change is of a line that is gone. An edit of the files by hand waits on."""
+        edited, prop = self._bom_edited(it, head), self.ledger.proposal(it["name"])
+        if not prop or prop.get("base") != head.get("revision") or not prop.get("edited") or prop["edited"] == edited:
+            return
+        if prop.get("writer") not in BUILDERS:
+            self.ledger.save_proposal(dict(prop, edited=edited))
+            return
+        self.ledger.append({"event": "superseded", "part": it["name"], "digest": prop.get("digest"),
+                            "revision": head.get("revision"), "writer": self.writer, "by": self.who(),
+                            "reason": f"the BOM line it was built from ({prop['edited']}) is gone"})
+        self.ledger.drop_proposal(it["name"])
+        self.log(f"  change clear {it['name']:<28} the held change ({CD.summary(prop.get('changes') or [])}) is gone: "
+                 f"the BOM line it was built from ({prop['edited']}) is")
+
     def _keep_head(self, it, head, lost):
         """A rebuild of a released part that built no symbol / footprint at all: the released revision is kept (its files
         and plan fields back) with no held change. A half that is gone is no change anyone can approve (the release
@@ -1195,6 +1242,9 @@ class Guard:
         prop = self.ledger.proposal(it["name"])
         if prop and prop.get("base") == head.get("revision"):
             it["change"] = held_block(prop, self.ledger)
+            if prop.get("edited") and released(it) and not it.get("_manifest"):
+                from . import release_check as RC      # its BOM line was corrected: held (release_check.change_hold)
+                RC.apply([it], self.base, rules=self.rules)
         elif (it.get("change") or {}).get("state") == "held":
             it.pop("change", None)
 
@@ -1254,7 +1304,11 @@ class Guard:
         name, digest = it["name"], fp["hashes"]["digest"]
         base = head["revision"] if head else None          # None: a new part held against its MPN twin (baseline)
         prev = self.ledger.proposal(name)
-        if prev and digest in self.ledger.digests(prev) and prev.get("base") == base:
+        prev = prev if prev and prev.get("base") == base else None
+        edited = self._bom_edited(it, head) if head else ""        # the change comes from a corrected BOM line
+        if prev and name not in self.built:                        # (an edit of the released files says nothing of it)
+            edited = prev.get("edited") or edited
+        if prev and digest in self.ledger.digests(prev) and (prev.get("edited") or "") == edited:
             if t.get("refused"):
                 self._refused(prev, t["refused"])
             return prev
@@ -1262,6 +1316,7 @@ class Guard:
         prop = {"part": name, "base": base, "digest": digest, "writer": self.writer, "by": self.who(),
                 "at": LG.now(), "fingerprint": self.ledger.put_json(fp), "files": self.ledger.snapshot_files(it, self.base),
                 "item": LG.content_of(it), "changes": changes, "classes": CD.counts(changes), "why": dec["why"],
+                **({"edited": edited} if edited else {}),
                 "approvals": [{"who": self.chosen_by, "key": _user_key(self.chosen_by), "when": LG.now(),
                                "comment": f"chose it ({self.writer})"}] if chosen else [],
                 "rejected": t["rejected"] or None, "source": dict(it.get("source") or {}),
@@ -1272,6 +1327,7 @@ class Guard:
             self.ledger.append({"event": "hold", "part": name, "base": base, "digest": digest,
                                 "writer": self.writer, "by": prop["by"], "classes": prop["classes"],
                                 "changes": [{"class": c["class"], "text": c["text"]} for c in changes], "why": dec["why"],
+                                **({"built": name in self.built} if self.writer in BUILDERS else {}),
                                 **({"twin": t["twin"]} if t.get("twin") else {})})
         if t.get("refused"):
             self._refused(prop, t["refused"])
