@@ -14,8 +14,9 @@ a minor release may change command-line options and file formats.
   998-line BOM (727 ready), what a datasheet read cost in the December runs (44 cents a part with Claude Opus 5.5, 23
   with Sonnet 5.6) and the order ecadlib looks for parts in. The Altium and KiCad walkthrough shows ecadlib's own words,
   the price, the hold and the release by a person. [docs/benchmark.md](docs/benchmark.md) lists every miss of both live
-  runs, and the README no longer gives the internal test's 95 of 110. The privacy page and PRIVACY.md (version 1.7) name
-  the web search used for the pin-out file of a ball-grid part, and the opt-in crash reports that only version 0.4.1 has.
+  runs, and neither the front page nor the README gives the internal test's 95 of 110 any more. The privacy page and
+  PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in crash
+  reports that only version 0.4.1 has.
 
 ### Fixed
 
