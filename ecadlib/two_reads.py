@@ -119,6 +119,19 @@ def outline(a, b):
     return None
 
 
+def of_result(res, model):
+    """datasheet.process()'s result as a read for judge(): the land its own numbers build and the symbol's pins."""
+    from . import datasheet as D, ds_route as DR, footprint_gen as F
+    spec = res["spec"]
+    try:
+        land = F.build((D.standard_dip_holes(spec) if spec.get("pad_table") else None) or spec)[0]
+    except Exception:                                 # noqa: BLE001 -- blanks or numbers that don't add up: no land
+        land = None
+    return {"model": model, "land": land, "notes": (res.get("sidecar") or {}).get("notes"), "hold": D.read_hold(res),
+            "unresolved": DR.open_unresolved(spec),
+            "pins": [(p["num"], p["name"]) for p in (res.get("symbol") or {}).get("pins") or []]}
+
+
 def judge(first, second):
     from . import crosscheck as CC, librarian as L
     a, b = str(first.get("model") or ""), str(second.get("model") or "")
@@ -139,6 +152,8 @@ def judge(first, second):
         return {"status": "disagreed", "why": diff}
     doubt = []
     for r in (first, second):
+        if r.get("hold") or r.get("unresolved"):
+            doubt.append(f"{r['model']}: " + str(r.get("hold") or "left open: " + ", ".join(r["unresolved"]))[:200])
         doubt += [f"{r['model']}: {g}" for g in guesses(r)]
         doubt += [f"{r['model']}: pin {n} is printed with a bar ({s}) and listed without one"
                   for n, s in bars_in_notes(r["pins"], r.get("notes")).items()]

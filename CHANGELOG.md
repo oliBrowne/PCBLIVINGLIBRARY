@@ -7,6 +7,12 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Added
+
+- A held part's datasheet can be read again, whole, by another model (`[datasheet] second_model`, off by default). The
+  two reads count as agreeing only when they build the same pads, holes, outline and pins, and neither says it guessed
+  something the page does not print. `second_release` decides whether that only shows next to the part or releases it.
+
 ### Changed
 
 - **The website shows what really happens.** The front page now has the numbers of the 21 December live run (81 of 110

@@ -4134,6 +4134,8 @@ class Run:
         drawn = {}
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
                                  plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None)
+        if not checked:                               # held on the read: another model reads the same pages, whole
+            checked = self.second_model_agrees(st, res, job)
         unmarked = checked and polarity_unmarked(st.get("symbol"), res, got)
         if unmarked:
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
@@ -4170,6 +4172,25 @@ class Run:
                 # its own second look, is not its to pass a third time (decision 2026-12-01: not independent of itself)
                 st["verify"].append(ASSISTANT_READ + " (your assistant read it, so its own review is not an "
                                     "independent check)")
+
+    def second_model_agrees(self, st, res, job):
+        """Why a held read may be released: [datasheet] second_model built the same part from the same pages and neither
+        read says it guessed (Reader.second_opinion), and second_release = "release". Else None; what the second model
+        said is in the plan's record either way. Never when the PDF or its drawing may not be this part's."""
+        ask = getattr(self.reader, "second_opinion", None)
+        if ask is None or not (self.reader.cfg.get("second_model") or "").strip() or \
+                any(unsure_read(r) and not WORD_ONLY.fullmatch(str(r)) for r in res.get("needs_review") or ()):
+            return None
+        try:
+            v = ask(job, res)
+        except Exception as e:                        # noqa: BLE001 -- a check that breaks never releases a part
+            v = {"status": "unchecked", "model": "", "why": [f"the check failed ({type(e).__name__}: {str(e)[:120]})"]}
+        if not v:
+            return None
+        st["tried"].append(f"second model ({v['model'] or 'none'}): {v['status']}: {'; '.join(v['why'])[:300]}")
+        if v["status"] == "agreed" and self.reader.cfg.get("second_release") == "release":
+            return v["why"][0]
+        return None
 
     def drawn_pins(self, st, res, job):
         """The pinout drawing's verdict on the read's symbol (ecadlib.pin_drawing), for a PDF whose text layer has no pin

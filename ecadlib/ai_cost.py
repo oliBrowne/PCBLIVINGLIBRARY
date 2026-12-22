@@ -82,27 +82,33 @@ def money(v):
 
 
 def _check_cost(rows, cfg, batch, rules=None):
-    """(typical, worst) USD of the cross-check's second reads, or (0, 0) when cross_check is off; None if unpriced."""
+    """(typical, worst) USD of the reads that check the first one: the cross-check's second reads and, when
+    [datasheet] second_model is set, the other model's whole read of each part (at most: only a held part gets one).
+    (0, 0) when both are off; None if unpriced."""
     from . import crosscheck as CC, datasheet as D, ds_route as DR
     from .llm import run as LR, AIConfigError
-    if str(cfg.get("cross_check") or "auto") == "off":
-        return 0.0, 0.0
-    cw, mult = D.CACHE_WRITE, 1.0                     # the second read is always a synchronous request, batch run or not
+    asks = []                                         # (model or None = the row's, typical output, output limit)
+    if str(cfg.get("cross_check") or "auto") != "off":
+        asks.append((cfg.get("cross_check_model"), CHECK_TYPICAL_OUT, CC.CHECK_MAX_TOKENS))
+    if cfg.get("second_model") and cfg.get("reader") != "assistant":
+        asks.append((cfg["second_model"], D.OUT_TOKENS, D.MAX_TOKENS))
+    cw, mult = D.CACHE_WRITE, 1.0                     # always synchronous requests, batch run or not
     typ = worst = 0.0
     for r in rows:
-        model = cfg.get("cross_check_model") or r["model"]
-        p = DR.prices(model, r["input_tokens"])
-        if not p:                                     # "local:qwen2.5:7b" no request has used yet: resolve it as the
-            try:                                      # Reader will before the second read (its endpoint and profile)
-                LR.info(model, rules)
-            except AIConfigError:
-                return None
+        for m, out, most in asks:
+            model = m or r["model"]
             p = DR.prices(model, r["input_tokens"])
-        if not p:
-            return None
-        typ += (r["input_tokens"] * cw * p[0] + CHECK_TYPICAL_OUT * p[1]) / 1e6 * mult
-        worst += D.worst_usd(model, r["input_tokens"], CC.CHECK_MAX_TOKENS, cw, mult,
-                             fallback=model in D.FALLBACK_MODELS)   # as the Reader's cap counts it
+            if not p:                                 # "local:qwen2.5:7b" no request has used yet: resolve it as the
+                try:                                  # Reader will before the second read (its endpoint and profile)
+                    LR.info(model, rules)
+                except AIConfigError:
+                    return None
+                p = DR.prices(model, r["input_tokens"])
+            if not p:
+                return None
+            typ += (r["input_tokens"] * cw * p[0] + out * p[1]) / 1e6 * mult
+            worst += D.worst_usd(model, r["input_tokens"], most, cw, mult,
+                                 fallback=model in D.FALLBACK_MODELS)   # as the Reader's cap counts it
     return typ, worst
 
 

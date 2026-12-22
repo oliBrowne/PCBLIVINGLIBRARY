@@ -138,6 +138,23 @@ cross_check_model = ""      # "" = the model that made the first read
   **Unchecked** (the second read refused, was over budget, or had nothing comparable): the part is accepted with a review item.
 - With `batch = true`, the first reads go in the batch and the second reads are sent synchronously afterwards.
 - The single-read CLI (`ecadlib datasheet PDF --part`) is not cross-checked; the librarian and the eval are.
+- **A second model for held parts** (`second_model`, off by default). A part held only because nothing independent
+  confirmed its read is read again, whole, by another model from the same pages (`two_reads.py`). It counts as agreed
+  only when both build the same pads, holes and outline and the same pins with the same active-low marks, and neither
+  says in its notes that it chose something the page does not print (pin numbers, which end is positive). Two reads by
+  the same model never count. `second_release = "show"` (the default) only says so next to the part; `"release"` lets
+  the part go out. A PDF that may not be the part's own always waits for a person. It is one more full read for each held
+  part, within `max_cost_usd`; it is not available when your assistant does the reading. On 22 December 2026, 106 of 187
+  parts read by two Claude models passed this check. Checked against the datasheet pages (68, by a third Claude read)
+  or KiCad's part and the maker's land (38), none had a wrong pin or a pad in a wrong place; one land left out a strip
+  of copper the maker draws.
+
+```toml
+[datasheet]
+second_model = "claude-sonnet-5-6"   # "" (default) = no second model
+second_release = "show"              # "show" (default) | "release"
+```
+
 - Workspace `cross_checks(bom)` and MCP tool `cross_checks` list agreed / disagreed / unchecked parts of a librarian plan.
 
 **Repeatable runs.** `[ai] temperature = "auto"` (default) sends `temperature 0` (plus a fixed `seed` on

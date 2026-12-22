@@ -75,6 +75,7 @@ SETTINGS = {"model": MODEL, "effort": "high", "api_key_env": "ANTHROPIC_API_KEY"
             "zoom_drawings": False,                         # close-ups of the drawing pages: zoom_blocks()
             "cross_check": "auto", "cross_check_model": "",  # second source before a footprint is accepted: ecadlib.crosscheck
             "agreeing_reads": "release",          # your assistant's two agreeing reads: release, flagged | hold (crosscheck)
+            "second_model": "", "second_release": "show",   # a held read, read whole again by another model (two_reads)
             "pin_drawing_check": "auto",          # a pinout drawn as a picture: ecadlib.pin_drawing
             "folder": "",                                   # PDFs a person downloaded, <MPN>.pdf: tried before any link
             "archive": True,                                # no link gave a PDF: the Internet Archive's copy (ecadlib.ds_archive)
@@ -7263,9 +7264,9 @@ class Reader:
             self._texts[digest] = DR.page_texts(data)
         return self._texts[digest]
 
-    def _at(self, base, rung, level):
-        """The request for one step of a part's route: model = ladder[rung], pages = levels[level]."""
-        model, lv = self.router.ladder[rung], base["levels"][level]
+    def _at(self, base, rung, level, model=None):
+        """The request for one step of a part's route: model = ladder[rung] (or the one given), pages = levels[level]."""
+        model, lv = model or self.router.ladder[rung], base["levels"][level]
         prov = dict(base["base_prov"])
         cut = None
         if base["data"] is not None and isinstance(lv, list):
@@ -7522,6 +7523,43 @@ class Reader:
             e.read_groups = read_pin_groups(res)      # them (librarian.easyeda_land), the read itself is not built
             raise e
         return res
+
+    def second_opinion(self, job, res):
+        """The same pages read whole by [datasheet] second_model, against this read (ecadlib.two_reads) -> its verdict
+        {status, why, model}, or None when no second model is set. One request a part, cached like any answer and held
+        to max_cost_usd. Never sent by your assistant's reads: nothing shows which model answered."""
+        from . import two_reads as TR
+        model = str(self.cfg.get("second_model") or "").strip()
+        if not model or self.assistant is not None:
+            return None
+        out = lambda why: {"status": "unchecked", "why": [why], "model": model}
+        side = res.get("sidecar") or {}
+        first = str(side.get("model_served") or side.get("model") or "")
+        if base_model(first) == base_model(model):
+            return out(f"the first read is by {model} already")
+        if side.get("pinout_file"):
+            return out("the pins came from the maker's pin-out file, which a read of the datasheet does not check")
+        route, j = side.get("route") or {}, {}
+        try:
+            j = self._at(job, route.get("rung", job["rung"]), route.get("level", job["level"]), model)
+            j.pop("rung")                             # one request, no route of its own: no wider pages, no other model
+            rec = self.results.get(j["key"])
+            if rec is None:
+                self._guard_cost([dict(j, sync=True)])
+                with logging_to(self.log_file, self.say):
+                    msg = self._ask(j)
+                rec = self._store(j, msg, "sync")
+            got = process(parse_message(rec["message"]), j["part"], j["url"], model, j["offset"], rec["message"],
+                          facts=j.get("facts"), tables=j.get("tables"), package=j.get("bom_package", j.get("package")))
+            active_low_from_pdf(got, j)
+        except (DatasheetError, KeyError) as e:       # KeyError: a job with no route (a PDF sent as a link)
+            if getattr(e, "api_message", None) is None and not getattr(e, "maybe_billed", False):
+                self._release(j.get("key"))
+            return out(f"no second read: {str(e)[:200]}")
+        served = str((rec["message"] or {}).get("model") or model)
+        if base_model(served) == base_model(first):   # (a declined request is answered by a fallback model)
+            return out(f"the second read was answered by {served}, the first read's model")
+        return dict(TR.judge(TR.of_result(res, first), TR.of_result(got, served)), model=served)
 
     def check_message(self, job, model, headers, body, key, pages_sent=None):
         """The answer to a cross-check's second read (ecadlib.crosscheck): from the result cache, else one request
