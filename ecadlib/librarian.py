@@ -5655,7 +5655,7 @@ class Run:
             if doubted:                               # in the read's own words: a person settles it at a glance
                 st["verify"].append(f"datasheet: {doubted[0]}")
             if unsure:                                # review 2026-11-25 (r1 F2): a PDF that may be another part's is a
-                st["verify"].append(f"datasheet: a person confirms the PDF read is this part's ({unsure[0][:160]})")
+                st["verify"].append(f"datasheet: a person confirms the PDF read is this part's ({unsure[0][:300]})")
                 # person's to confirm, never the opt-in AI hold reviewer's (its LOOKS reads the line above only)
             if filed:                                 # the symbol's pins are the maker's pin-out file's: a person
                 st["verify"].append(f"datasheet: {filed[0]}")   # checks them against the file (the whole line: its

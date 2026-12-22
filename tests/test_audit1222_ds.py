@@ -120,6 +120,43 @@ def test_a_tab_or_a_drain_pad_counts_as_the_thermal_pad():
     assert "thermal pad" not in said(dict(fet, pad_table={"unit": "mm", "pads": held}), row(src_package="8-SIP Exposed Tab, EP"))
 
 
+# ------------------------------------------------------------------ a sheet that only mentions the part (REL-16)
+def sheet_of(*lines, title="ZZ4400 low dropout regulator, OtherMaker"):
+    """The first pages of a regulator's datasheet, these lines below its title."""
+    return ["\n".join((title, "SOT-23-5", *lines, "Input voltage up to 6 V, output current 300 mA")), "Pin functions\n1 OUT\n2 GND\n3 EN\n4 NC\n5 IN",
+            "Package outline SOT-23-5\nDimensions in mm"]
+
+
+def test_a_sheet_that_only_compares_its_part_with_this_one_is_another_parts():
+    from ecadlib import datasheet as D
+    for said in (["Replaces XYZ99 in new designs (check the pinning)"], ["Similar parts: XYZ98, XYZ99, XYZ101"], ["NOT pin compatible with XYZ99"],
+                 ["Similar parts:", "XYZ98", "XYZ99", "XYZ101"], ["Drop-in for XYZ99"], ["For lower noise see XYZ99."],
+                 ["Cross reference", "XYZ99 ZZ4400", "XYZ77 ZZ4401"], ["Second source of the XYZ99", "The XYZ99 needs a larger capacitor than the ZZ4400."]):
+        assert D.mentions_part(sheet_of(*said), "XYZ99") is False, said
+    assert D.only_compared(sheet_of("Replaces XYZ99 in new designs"), "XYZ99") == \
+        " as its own part: it is headed ZZ4400 and says 'Replaces XYZ99 in new designs'"
+
+
+def test_a_family_sheet_that_prints_the_part_plainly_stays_its_datasheet():
+    from ecadlib import datasheet as D
+    for title, *said in (("XYZ99 low dropout regulator", "Replaces XYZ77", "Similar parts: ZZ4400, XYZ99"), ("ZZ4400/XYZ99 regulators", "ZZ4400 replaces XYZ99"),
+                         ("XYZ9x regulators, see also ZZ4400", "For the 3.3 V version see XYZ99"), ("ZZ4400 family", "Ordering", "Part Package Reel", "XYZ99 SOT-23-5 3000"),
+                         ("Low dropout regulator", "Replaces XYZ99")):
+        assert D.mentions_part(sheet_of(*said, title=title), "XYZ99") is True, (title, said)
+    # a wildcard in the title (Microchip's 'PIC18(L)F2X/4XK22') and a sister named there are the family
+    assert D.mentions_part(sheet_of("Compared with PIC18F46K22 devices", title="PIC18(L)F2X/4XK22 data sheet"), "PIC18F46K22-I/PT") is True
+    assert D.mentions_part(sheet_of("XYZ4401 and XYZ4402 are compatible", title="XYZ4401 regulator"), "XYZ4402") is True
+
+
+@lite
+def test_the_part_read_from_a_sheet_that_only_mentions_it_is_held(tmp_path):
+    from tests import test_hold_matrix as HM
+    other = [["ZZ4400 dual op amp", "OtherMaker", "Replaces XAM8002 in new designs"], *HM.SOIC["pdf"][1:]]
+    item, _ = HM.run(HM.merge(HM.SOIC, {"pdf": other}))
+    holds = " | ".join(item.get("hold_reasons") or [])
+    assert item["status"] == "held" and "it is headed ZZ4400 and says 'Replaces XAM8002 in new designs'" in holds, holds
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main

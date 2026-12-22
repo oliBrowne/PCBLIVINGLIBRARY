@@ -5412,7 +5412,10 @@ def mentions_part(texts, mpn, short=False, whole=False):
     text layer in a font that does not read, no part number), never a rejection. short: a few words (a running header), not a page:
     no minimum length of text. whole: the whole MPN only, never a shorter prefix of it (a package document found by
     search: "S13B" of S13B-EH is in every JST series' S13B-xx part, "KBU4" of KBU4A in a tray table).
-    Also True (not short, not whole): the document's part-numbering key spells the part (numbering_key)."""
+    Also True (not short, not whole): the document's part-numbering key spells the part (numbering_key). And False there when
+    the sheet is another part's and only compares that one with this (only_compared)."""
+    if not short and not whole and only_compared(texts, mpn):
+        return False
     main = re.split(r"[#/]", str(mpn or "").strip().upper())[0]                         # #PBF, /NOPB tails off
     base = re.sub(r",\s*\d{3}$", "", main)         # Nexperia / NXP packing code (74LVC1G04GW,125; BAS16,215): the
     #   sheet prints 74LVC1G04GW, never the reel; its 3 digits were taken for the part number's numeric core (2026-11-19).
@@ -5479,6 +5482,40 @@ def mentions_part(texts, mpn, short=False, whole=False):
         if (x in (a, b)) if listed else (lo < hi and lo <= x <= hi):
             return True
     return not short and numbering_key(texts, main) is not None
+
+
+_SPOKEN_OF = re.compile(r"(?i)\b(?:for|see|than|with|the|to|from|of)\s+\W*\Z")         # what stands before a number one only speaks of
+
+
+def only_compared(texts, mpn):
+    """" as its own part: it is headed ZZ4400 and says 'Replaces XYZ99 in new designs'" when a sheet is another part's and
+    names this one beside it only, else "" (audit 2026-12-22, REL-16: another maker's sheet that said so, "Similar parts: XYZ98,
+    XYZ99" or even "NOT pin compatible with XYZ99" was read as XYZ99's, and released). Both must hold: every line that prints the
+    part compares it, lists it with other parts, speaks of it or holds the number alone; and the title (the first lines, the
+    running header) names a part of another family and not this one, its base, a wildcard or a range of it. One plain row
+    ('XYZ99 SOT-23-5 3000') makes it a family's sheet. None of the 305 real sheets of their own part is refused by it."""
+    from . import package_text as PX, pin_text as PT
+    texts = [PX.norm_line(t or "") for t in texts or ()]
+    key, sheet, head = re.sub(r"[^A-Z0-9]", "", str(mpn or "").upper()), PX.Sheet((), mpn), PT._running_head(dict(enumerate(texts, 1)))
+    names, said, other = (lambda t: mentions_part([t], mpn, short=True)), "", ""
+    for i, t in enumerate(texts):
+        lines = [" ".join(x.split()) for x in t.splitlines() if x.strip()]
+        for k, ln in enumerate(lines):
+            top, cross = i == 0 and k < 6 or ln in head, PX._CROSS.search(" ".join(lines[max(0, k - 3):k + 1]))
+            if not names(ln):
+                for _, o in sheet.others(ln) if top and not cross else ():
+                    o = re.sub(r"[^A-Z0-9]", "", o.upper())      # (one of this family: a wildcard, four characters alike)
+                    if "X" in o[1:] and re.search(o.replace("X", "."), key) or any(
+                            o[j:j + 4] in key and re.search(r"\d", o[j:j + 4]) for j in range(len(o) - 3)):
+                        return ""
+                    other = other or o
+                continue
+            before = next((ln[:m.start()] for m in re.finditer(r"\S+", ln) if names(m.group())), "")
+            beside = cross or _SPOKEN_OF.search(before)
+            if not beside and (top or not (sheet.others(ln) or sheet.speaks(ln) or len(ln.split()) == 1)):
+                return ""
+            said = said or ln
+    return f" as its own part: it is headed {other} and says {said[:100]!r}" if said and other else ""
 
 
 # a number as one writes it (numbering_key): a sign, no zero padding it, a decimal point ("0.4", "125.", ".5", "-40")
@@ -6191,7 +6228,8 @@ class PdfStore:
             if said is False and (meta.get("pages") or pdf_pages(data) or 0) > MENTION_BIG:
                 said = mentions_part(DR.page_texts(data, MENTION_DEEP), mpn)
             if said is False:
-                raise DatasheetError(f"the PDF at {meta.get('url') or url} doesn't mention {mpn}")
+                beside = only_compared(DR.page_texts(data, MENTION_PAGES), mpn)
+                raise DatasheetError(f"the PDF at {meta.get('url') or url} doesn't mention {mpn}{beside}")
         return data, meta
 
     def _keep_page(self, url, data, final=None):
@@ -7351,7 +7389,7 @@ class Reader:
                     # ("untold": no text layer, or too little text to tell by. A link's PDF like that is read on the
                     # link's word; this file has only an AI agent's choice behind it. Review 2026-11-23, round 2)
                     prov["unnamed"] = f"{prov['local']} saved by your assistant (datasheet/assistant/pdfs) " + (
-                        f"doesn't mention {mpn or part}" if bad[0] == "unnamed" else
+                        f"doesn't mention {mpn or part}{bad[1] or ''}" if bad[0] == "unnamed" else
                         f"has no text to tell by that it is {mpn or part}'s (a scan?)")
         note = folder_problem(self.cfg.get("folder")) if data is None else None
         tries = [(v, w) for u, w in urls for v in dict.fromkeys((u, api_url(u)))] if data is None else []
@@ -7498,7 +7536,7 @@ class Reader:
     @staticmethod
     def _not_this_part(data, mpn):
         """PdfStore.fetch's test of a downloaded PDF, for a file taken on its name: ("other", why) for a notice or a
-        certificate (not_a_datasheet), ("unnamed", None) when its first pages do not name the part (mentions_part says
+        certificate (not_a_datasheet), ("unnamed", only_compared) when its first pages do not name the part (mentions_part says
         False), ("untold", None) when it cannot be told (no text layer, text that does not read, a part number too
         short to look for: the file is not refused, as a download is not, but the caller says so), None when they name
         it."""
@@ -7510,9 +7548,10 @@ class Reader:
             said = mentions_part(DR.page_texts(data, MENTION_PAGES), mpn)
             if said is False and (pdf_pages(data) or 0) > MENTION_BIG:
                 said = mentions_part(DR.page_texts(data, MENTION_DEEP), mpn)
+            beside = only_compared(DR.page_texts(data, MENTION_PAGES), mpn) if said is False else ""
         except Exception:                             # a PDF whose text does not read: it cannot be told
             return "untold", None
-        return None if said else ("unnamed", None) if said is False else ("untold", None)
+        return None if said else ("unnamed", beside or None) if said is False else ("untold", None)
 
     def _folder_pdf(self, part, urls, kinds, attempts, folder=None):
         """The part's PDF from the [datasheet] folder (or `folder`: the assistant's pdfs folder) when a file there is
