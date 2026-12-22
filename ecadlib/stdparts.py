@@ -2676,6 +2676,10 @@ OTHER_FORM = re.compile(r"(?i)\b(?:pre-?)?(?:formed|bent|kinked|staggered|offset
                         r"\blong\s*body\b|\bflat[- ]?leads?\b")
 
 
+# ... and in a sentence, where 'offset' is a voltage: 'NPN TO-92 formed lead ammo pack' (audit 2026-12-21, REL-13)
+FORMED = re.compile(r"(?i)\b(?:pre-?)?(?:formed|bent|kinked)[- ]+leads?\b|\bleads?[- ]+form(?:ed|ing)?\b")
+
+
 def other_form(text):
     """The words of a part search's case that say the leads or the body are not the plain outline's, or None ('TO-226-3,
     TO-92-3 (TO-226AA) (Formed Leads)' -> 'Formed'). Such a listing neither names nor confirms the plain land."""

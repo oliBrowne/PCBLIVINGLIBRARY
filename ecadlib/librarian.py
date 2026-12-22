@@ -2421,8 +2421,13 @@ def package_unconfirmed(st, item, ln, row, kind, pdf=None, unnumbered=False):
     built = str((st.get("maker_land_from") or {}).get("source") or "" if read else src).split(":")[-1]
     said = "" if row.get("src_several") or easyeda_case(row) else str(row.get("src_package_said") or "")
     form = SP.not_plain_land(said, built) if said else None
+    who = f"the part search's listing of {mpn}"
+    if not form and built.startswith("TO-92") and "Wide" not in built:       # the case alone may not say it, the words beside do
+        who, said = next(((w, str(t)) for w, t in ((who, row.get("src_description")), ("the BOM description", ln.get("description")),
+                                                   ("the BOM footprint", ln.get("footprint"))) if SP.FORMED.search(str(t or ""))), (who, ""))
+        form = "formed leads" if said else None
     if form and not any(repr(said[:60]) in str(v) for v in st.get("verify") or []):     # (else package_clash quotes it)
-        return (f"package: the part search's listing of {mpn} says {form} ({said!r}), which is not the land built "
+        return (f"package: {who} says {form} ({said[:80]!r}), which is not the land built "
                 f"({src}): compare the land with the datasheet, then pick the right footprint or release the part yourself")
     diode = kind in ("D", "LED") or built.startswith("D_")
     dk = "D" if diode else kind
@@ -3309,6 +3314,7 @@ class Run:
         connected under a port pin's own name ('NC/PA9') holds with no PDF. Nothing found, no PDF, a table that is not
         read: as before. A symbol a person picked, and one variant_agrees confirmed against the PDF, are not asked."""
         from . import symbol_check as SC
+        from .release_check import _filled
         rec = st.get("symbol") or {}
         ref = str(rec.get("source") or "")
         if not ref.startswith("kicad:") or ref.startswith("kicad:Device:") or rec.get("chosen") or rec.get("chosen_by"):
@@ -3325,6 +3331,12 @@ class Run:
                 if not any(t.startswith(f"kicad: {ref} for ") and " confirmed: " in t for t in st["tried"]):
                     st["tried"].append(f"kicad: {ref}: not compared with the datasheet: it names fewer than {SC.LEAST} "
                                        "pins, too few to know its pin table by")
+                    theirs, ours = st.get("sym_maker") or "", str(ln.get("manufacturer") or row.get("src_manufacturer") or "")
+                    said = (f"pins: KiCad drew {ref.split(':')[-1]} after {theirs}'s part and this one is {ours.strip()}'s: nothing "
+                            "compared their pin order, which makers of one number nearly always share")
+                    if theirs and _filled(ours) and len(pins) > 2 and not P.same_maker(theirs, ours) and \
+                            said not in st.setdefault("review", []):
+                        st["review"].append(said)      # (audit 2026-12-21, P8: a remark; a hold would stop right parts only)
                 return                                 # (or confirmed against the PDF already)
             data, link = self.check_only_pdf(item, ln, row, st, mpn)
             if not data:

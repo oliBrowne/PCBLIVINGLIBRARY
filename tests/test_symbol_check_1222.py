@@ -296,3 +296,21 @@ def test_too_few_names_to_compare_is_said(tmp_path, monkeypatch):
     monkeypatch.setattr(L.K, "load_symbol", lambda ref, http, **k: (_chain(_pins(G070_PINS[:3])), ref))
     st = _ask(run, "X1ABC", "https://example.com/x.pdf")
     assert not asked and "too few to know its pin table by" in st["tried"][-1], st
+
+
+def test_a_three_pin_symbol_drawn_after_another_makers_part_says_so(tmp_path):
+    # audit 2026-12-21, P8: Nexperia's 2N7002 went out with the pin order of onsemi's and no word about it
+    run = L.Run.__new__(L.Run)
+    run.http = None
+    keep, L.K.load_symbol = L.K.load_symbol, lambda ref, http, **k: (_chain(_pins(G070_PINS[:3])), ref)
+    try:
+        def ask(ours, theirs="onsemi", listed=""):
+            st = {"symbol": {"source": "kicad:Transistor_FET:2N7002"}, "sym_maker": theirs, "tried": [], "verify": [], "review": []}
+            run.library_symbol_check(st, {"parameters": []}, {"manufacturer": ours}, {"src_manufacturer": listed})
+            assert not st["verify"], st
+            return st["review"]
+        assert ask("Nexperia") == ["pins: KiCad drew 2N7002 after onsemi's part and this one is Nexperia's: nothing compared "
+                                   "their pin order, which makers of one number nearly always share"]
+        assert ask("", listed="JSCJ") and not ask("onsemi") and not ask("ON Semiconductor") and not ask("") and not ask("Nexperia", theirs="")
+    finally:
+        L.K.load_symbol = keep

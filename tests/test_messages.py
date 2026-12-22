@@ -266,6 +266,8 @@ EXAMPLES = {
                                   "between the outer ones) can be compared with",
     "librarian.own_land_not_compared": "footprint: your own footprint MYCONN was not compared with a standard package: neither the "
                                        "BOM line, the part search nor the part number names one that ecadlib has a land for",
+    "librarian.pins_other_maker": "pins: KiCad drew 2N7002 after onsemi's part and this one is Nexperia's: nothing compared their pin "
+                                  "order, which makers of one number nearly always share",
     "librarian.own_direction_unchecked": "footprint: the direction was not checked: your own symbol calls pin 1 A and pin 2 K, and your "
                                          "own footprint MY_SMA shows no mark of either end that ecadlib can read",
     "librarian.read_land_clash": "footprint: the land built is MSOP-8_3x3mm_P0.65mm but this part's datasheet read gives "
@@ -547,7 +549,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 58, "datasheet.py": 13,
+    "librarian.py": 59, "datasheet.py": 13,
 }
 
 

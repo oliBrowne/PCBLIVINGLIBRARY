@@ -225,12 +225,12 @@ def test_a_listing_with_formed_leads_names_no_plain_land():
 
 
 def test_a_land_the_listing_contradicts_waits_for_a_person():
-    def ask(said, land, **row):
+    def ask(said, land, line=None, **row):
         lib = "Package_TO_SOT_THT" if "92" in land else "Package_TO_SOT_SMD"
         st = {"footprint": {"source": f"standard:{lib}:{land}"}, "symbol": {"source": "kicad:X:Y"}, "verify": [], "tried": [],
               "kicad_pair": True}
         item = {"parameters": [{"name": "Manufacturer Part Number", "value": "KSP99ATA"}], "footprint": {}}
-        return L.package_unconfirmed(st, item, {}, dict({"src_package_said": said, "src_description": "TRANS TO92"}, **row), "Q")
+        return L.package_unconfirmed(st, item, line or {}, dict({"src_package_said": said, "src_description": "TRANS TO92"}, **row), "Q")
     assert "formed" in ask(FORMED, "TO-92_Inline")
     assert "3 leads beside the tab" in ask("TO-252-4, DPAK (3 Leads + Tab)", "TO-252-2")       # REL-13b
     assert ask(FORMED, "TO-92_Inline_Wide") is None                                             # KiCad's land for them
@@ -238,6 +238,13 @@ def test_a_land_the_listing_contradicts_waits_for_a_person():
     assert ask("TO-252-3, DPAK (2 Leads + Tab), SC-63", "TO-252-3_TabPin2") is None             # a pad to spare
     assert ask("", "TO-92_Inline") is None
     assert ask(FORMED, "TO-92_Inline", src_several="yes") is None                               # nobody's listing
+    # the case is plain and the words beside it are not
+    loose = "TRANS NPN 40V TO92-3 formed lead ammo pack"
+    assert "listing of KSP99ATA says formed leads" in ask("", "TO-92_Inline", src_description=loose)
+    assert "the BOM description says formed leads" in ask("", "TO-92_Inline", line={"description": loose})
+    assert "the BOM footprint says formed leads" in ask("", "TO-92_Inline", line={"footprint": "TO-92 (Formed Leads)"})
+    assert ask("", "TO-92_Inline_Wide", src_description=loose) is None and ask("", "TO-252-2", src_description=loose) is None
+    assert ask("", "TO-92_Inline", src_description="IC VREF LOW OFFSET TO92-3, lead free") is None
 
 
 # ---------------------------------------------------------------- REL-18: a land read from the bottom view

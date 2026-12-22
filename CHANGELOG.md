@@ -773,6 +773,14 @@ a minor release may change command-line options and file formats.
 - 10nH on a coil whose number says 10 uH is held (SRN4018-100M). So is a mounting hole, fiducial or test point whose Value
   names another size than its footprint: M3 on `MountingHole_2.2mm_M2`.
 - `NC` behind a resistor's, capacitor's or coil's value ("10uF / 25V NC") is no part of the value.
+- A TO-92 part is held on the straight-lead footprint when its description says "formed leads", not only when its case does.
+- When KiCad drew a three-pin symbol after one maker's part and yours is another's, a review line says that nothing compared
+  the pin order.
+- `ecadlib footprint gen` and the web preview build the pads from a printed outer span or inner gap. Before, they drew standard
+  pads and said nothing. A land with a number missing now gets a warning.
+- The pin-1 mark points at pad 1 when the leads are on the right and the tab is on the left. Before, it lay on pad 2 and the
+  part was held.
+- `ecadlib` alone lists the commands in eight groups, with `ecadlib librarian` near the top.
 - Another maker's part with the same digits is another part: a sheet of the ZZ8002 that says "replaces XAM8002" is not the
   XAM8002's. A sheet that covers the part's own family ("SS32 THRU SS320", "ATtiny1614/1616/1617") is its own again.
 - ESOP-8, HSOP-8 and "with thermal pad" ask for the thermal pad, and "without exposed pad" does not.

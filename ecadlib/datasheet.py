@@ -23,6 +23,7 @@ from pathlib import Path
 import requests
 
 from . import altium_lib as AL, footprint_gen as F
+from .footprint_gen import land_spans
 from . import httpcache as H
 from .fsutil import build_record, plain_stem as _plain_stem, write_text_atomic
 from .kicad_index import norm_mpn
@@ -1521,46 +1522,6 @@ def _drop_nulls(v):
     if isinstance(v, dict):
         return {k: _drop_nulls(x) for k, x in v.items() if x is not None}
     return [_drop_nulls(x) for x in v] if isinstance(v, list) else v
-
-
-# A land drawn with its outer span (Z, Y1) or inner gap (G) across the pad rows and no centre-to-centre C (2026-12-12,
-# free batch: FUSB302 MLP-14 span 2.43 with 0.58 pads, AP63205 TSOT-26 Y1 3.199, M24512 TSSOP8 7.0): the read copies
-# it as printed and pad_center is worked out here, so a read that did the sum and one that left the land out agree.
-LAND_SPANS = (("pad_center", "pad_outer_span", "pad_inner_gap"), ("pad_center_y", "pad_outer_span_y", "pad_inner_gap_y"))
-SPAN_TOL = 0.05                                       # mm: C/2 and a span's (Z - L)/2 as printed to 0.01 .. 0.05
-
-
-def land_spans(land, review):
-    """land with pad_center (pad_center_y) worked out from pad_outer_span (_y) or pad_inner_gap (_y) and pad_length
-    when the read gave no pad_center: (span - pad_length) / 2, (gap + pad_length) / 2. A pad_center given is kept;
-    a span that puts the pads elsewhere is a review line. Nothing is worked out without pad_length."""
-    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
-    if not isinstance(land, dict) or not num(land.get("pad_length")):
-        return land
-    ll, land = land["pad_length"], dict(land)
-    for ck, span, gap in LAND_SPANS:
-        got = [(k, land[k], round((land[k] - ll) / 2 if k == span else (land[k] + ll) / 2, 4))
-               for k in (span, gap) if num(land.get(k))]
-        bad = [g for g in got if g[0] == span and g[2] <= ll / 2]
-        for k, v, _ in bad:                           # 2 x pad_length or less: the rows would meet (C read as Z?)
-            review.append(f"land pattern: {k} {v:g} mm with pad_length {ll:g} mm leaves no room between the pad rows; "
-                          f"is {v:g} the centre-to-centre distance (C), not the outer edge to outer edge?")
-        got = [g for g in got if g not in bad]
-        if not got:
-            continue
-        if num(land.get(ck)):
-            ref, what = land[ck], f"{ck} {land[ck]:g} mm"
-        else:
-            land[ck] = ref = got[0][2]
-            what = f"{ck} {ref:g} mm (from {got[0][0]})"
-            sign = "-" if got[0][0] == span else "+"
-            review.append(f"land: {ck} {ref:g} mm worked out from {got[0][0]} {got[0][1]:g} mm and pad_length {ll:g} mm "
-                          f"(({got[0][0]} {sign} pad_length) / 2)")
-        for k, v, c in got:
-            if abs(c - ref) > SPAN_TOL + 1e-9:
-                review.append(f"land pattern: {what} but {k} {v:g} mm with pad_length {ll:g} mm puts the pad centres at "
-                              f"{c:g} mm; {ck} kept: check which the land drawing prints")
-    return land
 
 
 def to_spec(pkg, part, datasheet, model, offset, review):

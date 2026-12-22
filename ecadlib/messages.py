@@ -300,6 +300,10 @@ CODES = {
                                         "description to have it compared.",
                                         [r"^footprint: your own footprint (?P<have>.+?) was not compared with a standard "
                                          r"package"]),
+    "librarian.pins_other_maker": ("KiCad drew this symbol after {theirs}'s part and yours is {ours}'s. Nothing compared their pin "
+                                   "order, which makers of one number nearly always share.",
+                                   "Look at the pin table in {ours}'s datasheet before you order boards.",
+                                   [r"^pins: KiCad drew .+? after (?P<theirs>.+?)'s part and this one is (?P<ours>.+?)'s: "]),
     "librarian.own_direction_unchecked": ("Which way round this part sits was not checked: {detail}.",
                                           "Compare the symbol's ends and the footprint's pad 1 with the datasheet once; a line on "
                                           "the cathode's side of the footprint's silkscreen lets ecadlib do it.",
@@ -331,12 +335,11 @@ CODES = {
                                       "yourself.",
                                       [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
                                        r"\(its (?P<said>.+?); land built: "]),
-    "librarian.package_not_plain": ("The part search's listing of {mpn} says {said}, but the footprint built ({land}) "
-                                    "is the plain one.",
+    "librarian.package_not_plain": ("{who} says {said}, but the footprint built ({land}) is the plain one.",
                                     "Compare the footprint with the datasheet, then pick the right one or release the "
                                     "part yourself.",
-                                    [r"^(?:verify: )?package: the part search's listing of (?P<mpn>.+?) says (?P<said>.+?) "
-                                     r"\(.+\), which is not the land built \((?P<land>.+?)\):"]),
+                                    [r"^(?:verify: )?package: (?P<who>the part search's listing of .+?|the BOM (?:description|footprint)) "
+                                     r"says (?P<said>.+?) \(.+\), which is not the land built \((?P<land>.+?)\):"]),
     "librarian.land_kind_clash": ("The part is filed under {cat}, but its footprint {land} is for another kind of part.",
                                   "Check which part the BOM line is, then fix its value, description or footprint.",
                                   [r"^(?:verify: )?footprint: the part is filed under (?P<cat>\w+) but the land built "
