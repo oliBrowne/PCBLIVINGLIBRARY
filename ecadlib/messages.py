@@ -313,6 +313,12 @@ CODES = {
                                       "yourself.",
                                       [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
                                        r"\(its (?P<said>.+?); land built: "]),
+    "librarian.package_not_plain": ("The part search's listing of {mpn} says {said}, but the footprint built ({land}) "
+                                    "is the plain one.",
+                                    "Compare the footprint with the datasheet, then pick the right one or release the "
+                                    "part yourself.",
+                                    [r"^(?:verify: )?package: the part search's listing of (?P<mpn>.+?) says (?P<said>.+?) "
+                                     r"\(.+\), which is not the land built \((?P<land>.+?)\):"]),
     "librarian.land_kind_clash": ("The part is filed under {cat}, but its footprint {land} is for another kind of part.",
                                   "Check which part the BOM line is, then fix its value, description or footprint.",
                                   [r"^(?:verify: )?footprint: the part is filed under (?P<cat>\w+) but the land built "
@@ -427,6 +433,12 @@ CODES = {
     "librarian.sensor_kind": ("It is not clear which kind of thermistor or varistor this is: {detail}.",
                               "Check which part it is in the datasheet, then fix the BOM line's description or part number.",
                               [r"^(?:verify: )?part kind: (?P<detail>.+?): check which part it is"]),
+    # a two-pin polarized part: which end is which (footprint_rules.positive_pin, librarian.polarity_unmarked)
+    "footprint.polarity": ("The polarity of this part is not safe: {detail}.",
+                           "Compare the anode / cathode (+ / -) pins and the footprint's polarity mark with the datasheet, "
+                           "then fix the symbol or the footprint.",
+                           [r"^footprint: pinmap: (?P<detail>.+)", r"^footprint: polarity: (?P<detail>.+)",
+                            r"^(?:verify: )?polarity: (?P<detail>.+)"]),
     "footprint.other": ("The footprint check found a problem: {detail}.",
                         "Compare the footprint with the datasheet, then fix it or release anyway.",
                         [r"^footprint: (?P<detail>.+)"]),
@@ -697,6 +709,17 @@ CODES = {
                               "it was left out of the symbol, as KiCad's symbol does.",
                               "Check in the datasheet that pin {pin} is a cut lead and not connected.",
                               [r"symbol: pin (?P<pin>\S+) \(N\.C\., the cut lead\) left out"]),
+    "datasheet.fuse_symbol": ("The datasheet numbers no pins for this fuse, so the generic {sym} symbol was used. A fuse has "
+                              "no polarity, so pins 1 and 2 on the land's two separate pads are right either way round. The "
+                              "BOM's designator and the part search's description both call the part a fuse.",
+                              "Check the part is a plain two-terminal fuse (not a holder, a clip or a part with a third "
+                              "terminal).",
+                              [r"symbol: the generic (?P<sym>Fuse|Polyfuse) symbol \(the datasheet numbers no pins"]),
+    "datasheet.fuse_pads_numbered": ("The datasheet numbers neither pad of this two-pad fuse, so they were numbered 1 and 2. A "
+                                     "fuse has no polarity, so either way round is the same part. The BOM's designator and "
+                                     "the part search's description both call the part a fuse.",
+                                     "Check the part is a plain two-terminal fuse.",
+                                     [r"pad numbers: the drawing numbers neither pad of this two-pad part"]),
     "symbol.unknown_pin_type": ("The datasheet gives pin types ecadlib does not know ({pins}), so those pins were drawn as "
                                 "passive, which KiCad's ERC and Altium's checks treat as anything goes.",
                                 "Set each listed pin's electrical type in the symbol (input, output, power ...) from the datasheet.",
@@ -778,6 +801,15 @@ CODES = {
     "bom.fix_line": ("{line} to be corrected: {detail}.", "Correct the BOM line, then run again.",
                      [_LINE + r": (?P<detail>.+?)\.?$", r"^verify: (?P<detail>BOM lines? .+?|.+; (?:fix the BOM|write it "
                       r"in the description).*?)\.?$"]),
+    # the shared store, removed on 2026-12-15 (release_check.store_holds; and any note an older ecadlib wrote about it)
+    "store.removed": ("This part came from the shared store of checked parts, or was released because a store record "
+                      "agreed with it, and ecadlib no longer has the store, so nobody can tell whether that record was "
+                      "withdrawn.",
+                      "Build the part again (`ecadlib librarian BOM --refresh PART`), or check it against the datasheet "
+                      "and release it yourself.",
+                      [r"^(?:verify: )?(?:this part (?:came from the shared store|was released because a shared store "
+                       r"record agreed with it)|shared store\b|footprint: the BOM names \S+(?: \(\d+ pins\))? but the "
+                       r"shared store's record)"]),
     # any other `verify` note, after the specific ones above (some of them come as verify notes too)
     "change.bom_edited": ("The BOM line of this released part changed ({said}), and this run could not build it again.",
                           "Read its datasheet (Read with AI, or run again with a key), or put the BOM line back. The released "

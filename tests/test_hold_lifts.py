@@ -1,18 +1,21 @@
 """The checks that LIFT a hold, each run for real to its yes with a right input and to its no with a wrong one: a part that
 a person would have looked at is released on their word alone. They read the maker's PDF (its words and where they stand:
 land_text, pin_text) or compare two lands. The PDFs are made here from the words of real drawings
-(tests/fixtures/placed_text.json). The whole way through the librarian is in tests/test_hold_matrix.py.
+(tests/fixtures/placed_text.json) and, for a land, with its lines (tests/land_draw.py). The whole way through the
+librarian is in tests/test_hold_matrix.py.
     python3 -m tests.run_all test_hold_lifts"""
 import tempfile
 from pathlib import Path
 from unittest import mock
 
 from ecadlib import footprint_gen as F, kicad_import as K, land_text as LT, librarian as L, rules as RU, stdparts as SP
-from tests.test_hold_matrix import SRP, SRP_PADS, kicad_land, order, pdf, printed
+from tests import land_draw as LD
+from tests.test_hold_matrix import SRP, SRP_PADS, drawn_land, kicad_land, order, pdf, printed
 
-# part: its body, and the land its drawing shows: overall length, gap between the pads, pad width
-LANDS = {"IHLP1616BZER2R2M11": ((4.45, 4.06), 5.639, 1.930, 2.286), "SRP4020-2R2M": ((4.4, 4.2), 6.0, 2.2, 1.5),
-         "SRP7030-2R2M": ((7.3, 6.6), 8.7, 3.7, 3.5)}
+# part: its body, the land its drawing shows (overall length, gap between the pads, pad width), and that drawing
+LANDS = {"IHLP1616BZER2R2M11": ((4.45, 4.06), 5.639, 1.930, 2.286, LD.ihlp1616),
+         "SRP4020-2R2M": ((4.4, 4.2), 6.0, 2.2, 1.5, LD.srp4020),
+         "SRP7030-2R2M": ((7.3, 6.6), 8.7, 3.7, 3.5, lambda: LD.land_sheet(2.5, 3.5, 3.7, show=("span", "gap", "pad width"))[0])}
 
 
 class Run(L.Run):
@@ -46,17 +49,21 @@ def test_a_pdfs_words_are_read_where_they_stand():
         assert read(b"no PDF") == {}
 
 
-def test_only_the_land_the_pdf_prints_is_confirmed():
-    for part, (body, span, gap, width) in LANDS.items():
-        right, sheet = ((span - gap) / 2, width, (span + gap) / 2), pdf(printed(part))
+def test_only_the_land_the_pdf_draws_is_confirmed():
+    for part, (body, span, gap, width, draw) in LANDS.items():
+        right, sheet = ((span - gap) / 2, width, (span + gap) / 2), drawn_land(part, draw())
         wrong = {"the gap read as the pad length": (gap, width, span - gap), "the pads turned": (width, right[0], right[2]),
                  "a pad 0.3 mm longer": (right[0] + 0.3, width, right[2]), "a pad 0.1 mm wider": (right[0], width + 0.1, right[2]),
                  "the pads 0.1 mm further out": (right[0], width, right[2] + 0.1)}
+        v = LT.check_pdf(sheet, spec(body, right), part)
+        assert v["status"] == "agreed" and v["page"] == 1, (part, v)
+        for what, pad in wrong.items():
+            assert LT.check_pdf(sheet, spec(body, pad), part)["status"] == "unchecked", (part, what)
+        # the drawing's lines say which number is which size: the numbers alone confirm no read, the right one either
+        # (2026-12-07: they had confirmed a read that took the gap for the pad length)
+        assert LT.check(LT._pypdf_runs(sheet), spec(body, right), part)["status"] == "unchecked", part
         for how in (LT.check_pdf, lambda sheet, *a: LT.check(LT._pypdf_runs(sheet), *a)):
-            v = how(sheet, spec(body, right), part)
-            assert v["status"] == "agreed" and v["page"] == 1, (part, v)
-            for what, pad in wrong.items():
-                assert how(sheet, spec(body, pad), part)["status"] == "unchecked", (part, what)
+            assert how(pdf(printed(part)), spec(body, right), part)["status"] == "unchecked", part
         assert LT.check_pdf(pdf([[f"{part} data sheet"]]), spec(body, right), part)["status"] == "unchecked", part
     assert LT.check_pdf(None, spec(body, right), part)["status"] == "unchecked"
 

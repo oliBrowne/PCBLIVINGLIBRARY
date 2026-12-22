@@ -58,10 +58,46 @@ REQUIRED = ["Manufacturer", "Manufacturer Part Number"]
 UNFIXABLE = ("files",)                         # rules --allow cannot override
 
 
+# A half that an ecadlib of 23 November to 15 December 2026 built from the shared store of checked parts, and a part it
+# released because a store record agreed with it (store_check). No release had the store and it is gone, so nothing can
+# check whether that record was withdrawn: such a part of an old plan waits for a person (store_holds)
+STORE_SOURCE = re.compile(r"store:[0-9a-f]{32}@r\d+")
+STORE_GONE = ("this part came from the shared store, which ecadlib no longer has (removed on 2026-12-15), so nothing can "
+              "check whether its record was withdrawn: build it again (`ecadlib librarian BOM --refresh PART`) or check it "
+              "against the datasheet and release it yourself")
+STORE_LIFTED = ("this part was released because a shared store record agreed with it, and ecadlib no longer has the "
+                "shared store (removed on 2026-12-15): the holds it lifted are back; build it again or check it against "
+                "the datasheet and release it yourself")
+
+
+def _built_from(item, half):
+    """The source of a plan item's half; for one built from a store record, what that record was made from, when the
+    item's `store` block names it (kicad:Lib:Name, standard:..., easyeda:C123)."""
+    src, store = item.get("source"), item.get("store")
+    s = str((src if isinstance(src, dict) else {}).get(half) or "")
+    made = store.get(half) if isinstance(store, dict) else None
+    return made if STORE_SOURCE.fullmatch(s) and isinstance(made, str) and made else s
+
+
+def store_holds(item):
+    """The `verify` notes of a part that owes the removed store: [] for any other part. The texts never change, so a
+    person's --allow keeps covering them."""
+    src, out, sc = item.get("source"), [], item.get("store_check")
+    if isinstance(src, dict) and any(STORE_SOURCE.fullmatch(str(src.get(h) or "")) for h in ("symbol", "footprint")):
+        out.append(STORE_GONE)
+    if isinstance(sc, dict) and sc.get("result") == "agreed" and sc.get("lifted") and not sc.get("revoked"):
+        out += [str(v) for v in (sc["lifted"] if isinstance(sc["lifted"], list) else [sc["lifted"]])] + [STORE_LIFTED]
+    return out
+
+
 def chip_size_problem(item):
     """R-BF-1: the built chip land's size vs the size the MPN encodes (stdparts.mpn_size) -> a message, or None.
     The land is the one the footprint source names (standard / kicad / local: ...R_0402_1005Metric); a land read from
-    the part's own datasheet or EasyEDA page has no size in its name and is not compared."""
+    the part's own datasheet or EasyEDA page has no size in its name and is not compared, but for a fuse's land read
+    from its datasheet with the generic two-pin symbol in place of a pin list (librarian.two_pad_symbol): nothing but
+    the read and the PDF's own printed land numbers stands behind it, so a size or a leaded mount its part number
+    encodes holds it, as it cannot be compared (review 2026-12-07: 0468003.NR, a 1206, and MF-R300, a radial PTC,
+    were released on a read's land of another size or mount)."""
     from . import stdparts as SP
     par = {p.get("name"): p.get("value", "") for p in item.get("parameters") or [] if isinstance(p, dict)}
     mpn = str(par.get("Manufacturer Part Number") or "")
@@ -69,8 +105,16 @@ def chip_size_problem(item):
     tht = not size and SP.mpn_mount(mpn, str(par.get("Manufacturer") or ""))   # not used: round 2 of the 2026-11-23
     if not size and not tht:                                                    # review)
         return None
-    src = str((item.get("source") or {}).get("footprint") or "")
-    if src.split(":")[0] in ("datasheet", "easyeda"):   # the part's own land: a URL / an LCSC number, no size
+    src, sym = _built_from(item, "footprint"), _built_from(item, "symbol")
+    if src.split(":")[0] == "datasheet" and sym in ("standard:Fuse", "standard:Polyfuse"):
+        if tht:
+            return (f"mount: MPN {mpn} is a through-hole (leaded) part but its footprint was built from the datasheet read "
+                    f"as two SMD pads (with the generic {sym.split(':')[-1]} symbol): the read and the part number "
+                    "disagree; check the datasheet and the BOM line")
+        return (f"chip size: MPN {mpn} is a {size} {kind or 'part'} but its footprint was built from the datasheet read "
+                f"(with the generic {sym.split(':')[-1]} symbol), which names no size to compare it with: check the land "
+                f"against a {size} before releasing the part")
+    if src.split(":")[0] in ("datasheet", "easyeda", "store"):   # the part's own land: a URL / an LCSC number, no size
         return None
     fp = item.get("footprint") or {}
     names = [src.split(":")[-1]] if src else [str(fp.get("kicad") or ""), str(fp.get("ref") or "")]
@@ -358,7 +402,8 @@ DOUBTS = (("symbol", "kicad:", re.compile(r"symbol (\S+) matched by .*check")),
           ("symbol", "standard:", re.compile(r"symbol pinout (\S+) from the .+ family table")),
           # librarian.package_unconfirmed: the land the BOM named, built with nothing else to confirm it (its source
           # whole, so the note goes once a person picks another footprint)
-          ("footprint", "", re.compile(r"package: only this BOM says which package .+? has \(its .+; land built: (.+?)\) and ")))
+          ("footprint", "", re.compile(r"package: only this BOM says which package .+? has \(its .+; land built: (.+?)\) and ")),
+          ("footprint", "", re.compile(r"package: the part search's listing of .+? says .+, which is not the land built \((.+?)\):")))
 
 
 def _doubt(note):
@@ -372,13 +417,13 @@ def _doubt(note):
 
 def doubts(item):
     """The `verify` notes that hold the item: its own, plus the doubtful-source notes an older ecadlib left in
-    librarian.review (DOUBTS) while that half still comes from that kind of source."""
+    librarian.review (DOUBTS) while that half still comes from that kind of source, plus store_holds."""
     src, out = item.get("source") or {}, [str(v) for v in item.get("verify") or []]
     for r in (item.get("librarian") or {}).get("review") or []:
         d = _doubt(r)
         if d and str(r) not in out and any(str(src.get(h) or "").startswith(d[1]) for h in d[0]):
             out.append(str(r))
-    return out
+    return out + [v for v in store_holds(item) if v not in out]
 
 
 _RECORD = {}                                 # {librarian_state.json path: ((mtime, size), state)}
@@ -435,7 +480,8 @@ def clear_doubts(entry, src, halves):
 
 
 NUMBERING_WARN = re.compile(r"numbering doubles back|is not the top-left pad")
-GENERATED_FP = ("datasheet:", "standard:")   # ecadlib's own generator (a datasheet read, pad table, standard family)
+GENERATED_FP = ("datasheet:", "standard:",   # ecadlib's own generator (a datasheet read, pad table, standard family),
+                "store:")                    # and an old store record's drawing, which came from a download
 
 
 def _row_reversed(po):
@@ -734,8 +780,10 @@ def _check_item(item, base=".", rules=None):
             (add("footprint", f"{rule}: {msg}") if hard else warns.append(f"{lvl} {rule}: {msg}"))
         if kmod and text is not None:          # the rule book (footprint_rules): naming, layers, type, pin map ...
             try:
+                # the part's copy of a library land carries the part's name: the land's own name (source) says its convention
                 own = dict(item["source"], pair=(item.get("librarian") or {}).get("kicad_pair")) if item.get("source") else None
                 book = FR.check(text, filename=kmod.name, symbol_pins=pin_names if syms else None, geometry=False,
+                                device=FR.polar_device(item.get("description"), item.get("folder")),
                                 source=own)            # (`altium365 plan` on a folder: none)
             except Exception as e:             # a rule-book crash must not hide the other rules, nor pass the part
                 book = []
@@ -745,7 +793,10 @@ def _check_item(item, base=".", rules=None):
                     continue                   # the pins rule above already compares the Altium symbol and footprint
                 if fps and msg.startswith("in the Altium export"):
                     continue                   # the PcbLib itself is checked below
-                hard = lvl == "error" and (rule == "pinmap" or (not kicad_lib and rule in FR.RELEASE_HOLDS))
+                if FR.UNMARKED in msg and any(str(v).startswith("polarity: ") for v in item.get("verify") or ()):
+                    continue                   # the datasheet read's own hold says it (librarian.polarity_unmarked)
+                hard = lvl == "error" and (rule == "pinmap" or (not kicad_lib and rule in FR.RELEASE_HOLDS) or
+                                           (msg.startswith(FR.UNMARKED) and not src.startswith("local:")))
                 (add("footprint", f"{rule}: {msg}") if hard else warns.append(f"{lvl} {rule}: {msg}"))
     if not kmod and fps:
         mf, mw = _pcblib_minimal(fps[0], pin_names, RU.layer_id(rules["layers"]["courtyard"]), pin1)

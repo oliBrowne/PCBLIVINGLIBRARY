@@ -5,7 +5,7 @@ import copy
 
 from ecadlib import ai_review as AR, crosscheck as CC, datasheet as D, librarian as L, mpn_decode as MD, \
     pin_drawing as PD, pin_text as PT, stdparts as SP
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, no_scan
 
 QUIET = lambda *a, **k: None
 HEAD = "Designator,Qty,Value,Footprint,MPN,Manufacturer,Description\n"
@@ -333,6 +333,7 @@ def test_a_read_whose_checks_raise_is_held_by_fill_plan(tmp_path, monkeypatch):
 
 
 @lite
+@no_scan
 def test_a_read_whose_checks_run_and_agree_is_still_released_in_every_pass(tmp_path, monkeypatch):
     monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: {"status": "agreed", "pins": 5, "page": 3, "where": "pin table"})
     for k, stub in enumerate((_now, _batch)):
@@ -581,6 +582,7 @@ def test_a_read_made_through_the_api_keeps_the_one_look_the_ai_reviewer_may_take
 
 
 @lite
+@no_scan
 def test_a_read_your_assistant_made_that_the_pdf_text_confirms_is_still_released(tmp_path, monkeypatch):
     # #310's win-back: the land agrees with the standard table the BOM's package names and every pin with the PDF's
     # own text layer (no model in either): nothing waits for a person, so the R4 hold is not given

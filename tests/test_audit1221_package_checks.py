@@ -522,10 +522,10 @@ def test_an_array_or_a_four_terminal_part_is_never_confirmed_as_a_plain_chip():
         assert not _confirms(land, src_description=desc) and not _confirms(land, src_package=size, src_description=desc), desc
     for land, desc in PLAIN:
         assert _confirms(land, src_description=desc), desc
-        assert not _confirms(land, src_description=desc, src_package_refused="1206 (3216 Metric), 4 PC Pad"), desc
+        assert not _confirms(land, src_description=desc, src_package_said="1206 (3216 Metric), 4 PC Pad"), desc
     st, item, ln = {"kind": "R"}, _item("RC1206FR-0710KL", "Yageo", "Resistors"), {"manufacturer": "Yageo"}
     for row, want in (({}, True), ({"src_description": "RES 10K OHM 1% 1/4W 1206"}, True),
-                      ({"src_package_refused": "1206 (3216 Metric), 4 PC Pad"}, False), ({"src_description": MANY[0][1]}, False)):
+                      ({"src_package_said": "1206 (3216 Metric), 4 PC Pad"}, False), ({"src_description": MANY[0][1]}, False)):
         assert L._mpn_names_package(st, item, ln, row, "R_1206_3216Metric", False, "R") is want, row     # its number says 1206
 
 
@@ -548,13 +548,13 @@ def test_the_triage_keeps_a_refused_case_text():
     other = _Search("jlcpcb_search", mpn=ln["mpn"], manufacturer="Yageo", package="1206", description="RES ARRAY 1206")
     for provs in ([dk], [dk, other], [other, dk]):
         row = BT.triage([ln], KiCadIndex([]), provs, None)[0]
-        assert row["src_package_refused"] == said and not L._search_confirms(row, "R_1206_3216Metric", False, "R"), row
+        assert row["src_package_said"] == said and not L._search_confirms(row, "R_1206_3216Metric", False, "R"), row
     plain = _Search("digikey", mpn=ln["mpn"], manufacturer="Yageo", package="1206 (3216 Metric)", description="RES 10K OHM 1206")
     row = BT.triage([ln], KiCadIndex([]), [plain], None)[0]
-    assert row["src_package_refused"] == "" and L._search_confirms(row, "R_1206_3216Metric", False, "R"), row
+    assert row["src_package_said"] == "" and L._search_confirms(row, "R_1206_3216Metric", False, "R"), row
     someone = _Search("digikey", mpn="YC164-JR-0710KLX", manufacturer="Yageo", package=said, description="RES ARRAY")
-    assert BT.triage([ln], KiCadIndex([]), [someone], None)[0]["src_package_refused"] == ""           # another part's text
-    assert BT.triage([dict(ln, dnp="yes")], KiCadIndex([]), [dk], None)[0].get("src_package_refused") == ""
+    assert BT.triage([ln], KiCadIndex([]), [someone], None)[0]["src_package_said"] == ""           # another part's text
+    assert BT.triage([dict(ln, dnp="yes")], KiCadIndex([]), [dk], None)[0].get("src_package_said") == ""
 
 
 def _bom_run(folder, line, package, description, maker, more=(), **kw):
@@ -596,7 +596,7 @@ def test_a_listing_that_refuses_the_plain_land_is_compared_with_every_land_of_tw
     refused = ("2512 (6332 Metric), 4 PC Pad", "RES 0.01 OHM 1% 1W 2512"), ("", "RES ARRAY 4 RES 10K OHM 2512"), \
         ("Wide 2512 (6332 Metric), 1225", "RES 0.01 OHM 1% 1W 2512")
     for case, words in refused:
-        row = {"src_package_refused": case, "src_description": words}
+        row = {"src_package_said": case, "src_description": words}
         for land in ("local:mylib:R2512", "local:mylib:RES_2512", "local:saved:R_2512_6332Metric_Pad1.40x3.35mm_HandSolder", "spec:R_2512_6332Metric",
                      "kicad:Resistor_SMD:R_2512_6332Metric", "standard:Resistor_SMD:R_2512_6332Metric"):
             said = _notes(land, "Resistors", "R", "XQ2512", "Maker", row=row)
@@ -609,8 +609,8 @@ def test_a_listing_that_refuses_the_plain_land_is_compared_with_every_land_of_tw
             assert any("not the plain two-pad one" in v for v in _notes(src, "Diodes", None, "XQ1", row={"src_description": words})), src
     for land, folder, kind, row in (
             ("local:mylib:R2512", "Resistors", "R", {"src_package": "2512 (6332 Metric)", "src_description": "RES 0.01 OHM 1% 1W 2512"}),
-            ("kicad:Inductor_SMD:L_Wuerth_WE-PD-Typ-LS_1210", "Inductors", "L", {"src_package_refused": "Nonstandard", "src_description": "FIXED IND 10UH 1.5A SMD"}),
-            ("local:mylib:TO220-2", "Diodes", None, {"src_package_refused": "TO-220-2 Full Pack, Isolated Tab", "src_description": "DIODE GEN PURP 600V 8A"}),
+            ("kicad:Inductor_SMD:L_Wuerth_WE-PD-Typ-LS_1210", "Inductors", "L", {"src_package_said": "Nonstandard", "src_description": "FIXED IND 10UH 1.5A SMD"}),
+            ("local:mylib:TO220-2", "Diodes", None, {"src_package_said": "TO-220-2 Full Pack, Isolated Tab", "src_description": "DIODE GEN PURP 600V 8A"}),
             ("local:mylib:SOT23", "Diodes", None, {"src_package": "TO-236-3, SC-59, SOT-23-3", "src_description": "DIODE ARRAY SCHOTTKY 30V SOT23"}),
             ("local:mylib:SMA", "Diodes", None, {"src_package": "DO-214AC, SMA", "src_description": "DIODE SCHOTTKY 40V 1A SMA"})):
         assert _notes(land, folder, kind, "XQ1", row=row) == [], (land, row)
@@ -620,8 +620,8 @@ def test_a_listing_that_refuses_the_plain_land_is_compared_with_every_land_of_tw
 def test_an_array_or_a_four_terminal_part_on_ones_own_two_pad_land_is_held(tmp_path):
     from ecadlib import messages as M
     lib = _own_library(tmp_path / "own", R2512="R_2512_6332Metric", R1206="R_1206_3216Metric")
-    kelvin = {"src_package_refused": "2512 (6332 Metric), 4 PC Pad", "src_description": "RES 0.01 OHM 1% 1W 2512"}
-    array = {"src_package_refused": "1206 (3216 Metric), Convex", "src_description": "RES ARRAY 4 RES 10K OHM 1206"}
+    kelvin = {"src_package_said": "2512 (6332 Metric), 4 PC Pad", "src_description": "RES 0.01 OHM 1% 1W 2512"}
+    array = {"src_package_said": "1206 (3216 Metric), Convex", "src_description": "RES ARRAY 4 RES 10K OHM 1206"}
     plain = {"src_package": "1206 (3216 Metric)", "src_description": "RES 10K OHM 1% 1/4W 1206"}
     got = _own_run(tmp_path / "run", lib, [("R1", "R2512", "XQ201", "RES 0.01 2512"), ("R2", "R1206", "XQ202", "RES 10K"), ("R3", "R1206", "XQ203", "RES 10K"),
                                           ("R4", "R2512", "XQ204", "RES 0.01 2512")], listed={"XQ201": kelvin, "XQ202": array, "XQ203": plain})
@@ -644,7 +644,7 @@ def test_a_part_number_alone_never_releases_a_land_its_listing_refuses(tmp_path)
 def test_a_can_or_box_named_by_its_measurements_stays_confirmed():
     # 'Radial, Can' is where DigiKey files every can: refused as a chip's or an outline's case, no word against the can's own land
     can = 'mounting=Surface Mount | case=Radial, Can - SMD | size=0.248" Dia (6.30mm) | height=0.303" (7.70mm) | land=0.260" L x 0.260" W (6.60mm x 6.60mm)'
-    row = {"src_package_refused": "Radial, Can - SMD", "src_package_from": "digikey", "src_dims": can, "src_description": "CAP ALUM 100UF 20% 16V SMD"}
+    row = {"src_package_said": "Radial, Can - SMD", "src_package_from": "digikey", "src_dims": can, "src_description": "CAP ALUM 100UF 20% 16V SMD"}
     assert L._search_confirms(row, "CP_Elec_6.3x7.7", False, "CP") and not L._search_confirms(row, "CP_Elec_8x10", False, "CP")
     st = {"footprint": {"source": "kicad:Capacitor_SMD:CP_Elec_6.3x7.7"}, "symbol": {"source": "kicad:Device:C_Polarized"}, "kind": "CP", "verify": []}
     ln = {"footprint": "CP_Elec_6.3x7.7", "mpn": "XQ16V100"}

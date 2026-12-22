@@ -20,8 +20,8 @@ from unittest import mock
 
 from ecadlib import altium_lib as AL, datasheet as D, footprint_gen as F, holds as HL, kicad_import as K, librarian as L, \
     messages as M, providers as P, stdparts as SP
-from tests import test_crosscheck as TCC, test_datasheet as TD, test_datasheet_batch as TB, test_ds_route as TR, \
-    test_librarian as TL
+from tests import land_draw as LD, test_crosscheck as TCC, test_datasheet as TD, test_datasheet_batch as TB, \
+    test_ds_route as TR, test_librarian as TL
 from tests.fixtures_lite import lite
 
 URL = "https://maker.example/part.pdf"
@@ -245,7 +245,7 @@ row("librarian.sensor_kind", NTC, "the part search calls it a PTC", also=["files
 row("librarian.source_package_clash", DIODE, "the part search lists a SOD-323",
     search={"src_package": "SOD-323", "src_description": "DIODE STANDARD 100V 300MA"})
 row("librarian.source_package_clash", LISTED, "the part search lists an 0402, the land is 0603", search={"src_package": "0402 (1005 Metric)"})
-row("librarian.not_two_pads", LISTED, "the part search lists a chip with four pads", search={"src_package_refused": "0603 (1608 Metric), 4 PC Pad"})
+row("librarian.not_two_pads", LISTED, "the part search lists a chip with four pads", search={"src_package_said": "0603 (1608 Metric), 4 PC Pad"})
 row("files.no_footprint", LISTED, "the part search lists an array of four", also=["files.no_symbol"], note=["other"],
     search={"src_description": "CAP ARRAY 0.1UF 50V X7R 0603"})
 row("files.no_symbol", DIODE, "the part search calls it a Zener, the BOM a plain diode", note=["other"],
@@ -333,8 +333,8 @@ for check, says in (("footprint_rules.check", "the footprint rule book"),
                     ("release_check.recorded_holds", "the part could not be checked")):
     row("other", UNPAIRED, f"{check} stops on this part", says=says, crash=(check, BUG))
 # the rule book (footprint_rules.py): the marked end, the solder mask and the silk text
-row("footprint.other", DIODE, "the symbol's anode is on pin 1, the marked end", says="placed backwards", edit=pins(("1", "A"), ("2", "K")))
-row("footprint.other", TANTALUM, "the symbol's minus is on pin 1, the marked end", says="placed backwards", edit=pins(("1", "-"), ("2", "+")))
+row("footprint.polarity", DIODE, "the symbol's anode is on pin 1, the marked end", says="placed backwards", edit=pins(("1", "A"), ("2", "K")))
+row("footprint.polarity", TANTALUM, "the symbol's minus is on pin 1, the marked end", says="placed backwards", edit=pins(("1", "-"), ("2", "+")))
 row("footprint.other", RES, "pad 2 has no solder-mask opening", says="solder-mask", edit=land((r'(\(pad "2"[^\n]*) "F.Mask"', r"\1")))
 row("footprint.other", RES, "silk text over pad 2", says="lies over pad 2", edit=land(
     more='  (fp_text user "X" (at 0.825 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))'))
@@ -416,6 +416,8 @@ def order(mpn, package, *names):
 SOT23, TO92 = "TO-236-3, SC-59, SOT-23-3", "TO-226-3, TO-92-3 (TO-226AA)"
 NPN = good("an NPN in SOT-23", **leads("MMBT3904LT1G", "TRANS NPN 40V 0.2A SOT23-3", "SOT-23", SOT23, "B", "E", "C"))
 E_B_C = good("an NPN in TO-92 (E B C)", **leads("2N3904", "TRANS NPN 40V 0.2A TO92-3", "TO-92", TO92, "E", "B", "C"))
+row("librarian.package_not_plain", E_B_C, "the part search lists it with formed leads, the land is for straight ones",
+    search={"src_package": "", "src_package_said": f"{TO92} (Formed Leads)"})
 C_B_E = good("an NPN in TO-92 (C B E)", **leads("BC547B", "TRANS NPN 45V 0.1A TO92-3", "TO-92", TO92, "C", "B", "E"))
 S_G_D = good("a FET in TO-92 (S G D)", **leads("2N7000", "MOSFET N-CH 60V 200MA TO92-3", "TO-92", TO92, "S", "G", "D"))
 D_G_S = good("a FET in TO-92 (D G S)", **leads("BS170", "MOSFET N-CH 60V 500MA TO92-3", "TO-92", TO92, "D", "G", "S"))
@@ -513,6 +515,11 @@ def printed(part, name=None):
     return [[f"{name or part} data sheet", *first], *more]
 
 
+def drawn_land(part, sheet):
+    """A datasheet that names the part and draws its land with dimension lines (a tests/land_draw.py sheet), as a PDF."""
+    return sheet.text(300, 772, f"{part} data sheet").pdf()
+
+
 def land_read(pad):
     """The maker's land as a read gives it: pad (length, width, distance of the pad centres)."""
     return dict(dict.fromkeys(FIELDS["land"]["anyOf"][0]["properties"]), pad_length=pad[0], pad_width=pad[1], pad_center=round(pad[2] / 2, 5))
@@ -536,17 +543,19 @@ def kicad_land(ref, pad, **package):
 
 IHLP = two_pins("IHLP-1616BZ-11", (4.45, 4.06), (1.8545, 2.286, 3.7845))   # the drawing prints span 5.639, gap 1.930, width 2.286
 PRINTED = good("an inductor whose datasheet prints the land that was read", sources=["kicad", "datasheet"], read=IHLP, second="refusal",
-               kicad={"Device:L": TL.ksym("L", ["1", "2"], "L")}, pdf=printed("IHLP1616BZER2R2M11"), bom={
+               kicad={"Device:L": TL.ksym("L", ["1", "2"], "L")}, pdf=drawn_land("IHLP1616BZER2R2M11", LD.ihlp1616()), bom={
     "Designator": "L1", "Value": "2.2uH", "MPN": "IHLP1616BZER2R2M11", "Manufacturer": "Vishay",
     "Description": "FIXED IND 2.2UH SHIELDED", "Datasheet": URL})
 SRP_PADS, SRP = (2.5, 3.5, 6.2), dict(package_type="molded", pin_count=2, body_length=7.3, body_width=6.6)
 SERIES = good("an inductor whose series KiCad has drawn", PRINTED, sources=["standard", "datasheet"], pdf=[["SRP7030-2R2M data sheet"]],
               read=two_pins("SRP7030", (7.3, 6.6), SRP_PADS), lands=kicad_land("Inductor_SMD:L_Bourns_SRP7030", SRP_PADS, **SRP),
               bom={"MPN": "SRP7030-2R2M", "Manufacturer": "Bourns"})
-POLAR = good("a polarized capacitor whose datasheet prints the land", PRINTED, pdf=printed("SRP7030-2R2M", "XCA7030"),
+POLAR = good("a polarized capacitor whose datasheet prints the land", PRINTED,
+             pdf=drawn_land("XCA7030", LD.land_sheet(*SRP_PADS[:2], SRP_PADS[2] - SRP_PADS[0], show=("span", "gap", "pad width"))[0]),
              kicad={"Device:C_Polarized": TL.ksym("C_Polarized", ["1", "2"], "C")}, bom={
     "Designator": "C1", "Value": "100uF", "MPN": "XCA7030", "Manufacturer": "ACME", "Description": "CAP ALUM POLY 100UF 20% 6.3V SMD"},
-    read=merge(two_pins("XCA7030", (7.3, 6.6), SRP_PADS), {"package": {"polarized": True}}))
+    read=merge(two_pins("XCA7030", (7.3, 6.6), SRP_PADS), {"package": {"polarized": True}, "pins": [
+        TD.pin("1", "+", "passive"), TD.pin("2", "-", "passive", "right")]}))
 SO8, SO8_PADS = dict(package_type="gullwing", pin_count=8, pitch=1.27, body_length=4.9, body_width=3.9, lead_span=6.0,
                      terminal_length=0.8, terminal_width=0.4), (1.55, 0.6, 5.4)
 NAMED = good("an op amp on the KiCad land with its number, which its datasheet confirms", SOIC, sources=["kicad", "datasheet"],
@@ -559,7 +568,13 @@ row("verify.datasheet_read", PRINTED, "the gap between the pads read as the pad 
     read=two_pins("IHLP-1616BZ-11", (4.45, 4.06), (1.930, 2.286, 3.709)))
 row("verify.datasheet_read", SERIES, "KiCad's land for the series has shorter pads",
     lands=kicad_land("Inductor_SMD:L_Bourns_SRP7030", (2.1, 3.5, 6.2), **SRP))
-row("verify.datasheet_read", POLAR, "the read does not say which pad is +", read={"package": {"polarized": None}})
+row("verify.datasheet_read", PRINTED, "the PDF prints the numbers of the land, and no lines that say which is which",
+    pdf=printed("IHLP1616BZER2R2M11"))
+row("footprint.polarity", POLAR, "the read does not say that the part is polarized", read={"package": {"polarized": None}})
+row("footprint.polarity", POLAR, "the read does not say which pad is +",
+    read={"pins": [TD.pin("1", "1", "passive"), TD.pin("2", "2", "passive", "right")]})
+row("footprint.polarity", POLAR, "the datasheet has its + on pad 2, KiCad's symbol on pin 1", says="placed backwards",
+    read={"pins": [TD.pin("1", "-", "passive"), TD.pin("2", "+", "passive", "right")]})
 row("verify.datasheet_read", QFN, "the read says that the sheet has two outlines",
     read={"package": {"unresolved": ["variant A or B: the sheet has two outlines"]}})
 row("librarian.footprint_guess", NAMED, "KiCad's pads stand 0.2 mm further out than the datasheet's",
@@ -690,7 +705,7 @@ UNBUILT = {"files.no_symbol", "files.no_footprint"}      # what a read that buil
 NOTES = set("""librarian.lcsc_mismatch librarian.lcsc_unread librarian.value_unchecked mpn_decode.two_makers crosscheck.agreeing_reads
     datasheet.archived datasheet.some_pages parity.model3d
     symbol.unknown_pin_type symbol.ball_placeholders datasheet.bridge_land datasheet.rule_sized_pads datasheet.standard_land
-    datasheet.dip_rescue datasheet.maker_land_kept_standard datasheet.joined_land datasheet.tab_joined datasheet.tab_cut_lead
+    datasheet.fuse_symbol datasheet.fuse_pads_numbered datasheet.dip_rescue datasheet.maker_land_kept_standard datasheet.joined_land datasheet.tab_joined datasheet.tab_cut_lead
     datasheet.tab_cut_pin datasheet.dip_holes datasheet.active_low_bar proof.doubt proof.skipped proof.finding""".split())
 
 # holds with no row, and why. A new hold belongs in a row, not here
@@ -741,6 +756,7 @@ NO_ROW_YET = {
     "approval.changed": "said by the push to Altium 365: tests/test_approvals.py",
     "dedupe.duplicate": "a status of its own, duplicate: tests/test_dedupe.py",
     "plan.old_status": "read from an old plan, not built: tests/test_fix1026_exports.py",
+    "store.removed": "a part of an old plan, built from the store that is gone: tests/test_audit1221_bloat.py",
     "datasheet.handed_over": ASSISTANT, "ds.assistant_pdf": ASSISTANT, "datasheet.assistant_link": ASSISTANT,
     "ds.assistant_link": ASSISTANT, "datasheet.sibling": ASSISTANT,
     "librarian.assistant_pick": "needs a choice over MCP: tests/test_mcp_choice_1222.py",

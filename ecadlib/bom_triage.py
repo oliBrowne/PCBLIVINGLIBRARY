@@ -3279,7 +3279,7 @@ def triage(lines, index, provs, http, shared=None, progress=None):
                          "mpn": ln.get("mpn", ""), "manufacturer": ln.get("manufacturer", ""), "lcsc": ln.get("lcsc", ""),
                          "value": ln.get("value", ""), "package": "", "status": "dnp (not fitted)",
                          "local_symbol": "", "local_footprint": "", "src": "", "src_symbol": "", "src_footprint": "",
-                         "src_3d": "", "src_mpn": "", "src_description": "", "src_description_from": "", "src_manufacturer": "", "src_manufacturer_from": "", "src_makers": "", "src_datasheet": "", "src_datasheet_from": "", "src_package": "", "src_package_from": "", "src_height": "", "src_package_refused": "", "src_package_device": "", "src_dims": "", "src_dims_from": "", "src_ratings": "", "src_lcsc": "", "src_lcsc_mpn": "", "src_lcsc_package": "", "src_several": "", "src_datasheet_more": "", "notes": "marked do-not-populate; not triaged"})
+                         "src_3d": "", "src_mpn": "", "src_description": "", "src_description_from": "", "src_manufacturer": "", "src_manufacturer_from": "", "src_makers": "", "src_datasheet": "", "src_datasheet_from": "", "src_package": "", "src_package_from": "", "src_height": "", "src_package_said": "", "src_package_device": "", "src_dims": "", "src_dims_from": "", "src_ratings": "", "src_lcsc": "", "src_lcsc_mpn": "", "src_lcsc_package": "", "src_several": "", "src_datasheet_more": "", "notes": "marked do-not-populate; not triaged"})
             continue
         pns = part_numbers(ln)
         pkg = package_of(ln.get("footprint"), ln.get("description"), ln.get("value"))
@@ -3306,10 +3306,10 @@ def triage(lines, index, provs, http, shared=None, progress=None):
         fp_key, gen_fp = local_footprint(index, ln, pkg, sym_fp)
         notes, src, errored, work, unconfigured, desc, sheet, desc_from = [], None, False, dict(ln), [], "", "", ""
         sheet_from = ""                                # the source whose link is `sheet`
+        src_said = ""                                  # a case text not used that says the part has no plain land
         src_pkg = src_pkg_from = src_height = src_device = ""       # the package text (and body height) a source gives for this exact MPN
         src_ratings = ""                               # its voltage, tolerance and dielectric as fields ('6.3V 10.0% X5R')
         lcsc_says, lcsc_part = "", None                # what the line's own LCSC number is, by its listing (listing_text)
-        src_refused = ""                               # a case text that is no plain land's (stdparts.case_refused)
         src_dims = src_dims_from = ""                  # its measurements (search_land.dims_text), from the first source that has them
         limited = {}                                   # source -> its quota / plan-limit answer
         makers_seen = []                               # every maker any source lists for this exact MPN (src_makers)
@@ -3439,9 +3439,11 @@ def triage(lines, index, provs, http, shared=None, progress=None):
                     notes.append(f"{prov.name}: {str(r.mpn or r.lcsc or 'its listing')[:60]} {foreign}: "
                                  "its package and LCSC number are not used, nor its description, datasheet and CAD "
                                  "data (check the BOM's maker)")
-                if not src_refused and not foreign and r.found and not r.error and r.mpn and not isinstance(prov, P.EasyEDA) \
-                        and _same(r.mpn, ln.get("mpn") or work.get("mpn", "")):   # this exact part's case text, refused:
-                    src_refused = _case_refused(getattr(r, "package", ""), rdesc)[:80]   # never the same as none
+                if not src_said and not foreign and r.found and not r.error and r.mpn \
+                        and _same(r.mpn, ln.get("mpn") or work.get("mpn", "")):   # this exact part's case text, when it
+                    said = getattr(r, "package", "")                              # says it is not the plain land: kept,
+                    src_said = (_case_said(said) or ("" if isinstance(prov, P.EasyEDA) else   # never the same as no
+                                                     _case_refused(said, rdesc)))[:80]        # answer
                 # (a bare 'SMB' has no digit: it stays only until a later source gives the full case text)
                 if not re.search(r"\d", src_pkg) and not foreign and r.found and not r.error and r.mpn and (case := _case_text(
                         getattr(r, "package", "") or slash_case(rdesc, r.mpn), rdesc)) and (not src_pkg or re.search(r"\d", case)) \
@@ -3581,7 +3583,7 @@ def triage(lines, index, provs, http, shared=None, progress=None):
             "src_makers": "; ".join(makers_seen),
             "src_datasheet": sheet, "src_datasheet_from": sheet_from if sheet else "",
             "src_package": src_pkg, "src_package_from": src_pkg_from, "src_height": src_height,
-            "src_package_refused": src_refused, "src_package_device": src_device, "src_dims": src_dims,
+            "src_package_said": src_said, "src_package_device": src_device, "src_dims": src_dims,
             "src_dims_from": src_dims_from if src_dims else "", "src_ratings": src_ratings, "src_lcsc": lcsc_says,
             "src_lcsc_mpn": (lcsc_part.mpn or lcsc_part.extra.get("mpn") or "") if lcsc_part else "",
             "src_lcsc_package": (lcsc_part.package or "") if lcsc_part else "",
@@ -3648,6 +3650,11 @@ def _case_text(text, desc=""):
 def _case_refused(text, desc=""):
     from .stdparts import case_refused
     return case_refused(text, desc or "")
+
+
+def _case_said(text):
+    from .stdparts import case_said
+    return case_said(text)
 
 
 def _n(s):
