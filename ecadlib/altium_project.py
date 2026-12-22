@@ -559,7 +559,8 @@ def load_project(path, rules=None, root=None):
     away = lambda m: network_path(m, Path(proj["path"]).parent.absolute())
     net = "is on a network path, which a project file may not choose: not opened"
     warnings += [f"{Path(proj['path']).name}: document {m} " + (f"{net}, its components are NOT in this BOM. Fix: copy it "
-                 "next to the project" if away(m) else "not found") for m in proj["missing"]]
+                 f"next to the project and point its entry at the copy (DocumentPath={PureWindowsPath(m).name})"
+                 if away(m) else "not found") for m in proj["missing"]]
     warnings += [f"{Path(proj['path']).name}: device sheet {m} " + (f"{net}, and " if away(m) else "") +
                  "not found (looked next to the project and in Altium's device "
                  f"sheet folders; its components are NOT in this BOM). Fix: put the sheet there or add its folder to "
@@ -667,8 +668,8 @@ def _channel_paths(sheet, read, seen=(), memo=None):
         n = len(out) + len(above) * (max(sym["repeat"][2] - sym["repeat"][1] + 1, 0) if sym["repeat"] else 1)
         if n + sum(map(len, memo.values())) > MAX_CHANNELS:   # counted before any of them is made
             raise ValueError(f"{Path(sheet['path']).name} is used {n:,} times (sheet symbol {sym['name'][:60]!r} on "
-                             f"{Path(p['path']).name}); at most {MAX_CHANNELS:,} channels of one sheet are read: check "
-                             "the REPEAT counts of the sheet symbols")
+                             f"{Path(p['path']).name}); at most {MAX_CHANNELS:,} channels of one sheet and the "
+                             "sheets above it are read: check the REPEAT counts of the sheet symbols")
         if not above:                                 # under an empty range: none, whatever its own count
             continue
         rooms = ([f"{sym['repeat'][0]}{i}" for i in range(sym["repeat"][1], sym["repeat"][2] + 1)] if sym["repeat"]

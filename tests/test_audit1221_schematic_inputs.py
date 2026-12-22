@@ -3,7 +3,7 @@ gets. The same parts are written as each of the inputs; what is held as a CSV is
 part beside it is still released. Also SEC-23 (a REPEAT count that fills the memory) and SEC-7 (a network path inside a
 project file).
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_schematic_inputs"""
-import contextlib, csv, io, json
+import contextlib, csv, io, json, re
 from pathlib import Path
 from xml.sax.saxutils import quoteattr, escape
 
@@ -457,7 +457,7 @@ def test_sheets_used_twice_at_every_level_are_gone_through_once(tmp_path):
         paths(60, None)
         raise AssertionError("2 to the power of 60 channels")
     except ValueError as e:
-        assert "channels of one sheet" in str(e), e
+        assert "channels of one sheet and the sheets above it" in str(e), e
 
 
 @lite
@@ -518,6 +518,37 @@ def test_a_network_path_in_a_kicad_schematic_is_not_opened(tmp_path, monkeypatch
             except (ValueError, PC.ProjectError) as e:
                 assert "network" in str(e) and "files.example" in str(e), e
             assert not [x for x in seen if "files.example" in x], seen
+
+
+@lite
+def test_the_advice_on_a_network_path_works_when_it_is_followed(tmp_path, monkeypatch):
+    from ecadlib import project_check as PC
+    monkeypatch.setenv(AP.DEVICE_SHEETS_ENV, "")
+    away = r"\\files.example\share\Common\X.SchDoc"
+    refs = lambda prj: sorted(c["designator"] for c in prj["components"])
+    as_schdoc(tmp_path, [part("R1", "10k", R06)], "main.SchDoc")
+    says = " ".join(AP.load_project(_project(tmp_path, "main.SchDoc", away))["warnings"])
+    entry = re.search(r"copy it next to the project and point its entry at the copy \(DocumentPath=(\S+?)\)", says)
+    assert entry, says
+    as_schdoc(tmp_path, [part("R9", "22k", R06)], "X.SchDoc")
+    prj = AP.load_project(_project(tmp_path, "main.SchDoc", entry.group(1)))
+    assert refs(prj) == ["R1", "R9"] and not prj["warnings"], prj["warnings"]
+    device = "\n[DeviceSheet1]\nDocumentPath=" + away + "\n"                     # a device sheet is found by its name
+    assert refs(AP.load_project(_project(tmp_path, "main.SchDoc", extra=device))) == ["R1", "R9"]
+    top = tmp_path / "top.kicad_sch"
+    sheet = lambda file: top.write_text('(kicad_sch (version 20230121) (uuid "root") (lib_symbols) (sheet (uuid "s1") (property "Sheetname" "x") '
+                                        f'(property "Sheetfile" {json.dumps(file)})))', encoding="utf-8")
+    as_kicad_sch(tmp_path, [part("R9", "22k", R06)])
+    for read in (_read, PC.sheet_files):
+        sheet("//files.example/share/board.kicad_sch")
+        try:
+            read(top)
+            raise AssertionError("read")
+        except (ValueError, PC.ProjectError) as e:
+            entry = re.search(r"copy it next to top\.kicad_sch and set the sheet's file to '([^']+)'", str(e))
+            assert entry, e
+        sheet(entry.group(1))
+        assert len(read(top)) == (1 if read is _read else 2)
 
 
 @lite
