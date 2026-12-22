@@ -1,9 +1,10 @@
 """A part the librarian holds, or never checked, reaches no library, package or workspace by a side door (review
 2026-12-21: SEC-22, U5, REL-12). Every test has the held part B130LAW (only the BOM says which package it has) beside
 the released RES-0603-10k, made by a real offline librarian run."""
-import contextlib, io, json, shutil
+import contextlib, io, json, os, shutil
 from pathlib import Path
 
+from ecadlib.cliutil import shell_word
 from tests.fixtures_lite import lite
 
 LIBS = Path(__file__).resolve().parent / "fixtures/e2e/kicad/kicad-footprints"
@@ -259,14 +260,14 @@ def test_u5_what_stays_has_its_next_step(tmp_path):
     assert {i["name"]: i["status"] for i in _items(plan)} == {RELEASED: "awaiting_approval", HOLDS: "held"}
     code, text = _cli("altium-pkg", run, "--out", tmp_path / "a")
     assert code == 2 and "1 held, 1 waiting for sign-off" in text and "release-check" not in text, text
-    assert f"ecadlib approve {plan} status" in text and f"ecadlib review {plan}" in text, text
+    assert f"ecadlib approve {shell_word(plan)} status" in text and f"ecadlib review {shell_word(plan)}" in text, text
     code, text = _cli("altium-native", "write", run / "models", "--out", tmp_path / "b")
-    assert f"{RELEASED} is held: Waiting for sign-off" in text and f"ecadlib approve {plan} status" in text, text
+    assert f"{RELEASED} is held: Waiting for sign-off" in text and f"ecadlib approve {shell_word(plan)} status" in text, text
     ws, bom = _workspace(tmp_path / "ws2")
     plan = _folder(ws, bom) / "plan.json"
     for cmd in (("altium-pkg", plan, "--out", tmp_path / "c"), ("altium-native", "write", plan.parent)):
         code, text = _cli(*cmd)                                       # some parts go: the step for the others is named too
-        assert code == 0 and f"ecadlib review {plan}" in text and "ecadlib approve" not in text, (cmd, text)
+        assert code == 0 and f"ecadlib review {shell_word(plan)}" in text and "ecadlib approve" not in text, (cmd, text)
 
 
 @lite
@@ -411,7 +412,7 @@ def test_rel12_altium365_plan_on_a_runs_files_names_the_runs_own_plan(tmp_path):
     (tmp_path / "old/altium_pkg.json").write_text(json.dumps(dict(rep, source=str(run / "models"))), encoding="utf-8")
     for models in (run / "models", run, tmp_path / "pkg", tmp_path / "old"):
         code, text = _cli("altium365", "plan", ws._bom_path(bom), "--models", models, "-o", out)
-        assert code == 2 and f"push that plan: ecadlib altium365 push {run / 'plan.json'}" in text, (models, text)
+        assert code == 2 and f"push that plan: ecadlib altium365 push {shell_word(run / 'plan.json')}" in text, (models, text)
         assert not out.exists()
     assert _pushed(run / "plan.json") == {RELEASED: "release", HOLDS: "skip"}      # every released part is in that plan
 
@@ -447,7 +448,7 @@ def test_rel12_a_person_releases_such_a_part_by_name_and_on_record(tmp_path):
     assert {i["status"] for i in items.values()} == {"held"} and "0 with models, 2 held" in text, text
     assert _pushed(plan) == {RELEASED: "skip", HOLDS: "skip"} and "--unchecked" not in text
     [line] = [ln for ln in text.splitlines() if "ecadlib release-check " in ln]
-    cmd = shlex.split(line[line.index("ecadlib release-check "):line.rindex(")")])
+    cmd = [w.strip('"') for w in shlex.split(line[line.index("ecadlib release-check "):line.rindex(")")], posix=os.name != "nt")]
     assert cmd[:4] == ["ecadlib", "release-check", str(plan), f"--allow={HOLDS}"], cmd
     code, said = _cli(*cmd[1:], "--user", "Ann <a@x.com>")
     assert {i["name"]: i["status"] for i in _items(plan)} == {RELEASED: "held", HOLDS: "ready"}, said
@@ -806,4 +807,4 @@ def test_a_part_waiting_for_sign_off_gets_its_own_next_step(tmp_path):
     _quiet(AP.main, [str(plan), "reject", "--part", RELEASED, "-m", "wrong land", "--user", "Ann <a@x.com>"])
     for main, to in ((KX.main, "-o"), (PCM.main, "-o"), (DS.main, "--to")):
         text = _quiet(main, [str(plan), to, str(tmp_path / main.__module__)])[1]
-        assert f"ecadlib approve {plan} status" in text and "ecadlib review" not in text, (main.__module__, text)
+        assert f"ecadlib approve {shell_word(plan)} status" in text and "ecadlib review" not in text, (main.__module__, text)
