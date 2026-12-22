@@ -20,9 +20,15 @@ on:
 permissions:
   contents: read
 
+# A pull request's newer push replaces its older run (macos.yml says why). Runs on main and of a release are never replaced.
+concurrency:
+  group: windows-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   tests:
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -52,13 +58,14 @@ jobs:
         env:
           SOURCE_DATE_EPOCH: "1791936000"
           PYTHONUTF8: "1"
-        run: python -m tests.run_all
+        run: python -m tests.run_all -j auto --max-skips 53      # (tests.yml says what the number is)
 
   pip-install:
     # What a Windows user who types `pip install ecadlib` gets: the wheel in a clean venv, then the first commands from
     # the README (demo, init, doctor, librarian on their own BOM, status) from outside the checkout. No PYTHONUTF8 here
     # (the test job sets it), so a print a Windows console can't encode fails this job.
     runs-on: windows-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -84,6 +91,7 @@ jobs:
 
   installer:
     runs-on: windows-latest
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh

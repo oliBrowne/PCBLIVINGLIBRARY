@@ -9,9 +9,15 @@ on:
 permissions:
   contents: read
 
+# A pull request's newer push replaces its older run (macos.yml says why). Runs on main are never replaced.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -28,18 +34,23 @@ jobs:
       - name: Run all tests (offline; no secrets needed)
         env:
           SOURCE_DATE_EPOCH: "1791936000"
-        run: python -m tests.run_all
+          # one job also drives the web pages in the runner's Chrome (tests/test_ui_browser.py _browser): it must start here
+          ECADLIB_CHROMIUM: ${{ matrix.python == '3.13' && '/usr/bin/google-chrome' || '' }}
+        # --max-skips: the tests that need what this runner does not have (KiCad, LibreOffice, Windows, root, ...); the end
+        # of the log lists them. More than that: a tool went missing, and the tests that need it no longer run anywhere.
+        run: python -m tests.run_all -j auto --max-skips ${{ matrix.python == '3.13' && 40 || 43 }}
 
   accuracy-gate:
     # ecadlib eval gate: the 331-case eval set offline (standard parts + the committed synthetic replay pack, no network,
     # no keys) against ecadlib/eval/baselines/kicad-v1.json. Fails when a family's pass rate drops more than 1 % or a
     # passing case breaks. A deliberate change: `python -m ecadlib eval gate --update` and commit the baseline diff.
-    # (The golden output snapshots run in the test job: tests/test_evalgate.py.)
+    # (The golden output snapshots run in the test job: tests/test_evalgate.py, which also runs this gate on every Python
+    # and system of the suite: one job here is enough, for its own name on the pull request and its report.)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
-      fail-fast: false
       matrix:
-        python: ["3.11", "3.13"]
+        python: ["3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -61,6 +72,7 @@ jobs:
     # totals. Fails when a part released and right in ecadlib/eval/baselines/realparts-e2e-1212.json is now wrong, or a
     # part is newly released and wrong. A deliberate change: `python -m ecadlib eval scoreboard --update`, commit the diff.
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -77,11 +89,12 @@ jobs:
           path: out/eval/scoreboard/scoreboard.json
 
   kicad:
-    # Optional: the tests that need real KiCad (tests/test_kicad_real.py, and kicad_export's kicad-cli check). They skip
-    # in the job above. Ubuntu's kicad package is KiCad 7; the PPA rows run them on KiCad 8 (the export's own format)
-    # and on KiCad 9 and 10, the versions most users have now.
+    # The tests that need real KiCad (tests/test_kicad_real.py, and kicad_export's kicad-cli check). They skip in the job
+    # above. KiCad 9 and 10, the versions most users have now, must pass: a file KiCad cannot open stops the merge.
+    # Ubuntu's own kicad package (KiCad 7) and the PPA's KiCad 8 (the export's own format) are shown but stop nothing.
     runs-on: ubuntu-24.04
-    continue-on-error: true
+    timeout-minutes: 45
+    continue-on-error: ${{ matrix.kicad == 'ubuntu' || contains(matrix.kicad, 'kicad-8.0') }}
     strategy:
       fail-fast: false
       matrix:
@@ -94,18 +107,32 @@ jobs:
           cache: pip
       - run: python -m pip install -e ".[dev]"
       - name: Install KiCad (kicad-cli, and pcbnew for the system Python)
+        # The download server fails now and then: up to four tries. When only its package list fails, apt installs
+        # Ubuntu's KiCad 7 without an error, so a try counts only when it gave the version this job is for.
         run: |
-          if [ "${{ matrix.kicad }}" != "ubuntu" ]; then sudo add-apt-repository -y "${{ matrix.kicad }}"; fi
-          sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends kicad
-          kicad-cli version && /usr/bin/python3 -c "import pcbnew; print(pcbnew.Version())"
+          major="$(echo "${{ matrix.kicad }}" | sed -n 's/.*kicad-\([0-9]*\.\).*/\1/p')"      # "9."; empty: Ubuntu's own
+          get() {
+            if [ -n "$major" ]; then sudo add-apt-repository -y "${{ matrix.kicad }}" || return 1; fi
+            sudo apt-get -o Acquire::Retries=5 update || return 1
+            sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends kicad || return 1
+            kicad-cli version | grep "^$major"
+          }
+          for pause in 20 60 120 ""; do
+            get && break
+            [ -n "$pause" ] || { echo "::error::no KiCad ${major:-from Ubuntu} after four tries"; exit 1; }
+            echo "failed, once more in $pause s"; sleep "$pause"
+          done
+          /usr/bin/python3 -c "import pcbnew; print(pcbnew.Version())"
       - name: Run the real-KiCad tests
-        run: python -m tests.run_all test_kicad_real test_kicad_export test_kicad_install test_tool_packages test_e2e test_testpack test_kicad_api_plugin test_scoreboard
+        # --max-skips: at most the tests for another KiCad version; without KiCad all of them would skip
+        run: python -m tests.run_all --max-skips 3 test_kicad_real test_kicad_export test_kicad_install test_tool_packages test_e2e test_testpack test_kicad_api_plugin test_scoreboard
 
   package:
     # Build the sdist and wheel the release workflow would publish, then install each into a
     # clean venv and smoke-test it from outside the checkout (catches missing package data), then run what a new user
     # runs first (demo, init --yes, doctor). Every Python we support, from the oldest (3.10): the test job runs 3.11/3.13.
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

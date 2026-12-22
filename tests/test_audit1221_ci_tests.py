@@ -5,7 +5,7 @@ Run:  python3 -m tests.run_all test_audit1221_ci_tests"""
 import ast, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, skip
 
 ROOT = Path(__file__).resolve().parent.parent
 FLOWS = ROOT / ".github" / "workflows"
@@ -171,3 +171,75 @@ def test_no_test_leaves_a_workspace_where_the_run_was_started(tmp_path, monkeypa
         rc, lines = suite(d, {**GOOD, "test_b": text}, *args)
         assert rc == 1 and lines[-2:] == ["failed:", "  ecadlib_workspace"], lines
         (d / "ecadlib_workspace").rmdir()
+
+
+# ---------------------------------------------------------------- the workflows, read as text (CI has no YAML parser)
+def jobs(name):
+    """{job: its text} of a workflow file, without the comments."""
+    text = re.sub(r"(?m)(^|\s)#.*$", "", (FLOWS / name).read_text(encoding="utf-8"))
+    parts = re.split(r"(?m)^  ([\w-]+):\s*$", text.split("\njobs:\n")[1])
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def steps(job):
+    return re.split(r"(?m)^      - ", job.split("    steps:\n")[1])[1:]
+
+
+def test_no_ci_job_runs_for_hours_or_for_a_push_that_was_replaced():
+    """A job without timeout-minutes runs for six hours when it hangs. A pull request's newer push stops its older run;
+    a run on main or of a release has a group of its own, so nothing stops it."""
+    for f in sorted(FLOWS.glob("*.yml")):
+        for name, job in jobs(f.name).items():
+            assert re.search(r"(?m)^    (timeout-minutes: \d+|uses: \./\S+)$", job), (f.name, name)
+        head = f.read_text(encoding="utf-8").split("\njobs:\n")[0]
+        if re.search(r"(?m)^  pull_request:", head):
+            group = f"{f.stem}-${{{{ github.event.pull_request.number || github.run_id }}}}"
+            assert f"\nconcurrency:\n  group: {group}\n  cancel-in-progress: true\n" in head, f.name
+
+
+def test_every_suite_run_on_ci_uses_all_cores_and_limits_its_skips():
+    runs = [(f.name, line.strip()) for f in sorted(FLOWS.glob("*.yml")) for job in jobs(f.name).values()
+            for line in job.splitlines() if "tests.run_all" in line]
+    assert sorted(f for f, _ in runs) == ["macos.yml", "release.yml", "tests.yml", "tests.yml", "windows.yml"], runs
+    for f, line in runs:
+        assert "--max-skips " in line and ("-j auto" in line or "test_kicad_real" in line), (f, line)
+
+
+def test_the_page_tests_and_the_kicad_tests_can_stop_a_pull_request():
+    """The three browser tests ran on no machine, and a file KiCad cannot open was only a note beside a green run."""
+    t = jobs("tests.yml")
+    assert "ECADLIB_CHROMIUM: ${{ matrix.python == '3.13' && '/usr/bin/google-chrome' || '' }}" in t["test"]
+    assert "'3.13'" not in t["test"].replace("matrix.python == '3.13'", "") and '"3.13"]' in t["test"]
+    mild = re.search(r"continue-on-error: \$\{\{ (.*) \}\}", t["kicad"])[1]
+    assert mild == "matrix.kicad == 'ubuntu' || contains(matrix.kicad, 'kicad-8.0')"
+    assert "ppa:kicad/kicad-9.0-releases" in t["kicad"] and "ppa:kicad/kicad-10.0-releases" in t["kicad"]
+    assert [name for name, job in t.items() if "continue-on-error" in job] == ["kicad"]
+    assert '        python: ["3.13"]\n' in t["accuracy-gate"]      # the suite runs the gate on every Python and system
+
+
+@lite
+def test_a_kicad_job_does_not_pass_on_another_kicad(tmp_path):
+    """apt-get update says nothing when only KiCad's package list fails, and apt then installs Ubuntu's KiCad 7."""
+    if os.name == "nt" or not shutil.which("bash"):
+        skip("no bash here")
+    step = next(s for s in steps(jobs("tests.yml")["kicad"]) if "Install KiCad" in s).split("run: |\n")[1]
+    step = step.replace('/usr/bin/python3 -c "import pcbnew; print(pcbnew.Version())"', "echo done")
+    for name, body in {"sudo": 'case "$*" in *install*) echo x >> tries;; esac', "sleep": "",
+                       "kicad-cli": '[ $(wc -l < tries) -ge $GOOD ] && echo 10.0.8 || echo 7.0.11'}.items():
+        (tmp_path / name).write_text(f"#!/bin/bash\n{body}\n")
+        (tmp_path / name).chmod(0o755)
+
+    def run(kicad, good):
+        (tmp_path / "tries").write_text("")
+        r = subprocess.run(["bash", "-e", "-c", step.replace("${{ matrix.kicad }}", kicad)], cwd=tmp_path, capture_output=True,
+                           text=True, env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "GOOD": str(good)})
+        return r.returncode, len((tmp_path / "tries").read_text().split())
+    assert run("ppa:kicad/kicad-10.0-releases", 1) == (0, 1)
+    assert run("ppa:kicad/kicad-10.0-releases", 2) == (0, 2)
+    assert run("ppa:kicad/kicad-10.0-releases", 9) == (1, 4)
+    assert run("ubuntu", 9) == (0, 1)
+
+
+def test_pypi_waits_for_the_windows_suite():
+    """PyPI took the version while the Windows suite could still fail; a version there can never be replaced."""
+    assert "    needs: [build, windows]" in jobs("release.yml")["pypi"]
