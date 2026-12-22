@@ -196,7 +196,11 @@ and pads count counter-clockwise from it seen from the top; dual-row connectors 
 
 (footprint_check) Ball A1 top-left and marked on silk and fab, every ball on the pitch grid, land 35-65 % of the
 pitch, JEDEC row letters (no I, O, Q, S, X, Z). Error when the ball map is mirrored (rows or columns run the wrong
-way, as in a bottom-view drawing): no rotation of the part fits it. A1 elsewhere after a plain rotation is a warning.
+way, as in a bottom-view drawing), also when it is mirrored and turned: no rotation of the part fits it. A1 elsewhere after
+a plain rotation is a warning. Error when a ball does not sit in the row of its letter and the column of its number, as the
+other balls have them (two exchanged balls), on full grids from 3 x 3 balls up. Two rows or columns, staggered rows and a few
+balls (WLCSP-5) are too little to show it, so exchanged balls can pass there (on 2 x 3 always): compare such a ball map with
+the datasheet. Pads with such names that are no grid (a connector's A and B side, G1 / S1 / D1) are not judged.
 
 ### `graphics`
 

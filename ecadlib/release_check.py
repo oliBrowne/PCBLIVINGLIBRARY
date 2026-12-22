@@ -1107,6 +1107,7 @@ def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, chan
         looked = {m for m in (ai or {}).get(it.get("name"), ()) if str(m).startswith("verify: ")}
         hard = [m for m in msgs if m.startswith(UNFIXABLE)]
         open_ = [m for m in msgs if m not in covered or m.startswith(UNFIXABLE)]   # never covered, by hand neither
+        open_.sort(key=lambda m: "copper not written to the .PcbLib" not in m)       # what no new build cures is said first
         if not msgs:
             it["status"], result = "ready", "pass"
         elif it.get("allow") and not open_:

@@ -10,8 +10,8 @@ through httpcache.CachedHTTP. A local path works too: X.kicad_mod, Lib.kicad_sym
 Output: <out>/PcbLib/<name>.PcbLib and <out>/SchLib/<name>.SchLib, the layout `altium365 plan --models` reads.
 
 Footprints: SMD, plated and non-plated through-hole pads (round and slotted drills), rect / roundrect / oval /
-circle pads, custom pads as an anchor pad plus copper / mask / paste regions (curved primitives: bounding
-rectangle), trapezoids as rectangles, per-pad mask margins and tented pads, pad rotation, fp_line / fp_rect /
+circle pads, custom pads, trapezoids and cut corners as an anchor pad plus copper / mask / paste regions (curves as
+polygon points, at most CURVE_DEV off), per-pad mask margins and tented pads, pad rotation, fp_line / fp_rect /
 fp_poly / fp_circle / fp_arc on silkscreen, fab (Mechanical 13), courtyard (Mechanical 15), F.Cu, F.Mask, F.Paste.
 Reference / Value text become .Designator (Top Overlay from silk, Mechanical 13 from fab) / .Comment (Mechanical 13).
 Not converted (listed in the notes): user text, zones other than keep-outs, drill offsets.
@@ -225,10 +225,25 @@ def _arc3(s, m, e):
     return ux, uy, math.hypot(ax - ux, ay - uy), *((a0, a1) if ccw else (a1, a0))
 
 
-def _arc_pts(s, m, e, step=10.0):
+CURVE_DEV = 0.005                             # mm: how far a curve written as polygon points may be from the curve
+
+
+def _arc_step(r):
+    """Degrees per chord of an arc of radius r: 10, less where the arc is so big that a chord would leave it by more
+    than CURVE_DEV."""
+    return min(10.0, 2 * math.degrees(math.acos(1 - CURVE_DEV / r))) if r > CURVE_DEV else 10.0
+
+
+def _arc_n(r, span):
+    """Chords for span degrees of an arc of radius r (an even number of the finer ones: the arc's middle is a corner)."""
+    n = max(2, int(span / _arc_step(r)) + 1)
+    return n + n % 2 if _arc_step(r) < 10 else n
+
+
+def _arc_pts(s, m, e):
     cx, cy, r, a0, a1 = _arc3(s, m, e)
     span = (a1 - a0) % 360 or 360
-    n = max(2, int(span / step) + 1)
+    n = _arc_n(r, span)
     pts = [(cx + r * math.cos(math.radians(a0 + span * k / n)), cy + r * math.sin(math.radians(a0 + span * k / n))) for k in range(n + 1)]
     return pts if math.dist(pts[0], s) < math.dist(pts[0], e) else pts[::-1]
 
@@ -301,6 +316,7 @@ def convert_footprint(text, name=None, source="", notes=None, license_=""):
 
 
 def _convert_footprint(text, name=None, source="", notes=None, license_=""):
+    from .fingerprint import _k_cu_inside, _k_hidden, _k_layers
     notes = [] if notes is None else notes
     t = inherit_margins(sexpr.parse(text))
     descr = (sexpr.first(t, "descr") or ["", ""])[1]
@@ -313,12 +329,20 @@ def _convert_footprint(text, name=None, source="", notes=None, license_=""):
     skipped = {}
     for kind in ("fp_line", "fp_rect", "fp_poly", "fp_circle", "fp_arc"):
         for g in sexpr.find(t, kind):
-            ln = (sexpr.first(g, "layer") or [None, None])[1]
-            layer = LAYERS.get(ln)
-            if layer is None:
-                skipped[ln] = skipped.get(ln, 0) + 1
+            on = _k_layers(g)                 # KiCad 9 writes one shape on copper and mask as (layers "F.Cu" "F.Mask")
+            if len(on) != 1 or on[0] not in LAYERS:
+                for ln in on or [None]:
+                    skipped[ln] = skipped.get(ln, 0) + 1
                 continue
-            _graphic(fp, kind, g, layer, notes)
+            _graphic(fp, kind, g, LAYERS[on[0]], notes)
+    for p in sexpr.find(t, "pad"):            # an SMD pad on both sides: Altium's is on one
+        if p[2] in ("smd", "connect") and _both_sides(p):
+            skipped[f"pad {p[1]} on B.Cu"] = skipped.get(f"pad {p[1]} on B.Cu", 0) + 1
+    stacks = [s for p in sexpr.find(t, "pad") for s in sexpr.find(p, "padstack")]        # KiCad 9: another pad shape on B.Cu
+    for g in stacks + [g for g in t[2:] if isinstance(g, list) and g and g[0] in NEVER_COPPER]:
+        for ln in [] if sexpr.first(g, "keepout") or _k_hidden(g) or g[2:3] == [""] else _k_cu_inside(g):
+            ln = f"{g[0].removeprefix('fp_').replace('_', ' ')} on {ln}"
+            skipped[ln] = skipped.get(ln, 0) + 1
     if skipped:
         notes.append(LOST_NOTE + ", ".join(f"{k} x{v}" for k, v in sorted(skipped.items(), key=str)))
     _zones(fp, t, notes)
@@ -327,7 +351,7 @@ def _convert_footprint(text, name=None, source="", notes=None, license_=""):
         des = next((t[6] for t in fp["texts"] if t[0] == ".Designator"), None)
         notes.append(f"Reference -> .Designator ({'Top Overlay' if des == AL.TOP_OVERLAY else 'Mechanical 13'}), Value -> .Comment (Mechanical 13)"
                      + (", ${REFERENCE} on F.Fab -> .Designator (Mechanical 13)" if any(AL._fab_ref(g) for g in sexpr.find(t, "fp_text")) else ""))
-    for k in ("fp_text", "fp_text_box", "dimension", "image"):
+    for k in ("fp_text", "fp_text_box", "fp_curve", "dimension", "image"):
         n = len([g for g in sexpr.find(t, k) if k != "fp_text" or g[1] not in AL.KTEXT and not AL._fab_ref(g)])
         if n:
             notes.append(f"{n} {'user ' if k == 'fp_text' else ''}{k} not converted")
@@ -335,10 +359,12 @@ def _convert_footprint(text, name=None, source="", notes=None, license_=""):
 
 
 LOST_NOTE = "graphics on unmapped layers dropped: "
+# what can be copper in a KiCad footprint and is never written to Altium as copper
+NEVER_COPPER = ("fp_curve", "fp_text", "fp_text_box", "property", "zone", "dimension", "image", "table", "barcode")
 
 
 def lost_copper(notes):
-    """The copper graphics convert_footprint dropped (B.Cu, inner copper: no Altium layer for them) -> ["B.Cu x2", ...]."""
+    """The copper convert_footprint dropped (B.Cu, inner copper, a text on copper) -> ["B.Cu x2", "text on F.Cu x1", ...]."""
     return [x for n in notes if str(n).startswith(LOST_NOTE) for x in str(n)[len(LOST_NOTE):].split(", ") if ".Cu" in x]
 
 
@@ -351,7 +377,8 @@ def lost_copper_hold(name, notes):
 
 
 def _offset(pts, d):
-    """Polygon grown by d (mm; negative shrinks), mitred corners. Fine for the small mask / paste margins of pads."""
+    """Polygon grown by d (mm; negative shrinks), mitred corners; [] when nothing of it is left. Fine for the small mask /
+    paste margins of pads."""
     if not d or len(pts) < 3:
         return list(pts)
     area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1]))
@@ -366,35 +393,114 @@ def _offset(pts, d):
         bx, by = nrm[0][0] + nrm[1][0], nrm[0][1] + nrm[1][1]
         k = (1 + nrm[0][0] * nrm[1][0] + nrm[0][1] * nrm[1][1]) or 1e-9
         out.append((p1[0] + d * bx / k, p1[1] + d * by / k))
+    edges = lambda poly: [(b[0] - a[0], b[1] - a[1]) for a, b in zip(poly, poly[1:] + poly[:1])]
+    left = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(out, out[1:] + out[:1])) * s       # < 0, or its sides turned round:
+    return out if d > 0 or left > 0 and sum(u[0] * v[0] + u[1] * v[1] for u, v in zip(edges(pts), edges(out))) > 0 else []   # shrunk away
+
+
+def _circle_pts(cx, cy, r):
+    """A disc as a polygon; its four outermost points are on the circle, so its extent is exact."""
+    n = 4 * math.ceil(90 / _arc_step(r) - 1e-9)
+    return [(cx + r * math.cos(2 * math.pi * k / n), cy + r * math.sin(2 * math.pi * k / n)) for k in range(n)]
+
+
+def _half_n(r):
+    """Chords for half a turn of radius r, a multiple of 4: a round end's outermost point is on the outline, at 45 degrees too."""
+    return 4 * math.ceil(45 / _arc_step(r) - 1e-9)
+
+
+def _pen_line(a, b, w):
+    """A line from a to b drawn with a round pen of width w -> its outline."""
+    h, t = w / 2, math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
+    if math.dist(a, b) < 1e-9:
+        return _circle_pts(*a, h)
+    n = _half_n(h)
+    return [(q[0] + h * math.cos(math.radians(t0 + 180 * k / n)), q[1] + h * math.sin(math.radians(t0 + 180 * k / n)))
+            for q, t0 in ((b, t - 90), (a, t + 90)) for k in range(n + 1)]
+
+
+def _pen_arc(cx, cy, r, a0, span, w):
+    """An arc of radius r from a0 over span degrees (360: a ring) drawn with a round pen of width w -> its outlines:
+    pieces of at most half a turn that overlap in their round ends, so that each is a simple polygon (one polygon
+    cannot have the hole of a ring)."""
+    at = lambda q, rad, a: (q[0] + rad * math.cos(math.radians(a)), q[1] + rad * math.sin(math.radians(a)))
+    c, h = (cx, cy), w / 2
+    if h >= r:                                # a pen wider than the arc: no hole left
+        if span >= 360:
+            return [_circle_pts(cx, cy, r + h)]
+        n = _arc_n(r, span)
+        pts = [at(c, r, a0 + span * k / n) for k in range(n + 1)]
+        return [_pen_line(a, b, w) for a, b in zip(pts, pts[1:])]
+    out, parts = [], 1 if span <= 180 else 2
+    s = span / parts
+    for b0 in (a0 + s * k for k in range(parts)):
+        n, m = _arc_n(r + h, s), _half_n(h)
+        out.append([at(c, r + h, b0 + s * k / n) for k in range(n + 1)]
+                   + [at(at(c, r, b0 + s), h, b0 + s + 180 * k / m) for k in range(1, m)]
+                   + [at(c, r - h, b0 + s - s * k / n) for k in range(n + 1)]
+                   + [at(at(c, r, b0), h, b0 + 180 + 180 * k / m) for k in range(1, m)])
     return out
 
 
+def _bezier_pts(q):
+    """A cubic Bezier curve (KiCad's gr_curve, four points) as points on it, no chord farther than CURVE_DEV from it."""
+    bend = max(math.dist((a[0] + c[0], a[1] + c[1]), (2 * b[0], 2 * b[1])) for a, b, c in (q[:3], q[1:]))
+    n = max(1, math.ceil(math.sqrt(0.75 * bend / CURVE_DEV)))
+    mix = lambda t: ((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3)
+    return [tuple(sum(f * c[i] for f, c in zip(mix(k / n), q)) for i in (0, 1)) for k in range(n + 1)]
+
+
+NO_COPPER = ("gr_bbox", "gr_vector")          # a custom pad's number box and thermal spokes: KiCad draws neither
+
+
 def _custom_shapes(p, x, y, rot, edges=True):
-    """Filled primitives of a KiCad custom pad -> ([polygons], [tracks (x1, y1, x2, y2, w)], [copper polygons]) in
-    footprint mm, y up; None when a primitive can't be drawn exactly (curves, arcs, unfilled outlines). A stroked
-    primitive: polygons are grown by half the stroke (mitred: the mask / paste windows); the copper polygons are the
-    outline itself, and its round-ended edge tracks give the stroke with KiCad's round corners (R-FX9-2)."""
+    """The primitives of a KiCad custom pad -> ([polygons], [tracks (x1, y1, x2, y2, w)], [copper polygons]) in
+    footprint mm, y up. The polygons are the mask / paste windows: a line as its pen draws it, a filled, stroked primitive
+    grown by half the stroke (mitred). Its copper polygon is the outline itself, and its round-ended edge tracks give the
+    stroke with KiCad's round corners (R-FX9-2). An outline that is not filled (a ring, an arc, a curve) is what its pen draws, as polygons
+    (X17: it was the solid rectangle round it). ValueError for a primitive not known: never a guess at its copper."""
     def tf(px, py):                           # pad frame (KiCad, y down) -> footprint, y up
         dx, dy = _rot(px, -py, rot)
         return x + dx, y + dy
+    xy = lambda c: (float(c[1]), float(c[2]))
     polys, tracks, cu = [], [], []
     for g in (sexpr.first(p, "primitives") or [])[1:]:
-        w = _width(g)
-        filled = _filled(g) or (sexpr.first(g, "fill") is None and g[0] == "gr_poly")
+        if g[0] in NO_COPPER:
+            continue
+        w, no_fill = _width(g), sexpr.first(g, "fill") is None
+        # a file without the fill token: KiCad fills a polygon, and a rectangle or circle whose line has no width
+        filled = _filled(g) or no_fill and (g[0] == "gr_poly" or not w and g[0] in ("gr_rect", "gr_circle"))
+        pen = None
         if g[0] == "gr_line":
-            a, b = (tf(float(c[1]), float(c[2])) for c in (sexpr.first(g, "start"), sexpr.first(g, "end")))
-            tracks.append((*a, *b, w)); continue
-        if g[0] == "gr_poly" and filled and sexpr.first(g, "pts"):
-            pts = [tf(*c) for c in _pts(sexpr.first(g, "pts"), lambda c: (float(c[1]), float(c[2])))]
-        elif g[0] == "gr_rect" and filled:
-            (x1, y1), (x2, y2) = [(float(c[1]), float(c[2])) for c in (sexpr.first(g, "start"), sexpr.first(g, "end"))]
-            pts = [tf(*c) for c in ((x1, y1), (x2, y1), (x2, y2), (x1, y2))]
-        elif g[0] == "gr_circle" and filled:
-            (cx, cy), (ex, ey) = [(float(c[1]), float(c[2])) for c in (sexpr.first(g, "center"), sexpr.first(g, "end"))]
-            r = math.hypot(ex - cx, ey - cy)
-            pts = [tf(cx + r * math.cos(k * math.pi / 18), cy + r * math.sin(k * math.pi / 18)) for k in range(36)]
+            if w:
+                a, b = (tf(*xy(sexpr.first(g, k))) for k in ("start", "end"))
+                tracks.append((*a, *b, w))
+                polys.append(_pen_line(a, b, w))
+            continue
+        if g[0] == "gr_poly":
+            pts = _pts(sexpr.first(g, "pts"), xy)
+        elif g[0] == "gr_rect":
+            (x1, y1), (x2, y2) = xy(sexpr.first(g, "start")), xy(sexpr.first(g, "end"))
+            pts = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+        elif g[0] == "gr_circle":
+            (cx, cy), e = xy(sexpr.first(g, "center")), xy(sexpr.first(g, "end"))
+            r = math.dist((cx, cy), e)
+            pts = _circle_pts(cx, cy, r)
+            # its two halves meet at the pad's own place, so both lie on the anchor and belong to the pad
+            pen = lambda: _pen_arc(cx, cy, r, math.degrees(math.atan2(-cy, -cx)), 360.0, w)
+        elif g[0] == "gr_arc" and not filled:
+            pen = lambda: _pen_arc(*_arc_of(g, xy), w)
+        elif g[0] == "gr_curve" and not filled and len(_pts(sexpr.first(g, "pts"), xy)) == 4:
+            pts = _bezier_pts(_pts(sexpr.first(g, "pts"), xy))
+            pen = lambda: [_pen_line(a, b, w) for a, b in zip(pts, pts[1:])]
         else:
-            return None
+            raise ValueError(f"pad {p[1]}: its shape has a {g[0]}{' (filled)' if filled else ''} ecadlib cannot draw")
+        if not filled:
+            for q in (pen() if pen else [_pen_line(a, b, w) for a, b in zip(pts, pts[1:] + pts[:1])]) if w else ():
+                polys.append([tf(*c) for c in q])
+                cu.append(polys[-1])
+            continue
+        pts = [tf(*c) for c in pts]
         polys.append(_offset(pts, w / 2) if w else pts)
         if w and edges:                       # stroke around the outline: round-ended tracks on the edges
             tracks += [(*a, *b, w) for a, b in zip(pts, pts[1:] + pts[:1])]
@@ -402,17 +508,92 @@ def _custom_shapes(p, x, y, rot, edges=True):
     return polys, tracks, cu
 
 
+def _arc_of(g, xy):
+    """A KiCad gr_arc / fp_arc -> (cx, cy, r, first angle, span) in the frame xy gives, counted the way angles grow."""
+    s, m, e = (sexpr.first(g, k) for k in ("start", "mid", "end"))
+    if m:
+        cx, cy, r, a0, a1 = _arc3(xy(s), xy(m), xy(e))
+        return cx, cy, r, a0, (a1 - a0) % 360 or 360.0
+    (cx, cy), (sx, sy) = xy(s), xy(e)         # KiCad 5: (start centre) (end first point) (angle), clockwise on screen
+    a0, ang = math.degrees(math.atan2(sy - cy, sx - cx)), float(sexpr.first(g, "angle")[1])
+    return cx, cy, math.dist((cx, cy), (sx, sy)), a0 if ang > 0 else a0 + ang, min(abs(ang), 360.0)
+
+
+def _cut_outline(p, shape, w, h):
+    """The outline (pad frame, KiCad's y down) of a pad Altium has no pad shape for, a trapezoid or a rectangle with
+    corners cut off (the others round) -> (points, how much of the pad's w x h fits inside it as a rectangle), or None."""
+    W, H = w / 2, h / 2
+    if shape == "trapezoid":
+        d = sexpr.first(p, "rect_delta") or [0, 0, 0]
+        dx, dy = float(d[1]) / 2, float(d[2]) / 2
+        return ([(-W - dy, H + dx), (W + dy, H - dx), (W - dy, -H + dx), (-W + dy, -H - dx)],
+                min(H / (H + abs(dx)), W / (W + abs(dy)))) if dx or dy else None
+    cut, ratio, rr = (sexpr.first(p, k) for k in ("chamfer", "chamfer_ratio", "roundrect_rratio"))
+    if shape != "roundrect" or not cut or len(cut) < 2 or not ratio or not float(ratio[1]) > 0:
+        return None
+    c, r = (min(float(v[1]), 0.5) * min(w, h) if v else 0.0 for v in (ratio, rr))
+    pts = []
+    for corner, sx, sy, a0 in (("top_left", -1, -1, 180), ("top_right", 1, -1, 270), ("bottom_right", 1, 1, 0), ("bottom_left", -1, 1, 90)):
+        q = c if corner in cut else r         # a cut corner is one chord where the round one is an arc
+        n = 1 if corner in cut else _arc_n(r, 90) if r else 0
+        for k in range(n + 1):
+            a = math.radians(a0 + (90 * k / n if n else 0))
+            pt = (sx * (W - q) + q * math.cos(a), sy * (H - q) + q * math.sin(a)) if q else (sx * W, sy * H)
+            if not pts or math.dist(pt, pts[-1]) > 1e-9:
+                pts.append(pt)
+    return pts[:-1] if math.dist(pts[0], pts[-1]) < 1e-9 else pts, 1 - max(c, r) / (W + H)
+
+
 def inherit_margins(t):
-    """KiCad's footprint-level (solder_mask_margin X) / (solder_paste_margin X) apply to every pad that has none of
-    its own: copied onto those pads (in place), so the pad conversions (and parity) see them."""
-    for key in ("solder_mask_margin", "solder_paste_margin"):
-        fpv = next((c for c in t[2:] if isinstance(c, list) and c and c[0] == key), None) if isinstance(t, list) else None
+    """KiCad's footprint-level (solder_mask_margin X) / (solder_paste_margin X) / (solder_paste_margin_ratio X, once
+    solder_paste_ratio) apply to every pad that has none of its own: copied onto those pads (in place), so the pad
+    conversions (and parity) see them. And a circle is as high as it is wide: KiCad draws it, also as a custom pad's anchor,
+    by its width alone."""
+    for keys in (("solder_mask_margin",), ("solder_paste_margin",), ("solder_paste_margin_ratio", "solder_paste_ratio")):
+        fpv = next((c for c in t[2:] if isinstance(c, list) and c and c[0] in keys), None) if isinstance(t, list) else None
         if fpv is None or len(fpv) < 2:
             continue
         for p in sexpr.find(t, "pad"):
-            if sexpr.first(p, key) is None:
-                p.append([key, fpv[1]])
+            if sexpr.first(p, keys[0]) is None:
+                p.append([keys[0], fpv[1]])
+    for p in sexpr.find(t, "pad") if isinstance(t, list) else ():
+        size, anchor = sexpr.first(p, "size"), (sexpr.first(sexpr.first(p, "options") or [], "anchor") or [None, "circle"])[1]
+        if size and "circle" in (p[3], p[3] == "custom" and anchor):
+            size[2:] = [size[1]]
     return t
+
+
+def _paste_margin(p, w, h):
+    """How far KiCad opens the paste of a copper pad beyond the pad, on each side in mm (negative: less than the pad):
+    its paste margin plus its paste ratio of the pad's own width and height -> (x, y); None when it sets neither."""
+    m, r = (sexpr.first(p, k) for k in ("solder_paste_margin", "solder_paste_margin_ratio"))
+    r = float(r[1]) if r else 0.0
+    if m is None and abs(r) * max(w, h) < 1e-4:      # (KiCad's own library writes a ratio of -0.00000001 for none)
+        return None
+    x, y = ((float(m[1]) if m else 0.0) + r * v for v in (w, h))
+    if p[3] != "custom":                      # KiCad stops at nothing left; a custom pad may be larger than the size given
+        x, y = max(x, -w / 2), max(y, -h / 2)
+    # KiCad grows an outline that is no rectangle, oval or circle evenly, by the margin of its width
+    return (x, x) if p[3] == "custom" or _cut_outline(p, p[3], w, h) else (x, y)
+
+
+def uneven(pm):
+    """A paste opening (_paste_margin) no single expansion can say, Altium's only way on a pad: it is a window of its own."""
+    return pm is not None and abs(pm[0] - pm[1]) > 1e-4
+
+
+def _both_sides(p):
+    from .parity import _cu_sides
+    return len(_cu_sides((sexpr.first(p, "layers") or ["layers"])[1:])) > 1
+
+
+def bare_hole(p):
+    """An unplated hole that is no copper: KiCad draws such a pad on its copper layers, as a ring on the bare hole, unless it
+    is a circle or an oval no larger than the hole."""
+    from .parity import _kicad_drill
+    (drill, off), size = _kicad_drill(p), sexpr.first(p, "size")
+    inside = p[3] in ("circle", "oval") and drill and not any(off) and all(float(s) <= d + 1e-4 for s, d in zip(size[1:3], drill))
+    return p[2] == "np_thru_hole" and bool(inside or not any(str(l).endswith(".Cu") for l in (sexpr.first(p, "layers") or ["layers"])[1:]))
 
 
 def _mask_margin(p):
@@ -420,32 +601,26 @@ def _mask_margin(p):
     return float(m[1]) if m else None
 
 
-def _custom_regions(fp, pad, shapes, kind, layers, p, notes=None):
+def _custom_regions(fp, pad, shapes, kind, layers, p, pm, notes=None):
     """Regions for a custom pad's shape: copper on the pad's copper layers, solder mask grown by the pad's mask margin
-    (0 when KiCad has none, as the anchor pad's manual expansion), paste by its paste margin. Altium gives primitives
+    (0 when KiCad has none, as the anchor pad's manual expansion), paste by its paste margin pm. Altium gives primitives
     that touch a pad in a footprint the pad's net on the board."""
     polys, tracks, cu_polys = shapes
     lay = set(layers)
-    cu = [AL.TOP, AL.BOTTOM] if kind != "smd" and lay & {"*.Cu", "F&B.Cu"} else \
+    cu = [pad["layer"]] if pad["layer"] != AL.MULTI else [AL.TOP, AL.BOTTOM] if lay & {"*.Cu", "F&B.Cu"} else \
         [l for n, l in (("F.Cu", AL.TOP), ("B.Cu", AL.BOTTOM)) if n in lay]
     mask = [l for n, l in (("F", AL.TOP_SOLDER), ("B", AL.BOTTOM_SOLDER)) if lay & {f"{n}.Mask", "*.Mask", "F&B.Mask"}]
     paste = [l for n, l in (("F", AL.TOP_PASTE), ("B", AL.BOTTOM_PASTE)) if lay & {f"{n}.Paste", "*.Paste"}]
-    mm_, pm = _mask_margin(p) or 0.0, sexpr.first(p, "solder_paste_margin")
+    mm_ = _mask_margin(p) or 0.0
     for layer in cu:
         fp["regions"] += [(pts, layer) for pts in cu_polys]
         fp["tracks"] += [(*t, layer) for t in tracks]
-    for layer in mask:
-        fp["regions"] += [(_offset(pts, mm_), layer) for pts in polys]
-    for layer in paste:
-        fp["regions"] += [(_offset(pts, float(pm[1]) if pm else 0.0), layer) for pts in polys]
+    for d, on in ((mm_, mask), (pm[0] if pm else 0.0, paste)):
+        fp["regions"] += [(q, layer) for layer in on for q in (_offset(pts, d) for pts in polys) if q]
     pad["mask"] = mm_ if mask else "none"
     if notes is not None and kind != "smd" and len(cu) > 1:         # Altium regions have no "all layers" (Multi-Layer is for pads and vias only)
         _note(notes, f"pad {pad['designator']}: through-hole custom shape on top and bottom copper; inner layers get the anchor "
                      "pad with the hole (connected on every layer), not the full shape")
-    if tracks and (mask or paste):
-        fp["regions"] += [(_rect_pts((x1 + x2) / 2, (y1 + y2) / 2, math.hypot(x2 - x1, y2 - y1) + w, w,
-                                     math.degrees(math.atan2(y2 - y1, x2 - x1))), layer)
-                          for x1, y1, x2, y2, w in tracks for layer in mask + paste]
 
 
 def _zones(fp, t, notes):
@@ -467,47 +642,33 @@ def _pad(fp, p, notes):
     w, h = _f(size), _f(size, 2)
     layers = (sexpr.first(p, "layers") or ["layers"])[1:]
     window = kind in ("smd", "connect") and not any(l.endswith(".Cu") for l in layers)
-    custom = _custom_shapes(p, x, y, rot, edges=not window) if shape == "custom" else None
-    if custom and window:
-        anchor = (sexpr.first(sexpr.first(p, "options") or [], "anchor") or [None, "circle"])[1]
-        polys, tracks, _ = custom             # a window with a custom shape: anchor + each primitive, on each layer
-        shapes = [_round_pts(x, y, w, h, rot) if anchor != "rect" else _rect_pts(x, y, w, h, rot)] + polys + [
-            _rect_pts((x1 + x2) / 2, (y1 + y2) / 2, math.hypot(x2 - x1, y2 - y1) + tw, tw, math.degrees(math.atan2(y2 - y1, x2 - x1)))
-            for x1, y1, x2, y2, tw in tracks]
+    off = sexpr.first(sexpr.first(p, "drill") or [], "offset")
+    dx, dy = _rot(float(off[1]), -float(off[2]), rot) if off else (0.0, 0.0)     # the shape's own centre, beside the hole
+    cut, pm = _cut_outline(p, shape, w, h), _paste_margin(p, w, h)
+    if shape == "custom":
+        anchor = "rect" if (sexpr.first(sexpr.first(p, "options") or [], "anchor") or [None, "circle"])[1] == "rect" else "circle"
+        custom = _custom_shapes(p, x + dx, y + dy, rot, edges=not window)
+    elif cut:                                 # a trapezoid, cut corners: its outline over the rectangle that fits inside it
+        pts = [(x + dx + u, y + dy + v) for u, v in (_rot(px, -py, rot) for px, py in cut[0])]
+        anchor, custom, w, h = "rect", ([pts], [], [pts]), w * cut[1], h * cut[1]
+    else:
+        _pad_core(fp, p, notes, num, kind, "rect" if shape == "trapezoid" else shape, x, y, w, h, rot, layers, pm)
+        return
+    if window:
+        # a window with a custom shape: anchor + each primitive, on each layer
+        shapes = ([] if cut else [(_rect_pts if anchor == "rect" else _round_pts)(x + dx, y + dy, w, h, rot)]) + custom[0]
         wl = _window_layers(layers)
         fp["regions"] += [(pts, layer) for layer in wl for pts in shapes]
         if not wl:
             _note(notes, f"pad {num}: no copper, paste or mask on {layers}; dropped")
         return
-    if custom:                                # anchor pad + its shape as regions on the pad's copper, mask and paste
-        anchor = (sexpr.first(sexpr.first(p, "options") or [], "anchor") or [None, "circle"])[1]
-        n0 = len(fp["pads"])
-        _pad_core(fp, p, notes, num, kind, "rect" if anchor == "rect" else "circle", x, y, w, h, rot, layers)
-        if len(fp["pads"]) > n0:
-            _custom_regions(fp, fp["pads"][-1], custom, kind, layers, p, notes)
-            _note(notes, f"pad {num}: custom shape written as a {anchor} anchor pad plus regions on its copper, mask and paste layers")
-        return
-    if shape == "custom":                     # curves / arcs: bounding rectangle of anchor + primitives, in the pad frame
-        xs, ys = [-w / 2, w / 2], [-h / 2, h / 2]
-        for g in (sexpr.first(p, "primitives") or [])[1:]:
-            hw = _width(g) / 2
-            pts = []
-            if g[0] in ("gr_poly", "gr_line", "gr_rect", "gr_arc", "gr_curve"):
-                pts = _pts(sexpr.first(g, "pts"), lambda c: (float(c[1]), float(c[2]))) if sexpr.first(g, "pts") else \
-                    [(float(c[1]), float(c[2])) for c in (sexpr.first(g, k) for k in ("start", "mid", "end")) if c]
-            elif g[0] == "gr_circle":
-                (cx, cy), (ex, ey) = [(float(c[1]), float(c[2])) for c in (sexpr.first(g, "center"), sexpr.first(g, "end"))]
-                r = math.hypot(ex - cx, ey - cy)
-                pts = [(cx - r, cy - r), (cx + r, cy + r)]
-            xs += [px + s * hw for px, _ in pts for s in (-1, 1)]; ys += [py + s * hw for _, py in pts for s in (-1, 1)]
-        ox, oy = (min(xs) + max(xs)) / 2, -(min(ys) + max(ys)) / 2
-        w, h = max(xs) - min(xs), max(ys) - min(ys)
-        dx, dy = _rot(ox, oy, rot)
-        x, y, shape = x + dx, y + dy, "rect"
-        _note(notes, f"pad {num}: custom shape (curved primitives) approximated by its bounding rectangle {w:.3f}x{h:.3f} mm")
-    elif shape == "trapezoid":
-        shape = "rect"; _note(notes, f"pad {num}: trapezoid written as rectangle")
-    _pad_core(fp, p, notes, num, kind, shape, x, y, w, h, rot, layers)
+    n0 = len(fp["pads"])                      # anchor pad + its shape as regions on the pad's copper, mask and paste
+    own = [l for l in layers if not (cut and kind == "thru_hole" and "Paste" in l)]     # (cut corners: the shape holds the anchor)
+    _pad_core(fp, p, notes, num, kind, anchor, x, y, w, h, rot, own, pm)
+    if len(fp["pads"]) > n0:
+        _custom_regions(fp, fp["pads"][-1], custom, kind, layers, p, pm, notes)
+        _note(notes, f"pad {num}: {'custom shape' if shape == 'custom' else shape + ' with cut corners' if shape == 'roundrect' else shape} "
+                     f"written as a {anchor} anchor pad plus regions on its copper, mask and paste layers")
 
 
 def _window_layers(layers):
@@ -516,26 +677,29 @@ def _window_layers(layers):
                            ("B.Mask", AL.BOTTOM_SOLDER)) if n in layers or "*." + n[2:] in layers or "F&B." + n[2:] in layers]
 
 
-def _round_pts(cx, cy, w, h, deg=0.0, n=36):
+def _round_pts(cx, cy, w, h, deg=0.0):
     """A circle (w == h) or stadium (oval) outline as a polygon, footprint frame (y up)."""
-    r = min(w, h) / 2
-    half = (max(w, h) - 2 * r) / 2
-    along = w >= h                           # the straight part runs along x (before rotation) when w > h
-    pts = []
-    for k in range(n):
-        a = 2 * math.pi * k / n
-        u, v = r * math.cos(a), r * math.sin(a)
-        if along:
-            u += half if u >= 0 else -half
+    dx, dy = _rot(abs(w - h) / 2, 0, deg if w >= h else deg + 90)
+    return _pen_line((cx - dx, cy - dy), (cx + dx, cy + dy), min(w, h))
+
+
+def _window(fp, p, shape, x, y, w, h, rot, layers):
+    """An opening in the paste or the solder mask, a pad's shape at (x, y), on each of the Altium layers."""
+    rr = sexpr.first(p, "roundrect_rratio")
+    rad = min(float(rr[1]), 0.5) * min(w, h) if rr and shape == "roundrect" else 0.0
+    for layer in layers:
+        if shape in ("circle", "oval"):
+            fp["regions"].append((_round_pts(x, y, w, h, rot), layer))
+        elif rad > 0 and rot % 90 == 0:       # a rounded window keeps its corners, so its area (EXP-10)
+            fw, fh = (h, w) if rot % 180 else (w, h)
+            fp["regions"].append((AL.round_rect(x, y, fw, fh, rad), layer))
+        elif rot % 180 == 0 and layer in (AL.TOP_PASTE, AL.BOTTOM_PASTE):
+            fp["fills"].append((x - w / 2, y - h / 2, x + w / 2, y + h / 2, layer))
         else:
-            v += half if v >= 0 else -half
-        pts.append((cx + _rot(u, v, deg)[0], cy + _rot(u, v, deg)[1]))
-    return pts
+            fp["regions"].append((_rect_pts(x, y, w, h, rot), layer))
 
 
-def _pad_core(fp, p, notes, num, kind, shape, x, y, w, h, rot, layers):
-    if sexpr.first(p, "chamfer_ratio") and sexpr.first(p, "chamfer"):
-        _note(notes, f"pad {num}: chamfered corners written as {shape}")
+def _pad_core(fp, p, notes, num, kind, shape, x, y, w, h, rot, layers, pm=None):
     rr = sexpr.first(p, "roundrect_rratio")
     pad = {"designator": num, "x": x, "y": y, "w": w, "h": h, "rot": rot, "shape": {"oval": "round", "circle": "round"}.get(shape, shape),
            "corner": min(100.0, float(rr[1]) * 200) if rr and shape == "roundrect" else 0, "paste": None}
@@ -548,8 +712,8 @@ def _pad_core(fp, p, notes, num, kind, shape, x, y, w, h, rot, layers):
         pad.update(layer=AL.MULTI, plated=kind == "thru_hole", hole=min(dw, dh))
         if ox or oy:                          # copper shifted from the hole, in the pad frame: Altium's offset from
             pad["offset"] = (ox, -oy)         # hole centre (y up), as KiCad's Altium importer reads it back
-        if kind == "np_thru_hole":            # no copper ring on an NPTH: pad = hole
-            pad.update(w=dw, h=dh, shape="round", corner=0)
+        if bare_hole(p):                      # no copper round it: pad = hole
+            pad.update(w=dw, h=dh, shape="round", corner=0, offset=None)
         if abs(dw - dh) > 1e-9:
             pad.update(hole_shape="slot", slot=max(dw, dh), hole_rot=0.0 if dw > dh else 90.0)
             if rot % 90 == 0:                 # bake 90-degree steps in so pad and hole rotation are both axis-aligned
@@ -569,35 +733,34 @@ def _pad_core(fp, p, notes, num, kind, shape, x, y, w, h, rot, layers):
         if masks and _mask_margin(p) is not None:
             pad["mask"] = _mask_margin(p)
         fp["pads"].append(pad)
+        if kind == "thru_hole":               # pin in paste (X16): Altium opens no paste over a pad with a hole
+            (dx, dy), g = _rot(ox, -oy, rot), pm or (0.0, 0.0)
+            if min(w + 2 * g[0], h + 2 * g[1]) > 1e-6:
+                _window(fp, p, shape, x + dx, y + dy, w + 2 * g[0], h + 2 * g[1], rot, _window_layers([l for l in layers if "Paste" in l]))
         return
+    off = sexpr.first(sexpr.first(p, "drill") or [], "offset")
+    if off:                                   # SMD shape offset: KiCad draws the shape at (at) + offset
+        dx, dy = _rot(float(off[1]), -float(off[2]), rot)
+        x, y = x + dx, y + dy
+        pad.update(x=x, y=y)
     cu = [l for l in layers if l.endswith(".Cu")]
     if not cu:                                # paste / mask aperture without copper: its shape on each of its layers
         wl = _window_layers(layers)
         if not wl:
             _note(notes, f"pad {num}: no copper, paste or mask on {layers}; dropped"); return
-        rr = sexpr.first(p, "roundrect_rratio")
-        rad = min(float(rr[1]), 0.5) * min(w, h) if rr and shape == "roundrect" else 0.0
-        for layer in wl:
-            if shape in ("circle", "oval"):
-                fp["regions"].append((_round_pts(x, y, w, h, rot), layer))
-            elif rad > 0 and rot % 90 == 0:   # a rounded window keeps its corners, so its area (EXP-10)
-                fw, fh = (h, w) if rot % 180 else (w, h)
-                fp["regions"].append((AL.round_rect(x, y, fw, fh, rad), layer))
-            elif rot % 180 == 0 and layer in (AL.TOP_PASTE, AL.BOTTOM_PASTE):
-                fp["fills"].append((x - w / 2, y - h / 2, x + w / 2, y + h / 2, layer))
-            else:
-                fp["regions"].append((_rect_pts(x, y, w, h, rot), layer))
+        _window(fp, p, shape, x, y, w, h, rot, wl)
         return
-    pad["layer"] = AL.TOP if "F.Cu" in cu else AL.BOTTOM
-    off = sexpr.first(sexpr.first(p, "drill") or [], "offset")
-    if off and (float(off[1]) or float(off[2])):          # SMD shape offset: KiCad draws the copper at (at) + offset
-        dx, dy = _rot(float(off[1]), -float(off[2]), rot)
-        pad.update(x=x + dx, y=y + dy)
+    pad["layer"] = AL.TOP if "F.Cu" in cu or _both_sides(p) else AL.BOTTOM
     if pad["layer"] == AL.BOTTOM:
         _note(notes, f"pad {num}: bottom-side SMD pad")
     paste = "F.Paste" in layers or "B.Paste" in layers
-    pm = sexpr.first(p, "solder_paste_margin")
-    pad["paste"] = float(pm[1]) if paste and pm else None if paste else "none"
+    if paste and pm and min(w + 2 * pm[0], h + 2 * pm[1]) <= 1e-6:
+        pad["paste"] = "none"                 # its margin leaves nothing
+    elif paste and uneven(pm):
+        pad["paste"] = "none"
+        _window(fp, p, shape, pad["x"], pad["y"], w + 2 * pm[0], h + 2 * pm[1], rot, [AL.TOP_PASTE if pad["layer"] == AL.TOP else AL.BOTTOM_PASTE])
+    else:
+        pad["paste"] = pm[0] if paste and pm else None if paste else "none"
     if not any("Mask" in l for l in layers):
         pad["mask"] = "none"
     elif _mask_margin(p) is not None:
