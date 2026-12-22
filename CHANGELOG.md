@@ -18,8 +18,10 @@ a minor release may change command-line options and file formats.
   PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in crash
   reports that only version 0.4.1 has.
 - A package only the BOM names is no longer held when the text of the part's own datasheet lists that part number with
-  the package built, or prints the part number and names that one package only. A lead count, body size or exposed pad
-  the text leaves open keeps the part held, as does any other package named for it.
+  the package built, or is titled with (or lists for ordering) that part number and names that one package only. A lead
+  count, body size or exposed pad the text leaves open keeps the part held unless KiCad has a single land of that name and
+  lead count, as does any other package named for it, another part's number or words like "replaces" on the same line,
+  and any word beside the package's name that ecadlib does not know ("SMA, flat leads", "SOIC-8 EIAJ").
 
 ### Fixed
 - A bar drawn over a pin name (active low) is no longer lost when the page draws the same bar again further along

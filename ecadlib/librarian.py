@@ -1608,7 +1608,7 @@ def package_unconfirmed(st, item, ln, row, kind, pdf=None):
             or _no_part_number(mpn, item, ln, st.get("kind") or kind):
         return None
     read = src.startswith("datasheet:")
-    shape = st.get("read_package")                 # the package the datasheet read this land is built from found
+    shape = st.get("read_package") if read else None           # the package the read this land is drawn from found
     # a maker's land that took a standard land's place is still the package the standard land was chosen for
     built = str((st.get("maker_land_from") or {}).get("source") or "" if read else src).split(":")[-1]
     diode = kind in ("D", "LED") or built.startswith("D_")
@@ -1657,36 +1657,33 @@ def package_unconfirmed(st, item, ln, row, kind, pdf=None):
 
 
 def _datasheet_confirms(st, item, row, mpn, built, diode, kind, pdf, shape=None):
-    """True when the text of the part's own datasheet says it comes in the package of the land built (package_text), or, for
-    a land built from the datasheet read, in the package that read found (shape: package_text.read_shape). A table land the
-    BOM chose is not asked about on a do-not-populate line (never looked up), a number several makers list (the sheet may
-    be another's) or a part whose listing names a package: that one is not the land's (_search_confirms), so two sources
-    disagree. A land the read built comes from this very sheet. What the PDF said is noted either way; a PDF that cannot be
-    had or read confirms nothing."""
+    """True when the text of the part's own datasheet says it comes in the package of the land built (package_text): a KiCad
+    land by its name, size, pitch and pad (package_text.land_shape), a land drawn from the datasheet read as the package that
+    read found (shape: package_text.read_shape, which has no say about a KiCad land). A KiCad land is not asked about on a
+    do-not-populate line (never looked up), a number several makers list (the sheet may be another's) or a part whose listing
+    names a package: that one is not the land's (_search_confirms), so two sources disagree. A land the read built comes from
+    this very sheet. What the PDF said is noted either way; a PDF that cannot be had or read confirms nothing."""
     from . import ds_route as DR, package_text as PX
-    table = bool(PX.land_shape(built)) and not (str(row.get("status") or "").startswith("dnp") or row.get("src_several") or
-                                                any(_names_package(row.get(k), diode, kind) for k in
-                                                    ("src_package", "src_package_device", "src_description")))
-    if not table and not shape:
+    if not str((st.get("footprint") or {}).get("source") or "").startswith("datasheet:"):
+        shape = None if str(row.get("status") or "").startswith("dnp") or row.get("src_several") or \
+            any(_names_package(row.get(k), diode, kind) for k in ("src_package", "src_package_device", "src_description")) \
+            else PX.land_shape(built)
+    if not shape:
         return False
-    ok, why = False, "the read gives its package no name to look for"
     try:
         data, link = pdf()
         if not data:
             return False
         folder = str(item.get("folder") or "").replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
         texts, whole = PX.page_texts(data)
-        diode = diode or folder == "Diodes"
-        if table:
-            ok, why = PX.confirms(texts, mpn, built, diode=diode, whole=whole,
-                                  three=diode or kind == "Q" or folder in ("Diodes", "Transistors"))
-        if shape and (shape.get("kind") or shape.get("own")) and not ok:
-            ok, why = PX.confirms_read(texts, mpn, shape, whole=whole, diode=diode)
-            if not ok and (facts := DR.ordering_facts(texts, mpn, data)):   # (its table cells: slower, so asked last)
-                ok, why = PX.confirms_read(texts, mpn, shape, whole=whole, facts=facts, diode=diode)
+        sheet = PX.Sheet(texts, mpn, diode or folder == "Diodes" or any(o.startswith("D_") for o in shape["own"]))
+        three = diode or kind == "Q" or folder in ("Diodes", "Transistors")
+        ok, why = PX.verdict(sheet, shape, whole, three)
+        if not ok and (facts := DR.ordering_facts(texts, mpn, data)):       # (its table cells: slower, so asked last)
+            ok, why = PX.verdict(sheet, shape, whole, three, facts)
     except Exception as e:                       # noqa: BLE001 -- no confirmation: the part stays held
         ok, why, link = False, f"it could not be read ({type(e).__name__})", "the datasheet"
-    st.setdefault("tried", []).append(f"package: {built or shape.get('name') or 'the read package'} for {mpn} " +
+    st.setdefault("tried", []).append(f"package: {built or shape['name'] or 'the read package'} for {mpn} " +
                                       ("confirmed" if ok else "not confirmed") + f" by the datasheet's own text: {why}, in {link}")
     return ok
 
