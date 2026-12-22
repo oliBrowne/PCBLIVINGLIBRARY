@@ -810,6 +810,15 @@ def kicad_ref(name):
 DIP_ROWS = ((6.0, 7.4, 7.62), (12.3, 15.3, 15.24))     # JEDEC body width E1 (MS-001 300 mil, MS-011 600 mil) -> rows
 DIP_NAME = re.compile(r"^DIP-(\d{1,2})_W(7\.62|15\.24)mm$")
 PLAIN_DIP = re.compile(r"^(?:P|C|CER)?DIP[-_ ]?(\d{1,2})$", re.I)
+# KiCad's way of writing a DIP's sizes behind its name, as the reads do (16550: "PDIP-40_13.97x52.58mm", 27C256:
+# "DIP-28_W15.24mm"): the same plain DIP, with sizes that must be this one's (_name_sizes)
+DIP_SIZED = re.compile(r"^(?P<dip>[A-Z]*DIP[-_ ]?\d{1,2})(?:_(?P<a>\d+(?:\.\d+)?)x(?P<b>\d+(?:\.\d+)?)mm|_P(?P<p>\d+(?:\.\d+)?)mm|"
+                       r"_W(?P<w>\d+(?:\.\d+)?)mm){1,3}$", re.I)
+# a DIP the datasheet does draw, but with no hole or land: the row spacing by its lead span at the shoulders (JEDEC E:
+# 0.300-0.325 in on MS-001, 0.600-0.625 in on MS-011; a gull-wing or a 10.16 mm lead form spans far more)
+DIP_SPANS = {7.62: (7.36, 8.3), 15.24: (14.98, 15.9)}
+DIP_DRAWN_SIZES = {"lead_span", "terminal_width"}      # the lead sizes a through-hole DIP's outline gives
+DIP_NO_COPPER = re.compile(r"\s*(?:drill|holes?|land(?:[_ ](?:diameter|pattern))?|pad[_ ]?(?:table|sizes?|diameter)|height(?:_max)?)\b", re.I)
 # words that say the part is another lead form of a DIP body (gull-wing, shrink) or a kind of part sold in lead-form
 # options its own datasheet draws (optocouplers: 7.62, 10.16 mm or gull-wing leads on one body), DIP switches, sockets
 DIP_FORM = re.compile(r"(?i)gull[\s-]*wing|(?<![a-z])sm[dt](?![a-z])|surface[\s-]*mount|shrink|(?<![a-z])s{1,2}dip(?![a-z])|"
@@ -875,7 +884,8 @@ def _dip_plain(read, package, pins, said=()):
         return None, "the BOM's package is no plain DIP-N"
     n = int(m.group(1))
     own = str(read.get("name") or "").strip()
-    mo = PLAIN_DIP.match(own)
+    sized = DIP_SIZED.match(own)
+    mo = PLAIN_DIP.match(sized.group("dip") if sized else own)
     if own and not (mo and int(mo.group(1)) == n):
         return None, f"the read names the package {own!r}, not a plain DIP-{n}"
     for text, src in ((" ".join(str(read.get(k) or "") for k in ("description", "drawing", "source")), "the read"),
@@ -884,7 +894,7 @@ def _dip_plain(read, package, pins, said=()):
         if hit:
             return None, f"{src} says {hit.group(0)!r}: a lead form or a kind of part a plain DIP land may not fit"
     geo = [k for k in DIP_READ_GEOMETRY if read.get(k) not in (None, "", [], {})]
-    if geo:
+    if geo and not (set(geo) == DIP_DRAWN_SIZES and _dip_drawn(read, n)):
         return None, f"the read gives {', '.join(geo)}: what it read decides, not this rescue"
     if n % 2 or n < 8 or read.get("pin_count") not in (None, n):
         return None, f"a DIP-{n} the read counts {read.get('pin_count')} pins" if n >= 8 and not n % 2 else \
@@ -892,6 +902,49 @@ def _dip_plain(read, package, pins, said=()):
     if sorted(map(str, pins or []), key=lambda v: (len(v), v)) != [str(i) for i in range(1, n + 1)]:
         return None, f"the read's pin table does not number exactly 1..{n}"
     return n, None
+
+
+def _mm(read, k):
+    """A read's dimension as (min, nom, max), or None when it gives none that can be measured."""
+    try:
+        return tuple(float(v) for v in F.dim(read[k])) if read.get(k) is not None else None
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+        return None
+
+
+def _dip_drawn(read, n):
+    """(width, length, rows) of a through-hole DIP whose outline the read gives in full while its datasheet prints no
+    hole and no land (AM26LS31CN, TI's N package: body 6.10-6.60 x 18.92-19.69, lead span 7.62-8.26, lead 0.38-0.53,
+    pitch 2.54; 110-part stand-in 2026-12-21: the read gave no pad table, as the drawing prints no nominal row spacing, and
+    the part was held with nothing to build), else None. The rows are JEDEC's for that body and that lead span both
+    (DIP_ROWS, DIP_SPANS), the lead fits KiCad's 0.8 mm hole, the body stays inside the one KiCad draws, and the read
+    calls nothing unread but the hole, the pads and the height."""
+    span, lead, pitch = (_mm(read, k) for k in ("lead_span", "terminal_width", "pitch"))
+    body = [_mm(read, k) for k in ("body_width", "body_length")]
+    if not (span and lead and pitch and all(body)) or abs(pitch[1] - 2.54) > 0.02 or not 0.2 <= lead[1] or lead[2] > 0.7:
+        return None
+    unread = [str(u) for u in read.get("unresolved") or []]
+    if not any(re.match(r"\s*(?:drill|holes?)\b", u, re.I) for u in unread) or \
+            not all(DIP_NO_COPPER.match(u) for u in unread):
+        return None                                   # (the read must say the hole is not printed)
+    w, ln = sorted(body, key=lambda d: d[1])
+    for lo, hi, row in DIP_ROWS:
+        s = DIP_SPANS[row]
+        if lo <= w[0] and w[2] <= hi and s[0] <= span[0] and span[2] <= s[1] and \
+                (n / 2 - 1) * 2.54 + 0.5 <= ln[0] and ln[2] <= n / 2 * 2.54 + 0.5:
+            return w[1], ln[1], row
+    return None
+
+
+def _name_sizes(read, w, ln, row):
+    """False when the sizes the read's own name carries (DIP_SIZED) are not this DIP's: its body within 0.6 mm, its
+    pitch 2.54 mm, its rows."""
+    m = DIP_SIZED.match(str(read.get("name") or "").strip())
+    if not m:
+        return True
+    near = lambda v, x, tol: v is None or abs(float(v) - x) <= tol
+    a, b = sorted((m.group("a"), m.group("b")), key=float) if m.group("a") else (None, None)
+    return near(a, w, 0.6) and near(b, ln, 0.6) and near(m.group("p"), 2.54, 0.005) and near(m.group("w"), row, 0.005)
 
 
 def _dip_rows(read, n, bodies, listed=None):
@@ -910,6 +963,8 @@ def _dip_rows(read, n, bodies, listed=None):
         return None, f"a {ln:g} mm long body does not hold {n // 2} pins at 2.54 mm"
     try:                                              # the read's own pitch and body, when it gives them, agree
         p, bw, bl = (F.dim(read[k]) if read.get(k) is not None else None for k in ("pitch", "body_width", "body_length"))
+        if bw and bl and float(bw[1]) > float(bl[1]):   # a custom read gives X, Y (16550: 13.97 across, 52.58 along)
+            bw, bl = bl, bw
         if p and abs(float(p[1]) - 2.54) > 0.05:
             return None, f"the read's pitch {p[1]:g} mm is no plain DIP's 2.54 mm"
         if bw and not all(row[0] <= float(v) <= row[1] for v in bw):
@@ -918,6 +973,8 @@ def _dip_rows(read, n, bodies, listed=None):
             return None, f"the read's body length {bl[1]:g} mm does not hold {n // 2} pins at 2.54 mm"
     except (KeyError, TypeError, ValueError, AttributeError):
         return None, "the read gives a pitch or body the rescue cannot read"
+    if not _name_sizes(read, w, ln, row[2]):
+        return None, f"the read's own name {read.get('name')!r} gives other sizes than the printed {w:g} x {ln:g} mm body"
     name = f"DIP-{n}_W{row[2]:g}mm"
     if not dip_entry(name):
         return None, f"KiCad has no {name}"
@@ -952,6 +1009,16 @@ def dip_job(read, pins, job, texts):
     if not n:
         return None, why
     texts = texts() if callable(texts) else texts
+    drawn = _dip_drawn(read, n) if any(read.get(k) is not None for k in DIP_DRAWN_SIZES) else None
+    if drawn:                                         # the outline is drawn: its own body and lead span give the rows
+        from . import ds_route as DR
+        pages = DR.land_pages(texts, range(1, len(texts or ()) + 1), job.get("part"), job.get("package"))
+        if not texts or pages:                        # (a land the PDF prints for this package is the maker's)
+            return None, f"the datasheet prints a land for this package (page {pages[0]})" if pages else "no page text"
+        name, how = _dip_rows(read, n, [drawn[:2]], job.get("search_package") or None)
+        if not name:
+            return None, how
+        return name, how.replace("printed for it", "and lead span drawn for it, no hole or land printed")
     return _dip_rows(read, n, dip_bodies(texts, job.get("package")), job.get("search_package") or None)
 
 
