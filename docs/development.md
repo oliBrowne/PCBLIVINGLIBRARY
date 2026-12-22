@@ -227,7 +227,7 @@ The version lives in one place, `ecadlib/__init__.py` (`__version__`); `pyprojec
    `https://github.com/oliBrowne/PCBLIVINGLIBRARY/releases/new?tag=v0.3.0&target=main`, title `ecadlib 0.3.0`,
    then **Publish release**. The workflow attaches the files and replaces the notes with the changelog section.
 
-The `release` workflow (`.github/workflows/release.yml`) then checks that the tag, `__version__` and the changelog agree, runs the tests, builds the sdist and wheel, smoke-tests both in a clean venv, creates the GitHub release with that version's changelog section as its notes, and publishes to PyPI. Every PR also builds and smoke-tests the packages (the `package` job in `tests.yml`).
+The `release` workflow (`.github/workflows/release.yml`) then checks that the tag, `__version__` and the changelog agree, runs the tests on Linux and Windows, builds the sdist, the wheel and the Windows installer (signed when [code signing](code-signing.md) is set up) and tries each. Only when all of that is green does it create the GitHub release with that version's changelog section as its notes, and publish to PyPI. The installer is attached twice, as `ecadlib-setup-0.3.0.exe` and as `ecadlib-setup.exe`: a link to the second name (`releases/latest/download/ecadlib-setup.exe`) never goes stale. Every PR also builds and smoke-tests the packages (the `package` job in `tests.yml`).
 
 PyPI publishing uses [trusted publishing](https://docs.pypi.org/trusted-publishers/), so no API token is stored in the repository. The repository owner sets it up once:
 

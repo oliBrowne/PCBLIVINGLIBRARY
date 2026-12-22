@@ -240,6 +240,24 @@ def test_a_kicad_job_does_not_pass_on_another_kicad(tmp_path):
     assert run("ubuntu", 9) == (0, 1)
 
 
-def test_pypi_waits_for_the_windows_suite():
-    """PyPI took the version while the Windows suite could still fail; a version there can never be replaced."""
-    assert "    needs: [build, windows]" in jobs("release.yml")["pypi"]
+def test_only_a_release_is_signed():
+    """SEC-16: with the signing account set, every branch and pull request came out as a signed installer."""
+    job = jobs("windows.yml")["installer"]
+    assert "      SIGN: ${{ vars.AZURE_SIGNING_ACCOUNT != '' && startsWith(github.ref, 'refs/tags/v') }}\n" in job
+    signing = [s for s in steps(job) if re.search(r"signing-action|secrets\.|AuthenticodeSignature", s)]
+    assert len(signing) == 3 and all("\n        if: env.SIGN == 'true'\n" in s for s in signing)
+    # a called workflow gets no secret by itself: the release hands on every one that signing needs
+    asked, given = set(re.findall(r"secrets\.(\w+)", job)), jobs("release.yml")["windows"]
+    called = (FLOWS / "windows.yml").read_text(encoding="utf-8").split("\njobs:\n")[0].split("  workflow_call:\n")[1]
+    assert len(asked) == 3
+    for name in asked:
+        assert f"      {name}: ${{{{ secrets.{name} }}}}\n" in given and f"\n      {name}:\n" in called, name
+
+
+def test_a_release_waits_for_windows_and_has_an_installer_under_a_lasting_name():
+    """PyPI took the version while the Windows suite could still fail; and no download link outlived a release."""
+    r = jobs("release.yml")
+    assert "    needs: [build, windows]" in r["pypi"] and "    needs: [build, windows]" in r["github-release"]
+    copy = [i for i, s in enumerate(steps(r["github-release"])) if "cp dist/ecadlib-setup-*.exe dist/ecadlib-setup.exe" in s]
+    make = [i for i, s in enumerate(steps(r["github-release"])) if "gh release create" in s and "gh release upload" in s]
+    assert len(copy) == len(make) == 1 and copy < make
