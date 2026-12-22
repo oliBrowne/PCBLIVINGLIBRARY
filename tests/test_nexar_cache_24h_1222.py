@@ -123,3 +123,16 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
             print("ok", name)
+
+
+@lite
+def test_an_entry_another_client_has_open_does_not_lose_the_answer(tmp_path, monkeypatch):
+    """Windows refuses to replace a file somebody reads (CI, 2026-12-22: WinError 5)."""
+    from ecadlib import fsutil as FS
+    def refused(*a):
+        raise PermissionError(5, "Access is denied")
+    sent = []
+    c = _client(tmp_path, sent)
+    monkeypatch.setattr(FS, "replace", refused)
+    assert c.post(NEXAR, "{}").status == 200 and len(sent) == 1
+    assert not list(tmp_path.rglob("*.tmp"))

@@ -10,6 +10,8 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import requests
 
+from . import fsutil
+
 UA = "ecad-librarian-prototype/0.1 (+https://github.com/; contact: maintainers)"
 
 
@@ -268,7 +270,11 @@ class CachedHTTP:
             tmp = f.with_name(f"{f.stem}.{os.getpid()}.{threading.get_ident()}.tmp")   # own temp file per writer: two
             tmp.write_text(json.dumps({"url": redact(url), **({"fetched": round(time.time(), 1)} if kept else {}),
                                        "status": r.status_code, "text": r.text}), encoding="utf-8")
-            os.replace(tmp, f)                                                       # threads fetching one URL never share one
+            try:
+                fsutil.replace(tmp, f)               # threads fetching one URL never share one
+            except PermissionError:                  # Windows: another client still has the entry open after its tries;
+                with contextlib.suppress(OSError):   # the answer is returned all the same, only not kept
+                    tmp.unlink()
         return Response(r.status_code, r.text, error=None if r.ok or r.status_code == 404
                         else f"HTTP {r.status_code}", headers=dict(getattr(r, "headers", None) or {}))
 
