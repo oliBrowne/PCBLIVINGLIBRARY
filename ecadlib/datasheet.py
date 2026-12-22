@@ -3662,6 +3662,13 @@ def _pitch_shift(spec, name_pitch):
     return abs(name_pitch - e) * max(per - 1, 1) / 2
 
 
+def _skipped_pitch(e):
+    """True when e is 2, 3 or 4 times a standard pitch: the spacing of a package whose leads sit on every other (third)
+    place of that pitch (SOT-323 1.3 = 2 x 0.65, DPAK 4.58 = 2 x 2.29, TO-252-5's 1.14 is no such case: the leads
+    are at 1.14 itself, placed_pitch). Two re-asked reads in the 12-21 stand-in (NCP662SQ15/18, C3D02065E) changed nothing."""
+    return any(abs(e / k - s) < 0.006 for k in (2, 3, 4) for s in STD_PITCH)
+
+
 def _placed_pitch(spec, e):
     """True when two leads of the read's own places (pin_positions, one side) are one pitch e apart: the drawing gives
     the pitch twice, so an unusual one (1.14, BTS6143D) is no unit slip."""
@@ -3747,7 +3754,7 @@ def self_check(spec, ext, review, package=None):
         add(f"name says EP {f['ep_size'][0]:g}x{f['ep_size'][1]:g} mm, the drawing gives {eps[0]:g}x{eps[1]:g} mm"
             + (f": {TOO_FAR} (another package variant's pad, a size read half or twice, or a unit?)" if far else ""),
             "ds.too_far" if far else None)
-    if e is not None and not any(abs(e - s) < 0.006 for s in STD_PITCH) and not _placed_pitch(spec, e):
+    if e is not None and not any(abs(e - s) < 0.006 for s in STD_PITCH) and not _skipped_pitch(e) and not _placed_pitch(spec, e):
         add(f"pitch {e} mm is not a standard pitch ({', '.join(map(str, STD_PITCH[:12]))} ...): unit or reading error?")
     norm = FAMILY_NORMS.get(t)
     if not norm:

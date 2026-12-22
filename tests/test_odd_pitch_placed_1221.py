@@ -26,3 +26,10 @@ def test_a_pitch_the_lead_places_show_is_not_questioned():
 def test_a_pitch_nothing_bears_out_is_still_questioned():
     assert odd(dict(BASE))                                         # no places
     assert odd(dict(BASE, pin_positions=[dict(p, offset=p["offset"] * 1.5) for p in POS]))   # places far from 1.14
+
+
+def test_a_skipped_place_pitch_is_two_standard_pitches():
+    # NCP662SQ (SC-82AB, 1.3 = 2 x 0.65) and C3D02065E (4.58 = 2 x 2.29) were sent back for a second turn that changed nothing
+    for e in (1.3, 4.58, 1.9):
+        assert not odd(dict(BASE, pitch=e)), e
+    assert odd(dict(BASE, pitch=1.07)) and odd(dict(BASE, pitch=0.97))
