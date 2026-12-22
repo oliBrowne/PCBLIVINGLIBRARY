@@ -152,8 +152,8 @@ def _(n, wrong):
       r"held, the cross-check disagrees")
 def _(n, wrong):
     reads = regulator()
-    if wrong:
-        reads[0]["package"]["name"] = "SOT-363"
+    if wrong:                                        # (six leads read; the table has SOT-89-3's pin count alone, so
+        reads[0]["package"]["name"] = "SOT-89-3"     # the second read is asked too, and it agrees with the first)
     return part("U", f"BAIT-{n}", "buck converter", read=reads[0], second=reads[1], independent=True,
                 sheet=pin_sheet(f"BAIT-{n}", pins_of(reads[0])))
 
