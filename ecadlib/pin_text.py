@@ -491,16 +491,20 @@ def _package_header(text, width):
 
 _TITLE = re.compile(r"(?i)\bpin\s+(?:functions?|descriptions?|configurations?|assignments?)\s*[:\-–]\s*(.+)$")
 _DEVICE = re.compile(r"\b[A-Z]{1,6}\d{2,}[A-Za-z0-9]*")
+_TITLE_AFTER = re.compile(r"^(?:Table\s+[\d.\-]+\s*)?([A-Z]{1,6}\d{2,}[A-Za-z0-9]*(?:\s*(?:,|/|&|and)\s*[A-Z]{1,6}\d{2,}[A-Za-z0-9]*)*)"
+                          r"\s+(?i:pin\s+(?:functions?|descriptions?|configurations?|assignments?))$")
 
 
 def _titled_for(text):
     """The devices a page's pin table titles name: 'Table 4-1. Pin Functions: TL071x' -> {'TL071'} (the title's
-    trailing lower-case x is its wildcard); a page with no such title: empty."""
+    trailing lower-case x is its wildcard), 'UCC27512 Pin Functions' -> {'UCC27512'}; a page with no such title:
+    empty. A package in such a title's place ('SOT23 Pin Functions') is no device."""
     out = set()
     for line in str(text or "").splitlines():
-        m = _TITLE.search(line.strip())
+        m = _TITLE.search(line.strip()) or _TITLE_AFTER.match(line.strip())
         if m:
-            out |= {d for d in (re.sub(r"x+$", "", t).upper() for t in _DEVICE.findall(m.group(1))) if len(d) >= 4}
+            out |= {d for d in (re.sub(r"x+$", "", t).upper() for t in _DEVICE.findall(m.group(1)))
+                    if len(d) >= 4 and not _family(d) and not package_words(d)}
     return out
 
 

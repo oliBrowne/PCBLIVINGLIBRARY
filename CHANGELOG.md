@@ -49,14 +49,17 @@ a minor release may change command-line options and file formats.
 - A symbol built from a datasheet read is released in three more cases where the datasheet's own text holds its
   pinout. (1) A pin table with one number column per device of a family ("MCP6001 MCP6001R MCP6001U"): the column is
   taken by where its numbers stand under the header, for the device whose printed name begins the part number (the
-  longest such name; a part that no column names, or a name over several columns, stays held), and the check is told
+  longest such name; a name over several columns, a name the part's number continues with another digit, MCP602 for
+  an MCP6021, or a variant letter no column names stays held), and the check is told
   the part and package it is checking. (2) Pin descriptions written as paragraphs ("SHDN (Pin 1): ...", with a
   device named where the devices differ) or as a numbered list under a "Pin" heading ("1: Anode"): they must give
   every pin of the part exactly once. (3) A pinout drawing of which only some pins could be read no longer counts as
   a difference when everything it does show agrees; a drawing that shows every lead is a whole drawing, whatever it
   prints for the exposed pad, and its difference stands. An agreement with a table or a list whose own title names
-  another device ("Pin Functions - UCC27512") is not taken. As before, only an agreement releases; nothing here can
-  turn a held part's difference into an agreement.
+  another device ("Pin Functions - UCC27512", "UCC27512 Pin Functions") is not taken. The check is also told the
+  part's package now, so a table with one number column per package, which used to hold every such part as a doubt,
+  releases when exactly one column is headed by this part's package. The package comes from the listing's own device
+  package; a listing's group ("8-TSSOP, 8-MSOP" for a TI VSSOP) picks no column by itself.
 - A crystal's or ceramic resonator's symbol built from a datasheet read is released when the datasheet's own text
   says which pads are the crystal's and the read says the same for every pad. A crystal's sheet has no pin table:
   it says it in a note under the connection drawing ("#2 and #4 are connected to the cover", "Pin 2 and 3 are not
@@ -210,7 +213,8 @@ a minor release may change command-line options and file formats.
 - Pin tables of two parts or packages are kept apart in more layouts: a table continued on the next page, tables one
   below the other, a table with a "Type" column between name and number, sibling parts whose tables name the same
   signals another way (GATE / G, ADJ / NC). A read that agrees with one table while another gives one of its pins a
-  different name is held. This also holds SN74HC00DR and SN74HC02DR when their tables stand on two pages.
+  different name (4 = FB beside 4 = BYP) is held. This is asked of every agreement with
+  a pin table now, also where the PDF's plain text shows both tables, which released such a part before. This also holds SN74HC00DR and SN74HC02DR when their tables stand on two pages.
 - A legend printed "1: NAME" (a test circuit's terminals) is no longer read as a pin table's row. Only the dash form
   ("1- NAME") still is.
 

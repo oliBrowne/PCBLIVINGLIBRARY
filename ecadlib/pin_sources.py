@@ -404,7 +404,10 @@ def _other_titles(lines, part):
     return out
 
 
-_TYPE_CELL = re.compile(r"(?i)^(?:I|O|P|G|A|D|S|I/O|IO|AI|AO|DI|DO|DIO|PWR|GND|OD|[-\u2013\u2014])$")     # a pin table's type column
+_TYPE_WORD = r"(?:AI|AO|AIO|DI|DO|DIO|PI|PO|IO|OD|OC|AP|DP|PWR|GND|ANALOG|DIGITAL|POWER|GROUND|INPUT|OUTPUT|SUPPLY|SIGNAL|[IOPGADS])"
+_TYPE_CELL = re.compile(r"(?i)^(?:" + _TYPE_WORD + r"(?:[/,&]" + _TYPE_WORD + r")*,?|[-\u2013\u2014])$")   # a pin table's type column
+_NO_PIN = re.compile(r"^[-\u2013\u2014]+$")
+_PIN_LIKE = re.compile(r"^[~/\\]?[A-Z][A-Z0-9_/+#\-]{0,9}$")          # a cell that may be a pin's name (BYP, NR, SENSE, OUT-)
 
 
 def _second_names(text, col, pins, part=None):
@@ -415,7 +418,10 @@ def _second_names(text, col, pins, part=None):
     by the title. A number in a sentence ('3 V VDD supply') names no row.
     The row's name is another pin's too when only its class is (VI / VO read from a table that prints IN / OUT: the
     sibling's table prints them the other way round; pin_text.loose_names), after a type cell ('1 I IN+'), and when
-    the row calls a pin the symbol names not connected ('4 NC' of the fixed version over '4 FB' of the adjustable)."""
+    the row calls a pin the symbol names not connected ('4 NC' of the fixed version over '4 FB' of the adjustable).
+    A row whose name is none of the symbol's ('4 BYP' over '4 FB') counts where the page prints the pins twice: at
+    least half of the named pins, and two, each with their own number in two rows (else it may be any numbered line).
+    A row with fewer number cells than the agreeing table has is read in its last one."""
     at, own = [], {}
     rows, lines = PT._rows(text, at), PT._joined_lines(text)
     for n, nm in pins:
@@ -426,24 +432,31 @@ def _second_names(text, col, pins, part=None):
     named = {n for ns in own.values() for n in ns}
     numbers = {str(n).strip() for n, _ in pins}
     other = _other_titles(lines, part) if part else {}
-    out = []
+    out, others, twice = [], [], {}
     for (cells, nums), li in zip(rows, at):
-        if col >= len(nums) or not nums[col][1]:
-            continue
-        words = cells[:nums[0][0]] or cells[nums[-1][0] + 1:][:3]
-        if len(words) > 1 and _TYPE_CELL.match(words[0]) and PT.norm_name(words[0]) not in own:
+        num = nums[min(col, len(nums) - 1)][1] if nums else ""
+        if not num or col >= len(nums) and any(_NO_PIN.match(c) for c in cells[max(nums[0][0] - 1, 0):nums[-1][0] + 2]):
+            continue                                       # (a dash: this package has no such pin)
+        words = cells[:nums[0][0]] or cells[nums[-1][0] + 1:][:5]
+        while len(words) > 1 and _TYPE_CELL.match(words[0]) and PT.norm_name(words[0]) not in own:
             words = words[1:]
+        words = words[:3] if nums[0][0] == 0 else words
         spelt = ["".join(words[:j]) for j in range(1, min(len(words), 3) + 1)]
         lead = {PT.norm_name(w) for w in spelt} & set(own) or {classes[c] for c in map(PT.loose_class, spelt) if c in classes}
         if other.get(max((t for t in other if t < li), default=-1)):
             continue
         if not lead:
             if any(PT.NC.match(w) for w in spelt):
-                out += [f"{n} NC" for n in PT._numbers(nums[col][1]) if n in named]
+                out += [f"{n} NC" for n in PT._numbers(num) if n in named]
+            elif words and _PIN_LIKE.match(words[0]):
+                others += [f"{n} {words[0]}" for n in PT._numbers(num) if n in named]
             continue
-        out += [f"{n} {sorted(lead)[0]}" for n in PT._numbers(nums[col][1])
-                if n in numbers and not any(n in own[nm] for nm in lead)]
-    return out
+        for n in PT._numbers(num):
+            if n in numbers and not any(n in own[nm] for nm in lead):
+                out.append(f"{n} {sorted(lead)[0]}")
+            elif n in numbers:
+                twice[n] = twice.get(n, 0) + 1
+    return out + (others if sum(k > 1 for k in twice.values()) >= max(2, len(named) / 2) else [])
 
 
 def _second_pairs(text, col, pins):
@@ -471,6 +484,10 @@ def _second_pairs(text, col, pins):
     return out
 
 
+_TWICE = ("page {}'s table agrees, but the page also prints {} (a second table: another package or device?): which table is "
+          "this part's is not in the text")
+
+
 def _one_table(texts, v, pins, part):
     """A further reader's agreement `v` with rows of the printed lines `texts` -> None when it stands, else the
     verdict in its place (marked refused): 'unchecked' when a line of its page says a table heading twice (which
@@ -495,8 +512,7 @@ def _one_table(texts, v, pins, part):
         twice = _second_names(texts.get(p), v.get("column") or 0, pins, part)
         if twice:
             return {"status": "unchecked", "page": p, "doubt": True, "refused": True,
-                    "why": f"page {p}'s table agrees, but the page also prints {', '.join(twice[:4])} (a second table: "
-                           "another package or device?): which table is this part's is not in the text"}
+                    "why": _TWICE.format(p, ", ".join(twice[:4]))}
     return None
 
 
@@ -554,7 +570,10 @@ def device_of(names, part):
     """The one printed device name that is this part's: the longest of `names` that begins the part number (letters
     and digits compared; an X in a printed name stands for any one character, 'MCP41X1'; a trailing lower-case x is
     the name's own wildcard, 'TL071x'). None when no name begins it, or when the longest one is printed twice (one
-    device over two columns: which is this part's is not in the name)."""
+    device over two columns: which is this part's is not in the name). None too when the part's number goes on in a digit
+    right after the name ('MCP602' and MCP6021: another device; a name's own trailing x is its wildcard), and when the
+    header names a variant of this device by one more letter ('MCP6001', 'MCP6001U') and the part number goes on in a
+    letter that is neither (MCP6001R; T is tape and reel)."""
     p = re.sub(r"[^A-Z0-9]", "", str(part or "").upper())
 
     def key(name):
@@ -568,7 +587,17 @@ def device_of(names, part):
         return None
     best = max(len(key(n)) for n in hits)
     longest = [n for n in hits if len(key(n)) == best]
-    return longest[0] if len(longest) == 1 else None
+    if len(longest) != 1:
+        return None
+    name, raw = longest[0], str(part or "").upper()
+    ends = [m.end() for m in re.finditer(r"[A-Z0-9]", raw)][best - 1]
+    after = raw[ends:ends + 1]
+    if after.isdigit() and key(name)[-1:].isdigit() and not str(name).endswith("x"):
+        return None
+    if after.isalpha() and after != "T" and any(len(key(n)) == best + 1 and key(n).startswith(key(name))
+                                                and key(n)[-1].isalpha() for n in names):
+        return None
+    return name
 
 
 NEAR_HEADER = 8           # printed lines: a table's first row stands at most this far under its header
@@ -1248,6 +1277,12 @@ def _held(pdf_bytes, v, pins, part, plain=False):
     if _another_devices(v, pins, part):
         return {"status": "unchecked", "page": v.get("page"), "refused": True,
                 "why": f"page {v.get('page')}'s table agrees, but its title names other devices than {part}"}
+    if plain and str(v.get("where") or "").startswith("pin table"):
+        texts = PT.page_texts(pdf_bytes)
+        for p in _pages(v):
+            twice = _second_names(texts.get(p), v.get("column") or 0, pins, part)
+            if twice:
+                return {"status": "unchecked", "page": p, "doubt": True, "refused": True, "why": _TWICE.format(p, ", ".join(twice[:4]))}
     held = _bars_agree(pdf_bytes, v, pins, plain)
     return dict(held, refused=True) if held else None
 
