@@ -100,6 +100,9 @@ DIODE_ALIASES = {
     "DO41": "D_DO-41_SOD81_P10.16mm_Horizontal", "DO204AL": "D_DO-41_SOD81_P10.16mm_Horizontal",
     "SOD81": "D_DO-41_SOD81_P10.16mm_Horizontal",       # axial, laid flat with KiCad's 10.16 mm lead bend
     "DO201AD": "D_DO-201AD_P15.24mm_Horizontal", "DO201": "D_DO-201AD_P15.24mm_Horizontal",   # 15.24 mm bend
+    # DO-27 / DO-201AA: the DO-201AD body (9.5 x 5.3 mm) and its 1.2 - 1.3 mm lead (onsemi case 267-05). KiCad's own
+    # D_DO-27 land has a 1.2 mm hole, which that lead does not enter, so its DO-201AD land (1.6 mm hole) is built
+    "DO27": "D_DO-201AD_P15.24mm_Horizontal", "DO201AA": "D_DO-201AD_P15.24mm_Horizontal",
     "DO34": "D_DO-34_SOD68_P7.62mm_Horizontal", "DO204AG": "D_DO-34_SOD68_P7.62mm_Horizontal",   # axial glass, laid
     "SOD68": "D_DO-34_SOD68_P7.62mm_Horizontal",        # flat with KiCad's 7.62 mm bend (KTY83 2026-10-25: NXP prints
     "DO35": "D_DO-35_SOD27_P7.62mm_Horizontal", "DO204AH": "D_DO-35_SOD27_P7.62mm_Horizontal",   # no hole or bend)
