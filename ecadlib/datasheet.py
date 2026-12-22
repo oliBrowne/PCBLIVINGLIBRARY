@@ -55,10 +55,11 @@ MAX_TOKENS = 16000                                    # non-streaming request; t
 MAX_PAGES = 600                                       # PDF page limit per request (1M-context models)
 GRID_PIN = re.compile(r"[A-HJ-NPR-Z]{1,2}\d{1,2}")      # BGA/LGA ball names (A1 .. AY32; no I, O, Q)
 LINEAR_TYPES = ("chip", "molded", "gullwing", "qfp", "qfn")   # families whose pads are numbered 1..N
-# $ per million tokens (input, output), first-party API, from the claude-api skill's model table (cached 2026-10-06).
+# $ per million tokens (input, output), first-party API, from the claude-api skill's model table (cached 2026-10-06;
+# Sonnet 5.6 from platform.claude.com/docs/en/models/sonnet-5-6/overview, 2026-12-21).
 # Batches are half price; a 5-minute cache write costs 1.25x input. Unknown models get no cost, only token counts.
 PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-opus-5": (5.0, 25.0), "claude-fable-5-1": (10.0, 50.0),
-          "claude-fable-5": (10.0, 50.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-sonnet-5": (2.0, 10.0),
+          "claude-fable-5": (10.0, 50.0), "claude-sonnet-5-6": (2.0, 10.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-sonnet-5": (2.0, 10.0),
           "claude-haiku-5-5": (0.10, 0.50), "claude-opus-4-8": (5.0, 25.0), "claude-opus-4-7": (5.0, 25.0),
           "claude-opus-4-6": (5.0, 25.0), "claude-sonnet-4-6": (3.0, 15.0),
           "claude-haiku-4-5": (1.0, 5.0)}
@@ -4834,6 +4835,22 @@ def _numeric_core(main, key):
     return end - (n - 2) if i and n >= 4 else end
 
 
+def _printed_as_token(sub, raw, flat, end=False, digits=False):
+    """Is sub (capitals and digits) printed in raw (upper case) where a part number starts: no letter or digit right
+    before it (74HC595D is not printed inside SN74HC595D, another maker's part number). Anything else may stand inside
+    it, as flat reads it (ESP32-S3-WROOM-1 for ESP32S3WROOM1). digits: the part number is digits only (a connector
+    maker's 1050281001): letters before it are a label the text layer glued to it ('SIZE1050281001' in a drawing's
+    title block), not a longer part number, and so are leading zeros (Molex prints 53261-0471 as 0532610471); any
+    other digit before it still makes a longer number. end: sub is the whole part number, and when it
+    ends in a digit no digit may follow (BAS16 is not printed inside BAS160); a shorter prefix may run on (PIC12F15 of
+    PIC12F1572 in 'PIC12F1571/2': mentions_part's numeric core decides how short)."""
+    if not sub or sub not in flat:
+        return False
+    head = r"(?<![0-9])0*" if digits else r"(?<![A-Z0-9])"
+    tail = r"(?![0-9])" if end and sub[-1].isdigit() else ""
+    return re.search(head + r"[^A-Z0-9]*".join(map(re.escape, sub)) + tail, raw) is not None
+
+
 def mentions_part(texts, mpn, short=False, whole=False):
     """Does the text of a PDF's first pages name the part? True: the MPN, or a prefix of it that keeps its whole
     numeric core (AD5274BRM -> AD5274 in "AD5272/AD5274"; LTC4060EDHC -> LTC4060, never LTC40, which LTC4054 has;
@@ -4858,13 +4875,15 @@ def mentions_part(texts, mpn, short=False, whole=False):
     if sum(ord(c) < 32 and c not in "\t\n\r" for c in raw) > 0.05 * len(raw):
         return None                                   # a text layer that does not read (JST: every character 31 low)
     n = max(4, core)
-    if any(key[:i] in flat for i in range(len(key), len(key) - 1 if whole else n - 1, -1)):
+    digits = key.isdigit()
+    if any(_printed_as_token(key[:i], raw, flat, end=i == len(key), digits=digits)
+           for i in range(len(key), len(key) - 1 if whole else n - 1, -1)):
         return True
     if whole:   # the ordering form's plating or reel tail is not the part: a document prints S13B-EH for
         # S13B-EH(LF)(SN) and XC6206P332MR for XC6206P332MR-G. A series letter never goes: S13B-EH stays apart from S13B-XH
         base = re.sub(r"-(?:G|T|TR|R|RL|LF|PBF|E\d|T\d|R\d)$", "", re.sub(r"(?:\([A-Z0-9]{1,4}\))+$", "", main))
         b = re.sub(r"[^A-Z0-9]", "", base)
-        return b != key and len(b) >= n and b in flat
+        return b != key and len(b) >= n and _printed_as_token(b, raw, flat, end=True, digits=b.isdigit())
     tape = re.fullmatch(r"([A-Z0-9]*\d[A-Z0-9]*?)([HE]\d{4})(?:[A-Z]{2,4}\d?)?", key)
     if tape and len(tape.group(1)) >= 4 and re.search(r"(?<![A-Z0-9])" + tape.group(1) + r"(?![A-Z0-9])", raw) and \
             re.search(r"(?<![A-Z0-9])" + tape.group(2) + r"(?![0-9])", raw):
@@ -5862,8 +5881,40 @@ def schema_version():
     return _version()
 
 
+# Every version of the reading instructions (schema_version: the output schema and the prompt) whose saved answers still
+# count, newest first. A saved answer is looked for under the current version, then under each older one listed below it,
+# so a part read (and paid for) before an update is not read again after it. When schema_version() changes, add the new
+# version on top and keep the older ones while an answer given under them is still a whole answer (a field added, a
+# sentence made clearer); cut the list under the new version only when the older answers would build a part wrong.
+# tests/test_saved_answers_1221.py fails until the new version is listed. (2026-12-21: only the oldest was known, so
+# the 12-12 change dropped every answer saved since 10-30: 227 of 998 parts asked to be read again.)
+SCHEMA_HISTORY = ("aff255379d6a",                     # 2026-12-12: land.pad_outer_span / pad_inner_gap
+                  "8245556a21cd",                     # 2026-10-30: pin_sides, joined_pins, land.ep_center
+                  "af365d52d7c1")                     # 2026-10-24
+
+
+def replayed_versions():
+    """The earlier versions whose saved answers still count, newest first (none while the current one is not listed)."""
+    now = schema_version()
+    return SCHEMA_HISTORY[SCHEMA_HISTORY.index(now) + 1:] if now in SCHEMA_HISTORY else ()
+
+
+def earlier_keys(key):
+    """The keys this request had under the earlier versions of the reading instructions, newest first."""
+    seg = f"-{schema_version()}-"
+    return [key.replace(seg, f"-{v}-", 1) for v in replayed_versions()] if seg in str(key) else []
+
+
+def every_version(key):
+    """This request's key under each version in SCHEMA_HISTORY, itself first: what must go when its answer is replaced
+    (an answer.json asked for before an update is cached under the version that used it)."""
+    v = next((v for v in dict.fromkeys((schema_version(), *SCHEMA_HISTORY)) if f"-{v}-" in key), None)
+    return [key] + [key.replace(f"-{v}-", f"-{o}-", 1) for o in dict.fromkeys((schema_version(), *SCHEMA_HISTORY))
+                    if v and o != v]
+
+
 def legacy_schema_version():
-    """The version the schema had before ADDED_FIELDS, whose cached answers ResultCache.get still replays."""
+    """The version the schema had before ADDED_FIELDS, the oldest one whose cached answers still replay."""
     return _version(_legacy_schema())
 
 
@@ -5903,17 +5954,16 @@ class ResultCache:
     def get(self, key):
         """The cached record, or None; a damaged entry (cut short by a crash, a sync tool) is a miss, not a crash. An
         answer this parser reads that an earlier one rejected (put_rejected) is the record, marked reparsed. With no
-        answer under this schema, one read under the schema before its ADDED_FIELDS is the record, marked
-        legacy_schema (the same request less the new optional fields: a re-score or a re-run stays free)."""
+        answer under this version of the reading instructions, one read under an earlier version that still counts
+        (SCHEMA_HISTORY) is the record, marked legacy_schema: a re-score or a re-run stays free."""
         if not self.plain_key(key):
             return None
         rec = self._get(key)
-        seg = f"-{schema_version()}-"
-        if rec is None and not key.startswith("check-") and seg in key:
-            old = legacy_schema_version()
-            prev = self._get(key.replace(seg, f"-{old}-", 1)) if f"-{old}-" != seg else None
-            if prev is not None:
-                return dict(prev, legacy_schema=old)
+        if rec is None and not key.startswith("check-"):
+            for old in earlier_keys(key):
+                prev = self._get(old)
+                if prev is not None:
+                    return dict(prev, legacy_schema=old.rsplit("-", 2)[1])
         return rec
 
     def _get(self, key):
@@ -5934,7 +5984,7 @@ class ResultCache:
         open, or the key is no plain file name: nothing is deleted on its word)."""
         if not self.plain_key(key):
             return False
-        for f in (self.dir / f"{key}.json", self.dir / "rejected" / f"{key}.json"):
+        for f in [p for k in every_version(key) for p in (self.dir / f"{k}.json", self.dir / "rejected" / f"{k}.json")]:
             try:
                 f.unlink()
             except FileNotFoundError:
