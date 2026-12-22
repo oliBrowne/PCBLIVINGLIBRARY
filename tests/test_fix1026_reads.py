@@ -252,7 +252,7 @@ def test_2_a_read_failing_only_a_soft_check_is_still_built():
     right and counted right. Holding it would lose a right part, so self-check lines never hold."""
     from ecadlib import ds_route as DR
     dims = dict(SOT143, pitch=("", 1.85, ""))
-    pos = [dict(p, offset=o) for p, o in zip(SOT143_POS, (-0.925, 0.925, 0.925, -0.925))]
+    pos = [dict(p, offset=o) for p, o in zip(SOT143_POS, (-0.95, 0.95, 0.95, -0.95))]
     msg = _msg("SOT-143", dims, SOT143_PINS, {"pin_count": 4, "pin_positions": pos})
     res = D.process(D.parse_message(msg), "XPART", "ds.pdf")
     kind, why = DR.assess(res)
