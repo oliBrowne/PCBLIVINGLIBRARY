@@ -645,6 +645,27 @@ def test_r3_a_workbook_ecadlib_cannot_change_for_certain_is_left_as_it_was(tmp_p
 
 
 @lite
+def test_r3_a_cell_of_ecadlibs_typed_anew_in_excel_is_text_again(tmp_path):
+    """Entering =Value or 0402 again makes a formula or a number of it, and Altium's Excel connection then gives nothing for it."""
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    plan = _plan(d, [R1(Tolerance="5"), R1("R2", "Special", Tolerance="5")])
+    S.sync(plan, lib)
+    _edit(lib, _add_column("Resistors", "Stock", [1200]))
+
+    def again(wb):
+        for ws in wb.worksheets:
+            head = {c.value: c.column_letter for c in ws[1]}
+            ws[f"{head['Comment']}2"], ws[f"{head['Tolerance']}2"] = "=Value", 5
+    _edit(lib, again)
+    out = S.sync(_plan(d, [R1(Tolerance="5"), R1("R2", Tolerance="5")]), lib)           # (R2 changes its category as well)
+    assert _actions(out) == {"R1": "updated", "R2": "updated"} and "warning" not in out, out
+    cells = [{h.value: (c.value, c.data_type) for h, c in zip(ws[1], r)} for ws in _book(lib).worksheets for r in ws.iter_rows(min_row=2)]
+    assert len(cells) == 2 and all((c["Comment"][0], c["Tolerance"]) == ("=Value", ("5", "s")) for c in cells) and cells[0]["Stock"] == (1200, "n"), cells
+    assert '<f>' not in _parts(lib / "ecadlib.xlsx")["xl/worksheets/sheet1.xml"].decode() and S.sync(d / "plan.json", lib)["written"] == []
+
+
+@lite
 def test_r5_a_part_that_changes_category_takes_every_cell_of_its_row(tmp_path):
     from openpyxl.comments import Comment
     d, lib = tmp_path, tmp_path / "lib"

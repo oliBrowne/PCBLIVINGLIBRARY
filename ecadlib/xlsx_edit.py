@@ -209,11 +209,13 @@ class Book:
         for text in self.elsewhere(title):
             out.update({int(r): "a formula reads it" for r in _LINE.findall(text)})
         rows = self.values[title]
+        ours = {c for c, cell in rows.get(1, {}).items() if self.own(title, shown(cell.value))}         # (text again, once synced)
         for r, row in rows.items():
-            for v in (c.value for c in row.values() if c.data_type == "f"):
-                own = _FAR.sub("", re.sub(html.unescape(self.named(title)), "", shown(v), flags=re.I))   # (without other sheets' cells)
-                out.update({n: "a formula reads it" for n in map(int, _LINE.findall(own)) if n != r})
-                out.update({} if _local(v, r) else {r: "it holds a formula"})
+            for c, v in ((c, cell.value) for c, cell in row.items() if cell.data_type == "f"):
+                here = _FAR.sub("", re.sub(html.unescape(self.named(title)), "", shown(v), flags=re.I))  # (without other sheets' cells)
+                out.update({n: "a formula reads it" for n in map(int, _LINE.findall(here)) if n != r})
+                if c not in ours and not _local(v, r):
+                    out[r] = "it holds a formula"
         for what, a, b, _ in self.beside(title):
             out.update({r: f"it holds {what}" for r in (range(a, b + 1) if b - a < 9 else [r for r in rows if a <= r <= b])})
         return out
@@ -397,7 +399,8 @@ def update(book, tables, sheets, was, text=str):
     """`tables` ({sheet: (columns, [rows])}) into the workbook, changing only what differs. sheets: {sheet: the titles it has in the
     workbook, first the one to keep}; was: {title: the numbers of the rows read from it}, those no longer in `tables` go. A row
     stands where it was read (Row.at); one without a place, or from another sheet, goes below the last line, with every cell it
-    has there; a column the sheet does not have goes right of the last one. text: how a value is written. -> ([(Part Number, a
+    has there; a column the sheet does not have goes right of the last one. text: how a value is written: as text, also over the
+    same as a number or a formula (what Excel makes of 0402 or =Value typed anew), unless it has a `raw`. -> ([(Part Number, a
     cell of a person's that went with its row, which `tables` does not know)], {sheet: rows that were only emptied, above others})."""
     stay = {(r.at) for _, rows in tables.values() for r in rows if getattr(r, "at", None)}
     gone = {t: {r for r in rows if (t, r) not in stay} for t, rows in was.items()}
@@ -446,13 +449,14 @@ def update(book, tables, sheets, was, text=str):
                 full = book.values[at[0]][at[1]]
                 to = {c: spot(at[0], c) for c in cells if c in full or c in book.values[at[0]].get(1, {})}
                 book.write(title, below, attrs, {n: _moved(cells[c], at[1], below, lambda k: spot(at[0], k)) for c, n in to.items()})
-                have = {n: shown(full[c].value) for c, n in to.items() if c in full}
+                have = {n: full[c] for c, n in to.items() if c in full}
             elif at:
-                have = {c: shown(cell.value) for c, cell in g[at[1]].items()}
+                have = g[at[1]]
             r = at[1] if at and at not in raw else below
             below += r == below
-            change = {head[c.casefold()]: str(row.get(c, "")) for c in cols}
-            change = {c: text(v) for c, v in change.items() if v != have.get(c, "")}
+            change = {head[c.casefold()]: row.get(c, "") for c in cols}
+            change = {c: text(v) for c, v in change.items() if str(v) != (shown(have[c].value) if c in have else "")
+                      or c in have and not hasattr(v, "raw") and (have[c].data_type == "f" or not isinstance(have[c].value, str))}
             if change:
                 book.fill(title, r, change)
         if named := {c: text(h) for c, h in top.items() if h and c not in g.get(1, {})}:

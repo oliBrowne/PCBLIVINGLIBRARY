@@ -1082,7 +1082,8 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         for c in [c for c in new if c not in KEY_COLUMNS and param_name(c, rules) != c and param_name(c, rules) in want]:
             new[c] = ""                                     # ecadlib's own name of a field the house name now carries:
         new.update(want)                                    # never a second, stale value of it
-        changed = [c for c in new if str(new.get(c, "")) != str(cur.get(c, ""))]
+        changed = [c for c in new if str(new.get(c, "")) != str(cur.get(c, ""))         # (typed anew in Excel, it is no text)
+                   or isinstance(cur.get(c), Kept) and not isinstance(new[c], Kept)]
         for c in hand(it["name"], cur, [c for c in changed if not own_col(t, c)]):
             if new[c]:
                 stays[(t, c, it["name"])] = (cur[c], new[c])
