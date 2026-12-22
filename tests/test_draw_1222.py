@@ -68,3 +68,13 @@ def test_every_other_doubt_in_a_note_still_holds():
     note = "WSON and WLCSP drawings are other packages."
     for title in ("", "8-pin", "WSON-8"):                      # the drawing itself must name the part's package
         assert judge(two_row_read(SO8, title=title, notes=note), SO8)["status"] == "unchecked", title
+
+
+# ------------------------------------------------------------ 'D (TAB or 2)'
+def test_a_bracket_that_repeats_the_pins_place_is_no_part_of_its_role():
+    fet = [("1", "G"), ("2", "D"), ("3", "S")]
+    read = lambda a, b, c: reading([t("1", a, "bottom", 1), t("2", b, "bottom", 2), t("3", c, "bottom", 3)], "front", "TO-220")
+    assert judge(read("G(1)", "D (TAB or 2)", "S(3)"), fet, "mosfet", ("TO-220-3",))["status"] == "agreed"
+    for wrong in (("G(1)", "D (TAB or 3)", "S(3)"), ("G(1)", "D (S)", "S(3)"), ("G(2)", "D", "S"), ("G(1)", "S(2)", "D (TAB or 3)"),
+                  ("S(1)", "D (TAB or 2)", "G(3)")):
+        assert judge(read(*wrong), fet, "mosfet", ("TO-220-3",))["status"] != "agreed", wrong

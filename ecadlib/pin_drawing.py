@@ -329,6 +329,15 @@ def role(name):
     return ROLE.get(_w(name))
 
 
+def own_name(num, label):
+    """The label without a bracket that only repeats where the pin is ('G(1)', 'D (TAB or 2)' on pin 2: ST's
+    schematics). A bracket that names another pin's number, or anything else, stays: the label then fits no role."""
+    s = str(label or "").strip()
+    m = re.fullmatch(r"([A-Za-z]+)\s*\(([^()]+)\)", s)
+    said = [x for x in re.split(r"[\s,/]+|\bor\b|\band\b", m.group(2), flags=re.I) if x] if m else []
+    return m.group(1) if said and all(x == str(num) or x.upper() == "TAB" for x in said) else s
+
+
 def outline(packages):
     t = " ".join(p for p in packages if p)
     return "three" if THREE_LEAD.search(t) else "front" if FRONT_ROW.search(t) else ""
@@ -1691,6 +1700,8 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
         return {"status": "unchecked", "why": other}
     if kind == "crystal":
         mapping = crystal_fill(mapping)
+    if kind in ("mosfet", "bjt", "diode"):
+        mapping = {n: own_name(n, s) for n, s in mapping.items()}
     if logic:                                         # a library logic symbol draws its gates' pins with no names
         pins = logic_names(pins, mapping, logic)
     diff = compare(kind, pins, mapping)
