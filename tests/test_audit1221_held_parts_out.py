@@ -537,6 +537,21 @@ def test_rel12_a_librarians_plan_goes_as_before_whatever_lies_beside_it(tmp_path
 
 
 @lite
+def test_a_held_part_with_no_name_does_not_keep_the_released_ones_in(tmp_path):
+    """A BOM row that names nothing becomes a held part named "": every publisher then refused the whole plan (15 of 586
+    real runs, 165 released parts). A part to publish still needs a name."""
+    ws, bom = _workspace(tmp_path / "ws")
+    plan = _folder(ws, bom) / "plan.json"
+    blank = {"name": "", "status": "held", "hold_reasons": ["files: no symbol model (.SchLib)"], "parameters": [],
+             "symbol": {"ref": "", "file": None}, "footprint": {"ref": "", "file": None}, "librarian": {}}
+    plan.write_text(json.dumps(_items(plan) + [blank]), encoding="utf-8")
+    _held_everywhere(plan, tmp_path / "ways", goes=[RELEASED])
+    plan.write_text(json.dumps(_items(plan)[:-1] + [dict(blank, status="ready", hold_reasons=[])]), encoding="utf-8")
+    for cmd, (code, text, names) in _ways_out(plan, tmp_path / "no").items():
+        assert code == 2 and not names, (cmd, code, names, text)
+
+
+@lite
 def test_rel12_a_run_whose_plan_cannot_be_read_is_not_passed_over(tmp_path):
     ws, bom = _workspace(tmp_path / "ws")
     run = _folder(ws, bom)

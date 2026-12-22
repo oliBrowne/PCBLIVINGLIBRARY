@@ -1384,7 +1384,7 @@ def settled_plan(plan, target, rules=None, log=None):
     keeps status held."""
     plan = Path(plan)
     items = json.loads(plan.read_text(encoding="utf-8"))
-    if not isinstance(items, list) or not all(isinstance(i, dict) and i.get("name") for i in items):
+    if not isinstance(items, list) or not all(isinstance(i, dict) and (i.get("name") or i.get("status") == "held") for i in items):
         raise ValueError(f"{plan}: not a librarian plan (expected a list of parts, each with a name)")
     publish_guard(plan, items, target, rules=rules, log=log)
     return items
