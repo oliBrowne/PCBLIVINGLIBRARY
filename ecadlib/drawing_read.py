@@ -164,7 +164,8 @@ def read(reader, job, package=None):
     data, part = job.get("data"), str(job.get("part") or "")
     if not data:
         return none("no datasheet PDF here")
-    package = str(package or "").rsplit(":", 1)[-1]
+    # the package's words only: a KiCad name goes on with the sizes ("SOIC-8_3.9x4.9mm_P1.27mm"), which the look must not see
+    package = re.split(r"_(?=P?\d|EP\d|Pad\d|Pitch)", str(package or "").rsplit(":", 1)[-1])[0]
     digest = hashlib.sha256(data).hexdigest()
     texts = reader._page_texts(data, digest) or []
     page_list = pages(texts, part, package)

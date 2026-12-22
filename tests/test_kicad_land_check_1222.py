@@ -20,7 +20,7 @@ class _Run(L.Run):
     def __init__(self, drawings):
         self.out = pathlib.Path(tempfile.mkdtemp())
         (self.out / "land.kicad_mod").write_text('(footprint "x" (pad "1" smd rect (at 0 0) (size 1 1)))', encoding="utf-8")
-        self.drawings, self.asked = drawings, 0
+        self.drawings, self.asked, self.rules = drawings, 0, None
 
     def maker_drawings(self, *a):
         self.asked += 1
@@ -29,11 +29,12 @@ class _Run(L.Run):
         return self.drawings
 
 
-def _looked(monkeypatch, verdict, st=None, drawings=()):
-    if not hasattr(DC, "verdict"):                  # TODO remove once drawing_check has it
-        DC.verdict = None
+SEEN = {"status": "read", "why": "", "lands": [], "outlines": []}
+
+
+def _looked(monkeypatch, verdict, st=None, drawings=SEEN):
     monkeypatch.setattr(DC, "verdict", lambda pads, ds: verdict)
-    run, st = _Run(list(drawings) if isinstance(drawings, tuple) else drawings), st or _st()
+    run, st = _Run(drawings), st or _st()
     run.kicad_land_drawn(st, {"name": "CP2102N-A02-GQFN28", "parameters": []}, {}, {})
     return st, run
 
@@ -83,10 +84,31 @@ def test_which_footprints_are_asked_about(monkeypatch):
     ok = {"status": "leads", "why": []}
     for src, asked in ((QFN, 1), ("kicad:RF_Module:ESP32-S3-WROOM-1", 1), ("kicad:Capacitor_SMD:CP_Elec_6.3x5.9", 1),
                        ("kicad:Capacitor_SMD:C_0603_1608Metric", 0), ("kicad:TestPoint:TestPoint_Pad_D1.0mm", 0),
-                       ("datasheet:CP2102N", 0), ("standard:SOIC-8_3.9x4.9mm_P1.27mm", 0)):
+                       ("datasheet:https://x/y.pdf", 1), ("standard:SOIC-8_3.9x4.9mm_P1.27mm", 0)):
         assert _looked(monkeypatch, ok, _st(src))[1].asked == asked, src
     held = _st(verify=["symbol: something else to settle"])
     assert _looked(monkeypatch, ok, held)[1].asked == 0 and len(held["verify"]) == 1   # no read bought for a held part
+
+
+@lite
+def test_pads_built_from_a_read_need_the_drawing(monkeypatch):
+    """Two reads with the same mistake agree with each other: only the maker's drawing releases their pads."""
+    src = "datasheet:https://x/y.pdf"
+    for v, ok in (({"status": "maker", "land": "agrees", "page": 3}, True), ({"status": "leads", "land": None}, True),
+                  ({"status": "leads", "land": "differs"}, False), ({"status": "differs"}, False), ({"status": "unproven"}, False),
+                  ({"status": "none"}, False), ({"status": "waiting"}, False), ({"status": "new word"}, False)):
+        st, _ = _looked(monkeypatch, v, _st(src))
+        assert bool(st["verify"]) is not ok and st["land_check"]["result"] == (KL.FITS if ok else KL.HELD), v
+    st, run = _looked(monkeypatch, {"status": "maker"}, _st(src, verify=["datasheet reader output: compare"]))
+    assert run.asked == 0                            # held already: no look is bought
+
+
+@lite
+def test_the_setting_turns_it_off(monkeypatch):
+    run, st = _Run(SEEN), _st()
+    run.rules = {"datasheet": {"pad_drawing_check": "off"}}
+    run.kicad_land_drawn(st, {"name": "x", "parameters": []}, {}, {})
+    assert run.asked == 0 and not st["verify"]
 
 
 @lite

@@ -2005,30 +2005,34 @@ class Run:
         datasheet by a read told nothing of the footprint, with the datasheet source's reader, cost cap and cache."""
         from . import kicad_land_check as KL, drawing_check as DC
         st.pop("land_check", None)
-        if not KL.applies(st):
+        read, job = KL.from_read(st), self.__dict__.get("_read_job", {}).pop(st.get("name"), None)   # (the read's own PDF)
+        if not read and not KL.applies(st) or self.drawing_check_off():
             return
         fp = st["footprint"]
         land = str(fp["source"]).rpartition(":")[2]
         mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()
         try:
-            v = self.maker_drawings(st, item, ln, row, mpn, land)
-            if isinstance(v, list):
+            v = self.maker_drawings(st, item, ln, row, mpn, land, *([job or {}] if read else []))
+            if "lands" in v:
                 v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), v)
         except D.AssistantPending as e:
             v = {"status": "waiting", "why": [str(e)]}
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             v = {"status": "failed", "why": [f"{type(e).__name__}: {str(e)[:120]}"]}
-        what, said = KL.judge(v, land)
+        what, said = KL.judge_read(v) if read else KL.judge(v, land)
         st["land_check"] = {"result": what, "status": v.get("status"), "why": said}
-        st["tried"].append(f"kicad: {said}")
+        st["tried"].append(f"{'datasheet' if read else 'kicad'}: {said}")
         if what == KL.HELD:
             st["verify"].append(said)
 
-    def maker_drawings(self, st, item, ln, row, mpn, land):
+    def drawing_check_off(self):
+        return str(D.settings(self.rules).get("pad_drawing_check") or "auto") == "off"
+
+    def maker_drawings(self, st, item, ln, row, mpn, land, job=None):
         """The maker's drawings of this part's package, as copied from its datasheet -> [drawing], or a verdict dict
         when there is nothing to compare with (which releases as before, with a warning)."""
         none = lambda why: {"status": "none", "why": [why]}
-        if not mpn or _no_part_number(mpn, item, ln):
+        if job is None and (not mpn or _no_part_number(mpn, item, ln)):
             return none("the line has no maker part number")
         if "datasheet" not in (self.sources or ()):
             return none("the datasheet source is off")
@@ -2041,6 +2045,8 @@ class Run:
         rd = self.reader
         if getattr(rd, "assistant", None) is None and (getattr(rd, "estimate_only", False) or not getattr(rd, "key", None)):
             return none("no AI key to read the drawing with")
+        if job is not None:                           # never the name the read took: a wrong one would pick the same drawing
+            return rd.drawings(job, job.get("package"))
         data, _ = self.datasheet_pdf(item, ln, row, st, mpn)
         if not data:
             return none("no datasheet PDF could be had")
@@ -3950,6 +3956,9 @@ class Run:
     def put_datasheet(self, st, res, job, fp_name, sym_name, how=""):
         pdf = res["sidecar"].get("pdf") or {}        # the link read (the next one when the API could not fetch the first)
         url, where = pdf.get("url") or job["url"], pdf.get("where") or job["where"]
+        # what the look at the drawing is asked with: this very PDF, and the package the BOM or the part search gave
+        self.__dict__.setdefault("_read_job", {})[st["name"]] = {"data": job.get("data"), "part": job.get("part"), "name": st["name"],
+                                                                 "url": url, "package": job.get("package") or job.get("search_package")}
         self.reading(st)                              # read: no refused-download advice left
         from . import fp_edit as FE                   # hand edits of this part's pad table (ecadlib fp-edit)
         try:
