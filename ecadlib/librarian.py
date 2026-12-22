@@ -356,6 +356,10 @@ class KiCadLibrary:
             sep = raw[k] > raw[k - 1] + 1                             # a '-', '/', '(' ... right before the suffix
             if nm[:k] not in self._norm:
                 continue
+            if re.fullmatch(r"[13]G", nm[k:]) and nm[k - 1] == "T" and nm[:k - 1] in self._norm:
+                continue                                              # onsemi's reel code cut in two: 1N4148WT1G is
+                                                                      # 1N4148W (SOD-123) + T1G, never the SOD-523
+                                                                      # 1N4148WT + 1G
             pack = packing_suffix(mpn, nm, k, str(mpn)[:raw[k]])      # a known packing code may be longer (IRFP460 + PBF)
             if not pack and PACKAGE_REEL.fullmatch(nm[k:]):            # onsemi's case + reel code: MMBT3904 + LT1G
                 ref, more = self._pick(self._norm[nm[:k]])

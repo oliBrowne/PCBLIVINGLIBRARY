@@ -68,3 +68,25 @@ def test_a_temperature_grade_after_a_package_code_is_still_a_suffix():
 def test_a_two_pin_diode_keeps_its_case_check():
     ok, tried, _ = _variant("MBR0520LT1G", "Diode:MBR0520LT", DIODE, "Diode_SMD:D_SOD-123", "SOD-123")
     assert ok, tried
+
+
+def _library(symbols, footprints=()):
+    lib = L.KiCadLibrary.__new__(L.KiCadLibrary)
+    lib.symbols = {n: [l] for l, n in (x.split(":") for x in symbols)}
+    lib.footprints = {n: [l] for l, n in (x.split(":") for x in footprints)}
+    lib.error = None
+    lib._build_norm()
+    return lib
+
+
+def test_a_whole_reel_code_comes_before_the_longest_name():
+    lib = _library(["Diode:1N4148W", "Diode:1N4148WT", "Diode:1N4148WS", "Diode:MBR0520LT"])
+    assert lib.find_symbol("1N4148WT1G")[0] == "Diode:1N4148W"
+    assert "check" in lib.find_symbol("1N4148WT1G")[1]               # its case still has to confirm it
+    assert lib.find_symbol("1N4148WT3G")[0] == "Diode:1N4148W"
+    assert lib.find_symbol("1N4148WT")[0] == "Diode:1N4148WT"
+    assert lib.find_symbol("1N4148WT-7")[0] == "Diode:1N4148WT"
+    assert lib.find_symbol("1N4148WS-7-F")[0] == "Diode:1N4148WS"
+    assert lib.find_symbol("MBR0520LT1G")[0] == "Diode:MBR0520LT"    # no shorter name of that part: as before
+    for case, ok in (("SOD-123", True), ("SC-79, SOD-523", False), ("", False)):
+        assert _variant("1N4148WT1G", "Diode:1N4148W", DIODE, "Diode_SMD:D_SOD-123", case)[0] == ok, case
