@@ -199,6 +199,12 @@ def test_a_column_that_fits_by_its_header_and_its_cells_stays(tmp_path):
     assert mapping["designator"] == "Reference", mapping
     lines, mapping = _read(tmp_path, "Designator,MPN,Part Number\nU1,,100-0001\nU2,,100-0002\n")     # an empty MPN column: the
     assert mapping["mpn"] == "MPN" and not any(l.get("mpn") for l in lines), (mapping, lines)        # maker's number is not known
+    lines, mapping = _read(tmp_path, "Designator,MPN,Part Number\nU1,RC0603FR-0710KL,100-0001\nU2,any,100-0002\nU3,any,100-0003\n")
+    assert mapping["mpn"] == "MPN", mapping
+    lines, mapping = _read(tmp_path, "Designator,Value,Manufacturer,Vendor,Description,Notes\nR1,10k,,Digi-Key,,see U3\n")
+    assert not lines[0].get("manufacturer") and not lines[0].get("description"), (mapping, lines)
+    lines, mapping = _read(tmp_path, "Designator,Value,Supplier and ref\nTP_5V,x,C1525\nJ_PWR,x,C2286\nR1,10k,C1091\n")
+    assert mapping["designator"] == "Designator", mapping
     p = tmp_path / "own.csv"
     p.write_text("Customer Reference,Reference Designator,MPN\nmine,R1,RC0603FR-0710KL\nmine,R2,RC0603FR-071KL\n", encoding="utf-8")
     lines, mapping = BT.read_bom(p, columns={"designator": "Customer Reference"})                    # the user's word wins

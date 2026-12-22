@@ -442,6 +442,7 @@ def mixed_size(cell, header):
 # (code audit 2026-12-21, BOM-9) a second choice's columns, on a normalised header, and what a column of money says
 _ALTERNATE_HEADER = re.compile(r"\b(?:alt|alternates?|alternatives?|second|secondary|2nd|substitutes?|substitution|replacements?|equivalents?|backup)\b")
 _MONEY_HEADER = re.compile(r"\b(?:price|cost|costs|insurance|insured|customs|declared|amount|total|subtotal|extended|stock|inventory|order|currency|usd|eur|gbp)\b")
+_LAST_RESORT = {("manufacturer", "vendor"), ("description", "notes")}
 HEADER_FITS = 0.72                      # the lowest score with which a header is read as a field
 
 
@@ -465,7 +466,7 @@ def _header_scores(headers, threshold=HEADER_FITS):
                                                                      # #') over a purchasing BOM's or KiBoM's 'Part'
                     sc = 0.85 if f == "footprint" and "size" in s.split() else sc   # a 'Footprint' / 'Package'
                                                                      # column wins over a chip 'Size' beside it
-                    sc = 0.74 if (f, s) in (("manufacturer", "vendor"), ("description", "notes")) else sc   # a
+                    sc = 0.74 if (f, s) in _LAST_RESORT else sc          # a
                                                                      # fallback: any header naming the maker or the
                                                                      # description ('Mfg Name', 'Part Description',
                                                                      # 0.75 and up) wins over a distributor 'Vendor'
@@ -991,24 +992,26 @@ def _texts(df, headers, h):
 def _by_contents(df, headers, mapping, columns=None):
     """The mapping with a better column where the headers alone chose a wrong one of two that fit (code audit
     2026-12-21, BOM-7: DigiKey's cart export has 'Customer Reference', empty, before 'Reference Designator'). The
-    designator and the part number leave a column most of whose cells are none for a column that fits and holds them;
-    every other field leaves an empty column. An empty 'MPN' stays: the BOM says there that the maker's number is not
-    known. A column named in [bom.columns] is never changed."""
+    designator leaves a column with no designator in it for one that fits and holds them, a part number that was only
+    guessed from its header ('Part Name') a column most of whose cells are none, every other field an empty column. A
+    column headed MPN stays whatever it holds: the BOM says there which maker's numbers are known. So does one named
+    in [bom.columns]; and an empty Manufacturer never becomes the Vendor, nor an empty Description the Notes."""
     looks = {"designator": _is_refs, "mpn": lambda c: not no_part_number(c) and not _not_a_part_number(c)}
     fixed = {_norm(w) for ws in (columns or {}).values() for w in ([ws] if isinstance(ws, str) else ws)}
     second = {headers[j] for j, _ in _alternate_mpns(headers, {f: headers.index(h) for f, h in mapping.items()})}
     fits = {}
     for sc, f, h in _header_scores(headers):
-        if sc >= HEADER_FITS and h not in second:                 # ('Manufacturer Part Number 2': read line by line)
+        if sc >= HEADER_FITS and h not in second and (f, _hnorm(h)) not in _LAST_RESORT:   # (second: read by line)
             fits.setdefault(f, []).append(h)
 
-    def good(f, h):                                               # the cells that are what the field holds, if most are
+    def good(f, h, least=0.5):                                    # the cells that are what the field holds, if enough are
         cells = _texts(df, headers, h)
         n = sum(map(looks[f], cells)) if f in looks else len(cells)
-        return n if 2 * n >= len(cells) else 0
+        return n if n >= least * len(cells) else 0
     out = dict(mapping)
     for f, h in mapping.items():
-        if _norm(h) in fixed or good(f, h) or f == "mpn" and not _texts(df, headers, h):
+        if _norm(h) in fixed or good(f, h, 0 if f == "designator" else 0.5) or \
+                f == "mpn" and (_hnorm(h) in FIELDS["mpn"] or not _texts(df, headers, h)):
             continue
         best = max((x for x in fits.get(f, ()) if x not in out.values()), key=lambda x: good(f, x), default=None)
         if best is not None and good(f, best):
@@ -1851,7 +1854,9 @@ def _say_unread_designators(p, df, headers, used, read):
         return {t for j in js for c in df.iloc[:, j] for t in re.split(r"[\s,;]+", str(c).upper()) if t}
     have = None
     for j, h in enumerate(headers):
-        cells = [str(c).strip() for c in df.iloc[:, j] if str(c).strip()] if j not in used and "<" not in str(h) else []
+        if j in used or "<" in str(h) or _DIST_HEADER.search(_hnorm(h)):      # (LCSC's C1525 is no designator)
+            continue
+        cells = [str(c).strip() for c in df.iloc[:, j] if str(c).strip()]
         if len(cells) < 2 or sum(map(_is_refs, cells)) < 0.8 * len(cells) or len(set(cells)) < 0.8 * len(cells):
             continue
         have = refs(read) if have is None else have
