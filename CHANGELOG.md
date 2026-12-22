@@ -272,6 +272,8 @@ a minor release may change command-line options and file formats.
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
 - A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
   with that place left out: it stays a failed read.
+- CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
+  macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
 
 ## [0.4.2] - 2026-12-21
 
