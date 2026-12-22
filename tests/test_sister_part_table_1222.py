@@ -73,6 +73,8 @@ def test_the_sheets_running_header_is_no_tables_heading_when_the_sheet_lists_bot
     # the part's own number with another letter: a turned pinout is named so
     assert "MCP6001R" in doubt("MCP6001T-I/OT", "MCP6001R op amp", "MCP6001 standard pinout, MCP6001R supplies turned")
     assert doubt("MCP6001T-I/OT", "MCP6001 op amp", "MCP6001 standard pinout, MCP6001R supplies turned") is None
+    # a number of another length: the pins a benchmark read for 2ED21824S06J from the 2ED2184 sheet were one short
+    assert "2ED2184" in doubt("2ED21824S06J", "2ED2184 (4) S06F (J)", "2ED2184S06F DSO-8  2ED21824S06J DSO-14")
 
 
 @no_scan

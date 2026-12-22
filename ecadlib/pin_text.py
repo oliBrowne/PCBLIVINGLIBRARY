@@ -1022,7 +1022,8 @@ def sister_doubt(page_texts, v, part):
     part of the series says nothing. Nor does the sheet's own running header, when a line of the sheet lists the member
     it names beside this part ('TPS62130 3 A  TPS62140 2 A' in a sheet headed TPS62140 on every page): a family's sheet
     is often headed by one member (5 of 217 right ones in the 2026-12-21 audit). It counts all the same when it names
-    this part's own number with another letter (MCP6001R): a turned pinout is named so."""
+    this part's own number with another letter (MCP6001R: a turned pinout is named so) or a number of another length
+    (2ED2184 for a 2ED21824S06J: the pins read from that sheet were one short, see datasheet.sibling_sheet)."""
     p = re.sub(r"[^A-Z0-9]", "", str(part or "").upper())
     stem = re.match(r"\d*[A-Z]+\d{2}", p)
     if not stem or v.get("status") != "agreed":
@@ -1038,8 +1039,9 @@ def sister_doubt(page_texts, v, part):
     if head:
         lines = [{t for _, _, t in _part_numbers(ln)} for x in page_texts.values() for ln in str(x or "").splitlines()]
         beside = set().union(*[ts for ts in lines if any(map(mine, ts))])
-        number = lambda t: re.match(r"\d*[A-Z]+\d+", t).group()
-        named = [(ln, t) for ln, t in named if ln not in head or t not in beside or number(t) == number(p)]
+        number, own = (lambda t: re.match(r"\d*[A-Z]+\d+", t).group()), re.match(r"\d*[A-Z]+\d+", p).group()
+        named = [(ln, t) for ln, t in named if ln not in head or t not in beside or number(t) == own
+                 or len(number(t)) != len(own)]
         if not named:
             return None
     return f"page {v['page']}'s {'table is headed' if v.get('above') else 'drawing is'} for " \
