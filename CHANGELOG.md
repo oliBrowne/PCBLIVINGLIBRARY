@@ -17,6 +17,9 @@ a minor release may change command-line options and file formats.
   runs, and neither the front page nor the README gives the internal test's 95 of 110 any more. The privacy page and
   PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in crash
   reports that only version 0.4.1 has.
+- A package only the BOM names is no longer held when the text of the part's own datasheet lists that part number with
+  the package built, or prints the part number and names that one package only. A lead count, body size or exposed pad
+  the text leaves open keeps the part held, as does any other package named for it.
 
 ### Fixed
 - A bar drawn over a pin name (active low) is no longer lost when the page draws the same bar again further along
