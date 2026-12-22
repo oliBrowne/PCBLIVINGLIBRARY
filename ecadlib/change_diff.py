@@ -673,7 +673,7 @@ def _pos_key(p):
 
 
 def _shape_key(p):
-    return (p["w"], p["h"], p["rot"], p["shape"], p["side"], tuple(p["drill"] or ()))
+    return repr((p["w"], p["h"], p["rot"], p["shape"], p["side"], tuple(p["drill"] or ())))     # (text: a hole has no size, None)
 
 
 def _renumbered(po, pn):

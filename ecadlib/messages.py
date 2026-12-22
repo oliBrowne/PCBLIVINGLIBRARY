@@ -84,6 +84,10 @@ def unquote_part(v):
             return v.strip("'")
     return v.strip('"')
 
+
+# a plain run skips a finished part, so "fill the library again" would change nothing
+_BUILD_AGAIN = "Build the part again: ecadlib librarian BOM --refresh PART. Report it if the two still differ."
+
 CODES = {
     # files (release check rule `files`; cannot be released anyway)
     "files.no_symbol": ("There is no symbol for this part yet.",
@@ -346,29 +350,34 @@ CODES = {
     "fields.empty": ("{field} is empty.", "Fill in {field} on the BOM line or the part.",
                      [r"^fields: (?P<field>.+?) is empty"]),
     # parity (rule `parity`: the KiCad and Altium files of the part read back differently)
+    "parity.copper": ("The copper on {layer} differs between the KiCad and the Altium footprint: build the part again (ecadlib "
+                      "librarian BOM --refresh PART), approve the change (ecadlib part approve), then sync.",
+                      "Older versions wrote a pad with curves or cut corners as a solid rectangle for Altium. Report it if the copper "
+                      "still differs in the new build.",
+                      [r"^(?:parity: )?(?:export: )?(?P<layer>[FB]\.Cu) copper extent: "]),
     "parity.pad_count": ("The KiCad footprint has {kicad} pads and the Altium one {altium}.",
-                         "Fill the library again so both are written from the same footprint; report it if they still differ.",
+                         _BUILD_AGAIN,
                          [r"^(?:parity: )?(?:export: )?footprint pad count: KiCad (?P<kicad>\S+) / Altium (?P<altium>\S+)"]),
     "parity.pad_missing": ("Pad {pad} is in the {side} footprint only.",
-                           "Fill the library again so both are written from the same footprint; report it if they still differ.",
+                           _BUILD_AGAIN,
                            [r"^(?:parity: )?(?:export: )?pad (?P<pad>\S+) missing: KiCad (?P<k>\S+) / Altium (?P<al>\S+)"]),
     "parity.pin_pad": ("Pin {pin} has a pad in one of KiCad and Altium but not in the other.",
-                       "Fill the library again; report it if the pin still maps differently.",
+                       _BUILD_AGAIN,
                        [r"^(?:parity: )?(?:export: )?pin (?P<pin>\S+) pad: "]),
     "parity.symbol": ("The KiCad and Altium symbols differ: pin {pin} {field} is {kicad} in KiCad and {altium} in Altium.",
-                      "Fill the library again; report it if the symbols still differ.",
+                      _BUILD_AGAIN,
                       [r"^(?:parity: )?(?:export: )?pin (?P<pin>\S+) (?P<field>name|electrical type|missing): KiCad (?P<kicad>.+?) / Altium (?P<altium>.+?)(?: \(|$)"]),
     "parity.courtyard": ("The courtyard differs between KiCad ({kicad}) and Altium ({altium}).",
-                         "Fill the library again; report it if they still differ.",
+                         _BUILD_AGAIN,
                          [r"^(?:parity: )?(?:export: )?courtyard \w+: KiCad (?P<kicad>.+?) / Altium (?P<altium>.+?)(?: \(|$)"]),
     "parity.model3d": ("The 3D model differs between KiCad ({kicad}) and Altium ({altium}).",
-                       "Attach the 3D model to both, or fill the library again.",
+                       "Attach the 3D model to both, or build the part again: ecadlib librarian BOM --refresh PART.",
                        [r"^(?:parity: )?(?:export: )?3D model presence: KiCad (?P<kicad>.+?) / Altium (?P<altium>.+?)(?: \(|$)"]),
     "parity.pad": ("Pad {pad} {field} differs: KiCad {kicad}, Altium {altium}.",
-                   "Fill the library again so both are written from the same footprint; report it if they still differ.",
+                   _BUILD_AGAIN,
                    [r"^(?:parity: )?(?:export: )?pad (?P<pad>\S+) (?P<field>[A-Za-z /]+?): KiCad (?P<kicad>.+?) / Altium (?P<altium>.+?)(?: \(|$)"]),
     "parity.other": ("KiCad and Altium differ: {what}[ {field}][ (KiCad {kicad}, Altium {altium})].",
-                     "Fill the library again; report it if they still differ.",
+                     _BUILD_AGAIN,
                      [r"^(?:parity: )?(?:export: )?(?P<what>.+?) (?P<field>[A-Za-z0-9 /]+): KiCad (?P<kicad>.+?) / Altium (?P<altium>.+?)(?: \(|$)",
                       r"^parity: (?P<what>.+)"]),
     # verify (rule `verify`: a person must look first)

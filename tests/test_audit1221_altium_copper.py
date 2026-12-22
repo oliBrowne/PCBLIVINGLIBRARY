@@ -554,3 +554,92 @@ def test_a_part_without_a_datasheet_does_not_get_the_generic_symbols_link():
     assert link(Manufacturer_Part_Number="USB4105-GF-A") == ""
     assert link(Manufacturer_Part_Number="USB4105-GF-A", ComponentLink2URL="https://gct.co/usb4105.pdf") == "https://gct.co/usb4105.pdf"
     assert link(Value="USB-C") == generic["Datasheet"]               # no part number: the symbol's own link is all there is
+
+
+# ---------------------------------------------------------------- after the upgrade: a library the version before delivered
+_MIC, _USB = "ICS-43434", "USB4105-GF-A"
+
+
+def _old_library(tmp_path):
+    """What the code of commit 0524b3ec made from the bom.csv and the cache (KiCad's own files) in the archive, with `librarian bom.csv
+    -o lib --sources kicad,standard --offline --cache cache` and `dblib-sync lib/plan.json --to db`: the microphone's ring is a solid
+    square; the USB socket is right, and only read in another way now (paste on its plated holes)."""
+    import tarfile
+    from pathlib import Path
+    with tarfile.open(Path(__file__).parent / "fixtures" / "upgrade" / "r1221-microphone.tar.xz") as t:
+        t.extractall(tmp_path, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+    return tmp_path / "lib" / "plan.json"
+
+
+def _ledger(plan, part):
+    from ecadlib import ledger as LG
+    return [(e["event"], e.get("revision")) for e in LG.Ledger(plan.parent).history(part)]
+
+
+def _rows(text, part):
+    return [" ".join(x.split()) for x in text.splitlines() if part in x and "skip" not in x.split()[:1]]
+
+
+@lite
+def test_an_older_library_syncs_and_only_its_wrong_copper_is_held(tmp_path):
+    from ecadlib import fingerprint as FP, ledger as LG
+    plan = _old_library(tmp_path)
+    lg = LG.Ledger(plan.parent)
+    assert lg.get_json(lg.head(_MIC)["fingerprint"])["schema"] < FP.SCHEMA == lg.fingerprint(lg.head(_MIC))["schema"]
+    was = {p: _ledger(plan, p) for p in (_MIC, _USB)}
+    square = (tmp_path / "db" / "PcbLib" / "InvenSense_ICS-43434-6_3.5x2.65mm.PcbLib").read_bytes()
+    code, text = _run("dblib-sync", plan, "--to", tmp_path / "db")
+    assert code == 0 and "error" not in text, text
+    mic, = _rows(text, _MIC)
+    assert mic.startswith("held") and "copper on F.Cu differs" in mic and "--refresh PART" in mic and "part approve" in mic and "sync" in mic, mic
+    assert _rows(text, _USB)[0].startswith("up_to_date"), text
+    assert (tmp_path / "db" / "PcbLib" / "InvenSense_ICS-43434-6_3.5x2.65mm.PcbLib").read_bytes() == square      # nothing half done
+    code, text = _run("kicad-export", plan, "-o", tmp_path / "k", "--name", "L", "--offline", "--cache", tmp_path / "cache")
+    assert code == 0 and "skipped" in _rows(text, _MIC)[0] and "--refresh PART" in text and "written" in _rows(text, _USB)[0], text
+    code, text = _run("altium-pkg", plan, "-o", tmp_path / "p")
+    assert code == 0 and "error" not in text, text
+    code, text = _run("librarian", tmp_path / "bom.csv", "-o", plan.parent, "--sources", "kicad,standard", "--offline", "--cache", tmp_path / "cache")
+    assert code == 2 and "change" not in text and f"held: {_MIC})" in text, text
+    assert "no held changes" in _run("part", "status", plan.parent)[1]
+    assert all([e for e in _ledger(plan, p) if e[0] != "publish"] == [e for e in was[p] if e[0] != "publish"] for p in was)      # no change is recorded
+
+
+@lite
+def test_refresh_approve_and_sync_put_the_right_copper_into_an_older_library(tmp_path):
+    from ecadlib import ledger as LG
+    plan = _old_library(tmp_path)
+    lib = ("librarian", tmp_path / "bom.csv", "-o", plan.parent, "--sources", "kicad,standard", "--offline", "--cache", tmp_path / "cache")
+    code, text = _run(*lib, "--refresh", _MIC)
+    assert "change hold" in " ".join(text.split()) and "pad 3 shape rect -> custom" in text, text
+    held = LG.Ledger(plan.parent).proposal(_MIC)
+    assert _run("part", "approve", plan, "--part", _MIC, "--digest", held["digest"], "-m", "the ring is a ring", "--user", "Ann Lee")[0] == 0
+    code, text = _run("dblib-sync", plan, "--to", tmp_path / "db")
+    assert code == 0 and _rows(text, _MIC)[0].startswith("updated"), text
+    rec, = AL.read_pcblib(tmp_path / "db" / "PcbLib" / "InvenSense_ICS-43434-6_3.5x2.65mm.PcbLib")
+    ring = [r for r in rec["records"] if r["type"] == "region" and r["layer"] == AL.TOP]
+    assert len(ring) == 2 and _errors(PY.footprint_pair((plan.parent / "models/KiCad/InvenSense_ICS-43434-6_3.5x2.65mm.kicad_mod").read_text(), rec)) == []
+    code, text = _run(*lib)                                                 # and the next plain run has nothing to say
+    assert code == 0 and "2 parts: 2 ready" in text, text
+
+
+@lite
+def test_the_librarians_rebuild_of_an_older_release_is_its_own_work(tmp_path):
+    """A release line of an older reading never has today's digest: rebuilt as the same part, it is noted once and not blamed on an
+    edit outside ecadlib (tests/test_rebuild_keeps_release_1201.py, for a library that was upgraded)."""
+    import shutil
+    from ecadlib import fingerprint as FP, ledger as LG
+    from tests import test_rebuild_keeps_release_1201 as T
+    lib = T._released(tmp_path)
+    lg = LG.Ledger(lib)
+    lines = [json.loads(x) for x in lg.path.read_text(encoding="utf-8").splitlines()]
+    for e in lines:
+        if e.get("fingerprint"):
+            fp = lg.get_json(e["fingerprint"])
+            fp.update(schema=FP.SCHEMA - 1, hashes={k: "0" * 64 for k in fp["hashes"]})
+            e.update(fp["hashes"], fingerprint=lg.put_json(fp))
+    lg.path.write_text("".join(json.dumps(e) + "\n" for e in lines), encoding="utf-8")
+    shutil.rmtree(lg.store / "marks", ignore_errors=True)
+    T._run(lib, lambda folder, items: T._sym(folder, "desc B"))              # the same part in other bytes
+    for _ in range(2):
+        T._run(lib)                                                          # later runs that skip it
+    assert T._events(lib).count("rebuilt") == 1 and "overwritten" not in T._events(lib), T._events(lib)

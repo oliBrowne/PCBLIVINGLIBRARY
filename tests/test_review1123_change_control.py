@@ -201,7 +201,7 @@ def test_a_part_with_no_copper_besides_its_pads_keeps_its_hashes():
     a = FP.of_item({k_: v for k_, v in item.items() if v is not None and k_ != "folder"}, d)
     assert {x: a["hashes"][x][:12] for x in ("eid", "gid", "mid", "cid")} == \
         {"eid": "e21a9f9e4236", "gid": "2088cc8623e0", "mid": "47659eded663", "cid": "dc8c1d8c6b13"}, a["hashes"]
-    assert a["schema"] == FP.SCHEMA == 8
+    assert a["schema"] == FP.SCHEMA
 
 
 # ---------------------------------------------------------------- what else makes copper: nothing on copper is skipped

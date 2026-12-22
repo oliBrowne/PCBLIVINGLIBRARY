@@ -1273,7 +1273,7 @@ def write_report(rep, stem):
           + (f" {c['skipped']} not compared." if c["skipped"] else "")
           + (f" Database rows: {M.plural(c['database_errors'], 'difference')}." if rep.get("database_rows") else ""), ""]
     md += ["Parts whose KiCad and Altium files differ are held until they match.",
-           "**Next:** fill the library again so both are written from the same source; report it if they still differ.", ""] \
+           "**Next:** build each one again (`ecadlib librarian BOM --refresh PART`), approve what changed; report it if the two still differ.", ""] \
         if c["mismatch"] else [f"**{nothing_compared_text(rep)}**",
                                "**Next:** fill the library first (the Altium and KiCad files are written then), and check "
                                "that this is the plan of that library.", ""] \

@@ -715,7 +715,7 @@ class Guard:
             if not head:
                 continue
             new = FP.of_item(it, self.base)
-            if new["hashes"]["digest"] == head.get("digest"):
+            if self._is_head(new, head):
                 self._rebuilt_as_head(it, head)
                 self._note_rebuilt(it, head)
                 self._mark_unchanged(it, head)

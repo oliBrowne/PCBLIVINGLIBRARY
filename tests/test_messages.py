@@ -59,6 +59,8 @@ EXAMPLES = {
     "fields.no_datasheet": "fields: no datasheet link",
     "fields.no_description": "fields: Description is empty",
     "fields.empty": "fields: Manufacturer is empty",
+    "parity.copper": "parity: F.Cu copper extent: KiCad nothing more / Altium (-0.81, -0.105, 0.81, 1.525) (copper on one side only, "
+                     "x0, y0, x1, y1 mm; 1.1154 mm2)",
     "parity.pad_count": "parity: footprint pad count: KiCad 8 / Altium 9",
     "parity.pad_missing": "parity: pad 3 missing: KiCad present / Altium missing (at (1, 2))",
     "parity.pin_pad": "parity: pin 4 pad: KiCad pad / Altium no pad (pin -> pad mapping differs)",
