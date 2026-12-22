@@ -1786,13 +1786,15 @@ class Claims:
 
     def __init__(self, path, rel_to, section=None):
         self.path, self.rel_to, self.section = Path(path), Path(rel_to), section
-        try:
-            raw = json.loads(self.path.read_text(encoding="utf-8")) if self.path.is_file() else {}
-        except (OSError, ValueError):
-            raw = {}
-        self.raw = raw if isinstance(raw, dict) else {}
-        d = self.raw.get(section) if section else self.raw
-        d = d if isinstance(d, dict) else {}
+        # a file that is there and cannot be read is refused, not read as "nobody wrote anything here" (X9): the next
+        # plan would replace another plan's library
+        from .fsutil import read_record
+        what = "ecadlib's record of which plan folder wrote what here"
+        self.raw = read_record(self.path, what) if self.path.is_file() else {}
+        d = (self.raw.get(section) if section else self.raw) or {}
+        if not isinstance(d, dict) or any(not isinstance(d.get(k) or {}, dict) for k in ("claims", "plans")):
+            from .fsutil import StateError
+            raise StateError(f"{self.path}: not {what} (its claims or plans are not a JSON object)")
         self.claims = {k: list(v) for k, v in (d.get("claims") or {}).items() if isinstance(v, list)}
         self.plans = {k: dict(v) for k, v in (d.get("plans") or {}).items() if isinstance(v, dict)}
 
@@ -1931,13 +1933,14 @@ class OutputTaken(ValueError):
     """Another plan folder's library is in the output folder: not overwritten (R-FX15-4)."""
 
 
-def claim_output(out, key, plan_folder, take_over=False, what="the library", check=None, shared=False, flag="--take-over"):
+def claim_output(out, key, plan_folder, take_over=False, what="the library", check=None, shared=False, flag="--take-over", last=None):
     """Before a publisher writes library `key` (kicad-export:<lib>, kicad-pcm:<package id>, ...) into output folder
     `out` from plan_folder: another plan folder that wrote it there (or, check: any of those keys) keeps it, as one plan's
     export replaces the whole library and the other plan's released parts would change or go without its sign-off
     (R-FX15-4). Raises OutputTaken naming it (and whether its folder is gone), unless take_over. Then records this plan
-    as its writer (shared: as one of several, for a target that keeps each plan's rows apart). A folder written before
-    this was recorded is taken by its next writer."""
+    as its writer (shared: as one of several, for a target that keeps each plan's rows apart). last: the plan folder the
+    target's own report names, for a folder whose record of writers is gone (or was never there): that plan, while it is
+    where it was, keeps it too. Without one, a folder written before this was recorded is taken by its next writer."""
     out = Path(out)
     c = Claims(out / OWNER, out)
     me = c.me(plan_folder)
@@ -1946,6 +1949,11 @@ def claim_output(out, key, plan_folder, take_over=False, what="the library", che
         lv, gn = c.others(k, me, plan_folder)
         live.update(lv)
         gone += [g for g in gn if g not in gone]
+    if last and not any(c.claims.get(k) for k in check or [key]) and plan_at(last) is not None \
+            and Path(last).resolve() != Path(plan_folder).resolve():
+        pid = plan_id(last, create=False) or project_key(out, last)
+        live[pid] = Path(last)
+        c.plans.setdefault(pid, seen_at(last, out))
     if (live or gone) and not take_over:
         named = [c.label(p) for p in sorted(live)] + [c.label(p) for p in gone]
         why = (f"{out}: {what} there was written from another plan folder ({', '.join(named)}): not overwritten, as "
