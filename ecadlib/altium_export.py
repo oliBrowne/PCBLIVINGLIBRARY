@@ -556,8 +556,8 @@ def to_rows(lines, triage=None, rules=None, prior=None):
         if not ln.get("dnp"):
             for r in ref_keys(ln.get("designator", "")):
                 on.setdefault(r, {}).setdefault(pn, des)
-        if ln.get("digikey") and ln.get("bom_note"):   # a DigiKey number in the MPN column: say so in the review
-            notes.setdefault(pn, []).extend(n for n in ln["bom_note"].split("; ") if "order number" in n)
+        if ln.get("bom_note"):   # a DigiKey number in the MPN column, two makers' numbers on the line: say so in the review
+            notes.setdefault(pn, []).extend(n for n in ln["bom_note"].split("; ") if "order number" in n and ln.get("digikey") or "two makers" in n)
         if ln.get("bom_hold"):                  # a row read_bom could not read as the header says (shifted cells)
             holds.setdefault(pn, []).append(f"BOM line {des}: {ln['bom_hold']}")
         if not row["Manufacturer Part Number"]:

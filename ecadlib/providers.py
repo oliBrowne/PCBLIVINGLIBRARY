@@ -587,6 +587,8 @@ def pick_listing(items, mpn, res, code="", maker="", package=""):
         res.package = best.get("componentSpecificationEn", "")
         res.extra = {"library_type": best.get("componentLibraryType"), "makers": sorted(makers.values())}
         desc = describe(best.get("describe") or best.get("description"))
+        if not mpn:                        # asked by LCSC number: which part that number is
+            res.extra["mpn"] = clean_text(best.get("componentModelEn"), 80)
         if desc:                           # JLCPCB/LCSC's description of the part (a category + package says too little)
             res.extra["description"] = desc
         sheet = str(best.get("dataManualUrl") or "").strip()

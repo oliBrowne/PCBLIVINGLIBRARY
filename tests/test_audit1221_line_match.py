@@ -296,6 +296,28 @@ def test_a_value_that_is_another_part_is_held_and_both_are_named():
         assert "two different parts" in s and value in s and mpn in s, (value, mpn, s)
 
 
+def test_two_numbers_of_one_part_are_not_two_parts():
+    for value, mpn in (("2N3904", "MMBT3904"), ("2N2222", "MMBT2222A"), ("1N4148", "LL4148"), ("1N4148", "1N4148W-7-F"), ("R10K", "RC0603JR-0710KL"),
+                       ("RC0603FR-0710KL", "RC0603FR-1310KL"), ("GRM188R71H104KA93D", "GRM188R71H104KA93J"), ("SS14", "C2480"),
+                       ("SN74LVC1G125DBVT", "SN74LVC1G125DBVR")):
+        line = dict(designator="X1", value=value, mpn=mpn)
+        assert not _hold(**line) and MD.fill_lines([line]) == 0 and not line.get("bom_note"), (value, mpn, line)
+    for value, mpn in (("LM7805", "L7805CV"), ("AMS1117-3.3", "LM1117MPX-3.3"), ("MAX3232", "SP3232EEN"), ("AMS1117-3.3", "NCP1117ST33T3G")):
+        line = dict(designator="U1", value=value, mpn=mpn)
+        MD.fill_lines([line])
+        assert not line.get("bom_hold") and "two makers" in line["bom_note"], line
+    for value, mpn in (("BC847B", "BC857B"), ("2N3904", "MMBT3906"), ("LM7805", "L7812CV"), ("AMS1117-3.3", "NCP1117ST50T3G"), ("1N4001", "CD4001BE"),
+                       ("R10K", "RC0603JR-0747KL"), ("GRM188R71H104KA93D", "GRM188R71C104KA01D"), ("1N5819", "SS14"),
+                       ("SN74LVC2G241DCUR", "SN74LVC2G241YZPR"), ("IRLML6401", "IRLML6402")):
+        assert "name two different parts" in _hold(designator="X1", value=value, mpn=mpn), (value, mpn)
+
+
+@lite
+def test_two_makers_numbers_are_said_in_the_review(tmp_path):
+    got = _run(tmp_path, [dict(Reference="U1", Value="MAX3232", Footprint="Package_SO:SOIC-16_3.9x9.9mm_P1.27mm", MPN="SP3232EEN", Description="RS-232")])
+    assert "Value MAX3232 and the part number SP3232EEN are numbers of two makers for a similar part" in got["SP3232EEN"]["librarian"]["review"]
+
+
 def test_an_adjustable_regulator_beside_a_fixed_voltage_is_another_part():
     for value, mpn in (("AMS1117-ADJ", "AMS1117-3.3"), ("AMS1117-3.3", "AMS1117-ADJ"), ("LM2596-ADJ", "LM2596S-5.0/NOPB"),
                        ("LM2596S-12", "LM2596S-ADJ"), ("LM2596-ADJ", "LM2596S-12")):
@@ -638,3 +660,40 @@ def test_an_lcsc_number_nobody_answered_for_is_said_on_the_part(tmp_path):
     got = _run(tmp_path, rows, http=_Shop())                          # the next run gets an answer: held, the note is gone
     _held(got["100k"], "C25804", "10kΩ")
     assert not [n for n in got["100k"]["librarian"]["review"] if "not compared" in n], got["100k"]["librarian"]
+
+
+def test_a_listing_of_another_part_is_told_from_a_similar_one():
+    q = "Package_TO_SOT_SMD:SOT-23"
+    for mpn, listed in (("2N7002", "LM358DR"), ("1N4148W-7-F", "BZT52C5V1-7-F"), ("KT-0603R", "19-217/GHC-YR1S2/3T"), ("KT-0603R", "KT-0603G"),
+                        ("150060RS75000", "150060GS75000"), ("USB4105-GF-A", "TYPE-C-31-M-12"), ("1050170001", "LM358DR"), ("AMS1117-3.3", "AMS1117-5.0"),
+                        ("STM32F103C8T6", "STM32F103CBT6"), ("FTSH-105-01-L-DV", "SM04B-SRSS-TB(LF)(SN)")):
+        assert MD.listing_differs({"mpn": mpn}, listed) == "other", (mpn, listed)
+    for mpn, listed in (("NCP1117ST33T3G", "AMS1117-3.3"), ("MMBT3904-7-F", "MMBT3904LT1G")):
+        assert MD.listing_differs({"mpn": mpn}, listed) == "similar", (mpn, listed)
+    for mpn, listed in (("2N7002", "T2N7002AK,LM"), ("LM358", "LM358DR"), ("TPS26600PWP", "TPS26600PWPR"), ("LTC4060EDHC", "LTC4060EDHC#TRPBF"),
+                        ("B4B-PH-K-S", "B4B-PH-K-S(LF)(SN)"), ("105017-0001", "1050170001"), ("LM358DR", "LM358DT"), ("2N3904", "MMBT3904"),
+                        ("USBLC6-2SC6 (ST)", "USBLC6-2SC6"), ("C2480", "SS14"), ("LED red 0603", "KT-0603R"), ("JST-XH4", "B4B-XH-A(LF)(SN)"), ("2N7002", "")):
+        assert MD.listing_differs({"mpn": mpn}, listed) == "", (mpn, listed)
+    # one type number, another package: not the part the land is for
+    assert MD.listing_differs({"mpn": "MMBT3904-7-F", "footprint": q}, "MMBT3904WT1G", "SOT-323") == "other"
+    assert MD.listing_differs({"mpn": "MMBT3904-7-F", "footprint": q}, "MMBT3904LT1G", "SOT-23") == "similar"
+    # a Value alone is often a loose name
+    assert MD.listing_differs({"value": "2N7002"}, "LM358DR") == "other" and MD.listing_differs({"value": "X322512MSB4SI"}, "YSX321SL") == "similar"
+    assert MD.listing_differs({"value": "JTD6206-3.3V"}, "XC6206P332MR-G") == "similar" and not MD.listing_differs({"value": "USB_C_Receptacle"}, "TYPE-C-31-M-12")
+
+
+@lite
+def test_an_lcsc_number_of_another_part_holds_any_kind_of_line(tmp_path):
+    q, d = "Package_TO_SOT_SMD:SOT-23", "Diode_SMD:D_SOD-123"
+    shop = _Shop({"C7950": ("LM358DR", "SOIC-8", ""), "C8545": ("2N7002", "SOT-23", "60V 115mA N-Channel MOSFET SOT-23"),
+                  "C81598": ("1N4148W-7-F", "SOD-123", "Switching Diodes SOD-123"), "C173442": ("BZT52C5V1-7-F", "SOD-123", "5.1V Zener Diodes SOD-123"),
+                  "C1525": JLC["C1525"], "C25804": JLC["C25804"]})
+    got = _run(tmp_path, [
+        {"Reference": r, "Value": v, "Footprint": f, "MPN": m, "LCSC": c, "Description": "part"} for r, v, f, m, c in (
+            ("Q1", "2N7002", q, "2N7002-7-F", "C7950"), ("Q2", "2N7002", q, "2N7002", "C8545"), ("D1", "1N4148W", d, "1N4148W-7-F", "C173442"),
+            ("D2", "1N4148", d, "1N4148W", "C81598"), ("R1", "10k", R6, "RC0603FR-0710KL", "C25804"))], http=shop)
+    _held(got["2N7002-7-F"], "LCSC C7950 is LM358DR, not 2N7002-7-F: fix the BOM's LCSC number")
+    _held(got["1N4148W-7-F"], "LCSC C173442 is BZT52C5V1-7-F, not 1N4148W-7-F")
+    for n in ("2N7002", "1N4148W", "RC0603FR-0710KL"):
+        assert not [h for h in (got[n].get("hold_reasons") or []) + got[n]["librarian"]["review"] if "LCSC" in h], got[n]
+    _ready(got["RC0603FR-0710KL"])                                           # another maker's 10k is normal there

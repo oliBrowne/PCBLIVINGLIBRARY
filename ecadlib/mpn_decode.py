@@ -303,8 +303,10 @@ def two_parts(value, mpn):
     P1b: AO3400A with the Value SI2318CDS, AMS1117-3.3 with AMS1117-5.0). One part: one in the other
     (74HC595 / SN74HC595DR), KiCad's x for any letters (STM32F407VETx), or every piece of one in the other in its order
     (LM1117-3.3 / LM1117IMPX-3.3/NOPB); a package word or a plain word of three letters or more says nothing."""
-    if not _part_code(value) or not _part_code(mpn):
-        return False
+    return _part_code(value) and _part_code(mpn) and not re.fullmatch(r"(?i)C\d+", str(mpn).strip()) and _apart(value, mpn)
+
+
+def _apart(value, mpn):                                       # (two_parts of two texts known to be part numbers)
     flat = lambda s: re.sub(r"[^A-Z0-9]", "", str(s).upper())
     a, b = _PACKAGE_TAIL.sub("", str(value).strip()), re.sub(r"^\d{2,3}-(?=.{6})", "", str(mpn).strip())     # Mouser's 603-...
     bare = lambda s: flat(re.sub(r"\([^()]*\)", "", str(s)))                      # XT30PB(2+2)-M / XT30(2+2)PB-M.G.B
@@ -328,6 +330,67 @@ def two_parts(value, mpn):
             at = k + len(t)
         return True
     return not in_order(a, b) and not in_order(b, a)
+
+
+_TYPE = re.compile(r"(1N|2N|[A-Z]{1,6})(\d{4,5})(?!\d)")
+
+
+def part_relation(a, b):
+    """How two part numbers that two_parts tells apart stand to each other: 'same' part (both codes read as one value,
+    size and kind and b is no worse; 'R10K' for a 10k; TI's reel letter R / T; a 1N / 2N number after a maker's own letters:
+    2N3904 / MMBT3904), 'similar' (the same digits and output voltage after other maker letters: LM7805 / L7805CV),
+    'ending' (one type number, another ending: MMBT3904-7-F / MMBT3904LT1G) or 'other'."""
+    a, b = str(a or "").strip().upper(), str(b or "").strip().upper()
+    x, y = decode(a), decode(b)
+    if x and y:
+        rank = lambda d: DIELECTRICS.index(d["diel"]) if d.get("diel") else None
+        worse = any(p is not None and q is not None and p > q for p, q in (
+            (x.get("volts"), y.get("volts")), (y.get("tol"), x.get("tol")), (rank(x), rank(y))))
+        return "same" if says(a) == says(b) and not worse else "other"
+    value = re.fullmatch(r"([RC])(\d.*)", a)
+    if value and y and y["kind"][0] == value[1]:
+        reads = value_reads(value[2], "Resistors" if value[1] == "R" else "Capacitors")
+        return "same" if any(_near(v, y["value"]) for v in reads) else "other"
+    if a[:-1] == b[:-1] and {a[-1:], b[-1:]} == {"R", "T"}:
+        return "same"
+    m, n = _TYPE.match(a), _TYPE.match(b)
+    if m and n and m[1] != n[1] and m[2] == n[2] and {m[1], n[1]} & {"1N", "2N"}:
+        return "other" if {m[1], n[1]} & {"CD", "HEF", "HCF", "TC", "MC"} else "same"            # 1N4001, but CD4001
+    volts = []
+    for t, k in ((a, m), (b, n)):                              # '-3.3', '-5.0', 'ST33T3'; not the reel '-7', '-13-F'
+        v = re.search(r"(?:-(\d)[.V]?(\d?)|[A-Z](\d)[.V]?(\d))V?(?!\d)", re.sub(r"-(?:7|13)(?:-F)?$", "", t[k.end() if k else 0:]))
+        volts.append((v[1] or v[3]) + (v[2] or v[4] or "0") if v and k else "")
+    if volts[0] != volts[1]:
+        return "other"
+    if m and n and m[1] != n[1] and m[2] == n[2]:
+        return "similar"
+    k = next((i for i, (c, d) in enumerate(zip(a, b)) if c != d), min(len(a), len(b)))
+    p, q = a[k:], b[k:]
+    if len(re.findall(r"\d", a[:k])) >= 3 and max(len(p), len(q)) > 1 and p[-2:] != q[-2:] and not (
+            p[:1].isdigit() and q[:1].isdigit() or a[k - 1].isdigit() and (p[:1].isdigit() or q[:1].isdigit())):
+        return "ending"
+    return "other"
+
+
+def listing_differs(line, listed, package=""):
+    """How the part an LCSC number is listed as stands to its BOM line's part number (audit 2026-12-21, P5: a 2N7002 with
+    an LM358's LCSC number was released): 'other' part, only 'similar', or '' (one part, another maker's or reel's ending, or no part
+    number on the line). A number that only looks alike is another part when its package is not the line's land. A
+    Value alone is often a loose name, so it is another part only when both start with a type number and the digits differ."""
+    from . import bom_triage as T, providers as P
+    from .altium_export import lands_differ
+    mpn = str(line.get("mpn") or "").strip()
+    own = mpn or next(iter(T.part_numbers(line)), "")
+    number = r"(?=(?:\D*\d){3})[A-Za-z0-9][-A-Za-z0-9./+#,()]{5,}" if mpn else r"(?:1N|2N|[A-Z]{1,6})\d{3,5}(?!\d)\S*"
+    if not listed or re.fullmatch(r"(?i)C\d+", own) or not (_part_code(own) or re.fullmatch(number, own)) or not _apart(own, listed):
+        return ""
+    how = part_relation(own, listed)
+    if how != "other" and lands_differ(P.bom_land(line), package):
+        how = "other"
+    if how == "other" and not mpn:
+        digits = [t and t[1] for t in (re.match(r"(?:1N|2N|[A-Z]{1,6})(\d{3,5})(?!\d)", t.upper()) for t in (own, listed))]
+        how = "other" if all(digits) and digits[0] != digits[1] else "similar"
+    return {"same": "", "ending": "similar"}.get(how, how)
 
 
 def says(mpn):
@@ -451,9 +514,13 @@ def fill_lines(lines):
     filled = 0
     for ln in lines:
         mpn = str(ln.get("mpn") or "").strip()
-        if two_parts(ln.get("value"), mpn):
+        two = part_relation(ln["value"], mpn) if two_parts(ln.get("value"), mpn) else "same"
+        if two in ("other", "ending"):
             _hold(ln, f"Value {str(ln['value']).strip()} and the part number {mpn} name two different parts: check which of "
                       "the two the line is, then fix the BOM line")
+        elif two == "similar":                        # LM7805 / L7805CV: another maker's part of the same number
+            note = f"Value {str(ln['value']).strip()} and the part number {mpn} are numbers of two makers for a similar part"
+            ln["bom_note"] = "; ".join(x for x in (ln.get("bom_note"), note) if x)
         d = decode(mpn) if mpn else None
         if not d:                                     # (a number of its own that the codes read is compared below)
             for other in (bead_clash(ln), order_code_clash(ln)):

@@ -1470,7 +1470,7 @@ def _clashes(st, item, ln, row, kind):
                           ("land kind", land_kind_clash, (st, item)), ("part kind", kind_clash, (item, ln, row)),
                           ("land size", land_text_clash, (st, item, ln)),
                           ("value", value_clash, (item, ln, row)), ("rating", rating_clash, (item, ln, row)),
-                          ("maker", maker_clash, (ln, row))):
+                          ("maker", maker_clash, (ln, row)), ("LCSC number", lcsc_clash, (item, ln, row))):
         try:
             out.append(f(*args))
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
@@ -1808,6 +1808,24 @@ def kind_clash(item, ln, row=None):
     return None
 
 
+def lcsc_clash(item, ln, row):
+    """'LCSC C7950 is LM358DR, not 2N7002 ...' when the BOM line's own LCSC number is another part's. A resistor, capacitor
+    or inductor is compared by value, size and rating (value_clash ...): another maker's equivalent is normal there."""
+    from . import mpn_decode as MD
+    if _passive(item) in _KIND_WORD:
+        return None
+    how = MD.listing_differs(ln, row.get("src_lcsc_mpn"), row.get("src_lcsc_package"))
+    return _lcsc_is(ln, row["src_lcsc_mpn"]) if how == "other" else None
+
+
+def _passive(item):
+    return str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1]
+
+
+def _lcsc_is(ln, listed):
+    return f"LCSC {ln.get('lcsc')} is {listed}, not {ln.get('mpn') or ln.get('value')}: fix the BOM's LCSC number"
+
+
 def maker_clash(ln, row):
     """'maker: ...' when the BOM names a maker and the part search lists this exact part number only under other
     makers (an MCP2562 the BOM says is Microchip's, found only as Texas Instruments'): the part built may be another
@@ -1895,8 +1913,10 @@ def line_clashes(st, item, ln, row, kind, rerun=False):
     except Exception as e:                           # noqa: BLE001 -- on a re-run too: a check's own failure holds
         size = f"check: the chip size check could not read this line ({type(e).__name__}): check the part by hand"
     now = list(dict.fromkeys(c for c in [size] + _clashes(cst, item, ln, row, kind) if c))
-    if row.get("src_lcsc"):
+    if row.get("src_lcsc") or row.get("src_lcsc_mpn") and _passive(item) not in _KIND_WORD:
         st["lcsc_compared"] = ln.get("lcsc")            # (lcsc_unread: no "not compared" note, on a later run either)
+    if row.get("src_lcsc_mpn"):
+        st["lcsc_part"] = [ln.get("lcsc"), row["src_lcsc_mpn"], row.get("src_lcsc_package")]     # (lcsc_similar)
     st.setdefault("verify", [])
     added = [c for c in now if c not in st["verify"]]
     st["verify"].extend(added)
@@ -6353,6 +6373,15 @@ def lcsc_unread(st, ln):
     return f"LCSC number {number} not compared with the BOM line: no part search said which part it is"
 
 
+def lcsc_similar(item, st, ln):
+    """The note for an LCSC number listed as a part whose number only looks like the BOM's (AMS1117-3.3 on an NCP1117ST33T3G line)."""
+    from . import mpn_decode as MD
+    number, listed, package = st.get("lcsc_part") or ("", "", "")
+    if number != ln.get("lcsc") or _passive(item) in _KIND_WORD or MD.listing_differs(ln, listed, package) != "similar":
+        return None
+    return _lcsc_is(ln, listed)
+
+
 def apply_state(item, st, ln):
     """Copy a part's state into its plan item: model files, sources, filled-in fields, what was tried."""
     for k in ("symbol", "footprint"):
@@ -6429,8 +6458,9 @@ def apply_state(item, st, ln):
     else:
         item.pop("cross_check", None)
     item["librarian"] = {"tried": st.get("tried", []), "passive": bool(st.get("passive")),
-                         "review": list(dict.fromkeys(st.get("review", []) + item.get("bom_notes", []) +
-                                                      [n for n in (alt_note, value_unchecked(item, st, ln), lcsc_unread(st, ln)) if n])),
+                         "review": [n for n in dict.fromkeys(st.get("review", []) + item.get("bom_notes", []) +
+                                                             [alt_note, value_unchecked(item, st, ln), lcsc_unread(st, ln), lcsc_similar(item, st, ln)])
+                                    if n and n not in item["verify"]],              # (a hold is not said again as a note)
                          "notes": [n for k in ("symbol", "footprint") for n in (st.get(k) or {}).get("notes", [])]}
     if st.get("kicad_pair"):
         item["librarian"]["kicad_pair"] = st["kicad_pair"]

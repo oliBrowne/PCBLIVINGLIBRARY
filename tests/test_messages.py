@@ -204,6 +204,7 @@ EXAMPLES = {
                              "of the two the line is, then fix the BOM line",
     "librarian.value_unchecked": "value not checked against the part number: nothing the tool reads says which value "
                                  "885012205018 is",
+    "mpn_decode.two_makers": "Value LM7805 and the part number L7805CV are numbers of two makers for a similar part",
     "librarian.lcsc_unread": "LCSC number C25804 not compared with the BOM line: no part search said which part it is",
     "librarian.rating_clash": "rating: Value '10uF 50V' asks for 50 V but the part search's part (CAP CER 10UF 6.3V X5R "
                               "0805) is 6.3 V: the part is worse than the line asks for; fix the BOM line",
