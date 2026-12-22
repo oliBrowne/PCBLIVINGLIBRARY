@@ -277,6 +277,11 @@ CODES = {
                                    "is a full lead, pick a land with a pad for it.",
                                    [r"^(?:verify: )?footprint: lead (?P<lead>\S+), on the tab's net, was taken as the "
                                     r"middle lead cut short under the tab on the BOM's '?(?P<bom>[^' ]+)'? and "]),
+    "datasheet.land_in_notes": ("The datasheet read gives the maker's recommended land only in its notes ({land}), so it "
+                                "could not be built from.",
+                                "Compare any footprint used here with that land, on the datasheet's land pattern page.",
+                                [r"^(?:verify: )?footprint: the datasheet read gives the maker's recommended land in its notes only "
+                                 r"\(\"(?P<land>.+)\"\); compare"]),
     "datasheet.bridge_land": ("The datasheet prints no hole or pad size for this {case} case, so KiCad's land {package} "
                               "was used ({drill} mm holes, {pad} mm pads), with the pins numbered as KiCad numbers "
                               "that case: + first, - last.",
@@ -450,7 +455,7 @@ CODES = {
                                 "instead of the pads read from the drawing.",
                                 "Check the package code on the datasheet's drawing is {package}.",
                                 [r"standard land: the datasheet read identified (?P<package>\S+) \(.*\); (?P<why>.+?), so the checked standard land"]),
-    "datasheet.dip_rescue": ("The datasheet draws no outline of this DIP, only its body size, so KiCad's plain DIP land "
+    "datasheet.dip_rescue": ("The datasheet prints no hole or land for this DIP, so KiCad's plain DIP land "
                              "{package} was used for the BOM's DIP.",
                              "Check the part's rows (300 or 600 mil) on the datasheet and that it has no lead-form "
                              "option such as gull-wing leads.",
