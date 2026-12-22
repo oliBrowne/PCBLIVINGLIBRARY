@@ -33,6 +33,11 @@ a minor release may change command-line options and file formats.
   and a read that had taken the sister device's column was confirmed: MCP6001R's for an MCP6001, the supply pins
   exchanged. What those lines object to still counts. Parts released on them alone are held again until the check ties
   the column to the part number.
+- Datasheet page picking: pages a read needs were left out for some makers. A body width in mils ("SOIC 208-mil"), a
+  temperature or "to 5 V" is no longer taken for a pin count or package; Vishay's "Recommended Minimum Pads", Murata's
+  and ROHM's dimension headings, Microchip's "/SS" package codes, and a land figure on the page after its text are
+  found. On 188 labelled reads, those with every printed page in the first try go from 157 to 180, at the same page
+  count (5.3 pages on average), and long PDFs are scored a little faster.
 - A bar drawn over a pin name (active low) is no longer lost when the page draws the same bar again further along
   the line. International Rectifier's IR2104 draws its 8-lead package twice side by side, a bar over each SD: the two
   bars were joined into one line across the gap between the drawings, over neither name, so the page read as
@@ -390,6 +395,8 @@ a minor release may change command-line options and file formats.
   - a read with a large dimension more than 0.25 mm off the PDF's own table, and a land from a PDF with no readable text.
 - A second read refused for its form is read again once its answer is corrected.
 - The paste opening of a pad is compared in the Altium and KiCad parity check.
+- CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
+  macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
 
 ## [0.4.2] - 2026-12-21
 
