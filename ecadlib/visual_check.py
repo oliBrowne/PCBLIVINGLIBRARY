@@ -28,7 +28,7 @@ schema + model + effort) under <workspace>/agent/proof_cache/, so a re-run costs
 
 Settings: [agent.proof] in the rules (model, effort, api_key_env, max_cost_usd, fail_on, max_pages, dpi); empty
 model / effort fall back to [datasheet]; the key is the proof endpoint's (llm.endpoint(rules, "proof"))."""
-import argparse, base64, functools, hashlib, io, json, math, os, re, shutil, subprocess, sys, tempfile
+import argparse, base64, functools, hashlib, io, json, math, os, re, sys, tempfile
 from pathlib import Path
 
 from . import datasheet as D, sexpr

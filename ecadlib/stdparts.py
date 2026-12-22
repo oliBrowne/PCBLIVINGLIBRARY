@@ -50,7 +50,7 @@ tab = 2), 78xx/79xx and LM317 in TO-220, 78Lxx in TO-92/SOT-89. Other parts get 
 The librarian records `source: standard:<Lib>:<Name>` (footprint) and `standard:<symbol kind>`; it tries this
 source after kicad and easyeda and before datasheet, and never replaces a symbol or footprint an earlier source or
 the user's own library already filled."""
-import argparse, functools, gzip, json, math, os, re, sys
+import argparse, functools, gzip, json, os, re, sys
 from pathlib import Path
 
 from . import footprint_gen as F

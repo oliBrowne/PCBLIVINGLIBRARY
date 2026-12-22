@@ -899,7 +899,6 @@ def _h(spec, default):
 def ipc7351_name(kicad, spec=None, density="N"):
     """KiCad library name -> IPC-7351 land pattern name (RESC1608X55N, SOIC127P600X175-8N, QFN50P300X300X100-17N).
     Heights come from the package spec when there is one, else typical values; None when the family is unknown."""
-    from .kicad_index import METRIC_TO_IMPERIAL
     n = str(kicad).split(":")[-1]
     m = re.match(r"^(R|C|L|LED|D)_(\d{4})_(\d{4})Metric", n)
     if m:

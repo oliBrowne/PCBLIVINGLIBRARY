@@ -34,7 +34,7 @@ Rules (ecadlib.toml, optional): [upkeep] checks = [...], schedule = "weekly"; [a
 The price and stock check was cut on 2026-10-19, and the shared store's check on 2026-12-15: a "sourcing" or "store" in
 --checks or [upkeep] checks is skipped with a note. A plan that still holds parts an older ecadlib built from the store
 gets the same note (those parts are held by the release check and every publisher)."""
-import argparse, hashlib, json, os, shutil, sys
+import argparse, hashlib, json, os, sys
 from datetime import datetime, timezone
 from pathlib import Path
 from . import userconfig as UC

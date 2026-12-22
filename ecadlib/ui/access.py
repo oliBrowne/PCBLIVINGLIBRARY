@@ -18,7 +18,7 @@ On Linux a connection from another account's program is refused before any key i
 link the launcher hands the browser can be seen in the process list for a moment). Nothing here is ever printed or
 logged, except the link `ecadlib ui --no-browser` prints on a terminal for the person to open (there is no other
 way to hand it over, e.g. through an SSH port forward)."""
-import contextlib, json, os, secrets, socket, struct, sys, threading, time
+import contextlib, json, os, secrets, socket, sys, threading, time
 from pathlib import Path
 
 from .. import userconfig as UC

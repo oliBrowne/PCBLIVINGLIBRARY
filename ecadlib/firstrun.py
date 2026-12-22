@@ -621,7 +621,6 @@ def blockers(rows, rules=None, offline=False):
 # ------------------------------------------------------------------ ecadlib demo
 def build_demo(ws, tool="both", bom=None, log=print):
     """Build the demo library in Workspace `ws`, offline, from the bundled BOM (or `bom`). Returns a summary dict."""
-    from .app import Workspace
     t0 = time.time()
     root = Path(ws.root)
     if root.resolve() == Path(root.resolve().anchor):

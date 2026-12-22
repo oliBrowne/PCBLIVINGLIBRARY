@@ -33,7 +33,7 @@ keeps them too); a re-run skips them unless --refresh (all, or the named parts) 
 PART is recorded in plan.json and survives re-runs, and so does a symbol or footprint chosen with `ecadlib resolve` (held parts: see ecadlib/resolve.py).
 The shared store of checked parts was removed on 2026-12-15: "store" in an order is left out with a note, and a part an
 older ecadlib built from a store record, or released because one agreed with it, is held (ecadlib/legacy_store.py)."""
-import argparse, csv, json, os, re, sys, time, unicodedata
+import argparse, json, os, re, sys, time, unicodedata
 from pathlib import Path
 
 import pandas as pd
@@ -2434,7 +2434,7 @@ class Run:
         A symbol with no Footprint of its own (LM358) takes the land the case names when its footprint filters accept
         it (KiCad draws the symbol for that package); the pin table then decides.
         Anything else -> False (held for a look)."""
-        from . import stdparts as SP, pin_text as PT
+        from . import pin_text as PT
         if row.get("src_several") or norm_mpn(row.get("src_mpn") or "") != norm_mpn(mpn or ""):
             return False
         land, case = str(st.get("hint_fp") or "").split(":")[-1], search_case(row)
@@ -5317,7 +5317,7 @@ def main(argv=None):
     if a.datasheet_batch:
         reader = D.Reader(a.out, a.cache, None, rules, CachedHTTP(a.cache, min_interval=a.rate, offline=a.offline, timeout=60),
                           batch=True, wait=not a.datasheet_no_wait)
-    from . import messages as M, term as TM
+    from . import term as TM
     t = TM.Term()
     loud = (lambda *x, **k: None) if a.json or t.quiet else print
     # on a terminal the per-step log is -v detail (the live progress line and the table below say it); piped, as before

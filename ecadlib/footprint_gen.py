@@ -1375,7 +1375,6 @@ def main(argv=None):
         outdir = Path(a.out); outdir.mkdir(parents=True, exist_ok=True)
         rules = RU.load(a.rules, start=outdir)
         bad, written = 0, set()
-        import jsonschema
         for sp in a.specs:
             spec = None
             try:

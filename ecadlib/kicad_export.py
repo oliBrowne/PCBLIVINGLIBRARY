@@ -45,7 +45,7 @@ and must not be committed here (out/kicad/ is in .gitignore)."""
 import argparse, copy, hashlib, json, math, os, re, struct, sys, time
 from pathlib import Path
 
-from . import altium_lib as AL, easyeda_convert as EC, footprint_check as FC, fsutil, kicad_import as K, providers as P, \
+from . import altium_lib as AL, easyeda_convert as EC, fsutil, kicad_import as K, providers as P, \
     release_check as RC, sexpr
 from .httpcache import CachedHTTP
 from .sexpr import Q

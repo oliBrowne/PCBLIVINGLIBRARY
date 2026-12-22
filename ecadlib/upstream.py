@@ -15,7 +15,7 @@ check-a365 lists the workspace library and compares it with a plan.json: missing
 description, folder, symbol and footprint names, and with --state the component revision and the symbol/footprint
 GUIDs seen last time (Nexar exposes no symbol/footprint revision, so a GUID change is the closest signal).
 Reports: <out>.md and <out>.csv. Exit codes: 0 no changes, 1 changes found, 2 error. GITLAB_TOKEN is optional."""
-import argparse, csv, hashlib, json, os, re, sys
+import argparse, hashlib, json, os, re, sys
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote

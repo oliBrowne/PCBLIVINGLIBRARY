@@ -1369,7 +1369,7 @@ class Workspace:
         check. wait=False submits and returns; call again to collect (the batch id is kept, nothing is paid twice).
         Costs money, so like ai_read it needs approved_usd, the amount the person approved of datasheet_quote()
         (datasheet_estimate's "ai"); the reads are held to it. Needs the librarian's plan first."""
-        from . import ai_cost as AC, datasheet as D
+        from . import datasheet as D
         if self.offline:
             raise ValueError(D.OFFLINE)
         bom_path = self._bom_path(bom)
@@ -1777,7 +1777,6 @@ class Workspace:
         rejected = []
         quote = None
         if ai:
-            from . import ai_cost as AC
             if self.offline:
                 raise ValueError("--offline: the model is not asked; run without --offline to reword with it")
             quote = self.restyle_quote(items, prof, model, only)
