@@ -316,7 +316,6 @@ REFUSED = {"model price table (a9 m1, old 4.4)": '\n[ai.profiles."gpt-5"]\nprice
            "spending cap written at its default (it would count as the person's own)": '\n[datasheet]\nmax_cost_usd = 10.0\n',
            "model tier": '\n[ai.profiles."gpt-5-nano"]\ntier = "large"\npdf = true\n',
            "sources order": '\n[sources]\norder = ["datasheet"]\n',
-           "store url": '\n[store]\nurl = "https://example.invalid/store"\n',
            "providers": '\n[providers]\norder = ["easyeda"]\n',
            "ai reviewer": '\n[review]\nai_reviewer = "assistant"\n',
            "release parity": '\n[release]\nparity = "warn"\n',

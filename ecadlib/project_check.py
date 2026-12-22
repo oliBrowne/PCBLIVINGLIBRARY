@@ -849,7 +849,7 @@ def main(argv=None):
     try:
         if a.cmd == "check":
             if Path(a.project).suffix.lower() in ALTIUM_EXT:
-                from . import altium365 as A, usercfg as UC
+                from . import altium365 as A, userconfig as UC
                 if not a.workspace:
                     raise ProjectError("an Altium project is checked against its workspace: give --workspace URL")
                 token = UC.secret("NEXAR_TOKEN")

@@ -621,7 +621,6 @@ def blockers(rows, rules=None, offline=False):
 # ------------------------------------------------------------------ ecadlib demo
 def build_demo(ws, tool="both", bom=None, log=print):
     """Build the demo library in Workspace `ws`, offline, from the bundled BOM (or `bom`). Returns a summary dict."""
-    from .app import Workspace
     t0 = time.time()
     root = Path(ws.root)
     if root.resolve() == Path(root.resolve().anchor):
@@ -650,7 +649,6 @@ def build_demo(ws, tool="both", bom=None, log=print):
     log(f"[1/3] BOM: {rel} ({len(ws._read_bom(dest)[0])} lines)")    # the librarian's reader: XLSX, cp1252, ...
     log("[2/3] finding symbols and footprints (built-in standard parts; no network, no API key) ...")
     res = ws.librarian_run(rel, sources=["standard"])
-    files = {"plan": res["reports"]}
     kicad = None
     if tool in ("kicad", "both"):
         log("[3/3] writing KiCad files (.kicad_sym, .pretty, lib tables, database library) ...")

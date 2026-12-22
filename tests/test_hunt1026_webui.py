@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 @lite
 def test_webui_01_altium_models_carry_a_height_and_a_3d_body(tmp_path):
     """The web UI's / MCP's "Build Altium models" converted KiCad footprints with HEIGHT 0 and no 3D body, unlike the
-    librarian and `ecadlib kicad-import` (same footprint, same tables)."""
+    librarian and `python -m ecadlib.kicad_import` (same footprint, same tables)."""
     from ecadlib import altium_lib as AL
     from ecadlib.app import Workspace
     ws = Workspace(tmp_path / "ws", [str(ROOT / "out" / "footprints")], providers=[], offline=True)

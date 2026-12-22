@@ -21,7 +21,7 @@ import argparse, datetime, json, re, subprocess, sys
 from pathlib import Path
 
 from .. import footprint_bench as FB, kicad_import as K, sexpr
-from ..providers import MAKER_DOMAINS as MAKERS, maker_from_url as maker
+from ..providers import maker_from_url as maker
 
 # family -> how many cases to keep; classify() maps a KiCad footprint to one of these
 QUOTA = {"chip": 36, "sot": 40, "soic": 30, "tssop": 30, "qfn": 40, "qfp": 25, "bga": 25, "diode": 25, "power": 15,

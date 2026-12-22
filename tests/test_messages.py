@@ -70,8 +70,6 @@ EXAMPLES = {
     "verify.datasheet_read": "verify: datasheet reader output (footprint, symbol): compare with https://x.example/a.pdf; "
                              "see datasheet/*.review.md (3 items flagged)",
     "verify.sim_pin_map": "verify: sim model BSS138: pin map not verified (by position)",
-    "store.removed": "verify: this part came from the shared store, which ecadlib no longer has (removed on "
-                     "2026-12-15), so nothing can check whether its record was withdrawn: build it again",
     "verify.other": "verify: something a person must look at",
     "crosscheck.disagree": "cross-check disagrees, nothing written: second read: pitch read 0.5, second read 0.65",
     "crosscheck.unchecked": "cross-check unchecked: second read: not checked (refused)",

@@ -32,7 +32,7 @@ off): the --win-dir folder, else the fixed C:\\ecadlib\\library placeholder, nev
 SVN (--svn): <to> is meant to be an SVN working copy; the .SVNDbLib gets SVNRepositoryURL and a LibrarySearchPath
 of <url>/SchLib;<url>/PcbLib. With --commit, and `svn` on PATH and <to> a working copy, it runs svn add / delete /
 commit for exactly the files it touched; otherwise it prints those commands."""
-import argparse, csv, io, json, os, re, shutil, subprocess, sys
+import argparse, io, json, os, re, shutil, subprocess, sys
 from pathlib import Path, PureWindowsPath
 
 from . import altium_lib as AL

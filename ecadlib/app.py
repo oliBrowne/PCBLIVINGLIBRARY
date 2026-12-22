@@ -24,9 +24,6 @@ from .httpcache import CachedHTTP
 from .kicad_index import KiCadIndex
 from . import userconfig as UC
 
-STATUS_ORDER = ["needs_footprint_generation", "unverified (source unreachable)", "easyeda_footprint_only",
-                "available_easyeda", "in_library (generated footprint)", "in_library"]
-
 
 UPLOAD_DIR = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")      # the folder save_upload makes for each upload
 WIN_DEVICE = re.compile(r"(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?")   # Windows device names, any suffix
@@ -1380,7 +1377,7 @@ class Workspace:
         check. wait=False submits and returns; call again to collect (the batch id is kept, nothing is paid twice).
         Costs money, so like ai_read it needs approved_usd, the amount the person approved of datasheet_quote()
         (datasheet_estimate's "ai"); the reads are held to it. Needs the librarian's plan first."""
-        from . import ai_cost as AC, datasheet as D
+        from . import datasheet as D
         if self.offline:
             raise ValueError(D.OFFLINE)
         bom_path = self._bom_path(bom)
@@ -1788,7 +1785,6 @@ class Workspace:
         rejected = []
         quote = None
         if ai:
-            from . import ai_cost as AC
             if self.offline:
                 raise ValueError("--offline: the model is not asked; run without --offline to reword with it")
             quote = self.restyle_quote(items, prof, model, only)

@@ -36,7 +36,6 @@ import ipaddress, os, re
 from urllib.parse import urlparse
 from .. import keyhosts as KH, userconfig as UC
 
-PROVIDERS = ("anthropic", "bedrock", "openai-compatible")
 # preset name -> (base_url, key env var name); every preset is an openai-compatible endpoint
 PRESETS = {"openai": ("https://api.openai.com/v1", "OPENAI_API_KEY"),
            "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
@@ -307,10 +306,6 @@ def register(ref, ep, prof):
     _REG[ref] = {"endpoint": ep, "profile": prof}
 
 
-def registered(ref):
-    return _REG.get(ref)
-
-
 def price(ref):
     """(input, output) $ per MTok for a model in use, or None when unknown. Claude: datasheet.PRICES. A local
     endpoint: (0, 0), unless [ai.profiles] sets price_in and price_out (a paid gateway on your network). Others: what
@@ -332,16 +327,6 @@ def price(ref):
         # nan / inf / negative (a detected or hand-written price): unknown, so a cost cap refuses instead of passing
         return got if all(0 <= x < float("inf") for x in got) else None
     return None
-
-
-def is_anthropic(ref, rules=None):
-    r = _REG.get(ref)
-    if r:
-        return r["endpoint"]["provider"] == "anthropic"
-    try:
-        return endpoint(rules, model=ref)["provider"] == "anthropic"
-    except AIConfigError:
-        return False
 
 
 # ---------------------------------------------------------------- rules validation (called from rules.validate)

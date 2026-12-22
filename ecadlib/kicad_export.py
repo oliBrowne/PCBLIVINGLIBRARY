@@ -11,8 +11,6 @@ Writes into DIR:
   <lib>.3dshapes/    the STEP models the footprints point at (${KIPRJMOD}/<lib>.3dshapes/X.step; with --project, or
                      a project given before for DIR, the path from that KiCad project's folder: the KiCad window's
                      <project>/ecadlib/ -> ${KIPRJMOD}/ecadlib/<lib>.3dshapes/X.step)
-  <lib>.sim/         SPICE model files of parts with an attached simulation model (`ecadlib sim-models --attach`);
-                     their symbols carry Sim.Device / Sim.Library "<lib>.sim/<file>" / Sim.Name / Sim.Pins / Sim.Params
   sym-lib-table, fp-lib-table   the library's row (uri ${KIPRJMOD}/...; with --project from the same folder as the
                      model paths: ${KIPRJMOD}/ecadlib/<lib>.pretty) added or replaced; other rows are kept, so
                      -o can be the KiCad project folder itself (or copy DIR's contents / the `lib` lines there)
@@ -45,7 +43,7 @@ and must not be committed here (out/kicad/ is in .gitignore)."""
 import argparse, copy, hashlib, json, math, os, re, struct, sys, time
 from pathlib import Path
 
-from . import altium_lib as AL, easyeda_convert as EC, footprint_check as FC, fsutil, kicad_import as K, providers as P, \
+from . import altium_lib as AL, easyeda_convert as EC, fsutil, kicad_import as K, providers as P, \
     release_check as RC, sexpr
 from .httpcache import CachedHTTP
 from .sexpr import Q
@@ -1314,7 +1312,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
             path.parent.mkdir(parents=True, exist_ok=True)
             fsutil.write_bytes_atomic(path, data)
         rep["written"][rel] = hashlib.sha256(data).hexdigest()
-    symbols, fps, written, fp_refs, fp_src, model_src = {}, {}, set(), {}, {}, {}
+    symbols, fps, fp_refs, fp_src, model_src = {}, {}, {}, {}, {}
     # a held part exported here before keeps what was exported (dblib-sync leaves a held part's row and files alone and
     # push sends nothing for it): only a part that passes the check is written anew, none is taken out for a hold
     before = {r["part"]: r for r in (mine.get("parts") or []) + (mine.get("kept") or [])
@@ -1356,9 +1354,8 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
                             "footprint": fpn if fpn in fps else None})
         # what stays may be KiCad library content (CC-BY-SA 4.0): its credit stays with it. The last export says
         # whether the library held any (the part's source may be another one by now), as does the part itself.
-        from .legacy_store import item_origin
         rep["kicad_content"] |= bool(mine.get("kicad_content")) or any(
-            item_origin(it, k).startswith("kicad:") for k in ("symbol", "footprint"))
+            str((it.get("source") or {}).get(k) or "").startswith("kicad:") for k in ("symbol", "footprint"))
         rep["warnings"].append(f"{it['name']}: held ({'; '.join(why)}); the version exported before stays in {lib} "
                                f"until it passes the check again{note}")
         return True
@@ -1457,9 +1454,8 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         fp_failed = None
         if sname in symbols:
             rep["errors"].append(f"{it['name']}: symbol name {sname} already used by another part"); continue
-        src = it.get("source") or {}
-        from .legacy_store import item_origin            # (an older shared-store record made from the KiCad libraries too)
-        rep["kicad_content"] |= any(item_origin(it, k).startswith("kicad:") for k in ("symbol", "footprint"))
+        rep["kicad_content"] |= any(str((it.get("source") or {}).get(k) or "").startswith("kicad:")
+                                    for k in ("symbol", "footprint"))
         # footprint first: the symbol's Footprint field names it
         fref = it["footprint"].get("ref")
         fpn = kname(fref) if fref and (it["footprint"].get("file") or it["footprint"].get("kicad_mod")) else None

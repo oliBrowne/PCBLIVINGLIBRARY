@@ -17,12 +17,12 @@ unknown), 2 bad input or a failed Altium 365 update, 3 no source answered for an
 
 Response shapes: each provider's `shapes` says what is confirmed from public docs and what is assumed.
 None of these hosts was reachable from the sandbox this was written in; parsers are tested against mocks."""
-import argparse, csv, json, os, re, sqlite3, sys
+import argparse, json, os, re, sqlite3, sys
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from urllib.parse import quote
 
 from . import providers as P
 from . import sheetsafe as SS

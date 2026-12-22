@@ -10,7 +10,6 @@ process, about 4x faster than starting one pdftoppm per page (12 STM32 pages at 
 same pictures (mean pixel difference 2-7 of 255, anti-aliasing). poppler's pdftoppm stays the fallback, so nothing
 that worked before stops working when pypdfium2 is missing.
 """
-import shutil
 import struct
 import subprocess
 import tempfile

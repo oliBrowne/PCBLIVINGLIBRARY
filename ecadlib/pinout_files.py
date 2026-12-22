@@ -410,7 +410,6 @@ def _pdf_runs(data):
     (NOTE_MARK). None when pdfium can't read the file."""
     import ctypes
     import math
-    from . import land_text as LT
     ox, oy = ctypes.c_double(), ctypes.c_double()
     try:
         import pypdfium2 as pdfium

@@ -9,7 +9,7 @@ KiCad: <Program Files>\\KiCad\\<version>\\bin (Windows), /Applications/KiCad (ma
 KiCad's per-user folders (where the setup page copies the action plugin), from KiCad's own paths code (paths.cpp,
 GetDefaultUserDocumentsPath / GetUserScriptingPath): Windows and macOS Documents/KiCad/<major.minor>, Linux
 $XDG_DATA_HOME/kicad/<major.minor> (~/.local/share/kicad/...); the plugins go in scripting/plugins below it."""
-import os, re, shutil, subprocess, sys
+import os, re, subprocess, sys
 from pathlib import Path
 
 

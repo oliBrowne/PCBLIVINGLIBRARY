@@ -15,7 +15,7 @@ Where it comes from, later wins: CONSERVATIVE (an unknown model: small, text onl
 the built-in table below (best knowledge as of 2026-10; names matched without a vendor prefix such as
 "openai/" or "anthropic/") -> what the endpoint reports (detect(): /models on OpenRouter, vLLM, LM Studio;
 /api/show on Ollama) -> [ai.profiles."<model>"] in ecadlib.toml (always wins)."""
-import json, re
+import re
 
 TIERS = ("frontier", "mid", "small")
 FIELDS = {"tier": str, "pdf": bool, "vision": bool, "json_schema": bool, "context": int, "max_tokens_param": str,
@@ -268,7 +268,3 @@ def resolve(ep, rules=None, key=None, get=None, post=None):
 def describe(p):
     caps = [c for c in ("pdf", "vision", "json_schema") if p.get(c)]
     return f"{p['tier']} tier; {', '.join(caps) or 'text only'}; context {p['context']:,} tokens ({p['source']})"
-
-
-def dumps(p):
-    return json.dumps(p, sort_keys=True)
