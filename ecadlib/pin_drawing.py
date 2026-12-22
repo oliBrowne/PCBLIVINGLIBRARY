@@ -1700,6 +1700,9 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
         return {"status": "unchecked", "why": other}
     if kind == "crystal":
         mapping = crystal_fill(mapping)
+    if not any(str(s or "").strip() for s in mapping.values()):
+        # numbers with no names contradict no symbol, and confirm none (AQY212EH, BAT54: only a schematic is drawn)
+        return {"status": "unchecked", "why": "the drawing names none of its terminals", "drawing": mapping}
     if kind in ("mosfet", "bjt", "diode"):
         mapping = {n: own_name(n, s) for n, s in mapping.items()}
     if logic:                                         # a library logic symbol draws its gates' pins with no names

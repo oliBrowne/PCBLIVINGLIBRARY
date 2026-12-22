@@ -78,3 +78,13 @@ def test_a_bracket_that_repeats_the_pins_place_is_no_part_of_its_role():
     for wrong in (("G(1)", "D (TAB or 3)", "S(3)"), ("G(1)", "D (S)", "S(3)"), ("G(2)", "D", "S"), ("G(1)", "S(2)", "D (TAB or 3)"),
                   ("S(1)", "D (TAB or 2)", "G(3)")):
         assert judge(read(*wrong), fet, "mosfet", ("TO-220-3",))["status"] != "agreed", wrong
+
+
+# ------------------------------------------------------------ a drawing with no labels
+def test_a_drawing_with_no_labels_neither_contradicts_nor_confirms():
+    pins = [("1", "A"), ("2", "K"), ("3", "OUT"), ("4", "OUT")]
+    blank = two_row_read([(n, "") for n, _ in pins], title="DIP-4")
+    assert judge(blank, pins, packages=("DIP-4",))["status"] == "unchecked"
+    partly = two_row_read([("1", "K"), ("2", ""), ("3", ""), ("4", "")], title="DIP-4")
+    assert judge(partly, pins, packages=("DIP-4",))["status"] == "disagreed"
+    assert judge(blank, pins + [("5", "NC")], packages=("DIP-4",))["status"] == "disagreed"        # the count still counts
