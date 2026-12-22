@@ -98,7 +98,7 @@ All of them run on your own machine: your libraries and API keys stay there.
   [Releases page](https://github.com/oliBrowne/PCBLIVINGLIBRARY/releases) and run it. A setup page opens where you
   paste an API key, pick a model and add ecadlib to Altium or KiCad. [docs/START_HERE.md](docs/START_HERE.md) walks
   through it.
-* **Command line:** `pip install ecadlib` (Python 3.10+; Windows and Linux are tested on every change, macOS less so). The install is about 260 MB
+* **Command line:** `pip install ecadlib` (Python 3.10+; Windows and Linux are tested on every change, macOS less so). The install is about 200 MB
   with everything it needs.
 * **The newest code:** these docs follow the main branch, and anything [CHANGELOG.md](CHANGELOG.md) lists under
   *Unreleased* is not on PyPI yet. To get it:
