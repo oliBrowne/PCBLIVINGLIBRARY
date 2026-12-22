@@ -22,6 +22,11 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
+- **The privacy page and PRIVACY.md (version 1.8) say how datasheets are really fetched and what a connected assistant
+  gets.** Every install, not only one with the old `browser` extra, asks a site that refused it again the way a browser
+  asks, and at the end opens the link in your own browser; both texts now say so, and PRIVACY.md how to turn it off. They
+  also say that an AI assistant connected over MCP gets the BOM lines and datasheet pages it asks for. PRIVACY.md named
+  `ecadlib lifecycle`, which is not a command; a test now checks every command it and the site's pages name.
 - **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
   page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
   moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and
