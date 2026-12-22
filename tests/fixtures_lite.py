@@ -2,10 +2,17 @@
     @lite
     def test_x(tmp_path, monkeypatch): ...
 The wrapper takes no arguments, so pytest and tests.run_all both call it as is."""
-import contextlib, inspect, os, shutil, stat, tempfile
+import contextlib, inspect, os, shutil, stat, tempfile, unittest
 from pathlib import Path
 
 _MISSING = object()
+
+
+def skip(why):
+    """This test cannot run here: a program, an optional package or the right system is missing. tests.run_all and pytest
+    say `skip` with the reason and count it; a plain `return` would be counted as a test that passed. Not for a core
+    dependency of ecadlib: without one the install is broken, and the test must fail."""
+    raise unittest.SkipTest(why)
 
 
 class MonkeyPatch:
@@ -171,6 +178,17 @@ def person_confirms(ws_root, user=PERSON, reason="checked against the datasheet"
     grant). -> [confirm.grant's result per request]"""
     from ecadlib import confirm as CF
     return [CF.grant(ws_root, r["id"], user, reason, log=lambda *a, **k: None) for r in CF.pending(ws_root)]
+
+
+def mcp_in_turn(ws, msgs):
+    """Messages (dicts, or raw lines) sent to the stdio MCP server one by one, each after the answer to the one before, as
+    a client does when a call needs the last one's result (calls sent together run together) -> the answers."""
+    import io, json
+    from ecadlib import mcp_server as M
+    out = io.BytesIO()
+    for m in msgs:
+        M.serve(ws, io.BytesIO((m if isinstance(m, bytes) else json.dumps(m).encode()) + b"\n"), out)
+    return [json.loads(ln) for ln in out.getvalue().decode("utf-8").splitlines()]
 
 
 def confirmed_call(ws, name, args, user=PERSON, reason="checked against the datasheet"):

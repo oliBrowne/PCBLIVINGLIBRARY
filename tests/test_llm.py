@@ -566,8 +566,8 @@ def test_eval_compares_providers_with_record_and_replay():
                      record=Path(d) / "rec", model="gpt-4o", provider="openai-compatible", base_url=srv.base)
         n = len(srv.chats())
         assert rep["meta"]["provider"] == "openai-compatible" and rep["meta"]["tier"] == "mid" and rep["meta"]["model"] == "gpt-4o"
-        # 2 reads + QFNPART's cross-check read (its package is not in the standard table), replayed from the recording
-        assert n == 3 and all(c["source"] == "datasheet" and c["pass"] for c in rep["cases"]), [c["errors"] for c in rep["cases"]]
+        # 2 reads + the cross-check read of each, replayed from the recording
+        assert n == 4 and all(c["source"] == "datasheet" and c["pass"] for c in rep["cases"]), [c["errors"] for c in rep["cases"]]
         assert all(c["usd"] == 0.0 for c in rep["cases"])                     # a local server costs nothing
         rep2 = ER.run(TE.mini_set(d), Path(d) / "replayed", cache=Path(d) / "cache", http=TB.PdfHTTP(pdfs), log=lambda *a: None,
                       replay=Path(d) / "rec", model="gpt-4o", provider="openai-compatible", base_url=srv.base)

@@ -82,7 +82,11 @@ EXAMPLES = {
     "datasheet.not_downloaded": "the PDF was not downloaded here (sent as a URL): its content was not validated locally",
     "crosscheck.agreeing_reads": "datasheet read: released on two agreeing reads by your assistant, not checked by a person: compare it with the datasheet when you can ([datasheet] agreeing_reads = \"hold\" waits for your look instead)",
     "crosscheck.tie_break": "cross-check agreed once a difference was set aside: package type read custom, other source connector: a word only, the pads are built as the read lists them; check it on the drawing",
+    "datasheet.sibling": "the datasheet TPS62130RGTR.pdf was handed over by your assistant: check it is this part's datasheet: the "
+                         "PDF's running header names TPS62140, not TPS62130RGTR: it is a sibling part's datasheet",
     "datasheet.handed_over": "the datasheet LTC4060EDHC.pdf was handed over by your assistant (from https://x.example/a.pdf): check it is this part's datasheet from the maker",
+    "datasheet.assistant_link": "the datasheet link came from the BOM your assistant uploaded: check it is this part's "
+                                "datasheet from the maker (https://x.example/a.pdf is not on the maker's or a distributor's site)",
     "datasheet.unnamed": "the PDF at https://x/a.pdf doesn't mention LTC4060EDHC (no other link gave a PDF): check it is this part's datasheet",
     "datasheet.searched": "datasheet found by a web search, billed to your API key (cost.jsonl: web search), because no "
                           "link gave a PDF: check it is this part's current datasheet; [datasheet] web_search = false "
@@ -103,6 +107,9 @@ EXAMPLES = {
     "datasheet.active_low_bar": "pin names the datasheet prints with a bar over them, marked active low: SHDN, CHRG",
     "datasheet.dip_holes": "DIP holes: the datasheet prints no hole size, so KiCad's DIP hole and pad (0.8 mm / 1.6 mm) were "
                            "used in place of the read's; check the maker's recommended hole",
+    "datasheet.land_in_notes": "footprint: the datasheet read gives the maker's recommended land in its notes only "
+                               '("Recommended land (page 11): pads 0.8 x 1.0, 6.5 mm between rows."); compare any '
+                               "footprint used here with that land",
     "datasheet.maker_land_kept_standard": "maker land: the datasheet prints its own land, but a second read did not confirm "
                                           "it pad by pad (it gave no pad to compare); the standard land "
                                           "Package_TO_SOT_SMD:SOT-23 is used",
@@ -421,7 +428,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 45, "datasheet.py": 12,
+    "librarian.py": 47, "datasheet.py": 13,
 }
 
 

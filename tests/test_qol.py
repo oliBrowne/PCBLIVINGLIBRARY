@@ -8,6 +8,7 @@ from unittest import mock
 from ecadlib import cli, cliutil as CU, completion as CO, doctor as DR, rules as RU, ws_status as WS
 from tests.test_cli_smoke import BOM, KICAD_SYM
 from tests.test_release_check import make
+from tests.fixtures_lite import skip
 
 
 @contextlib.contextmanager
@@ -382,8 +383,7 @@ def test_completion_tree_and_scripts():
 def test_bash_completion_really_completes():
     bash = shutil.which("bash")
     if not bash:
-        print("skip: bash not installed")
-        return
+        skip("no bash here")
     with tempfile.TemporaryDirectory() as d:
         f = Path(d, "c.bash")
         f.write_text(CO.bash(CO.tree()))

@@ -193,13 +193,13 @@ def test_record_then_replay_gives_the_same_report():
         with TB.patched(api), mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": TB.KEY}):
             rep = R.run(mini_set(d), Path(d) / "live", cache=Path(d) / "cache", http=TB.PdfHTTP(pdfs), log=lambda *a: None,
                         record=Path(d) / "rec", model="claude-sonnet-5-5")
-        # 2 reads + the cross-check's second read for QFNPART (its EP1.68 package is not in the standard table;
-        # SOICPART is checked against the table for free)
-        assert len(api.of("/v1/messages")) == 3 and rep["meta"]["mode"] == "live, recording"
+        # 2 reads + the cross-check's second read for each (QFNPART's EP1.68 package is not in the standard table, and
+        # SOICPART's table entry is found only by the read's own package name)
+        assert len(api.of("/v1/messages")) == 4 and rep["meta"]["mode"] == "live, recording"
         assert api.of("/v1/messages")[0][3]["model"] == "claude-sonnet-5-5"
         assert sorted(p.name for p in (Path(d) / "rec").iterdir()) == ["QFNPART.json", "SOICPART.json"]
         live = {c["mpn"]: c for c in rep["cases"]}
-        assert all(c["pass"] for c in live.values()) and live["SOICPART"]["cost_how"] == "API usage", [c["errors"] for c in live.values()]
+        assert all(c["pass"] for c in live.values()) and live["SOICPART"]["cost_how"] == "API usage + cross-check read", [c["errors"] for c in live.values()]
         assert live["QFNPART"]["cost_how"] == "API usage + cross-check read"
         assert live["QFNPART"]["usd"] == 2 * R.usd("claude-opus-5-5", TD.message(TD.GOOD)["usage"])   # priced as the served model
         rec = json.loads((Path(d) / "rec" / "QFNPART.json").read_text())
@@ -213,7 +213,7 @@ def test_record_then_replay_gives_the_same_report():
 
 def test_a_batch_run_records_half_price_and_replays_it():
     pdfs = {"https://example.com/soic.pdf": TD.PDF, "https://example.com/qfn.pdf": TD.PDF}
-    api = TB.FakeAPI(answer=lambda part: TD.message(TD.INCH if part == "SOICPART" else qfn_ext()))
+    api = TB.FakeAPI(answer=lambda part: TD.message(TD.INCH if part == "SOICPART" else qfn_ext()), polls=0)
     with tempfile.TemporaryDirectory() as d:
         with TB.patched(api), mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": TB.KEY}):
             rep = R.run(mini_set(d), Path(d) / "live", cache=Path(d) / "cache", http=TB.PdfHTTP(pdfs), log=lambda *a: None,
@@ -221,7 +221,8 @@ def test_a_batch_run_records_half_price_and_replays_it():
         assert rep["meta"]["mode"] == "live, recording, batch" and api.of("/v1/messages/batches"), api.calls
         live = {c["mpn"]: c for c in rep["cases"]}
         assert live["SOICPART"]["pass"] and "batch: half price" in live["SOICPART"]["cost_how"], live["SOICPART"]
-        assert abs(live["SOICPART"]["usd"] - R.usd("claude-opus-5-5", TD.message(TD.GOOD)["usage"]) / 2) < 1e-9
+        read = R.usd("claude-opus-5-5", TD.message(TD.GOOD)["usage"])     # half price, and its cross-check read in full
+        assert abs(live["SOICPART"]["usd"] - read * 1.5) < 1e-9
         rep2 = run(d, "replayed", replay=Path(d) / "rec")
         assert [(c["id"], c["pass"], c["usd"]) for c in rep2["cases"]] == [(c["id"], c["pass"], c["usd"]) for c in rep["cases"]]
 
@@ -234,7 +235,8 @@ def test_cached_only_rescores_a_live_run_without_sending():
     soic["package"]["land"] = {"pad_length": 1.55, "pad_width": 0.6, "pad_center": 2.7}      # no pad_center_y
     api = TB.FakeAPI(answer=lambda part: TD.message(D.to_wire(soic) if part == "SOICPART" else qfn_ext()), polls=0)
     with tempfile.TemporaryDirectory() as d:
-        kw = dict(cache=Path(d) / "cache", http=TB.PdfHTTP(pdfs), log=lambda *a: None, batch=True)
+        kw = dict(cache=Path(d) / "cache", http=TB.PdfHTTP(pdfs), log=lambda *a: None, batch=True,
+                  rules={"datasheet": {"cross_check": "off"}})            # only the first reads are at issue here
         with TB.patched(api), mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": TB.KEY}):
             with mock.patch.object(D, "_fit", lambda v, s: v):            # the parser before the fix
                 rep = R.run(mini_set(d), Path(d) / "live", **kw)
@@ -253,7 +255,8 @@ def test_cached_only_scores_a_route_step_never_sent_from_the_saved_answer():
     pdfs = {"https://example.com/soic.pdf": TD.PDF, "https://example.com/qfn.pdf": TD.PDF}
     api = TB.FakeAPI(answer=lambda part: TD.message(TD.INCH if part == "SOICPART" else qfn_ext()), polls=0)
     with tempfile.TemporaryDirectory() as d:
-        kw = dict(cache=Path(d) / "cache", http=TB.PdfHTTP(pdfs), log=lambda *a: None, batch=True)
+        kw = dict(cache=Path(d) / "cache", http=TB.PdfHTTP(pdfs), log=lambda *a: None, batch=True,
+                  rules={"datasheet": {"cross_check": "off"}})            # only the first reads are at issue here
         with TB.patched(api), mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": TB.KEY}):
             rep = R.run(mini_set(d), Path(d) / "live", **kw)
             assert {c["mpn"]: c for c in rep["cases"]}["SOICPART"]["pass"]
@@ -401,15 +404,14 @@ def test_eval_cost_counts_every_answer_of_the_route_and_replays_it():
         with TB.patched(api), mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": TB.KEY}):
             rep = R.run(mini_set(d), Path(d) / "live", cache=Path(d) / "cache", http=TB.PdfHTTP(pdfs), log=lambda *a: None,
                         record=Path(d) / "rec", rules=rules, sources=["datasheet"])
-        assert [m for m, _ in api.sent] == [TR.SONNET, TR.OPUS] * 2 + [TR.OPUS], api.sent   # + QFNPART's cross-check read
+        assert [m for m, _ in api.sent] == [TR.SONNET, TR.OPUS, TR.OPUS] * 2, api.sent   # each with its cross-check read
         u = TD.message(TD.GOOD)["usage"]
         want = R.usd(TR.SONNET, u) + R.usd(TR.OPUS, u)
         live = {c["mpn"]: c for c in rep["cases"]}
         for c in live.values():
-            chk = c["mpn"] == "QFNPART"                       # its cross-check read counts too
-            assert c["pass"] and abs(c["usd"] - want - (R.usd(TR.OPUS, u) if chk else 0)) < 1e-6, c
-            assert c["cost_how"] == "API usage + 1 earlier answer" + (" + cross-check read" if chk else ""), c
-            assert c["tokens_out"] == (3 if chk else 2) * 2304
+            assert c["pass"] and abs(c["usd"] - want - R.usd(TR.OPUS, u)) < 1e-6, c     # its cross-check read counts too
+            assert c["cost_how"] == "API usage + 1 earlier answer + cross-check read", c
+            assert c["tokens_out"] == 3 * 2304
         rep2 = run(d, "replayed", replay=Path(d) / "rec", sources=["datasheet"])
         assert [(c["id"], c["pass"], c["usd"], c["tokens_in"]) for c in rep2["cases"]] == \
                [(c["id"], c["pass"], c["usd"], c["tokens_in"]) for c in rep["cases"]]

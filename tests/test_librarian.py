@@ -302,16 +302,17 @@ def test_datasheet_source_held_until_allowed():
     with tempfile.TemporaryDirectory() as d, mock.patch.object(D, "call", fake_call):
         items, _ = run(d, api_key="sk-test")
         it = items["DSPART1"]
-        # EEPART1 is read too, from LCSC's link EasyEDA gave: EasyEDA builds last (2026-12-07), its facts come first
-        assert calls == [({"type": "url", "url": "https://example.com/ds.pdf"}, "sk-test"),
-                         ({"type": "url", "url": "https://www.lcsc.com/datasheet/C2002.pdf"}, "sk-test")], calls
+        # EEPART1 is read too, from LCSC's link EasyEDA gave: EasyEDA builds last (2026-12-07), its facts come first.
+        # Each read gets its second read, by the same link: only the read's own name picks its standard package
+        assert calls == [({"type": "url", "url": "https://example.com/ds.pdf"}, "sk-test")] * 2 + \
+            [({"type": "url", "url": "https://www.lcsc.com/datasheet/C2002.pdf"}, "sk-test")] * 2, calls
         assert it["source"] == {"symbol": "datasheet:https://example.com/ds.pdf", "footprint": "datasheet:https://example.com/ds.pdf"}
         assert it["status"] == "held" and any(r.startswith("verify: datasheet reader output") for r in it["hold_reasons"]), it["hold_reasons"]
         assert abs(it["release_check"]["height"] - 1.0) < 1e-3 and not any(r.startswith(("pins", "footprint", "height")) for r in it["hold_reasons"]), it["hold_reasons"]
         assert list((Path(d) / "out" / "datasheet").glob("DSPART1.review.md"))
         items, _ = run(d, api_key="sk-test", allow=["DSPART1"])
         assert items["DSPART1"]["status"] == "ready" and items["DSPART1"]["release_check"]["result"] == "allowed"
-        assert items["DSPART1"]["allow"]["failures"] and len(calls) == 2          # resumed: no API call again
+        assert items["DSPART1"]["allow"]["failures"] and len(calls) == 4          # resumed: no API call again
         items, _ = run(d, api_key="sk-test")                                       # --allow is kept in the plan
         assert items["DSPART1"]["status"] == "ready"
 

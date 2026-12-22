@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 from ecadlib import altium365 as A, altium_export as X
+from tests.fixtures_lite import skip
 
 
 def cat_of(designator):
@@ -98,7 +99,7 @@ def test_update_op_matches_nexar_schema():
     try:
         from graphql import build_schema, parse, validate
     except ImportError:
-        print("skip test_update_op_matches_nexar_schema (pip install graphql-core)"); return
+        skip("graphql-core not installed")
     schema = build_schema(Path("tests/nexar/schema.graphql").read_text(), assume_valid_sdl=True)
     assert not validate(schema, parse(A.M_UPDATE_PARAMS))
 

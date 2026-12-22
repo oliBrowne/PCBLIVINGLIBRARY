@@ -4,6 +4,7 @@ Requirements, the code layout, the test suites, the accuracy gate, releases and 
 
 On this page:
 
+* [Running the tests](#running-the-tests)
 * [Robustness tests: real-world BOMs, fuzzers, CLI smoke](#robustness-tests-real-world-boms-fuzzers-cli-smoke)
 * [End-to-end tests and the test pack (`tests/test_e2e.py`, `ecadlib testpack`)](#end-to-end-tests-and-the-test-pack-teststest_e2epy-ecadlib-testpack)
 * [`eval`: accuracy test set and scorer (`ecadlib/eval/`)](#eval-accuracy-test-set-and-scorer-ecadlibeval)
@@ -43,6 +44,24 @@ PCBLIVINGLIBRARY/
 ├── site/                     # the landing page (pcblivinglibrary.vercel.app)
 └── out/                      # sample outputs, used by tests and docs (see out/README.md); do not regenerate
 ```
+
+## Running the tests
+
+```
+python -m tests.run_all -j auto             # everything, one process per core; without -j one after the other
+python -m tests.run_all test_kicad          # only the tests whose file.name contains this
+python -m tests.run_all --list              # their names, nothing is run
+```
+
+* **A test that cannot run here** (no KiCad, not Windows, no browser) calls `skip("why")` from `tests/fixtures_lite.py`.
+  It is printed as `skip`, never as `ok`, and the end of the run lists every skip with its reason. Each run in CI says
+  how many it may have (`--max-skips`): more means that a tool went missing and its tests run nowhere. A new test that
+  needs such a tool raises that number in the workflows. A package that ecadlib itself depends on is no reason to skip.
+* **A test that crashes or hangs** (`--limit`, 900 s) is red, with where it was, and the files after it still run.
+* **No test reaches the internet:** `tests/offline/sitecustomize.py` refuses every host but this computer, in the
+  programs a test starts too (Python only: not a browser or KiCad). `ECADLIB_TESTS_NET=FILE` writes down each try.
+* **The page tests** (`tests/test_ui_browser.py`) need a Chromium or Chrome: `ECADLIB_CHROMIUM=/usr/bin/google-chrome`.
+  In CI the Linux job with Python 3.13 runs them.
 
 ## Robustness tests: real-world BOMs, fuzzers, CLI smoke
 
@@ -136,7 +155,7 @@ ecadlib eval compare out/eval/a out/eval/b                # pass rate and $/part
 `kicad`, which is the ground truth here). Whatever source answers, its `.kicad_mod` and `.SchLib` are scored
 (`ecadlib/eval/score.py`): pad count and numbers; pad 1 (A1) position, which catches mirrored and rotated parts;
 pitch (most common nearest-neighbour spacing); every pad's centre/size/drill; courtyard box; symbol pin numbers and
-names (every name must agree after normalising overbars and case, or be a known spelling of KiCad's). Positions are compared after centring both pad boxes, so a
+names (80 % of the names KiCad gives must agree after normalising overbars and case, or be a known spelling of KiCad's, and none may be on the wrong pin). Positions are compared after centring both pad boxes, so a
 different origin is reported but does not fail. Tolerances (`--tol pos=0.05 size=0.10 pitch=0.01 courtyard=0.25
 pin1=0.25 drill=0.05`) are looser than `footprint-bench`'s because a datasheet's nominal dimensions differ a little
 from KiCad's. Thermal vias inside an exposed pad are ignored. The report (`report.md`, `report.json`) gives the pass
@@ -178,22 +197,22 @@ commits; unverified truth where KiCad has none) and fails only when a part relea
 `--pdfs DIR` / `--fetch-pdfs` give it the PDFs (matched by SHA-256; report only, minutes). Results:
 [docs/benchmark.md](benchmark.md#real-part-scoreboard-every-pr-offline-free).
 
-**Gate** (CI job `accuracy-gate`, Python 3.11 and 3.13): `eval run` on all 331 cases with sources `standard,datasheet`,
+**Gate** (CI job `accuracy-gate`, and a test in every run of the suite): `eval run` on all 331 cases with sources `standard,datasheet`,
 no network (every request refused and counted) and no keys, the datasheet step answered from the committed replay pack
 `ecadlib/eval/replay/kicad-v1.json.gz` (154 KB, one gzip JSON). The pack is **synthetic**, not a model's reading: the
 answer a perfect reader would give, in the strict output schema the reader validates: printed min/nom/max dimensions
 for the 154 packages in the standard table (gullwing, no-lead, QFP, chip; the IPC generator builds the land) and the
 land-pattern table (`pad_table`) copied from the reference pads for the rest (BGA, connectors, THT, power), with the
 case's pins; and the perfect answer to the cross-check's second read (`crosscheck.py`: the same critical numbers and
-pins), so `[datasheet] cross_check = "auto"` runs as shipped (82 reads agree with the standard table, 171 pad-table reads
-compare pin count and pins only and stay "unchecked", none held). So the gate measures the pipeline (reader checks, spec conversion, generators, pad tables, symbol writer,
+pins), so `[datasheet] cross_check = "auto"` runs as shipped (of the 263 reads, 169 pad-table reads
+compare pin count and pins only and stay "unchecked", 71 are "self-checked" and 23 "skipped": no other source agrees with any, so all 263 are held for a person, 295 of the 331 cases in all; a held part is scored like a released one). So the gate measures the pipeline (reader checks, spec conversion, generators, pad tables, symbol writer,
 librarian, scorer), not a model: the footprint is right when the reader's answer is right. How often ecadlib reads a
 real datasheet correctly is the live benchmark, [docs/benchmark.md](benchmark.md). The gate fails when a family's pass rate drops more than `--tol` (default 0.01) below the
 baseline or when any case that passes in the baseline fails; new passes are listed (`--update` locks them in).
-Committed baseline: 327/331 (bga 25/25, chip 36/36, connector 33/35, diode 25/25, power 15/15, qfn 38/40, qfp 25/25,
-soic 30/30, sot 40/40, tht 30/30, tssop 30/30), 20-22 s here. The four failures: footprint_adv's pad-table checks reject
-two Neutrik jacks (no pad 1: pads `G`, `S`, `T`; overlapping pads) and two `_ThermalVias` QFNs whose copied reference
-lists the exposed pad's pieces twice at one place or over the pin pads (a reader would give the land once). (Two TO
+Committed baseline: 328/331 (bga 25/25, chip 36/36, connector 33/35, diode 25/25, power 15/15, qfn 39/40, qfp 25/25,
+soic 30/30, sot 40/40, tht 30/30, tssop 30/30), 20-22 s here. The three failures: footprint_adv's pad-table checks reject
+two Neutrik jacks (no pad 1: pads `G`, `S`, `T`, and `1+`, `1-`) and one `_ThermalVias` package in whose copied
+reference pads of two numbers overlap. (Two TO
 cans failed before `sexpr.courtyard_bbox` counted arc-drawn courtyards; the set's three affected references were
 rebuilt.) A real model's accuracy is still `eval run --record` / `--replay` with
 a key (not run here: no key).
@@ -227,7 +246,7 @@ The version lives in one place, `ecadlib/__init__.py` (`__version__`); `pyprojec
    `https://github.com/oliBrowne/PCBLIVINGLIBRARY/releases/new?tag=v0.3.0&target=main`, title `ecadlib 0.3.0`,
    then **Publish release**. The workflow attaches the files and replaces the notes with the changelog section.
 
-The `release` workflow (`.github/workflows/release.yml`) then checks that the tag, `__version__` and the changelog agree, runs the tests, builds the sdist and wheel, smoke-tests both in a clean venv, creates the GitHub release with that version's changelog section as its notes, and publishes to PyPI. Every PR also builds and smoke-tests the packages (the `package` job in `tests.yml`).
+The `release` workflow (`.github/workflows/release.yml`) then checks that the tag, `__version__` and the changelog agree, runs the tests on Linux and Windows, builds the sdist, the wheel and the Windows installer (signed when [code signing](code-signing.md) is set up) and tries each. Only when all of that is green does it create the GitHub release with that version's changelog section as its notes, and publish to PyPI. The installer is attached twice, as `ecadlib-setup-0.3.0.exe` and as `ecadlib-setup.exe`: a link to the second name (`releases/latest/download/ecadlib-setup.exe`) never goes stale. Every PR also builds and smoke-tests the packages (the `package` job in `tests.yml`).
 
 PyPI publishing uses [trusted publishing](https://docs.pypi.org/trusted-publishers/), so no API token is stored in the repository. The repository owner sets it up once:
 

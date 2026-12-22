@@ -3288,7 +3288,7 @@ class Run:
             if own[1].endswith(ASSISTANT_PDFS):    # what it confirms waits for a person unless ecadlib got it itself
                 from . import ds_assistant as DA
                 ask = DA.unvouched(DA.root(self.out), own[1].split(" in your assistant's ")[0], own[0], st.get("maker"),
-                                   [u for u, _ in D.datasheet_urls(item, ln, row, st["found"])])
+                                   DA.own_links(D.datasheet_urls(item, ln, row, st["found"])), mpn)
                 if ask and ask not in st.setdefault("verify", []):
                     st["verify"].append(ask)
             return own
@@ -3297,14 +3297,22 @@ class Run:
             return None, None
         if getattr(self, "_pdfs", None) is None:
             self._pdfs = D.PdfStore(Path(self._kicad_args[0] or self.out / "cache").parent, self.http, download="auto")
-        linked = []
+        linked, data = [], None
         for url, where in urls[:self.PDF_LINKS]:
             try:
-                data, _ = self._pdfs.fetch(url, where, part=mpn, handoff=False, mpn=mpn)
-                return data, url
+                data, prov = self._pdfs.fetch(url, where, part=mpn, handoff=False, mpn=mpn)
+                prov = dict(prov, where=where)
+                break
             except Exception as e:                 # a refused or broken link: the next one
                 linked.append({"url": url, "where": where, "error": str(e)})
-        return self.archived_pdf(mpn, linked)
+        if data is None:
+            data, url = self.archived_pdf(mpn, linked)
+            prov = {"where": dict(urls).get(url), "archived": {"of": url}}
+        from . import ds_assistant as DA
+        ask = data is not None and DA.bom_link(prov, st.get("maker") or (ln or {}).get("manufacturer"), data, mpn)
+        if ask and ask not in st.setdefault("verify", []):
+            st["verify"].append(ask)
+        return data, url
 
     def own_pdf(self, mpn):
         """The part's own file (<MPN>.pdf, datasheet.local_datasheet "exact") in the [datasheet] folder, else in
@@ -3730,6 +3738,9 @@ class Run:
                                    job, lambda: rd._page_texts(job["data"], job.get("src_hash")))
         except Exception:                             # noqa: BLE001 -- no page text or an odd read: no rescue
             return None
+        if name and SP.DIP_DRAWN_SIZES <= {k for k, v in (res.get("spec") or {}).items() if v is not None}:
+            return (name, how, "the datasheet draws this DIP but prints no hole or land; a plain DIP's land is fixed by "
+                    "its pin count and rows")
         return (name, how, "the datasheet draws no outline of this DIP, only its body size; a plain DIP's land is "
                 "fixed by its pin count and rows") if name else None
 
@@ -4016,6 +4027,13 @@ class Run:
                     raise D.DatasheetError(unread)
                 pages = ", ".join(map(str, res["sidecar"]["land_pages"][:4]))
                 std = (pkg, found, f"the datasheet prints its own land (page {pages}) but the read did not return it")
+            noted = None if std else D.land_noted_unread(res["spec"], res["sidecar"].get("notes"))
+            if noted:                                 # the same, the land known from the read's own note only
+                known = list(res["sidecar"].get("package_from_pdf") or [])
+                pkg, found = SP.identify(res["spec"], known[0] if len(known) == 1 else None)
+                if not pkg:
+                    raise D.DatasheetError(noted)
+                std = (pkg, found, "the read gives the maker's land only in its notes")
         jn = std and not st["footprint"] and D.F.joined(res["spec"])   # leads merged into the pad by the maker's land:
         if jn:
             st["review"].append(f"joined_pins: pins {','.join(jn[1])} and the exposed pad are one pad on the maker's land; "
@@ -4090,6 +4108,10 @@ class Run:
             try:
                 text, _ = F.build(res["spec"], RU.density_for(res["spec"], self.rules))
             except (KeyError, TypeError) as e:     # a read that left a needed dimension blank: name it, not KeyError
+                noted = D.land_in_notes(res["spec"], res["sidecar"].get("notes"))
+                if noted:                          # (another source may build the footprint now: said beside it)
+                    st["review"].append(f'footprint: the datasheet read gives the maker\'s recommended land in its notes '
+                                        f'only ("{noted}"); compare any footprint used here with that land')
                 raise D.DatasheetError(D.no_footprint(res["spec"], e)) from e
             except ValueError as e:                # numbers that don't add up because the read left the drawing's
                 unres = res["spec"].get("unresolved") or []   # dimensions blank (BD33FC0FP 2026-10-21: no TO252
@@ -4126,6 +4148,8 @@ class Run:
         cc = res.get("cross_check")
         if cc:
             st["cross_check"] = cross_check_state(cc)
+            if CC.no_answer(cc):                      # asked again by the next runs (second_read_owed)
+                st["second_read"] = {"no_answer": 1}
             st["tried"].append(f"cross-check ({cc['mode']}): {cc['status']}: {CC.summary_line(cc)}")
         if url:                                       # (a PDF from the [datasheet] folder of a line with no link has none)
             st["found"].setdefault("datasheet", (url, f"datasheet reader ({where})"))
@@ -5731,6 +5755,22 @@ def _built_now(st, rules):
     return bw.get("ecadlib") == __version__ and st.get("build_rev") == BUILD_REV and bw.get("rules_sha256") == rules_hash(rules)
 
 
+SECOND_READ_RUNS = 5        # runs that ask for a second read the API never answered; then only --refresh does
+
+
+def second_read_owed(state, old, reader):
+    """Names of the held parts built while the API gave no answer to their cross-check's second read (an HTTP 400, 429 or
+    5xx, no connection): the next run builds them again, which asks for that read alone (the first read and every answer
+    given are cached). Without it the part counted as finished and waited for a person for good (review 2026-12-22). At
+    most SECOND_READ_RUNS runs in a row ask; none without a key, offline or for an estimate; never a part a person or
+    another check has since made ready."""
+    if reader is None or not getattr(reader, "key", None) or getattr(reader, "offline", False) or \
+            getattr(reader, "estimate_only", False):
+        return set()
+    return {n for n, st in (state or {}).items() if isinstance(st, dict) and (old.get(n) or {}).get("status") == "held"
+            and 0 < ((st.get("second_read") or {}).get("no_answer") or 0) < SECOND_READ_RUNS}
+
+
 def _done(st, out):
     return all(st.get(k) and (Path(out) / st[k]["file"]).exists() for k in ("symbol", "footprint"))
 
@@ -6240,13 +6280,14 @@ def handoff_says(reader, progress):
 def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_index=False, allow=(), offline=False,
         cache="out/http_cache", rate=0.5, providers=None, http=None, api_key=None, log=print, gen_step=True,
         rules=None, user=None, datasheet_batch=False, reader=None, progress=None, reason="",
-        generated=()):
+        generated=(), lookup=None):
     """Whole pipeline; returns the plan items. datasheet_batch: parts that reach the datasheet source are read as one
     Message Batch after every other source ran (reader: a ready datasheet.Reader, e.g. for --no-wait / --estimate). refresh: None = resume, [] = redo all, [names] = redo those.
     rules: library rules (a loaded dict or a path); None uses the ecadlib.toml found from `out` (defaults when none).
     sources: None = the rules' [sources] order. user: who gives the --allow (default: approvals.identity()); reason:
     why (recorded with the user in the ledger: release_check.record_allow).
     progress: a term.Progress-like object (start(name) / done(name, status, detail)) for the per-part line.
+    lookup: progress(done, total, label), called before each line is looked up; raising there stops the run.
     "store" in `sources` (the shared store, removed on 2026-12-15) is left out with a note; a part an older ecadlib
     built from it is held (store_holds)."""
     out = Path(out)
@@ -6292,7 +6333,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     index = KiCadIndex(libs, generated=generated)    # generated: those of libs that are the workspace's own footprints
     from . import plugins as PL                      # providers: None = [providers] order, else P.DEFAULT_ORDER
     provs = [c(http) for c in PL.select(providers, rules, default=P.DEFAULT_ORDER)]
-    rows = T.triage(lines, index, provs, http)
+    rows = T.triage(lines, index, provs, http, **({"progress": lookup} if lookup else {}))
     T.write_reports(rows, mapping, provs, http, out / "triage", bom)
     t_build = time.time()
     TI.record(out, "triage", t_run, t_build, new_run=True, bom=Path(bom).name, lines=len(lines))
@@ -6304,6 +6345,12 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     from .altium_export import prior_names           # a part keeps its name when a line is added above it
     items = A365.plan(lines, pd.DataFrame(rows, dtype=str).fillna("") if rows else None, rules=rules,
                       prior=prior_names(old.values()))
+    from . import ds_assistant as DA
+    from .approvals import plan_workspace
+    theirs = DA.assistant_bom(bom, plan_workspace(plan_f))    # its datasheet links are the assistant's choice
+    DA.mark_bom(plan_f, theirs)                      # (approvals._policy_elsewhere)
+    for it in items if theirs else ():               # (datasheet.datasheet_urls)
+        it["bom_from"] = "assistant"
     from . import change_gate as CG                  # change control: released parts are compared with their ledger head
     gate = CG.Guard(out, "librarian", rules=rules, user=user, log=log)
     gate.begin(list(old.values()))
@@ -6319,6 +6366,14 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         from . import ds_assistant as DA         # answer was never used: the part was skipped as done, 2026-12-01)
         owed = (DA.answered(reader.assistant, state) | DA.still_waiting(reader.assistant, state)
                 | DA.forget_replaced(reader.assistant, reader.results))
+    unanswered = {n: st["second_read"]["no_answer"] for n, st in state.items()
+                  if isinstance(st, dict) and (st.get("second_read") or {}).get("no_answer")}
+    if unanswered and r.reader is None and "datasheet" in sources and not offline:   # (made as src_datasheet makes it)
+        try:
+            r.reader = D.Reader(r.out, Path(r._kicad_args[0] or r.out / "cache").parent, r.api_key, r.rules, r.http)
+        except D.DatasheetError:                   # no usable key or settings: the read itself says so, if one is needed
+            pass
+    owed |= second_read_owed(state, old, r.reader)
     todo = []
     for it in items:
         ln, row = _line_for(it, lines, rows)
@@ -6328,6 +6383,9 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         own_symbol_ref(it, ln, str(row.get("src_description") or ""))   # before a resumed part is skipped: the same
         #                                                                 Library Ref as when built
         redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed
+        if st and not theirs and (old.get(it["name"]) or {}).get("status") == "held" and any(
+                DA.LINK_LINE in str(x) for k in ("verify", "review") for x in st.get(k) or ()):
+            redo = True                              # held for its link's origin, and a person's BOM now gives the link
         stale = bool(st) and (old.get(it["name"]) or {}).get("status") == "held" and not _built_now(st, rules)
         if stale and st.get("key") == fpr and _done(st, out) and not redo:
             bw = st.get("built_with") or {}
@@ -6389,6 +6447,10 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             save_state()
         raise
     r.flush_datasheets(log, record=rec)        # --datasheet-batch: one batch for every part that got this far
+    for it, *_ in todo:                        # how many runs in a row the API gave the second read no answer
+        got = state[it["name"]].get("second_read")
+        if got and it["name"] in unanswered and not (refresh is not None and (not refresh or it["name"] in refresh)):
+            got["no_answer"] = unanswered[it["name"]] + 1
     for st in state.values():                  # (a read's flagged items an older ecadlib kept for a store agreement)
         if isinstance(st, dict):
             st.pop("read_review", None)

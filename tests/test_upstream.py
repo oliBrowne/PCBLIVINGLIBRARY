@@ -6,6 +6,7 @@ from urllib.parse import unquote
 
 from ecadlib import altium365 as A, kicad_import as K, upstream as U
 from ecadlib.httpcache import CachedHTTP, redact
+from tests.fixtures_lite import skip
 
 FIX = Path(__file__).parent / "fixtures" / "kicad"
 USB = (FIX / "USB_C_Receptacle_HRO_TYPE-C-31-M-12.kicad_mod").read_text()
@@ -237,7 +238,7 @@ def _schema():
 def test_upstream_queries_match_nexar_schema():
     schema = _schema()
     if not schema:
-        print("skip test_upstream_queries_match_nexar_schema (pip install graphql-core)"); return
+        skip("graphql-core not installed")
     from graphql import parse, validate
     from graphql.execution.values import get_variable_values
     doc = parse(U.Q_COMPONENTS)

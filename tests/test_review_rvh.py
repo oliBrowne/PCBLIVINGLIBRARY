@@ -39,7 +39,7 @@ def test_triage_report_with_unicode_under_a_non_utf8_locale():
         bom.write_text("Designator,Value,Manufacturer Part Number\nR1,10kΩ,RC0603FR-0710KL\nC1,0.1µF,GRM188R71H104KA93D\n",
                        encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("LC_", "LANG", "PYTHONUTF8", "PYTHONIOENCODING"))}
-        env.update(LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0", PYTHONIOENCODING="utf-8", PYTHONPATH=str(ROOT))
+        env.update(LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0", PYTHONIOENCODING="utf-8", PYTHONPATH=os.pathsep.join([str(ROOT), os.environ["PYTHONPATH"]]))
         r = subprocess.run([sys.executable, "-m", "ecadlib.bom_triage", str(bom), "-o", str(Path(d) / "tri"), "--offline",
                             "--providers", "", "--cache", str(Path(d) / "cache")],
                            capture_output=True, text=True, encoding="utf-8", env=env, cwd=d, timeout=120)

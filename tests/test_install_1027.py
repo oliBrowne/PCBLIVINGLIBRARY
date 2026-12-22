@@ -5,6 +5,7 @@ from pathlib import Path
 
 from ecadlib import cli, doctor as DR
 from ecadlib.rules import toml_module
+from tests.fixtures_lite import skip
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,8 +31,7 @@ def test_doctor_keeps_the_single_package_hint_when_only_one_is_missing():
 def test_the_all_extra_installs_every_optional_package_doctor_checks():
     tm = toml_module()
     if tm is None:
-        print("skip (no TOML reader)")
-        return
+        skip("no TOML reader (Python 3.10 without tomli)")
     extras = tm.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["optional-dependencies"]
     names = {re.split(r"[<>=\[; ]", d, maxsplit=1)[0].lower() for d in extras["all"]}
     assert {pip for _, pip, _ in DR.OPTIONAL} <= names, sorted({pip for _, pip, _ in DR.OPTIONAL} - names)

@@ -70,14 +70,14 @@ ecadlib dedupe  out/librarian/plan.json [--lib out/altium_models --lib out/altiu
 python3 -m tests.test_approvals; python3 -m tests.test_dedupe
 ```
 
-**Approvals.** Put an `approvals.json` (or `.toml`) next to the plan, for example `{"required": 2, "roles": ["librarian"], "users": {"ann@x.com": ["librarian", "hardware"]}}`. Other keys are `no_self_approval` (default true: whoever gave the `--allow` override cannot approve that part), `applies_to` (`all` or `allowed`), `parts` (glob patterns) and `reject_blocks`. With a policy, the release check marks parts that pass but are not yet signed off as `awaiting_approval`, and `altium365 push` releases only parts that are ready **and** approved. Without a policy approvals are recorded but not required; a current reject still holds the part (`awaiting_approval`: not pushed or exported) until the same person approves it again. Each decision is stored in the part's `approvals` list with who, when, role, comment and a hash of the part's `.SchLib`/`.PcbLib` bytes and key fields. If any of those change later, the approval goes stale and push holds the part again. Identity comes from `--user`, then `$ECADLIB_USER`, then `git config user.name/email`. Every decision, including refused ones, is appended to `approvals_audit.jsonl` next to the plan. `release-check --allow P --user U --reason "why"` records who gave the override and why, in the plan and in the library's ledger (`library.ledger.jsonl`); an `allow` block in plan.json counts only with that ledger line. The librarian keeps approvals across re-runs.
+**Approvals.** Put an `approvals.json` (or `.toml`) next to the plan, for example `{"required": 2, "roles": ["librarian"], "users": {"ann@x.com": ["librarian", "hardware"]}}`. Other keys are `no_self_approval` (default true: whoever gave the `--allow` override cannot approve that part), `applies_to` (`all` or `allowed`), `parts` (glob patterns) and `reject_blocks`. An `approvals.json` in the workspace folder covers every BOM of the workspace that has none next to its own plan. When a BOM your assistant uploaded has no policy but another BOM of the workspace has one, its parts wait and say so (the same BOM uploaded under a new name would otherwise need no sign-off): copy the file next to this plan or move it to the workspace folder, or put `{"required": 0}` next to this plan when it needs no sign-off. With a policy, the release check marks parts that pass but are not yet signed off as `awaiting_approval`, and `altium365 push` releases only parts that are ready **and** approved. Without a policy approvals are recorded but not required; a current reject still holds the part (`awaiting_approval`: not pushed or exported) until the same person approves it again. The reject also holds that part (same part number and maker) when its line leaves the BOM and comes back, and in every other BOM of the workspace; the hold names the BOM whose library it was recorded in. Approvals and releases count only for the plan they were given in. Each decision is stored in the part's `approvals` list with who, when, role, comment and a hash of the part's `.SchLib`/`.PcbLib` bytes and key fields. If any of those change later, the approval goes stale and push holds the part again. Identity comes from `--user`, then `$ECADLIB_USER`, then `git config user.name/email`. Every decision, including refused ones, is appended to `approvals_audit.jsonl` next to the plan. `release-check --allow P --user U --reason "why"` records who gave the override and why, in the plan and in the library's ledger (`library.ledger.jsonl`); an `allow` block in plan.json counts only with that ledger line. The librarian keeps approvals across re-runs.
 
 **Duplicates.** `dedupe` compares the plan with existing libraries: `.SchLib`, `.PcbLib`, `.kicad_mod`, a `.DbLib` with its SQLite or Excel file, and the Altium 365 component list from a `check-a365 --state` file (it reads `a365_state.json` next to the plan automatically). It finds three kinds of match:
 * the same MPN once packaging suffixes are stripped (`/TR`, `-REEL7`, `-RL7`, `T&R`, `#TRPBF`, `#TRMPBF`, `(LF)(SN)`, `,115`). A suffix with no separator, like TI's `RGTR`/`RGTT`, is kept unless you add a pattern to `dedupe.json`;
 * the same footprint geometry under another name (pads and courtyard, with `.PcbLib` and `.kicad_mod` compared directly);
 * the same symbol pinout, for symbols with 3 or more pins.
 
-It also reports footprints and symbols that share a name but differ. Each group gets a recommended keeper; `--keep` overrides it. `--merge` first saves the plan as `plan.json.pre-dedupe` (kept from the first merge; later merges save `plan.json.pre-dedupe-<UTC time>`), then rewrites plan references to the keeper. A duplicate part gets `duplicate_of`, and push skips it. Footprint and symbol references are pointed at the keeper's file. It also writes `dedupe_map.csv` (and, with `--bom`, a remapped BOM copy). Library files, DbLib rows and workspace components are only reported, never changed or deleted.
+It also reports footprints and symbols that share a name but differ. Each group gets a recommended keeper; `--keep` overrides it. `--merge` first saves the plan as `plan.json.pre-dedupe` (kept from the first merge; later merges save `plan.json.pre-dedupe-<UTC time>`), then rewrites plan references to the keeper. A duplicate part gets `duplicate_of`, and push skips it. Footprint and symbol references are pointed at the keeper's file. A merge on ecadlib's page or over MCP leaves a held part's files alone, so it never lifts a hold. It also writes `dedupe_map.csv` (and, with `--bom`, a remapped BOM copy). Library files, DbLib rows and workspace components are only reported, never changed or deleted.
 
 Live run on a copy of `out/librarian/plan.json` (2026-10-14), with `--lib out/altium_models out/altium_models_kicad out/footprints out/altium/ecadlib_sqlite.DbLib`:
 * No MPN duplicates.
@@ -461,14 +461,26 @@ A check without credentials is **skipped**, not failed, and the report says what
 `--apply` only reconverts KiCad parts whose upstream source *changed*. Renamed and deleted sources are left for a person. The report lists the library files it changed, for you to review and commit. Upkeep posts nothing anywhere: opening a GitHub / GitLab issue or pull request (`--github`, `--gitlab`) and the `[notify]` webhooks were removed on 2026-12-15, and those options are refused with a message saying so. [`examples/upkeep.yml`](../examples/upkeep.yml) is a ready-to-copy weekly workflow for **your** library repo that puts the report in the job summary and keeps it as a build artifact, with the secrets it reads listed at the top. It is not active in this repo. The same checks are available from the web/MCP side as the `upkeep_run` tool (`Workspace.upkeep_run`). **Not tested live:** GitLab (the KiCad upstream check's reads), Nexar and the distributors are fakes in the tests.
 
 
-## Parts released with no person's look (independent agreement only)
+## Parts released with no person's look
 
 A part built from a guess or a single source waits for a person (`verify:` holds). It is released on its own only when
-a source independent of that guess agrees, never on a confidence score:
+something else agrees, never on a confidence score: a second read by your assistant, or a source independent of the guess.
+
+* **Two agreeing reads by your assistant:** when the second read (the cross-check, read afresh) agrees with the first, the
+  part is built and released without waiting for you, but it is flagged in its review as "released on two agreeing reads by
+  your assistant, not checked by a person", because both reads came from the same assistant and the same PDF. Compare it
+  with the datasheet when you can. To have such parts wait for your look instead, set `agreeing_reads = "hold"` under
+  `[datasheet]`. A second read that disagrees always holds the part. When the PDF's text has no pin table that names the
+  pins, a symbol is released this way only once a read of the pinout drawing agrees too.
+
+A source independent of the guess is, for each kind of guess:
 
 * **Datasheet read:** the footprint must agree with the standard package the BOM or the part search (DigiKey / Mouser
-  case text for this exact MPN) names (`crosscheck`); a table entry picked by the read's own package name does not
-  count. The symbol must agree with the pin table printed in the same PDF, read from its text layer with no model
+  case text for this exact MPN) names (`crosscheck`), or with a second read of the same pages; a table entry picked by
+  the read's own package name does not count, so the second read is asked for such a part. Pads built from the maker's
+  recommended land need that land compared as well: with the numbers its drawing prints, or by the second read copying
+  the drawing (every pad, the tab and the thermal pad, and the numbers printed at them). Two agreeing reads do not count
+  when the BOM, the part search or the ordering code names another package than they took. The symbol must agree with the pin table printed in the same PDF, read from its text layer with no model
   (`ecadlib.pin_text`): every named pin on one line with its number, all in one column of one table. A table whose other
   columns number the same pins differently (SOIC and SOT-23 columns, or a variant with swapped supplies) is not an
   agreement, because the text does not say which column is this part's. A scanned PDF never agrees.

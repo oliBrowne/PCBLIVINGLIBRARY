@@ -2044,6 +2044,51 @@ def land_unread(spec, pages):
             "return it, so the IPC pads would differ from the maker's land; read the land from that page")
 
 
+# a note that gives the maker's land ("Recommended land (page 11): pads 0.8 x 1.0, row centre-to-centre 6.5 mm"), and the
+# words that say it is something else: none printed, not dimensioned, or a land the read worked out or chose itself
+NOTED_LAND = re.compile(r"\b(?:recommended|suggested|maker'?s|manufacturer'?s)\s+(?:\w+\s+){0,2}?(?:lands?|foot\s?prints?|"
+                        r"(?:solder(?:ing)?|mount(?:ing)?)\s+pads?|pads?\s+layout|pc\s?b\s+layout)\b|\bland\s+pattern\b|"
+                        r"\bmount(?:ing)?\s+pads?\b", re.I)
+NOT_THE_LAND = re.compile(r"\b(?:no|not|none|never|cannot|without|nor|unread\w*|unclear|blur\w*|illegible|omit\w*|missing|"
+                          r"another|other|different|instead|ipc\S*|kicad\S*|jedec|typical|default|deriv\w*|comput\w*|calculat\w*|"
+                          r"estimat\w*|assum\w*|guess\w*|scaled|chosen|chose|choices?|check|verify)\b|n['\u2019]t\b", re.I)
+
+
+def land_in_notes(spec, notes):
+    """The read's own note that gives the maker's recommended land (a land named, two sizes or more, no word that it is
+    not printed, unsure or the read's own choice: NOT_THE_LAND) while its land is empty, else None. Never parsed into
+    pads: which number is which is the model's to say, and a land drawn as a picture has no page text to check it against
+    (LTV-352T, paid run 2026-12-08: Lite-On's page 11 has only the heading as text, so ds_route.land_pages, which
+    wants the sizes there too, did not know the page either). Asked for (_land_left_out), or said to the person."""
+    from . import ds_route as DR
+    land = spec.get("land") if isinstance(spec.get("land"), dict) else {}
+    if spec.get("package_type") not in IPC_LAND or spec.get("pad_table") or any(land.get(k) for k in LAND_KEYS):
+        return None
+    for n in notes if isinstance(notes, list) else []:
+        n = re.sub(r"\s+", " ", n).strip() if isinstance(n, str) else ""
+        if NOTED_LAND.search(n) and not NOT_THE_LAND.search(n) and len(DR.DIM_NUM.findall(n)) >= DR.LAND_SIZES:
+            return n[:300]
+    return None
+
+
+def land_noted_unread(spec, notes):
+    """The hold line for a read whose notes give the maker's land and whose land is empty (land_in_notes), as
+    land_unread's for a land the page text shows. None otherwise."""
+    n = land_in_notes(spec, notes)
+    return n and (f'no footprint: the read gives the maker\'s recommended land only in its notes ("{n}"), so the IPC pads '
+                  "would differ from it; check it on the land pattern page and enter it as the read's land")
+
+
+def only_foot_blank(spec):
+    """True when all that stops the build is the blank foot (terminal_length) of a leaded or two-terminal package: the
+    maker's lead land would size the pads without it (footprint_gen.land_sizes_leads)."""
+    try:
+        return set(build_blockers(spec)) in ({"terminal_length"}, {"terminal_length or inner_span"}) and \
+            spec.get("package_type") in ("gullwing", "chip", "molded")
+    except Exception:                                 # an answer too broken to say
+        return False
+
+
 FG_TAB_LAND = ("tab_length", "tab_width", "tab_center")      # footprint_gen.TAB_LAND
 
 
@@ -4654,7 +4699,10 @@ def datasheet_urls(item=None, ln=None, row=None, found=None):
     """Datasheet links to try, best first, each with where it came from: the BOM's datasheet column, the link an official
     part API gave in triage (Nexar / DigiKey / Mouser), the plan's
     ComponentLink2URL / Datasheet, one a source found (KiCad symbol Datasheet property, EasyEDA lcsc.url),
-    LCSC's datasheet URL pattern for the part's LCSC number, then the maker's own URL pattern (MAKER_URLS)."""
+    LCSC's datasheet URL pattern for the part's LCSC number, then the maker's own URL pattern (MAKER_URLS).
+    A link only a BOM uploaded over MCP gives (item["bom_from"], librarian.run) says so (ds_assistant.BOM_LINK), and
+    comes after the others when it is on neither the maker's nor a distributor's site."""
+    from . import ds_assistant as DA
     par = {p["name"]: p["value"] for p in (item or {}).get("parameters", [])}
     fd = (found or {}).get("datasheet") or ("", "")
     cands = [((ln or {}).get("datasheet"), "BOM"), ((row or {}).get("src_datasheet"), f"{(row or {}).get('src') or 'part source'} datasheet link"),
@@ -4668,6 +4716,12 @@ def datasheet_urls(item=None, ln=None, row=None, found=None):
     mpn = (ln or {}).get("mpn") or par.get("Manufacturer Part Number") or (row or {}).get("mpn") or (row or {}).get("src_mpn")
     maker = (ln or {}).get("manufacturer") or par.get("Manufacturer") or (row or {}).get("manufacturer")
     cands += maker_urls(mpn, maker, [str(u or "").strip() for u, _ in cands])
+    if (item or {}).get("bom_from") == "assistant":    # (the plan's own two parameters hold the BOM's link as well)
+        same = lambda u: api_url(clean_url(u))
+        bom = ("BOM", "LCSC datasheet link", "plan Datasheet")
+        known = {same(u) for u, w in cands if u and w not in bom}
+        cands = [(u, DA.BOM_LINK if w in bom and same(u) not in known else w) for u, w in cands]
+        cands.sort(key=lambda c: c[1] == DA.BOM_LINK and not DA.vouched_site(clean_url(c[0]), maker))
     out, seen = [], set()
     for u, w in cands:
         u = clean_url(u)
@@ -6704,7 +6758,7 @@ class Reader:
                 # the file's name alone (review 2026-11-23: another part's PDF under this part's name was read, and the
                 # land text, the pin table and the second read all then agreed with that same wrong PDF)
                 bad = self._not_this_part(data, mpn or part)
-                ask = DA.unvouched(self.assistant, prov["local"], data, maker, [u for u, _ in urls])
+                ask = DA.unvouched(self.assistant, prov["local"], data, maker, DA.own_links(urls), mpn or part)
                 if ask and not bad:
                     prov["handed_over"] = ask
                 if bad and bad[0] == "other":         # a notice or certificate: nothing of the part to read
@@ -6798,6 +6852,10 @@ class Reader:
                     lv, why = DR.levels(texts, self.page_budget, part, package, n, self._page_marks(data, src_hash))
             sent = sorted({p for L in lv if isinstance(L, list) for p in L}) or (list(range(1, n + 1)) if n and n <= 40 else [])
             tables = DR.dim_tables(data, sent, texts) if texts and sent and not pages else None
+        from . import ds_assistant as DA
+        ask = data is not None and not prov.get("local") and DA.bom_link(prov, maker, data, mpn or part)
+        if ask:
+            prov["bom_link"] = ask
         prov["attempts"] = attempts
         if note:                                      # said where the person is told to save the PDF (refused_line)
             prov["folder_note"] = note
@@ -7488,6 +7546,8 @@ class Reader:
                                                 "no other link gave a PDF") + "): check it is this part's datasheet"))
         if job["prov"].get("handed_over"):
             res["needs_review"].append(coded("ds.assistant_pdf", job["prov"]["handed_over"]))
+        if job["prov"].get("bom_link"):
+            res["needs_review"].append(coded("ds.assistant_link", job["prov"]["bom_link"]))
         if job["prov"].get("local") and re.search(r"\((?:a family datasheet|named for another part number)", str(job["prov"].get("where"))):
             res["needs_review"].append(coded("ds.from_folder", f"datasheet from your folder: {job['prov']['where']}; "
                                              "check it covers this part"))
@@ -7959,6 +8019,13 @@ class Reader:
             kind = "failed" if why else kind
         elif kind in ("incomplete", "failed") and empty_other_json(msg):   # (an ok answer is never asked again for
             kind, why = "failed", [OTHER_JSON_EMPTY] + list(why or [])       # it: a part built right stays so)
+        elif kind in ("incomplete", "failed") and only_foot_blank((res or {}).get("spec") or {}):
+            # only the foot is blank and the maker's land, left out, would size the pads without it (LTV-352T, paid run
+            # 2026-12-08: the land in its notes, EasyEDA's built 0.7 mm off). "failed", as the turn is sent for no
+            # "incomplete" answer (llm.run.ask); the route's own verdict (_judge) stays
+            asked = self._land_left_out(job, res)
+            if asked:
+                kind, why = "failed", asked + list(why or [])
         return kind, why
 
     def _land_left_out(self, job, res):
@@ -7968,7 +8035,8 @@ class Reader:
         Only the feedback turn asks this; the route's own verdict (_judge) is unchanged, so no answer is re-bought."""
         spec = (res or {}).get("spec") or {}
         pages = self._land_pages(job)
-        unread = land_unread(spec, pages)
+        noted = land_in_notes(spec, ((res or {}).get("sidecar") or {}).get("notes"))
+        unread = land_unread(spec, pages) or noted
         if unread:                                    # the librarian builds a checked package's land then, not a hold
             from . import stdparts as SP
             known = list((((job.get("route") or {}).get("picked") or {}).get("_from_pdf")) or [])
@@ -7978,7 +8046,12 @@ class Reader:
             return []
         where = _as_sent(pages[:4], job.get("offset")) if pages else "the land pattern page"   # (sent to the model)
         out = []
-        if unread:
+        if unread and noted:
+            out.append(f'land pattern: your notes give the maker\'s recommended land ("{noted}") but the answer\'s land is '
+                       "empty: look at that page again and give the land in other_json land (pad_length, pad_width, "
+                       "pad_center as printed there; pad_outer_span or pad_inner_gap as printed when it gives no "
+                       "centre-to-centre distance), not only in notes; leave it out only if that page does not dimension it")
+        elif unread:
             out.append(f"land pattern: {where} prints the maker's recommended land for this package, but the answer did "
                        "not give it: give it in other_json land (pad_length, pad_width, pad_center as printed there; "
                        "pad_outer_span or pad_inner_gap as printed when it gives no centre-to-centre distance), "

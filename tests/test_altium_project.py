@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from ecadlib import altium_lib as AL, altium_project as AP, bom_triage as T, cfb, cli
+from tests.fixtures_lite import skip
 
 SCH_HDR = "Protel for Windows - Schematic Capture Binary File Version 5.0"
 REF_DIRS = [Path(os.environ.get("ALTIUMSHARP", "/nonexistent")), Path("/home/claude/ref/AltiumSharp"),
@@ -346,6 +347,11 @@ def test_workspace_and_mcp_tools():
         r = _quiet(M.call_tool, ws, "project_bom", {"project": str(f), "variant": "Lite"})[0]
         assert r["variants"] == ["Lite", "Alt LDO"] and r["csv"].startswith("reports/project_")
         assert any(l["designator"] == "J1" and l["dnp"] for l in r["lines"])
+        from ecadlib import ds_assistant as DA                    # a project that came over MCP: so did its BOM's links
+        assert not DA.assistant_bom(ws.root / r["csv"])
+        DA.mark_bom(f)
+        assert DA.assistant_bom(ws.root / _quiet(M.call_tool, ws, "project_bom", {"project": str(f)})[0]["csv"])
+        DA.mark_bom(f, False)
         lines, _ = _quiet(ws._read_bom, f)[0]                     # binary-file guard lets .PrjPcb/.SchDoc through
         assert lines
         w = _quiet(M.call_tool, ws, "where_used", {"projects": [str(Path(td) / "proj")], "part": "LM358"})[0]
@@ -361,8 +367,7 @@ def _testdata():
 def test_real_altium_schdocs():
     data = _testdata()
     if not data:
-        print("  (AltiumSharp TestData not found; skipped)")
-        return
+        skip("AltiumSharp's TestData not found")
     with tempfile.TemporaryDirectory() as td:
         for n in ("DAC.SchDoc", "Level Shifter.SchDoc", "USB Power.SchDoc"):
             shutil.copy(data / n, Path(td) / n)
