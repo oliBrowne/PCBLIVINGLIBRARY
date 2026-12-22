@@ -475,9 +475,9 @@ class Workspace:
     def build_altium_models(self, bom):
         """Write the Altium files an Altium 365 release needs, for every BOM line that has a footprint:
         footprints already in the KiCad libraries are converted to .PcbLib (kicad_import's converter and 3D body, as
-        the librarian and `ecadlib kicad-import` do: a height and a body from the package tables, offline), and generic
-        Resistor/Capacitor symbols are written as .SchLib. IC symbols are not generated here. notes: per footprint,
-        what to check (no 3D height known, approximations)."""
+        the librarian and `python -m ecadlib.kicad_import` do: a height and a body from the package tables, offline), and
+        generic Resistor/Capacitor symbols are written as .SchLib. IC symbols are not generated here. notes: per
+        footprint, what to check (no 3D height known, approximations)."""
         from . import altium_lib, kicad_import as K
         bom_path = self._bom_path(bom)
         tri = self._triage_frame(bom_path)
