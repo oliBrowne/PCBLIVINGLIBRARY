@@ -99,6 +99,24 @@ def test_an_outline_says_which_way_round_four_corners_lie():
         assert DC.numbers(turn(numbered(opto, [2, 3, 4, 1]), k), seen(outlines=[d])) == "differs", k
 
 
+def test_leads_whose_span_was_not_read_do_not_follow_the_body():
+    """Four leads out of the long sides of the body: the land is long across it. Without the span nothing says so."""
+    none = {k: [] for k in ROWS}
+    mb6s = [pad(x, y, 1.5, .9) for x, y in ((-3, -1.25), (-3, 1.25), (3, 1.25), (3, -1.25))]
+    sc82 = [pad(x, y, .8, .5) for x, y in ((-.95, -.65), (-.95, .65), (.95, .65), (.95, -.65))]
+    for pads, across, along, span in ((mb6s, 3.9, 4.7, 6.8), (sc82, 1.25, 2.0, 2.1)):
+        for view in ("top", "bottom"):
+            for more in ([], [dim("lead_span", H, span)], [dim("other", H, span)]):
+                if view == "bottom" and pads is sc82 and more[:1] != [dim("lead_span", H, span)]:
+                    continue            # (limit: a small one with leads, drawn from below, its span not read)
+                rows = dict(none, left=["1", "2"], right=["4", "3"]) if view == "top" else dict(none, left=["4", "3"], right=["1", "2"])
+                d = dict(for_part="yes", unit="mm", pads_drawn=4, page=1, view=view, pins=rows,
+                         dims=[dim("body", H, across), dim("body", V, along), *more])
+                for bad in ([2, 3, 4, 1], [4, 1, 2, 3]):
+                    assert DC.numbers(numbered(pads, bad), seen(outlines=[d])) != "match", (span, view, more)
+                assert DC.numbers(numbered(pads, [1, 2, 3, 4]), seen(outlines=[d])) != "differs", (span, view, more)
+
+
 def test_a_longer_row_needs_no_body():
     six = [pad(x, y, 1.1, .6) for x in (-1.3, 1.3) for y in (-.95, 0, .95)]                 # a SOT-23-6: the body is long along the rows
     d = dict(for_part="yes", unit="mm", pads_drawn=6, page=1, view="top", pins={"left": ["1", "", "3"], "right": ["6", "", "4"], "top": [],

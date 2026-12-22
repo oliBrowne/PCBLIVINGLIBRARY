@@ -634,7 +634,7 @@ def _numbers_in(pads, drawing, outline):
     dims, got, turned = in_mm(drawing), [], pads
     alike = len({len(_row(pads, s)) for s in rows}) == 1          # as many pads on every side: no row says which way round
     for k in range(4):
-        fits = (_long_way(turned, dims["dims"], rows) if alike else None) if outline else not _one(turned, dims["dims"], False, dims.get("tol", TOL))[0]
+        fits = (_long_way(turned, dims["dims"], rows, drawing["view"]) if alike else None) if outline else not _one(turned, dims["dims"], False, dims.get("tol", TOL))[0]
         each = [_rows_match(_row(turned, s), r) for s, r in rows.items() if r]
         if fits is not False and None not in each:
             said = {id(p) for e in each for p in e[0]}
@@ -658,12 +658,14 @@ def _same_copper(a, b):
     return all(any(all(abs(x - y) <= TOL for x, y in zip(p, q)) for q in boxes[1]) for p in boxes[0])
 
 
-def _long_way(pads, dims, rows):
+def _long_way(pads, dims, rows, view):
     """Do the pads lie the way round the outline is drawn? None when it does not say. Leads that stand out beyond the body come out
-    on the sides that have the numbers, whatever view their span is printed in; terminals under it follow the body's long side."""
+    on the sides that have the numbers, whatever view their span is printed in; terminals under it follow the body's long side. Of four corner pads that has to be seen:
+    the drawing shows them from below, and a span it prints is the body's own size."""
     ext = [max(p["c"][ax] + p["s"][ax] / 2 for p in pads) - min(p["c"][ax] - p["s"][ax] / 2 for p in pads) for ax in (0, 1)]
     body = [_range(dims, "body", a) for a in ("horizontal", "vertical")]
-    span = [r for r in (_range(dims, "lead_span", a) for a in ("horizontal", "vertical")) if r]
+    spans = [_range(dims, "lead_span", a) for a in ("horizontal", "vertical")]
+    span = [r for r in spans if r]
     if not all(body):
         return None
     if len(span) == 1 and span[0][0] > max(b[1] for b in body) + .5:
@@ -671,6 +673,10 @@ def _long_way(pads, dims, rows):
         if (rows["top"] or rows["bottom"]) and (rows["left"] or rows["right"]) or min(ext) > span[0][0] - .2:
             return None
         return ext[long] > span[0][0] - .2
+    if len(pads) == 4 and (view != "bottom" or any(r and abs(sum(r) - sum(b)) > .6 for r, b in zip(spans, body))):
+        return None
+    if any(abs(e - sum(b) / 2) > 1.2 for e, b in zip(sorted(ext), sorted(body, key=sum))):
+        return None                                          # the land is not the body's size: leads whose span was not read
     if abs(sum(body[0]) - sum(body[1])) < .4 or abs(ext[0] - ext[1]) < .2:
         return None
     return (ext[0] > ext[1]) == (sum(body[0]) > sum(body[1]))
