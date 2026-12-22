@@ -7,6 +7,7 @@ words live here, both sides name them, and this module imports nothing, so the l
 token counts and page texts alone) can use it without loading the datasheet reader.
 
     python3 -m tests.run_all test_holds"""
+import re
 
 # a self-check line that is no longer advice (ds_route.SOFT_FAILED): the read's body is not the body its own name
 # states, by more than a rounded name explains (over a quarter of the side and 0.5 mm): the pads are placed from it
@@ -17,6 +18,18 @@ NO_EP = "the part would be built without its exposed pad"
 # a held change to a released part that no release check or --allow clears (`ecadlib part approve`): release_check,
 # change_gate and change_cli write it, and each drops its own earlier one by this prefix before adding the new one
 CHANGE_HOLD = "change control:"
+
+# a symbol or footprint your assistant picked (choose_part over MCP): resolve.choose and a librarian re-run write it, a
+# person's own pick of that half (release_check.clear_doubts) or their release ends it, and the AI hold reviewer never
+# passes it (MCP test 2026-12-22: any candidate put on a held part released it, a 0402 resistor land on an inductor)
+ASSISTANT_PICK = re.compile(r"your assistant picked the (symbol|footprint) ")
+
+
+def assistant_pick(kind, rec):
+    """The hold for one half (`rec`: its build record) an assistant picked."""
+    pm = ", ".join(f"{a}->{b}" for a, b in (rec.get("pin_map") or {}).items())
+    return (f"your assistant picked the {kind} {rec.get('source')}{f' (pin map {pm})' if pm else ''}, no person has: "
+            "compare it with the datasheet")
 
 
 # ---------------------------------------------------------------- reason codes
@@ -38,6 +51,7 @@ CODES = {
     "ds.web_search": ("unsure", ("this_part",), "the datasheet was found by a web search"),
     "ds.unnamed": ("unsure", ("this_part",), "the PDF does not seem to name the part"),
     "ds.other_maker": ("unsure", ("this_part",), "the datasheet read is another maker's"),
+    "ds.assistant_pdf": ("unsure", ("this_part",), "the PDF was handed over by the assistant, from no link of the part's"),
     "ds.from_folder": ("unsure", (), "a family datasheet, or one named for another part, from the user's folder"),
     "ds.drawing_elsewhere": ("unsure", ("this_part",), "the package drawing came from another document"),
     "ds.no_drawing": ("unsure", ("this_part",), "the datasheet has no drawing of this package, only its number"),
