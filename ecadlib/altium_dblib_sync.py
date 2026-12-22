@@ -1036,7 +1036,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         rows = tables.get(t, ([], []))[1]
         return next((r for r in rows if _pk(r.get("Part Number")) == _pk(pn)), None)
 
-    clash, stays, tied, over, wrote_ = {}, {}, {}, {}, {}       # what is said about the person's cells (_yours)
+    near, stays, tied, over, wrote_ = {}, {}, {}, {}, {}        # what is said about the person's cells (_yours)
 
     def fit(want, t, hdr):
         """The row `want` under the headings sheet t has (hdr); one it lacks is a column ecadlib makes. A heading that
@@ -1050,7 +1050,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                 made.setdefault(table_key(t), set(released)).add(c)
             elif c != n and not own_col(t, c):
                 if v:
-                    clash[(t, c)] = n
+                    near[(t, c)] = n
                 continue
             if c not in out or (v and not out[c]):
                 out[c] = v
@@ -1620,7 +1620,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         put(STATE, data=st_bytes(st))
     elif not dry_run and statef.exists() and statef.read_bytes() != st_bytes(st):
         FS.write_bytes_atomic(statef, st_bytes(st))     # (the run is finished: the record it began with, again)
-    if yours := _yours({t: v for t, v in (book.twins if book is not None else {}).items() if t in old}, clash, stays, tied) + [
+    if yours := _yours({t: v for t, v in (book.twins if book is not None else {}).items() if t in old}, near, stays, tied) + [
             f"the .DbLib cannot name a column with a line break or a '|' in its heading, so Altium does not get {_some([repr(c) for c in cs])} "
             f"of the sheet {t}: rename them if you want them there" for t, (h, _) in tables.items() if (cs := [c for c in h if _CUT.search(c)])]:
         out["warning"] = "; ".join(filter(None, [out.get("warning"), *yours]))
