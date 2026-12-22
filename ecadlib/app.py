@@ -1328,13 +1328,15 @@ class Workspace:
     # ------------------------------------------------------------------ Altium projects (ecadlib.altium_project)
     def project_bom(self, project, variant=None):
         """BOM straight from an Altium .PrjPcb / .SchDoc (with variants and ActiveBOM choices); writes
-        reports/project_<name>.csv, which triage/librarian also accept, as does the project file itself."""
+        reports/project_<name>.csv, which triage/librarian also accept, as does the project file itself. The name of
+        one an assistant uploaded ends in -assistant, as its folder does (bom_triage.not_the_persons)."""
         from . import altium_project as AP
         p = self._bom_path(project)
         prj = AP.load_project(p, self.rules(), self._fence(p))   # house parameter names ([parameters] names)
         groups = AP.bom_groups(prj, variant)
         variants = [v["name"] for v in prj["variants"]]
-        out = AP.write_bom_csv(groups, self.root / "reports" / f"project_{self._key(p)}{'_' + self.safe_name(variant) if variant else ''}.csv", variants)
+        name = self._key(p) + ("_" + self.safe_name(variant) if variant else "") + ("-assistant" if T.not_the_persons(p) else "")
+        out = AP.write_bom_csv(groups, self.root / "reports" / f"project_{name}.csv", variants)
         keep = ("designator", "qty", "mpn", "manufacturer", "value", "footprint", "description", "libref", "design_item_id",
                 "dnp", "alternates", "variant_notes", "variants", "lifecycle", "item_guid", "revision_guid")
         return {"project": prj["name"], "variant": variant, "variants": variants, "sheets": [Path(s).name for s in prj["sheets"]],

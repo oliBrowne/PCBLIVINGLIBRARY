@@ -556,6 +556,40 @@ def test_a_bom_an_assistant_uploads_does_not_reach_into_the_persons_network(tmp_
 
 
 @lite
+def test_a_table_ecadlib_wrote_does_not_make_somebody_elses_link_the_persons(tmp_path, monkeypatch):
+    """What ecadlib writes in its workspace, given back to it as a BOM. export_parts puts the links of an assistant's BOM and
+    of a part search in one table; the Altium menu fills the library from project_bom's table of the person's own project."""
+    import base64, requests
+    from ecadlib import bom_triage as T, datasheet as D
+    from ecadlib.app import Workspace
+    from tests.test_altium_project import comp, write_schdoc
+    monkeypatch.setattr(requests.sessions.Session, "send",
+                        lambda *a, **kw: (_ for _ in ()).throw(requests.ConnectionError("no network in this test")))
+    lan, ws = _Lan(monkeypatch, {LAN: _pdf("RC0402FR-0710KL minutes of the board")}), Workspace(tmp_path / "ws", [])
+    bom = f"Designator,Value,Footprint,Mfr. Part #,Manufacturer,Datasheet\nR1,10k,0402,RC0402FR-0710KL,Yageo,{LAN}\n"
+    theirs = lambda f: (lines := T.read_bom(ws.root / f)[0]) and all(ln["datasheet"] == LAN and D.own_link(ln.get("datasheet_from") or "BOM") for ln in lines)
+    rel = _run_over_mcp(ws, "upload_bom", {"filename": "a.csv", "content": bom})["bom"]
+    _run_over_mcp(ws, "librarian_run", {"bom": rel})
+    for fmt in ("csv", "xlsx"):
+        f = _run_over_mcp(ws, "export_parts", {"bom": rel, "format": fmt})["file"]
+        assert LAN in str(T.read_bom(ws.root / f)[0]) and not theirs(f), f
+        _run_over_mcp(ws, "librarian_run", {"bom": f, "sources": ["datasheet"], "refresh_all": True})
+    assert not [u for u in lan.asked if "192.168." in u], lan.asked
+    # a schematic: the person's own project, and one an assistant uploaded
+    sheet = write_schdoc(tmp_path / "board.SchDoc", [comp("R1", "RES", "RESAAAAA", [
+        ("Manufacturer Part Number", "RC0402FR-0710KL"), ("Manufacturer", "Yageo"), ("Datasheet", LAN)], ["RESC1005X40N"])])
+    up = _run_over_mcp(ws, "upload_bom", {"filename": "board.SchDoc", "content_base64": base64.b64encode(sheet.read_bytes()).decode()})["bom"]
+    assert theirs(ws.project_bom(str(sheet))["csv"]) and theirs(_run_over_mcp(ws, "project_bom", {"project": str(sheet)})["csv"])
+    assert not theirs(ws.project_bom(up)["csv"]) and not theirs(_run_over_mcp(ws, "project_bom", {"project": up})["csv"])
+    # the person's own files, wherever they lie; and a Mac's other spelling of an assistant's folder
+    for own, f in ((True, "a.csv"), (True, "uploads/a.csv"), (True, "uploads/20260101-000000-abcdef/a.csv"), (True, "boards/reports/a.csv"),
+                   (False, "uploads/20260101-000000-ABCDEF-Assistant/a.csv"), (False, "Reports/parts_a.csv"), (False, "librarian/a/triage.csv")):
+        (ws.root / f).parent.mkdir(parents=True, exist_ok=True)
+        (ws.root / f).write_text(bom, encoding="utf-8")
+        assert theirs(f) == own, f
+
+
+@lite
 def test_a_visual_check_asks_the_persons_network_only_for_a_link_the_person_gave(tmp_path, monkeypatch):
     """It read the part's link from the plan as if the person had given it to the check, whoever's BOM it came from."""
     import requests, shutil

@@ -1078,15 +1078,34 @@ def _json_not_bom(p):
     return NotABom(f"{p}: a .json file is not a BOM")
 
 
+# the folders of a workspace that ecadlib writes in itself (Workspace)
+_OUR_FOLDERS = {"reports", "librarian", "altium", "altium365", "altium_models", "altium_menu", "kicad", "packages", "exports",
+                "footprints", "upkeep", "agent", "http_cache"}
+
+
+def not_the_persons(path):
+    """Where the links of the BOM at `path` come from when the person did not choose them, else "": one an assistant
+    uploaded (Workspace.save_upload over MCP), or a table ecadlib wrote in its workspace (export-parts: an assistant's
+    and a part search's links are in it too). Its table of the person's own Altium project is theirs (project_bom).
+    casefold: a Mac opens uploads/x-assistant as uploads/X-ASSISTANT too."""
+    p = Path(path).resolve()
+    if re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}-assistant", p.parent.name.casefold()):
+        return "BOM (uploaded by an assistant)"
+    ws = next((d for d in p.parents if (d / "uploads").is_dir() and (d / "altium_models").is_dir()), p.parent)
+    top, name = p.relative_to(ws).parts[0].casefold(), p.stem.casefold()
+    project = top == "reports" and name.startswith("project_") and not name.endswith("-assistant")
+    return "BOM (a table ecadlib wrote)" if top in _OUR_FOLDERS and not project else ""
+
+
 def _whose_links(read):
-    """read_bom, every line of a BOM an assistant uploaded (Workspace.save_upload over MCP) saying so in datasheet_from:
-    its links are not the person's own choice (datasheet.datasheet_urls, OWN_LINK)."""
+    """read_bom, every line of a BOM whose links are not the person's own choice saying so in datasheet_from
+    (datasheet.datasheet_urls, OWN_LINK)."""
     @functools.wraps(read)
     def lines_of(path, *args, **kw):
         lines, mapping = read(path, *args, **kw)
-        if re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}-assistant", Path(path).resolve().parent.name):
-            for ln in lines:
-                ln["datasheet_from"] = "BOM (uploaded by an assistant)"
+        whose = not_the_persons(path)
+        for ln in lines if whose else ():
+            ln["datasheet_from"] = whose
         return lines, mapping
     return lines_of
 
