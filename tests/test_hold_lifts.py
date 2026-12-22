@@ -84,7 +84,7 @@ def test_a_kicad_land_for_the_series_vouches_only_for_the_same_land():
             st = {"tried": [], "verify": [], "found": {}, "maker": "Bourns", "footprint": {"source": "datasheet:u", "kicad_mod": "x.kicad_mod"}}
             res = {"cross_check": {"status": "self-checked", "mode": "auto", "checks": [], "source": "x"}, "needs_review": []}
             run = Run(d)
-            run.kicad = lambda: mock.Mock(series_lands=lambda part, maker: list(refs))
+            run.kicad = lambda: mock.Mock(series_lands=lambda *a: list(refs))
             with mock.patch.object(K, "load_footprint", lambda ref, http: (theirs, None)):
                 return run.series_land_agrees(st, res, {"part": "SRP7030-2R2M"})["cross_check"]["status"]
     assert verdict(srp(*SRP_PADS)) == "agreed"

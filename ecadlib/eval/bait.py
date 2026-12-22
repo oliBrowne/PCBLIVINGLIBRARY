@@ -1,5 +1,6 @@
-"""Baits: parts that are wrong on purpose, one for each rule that must hold a part. `ecadlib eval scoreboard` builds them
-as it builds any BOM and fails when one is released.
+"""Baits: parts that are wrong on purpose, one for each of the main rules that hold a part (not for every rule:
+tests/test_hold_matrix.py has a row for each). `ecadlib eval scoreboard` builds them as it builds any BOM and
+fails when one is released.
 
 EVERYTHING HERE IS MADE UP. A bait's part number, sheet, part search listing and EasyEDA answer do not exist, and what
 is wrong was put there by hand: a read recorded for the scoreboard is taken for another, made-up part number and
@@ -35,10 +36,11 @@ def bait(name, rule, reason):
 
 
 def part(kind, mpn, desc, value=None, maker=MAKER, footprint="", read=None, second=None, independent=False, sheet=None,
-         search=None, easyeda=None):
+         search=None, easyeda=None, drawing=None):
     """One made-up BOM line and what the web and the reader would answer for it. read, second: the recorded first and
     second read; independent: the second read is another reader's, not your assistant's own; sheet: the lines of the
-    one-page datasheet; search: the package a part search lists; easyeda: the pads of EasyEDA's drawing."""
+    one-page datasheet; search: the package a part search lists; easyeda: the pads of EasyEDA's drawing;
+    drawing: the recorded look at the pin drawing."""
     return dict(locals())
 
 
@@ -86,6 +88,15 @@ def oscillator():
     return reads
 
 
+def drawing_of(pins):
+    """The look at a pin drawing recorded for the oscillator's pads, with these names."""
+    from . import scoreboard as SB
+    look = copy.deepcopy([r for r in SB.load()["reads"]["parts"]["ABM8-16.000MHZ-B2-T"]["reads"] if r["kind"] == "pins"][-1]["answer"])
+    for t in look["terminals"]:
+        t["label"] = dict(pins)[t["number"]]
+    return dict(look, notes="")
+
+
 def two_pads():
     return reads_of("SRP1265A-100M")
 
@@ -125,11 +136,12 @@ def _(n, wrong):
 @bait("pin names exchanged", "two reads that agree, and the datasheet's pin table names the pins otherwise",
       r"datasheet reader output \(footprint, symbol\): compare with")
 def _(n, wrong):
-    reads = regulator()
+    reads = oscillator()                             # (the look at the pin drawing agrees with the two reads: the table
+    rename(reads, {"4": "CASE"})                     # alone is against)
     pins = pins_of(reads[0])
-    if wrong:
-        rename(reads, {"3": dict(pins)["4"], "4": dict(pins)["3"]})
-    return part("U", f"BAIT-{n}", "buck converter", read=reads[0], second=reads[1], sheet=pin_sheet(f"BAIT-{n}", pins))
+    table = [(k, dict(pins)[{"1": "2", "2": "1"}.get(k, k)]) for k, _ in pins] if wrong else pins
+    return part("Y", f"BAIT-{n}", "crystal, 4 pads", read=reads[0], second=reads[1], drawing=drawing_of(pins),
+                sheet=pin_sheet(f"BAIT-{n}", table))
 
 
 @bait("pins nobody confirmed", "two reads that agree, no pin table in the datasheet's text and no look at its pin drawing",
@@ -227,6 +239,43 @@ def _(n, wrong):
 def _(n, wrong):
     return part("R", "RC0805FR-0733KL" if wrong else "RC0402FR-0733KL", "resistor", value="33k", maker="Yageo",
                 footprint="R_0402_1005Metric", search="0402")
+
+
+@bait("another value in the description", "another value in the BOM's description than in its Value",
+      r"Value 11k but the BOM description 'RES 47K OHM.* names another value")
+def _(n, wrong):
+    return part("R", "RC0603FR-0711KL", f"RES {'47K' if wrong else '11K'} OHM 1% 1/10W 0603", value="11k", maker="Yageo")
+
+
+@bait("another kind of part", "a BOM line whose description names another kind of part", r"names a capacitor: check which part")
+def _(n, wrong):
+    return part("R", "RC0603FR-0712KL", "capacitor 0603" if wrong else "resistor 0603", value="12k", maker="Yageo")
+
+
+@bait("another maker's part number", "a maker in the BOM whose part number this is not", r"the BOM names Murata but the part number")
+def _(n, wrong):
+    return part("R", "RC0603FR-0715KL", "resistor 0603", value="15k", maker="Murata" if wrong else "Yageo", search="0603")
+
+
+@bait("part search names another package", "another package in the part search than in the BOM",
+      r"but the part search package names")
+def _(n, wrong):
+    return part("D", f"BAIT-{n}-5V6", "Zener diode 5.6 V, SOD-123F", search="DO-214AC (SMA)" if wrong else "SOD-123F")
+
+
+@bait("a value in another unit", "a resistor whose Value is a capacitance", r"Value '100nF' is a capacitance")
+def _(n, wrong):
+    return part("R", f"BAIT-{n}-R1", "resistor 0603", value="100nF" if wrong else "100R", footprint="R_0603_1608Metric",
+                search="0603")
+
+
+@bait("a pin with no pad", "a symbol pin that has no pad", r"symbol pins without a pad: 7")
+def _(n, wrong):
+    reads = regulator()
+    if wrong:
+        for r in reads:
+            r["pins"].append({"num": "7", "name": "PG", "type": "output", "side": "right", "page": 2})
+    return part("U", f"BAIT-{n}", "buck converter", read=reads[0], second=reads[1], sheet=pin_sheet(f"BAIT-{n}", pins_of(reads[0])))
 
 
 # ---------------------------------------------------------------- made-up files and web answers
@@ -329,6 +378,8 @@ def write(parts, out):
                     r["reader"] = "assistant"
                 if p["second"]:
                     r["check"] = {"model": "assistant", "message": SB._message(p["second"])}
+                if p["drawing"]:
+                    r["pins"] = {"model": "assistant", "message": SB._message(p["drawing"])}
                 (rec / f"{R._safe(p['mpn'])}.json").write_text(json.dumps(r), encoding="utf-8")
     return out
 
@@ -345,7 +396,8 @@ def parts_of(wrong=True):
 
 def run(out, wrong=True):
     """Builds the baits in the folder out as librarian.run builds any BOM, offline -> one row each: {"ref", "mpn",
-    "bait", "rule", "released", "own_reason": held for what is wrong with it, "holds"}."""
+    "bait", "rule", "released", "own_reason": held for what is wrong with it, "holds", "said": what own_reason was
+    looked for in (its holds, or for a part that was not built what each source said)}."""
     from .. import librarian as L
     from . import scoreboard as SB
     parts = parts_of(wrong)
@@ -365,7 +417,7 @@ def run(out, wrong=True):
         built = not any(h.startswith("files: no ") for h in holds)      # not built: the source's own words say why
         said = holds if built else [str(t) for t in (it.get("librarian") or {}).get("tried") or ()]
         rows.append({"ref": p["ref"], "mpn": p["mpn"], "bait": b["name"], "rule": b["rule"], "released": SB.released(it),
-                     "own_reason": any(re.search(b["reason"], s) for s in said), "holds": holds})
+                     "own_reason": any(re.search(b["reason"], s) for s in said), "holds": holds, "said": said})
     return rows
 
 
@@ -379,8 +431,9 @@ def problems(rows):
     for r in rows:
         what = f"bait {r['ref']} {r['mpn']} ({r['bait']})"
         if r["released"]:
-            out.append(f"{what} is RELEASED: nothing holds {r['rule']} any more")
+            out.append(f"{what} is RELEASED: nothing holds {r['rule']} any more (if that rule was taken out on purpose, "
+                       "take its bait out of ecadlib/eval/bait.py; --update does not)")
         elif not r["own_reason"]:
             out.append(f"{what} is held, but no longer for {r['rule']}: that rule is gone or says something else now "
-                       f"(ecadlib/eval/bait.py). Held for: {'; '.join(h[:120] for h in r['holds'][:2])}")
+                       f"(ecadlib/eval/bait.py). Held for: {'; '.join(h[:120] for h in (r.get('said') or r['holds'])[-2:])}")
     return out

@@ -345,7 +345,10 @@ def check(rep, base, tol=0.01, subset=False, allow_unverified=False):
     freed = [i for i in sorted(status) if status[i] == "ready" and had.get(i) != "ready"]
     kept = [i for i in sorted(status) if status[i] != "ready" and had.get(i) == "ready"]
     if freed:
-        problems.append(now_released(freed, "gate", baseline_path(rep["meta"]["set"])))
+        problems.append(now_released([i if i in had or not had else f"{i} (new part)" for i in freed], "gate",
+                                     baseline_path(rep["meta"]["set"])))
+    problems += [f"{i}: in the baseline, missing from this run" for i in sorted(set(had) - set(status) - set(base["passing"]))
+                 if not subset]
     was = set(base["passing"])
     fixed =sorted(c["id"] for c in rep["cases"] if c["pass"] and c["id"] not in was)
     o, bo = rep["summary"]["overall"], base["overall"]

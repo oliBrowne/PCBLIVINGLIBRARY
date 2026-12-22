@@ -440,7 +440,9 @@ def _is_name(num, name):
 def names_open(fields):
     """What a part's verdict leaves open about its pin names -> ([names that differ from the reference's], [pins whose
     name the reference does not give, so that nothing checked ours])."""
-    return list((fields.get("symbol_names") or {}).get("differ") or ()), \
+    f = fields.get("symbol_names") or {}
+    said = {str(n) for k in ("printed", "joined") for n in f.get(k) or ()}        # the datasheet itself gives these names
+    return [d for d in f.get("differ") or () if d.split(":")[0] not in said], \
         list((fields.get("symbol_pins") or {}).get("names_not_checked") or ())
 
 

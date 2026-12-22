@@ -9,7 +9,7 @@ import contextlib, copy, io, json, re, subprocess, tempfile
 from pathlib import Path
 from unittest import mock
 
-from ecadlib import librarian as L, release_check as RC
+from ecadlib import librarian as L, pin_sources as PS, release_check as RC
 from ecadlib.eval import bait as B, gate as G, runner as R, score as S, scoreboard as SB
 from tests.fixtures_lite import lite
 
@@ -55,6 +55,15 @@ def test_a_case_that_is_now_held_is_said_and_passes():
     res = G.check(now, base)
     assert res["ok"] and res["newly_held"] == ["chip-C"] and "chip-C" in res["text"] and "--update" in res["text"], res["text"]
     assert "chip-C" in _printed(G.print_result, now, base, res)
+
+
+def test_a_case_that_is_gone_fails_the_gate_and_a_new_one_is_called_new():
+    base = G.baseline(dict(_gate_rep(), cases=(rows := [_row("qfn-A", "held", ok=False), _row("chip-C", "ready")]),
+                           summary=R.summarize(rows)))
+    gone = G.check(dict(_gate_rep(), cases=rows[1:], summary=R.summarize(rows)), base)       # (it fails in the baseline too)
+    assert not gone["ok"] and gone["problems"] == ["qfn-A: in the baseline, missing from this run"], gone["problems"]
+    new = G.check(dict(_gate_rep(), cases=rows + [_row("chip-D", "ready")], summary=R.summarize(rows)), base)
+    assert not new["ok"] and "chip-D (new part)" in new["problems"][0], new["problems"]
 
 
 def test_a_baseline_without_the_list_is_not_a_pass():
@@ -111,6 +120,17 @@ def test_a_part_with_no_answer_key_that_is_now_released_is_seen_too():
     assert not res["ok"] and "U13" in res["problems"][0], res
 
 
+def test_a_part_or_a_bait_that_is_gone_fails_the_scoreboard_until_the_baseline_is_updated():
+    rep = dict(_sb_rep(U1="held_right", D1="released_right"), bait=[
+        {"ref": "U901", "mpn": "BAIT-01", "bait": "a", "rule": "a rule", "released": False, "own_reason": True, "holds": []}])
+    base = SB.baseline(rep)
+    assert SB.check(rep, base)["ok"]
+    for less in (dict(rep, parts=rep["parts"][:1]), dict(rep, bait=[]), dict(rep, parts=[])):
+        res = SB.check(less, base)
+        assert not res["ok"] and all("in the baseline, not in this run" in p for p in res["problems"]), res
+        assert SB.check(less, SB.baseline(less))["ok"]
+
+
 # ---------------------------------------------------------------- T1 c: parts that are wrong on purpose stay held
 def _baits(wrong=True):
     with tempfile.TemporaryDirectory(prefix="ecadlib-test-bait-") as d:
@@ -120,7 +140,9 @@ def _baits(wrong=True):
 def test_every_bait_is_held_for_what_is_wrong_with_it():
     rows = _baits()
     assert not B.problems(rows), "\n".join(B.problems(rows))
-    assert B.headline(rows) == f"bait held {len(rows)} of {len(rows)}" and len(rows) == len(B.BAITS) >= 12
+    assert B.headline(rows) == f"bait held {len(rows)} of {len(rows)}" and len(rows) == len(B.BAITS)
+    listed = json.loads(SB.baseline_path().read_text(encoding="utf-8"))["baits"]
+    assert listed == sorted(b["name"] for b in B.BAITS), "python -m ecadlib eval scoreboard --update, and commit the file"
     # nothing else holds it, so it goes out as soon as its rule is lost. The other three would be held for another
     # reason still: for those the check asks for their own
     more = {r["bait"] for r in rows if len(r["holds"]) > 1 and not r["holds"][0].startswith("files: no ")}
@@ -135,6 +157,20 @@ def test_every_baits_right_twin_is_released():
     assert set(held) == {"overlapping pads"}, {k: r["holds"] for k, r in held.items()}
     h, = held["overlapping pads"]["holds"]
     assert "conversion: check pads and pins" in h and not held["overlapping pads"]["own_reason"], h
+
+
+def test_the_exchanged_names_are_held_by_the_pin_table_alone():
+    """The two reads agree and so does the look at the pin drawing: a pin table that says otherwise and is then taken for
+    "no pin table" lets the part out."""
+    real = PS.check_pdf
+
+    def blind(*a, **kw):
+        v = real(*a, **kw)
+        return dict(v, status="unchecked", doubt=None) if v.get("status") == "disagreed" or v.get("doubt") else v
+    with mock.patch.object(B, "BAITS", [b for b in B.BAITS if b["name"] == "pin names exchanged"]):
+        assert not _baits()[0]["released"]
+        with mock.patch.object(PS, "check_pdf", blind):
+            assert _baits()[0]["released"]
 
 
 def test_a_hold_that_is_lost_fails_the_scoreboard():
@@ -152,7 +188,8 @@ def test_a_hold_that_is_lost_fails_the_scoreboard():
     res = SB.check(rep, SB.baseline(rep))                 # (its own baseline: `--update` does not take a lost hold)
     assert not res["ok"] and len(res["problems"]) == 3, res["problems"]
     assert [p.split(" is ")[0].split("(")[1].rstrip(")") for p in res["problems"]] == list(lost[:3]), res["problems"]
-    assert SB.check(dict(rep, bait=[by["clockwise pads"]]), SB.baseline(rep))["ok"]
+    one = dict(rep, bait=[by["clockwise pads"]])
+    assert SB.check(one, SB.baseline(one))["ok"]
 
 
 @lite
@@ -203,9 +240,6 @@ def _merge(d, text, one, two):
 
 @lite
 def test_two_pull_requests_that_release_neighbours_in_the_list_merge(tmp_path):
-    import shutil
-    if not shutil.which("git"):
-        return
     b = json.loads(G.baseline_path().read_text(encoding="utf-8"))
     held = [i for i in sorted(b["status"]) if b["status"][i] == "held"]
     x, y = next((p, q) for p, q in zip(sorted(b["status"]), sorted(b["status"])[1:]) if p in held and q in held)
@@ -282,6 +316,13 @@ def test_right_says_how_many_names_differ_and_how_many_nothing_checked():
     connector = [(str(i), f"Pin_{i}") for i in range(1, 4)]                              # and here every pin
     assert _names([("1", "WRONG"), ("2", "Pin_2"), ("3", "3")], connector) == (True, ", 1 name not checked", ([], ["1"]))
     assert _names(connector, connector) == (True, "", ([], []))
+
+
+def test_a_name_the_datasheet_itself_gives_is_not_left_open():
+    fields = S.score_symbol([(n, nm + "_X9" if n in ("3", "4") else nm) for n, nm in KICAD], KICAD)
+    for how in ("printed", "joined"):                     # runner.printed_names keeps the pins it found in the datasheet
+        kept = dict(fields, symbol_names=dict(fields["symbol_names"], **{how: ["3"]}))
+        assert S.names_open(kept)[0] == ["4: 'FB_X9' vs 'FB'"], kept
 
 
 def test_the_reports_say_it_beside_right():

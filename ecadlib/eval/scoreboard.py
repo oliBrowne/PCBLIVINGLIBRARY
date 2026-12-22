@@ -33,14 +33,15 @@ Outcomes, part by part (released = nothing holds it but a missing optional Pytho
   held, read wrong (a right hold) | not built | unscored (no truth)
 Every part also says whether its second read agreed, and whether the first read alone was right (pass B).
 
-A third pass builds the baits (bait.py): made-up parts that are wrong on purpose, one for each rule that must hold a
-part. The first line printed says how many are held ("bait held 16 of 16"). They are not in the set's numbers, and no
-baseline takes a released one: the check fails until its rule is back.
+A third pass builds the baits (bait.py): made-up parts that are wrong on purpose, one for each of the main rules that
+hold a part (every rule: tests/test_hold_matrix.py). The first line printed says how many are held ("bait held 22 of
+22"). They are not in the set's numbers, and no baseline takes a released one: the check fails until its rule is back.
 
 The check fails when a bait is released or is no longer held for what is wrong with it. It also fails when a part
 released and right in the baseline is now built wrong, a part is now released and wrong that was not in the baseline, or
 a part that a person had to check (held or not built in the baseline) is now released, right or not: that is a hold
-gone, and a person says so with `--update`, which puts it in the pull request's diff. Other changes are listed;
+gone, and a person says so with `--update`, which puts it in the pull request's diff. A part or a bait of the baseline
+that this run does not have fails it too (a check that lost its parts would pass with none). Other changes are listed;
 `--update` locks them in. With PDFs the run is a report only (the baseline is the no-PDF run, the one CI makes)."""
 import argparse, contextlib, gzip, hashlib, json, os, re, shutil, sys, tempfile, time
 from pathlib import Path
@@ -379,6 +380,7 @@ def baseline(rep):
     would change (two of them would not merge, or merge into a wrong count): the run prints the counts."""
     return {"meta": {"set": rep["meta"]["set"], "how": "python -m ecadlib eval scoreboard --update; review the diff; commit",
                      "what": "no PDFs given (the run CI makes)"},
+            "baits": sorted(r["bait"] for r in rep.get("bait") or ()),
             "parts": {r["ref"]: {"mpn": r["mpn"], "outcome": r["outcome"], "released": r["released"],
                                  "second_read": r["second_read"], "released_on": r["released_on"],
                                  "first_read_right": (r["first_read"] or {}).get("right")} for r in rep["parts"]}}
@@ -397,6 +399,8 @@ def check(rep, base):
     from .gate import now_released
     problems, changes = bait_problems(rep.get("bait") or ()), []
     now, old = {r["ref"]: r for r in rep["parts"]}, base["parts"]
+    gone = "in the baseline, not in this run: if it was taken out on purpose, run `python -m ecadlib eval scoreboard --update`"
+    problems += [f"bait {b!r}: {gone}" for b in sorted(set(base.get("baits") or ()) - {r["bait"] for r in rep.get("bait") or ()})]
     out = lambda x: x.get("released", x["outcome"].startswith("released_"))     # (an older baseline has the outcome only)
     freed = [ref for ref in sorted(now) if out(now[ref]) and not (ref in old and out(old[ref]))]
     if freed:
@@ -406,7 +410,7 @@ def check(rep, base):
     for ref, b in sorted(old.items()):
         r = now.get(ref)
         if r is None:
-            changes.append(f"{ref} {b['mpn']}: no longer in the set")
+            problems.append(f"{ref} {b['mpn']}: {gone}")
             continue
         if b["outcome"] == "released_right" and r["right"] is False:
             problems.append(f"{ref} {r['mpn']}: released and right in the baseline, now {WORDS[r['outcome']]}: "

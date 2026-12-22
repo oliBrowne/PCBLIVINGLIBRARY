@@ -1,6 +1,8 @@
-"""Every reason that can hold a part has a row here: a good part, which is released, and the same part with one thing
-wrong, which is held for exactly that reason. Each row runs the real librarian (librarian.run) on a one-line BOM. Only
-the outside world is a stand-in: the part search's answer, a small KiCad library, the datasheet PDF and the AI's reads.
+"""Every code of a reason that can hold a part has a row here: a good part, which is released, and the same part with one
+thing wrong, which is held for exactly that reason. One code may stand for many checks (footprint.other, other,
+verify.other, librarian.source_package_clash, datasheet.read_held): a new check under one of these needs a row too, and
+no test asks for it. Each row runs the real librarian (librarian.run) on a one-line BOM. Only the outside world is a
+stand-in: the part search's answer, a small KiCad library, the datasheet PDF and the AI's reads.
 
 To add a row, pick a good part below, say what is wrong with it, and name the hold's code:
 
@@ -8,7 +10,8 @@ To add a row, pick a good part below, say what is wrong with it, and name the ho
         bom={"Description": "RES 47K OHM 1% 1/10W 0603"})
 
 The code is a key of ecadlib.messages.CODES (a hold reason) or ecadlib.holds.CODES (a line of a datasheet read), never
-the sentence, so rewording breaks nothing. What a row may change is listed at `run`. To see what holds a part:
+the sentence, so rewording breaks nothing. What a row may change is listed at `run`. A code with no row needs one line in
+NO_ROW_YET (near the end) that says why. To see what holds a part:
     python3 -m tests.test_hold_matrix WORD            the rows with WORD in their code or their text
     python3 -m tests.run_all test_hold_matrix"""
 import contextlib, copy, csv, io, json, re, sys, tempfile, traceback
@@ -241,12 +244,15 @@ row("librarian.thermistor_type", NTC, "nothing says NTC or PTC", also=["files.no
 row("librarian.sensor_kind", NTC, "the part search calls it another kind", search={"src_description": "THERMISTOR PTC 10KOHM 0603"})
 row("librarian.source_package_clash", DIODE, "the part search lists a SOD-323",
     search={"src_package": "SOD-323", "src_description": "DIODE STANDARD 100V 300MA"})
+row("librarian.source_package_clash", LISTED, "the part search lists an 0402, the land is 0603", search={"src_package": "0402 (1005 Metric)"})
 row("librarian.package_unconfirmed", DIODE, "only the BOM names the package",
     search={"src_package": "", "src_description": "", "src_manufacturer": ""})
 row("librarian.package_unconfirmed_searched", DIODE, "the listing names no such package",
     search={"src_package": "2-SMD", "src_description": "DIODE 100V"})
 row("librarian.package_unconfirmed_searched", DIODE, "only EasyEDA's own label says SOD-123", search={"src_package_from": "easyeda"})
 row("librarian.check_failed", DIODE, "the package check stops on this part", crash=("librarian.package_unconfirmed", BUG))
+for check in ("chip_size_clash", "package_clash", "land_kind_clash", "kind_clash", "land_text_clash", "value_clash", "maker_clash"):
+    row("librarian.check_failed", DIODE, f"{check} stops on this part", crash=(f"librarian.{check}", BUG))
 row("fields.no_description", DIODE, "no source describes it", bom={"Description": ""}, search={"src_description": ""})
 row("fields.no_part_number|fields.empty", DIODE, "no part number", bom={"MPN": ""})
 row("fields.no_value|fields.empty", RES, "no value anywhere", also=["librarian.package_unconfirmed"],
@@ -258,6 +264,11 @@ row("bom.word_unread|fields.empty", CAP, "no part number, and a word in the Valu
 row("fields.fix_value|other", RES, "a part number a spreadsheet would run", says="spreadsheet formula",
     also=["librarian.package_unconfirmed"], bom={"MPN": "=1+1"})
 row("fields.no_datasheet", RES, "no datasheet link, with [release] datasheet = hold", rules={"release": {"datasheet": "hold"}})
+row("fields.fix_value|other", RES, "the Value of a resistor is a capacitance", says="is a capacitance", bom={"Value": "100nF", "MPN": "", "Description": "RES 1% 1/10W 0603"})
+TANTALUM = good("a tantalum capacitor", CAP, bom={
+    "Value": "10uF", "Footprint": "CP_EIA-3528-21_Kemet-B", "MPN": "T491B106K016AT", "Manufacturer": "KEMET",
+    "Description": "CAP TANT 10UF 10% 16V 1411"}, search={"src_package": "1411 (3528 Metric)"})
+row("librarian.source_package_clash", TANTALUM, "the part search lists case D, the land is case B", search={"src_package": "2917 (7343 Metric)"})
 
 # ================================================================ KiCad's library: symbols and lands found by name
 KICAD = good("a part KiCad's library has", sources=["kicad"], bom={
@@ -304,6 +315,15 @@ row("other", RES, "a symbol that links another footprint", says="links footprint
     edit=lambda item, out: pins(("1", "1"), ("2", "2"))(dict(item, footprint=dict(item["footprint"], ref="R_0805_2012Metric")), out))
 UNPAIRED = good("a resistor, KiCad and Altium not compared", RES, rules={"release": {"parity": "off"}})
 row("other", UNPAIRED, "the footprint rules stop on this land", says="the footprint rules", crash=("footprint_check.check", BUG))
+for check, says in (("footprint_rules.check", "the footprint rule book"),
+                    ("release_check.recorded_holds", "the part could not be checked")):
+    row("other", UNPAIRED, f"{check} stops on this part", says=says, crash=(check, BUG))
+# the rule book (footprint_rules.py): the marked end, the solder mask and the silk text
+row("footprint.other", DIODE, "the symbol's anode is on pin 1, the marked end", says="placed backwards", edit=pins(("1", "A"), ("2", "K")))
+row("footprint.other", TANTALUM, "the symbol's minus is on pin 1, the marked end", says="placed backwards", edit=pins(("1", "-"), ("2", "+")))
+row("footprint.other", RES, "pad 2 has no solder-mask opening", says="solder-mask", edit=land((r'(\(pad "2"[^\n]*) "F.Mask"', r"\1")))
+row("footprint.other", RES, "silk text over pad 2", says="lies over pad 2", edit=land(
+    more='  (fp_text user "X" (at 0.825 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))'))
 
 row("pins.no_pins", RES, "a symbol with no pins", also=["pins.pad_without_pin"], edit=pins())
 row("pins.no_pads", UNPAIRED, "a footprint with no pads", edit=land((r"\n  \(pad [^\n]*", "")),
@@ -390,7 +410,7 @@ row("librarian.family_pinout", E_B_C, "the datasheet's pin table prints C B E", 
 row("librarian.family_pinout", D_G_S, "the datasheet's pin table prints S G D", pdf=order("BS170", "TO-92", "S", "G", "D"))
 row("files.no_symbol", NPN, "the family's SOT-23 order on another package, and no datasheet",
     bom={"Footprint": "SOT-323_SC-70", "Description": "TRANS NPN 40V 0.2A SC70-3", "Datasheet": ""}, pdf=[],
-    search={"src_package": "SC-70, SOT-323", "src_description": "TRANS NPN 40V 0.2A SC70-3"})
+    search={"src_package": "SC-70, SOT-323", "src_package_device": "SOT-323", "src_description": "TRANS NPN 40V 0.2A SC70-3"})
 row("files.no_symbol", BAS16, "its drawing and its style table give two orders", pdf=[BAS16["pdf"][0], [
     "SOT-23 (TO-236) CASE 318 ISSUE AU STYLE 8: PIN 1. CATHODE 2. NO CONNECTION 3. ANODE STYLE 9: PIN 1. ANODE 2. ANODE 3. CATHODE"]])
 row("files.no_symbol", BAS16, "the datasheet covers a SOD-323 too, and the drawing names no package", pdf=[
@@ -424,6 +444,9 @@ FIVE_THREE = {"left": ["1", "2", "3", "4", "5"], "bottom": ["6", "7", "8"], "rig
 
 row("librarian.source_package_clash", SOIC, "the part search lists a 4.4 mm body, the land is 3.9 mm wide",
     search={"src_package": '8-SOIC (0.173", 4.40mm Width)'})
+row("librarian.source_package_clash", SOIC, "the part search lists 14 pins, the land has 8", search={"src_package": '14-SOIC (0.154", 3.90mm Width)'})
+row("librarian.source_package_clash", SOIC, "TI's code in the part number names a TSSOP", bom={"MPN": "XAM8002PWR", "Manufacturer": "Texas Instruments"},
+    search={"src_package": "", "src_description": "", "src_manufacturer": "Texas Instruments"}, pdf=sheet("XAM8002PWR", AMP, "D0008A"))
 row("librarian.source_package_clash", QFN_LAND, "the part search lists a 3.5 x 3.5 mm body, the land is 3 x 3",
     search={"src_description": "IC REG BUCK 16-VQFN (3.5x3.5)"})
 row("librarian.read_land_clash", SOIC, "its own datasheet says pitch 1.2 mm, the land has 1.27",
@@ -432,6 +455,13 @@ row("datasheet.sides_unlike_standard", READ_LAND, "its pins stand 5-3-5-3 on the
     read={"package": {"pin_sides": FIVE_THREE}})
 row("crosscheck.disagree", QFN, "the second read finds another pitch", note=["xcheck.disagreed"],
     second={"package": {"pitch": TD.dim("e", None, 0.65, None)}})
+row("crosscheck.disagree", QFN, "the second read has two pin names exchanged", note=["xcheck.disagreed"],
+    second={"pins": [dict(p, num={"1": "5", "5": "1"}.get(p["num"], p["num"])) for p in READ["pins"]]})
+row("crosscheck.disagree", QFN, "the second read has a pin active low that is active high", note=["xcheck.disagreed"],
+    second={"pins": [dict(p, name=p["name"].replace("PG", "/PG") if p["num"] == "4" else p["name"]) for p in READ["pins"]]})
+row("datasheet.read_held", QFN, "leads wider than their pitch", read={"package": {"terminal_width": TD.dim("b", 0.5, 0.55, 0.6)}})
+row("datasheet.read_held", QFN, "the PDF prints the maker's land, and the read did not return it",
+    pdf=[*QFN["pdf"], ["Recommended Land Pattern", "0.30", "2.90", "0.65", "3.45", "(16X)", "LAND PATTERN EXAMPLE", "SOLDER MASK DETAILS"]])
 row("xcheck.disagreed", READ_SOIC, "the BOM names a TSSOP, the second read agrees with the first",
     bom={"Footprint": "TSSOP-8_4.4x3mm_P0.65mm"})
 row("verify.datasheet_read", QFN, "the second read did not come back", note=["crosscheck.unchecked"], second="refusal")
@@ -556,6 +586,9 @@ for part in (ASSISTED, ASSISTED_LAND):
     row("datasheet.assistant_read", part, "the read says that the sheet has two outlines", also=["verify.datasheet_read"], read=TWO_OUTLINES)
 row("datasheet.assistant_read", DRAWN, "the PDF also prints a pin table with other numbers", also=["verify.datasheet_read"],
     pdf=[*OTHER_NUMBERS, DRAWN["pdf"][1]])
+row("datasheet.assistant_read", DRAWN, "nobody could compare its pin names with the drawing", also=["verify.datasheet_read"], drawing=NO_DRAWING)
+row("datasheet.assistant_read", DRAWN, "the house rules want a person to look at two agreeing reads", also=["verify.datasheet_read"],
+    rules={"datasheet": {"agreeing_reads": "hold"}})
 row("verify.datasheet_read", SOIC, "no pin table in the text, and the pinout drawing exchanges two pins",
     note=["crosscheck.drawing_disagree"], pdf=[["XAM8002 data sheet"], ["Pin configuration (top view)"], ["Package outline D0008A"]],
     drawing=pinout("SOIC-8", [(p["num"], {"IN1-": "IN1+", "IN1+": "IN1-"}.get(p["name"], p["name"])) for p in AMP["pins"]])[1])
@@ -580,6 +613,17 @@ row("footprint.clockwise", SOIC, "pads numbered clockwise", also=["footprint.oth
 row("footprint.other", SOIC, "pads 1 and 2 swapped", says="swapped", edit=renumber({"1": "2", "2": "1"}))
 row("footprint.other", QFN, "the exposed pad is numbered 4", says="exposed pad", also=["pins.pin_without_pad"],
     edit=renumber({"17": "4"}))
+BALLS = [f"{r}{c}" for r in "ABCDEF" for c in range(1, 7)]
+GRID = TR.on_page(dict(READ, pins=[TD.pin(b, f"IO_{b}") for b in BALLS], pin_table={"page": 1, "figure": "", "rows": 36}, package=dict(
+    dict.fromkeys(FIELDS), name="BGA-36", description="36-ball BGA", package_type="bga", pin_count=36, rows=6, cols=6,
+    pitch=TD.dim("e", None, 0.8, None), ball_diameter=TD.dim("b", 0.35, 0.4, 0.45), body_length=TD.dim("D", 5.9, 6.0, 6.1),
+    body_width=TD.dim("E", 5.9, 6.0, 6.1), height_max=TD.dim("A", None, None, 1.2), unresolved=[], drawing="BGA36")))
+BGA = good("a ball grid built from its datasheet", QFN, read=GRID, pdf=sheet("XBK4316", GRID, "BGA36"), bom={"Description": "Buck converter BGA-36"})
+row("footprint.ball_rows", BGA, "the ball map is mirrored (drawn from below)", says="mirrored",
+    edit=renumber({b: f"{b[0]}{7 - int(b[1])}" for b in BALLS}))
+row("footprint.ball_rows", BGA, "a ball in row C is named D7", says="disagree at balls D7", edit=renumber({"C3": "D7"}),
+    also=["pins.pin_without_pad", "pins.pad_without_pin"])
+row("other", QFN, "the check of the pad numbering stops on this part", says="the pad numbering", crash=("release_check.ep_lead_holds", BUG))
 
 
 # ================================================================ the tests
@@ -623,6 +667,7 @@ NOTES = set("""librarian.lcsc_mismatch librarian.lcsc_unread librarian.value_unc
 PADS = "a whole run holds such a read earlier, as datasheet.read_held (rows above): tests/test_footprints_advanced.py"
 LATER = "said when a plan uses the files of a run that did not release them: tests/test_audit1221_held_parts_out.py"
 NEEDS_SHEET = "needs a data sheet that draws such a package: "
+OPEN_PR = "came with a pull request that was open when this table was written: its own tests cover it"
 NO_ROW_YET = {
     "padtable.no_pin1": PADS, "padtable.overlap": PADS, "padtable.duplicate": PADS, "padtable.symbol_waits": PADS,
     "padtable.other": PADS,
@@ -631,7 +676,6 @@ NO_ROW_YET = {
     "librarian.edit_left_open": "needs a footprint edit saved in the app: tests/test_audit1221_app_route.py",
     "change.bom_edited": "needs a released version from an earlier run: tests/test_audit1221_app_route.py",
     "librarian.run_holds": LATER, "librarian.run_other_files": LATER, "librarian.run_unchecked": LATER, "librarian.run_unknown": LATER,
-    "footprint.ball_rows": "needs a ball grid whose rows go wrong: tests/test_heldout_newpdfs_1113.py",
     "librarian.read_lead_no_pad": "needs EasyEDA's land after a read: tests/test_easyeda_read_pins_1208.py",
     "datasheet.tab_stub_drawn": NEEDS_SHEET + "tests/test_tab_dip_release_1208.py",
     "datasheet.tab_stub_unnamed": NEEDS_SHEET + "tests/test_tab_dip_release_1208.py",
@@ -662,10 +706,13 @@ NO_ROW_YET = {
     "approval.changed": "said by the push to Altium 365: tests/test_approvals.py",
     "dedupe.duplicate": "a status of its own, duplicate: tests/test_dedupe.py",
     "plan.old_status": "read from an old plan, not built: tests/test_fix1026_exports.py",
+    "datasheet.handed_over": OPEN_PR, "ds.assistant_pdf": OPEN_PR, "librarian.assistant_pick": OPEN_PR, "datasheet.land_in_notes": OPEN_PR,
+    "datasheet.other_maker": OPEN_PR, "ds.other_maker": OPEN_PR,
 }
 # codes of changes on their way, which this ecadlib may not have yet: a row for one waits until it has it. Empty this set
 # when they are all in
-COMING = set("""mpn_decode.line_clash librarian.rating_clash librarian.diode_series_land bom.value_unclear bom.designators
+COMING = set("""datasheet.handed_over ds.assistant_pdf librarian.assistant_pick datasheet.land_in_notes datasheet.other_maker ds.other_maker
+    mpn_decode.line_clash librarian.rating_clash bom.value_unclear bom.designators
     librarian.value_unchecked librarian.lcsc_unread librarian.edit_left_open change.bom_edited librarian.run_holds
     librarian.run_other_files librarian.run_unchecked librarian.run_unknown bom.described_differently bom.fix_line
     bom.lines_differ bom.not_plain_chip bom.row_shifted bom.unread_column bom.word_unread fields.bad_name fields.empty_why
@@ -703,7 +750,8 @@ def test_every_hold_has_a_row_or_says_why_not():
     rows = {c for r in ROWS for c in (*r[0].split("|"), *r[5])}
     codes = set(M.CODES) | set(HL.CODES)
     missing = codes - rows - NOTES - set(NO_ROW_YET)
-    assert not missing, f"no row in tests/test_hold_matrix.py for {sorted(missing)}: add one (see the top of the file)"
+    assert not missing, (f"tests/test_hold_matrix.py does not know {sorted(missing)}. For a hold add a row (the top of the file says how), "
+                         "or one line in NO_ROW_YET that says why it has none; for a note, which never holds a part, its code in NOTES")
     unknown = (rows | NOTES | set(NO_ROW_YET)) - codes - COMING
     assert not unknown, f"no such code in ecadlib.messages or ecadlib.holds: {sorted(unknown)}"
     twice = rows & (NOTES | set(NO_ROW_YET)) | NOTES & set(NO_ROW_YET)

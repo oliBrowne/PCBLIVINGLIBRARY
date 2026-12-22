@@ -1,4 +1,28 @@
 {
+ "baits": [
+  "BOM names another package",
+  "EasyEDA conversion",
+  "a pin with no pad",
+  "a value in another unit",
+  "another kind of part",
+  "another maker's part number",
+  "another size in the part number",
+  "another value in the description",
+  "another value in the part number",
+  "clockwise pads",
+  "family pinout, not checked",
+  "mirrored ball map",
+  "one read, no second",
+  "overlapping pads",
+  "package only in the BOM",
+  "pads 0.15 mm off",
+  "part search names another package",
+  "pin names exchanged",
+  "pins nobody confirmed",
+  "read names another package",
+  "reversed diode",
+  "wrong pin order"
+ ],
  "meta": {
   "how": "python -m ecadlib eval scoreboard --update; review the diff; commit",
   "set": "e2e-1212",
