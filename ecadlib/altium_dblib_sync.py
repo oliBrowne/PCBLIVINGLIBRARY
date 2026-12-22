@@ -397,7 +397,10 @@ def _sections(text):
         if re.fullmatch(r"\[[^\]=]+\]", ln.strip()):
             secs.append([ln.strip()[1:-1], []])
         elif secs and ln.strip():
-            secs[-1][1].append(ln)
+            if "=" in ln or not secs[-1][1]:
+                secs[-1][1].append(ln)
+            else:                                       # the rest of a name with a line break in it (see _CUT)
+                secs[-1][1][-1] += "\n" + ln
     return secs
 
 
@@ -415,12 +418,22 @@ def _kv(lines):
     return dict(ln.split("=", 1) for ln in lines if "=" in ln)
 
 
+_CUT = re.compile(r"[|\r\n]")                           # what cuts a record of the .DbLib: older versions wrote names with it
+_OPTION = re.compile(r"(?:^|\|)(FieldName|TableNameOnly|FieldNameOnly|FieldType|ParameterName|VisibleOnAdd|AddMode|RemoveMode|UpdateMode)=")
+
+
+def _options(lines):
+    """The Options record of a [FieldMapN], whole also when a name in it holds what cuts it."""
+    parts = _OPTION.split("\n".join(lines).removeprefix("Options="))
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
 def _same_tables(secs, names, num):
     """-> (secs, names) with each wanted table ({'Drivers ICs$': cols}) held by one [TableN] section. A section naming
     it in another spelling (table_key: "Driver's ICs$" an older ecadlib wrote, "Res# Networks$" Altium saved from
     ACE) is renamed to it, or dropped when another section already has it; its [FieldMapN] sections follow it
     (renamed, or dropped when the kept table maps that column already). A section differing only in case is kept as
-    it is, and names takes its spelling. Sections are renumbered only when one was dropped."""
+    it is, and names takes its spelling."""
     want = {table_key(tn): tn for tn in names}
     groups = {}
     for s in secs:
@@ -450,12 +463,11 @@ def _same_tables(secs, names, num):
         elif s[0] == "DatabaseLinks" and _kv(s[1]).get("LastFocusedTable") in rename:
             s[1] = [f"LastFocusedTable={rename[_kv(s[1])['LastFocusedTable']]}" if ln.split("=", 1)[0] == "LastFocusedTable"
                     else ln for ln in s[1]]
-    opts = lambda s: dict(p.split("=", 1) for p in _kv(s[1]).get("Options", "").split("|") if "=" in p)
     fm = [s for s in secs if num(s, "FieldMap") is not None]
-    have = {opts(s).get("FieldName", "").lower() for s in fm if opts(s).get("TableNameOnly") not in rename}
+    have = {_options(s[1]).get("FieldName", "").lower() for s in fm if _options(s[1]).get("TableNameOnly") not in rename}
     gone = set()
     for s in fm:
-        o = opts(s)
+        o = _options(s[1])
         t = o.get("TableNameOnly")
         if t not in rename:
             continue
@@ -464,20 +476,14 @@ def _same_tables(secs, names, num):
             gone.add(id(s))
             continue
         have.add(o["FieldName"].lower())
-        s[1] = [("Options=" + "|".join(f"{a}={b}" for a, b in o.items())) if ln.split("=", 1)[0] == "Options" else ln
-                for ln in s[1]]
-    secs = [s for s in secs if id(s) not in gone]
-    if drop or gone:                          # [Table1].. and [FieldMap1].. stay numbered without gaps
-        for p in ("Table", "FieldMap"):
-            for i, s in enumerate((s for s in secs if num(s, p) is not None), 1):
-                s[0] = f"{p}{i}"
-    return secs, names
+        s[1] = ["Options=" + "|".join(f"{a}={b}" for a, b in o.items())]
+    return [s for s in secs if id(s) not in gone], names
 
 
 def dblib_update(existing, tables, links, override=()):
     """New or merged INI text. tables: {sheet: columns} (sheet names without '$'); links: kwargs for
     altium_export.dblib_links; override: [DatabaseLinks] keys whose template value replaces the existing one."""
-    names = {t + "$": cols for t, cols in tables.items()}
+    names = {t + "$": [c for c in cols if not _CUT.search(c)] for t, cols in tables.items()}
     tmpl = dblib_links(last_table=next(iter(names), ""), **links)
     if not existing:
         L = list(tmpl)
@@ -502,9 +508,19 @@ def dblib_update(existing, tables, links, override=()):
         elif k in override and have[k] != v:
             db[1] = [f"{k}={v}" if ln.split("=", 1)[0] == k else ln for ln in db[1]]
     num = lambda s, p: int(s[0][len(p):]) if s[0].startswith(p) and s[0][len(p):].isdigit() else None
+    before = len(secs)
     secs, names = _same_tables(secs, names, num)
     tabs = {_kv(s[1]).get("TableName") for s in secs if num(s, "Table") is not None}
-    fmaps = {_kv(s[1]).get("Options", "").split("|", 1)[0].lower() for s in secs if num(s, "FieldMap") is not None}
+    fmaps, cut = {}, set()                    # a map its heading cuts, and a second one of a column in another case, go (older
+    for s in secs:                            # versions wrote them)
+        if num(s, "FieldMap") is not None and (f := _options(s[1]).get("FieldName")):
+            if fmaps.setdefault(f.lower(), f) != f or _CUT.search(f):
+                cut.add(id(s))
+    secs = [s for s in secs if id(s) not in cut]
+    if len(secs) < before:                    # [Table1].. and [FieldMap1].. stay numbered without gaps
+        for p in ("Table", "FieldMap"):
+            for i, s in enumerate((s for s in secs if num(s, p) is not None), 1):
+                s[0] = f"{p}{i}"
     ti = max([num(s, "Table") or 0 for s in secs] + [0])
     fi = max([num(s, "FieldMap") or 0 for s in secs] + [0])
     last_t = max([k for k, s in enumerate(secs) if num(s, "Table") is not None] + [secs.index(db)])
@@ -515,12 +531,12 @@ def dblib_update(existing, tables, links, override=()):
             sec = table_section(ti, tn)
             new_t.append([sec[0][1:-1], sec[1:]])
         for c in cols:
-            if f"FieldName={tn}.{c}".lower() not in fmaps:
+            if f"{tn}.{c}".lower() not in fmaps:
                 fi += 1
                 sec = fieldmap_section(fi, tn, c)
                 new_f.append([sec[0][1:-1], sec[1:]])
     secs = secs[:last_t + 1] + new_t + secs[last_t + 1:] + new_f
-    return "".join(f"[{n}]\r\n" + "".join(ln + "\r\n" for ln in body) for n, body in secs)
+    return "".join(f"[{n}]\r\n" + "".join(ln.replace("\n", "\r\n") + "\r\n" for ln in body) for n, body in secs)
 
 
 def check_existing_dblib(lib, fname, name):
@@ -1600,7 +1616,9 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         put(STATE, data=st_bytes(st))
     elif not dry_run and statef.exists() and statef.read_bytes() != st_bytes(st):
         FS.write_bytes_atomic(statef, st_bytes(st))     # (the run is finished: the record it began with, again)
-    if yours := _yours({t: v for t, v in (book.twins if book is not None else {}).items() if t in old}, clash, stays, tied):
+    if yours := _yours({t: v for t, v in (book.twins if book is not None else {}).items() if t in old}, clash, stays, tied) + [
+            f"the .DbLib cannot name a column with a line break or a '|' in its heading, so Altium does not get {_some([repr(c) for c in cs])} "
+            f"of the sheet {t}: rename them if you want them there" for t, (h, _) in tables.items() if (cs := [c for c in h if _CUT.search(c)])]:
         out["warning"] = "; ".join(filter(None, [out.get("warning"), *yours]))
     out["svn_url"] = url
     out["kept_edits"] = sorted({n for r in results for n in r["detail"].split("; ") if n.endswith(AN.EDITED_NOTE)})
@@ -1624,8 +1642,8 @@ def _yours(twins, clash, stays, tied):
     (review of 2026-12-22). twins {sheet: [(theirs, ecadlib's)]}; clash {(sheet, theirs): ecadlib's}; stays {(sheet,
     column, part): (what is there, what the plan says)}; tied {part: (its sheet, its category's, how to make that one, why its row
     stays)}."""
-    out = [f"the sheet {t} has your column {c!r} and ecadlib's {n!r}: Altium does not tell them apart and reads only the left one. "
-           "Rename yours and sync again" for t, cs in twins.items() for c, n in cs]
+    out = [f"the sheet {t} has the columns {n!r} and {c!r}: Altium does not tell them apart and reads only the left one. ecadlib keeps {n!r} "
+           f"up to date: rename {c!r} if it is yours (delete it if an older ecadlib wrote it) and sync again" for t, cs in twins.items() for c, n in cs]
     out += [f"the sheet {t} has your column {c!r}, and Altium does not tell that name from {n!r}, which ecadlib writes. Your column is left as it "
             f"is and {n!r} is not written: rename yours (or call it {n!r}, if ecadlib is to fill it) and sync again" for (t, c), n in clash.items()]
     cols = {}

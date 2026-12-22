@@ -734,6 +734,36 @@ def test_a_bar_or_a_line_break_in_a_category_does_not_damage_the_dblib(tmp_path)
             assert dict(p.split("=", 1) for p in S._kv(b)["Options"].split("|"))["TableNameOnly"] in ("Caps_ceramic$", "Res_thin$"), b
 
 
+@lite
+def test_r6_a_heading_with_a_line_break_or_a_bar_does_not_cut_the_dblib_and_a_cut_one_heals(tmp_path):
+    from ecadlib import altium_export as X
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    S.sync(_plan(d, [R1(), CAP()]), lib)
+    ini = lambda: (lib / "ecadlib.DbLib").read_bytes().decode()
+    clean = ini()
+    _edit(lib, _add_column("Resistors", "Lead time\n(weeks)", [12]))
+    _edit(lib, _add_column("Resistors", "Min|Max", [3]))
+    for i in range(3):
+        out = S.sync(_plan(d, [R1(), CAP()]), lib)
+        assert ini() == clean and all(w in out["warning"] for w in ("Lead time", "Min|Max", "sheet Resistors")), out
+    assert out["written"] == [] and _column(lib, "Resistors", "Min|Max") == [3], out
+    # what older versions left: two more maps per sync for these headings, a category cut in two, a column mapped twice
+    fm = clean.count("[FieldMap")
+    older = [ln for i, c in enumerate(["Lead time\n(weeks)", "Min|Max"] * 3 + ["VALUE"], fm + 1) for ln in X.fieldmap_section(i, "Resistors$", c)]
+    bad = clean.replace("Capacitors$", "Caps\nceramic$") + "\r\n".join(older).replace("\n(", "\r\n(") + "\r\n"
+    bad = bad.replace("FieldNameOnly=Comment|FieldType=1|ParameterName=Comment|", "FieldNameOnly=Comment|FieldType=1|ParameterName=Mine|")
+    (lib / "ecadlib.DbLib").write_bytes(bad.encode())
+    S.sync(_plan(d, [R1(), dict(CAP(), folder="Components/Caps\nceramic")]), lib)
+    got = ini()
+    assert "\nceramic" not in got and "weeks" not in got and "Min|" not in got and got.count("TableName=Caps_ceramic$") == 1, got
+    maps = [S._options(b) for n, b in S._sections(got) if n.startswith("FieldMap")]
+    names = [m["FieldName"].casefold() for m in maps]
+    assert len(names) == len(set(names)) and {m["TableNameOnly"] for m in maps} == {"Resistors$", "Capacitors$", "Caps_ceramic$"}, names
+    assert got.count("ParameterName=Mine|") == 2, "what was set in Altium's editor stays"
+    assert [n for n, _ in S._sections(got) if n.startswith("FieldMap")] == [f"FieldMap{i + 1}" for i in range(len(maps))]
+
+
 # ---------------------------------------------------------------- X4: a run stopped anywhere is continued by the next
 class _Stop(BaseException):
     """The run is over here: killed, the window closed, the disk full."""
