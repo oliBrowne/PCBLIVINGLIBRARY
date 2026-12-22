@@ -793,6 +793,7 @@ a minor release may change command-line options and file formats.
 - `Q-ty` and `Q'ty` are read as the quantity, and `~` (KiCad's empty datasheet) as an empty cell. Parts were held as "described
   differently" because of them.
 - A value read from a description keeps its watts: "SMD RES 10K-1%-1/16W" gives 10K-1%-1/16W. Before, it gave 10K-1%-1.
+- A description that names another part of the board ("same part as R18/R19", "CH2 shunt (as R2)") is not read as 0.18 or 0.2 ohm.
 - 10nH on a coil whose number says 10 uH is held (SRN4018-100M). So is a mounting hole, fiducial or test point whose Value
   names another size than its footprint: M3 on `MountingHole_2.2mm_M2`.
 - `NC` behind a resistor's, capacitor's or coil's value ("10uF / 25V NC") is no part of the value.
