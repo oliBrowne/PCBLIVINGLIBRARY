@@ -7,6 +7,17 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Changed
+
+- **The website shows what really happens.** The front page now has the numbers of the 21 December live run (81 of 110
+  parts right, 4 built wrong and held, nearly every part a model draws waiting for a person) and of the replay of a
+  998-line BOM (727 ready), what a datasheet read cost in the December runs (44 cents a part with Claude Opus 5.5, 23
+  with Sonnet 5.6) and the order ecadlib looks for parts in. The Altium and KiCad walkthrough shows ecadlib's own words,
+  the price, the hold and the release by a person. [docs/benchmark.md](docs/benchmark.md) lists every miss of both live
+  runs, and neither the front page nor the README gives the internal test's 95 of 110 any more. The privacy page and
+  PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in crash
+  reports that only version 0.4.1 has.
+
 ### Fixed
 
 - **110-part benchmark: six parts of the Opus 5.6 stand-in read now come out right (all still held for a person).** BTS6143D
@@ -22,6 +33,11 @@ a minor release may change command-line options and file formats.
   note must name pad or copper size and the admission in one clause. 1.3 and 4.58 mm are no longer sent back as "not a
   standard pitch".
 
+
+- **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
+  page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
+  moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and
+  the faint grey text of the first screen can be read.
 - A right read of a part whose exposed pad is marked Do Not Connect (LTC2942-1) is no longer called incomplete for the
   pin the symbol leaves out on purpose: it asked for another read, which costs money with an API key. A pad named for a
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
@@ -261,6 +277,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Saved datasheet answers survive an update.** Upgrading from 0.4.1 would have asked for (and billed) every datasheet
+  read again: the 12 December change to the reading instructions (#405) left only the answers from before 30 October
+  recognised. Every version whose answers still count is now listed (`datasheet.SCHEMA_HISTORY`), for paid reads and for
+  your assistant's, and a test fails when the instructions change and the new version is not added.
 - **A do-not-fit line gets a free read from your assistant** (#440). A line at quantity 0 skipped the datasheet read so
   no paid read was spent on it, which also skipped your assistant's free read: the ESP32-C3FH4 at quantity 0 was told
   a read would be listed and none ever was. A paid reader still skips it. A password-protected PDF handed to

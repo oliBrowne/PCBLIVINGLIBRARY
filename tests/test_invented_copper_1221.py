@@ -60,3 +60,9 @@ def test_clause_rule_catches_plain_admissions():
               "Pad copper diameters (2.6 mm for the 1.6 mm holes) are chosen here; the datasheet gives only hole sizes",
               "2.6 mm pad diameter is a chosen value, not from Neutrik"):
         assert D.COPPER_ADMITTED.search(n), n
+
+
+def test_a_comma_inside_brackets_does_not_hide_the_admission():
+    from ecadlib import datasheet as D
+    n = "Pad copper diameters (2.6 mm for the 1.6 mm holes, 2.2 mm for the 1.2 mm hole) are chosen here; the datasheet gives only hole sizes"
+    assert D.COPPER_ADMITTED.search(n)
