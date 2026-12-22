@@ -1,6 +1,9 @@
 """Code audit 2026-12-21, group altium-copper: what reaches the Altium and KiCad library is the copper, the paste and the
 pins that were checked, and one held part does not block a whole delivery.
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_altium_copper"""
+import contextlib
+import io
+import json
 import math
 
 from ecadlib import altium_lib as AL, copper_map as CM, kicad_import as K, parity as PY, sexpr
@@ -200,3 +203,130 @@ def test_shape_offset_moves_the_whole_shape(tmp_path):
     lay = '(layers "F.Cu" "F.Paste" "F.Mask")'
     a, cells = _shape(tmp_path, f'(pad "1" smd trapezoid (at 0 0 90) (size 1 1) (rect_delta 0.2 0) (drill (offset 2 0)) {lay})')
     assert (2000, 1800) in cells and (2000, 2000) not in cells and abs(a - 1) < 0.02      # 2 mm along the turned pad's own x: up
+
+
+# ---------------------------------------------------------------- X1: a held part without a name does not block a delivery
+_BOM = "Designator,Qty,Value,Footprint,Manufacturer,MPN,Description\nR1,1,10k,0603,Yageo,RC0603FR-0710KL,RES 10k 1% 0603\n"
+# what the librarian writes for a BOM row that names nothing (a cost line, the bare board): 15 of 586 real plans hold one
+_NAMELESS = {"name": "", "folder": "Components/ICs", "description": "", "comment": "", "parameters": [], "status": "held",
+             "symbol": {"ref": "", "file": None}, "footprint": {"ref": "Manufacturing cost  (PCB)", "file": None},
+             "source": {"symbol": None, "footprint": None}, "field_sources": {}, "verify": [], "librarian": {},
+             "hold_reasons": ["files: no symbol model (.SchLib)", "files: no footprint model (.PcbLib)"]}
+_GOOD, _WS = "RES-0603-10k", "https://t.365.altium.com"
+
+
+def _nameless_plan(tmp_path, monkeypatch, *more):
+    """A plan the librarian made (one good resistor), with `more` entries in front of its own."""
+    from ecadlib import librarian as L
+    monkeypatch.setenv("ECADLIB_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("KICAD_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("NEXAR_TOKEN", "t")
+    (tmp_path / "bom.csv").write_text(_BOM)
+    items = L.run(tmp_path / "bom.csv", out=tmp_path / "lib", sources=["standard"], offline=True, cache=tmp_path / "cache", log=lambda *a, **k: None)
+    assert [(i["name"], i["status"]) for i in items] == [(_GOOD, "ready")], items
+    plan = tmp_path / "lib" / "plan.json"
+    plan.write_text(json.dumps([dict(m) for m in more] + json.loads(plan.read_text())))
+    return plan
+
+
+def _run(*argv):
+    from ecadlib import cli
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        try:
+            code = cli.main([str(a) for a in argv]) or 0
+        except SystemExit as e:
+            code = e.code if isinstance(e.code, int) else 1 if e.code else 0
+            out.write(str(e.code or ""))
+    return code, out.getvalue()
+
+
+def _publishers(plan, out, monkeypatch):
+    """{publisher: (its command, the file that shows what was delivered)}, every one that checks the plan the same way."""
+    from ecadlib import altium365 as A
+    from tests.test_change_control import FakeA365
+    monkeypatch.setattr(A, "Nexar", type("Nx", (FakeA365,), {"__init__": lambda self, token=None: FakeA365.__init__(self)}))
+    c = ("--offline", "--cache", out / "c")
+    return {"kicad-export": (("kicad-export", plan, "-o", out / "k", "--name", "L", *c), out / "k" / "L.kicad_sym"),
+            "kicad-pcm": (("kicad-pcm", plan, "-o", out / "m", *c), out / "m"),
+            "kicad-dblib": (("kicad-dblib", plan, "-o", out / "kd", *c), out / "kd"),
+            "dblib-sync": (("dblib-sync", plan, "--to", out / "d"), out / "d" / "ecadlib.csv"),
+            "altium-pkg": (("altium-pkg", plan, "-o", out / "p"), out / "p" / "ecadlib.csv"),
+            "altium365": (("altium365", "push", plan, "--workspace", _WS, "-o", out / "r.json"), out / "r.json"),
+            "export-parts": (("export-parts", plan, "-o", out / "parts.csv"), out / "parts.csv")}
+
+
+def _delivered(f):
+    files = [f] if f.is_file() else [p for p in f.rglob("*") if p.is_file()] if f.is_dir() else []
+    return any(_GOOD.encode() in p.read_bytes() or p.suffix == ".zip" for p in files)
+
+
+@lite
+def test_a_held_part_without_a_name_is_set_aside_and_the_rest_is_delivered(tmp_path, monkeypatch):
+    plan = _nameless_plan(tmp_path, monkeypatch, _NAMELESS, dict(_NAMELESS, name="  ", description="PCBA; BeagleBadge"))
+    for name, (argv, f) in _publishers(plan, tmp_path / "out", monkeypatch).items():
+        code, text = _run(*argv)
+        assert code == 0 and _delivered(f), (name, code, text)
+        assert "plan entry #1 has no name" in text and "Manufacturing cost" in text and "plan entry #2 has no name" in text, (name, text)
+        assert [i["name"] for i in json.loads(plan.read_text())] == ["", "  ", _GOOD], name      # the plan keeps them
+
+
+@lite
+def test_a_ready_part_without_a_name_still_stops_every_publisher(tmp_path, monkeypatch):
+    plan = _nameless_plan(tmp_path, monkeypatch, dict(_NAMELESS, status="ready", hold_reasons=[]))
+    for name, (argv, f) in _publishers(plan, tmp_path / "out", monkeypatch).items():
+        code, text = _run(*argv)
+        assert code == 2 and "entry #1 is not a part" in text and "internal error" not in text and not _delivered(f), (name, code, text)
+    for extra in ((), ("--dry-run",)):
+        assert _run("dblib-sync", plan, "--to", tmp_path / "d2", *extra)[0] == 2 and not (tmp_path / "d2").exists()
+        assert _run("altium365", "push", plan, "--workspace", _WS, "-o", tmp_path / "r2.json", *extra)[0] == 2
+    assert _run("release-check", plan)[0] == 2
+
+
+@lite
+def test_what_follows_a_delivery_works_with_a_nameless_part_in_the_plan(tmp_path, monkeypatch):
+    """The install into KiCad, the package of a library folder, Altium's own rebuild, the dry runs and the release check."""
+    from tests.test_kicad_install import FP9, SYM10, _cfg, _names
+    plan = _nameless_plan(tmp_path, monkeypatch, _NAMELESS)
+    cfg = _cfg(tmp_path / "cfg", "9.0", SYM10, FP9, {})
+    code, text = _run("kicad-export", plan, "-o", tmp_path / "k", "--name", "L", "--offline", "--cache", tmp_path / "c", "--install")
+    assert code == 0 and "L" in dict(_names(cfg / "sym-lib-table")) and _GOOD in (tmp_path / "k" / "L.kicad_sym").read_text(), text
+    assert _run("kicad-install", tmp_path / "k", "--name", "L")[0] == 0
+    code, text = _run("dblib-sync", plan, "--to", tmp_path / "d", "--dry-run")
+    assert code == 0 and "has no name" in text and _GOOD in text and not (tmp_path / "d").exists(), text
+    assert _run("dblib-sync", plan, "--to", tmp_path / "d")[0] == 0
+    assert _run("altium-native", "write", tmp_path / "d")[0] == 0
+    code, text = _run("altium-pkg", tmp_path / "d", "-o", tmp_path / "p", "--plan", plan)
+    assert code == 0 and _delivered(tmp_path / "p"), text
+    code, text = _run("altium365", "push", plan, "--workspace", _WS, "-o", tmp_path / "r.json", "--dry-run")
+    assert code == 0 and [r["name"] for r in json.loads((tmp_path / "r.json").read_text()) if r["action"] == "release"] == [_GOOD], text
+    code, text = _run("release-check", plan)
+    after = json.loads(plan.read_text())
+    assert "is not a part" not in text and [(i["name"], i["status"]) for i in after] == [("", "held"), (_GOOD, "ready")], (code, text)
+
+
+@lite
+def test_a_settled_hand_edit_keeps_the_nameless_part_in_the_plan(tmp_path, monkeypatch):
+    plan = _nameless_plan(tmp_path, monkeypatch, _NAMELESS)
+    argv = ("kicad-export", plan, "-o", tmp_path / "k", "--name", "L", "--offline", "--cache", tmp_path / "c")
+    assert _run(*argv)[0] == 0
+    items = json.loads(plan.read_text())
+    next(p for p in items[1]["parameters"] if p["name"] == "Manufacturer Part Number")["value"] = "RC0603FR-0722KL"      # another part
+    plan.write_text(json.dumps(items))
+    code, text = _run(*argv)                                         # held for approval: the released revision is put back
+    after = json.loads(plan.read_text())
+    assert code == 1 and "change hold" in text and [i["name"] for i in after] == ["", _GOOD], (code, text)
+    assert "RC0603FR-0710KL" in json.dumps(after[1]["parameters"]), after
+
+
+@lite
+def test_a_plan_of_nameless_parts_only_empties_no_library(tmp_path, monkeypatch):
+    plan = _nameless_plan(tmp_path, monkeypatch, _NAMELESS)
+    k, d = ("kicad-export", plan, "-o", tmp_path / "k", "--name", "L", "--offline", "--cache", tmp_path / "c"), ("dblib-sync", plan, "--to", tmp_path / "d", "--prune")
+    assert _run(*k)[0] == 0 and _run(*d)[0] == 0
+    before = [f.read_bytes() for f in (tmp_path / "k" / "L.kicad_sym", tmp_path / "d" / "ecadlib.csv")]
+    plan.write_text(json.dumps([_NAMELESS]))
+    for argv in (k, d):
+        code, text = _run(*argv)
+        assert code == 2 and "no parts" in text, (code, text)
+    assert before == [f.read_bytes() for f in (tmp_path / "k" / "L.kicad_sym", tmp_path / "d" / "ecadlib.csv")]

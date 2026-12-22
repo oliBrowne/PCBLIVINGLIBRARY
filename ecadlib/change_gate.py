@@ -1308,6 +1308,10 @@ def publish_guard(plan, items, target, rules=None, user=None, log=None, base=Non
             held = m.split()[2] if m.startswith("  change hold") and len(m.split()) > 2 else None
             print(m + (f"\n    held for approval; the released revision is published (ecadlib part show {plan} {held})"
                        if held else ""), file=sys.stderr)
+    from .kicad_export import unnamed           # a held part without a name (a BOM row that names nothing): in no library
+    for _, said in unnamed(items, plan):
+        log(f"  {said}")
+    named = lambda it: str(it["name"]).strip()
     g = Guard(folder, "hand-edit", rules=rules, user=user, log=log, base=base or folder)
     try:                                       # under the library lock: parallel publishers settle one at a time
         g.hold_lock()
@@ -1325,12 +1329,12 @@ def publish_guard(plan, items, target, rules=None, user=None, log=None, base=Non
             if it["name"] in seen:
                 dups.add(id(it))
             seen.add(it["name"])
-        work = [it for it in items if it["name"] not in damaged]
+        work = [it for it in items if it["name"] not in damaged and named(it)]
         g.finish([it for it in work if id(it) not in dups])
         if save and plan.suffix.lower() == ".json" and json.dumps(items, sort_keys=True, default=str) != before:
             write_plan(plan, items, rules=rules)
         out = {}
-        for it in items:
+        for it in filter(named, items):
             if it["name"] in damaged:
                 out[it["name"]] = f"refused: {damaged[it['name']]}"
                 log(f"  change refuse {it['name']:<28} its ledger history is damaged, so it is not published: "
@@ -1382,8 +1386,8 @@ def settled_plan(plan, target, rules=None, log=None):
     keeps status held."""
     plan = Path(plan)
     items = json.loads(plan.read_text(encoding="utf-8"))
-    if not isinstance(items, list) or not all(isinstance(i, dict) and i.get("name") for i in items):
-        raise ValueError(f"{plan}: not a librarian plan (expected a list of parts, each with a name)")
+    from .kicad_export import check_plan
+    check_plan(items, plan, names_only=True)   # PlanError: some other JSON file, an entry that is no part
     publish_guard(plan, items, target, rules=rules, log=log)
     return items
 

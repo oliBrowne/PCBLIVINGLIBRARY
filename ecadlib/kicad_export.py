@@ -113,31 +113,54 @@ def held_if_old(it):
     return it
 
 
+def unnamed(items, plan):
+    """[(entry, a line that says so)]: the plan's entries without a name. The librarian keeps a BOM row that names nothing
+    (a cost line, the bare board) as a held part named "". No library can hold it, and it must not keep the other parts
+    from going out: a publisher leaves it out and says so (change_gate.publish_guard), plan.json keeps it. One that is
+    not held is PlanError: it would go out under no name."""
+    out = []
+    for k, it in enumerate(items, 1):
+        if str(it.get("name") or "").strip():
+            continue
+        if it.get("status") != "held":
+            raise PlanError(f"{plan}: entry #{k} is not a part (a part needs a \"name\")")
+        fp = it.get("footprint") if isinstance(it.get("footprint"), dict) else {}
+        row = [f"{what} {str(v).strip()[:60]!r}" for what, v in (("footprint", fp.get("ref")), ("description", it.get("description")))
+               if str(v or "").strip()]
+        out.append((it, f"plan entry #{k} has no name ({'its BOM row: ' + ', '.join(row) if row else 'its BOM row names nothing'}): "
+                        "held and left out, the other parts are not kept back by it. If it is a part, give that row a part "
+                        "number or a value and run the librarian again"))
+    return out
+
+
 def check_plan(items, plan, names_only=False):
     """A librarian plan: a list of part entries, each with a name and symbol / footprint / parameters of the right
     shape. Raises PlanError naming the entry and field at fault (a hand edit gone wrong), before anything is written.
-    names_only: only that it is a list of parts, each with a "name" (load_plan). A blank name is taken there: the
-    librarian and `altium365 plan` have written held parts named "" (a BOM row that names nothing), and the commands
-    that read a plan back (the re-run, approve status, parity, resolve list) must read what was written. A part with
-    a status only a removed feature wrote is held (held_if_old)."""
+    A blank name is taken on a held part only (unnamed: publishers leave it out).
+    names_only: only that it is a list of parts, each with a "name" (load_plan), blank or not: the librarian and
+    `altium365 plan` have written parts named "" (a BOM row that names nothing), and the commands that read a plan back
+    (the re-run, approve status, parity, resolve list) must read what was written. A part with a status only a
+    removed feature wrote is held (held_if_old)."""
     if not isinstance(items, list):
         raise PlanError(f"{plan}: not a librarian plan (expected a list of parts, got a JSON {type(items).__name__})")
     for k, it in enumerate(items, 1):
-        named = isinstance(it, dict) and isinstance(it.get("name"), (str, int, float)) and not isinstance(it["name"], bool)
-        if not named or not names_only and not str(it["name"]).strip():
+        if not (isinstance(it, dict) and isinstance(it.get("name"), (str, int, float)) and not isinstance(it["name"], bool)):
             raise PlanError(f"{plan}: entry #{k} is not a part (a part needs a \"name\")")
         held_if_old(it)
-        if names_only:
-            continue
+    if names_only:
+        return
+    unnamed(items, plan)
+    for k, it in enumerate(items, 1):
+        name = str(it["name"]).strip() or f"entry #{k}"
         for f in ("symbol", "footprint", "source", "change", "allow", "librarian", "release_check"):
             if (f in ("symbol", "footprint") or it.get(f) is not None) and not isinstance(it.get(f), dict):
-                raise PlanError(f"{plan}: {it['name']}: \"{f}\" must be an object")
+                raise PlanError(f"{plan}: {name}: \"{f}\" must be an object")
         par = it.get("parameters")
         if par is not None and not isinstance(par, list):
-            raise PlanError(f"{plan}: {it['name']}: \"parameters\" must be a list")
+            raise PlanError(f"{plan}: {name}: \"parameters\" must be a list")
         for j, p in enumerate(par or [], 1):
             if not isinstance(p, dict) or not str(p.get("name") or "").strip():
-                raise PlanError(f"{plan}: {it['name']}: parameter #{j} has no name")
+                raise PlanError(f"{plan}: {name}: parameter #{j} has no name")
 
 
 def _num(v):
@@ -1239,7 +1262,8 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
     except ValueError as e:
         raise PlanError(f"{plan}: not a librarian plan ({e})") from e
     check_plan(items, plan)                   # a wrong file ({}) or a broken entry: refused before anything is touched
-    if not items and ((out / f"{lib}.kicad_sym").is_file() or any((out / f"{lib}.pretty").glob("*.kicad_mod"))):
+    left = [said for _, said in unnamed(items, plan)]           # publish_guard takes them out of `items`
+    if len(left) == len(items) and ((out / f"{lib}.kicad_sym").is_file() or any((out / f"{lib}.pretty").glob("*.kicad_mod"))):
         raise PlanError(f"{plan} has no parts: exporting it would empty the library {lib} in {out}; nothing written "
                         f"(delete {lib}.kicad_sym and {lib}.pretty/ by hand if that is what you want)")
     from . import change_gate as CG          # change control (#105): a hand edit since the last writer is settled
@@ -1254,7 +1278,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
     out.mkdir(parents=True, exist_ok=True)
     pretty.mkdir(exist_ok=True)
     rep = {"plan": str(plan), "library": lib, "parts": [], "skipped": [], "footprints": {}, "models": {}, "errors": [], "kicad_content": False}
-    rep.update(warnings=[], written={}, change_control=True, kept=[])   # made with a ledger (a lost one fails closed)
+    rep.update(warnings=left, written={}, change_control=True, kept=[])   # made with a ledger (a lost one fails closed)
     rep["refused"] = sorted(refused)            # a part whose ledger history is damaged: left out (R-FX17-5)
     for k in rep["refused"]:
         why = refused[k][len("refused: "):]
