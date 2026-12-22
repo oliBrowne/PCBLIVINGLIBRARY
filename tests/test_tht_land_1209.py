@@ -492,9 +492,9 @@ def test_a_read_that_doubts_its_own_holes_pitch_or_housing_confirms_no_land(tmp_
     for note in KEPT:
         ok, st, run, _ = _adopt(tmp_path, monkeypatch, block([RING, PIN1]), review=[note])
         assert ok and run.fp, (note, st["tried"])
-    # (the reader itself writes those plausibility notes for a 5.08 or 7.62 mm read: they hold nothing here)
-    assert any("implausible" in r for r in T.read(_read(5.08))["needs_review"])
-    assert any("not a standard pitch" in r for r in T.read(_read(7.62))["needs_review"])
+    # (the reader itself wrote those plausibility notes for a 5.08 or 7.62 mm read until 2026-12-22: saved reads have them)
+    assert not any("implausible" in r or "not a standard pitch" in r for e in (5.08, 7.62)
+                   for r in T.read(_read(e))["needs_review"] if r.startswith(("pitch", "self-check: pitch")))
     lib = _lib(Connector_Phoenix_GMSTB=[GMSTBA2, GMSTBA2_762])
     lands = {f"Connector_Phoenix_GMSTB:{GMSTBA2}": _row(2, 7.5), f"Connector_Phoenix_GMSTB:{GMSTBA2_762}": _row(2, 7.62)}
     ok, st, run, _ = _adopt(tmp_path, monkeypatch, _read(7.62), lines=(["GMSTBA 2,5/ 2-G-7,62", "1766343"],),

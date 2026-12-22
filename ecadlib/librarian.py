@@ -4363,7 +4363,8 @@ class Run:
         if str(fp.get("source") or "").startswith(("kicad:", "standard:")) and fp.get("kicad_mod"):
             try:                                      # the land another source picked against this part's own read
                 clash = read_land_clash(res["spec"], (self.out / fp["kicad_mod"]).read_text(encoding="utf-8"),
-                                        str((st.get("maker_land_from") or fp).get("source")).split(":")[-1])
+                                        str((st.get("maker_land_from") or fp).get("source")).split(":")[-1],
+                                        printed_pitch(res))
             except Exception as e:                    # noqa: BLE001 -- a check that cannot run holds the part
                 clash = f"check: the read-against-land check could not run ({type(e).__name__}): check the part by hand"
             if clash and clash not in st["verify"]:
@@ -4569,6 +4570,9 @@ class Run:
             if odd:                                      # drawn passive: never silently
                 st["review"].append(f"symbol: {odd}")
                 notes.append(odd)
+            says = joins_said(res)                       # pins named only by number: the symbol says which are one contact
+            if says:
+                sym = dict(sym, description=f"{str(sym.get('description') or '').rstrip('. ')}; {says}".lstrip("; "))
             self.put_sym(st, AL.symbol_from_json(dict(sym, name=sym_name, footprint=fp_name), self.rules), f"datasheet:{url}",
                          notes, kicad_types=kicad_only_types(sym["pins"]))
             got.append("symbol")
@@ -4591,7 +4595,8 @@ class Run:
         self.kicad_land_confirmed(st, res)            # a KiCad land picked by name, checked against the read's land
         drawn = {}
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
-                                 plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None)
+                                 plain=two_contacts(res, res.get("cross_check"), self.pad_numbers(st)) or
+                                 (self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None))
         unmarked = checked and polarity_unmarked(st.get("symbol"), res, got)
         if unmarked:
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
@@ -4797,14 +4802,31 @@ def dip_read_clash(spec, kicad_text, built):
     return None
 
 
-def read_land_clash(spec, kicad_text, built):
+PITCH_RANGE = 0.2            # a printed pitch range wider than this share of its nominal names no one package
+
+
+def printed_pitch(res):
+    """(min, max) mm of the pitch the read's drawing prints, or None: both limits given round the nominal the read
+    used, no wider than PITCH_RANGE of it. Diodes prints SOT-23's lead spacing 1.78 / 1.83 / 2.05."""
+    v = (((res.get("sidecar") or {}).get("dimensions") or {}).get("pitch") or {}).get("mm") or {}
+    lo, nom, hi = (v.get(k) for k in ("min", "nom", "max"))
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
+    if not all(num(x) for x in (lo, nom, hi)) or not 0 < lo <= nom <= hi or hi - lo > PITCH_RANGE * nom or \
+            (res.get("spec") or {}).get("pitch") != nom:
+        return None
+    return lo, hi
+
+
+def read_land_clash(spec, kicad_text, built, pitch_range=None):
     """'footprint: ...' when a datasheet read of this part names a leaded or no-lead package whose pin count, pitch,
     lead span, body or exposed pad the land built from another source (a KiCad or table land picked by the part search's package or the BOM)
     does not have: a part search that names the wrong package of a family (an MSOP-8 listing on a SOIC-8 part, SC-70-5
     on a SOT-23-5 one) builds a land the datasheet itself says is not this part's (built-wrong hunt 2026-12-06). The
     read is not trusted to build; it only stops a land it contradicts. A read with no such numbers, or a land with no
     rows of pads to measure, says nothing. A read that is a pad table is compared only with a plain DIP land
-    (dip_read_clash)."""
+    (dip_read_clash). pitch_range: printed_pitch(res): a three-lead land whose pitch lies inside the drawing's own
+    printed limits is not contradicted by its nominal (Diodes' SOT-23, 1.78 to 2.05 with 1.83 typical, on the 1.9 mm
+    land: DMG3415U 2026-12-22); an SC-70's 1.3 mm lies in no SOT-23's limits."""
     from . import sexpr as SX
     dip = dip_read_clash(spec, kicad_text, built)     # a through-hole pad table against a plain DIP land
     if dip:
@@ -4851,7 +4873,9 @@ def read_land_clash(spec, kicad_text, built):
         # a three-lead package (SOT-23, SC-70) has two leads on one side, two pitches apart: either reading of its
         # pitch ('e' 0.95 or 'e1' 1.9) fits a SOT-23 land, and neither an SC-70's 1.3 mm
         fits = [pitch[0]] + ([2 * pitch[0], pitch[0] / 2] if len(nums) == 3 else [])
-        if all(abs(have - p) > max(0.03, 0.03 * p) for p in fits):
+        within = pitch_range and len(nums) == 3 and any(pitch_range[0] * k <= have <= pitch_range[1] * k
+                                                        for k in (1, 2, 0.5))
+        if not within and all(abs(have - p) > max(0.03, 0.03 * p) for p in fits):
             return say(f"a {pitch[0]:g} mm pitch (the land's is {have:g} mm)")
     span, foot = c.get("lead_span"), c.get("terminal_length")
     if c["package_type"] == "gullwing" and span and foot:
@@ -5260,7 +5284,63 @@ def read_joins(res):
                      str(r))
         if m:
             out += [[n.strip() for n in g.split(",")] for g in m.group(1).split("; ")]
-    return out
+    return out or noted_joins(res)
+
+
+NOTED_JOIN = re.compile(r"(?<![\w.])(\d{1,2})\s*(?:-|\u2013|/|&|and)\s*(\d{1,2})\s+(?:are\s+)?(?:internally\s+|permanently\s+)?"
+                        r"(?:connected|joined)(?:\s+(?:together|internally))?(?!\s*(?:when|while|if|on\b|by|through|via|to\b))", re.I)
+
+
+def noted_joins(res):
+    """A switch read's joined contacts where only its notes say them ("Schematic: pins 1-2 are connected together,
+    pins 3-4 connected together": PTS645) -> [[pad, ...]] or []. Taken only when the notes name exactly two separate
+    pairs that are together every pin of the read, all named by number; a pair closed 'when' something happens is a
+    contact, not a join. It is only ever compared with KiCad's own numbering of the land (grouped_lands_agree), never
+    used to build."""
+    pins = [(str(q.get("num")), str(q.get("name") or "").strip()) for q in (res.get("symbol") or {}).get("pins") or ()]
+    if len(pins) != 4 or any(nm not in ("", "~", n) for n, nm in pins):
+        return []
+    text = " ; ".join(str(x) for x in (res.get("sidecar") or {}).get("notes") or ())
+    got = {frozenset(m.groups()) for m in NOTED_JOIN.finditer(text)}
+    if len(got) != 2 or any(len(g) != 2 for g in got) or set().union(*got) != {n for n, _ in pins}:
+        return []
+    return sorted(sorted(g, key=int) for g in got)
+
+
+def joins_said(res):
+    """'pins 1 and 2 are one contact, 3 and 4 the other' for a numbers-only symbol whose read joins its pins in two
+    groups, else '': two pins of one contact look like two contacts in a symbol of bare numbers."""
+    pins = [(str(q.get("num")), str(q.get("name") or "").strip()) for q in (res.get("symbol") or {}).get("pins") or ()]
+    joins = read_joins(res)
+    if len(joins) != 2 or any(nm not in ("", "~", n) for n, nm in pins) or \
+            sorted(n for g in joins for n in g) != sorted(n for n, _ in pins):
+        return ""
+    a, b = (" and ".join(g) if len(g) < 3 else ", ".join(g[:-1]) + " and " + g[-1] for g in joins)
+    return f"pins {a} are one contact, {b} the other"
+
+
+def two_contacts(res, cc, pads):
+    """A switch's numbers-only symbol whose pin numbers are proved -> the reason, or None. Its pins have no names, so
+    the PDF's text cannot confirm them, and a switch is numbered by rows (1 2 over 3 4), which the pinout drawing's
+    ring rule refuses. What could be wrong on the board is which pads are one contact, and an independent source
+    settles that: KiCad's own switch land for the part's series is the read's land pad for pad AND its pad numbers
+    join exactly the pads the read says are joined (grouped_lands_agree, recorded by series_land_check as 'joins').
+    Refused unless the joins make exactly two contacts of two pins or more that are together every pin (a changeover
+    or a two-pole switch has more, a lamp's pins stand alone), every pin is named by its number only, and the
+    symbol's numbers are exactly the land's pads (pads: its numbered pads, 'MP' aside)."""
+    pins = [(str(q.get("num")), str(q.get("name") or "").strip()) for q in (res.get("symbol") or {}).get("pins") or ()]
+    nums = [n for n, _ in pins]
+    if len(nums) < 4 or len(set(nums)) != len(nums) or any(nm not in ("", "~", n) for n, nm in pins) or \
+            {str(p) for p in pads or ()} - {"MP"} != set(nums):
+        return None
+    for c in (cc or {}).get("checks") or ():
+        joins = c.get("joins") if c.get("status") == "agreed" and c.get("source") == "kicad land" else None
+        if not joins or not re.match(r"KiCad's Button_Switch_\w+:", str(c.get("against"))):
+            continue
+        if len(joins) == 2 and all(len(g) > 1 for g in joins) and sorted(n for g in joins for n in g) == sorted(nums):
+            return (f"the symbol names each pin only by its own number, and {c['against']} numbers the pads "
+                    f"{' and '.join(','.join(g) for g in joins)} as the two contacts, as the datasheet read does")
+    return None
 
 
 def printed_series(text, word):
@@ -5296,13 +5376,14 @@ def series_land_check(cc, built, lands, groups=None):
         return None
     for ref, text, *why in lands:
         same, how = read_land_agrees(built, text, groups)
+        joined = same and not lands_agree(built, text, holes=True)[0]   # agreed by the pads KiCad's numbers join
         if same and not str(ref).startswith("Inductor_SMD:") and "device package" not in str(why[0] if why else "") \
                 and lands_agree(built, text)[0]:      # (not grouped_lands_agree's: other pad numbers, turns asked there)
             same = housed_alike(built, text)[0]
         if same:
             rec = {"source": "kicad land", "against": f"KiCad's {ref} ({why[0] if why else 'named after the MPN series'})",
                    "status": "agreed", "compared": ["land"], "agreed": ["pads"], "disagreed": [], "not_compared": [],
-                   "how": how}
+                   "how": how, **({"joins": sorted([str(n) for n in g] for g in groups if len(g) > 1)} if joined else {})}
             out = {k: v for k, v in cc.items() if k not in ("uncompared", "unresolved", "pads")}
             out.update(status="agreed", checks=list(cc.get("checks") or []) + [rec])
             return out, ref, how

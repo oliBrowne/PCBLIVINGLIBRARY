@@ -747,6 +747,14 @@ def _unit_rows_table(pg):
     return None
 
 
+CASE_NUMBER = re.compile(r"\bCASE\s+(?:OUTLINE\s+)?(\d{2,4}[A-Z]{0,2})(?![A-Za-z0-9])")
+
+
+def case_numbers(text):
+    """The outline ('CASE 846B-03', 'CASE 489AA') numbers a page prints: onsemi heads each drawing with one."""
+    return sorted(set(CASE_NUMBER.findall(str(text or ""))))
+
+
 def dim_tables(data, pages, texts=None):
     """Dimension tables on these pages (1-based), read by column: [{"page", "unit", "rows"}]; [] without pdfplumber,
     or when none is found (TI and ADI print the numbers on the drawing itself, so the model reads those)."""
@@ -769,7 +777,9 @@ def dim_tables(data, pages, texts=None):
                 found = [t for t in (_dim_table(tb, page_unit) for tb in pg.extract_tables() or []) if t]
                 if not found and re.search(r"^Unit\b", txt, re.M):
                     found = [t for t in [_unit_rows_table(pg)] if t]
-                out += [dict(t, page=p) for t in found]
+                cases = {q: case_numbers(texts[q - 1]) for q in (p - 1, p, p + 1) if texts and 1 <= q <= len(texts)}
+                cases = {q: c for q, c in cases.items() if c}
+                out += [dict(t, page=p, **({"cases": cases} if cases else {})) for t in found]
     except Exception:                                 # a PDF pdfminer cannot read: the model's reading stands alone
         return []
     return out
