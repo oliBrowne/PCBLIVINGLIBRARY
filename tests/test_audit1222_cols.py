@@ -161,6 +161,9 @@ def test_a_power_the_resistor_does_not_have_is_held():
                                ("10k", "R_0402_1005Metric", "R1/4W")):
         assert not _asks("R", value, land=land, Power=power), (land, power)
     assert not _asks("R", "10k", land=R, desc="Series resistor for the 5W LED") and _asks("R", "10k", land=R, desc="RES 10K 5W 5%")
+    for desc in ("5W LED", "3 W white LED", "2W speaker", "10W-LED string"):                 # the watts of what the resistor serves
+        assert not _asks("R", "10k", "RC0603FR-0710KL", land=R, desc=desc), desc
+    assert _asks("R", "10k", "RC0603FR-0710KL", land=R, desc="1W resistor, LED")
 
 
 @lite

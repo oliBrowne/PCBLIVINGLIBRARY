@@ -232,7 +232,8 @@ _VOLT_HEADER = r"volt\w*|\w*spannung|tension\w*|^(?:(?:max|min|rated|nom|work\w*
 _WATT_HEADER = (r"^(?:(?:max|min|rated|nom\w*) ?)?(?:power|pwr|watt\w*|p(?= m? ?w$)|\w*leistung|puissance|potencia|potenza)"
                 r"(?: (?:rat\w+|diss\w*|max|nom\w*|m|m?w|watts?))*$")                      # (not 'Power supply', 'Low power')
 _RATING_HEADER = re.compile(rf"(?<![a-z])(?:{_VOLT_HEADER}|{_WATT_HEADER}|rating|rated|tol|toler\w*|dielectric|temp\w* (?:char|coef)\w*|tempco)(?![a-z])")
-_WATTS = re.compile(r"(?i)(?<![A-Za-z\d.,])(?<!\d/)(?<!\d/ )(?:(\d+) ?[/\u2044] ?)?(\d+(?:[.,]\d+)?) ?(m?)W(?:atts?)?(?![\w/])")   # 1/4W, 250 mW, 10/2.4W
+_WATTS = re.compile(r"(?i)(?<![A-Za-z\d.,])(?<!\d/)(?<!\d/ )(?:(\d+) ?[/\u2044] ?)?(\d+(?:[.,]\d+)?) ?(m?)W(?:atts?)?(?![\w/])"   # 1/4W, 250 mW, 10/2.4W
+                    r"(?![ -]?(?:(?:power|white|red|green|blue|rgb|uv|ir) )?(?:leds?|lamps?|lasers?|motors?|speakers?|amp(?:lifier)?s?|heaters?|loads?|chargers?|suppl(?:y|ies)|psu)\b)")   # '5W LED': the LED's
 # the watts of a chip resistor by its size: an ordinary one, the best film chip sold, the best of all (metal strip, made
 # below 1 ohm, and ceramics of their own). An 0402 is sold as 1/16 W and as 0.1 W, and lists mix the two: 0.1
 CHIP_WATTS = {"0201": (.05, .1, .2), "0402": (.1, .25, .5), "0603": (.1, .4, 1), "0805": (.125, .65, 1.5), "1206": (.25, 1, 3),
