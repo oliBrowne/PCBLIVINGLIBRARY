@@ -804,8 +804,6 @@ a minor release may change command-line options and file formats.
   not ask for one.
 - `parity pair` says which file is the wrong kind when a symbol library is given for a footprint library.
 
-- Two agreeing reads no longer release a footprint when the BOM, the part search or the maker's ordering code names
-  another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
   (the file with its key was gone before the old server was). The key now stays in place through the move.
 
