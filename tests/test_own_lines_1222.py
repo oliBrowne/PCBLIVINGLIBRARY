@@ -191,10 +191,13 @@ def test_a_value_read_from_a_description_is_not_cut_at_the_slash_of_its_watts(tm
 def test_another_parts_designator_in_a_description_is_no_value(tmp_path):
     """'same part as R18/R19' was read as 0.18 and 0.19 ohm, now that every line of a part is compared; 'SHUNT R10 1%' is 0.1 ohm."""
     from ecadlib.altium_export import description_values as values
-    for words in ("same part as R18/R19", "CH2 shunt (as R2)", "RES, see R4, R5 and R6", "sense resistor across the R12", "resistor in series with R7-R9"):
+    for words in ("same part as R18/R19", "CH2 shunt (as R2)", "RES, see R4, R5 and R6", "sense resistor across the R12", "resistor in series with R7-R9",
+                  "dropper from 15V_ISO (with R75 470R)", "current sense resistor with R5 (7 mOhm)", "EN divider, with R14 47k bottom"):
         assert not values(words, "Resistors", loose=True), (words, values(words, "Resistors", loose=True))
-    for words, want in (("SHUNT R10 1% 2512", 0.1), ("shunt of R010", 0.01), ("RES R47, as R12", 0.47), ("RES 10K as R2", 1e4), ("10 k with R12", 1e4)):
+    for words, want in (("SHUNT R10 1% 2512", 0.1), ("shunt of R010", 0.01), ("RES R47, as R12", 0.47), ("RES 10K as R2", 1e4), ("10 k with R12", 1e4),
+                        ("100k top, with R14 47k bottom", 1e5), ("RES same as R2, 10k 1%", 1e4), ("resistor for R2 10k 1%", 1e4)):
         assert [float(v) for _, v in values(words, "Resistors", loose=True)] == [want], (words, values(words, "Resistors", loose=True))
+    assert not values("in parallel with C12 10uF", "Capacitors", loose=True) and len(values("CAP 100nF, in parallel with C12 10uF", "Capacitors")) == 1
     head = "Designator,Value,Footprint,Description,MPN"
     item, = _run(tmp_path / "a", head, "R2,100R,R_0805_2012Metric,CH1 shunt,RT0805BRD07100RL",
                  "R4,100R,R_0805_2012Metric,CH2 shunt (as R2),RT0805BRD07100RL").values()

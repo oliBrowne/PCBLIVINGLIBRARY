@@ -93,9 +93,11 @@ _SPELLED = [(re.compile(rf"(?i)(?<=\d)\s*-?\s*(?:{word})(?![a-z])"), unit) for w
 _CAP_CODE = re.compile(r"(?i)(?<![\w-])((?:(?:CAP(?:ACITORS?)?|CER(?:AMIC)?|MLCC|SM[DT]|CHIP|\d{4}|[XYZ]\d[A-Z]|C0G|NP0|\d+V)[\s,]+)+)(\d{2}[1-7])"
                        r"(?=\s*(?:$|[,;/)]|\d|[XYZ]\d|C0G|NP0|SM[DT]|[JKM]\b))")
 _ODD_OHMS = re.compile(r"(?i)\d+(?:\.\d+)?(?:m?r|e)|\d+r\d+")         # '22r', '0.1r', '20mR', '22E', '4r7'
-# 'same part as R18/R19', 'CH2 shunt (as R2)', 'bypass across R12': other parts of the board, not 0.18 ohm ('SHUNT R10 1%' is one)
-_OTHER_PART = re.compile(r"(?i)(?<![\w-])(?:as|like|than|see|with|across|near|from|for|of|to|replac(?:es|ing))\s+(?:the\s+)?"
-                         r"R[1-9]\d{0,3}(?![\w.])(?:\s*(?:[/,&+-]|and|or|to)\s*R[1-9]\d{0,3}(?![\w.]))*")
+# 'same part as R18/R19', 'CH2 shunt (as R2)', 'dropper (with R75 470R)', 'across C12 10uF': other parts of the board and their
+# value, not 0.18 ohm ('SHUNT R10 1%' is one)
+_OTHER_PART = re.compile(r"(?i)(?<![\w-])(?:(as|like|for|replac(?:es|ing))|than|see|with|across|near|from|of|to)\s+(?:the\s+)?"
+                         r"(?:R|C|L|FB)[1-9]\d{0,3}(?![\w.])(?:\s*(?:[/,&+-]|and|or|to)\s*(?:R|C|L|FB)[1-9]\d{0,3}(?![\w.]))*"
+                         r"(?(1)|(?:\s*[=:(]?\s*\d+(?:[.,]\d+)?\s?(?:[km]?(?:r|ohms?|Ω)|k|[pnuµμm]?[fh])\d*(?![A-Za-z\d]))?)")
 
 
 def _numbers(desc, cat, loose=False):
