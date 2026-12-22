@@ -212,7 +212,7 @@ def test_an_order_number_among_symbol_names_is_kept_or_named(tmp_path):
 
 @lite
 def test_an_order_number_in_the_value_cell_is_the_part_number_or_is_named(tmp_path):
-    # 343 lines of 17 real BOMs have it there: held as "Manufacturer Part Number is empty", or released without the number
+    # 613 lines in 42 of 2,802 real files have it there: held as "Manufacturer Part Number is empty", or released without the number
     head = "Designator,Value,Footprint,MPN\n"
     got = _plan(tmp_path, head + "R1,RC0603FR-0722KL,R_0603_1608Metric,\nC1,0.1uF - CC0805KRX7R9BB104,C_0805_2012Metric,TBD\n"
                                  "C2,1uF,C_0603_1608Metric,\nD1,BAT54S,SOT-23,\n")
