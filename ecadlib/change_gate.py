@@ -1979,9 +1979,9 @@ class Claims:
         self.path, self.rel_to, self.section = Path(path), Path(rel_to), section
         # a file that is there and cannot be read is refused, not read as "nobody wrote anything here" (X9): the next
         # plan would replace another plan's library
-        from .fsutil import read_record
+        from .fsutil import read_state
         what = "ecadlib's record of which plan folder wrote what here"
-        self.raw = read_record(self.path, what) if self.path.is_file() else {}
+        self.raw = read_state(self.path, what) if self.path.is_file() else {}
         d = (self.raw.get(section) if section else self.raw) or {}
         if not isinstance(d, dict) or any(not isinstance(d.get(k) or {}, dict) for k in ("claims", "plans")):
             from .fsutil import StateError

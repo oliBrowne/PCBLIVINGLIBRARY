@@ -71,9 +71,9 @@ def _read_state(statef):
     """ecadlib_sync.json: which rows and files in the DbLib folder are ecadlib's. Whole JSON of another shape (null,
     a list, rows that is not a list) is fsutil.StateError in plain words: read as "nothing is ecadlib's" or half
     read, a sync would treat ecadlib's own rows as someone else's."""
-    from .fsutil import StateError, read_record
+    from .fsutil import StateError, read_state
     what = "ecadlib's record of the rows and files it wrote here"
-    state = read_record(statef, what, keys={"rows": list, "files": list, "writers": dict, "unfinished": dict, "renamed": dict,
+    state = read_state(statef, what, keys={"rows": list, "files": list, "writers": dict, "unfinished": dict, "renamed": dict,
                                             "columns": dict})
     w = state.get("writers") or {}
     if not all(isinstance(x, str) for k in ("rows", "files") for x in state.get(k) or []) or \
