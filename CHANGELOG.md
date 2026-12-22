@@ -30,6 +30,12 @@ a minor release may change command-line options and file formats.
 ### Fixed
 
 - **pypdf is held to 7.1 up to 8.** With pypdf 6.17 the second read of STULPI01A and M2GL090T picked other pages than the saved answers were made with, so the saved (paid) answer no longer matched its request and was asked for again. Pages picked by 7.1 and later agree.
+
+- Datasheet page picking: pages a read needs were left out for some makers. A body width in mils ("SOIC 208-mil"), a
+  temperature or "to 5 V" is no longer taken for a pin count or package; Vishay's "Recommended Minimum Pads", Murata's
+  and ROHM's dimension headings, Microchip's "/SS" package codes, and a land figure on the page after its text are
+  found. On 188 labelled reads, those with every printed page in the first try go from 157 to 180, at the same page
+  count (5.3 pages on average), and long PDFs are scored a little faster.
 - A bar drawn over a pin name (active low) is no longer lost when the page draws the same bar again further along
   the line. International Rectifier's IR2104 draws its 8-lead package twice side by side, a bar over each SD: the two
   bars were joined into one line across the gap between the drawings, over neither name, so the page read as
