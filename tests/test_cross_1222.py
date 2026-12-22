@@ -258,6 +258,18 @@ def test_a_type_word_alone_asks_for_the_lands_pads_and_they_decide():
         assert cc["status"] in ("disagreed", "self-checked") and not confirmed(cc), cc
 
 
+def test_a_coils_two_unnumbered_pads_settle_a_type_word():
+    """744042100: molded against custom, the same two pads with no numbers printed. A polarized part's stay held."""
+    coil = {"package_type": "molded", "name": "L_4.8x4.8mm", "pin_count": 2, "body_length": 4.8, "body_width": 4.8,
+            "unresolved": [], "land": {"pad_length": 1.5, "pad_width": 4.0, "pad_center": 1.9}, "height_max": 1.8}
+    first = CC.critical(coil)
+    second = CC.critical({"package_type": "custom", "name": "L", "pin_count": 2, "body_length": 4.8, "body_width": 4.8,
+                       "pad_table": blank(table(("1", -1.9, 0, 1.5, 4.0), ("2", 1.9, 0, 1.5, 4.0)))})
+    assert first["land_pads"] and second["land_seen"] and not second["pad_layout"]
+    assert CC._same_copper(first, second, ["pads", "pin_count"])
+    assert not CC._same_copper(dict(first, polarized=True), second, ["pads", "pin_count"])
+
+
 def test_a_body_length_without_the_terminals_builds_nothing_once_the_pads_agree():
     ihlp = {"package_type": "molded", "name": "L_6.9x6.5mm", "pin_count": 2, "body_length": 6.86, "body_width": 6.47,
             "land": {"pad_length": 2.4, "pad_width": 3.43, "pad_center": 2.92}, "height_max": 3.0, "unresolved": []}

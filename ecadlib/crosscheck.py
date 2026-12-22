@@ -994,7 +994,8 @@ def _same_copper(first, second, agreed):
     was read (_type_only: a note, not a difference set aside)."""
     return {"pads", "pin_count"} <= set(agreed) and bool(
         first.get("package_type") in DRAWN and not (first.get("unread_as") or {}).get(first["package_type"]) or
-        first.get("land_pads") and second.get("pad_layout")     # (every pad with its printed number: which pin it is)
+        first.get("land_pads")                           # (every pad with its printed number, where that says which pin it is)
+        and (second.get("pad_layout") or len(first["land_pads"]) == 2 and numbers_free(first, second))
         and first.get("package_type") in ("chip", "molded", "qfn"))
 
 
