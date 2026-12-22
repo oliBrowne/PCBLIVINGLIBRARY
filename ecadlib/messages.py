@@ -788,7 +788,7 @@ def friendly_error(exc):
 # ---------------------------------------------------------------- clean text
 INTERNAL = ("plan.json", "ds_route", "stdparts", "crosscheck", "release_check", "footprint_check", "kicad_import",
             "symbol_layout", "hold_reasons")
-_MOD = r"ecadlib\.(?!toml\b)[a-z_]+\b"
+_MOD = r"ecadlib\.(?!(?:toml|xlsx|csv|json|zip|pretty|kicad_sym|kicad_dbl|sqlite)\b)[a-z_]+\b"   # not a library's file
 _ROOT_NAMES = (r"home|Users|tmp|var|etc|opt|usr|mnt|srv|private|root|Volumes|media|run|data|workspace|"
                r"workspaces|nix|github|builds?|sessions|proc|dev|sys|lib")
 _WSEP = r"(?:\\\\|\\|/)"                         # a Windows separator: \, / (Path.as_posix()) or a repr'd \\

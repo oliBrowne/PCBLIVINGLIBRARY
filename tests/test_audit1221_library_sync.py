@@ -814,6 +814,34 @@ def test_x7_two_approvals_still_need_two_people(tmp_path):
     assert r["result"] == "released" and r["approvals"] == 2, r
 
 
+@lite
+def test_a_file_held_open_is_named_and_the_next_run_goes_on(tmp_path, monkeypatch):
+    from ecadlib import cli, fsutil as FS, messages as M
+    real = FS.replace
+    for n, name in enumerate(("ecadlib.xlsx", "ecadlib.csv", "ecadlib.DbLib", "ecadlib_sync.json")):
+        d = tmp_path / str(n)
+        d.mkdir()
+        _models(d)
+        S.sync(_plan(d, [CAP()]), d / "lib")
+        plan = _plan(d, [CAP(), RES()])
+
+        def held(src, dst, *a, **k):
+            if Path(dst).name == name:
+                raise PermissionError(13, "being used by another process", str(dst))
+            return real(src, dst, *a, **k)
+        monkeypatch.setattr(FS, "replace", held)
+        code, text = _cli(cli.main, "dblib-sync", plan, "--to", d / "lib")
+        monkeypatch.undo()
+        assert name in text and "Traceback" not in text and "internal error" not in text, (name, code, text)
+        assert "CAP-0402-100nF" in _rows(d / "lib"), name
+        if name in ("ecadlib.xlsx", "ecadlib.csv"):                             # (the library's default name: no module of ours)
+            assert f"{name} (the DbLib table) is open" in text or f"{name} is open" in text, (name, text)
+        code, text = _cli(cli.main, "dblib-sync", plan, "--to", d / "lib")
+        assert code in (None, 0) and set(_rows(d / "lib")) == {"CAP-0402-100nF", "RES-0603-10k"}, (name, code, text)
+        assert not list((d / "lib").rglob("*.tmp")), name
+    assert M.clean("no pins (ecadlib.kicad_import), see ecadlib.parity") == "no pins, see", M.clean("no pins (ecadlib.kicad_import), see ecadlib.parity")
+
+
 # ---------------------------------------------------------------- X11: the commands it prints work for every part name
 def _held_change(d, name):
     """A released part of this name whose value is changed in the plan, and what the sync that held the change printed."""
