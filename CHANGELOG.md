@@ -17,6 +17,8 @@ a minor release may change command-line options and file formats.
   runs, and neither the front page nor the README gives the internal test's 95 of 110 any more. The privacy page and
   PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in crash
   reports that only version 0.4.1 has.
+- **The website's opening animation is 30 % shorter**: 6 screens of scrolling on a laptop, not 8.5. The first and last
+  screen and the moves between the beats lost the most, the six steps about a fifth.
 
 ### Fixed
 

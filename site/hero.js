@@ -304,10 +304,11 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)'), narrow = matchMed
 const scene = root, stage = $('#xh-stage'), rig = $('#xh-rig'), panel = $('#xh-panel'), shadow = $('#xh-shadow'), end = $('#xh-end'), intro = $('#xh-intro');
 
 // the timeline, 0 to 1; warp() maps the pinned scroll onto it
-const T = { explode: [.05, .19], steps: [.2, .66], fan: [.65, .77], morph: [.69, .78], rows: .755, out: [.84, .885], end: [.875, .94] };
+const T = { explode: [.05, .19], steps: [.2, .66], fan: [.635, .735], morph: [.67, .76], rows: .733, out: [.84, .875], end: [.868, .91] };
 const STEP = (T.steps[1] - T.steps[0]) / N;
-// [scroll, timeline] pairs, straight between: the six layers get half the scroll, the beats around them less
-const WARP = [[0, 0], [.047, T.explode[0]], [.193, T.steps[0]], [.693, T.steps[1]], [.873, T.out[0]], [.953, T.end[1]], [1, 1]];
+// [scroll, timeline] pairs, straight between: the six layers get most of the scroll, and the moves between the beats,
+// with nothing to read, as little as they need
+const WARP = [[0, 0], [.024, T.explode[0]], [.164, T.steps[0]], [.774, T.steps[1]], [.918, T.out[0]], [.966, T.end[1]], [1, 1]];
 const warp = s => { const i = WARP.findIndex(([a]) => a >= s); if (i <= 0) return 0; const [a0, b0] = WARP[i - 1], [a1, b1] = WARP[i]; return b0 + (b1 - b0) * (s - a0) / (a1 - a0); };
 
 function progress() {
@@ -451,7 +452,7 @@ function render() {
   panel.style.opacity = (smooth(span(pin, 0, .3)) * (1 - gone)).toFixed(3);
   panel.style.transform = `translate(${(ccx - pcx) * (1 - pin)}px, ${lerp(ccy + drift2, rest, pin) - pcy}px) perspective(1400px) rotateY(${lerp(phone ? -10 : -16, 0, pin)}deg) scale(${lerp(s0, fit, pin)})`;
   els[N - 1].style.opacity = +els[N - 1].style.opacity * (1 - smooth(span(pin, .05, .45)));
-  rows.forEach((r, i) => r.classList.toggle('xh-on', p > T.rows + i * .016));
+  rows.forEach((r, i) => r.classList.toggle('xh-on', p > T.rows + i * .013));
 
   // the closing card
   const e = smooth(span(p, ...T.end));
