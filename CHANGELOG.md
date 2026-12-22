@@ -7,6 +7,12 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Fixed
+
+- A gull-wing part with a square body and an exposed pad (TI's 3 x 3 mm PowerPAD HVSSOP) is no longer held because the
+  second datasheet read gives the pad's length and width the other way round, when the maker's land can lie only one
+  way: its thermal copper fits between the lead pads as read and would reach them turned. Any other difference holds.
+
 ## [0.4.2] - 2026-12-21
 
 The first release since 0.4.1, with four weeks of work from `main` (150 changes merged, PRs #281 to #441). It is
