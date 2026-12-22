@@ -155,6 +155,12 @@ def empty_answer(url, status, text):
 HOST_INTERVAL = {"api.mouser.com": 2.1}
 
 
+# Hosts whose API terms say how long an answer may be kept (s): not served after that, --offline included, and deleted.
+# Nexar: no use "to cache and/or store data for more than twenty-four (24) hours" (nexar.com/api/legal, 1.2(vi)).
+HOST_KEEP = {"api.nexar.com": 86400}
+KEEP_EXT = ".keep.json"                       # the names such answers are stored under, so that they can be found again
+
+
 class CachedHTTP:
     def __init__(self, cache_dir="out/http_cache", min_interval=1.0, ttl_s=7 * 86400,
                  offline=False, timeout=20):
@@ -163,10 +169,21 @@ class CachedHTTP:
         from . import migrate as MG                   # a cache stamped by a newer ecadlib is refused (never misread)
         MG.open_folder(self.dir, ["http_cache"], write=False)
         self.min_interval, self.ttl, self.offline, self.timeout = min_interval, ttl_s, offline, timeout
+        for f in self.dir.glob("*" + KEEP_EXT):
+            self._drop_old(f, max(HOST_KEEP.values()))
         self._last = {}  # host -> last request time
         self.s = requests.Session()
         self.s.headers["User-Agent"] = UA
         self.log = []  # (method, url, status/error, cached)
+
+    @staticmethod
+    def _drop_old(f, keep):
+        """Delete a stored answer older than keep seconds (a file another process holds or removed is left to it)."""
+        try:
+            if time.time() - f.stat().st_mtime >= keep:
+                f.unlink()
+        except OSError:
+            pass
 
     def _key(self, method, url, body, headers=None):
         # headers that change the answer (DigiKey's X-DIGIKEY-Locale-Currency: the same URL priced in EUR or USD) are
@@ -181,6 +198,13 @@ class CachedHTTP:
         Query-string secrets (apiKey=, token=...) are redacted from cache keys and stored URLs.
         A 2xx answer whose body is an error (error_body) is neither stored nor served from an older cache entry."""
         f = self.dir / f"{self._key(method, key_url(url), body, headers)}.json"
+        keep = HOST_KEEP.get(urlparse(url).netloc.lower())
+        if keep is not None:
+            old, f = f, f.with_name(f.stem + KEEP_EXT)
+            self._drop_old(old, keep)
+            if old.exists():                         # stored by an older ecadlib and still young enough: same age, new name
+                os.replace(old, f)
+            self._drop_old(f, keep)
         d = None
         # a 404 is kept too (a part that is not there stays not there), unless it is an HTML page answering an API
         # URL: a proxy / captive portal's block page, not the API's own "not found". A raw file's host (GitLab) sends

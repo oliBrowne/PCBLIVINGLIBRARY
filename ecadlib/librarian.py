@@ -43,7 +43,7 @@ from . import (altium365 as A365, altium_export as AX, altium_lib as AL, bom_tri
                footprint_gen as F, fp_share as FS, kicad_import as K, providers as P, release_check as RC, rules as RU, sexpr)
 from .fsutil import write_text_atomic
 from .httpcache import CachedHTTP
-from . import crosscheck as CC, holds as HL, messages as M, sheetsafe as SS
+from . import crosscheck as CC, holds as HL, messages as M, part_record as PR, sheetsafe as SS
 from . import fp_tidy as FT, symbol_layout as SL
 from .kicad_index import KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, two_readings
 
@@ -1023,9 +1023,15 @@ def package_clash(st, item, ln, row, kind):
     texts = [("BOM footprint", ln.get("footprint")), ("BOM description", ln.get("description")),
              ("BOM value", ln.get("value")), ("part search package", row.get("src_package")),
              ("part search description", row.get("src_description"))]
+    others = [(f"part search package ({who})", t) for who, t in PR.other_packages(row)]   # the later listings': each
+    texts += others                                                                       # may hold it, none confirms
     texts = [(w, str(t).strip()) for w, t in texts if str(t or "").strip()]
     mpn = _par(item).get("Manufacturer Part Number", "")
     pins = _built_pins(built)                         # the maker's ordering code names a package too (MD.ic_package)
+    for w, t in others:                               # another lead count is another package whatever its family
+        if pins and PR.pin_count(t) not in (None, pins):
+            return (f"footprint: the land built is {built} but the {w} names {_an(str(PR.pin_count(t)))} "
+                    f"{PR.pin_count(t)}-pin package ({t[:60]!r}): check which package the part has")
     for maker in dict.fromkeys(str(m or "").strip() for m in (ln.get("manufacturer"), row.get("src_manufacturer"),
                                                               _par(item).get("Manufacturer"))):
         code = MD.ic_package(mpn, maker, pins) if maker and pins else None

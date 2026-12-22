@@ -792,6 +792,10 @@ def from_part_info(info, res):
         res.extra["dims"] = {str(k): clean_text(v, 80) for k, v in specs["dims"].items()}
     if specs.get("height_text"):           # the body's height as the source writes it ('0.083" (2.11mm)')
         res.extra["height"] = clean_text(specs["height_text"], 60)
+    if specs.get("pins"):
+        res.extra["pins"] = specs["pins"]
+    if clean_text(getattr(info, "lifecycle_raw", "")) and info.lifecycle != "unknown":   # as the source says: Mouser's
+        res.extra["lifecycle"] = info.lifecycle                          # empty field reads as active, which is a guess
     for o in info.offers:
         if re.search(r"\blcsc\b", str(o.distributor), re.I) and lcsc_sku(o.sku):
             res.lcsc = lcsc_sku(o.sku)

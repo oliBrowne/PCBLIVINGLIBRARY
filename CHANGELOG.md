@@ -7,6 +7,19 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Added
+
+- One record per part from all part searches: `triage.csv` has `src_facts` (what each of DigiKey, Mouser, Nexar and
+  LCSC said, under its own name: package, pin count, height, lifecycle, datasheet links) and `src_conflicts`. When two
+  sources disagree on the package, pin count or height, the notes say so; before, only the first answer was read.
+
+### Changed
+
+- A KiCad or standard footprint is held when any distributor's listing names another package or lead count, not only
+  the first one's. Distributors agreeing with each other releases nothing.
+- Nexar answers are kept in the HTTP cache for 24 hours at most and then deleted, also with `--offline`: its API terms
+  do not allow longer. Other answers are kept as before.
+
 ## [0.4.2] - 2026-12-21
 
 The first release since 0.4.1, with four weeks of work from `main` (150 changes merged, PRs #281 to #441). It is
