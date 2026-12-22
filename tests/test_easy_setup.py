@@ -335,16 +335,51 @@ def test_launcher_serves_restarts_in_a_new_workspace_and_is_single_instance():
             for _ in range(50):
                 time.sleep(0.1)
                 try:
-                    if _call(port, "GET", "/api/setup")[1]["workspace"] == str((d / "two").resolve()):
+                    last = _call(port, "GET", "/api/setup")
+                    if last[0] == 200 and last[1]["workspace"] == str((d / "two").resolve()):
                         break
-                except OSError:
-                    pass
+                except (OSError, http.client.HTTPException) as e:       # between the two servers
+                    last = e
             else:
-                raise AssertionError("did not restart in the new workspace")
+                raise AssertionError(f"did not restart in the new workspace: {last!r}")
             assert app.workspace == str((d / "two").resolve()) and app.port == port
         finally:
             ES.RESTART = None
             app.stop()
+
+
+def test_a_restart_keeps_the_key_file_for_the_altium_menu_and_a_second_start():
+    """While ecadlib moves to another workspace its old server still answers for a moment: with the key file gone, this
+    user's own programs (the Altium / KiCad menu, a second start) were refused with a 401 (seen on Windows CI 2026-12-22)."""
+    with _home() as d:
+        app, seen = LA.App(d / "one", 0), []
+        app.start()
+        port = app.port
+        try:
+            down = app.srv.shutdown
+            app.srv.shutdown = lambda: (seen.append(_call(port, "GET", "/api/setup")[0]), down())
+            done = threading.Event()
+            app.on_change = done.set
+            app.restart(d / "two")
+            assert done.wait(15) and seen == [200], seen
+            assert json.loads(AC.run_file(port).read_text(encoding="utf-8"))["workspace"] == str((d / "two").resolve())
+            # a move that fails for good leaves no key file of a server that is gone
+            gone = threading.Event()
+
+            def broken():
+                gone.set()
+                raise OSError("no folder")
+            with mock.patch.object(app, "start", side_effect=broken), mock.patch.object(threading, "excepthook", lambda a: None):
+                app.restart(d / "three")
+                assert gone.wait(15)
+                for _ in range(100):
+                    if AC.key_for(port) is None:
+                        break
+                    time.sleep(0.05)
+            assert AC.key_for(port) is None
+        finally:
+            app.stop()
+        assert AC.key_for(port) is None
 
 
 # ------------------------------------------------------------------ doctor on a fresh install
