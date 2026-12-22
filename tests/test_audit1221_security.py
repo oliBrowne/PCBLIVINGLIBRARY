@@ -569,3 +569,45 @@ def test_the_altium_menus_script_starts_cmd_from_the_windows_folder():
     line = next(l for l in AM.run_vbs_text().split("\r\n") if l.startswith("line = "))
     assert line.startswith('line = "%SystemRoot%\\System32\\cmd.exe /s /c " & q & q & '), line
     assert AM.vbs_line("R", "J") == '%SystemRoot%\\System32\\cmd.exe /s /c ""R" "J""'
+
+
+# ------------------------------------------------------------------ DS10: a PDF page of any size is drawn in bounded memory
+def _blank(w, h):
+    import io, pypdf
+    out = io.BytesIO()
+    wr = pypdf.PdfWriter()
+    wr.add_blank_page(w, h)
+    wr.write(out)
+    return out.getvalue()
+
+
+def test_a_huge_pdf_page_is_drawn_smaller_and_a_real_sheet_as_before():
+    """A 2 KB PDF can name a page of 14,400 x 14,400 pt, which took over 6 GB to draw at 150 dpi. Every real sheet up to B0
+    is drawn as before; a 36 x 150 inch roll is drawn too, a little smaller."""
+    from ecadlib import pdf_render as PR
+    size = lambda png: (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big"))
+    if PR.renderer() is None:
+        return
+    for w, h in ((612, 792), (842, 1191), (2448, 3168), (2384, 3370), (2835, 4008)):         # letter, A3, E size, A0, B0
+        assert PR.shown_dpi(w, h, 150) == 150, (w, h)
+    w, h = size(PR.render_png(_blank(612, 792), 1, 150))
+    assert w == 1275 and h in (1650, 1651), (w, h)
+    for w, h in ((2592, 10800), (14400, 14400), (3, 14400)):
+        dpi = PR.shown_dpi(w, h, 150)
+        assert dpi == 150 if w == 3 else 30 < dpi < 150, (w, h, dpi)
+    drawn = []
+    with mock.patch.object(PR, "_png", lambda w, h, rows: drawn.append((w, h, len(rows))) or b""):   # (not packed: quick)
+        PR.render_png(_blank(14400, 14400), 1, 150, band=(0.4, 0.42))
+        assert drawn[0][0] < 8000 and abs(drawn[0][1] - 0.02 * drawn[0][0]) < 5, drawn
+
+
+@lite
+def test_an_assistant_is_told_when_a_page_was_drawn_smaller(tmp_path):
+    from ecadlib import ds_assistant as DA, pdf_render as PR
+    for (w, h), told in (((14400, 14400), True), ((2384, 3370), False)):
+        (tmp_path / "sent.pdf").write_bytes(_blank(w, h))
+        dpi = PR.shown_dpi(w, h, 150)
+        png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + b"".join(int(v * dpi / 72).to_bytes(4, "big") for v in (w, h))
+        out = {"pictures": [("page-01.png", "image/png", png)], "sent_pages": [1], "more_pages": []}
+        assert DA._fit(tmp_path, out, [1]) == [1] and len(out["pictures"]) == 1
+        assert out.get("low_dpi") == ({"page": 1, "dpi": int(dpi)} if told else None), out.get("low_dpi")
