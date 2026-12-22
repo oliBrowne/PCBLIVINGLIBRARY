@@ -41,7 +41,7 @@ def test_what_is_no_part_number():
     real = ["LM358", "2N7002", "1N4148", "BC847", "SS34", "M7", "D882", "L96", "L7987", "CAP1206", "CAP1188", "SW-420", "SMA6J48CA",
             "SMBJ5.0A", "LED2001PHR-4A", "BGA2869,115", "TO220-SET", "RAK3172", "ESP32-WROOM-32", "ESP-12E", "TYPE-C-31-M-12",
             "744043100", "0022232021", "5010", "1715721", "RC0603FR-0710KL", "0603B152K500NT", "R1206-10K", "XC7A35T-1CSG324C",
-            "B2B-XH-A(LF)(SN)", "DE1205-10", "CR0603-JW-103ELF", "MAX232ESE+"]
+            "B2B-XH-A(LF)(SN)", "DE1205-10", "CR0603-JW-103ELF", "MAX232ESE+", "MT48LC16M16A2TG-7E:D"]
     assert [(c, BT.no_part_number(c)) for c in real if BT.no_part_number(c)] == []
 
 
@@ -173,3 +173,75 @@ def test_the_line_about_the_columns_stays_short_and_plain(tmp_path):
     assert "Extra 8" in said and "Extra 9" not in said and "and 21 more" in said and "\n" not in said, said
     lines, mapping = _read(tmp_path, 'Designator,Value,"Part\x1b[31m\nNumber",Footprint\nU1,LM358,LM358DR,SOIC-8\n')
     assert "\x1b" not in BT.columns_note(lines, mapping), BT.columns_note(lines, mapping)
+
+
+# ------------------------------------------------------------------ BOM-7: of two columns that fit, the one whose cells do
+
+@lite
+def test_the_column_whose_cells_look_like_the_field_is_read(tmp_path):
+    # DigiKey's cart export (7 public BOMs): the empty 'Customer Reference' was read, 'Reference Designator' was not
+    head = "Index,Quantity,Part Number,Manufacturer Part Number,Description,Customer Reference,Reference Designator,Backorder\n"
+    for cust in ("", "My resistor"):
+        lines, mapping = _read(tmp_path, head + f'1,2,1276-1188-1-ND,CL21B225KPFNNNE,CAP CER 2.2UF 10V X7R 0805,{cust},"C1, C2",0\n'
+                                                f"2,1,311-20.0KCRCT-ND,RC0805FR-0720KL,RES SMD 20K OHM 1% 1/8W 0805,{cust},R1,0\n")
+        assert mapping["designator"] == "Reference Designator" and [l["designator"] for l in lines] == ["C1, C2", "R1"], (cust, mapping, lines)
+    lines, mapping = _read(tmp_path, "Reference Designator,Description,Manufacturer Part Number,Refdes\nD30 D31,rectifier,1N5408,\nQ1,FET,2N7000,Mosfet2\n")
+    assert mapping["designator"] == "Reference Designator" and lines[0]["designator"] == "D30 D31", (mapping, lines)      # 342d1d24a9
+    lines, mapping = _read(tmp_path, "Ref,Part Name,Part,Value\nU1,Op amp,LM358DR,\nU2,Microcontroller,STM32F103C8T6,\n")
+    assert mapping["mpn"] == "Part" and [l["mpn"] for l in lines] == ["LM358DR", "STM32F103C8T6"], (mapping, lines)
+    lines, mapping = _read(tmp_path, "Designator,Value,Footprint,Package\nR1,10k,,0603\nR2,1k,,0402\n")                   # an empty column
+    assert mapping["footprint"] == "Package" and [l["footprint"] for l in lines] == ["0603", "0402"], (mapping, lines)
+
+
+@lite
+def test_a_column_that_fits_by_its_header_and_its_cells_stays(tmp_path):
+    lines, mapping = _read(tmp_path, "Reference,Value,Refdes\nR1,10k,R9\nTP_5V,x,TP2\n")
+    assert mapping["designator"] == "Reference", mapping
+    lines, mapping = _read(tmp_path, "Designator,MPN,Part Number\nU1,,100-0001\nU2,,100-0002\n")     # an empty MPN column: the
+    assert mapping["mpn"] == "MPN" and not any(l.get("mpn") for l in lines), (mapping, lines)        # maker's number is not known
+    p = tmp_path / "own.csv"
+    p.write_text("Customer Reference,Reference Designator,MPN\nmine,R1,RC0603FR-0710KL\nmine,R2,RC0603FR-071KL\n", encoding="utf-8")
+    lines, mapping = BT.read_bom(p, columns={"designator": "Customer Reference"})                    # the user's word wins
+    assert mapping["designator"] == "Customer Reference", mapping
+
+
+@lite
+def test_the_designators_of_both_sides_of_the_board_are_read(tmp_path):
+    for a, b in (("topDesignator", "bottomDesignator"), ("Top Designator", "Bottom Designator")):    # JLCPCB's BOM tool
+        lines, mapping = _read(tmp_path, f'Comment,{a},{b},Footprint\n1uF,"C72,C82","C11,C14",C_0402\n10k,,R5,R_0402\n4k7,R6,,R_0402\n')
+        assert [BT.count_refs(l["designator"]) for l in lines] == [4, 1, 1], lines
+        assert mapping["designator"] == f"{a} + {b}" and not any(l.get("other_cells") for l in lines), (mapping, lines)
+
+
+@lite
+def test_designators_in_a_column_that_is_not_read_are_said(tmp_path):
+    import contextlib, io
+    def said(text):
+        e = io.StringIO()
+        with contextlib.redirect_stderr(e):
+            _read(tmp_path, text)
+        return e.getvalue()
+    two = "Designator,Value,Footprint,,Designator,Value,Footprint\nR1,10k,0603,,R10,100R,0805\nC1,100nF,0603,,C10,1uF,0805\n,,,,C11,10uF,1206\n"
+    assert "column 5 (Designator) holds 3 designators that no line of the BOM has (C10, C11, R10 ...)" in said(two), said(two)
+    assert "holds" not in said("Designator,Value,Refs\nR1,10k,R1\nC1,100nF,C1\n")                    # a copy of the ones read
+    assert "holds" not in said("Designator,Value,Rev\nR1,10k,A1\nC1,100nF,B2\n")
+
+
+# ------------------------------------------------------------------ BOM-9: a second choice is not the part, money no value
+
+@lite
+def test_an_alternates_column_is_not_the_part_number(tmp_path):
+    for alt in ("Alternate Part Number", "Alt MPN", "MPN ALT", "Second Source Part Number", "2nd MPN", "Substitute Part Number", "Replacement MPN"):
+        lines, mapping = _read(tmp_path, f"Designator,Value,Footprint,{alt}\nC1,10uF,1206,TAJA106K016RNJ\n")
+        assert "mpn" not in mapping and "reads like a part number" in lines[0]["bom_hold"], (alt, mapping, lines)
+        lines, mapping = _read(tmp_path, f"Designator,{alt},Manufactuer Primary Part Number\nU1,LM358ADR,LM358DR\n")      # 415afce487
+        assert lines[0]["mpn"] == "LM358DR", (alt, mapping, lines)
+    lines, mapping = _read(tmp_path, "Designator,MPN,Alternate Manufacturer\nU1,LM358DR,Onsemi\n")
+    assert "manufacturer" not in mapping, mapping
+
+
+def test_a_column_of_money_is_not_the_value():
+    for h in ("Insurance Value (pc)", "Value (USD)", "Total Value", "Customs Value", "Stock Value", "Order value"):       # f340671942
+        assert "value" not in BT.map_headers(["Designator", h]), h
+    for h in ("Value", "Val", "Component Value", "Part Value", "Value (ohm)", "Nominal Value", "Comment"):
+        assert BT.map_headers(["Designator", h]).get("value") == h, h
