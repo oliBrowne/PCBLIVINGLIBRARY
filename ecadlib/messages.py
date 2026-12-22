@@ -336,6 +336,10 @@ CODES = {
                                   "Check which part the BOM line is, then fix its value or description.",
                                   [r"^(?:verify: )?part kind: filed under (?P<cat>\w+) but the BOM description .* "
                                    r"names an? (?P<said>\w+): check which part the BOM line is"]),
+    "librarian.symbol_kind_clash": ("The symbol drawn is {drawn}'s, but the part search calls the part {said}.",
+                                    "Check which part the BOM line is, then fix its designator, value or part number.",
+                                    [r"^(?:verify: )?part kind: the symbol drawn is (?P<drawn>.+?)'s but the part search "
+                                     r"description .* names (?P<said>an? .+?): check which part the BOM line is"]),
     "librarian.check_failed": ("The {name} check could not read this BOM line, so the part is held.",
                                "Check the part by hand, then release it or fix the BOM line.",
                                [r"^(?:verify: )?check: the (?P<name>[a-z ]+) check could not read this line"]),

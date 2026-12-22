@@ -52,6 +52,9 @@ The check does one real search for a common part (NE555DR) with your saved key a
 it worked, and if not, what to fix. It is free for DigiKey and Mouser. Nexar counts every part it returns against your
 allowance, so its check asks for a single result and uses one part.
 
+A library run whose key is rejected goes on without that distributor. It says so once, on the terminal and at the top of
+`review.md`, with the check to run.
+
 ## DigiKey
 
 Free. Sign up at <https://developer.digikey.com>.

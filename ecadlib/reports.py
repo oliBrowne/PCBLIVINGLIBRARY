@@ -321,11 +321,15 @@ def to_html(doc):
 
 def write_review_files(items, out, bom="", details=(), fallbacks=()):
     """<out>/review.md and <out>/review.html from the plan items; details: Markdown lines for the Details section;
-    fallbacks: settings that failed and fell back to a default during the run (ecadlib.fallbacks), said first."""
+    fallbacks: settings that failed and fell back to a default during the run, and distributors that rejected the key
+    (ecadlib.fallbacks), said first."""
     doc = review_doc(items, bom)
+    at = 1 if doc["lead"] else 0
+    doc["lead"][at:at] = [f"**Warning:** {f}." for f in fallbacks if "`ecadlib keys " in f]
+    fallbacks = [f for f in fallbacks if "`ecadlib keys " not in f]
     if fallbacks:
         n = len(fallbacks)
-        doc["lead"].insert(1 if doc["lead"] else 0, f"**Warning: {n} {'setting' if n == 1 else 'settings'} fell back to a "
+        doc["lead"].insert(at, f"**Warning: {n} {'setting' if n == 1 else 'settings'} fell back to a "
                            "default during this run**, so the result may not follow your ecadlib.toml. See \"Settings "
                            "that fell back to a default\" in Details.")
         details = ["### Settings that fell back to a default", ""] + [f"- {f}" for f in fallbacks] + [""] + list(details)

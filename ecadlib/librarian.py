@@ -858,7 +858,7 @@ def own_symbol_ref(item, ln, search=""):
     kind, ref = passive_kind(item, ln, search), item["symbol"]["ref"]
     if kind == "CP" and ref == AX.GENERIC_SYMBOL["Capacitors"]:
         ref = item["symbol"]["ref"] = POLARIZED_SYMBOL
-    elif kind == "L" and ref == AX.GENERIC_SYMBOL["Inductors"] and Run.ferrite(item, ln):
+    elif kind == "L" and ref == AX.GENERIC_SYMBOL["Inductors"] and Run.ferrite(item, ln, search):
         ref = item["symbol"]["ref"] = FERRITE_SYMBOL
     return ref
 
@@ -874,9 +874,11 @@ def passive_kind(item, ln=None, search=""):
     understood whole (stdparts.generic_passive_hold); else item['generic_hold'] says which word held it (the release
     check shows it) and the part is no generic passive. A capacitor WITH a part number is the unpolarized 'C' only
     when something says ceramic (an MLCC code reads the number, or the line names a ceramic dielectric).
-    Round 2 (I8): search is the part search's description of the part. KiCad's own chip land name in the footprint
-    cell ('C_1206_3216Metric') counts as the BOM saying unpolarized, but a word that says polarized from ANY source
-    beats it: the Value, the Description, any other cell, a header ('Polarized: yes') and the part search ('CAP TANT')."""
+    search is the part search's description of the part: an array, a common-mode choke, a trimmer or an LED that only
+    it names is one (2026-12-22: 'RES ARRAY 4 RES 10K OHM 1206' was built as one 1206 resistor).
+    Round 2 (I8): KiCad's own chip land name in the footprint cell ('C_1206_3216Metric') counts as the BOM saying
+    unpolarized, but a word that says polarized from ANY source beats it: the Value, the Description, any other cell, a
+    header ('Polarized: yes') and the part search ('CAP TANT')."""
     from . import mpn_decode as MD, stdparts as SP
     from .bom_triage import placeholder_mpn
     cat, fp = item["folder"].split("/")[-1], item["footprint"].get("kicad") or item["footprint"]["ref"] or ""
@@ -911,10 +913,10 @@ def passive_kind(item, ln=None, search=""):
             item.pop("generic_hold", None)
     if item.get("generic_hold") and not mpn and not polar:
         return None
-    if cat in ("Resistors", "Capacitors", "Inductors", "Diodes") and SP.multi_terminal(desc, value, *counted):
+    if cat in ("Resistors", "Capacitors", "Inductors", "Diodes") and SP.multi_terminal(desc, value, search, *counted):
         return None
     if cat in ("Thermistors", "Varistors"):  # altium_export.sensor_folder filed it: NTC / PTC / VAR, TH (type unsaid)
-        kind = SP.sensor_kind((item.get("description"), (ln or {}).get("value"), (ln or {}).get("description")),
+        kind = SP.sensor_kind((item.get("description"), (ln or {}).get("value"), (ln or {}).get("description"), search),
                               _par(item).get("Manufacturer Part Number", ""), (ln or {}).get("designator", ""))
         return kind if kind in ("NTC", "PTC", "VAR") and SP.SENSOR_FOLDER[kind] == cat else "TH" if cat == "Thermistors" else None
     if cat == "Resistors":
@@ -929,7 +931,7 @@ def passive_kind(item, ln=None, search=""):
         #                                      (A8): KiCad's chip land name alone ('C_1206_3216Metric') does not say so
     if cat == "Inductors":
         return "L"
-    if cat == "Diodes" and (fp.startswith("LED_") or SP.says_led(item.get("description"))):
+    if cat == "Diodes" and (fp.startswith("LED_") or SP.says_led(item.get("description")) or SP.says_led(search)):
         return "LED"
     return None
 
@@ -961,18 +963,39 @@ def _name_key(s):
     return _safe_name(s, [])
 
 
+def _line_key(ln):
+    """What a BOM line is found by: its MPN, else ('N/A' is none: planned without one, altium_export) its value."""
+    mpn = "" if T.placeholder_mpn(ln.get("mpn")) else ln.get("mpn")
+    return (mpn, "") if mpn else ("", ln.get("value", ""))
+
+
+def _item_key(item):
+    """_line_key of the lines a plan item was made from."""
+    par = _par(item)
+    mpn = par.get("Manufacturer Part Number", "")
+    return (mpn, "") if mpn else ("", par.get("Value", ""))
+
+
+def _lines_by_key(lines, rows):
+    """{_line_key: (its lines, their triage rows)}, made once per run: _line_for then looks through a part's own lines
+    and not the whole BOM for every part."""
+    out = {}
+    for ln, row in zip(lines, rows):
+        own = out.setdefault(_line_key(ln), ([], []))
+        own[0].append(ln)
+        own[1].append(row)
+    return out
+
+
 def _line_for(item, lines, rows):
     """The BOM line and triage row of a plan item: same MPN, else (no MPN) same value. Of several, the line whose
     footprint is the item's wins (10k 0603 and 10k 0402 are two items with one value: a DNP 0402 line must never be
     built from a fitted 0603 line's footprint), then a fitted line over a DNP one (R5 DNP and R1 share the MPN)."""
-    par = _par(item)
-    mpn, val = par.get("Manufacturer Part Number", ""), par.get("Value", "")
-    fp = item.get("footprint") or {}
+    key, fp = _item_key(item), item.get("footprint") or {}
     want = {_name_key(str(x).split(":")[-1]) for x in (fp.get("kicad"), fp.get("bom_ref"), fp.get("ref")) if x}
     best, score = ({}, {}), None
     for ln, row in zip(lines, rows):
-        lm = "" if T.placeholder_mpn(ln.get("mpn")) else ln.get("mpn")    # 'N/A': planned without an MPN (altium_export)
-        if (mpn and lm == mpn) or (not mpn and not lm and ln.get("value", "") == val):
+        if _line_key(ln) == key:
             fps = {_name_key(str(x).split(" ")[0].split(":")[-1]) for x in (ln.get("footprint"), row.get("local_footprint")) if x}
             s = (bool(fps & want), not ln.get("dnp") and not str(row.get("status") or "").startswith("dnp"))
             if score is None or s > score:
@@ -1336,13 +1359,33 @@ def land_text_clash(st, item, ln):
     return None
 
 
+def mounting_clash(st, item, ln, row):
+    """'footprint: ...' when a part got the plain chip land of its size (from any source: KiCad's library reads no
+    description) and the BOM or the part search calls it side-looking or reverse-mount ('LED GREEN CLEAR 0603 R/A SMD'):
+    such a part has a land of its own."""
+    from . import stdparts as SP
+    fp = st.get("footprint") or {}
+    built = str(fp.get("origin") or fp.get("source") or "").split(":")[-1]
+    if not re.fullmatch(r"(?:R|C|L|D|LED|Fuse)_\d{4,5}_\d{4}Metric(?:_Pad[\d.x]+mm_HandSolder)?", built):
+        return None
+    for where, text in (("BOM description", ln.get("description")), ("BOM description", item.get("description")),
+                        ("BOM value", ln.get("value")), ("part search description", (row or {}).get("src_description"))):
+        said = SP.DESC_LAND.search(str(text or ""))
+        if said:
+            return (f"footprint: the land built is the plain {built} but the {where} says {said.group(0)!r}: such a part "
+                    "has a land of its own, compare it with the datasheet")
+    return None
+
+
 def _clashes(st, item, ln, row, kind):
     """Every source-clash note for a built part; a check that fails on an odd line holds the part (never stops the
     run)."""
     out = []
     for name, f, args in (("package", package_clash, (st, item, ln, row, kind)),
                           ("land kind", land_kind_clash, (st, item)), ("part kind", kind_clash, (item, ln)),
+                          ("symbol kind", symbol_clash, (st, row)),
                           ("land size", land_text_clash, (st, item, ln)),
+                          ("mounting", mounting_clash, (st, item, ln, row)),
                           ("value", value_clash, (item, ln, row)), ("maker", maker_clash, (ln, row))):
         try:
             out.append(f(*args))
@@ -1546,7 +1589,7 @@ def _same_outline(a, b):
 def _an(word):
     """'a' or 'an' before a word or number as said aloud ('an 8-pin', 'an 11-pin', 'an inductor', 'a 16-pin')."""
     w = str(word).lower()
-    return "an" if re.match(r"[aeio]|8|11(?!\d)|18(?!\d)", w) else "a"
+    return "an" if re.match(r"[aeio]|led\b|8|11(?!\d)|18(?!\d)", w) else "a"
 
 
 _LAND_KIND = {"R": "Resistors", "C": "Capacitors", "CP": "Capacitors", "L": "Inductors"}
@@ -1630,6 +1673,39 @@ def kind_clash(item, ln):
         return (f"part kind: filed under {cat} but the BOM description {desc[:60]!r} names "
                 f"{_an(said[0])} {said[0][:-1].lower()}: "
                 "check which part the BOM line is")
+    return None
+
+
+# part kinds as a part search's listing prints them (DigiKey's short codes, Mouser's and LCSC's category names). Read in
+# a listing only: a BOM's own description may say what the part is for ('LED current limit' on R5)
+LISTED_KIND = {k: re.compile(rf"(?i)(?<![A-Za-z])(?:{rx})(?![A-Za-z])") for k, rx in (
+    ("resistor", r"resistors?|(?<!ceramic )RES"), ("capacitor", r"capacitors?|CAP"),
+    ("inductor", r"inductors?|IND|ferrites?|beads?"), ("LED", r"LEDs?|light[ -]emitting|emitters?"),
+    ("diode", r"diodes?|rectifiers?|zener|TVS|ESD|suppressors?|s(?:c?hott?k|chott)\w*"),
+    ("fuse", r"fuses?|poly ?fuses?|resettable|PTC[ -]+res\w+"), ("varistor", r"varistors?|MOVs?"),
+    ("thermistor", r"thermistors?|NTC|therm(?= [NP]TC)"), ("potentiometer", r"trimmers?|potentiometers?|pot(?= \d)"),
+    ("crystal", r"crystals?|xtals?(?! osc)|resonators?|ceramic res"), ("oscillator", r"oscillators?|osc"),
+    ("common-mode choke", r"common[ -]mode|CMC"), ("filter", r"filters?"), ("transformer", r"transformers?|xfmr|balun"),
+    ("transistor", r"transistors?|mosfets?|trans(?= (?:NPN|PNP))"), ("gas discharge tube", r"gas discharge|GDTs?"),
+    ("light sensor", r"photo[ -]?(?:diodes?|transistors?|sensors?)|sensor (?:opt|photo)\w*"),
+    ("radio part", r"attenuators?|couplers?|diplexers?|splitters?|antennas?|RF ANT"), ("test point", r"test ?points?"))}
+DRAWN_KIND = {"R": "resistor", "R_US": "resistor", "C": "capacitor", "C_Polarized": "capacitor", "L": "inductor",
+              "FerriteBead": "inductor", "LED": "LED", "Fuse": "fuse", "Polyfuse": "fuse", "Varistor": "varistor",
+              "Thermistor_NTC": "thermistor", "Thermistor_PTC": "thermistor", "Crystal": "crystal",
+              **dict.fromkeys(("D", "D_Schottky", "D_Zener", "D_TVS", "D_TVS_Bidirectional"), "diode")}
+
+
+def symbol_clash(st, row):
+    """'part kind: ...' when the part got a generic symbol (a resistor's, a coil's, a diode's ...) and the part search's
+    listing of this part number names another kind and not that one ('VARISTOR 25V 120A 0805' on L3, drawn as a coil):
+    the pads may fit, but the schematic would show another part."""
+    src = str((st.get("symbol") or {}).get("source") or "").split(":")
+    drawn = DRAWN_KIND.get(src[-1]) if src[:-1] in (["standard"], ["kicad", "Device"]) else None
+    text = str((row or {}).get("src_description") or "")
+    said = [k for k, rx in LISTED_KIND.items() if rx.search(text)] if drawn else []
+    if said and drawn not in said:
+        return (f"part kind: the symbol drawn is {_an(drawn)} {drawn}'s but the part search description {text[:60]!r} names "
+                f"{_an(said[0])} {said[0]}: check which part the BOM line is")
     return None
 
 
@@ -2074,11 +2150,12 @@ class Run:
         return how
 
     @staticmethod
-    def ferrite(item, ln):
-        """The line is a ferrite bead: its designators, description or part number say so (stdparts.is_ferrite)."""
+    def ferrite(item, ln, search=""):
+        """The line is a ferrite bead: its designators, description or part number, or the part search's description of
+        it (search: 'FERRITE BEAD 600 OHM 0603 1LN'), say so (stdparts.is_ferrite)."""
         from . import stdparts as SP
-        return SP.is_ferrite(ln.get("designator"), " ".join(str(x or "") for x in (item.get("description"), ln.get("description"))),
-                             _par(item).get("Manufacturer Part Number", ""))
+        words = " ".join(str(x or "") for x in (item.get("description"), ln.get("description"), search, ln.get("value")))
+        return SP.is_ferrite(ln.get("designator"), words, _par(item).get("Manufacturer Part Number", ""))
 
     def src_kicad(self, st, item, ln, row, kind, mpn, fp_name, sym_name):
         lib = self.kicad()
@@ -2093,7 +2170,7 @@ class Run:
                 how = "KiCad's own symbol for this kind of part (thermistor / varistor)"
             if kind == "R" and RU.resistor_style(self.rules) == "us" and "Device" in lib.symbols.get("R_US", ()):
                 sym_ref = "Device:R_US"                # [symbols] resistor = "us": the zigzag symbol
-            if kind == "L" and self.ferrite(item, ln) and "Device" in lib.symbols.get("FerriteBead", ()):
+            if kind == "L" and self.ferrite(item, ln, row.get("src_description")) and "Device" in lib.symbols.get("FerriteBead", ()):
                 sym_ref, how = "Device:FerriteBead", "ferrite bead symbol"
             pkg = package_of(item["footprint"].get("kicad") or fp_name, item.get("description"))
             if not pkg and kind in ("R", "C", "L"):    # no package in the BOM: the size the maker's part number states
@@ -2474,7 +2551,7 @@ class Run:
         same_fp = res["footprint"] and fp_src.endswith(":" + res["footprint"])
         if res["symbol"] == "R" and RU.resistor_style(self.rules) == "us":
             res["symbol"] = "R_US"
-        if res["symbol"] == "L" and k == "L" and self.ferrite(item, ln):
+        if res["symbol"] == "L" and k == "L" and self.ferrite(item, ln, row.get("src_description")):
             res["symbol"], res["sym_how"] = "FerriteBead", "ferrite bead symbol"
         read = False
         if not st["symbol"] and not res["symbol"] and same_fp and SP.spec_pins(res["footprint"]) == 3 \
@@ -2522,7 +2599,7 @@ class Run:
             got.append(f"symbol {name} (2-pin {SP.SYMBOLS[name][2].lower()}, pads 1 and 2 of {fp_src.split(':')[-1]})")
         elif pads is not None:
             key, how = SP.mechanical_symbol(fp_src, ln.get("designator"), pads,
-                                            " ".join(str(x or "") for x in (ln.get("value"), desc, mpn)))
+                                            " ".join(str(x or "") for x in (ln.get("value"), desc, mpn, row.get("src_description"))))
             if key:                            # a fuse / test point / mounting hole on KiCad's own land of that kind
                 text, name = SP.symbol_text(key, mpn)
                 self.put_kicad_sym(st, [K._find_symbol(sexpr.parse(text), name)], sym_name, fp_name,
@@ -5704,6 +5781,22 @@ def pad_table_problems(spec):
                                            if m.startswith("no pad numbered 1") and names else "") for m in errs]
 
 
+def _searched(row):
+    """What the holds and the Library Ref read of the part search's answer in a triage row; {} when it gave none."""
+    return {k: row[k] for k in ("src_description", "src_package", "src_package_from", "src_package_device",
+                                "src_manufacturer", "src_makers", "src_several") if row.get(k)}
+
+
+def _last_answer(st, row):
+    """The row a finished part is looked at with. When this run's part search has no words for the part (it failed, or
+    lists it no more), those of the last run that had some, kept in the part's state: a search that failed never takes
+    back a hold an earlier answer raised, nor renames a released part."""
+    if not row.get("src_description"):
+        row = {**row, **(st.get("searched") or {})}
+    st["searched"] = _searched(row)
+    return row
+
+
 def _fingerprint(item, ln, row):
     return json.dumps([item["symbol"]["ref"], item["footprint"]["ref"], ln.get("mpn"), ln.get("lcsc"), ln.get("value"),
                        ln.get("footprint"), ln.get("datasheet"), row.get("local_symbol"), row.get("local_footprint")])
@@ -6196,23 +6289,30 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         from . import ds_assistant as DA         # answer was never used: the part was skipped as done, 2026-12-01)
         owed = (DA.answered(reader.assistant, state) | DA.still_waiting(reader.assistant, state)
                 | DA.forget_replaced(reader.assistant, reader.results))
-    todo = []
+    todo, own_lines, no_lines = [], _lines_by_key(lines, rows), ([], [])
     for it in items:
-        ln, row = _line_for(it, lines, rows)
+        ln, row = _line_for(it, *own_lines.get(_item_key(it), no_lines))
         if not it["footprint"]["ref"]:
             it["footprint"]["ref"] = AL.lib_name(it["name"])
-        fpr, st = _fingerprint(it, ln, row), state.get(it["name"])
+        fpr, st, ref = _fingerprint(it, ln, row), state.get(it["name"]), it["symbol"]["ref"]
         own_symbol_ref(it, ln, str(row.get("src_description") or ""))   # before a resumed part is skipped: the same
         #                                                                 Library Ref as when built
         redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed
-        stale = bool(st) and (old.get(it["name"]) or {}).get("status") == "held" and not _built_now(st, rules)
+        held = bool(st) and (old.get(it["name"]) or {}).get("status") == "held"
+        answered = held and st.get("searched") == {} and bool(_searched(row))   # built while the part search failed
+        stale = held and not _built_now(st, rules) or answered
         if stale and st.get("key") == fpr and _done(st, out) and not redo:
             bw = st.get("built_with") or {}
-            why = (f"built by ecadlib {bw['ecadlib']}" if bw.get("ecadlib") and bw["ecadlib"] != __version__ else
+            why = ("built with no answer from the part search, which has one now" if answered else
+                   f"built by ecadlib {bw['ecadlib']}" if bw.get("ecadlib") and bw["ecadlib"] != __version__ else
                    "built with other rules" if st.get("build_rev") == BUILD_REV else "built by an older ecadlib")
             log(f"  {it['name']}: held, {why}: built again, so its models, fields and release check are this version's")
         if st and st.get("key") == fpr and _done(st, out) and not redo and not stale and not FS.unchecked_share(st.get("footprint")):
-            st["skipped"] = True
+            st["skipped"], row = True, _last_answer(st, row)
+            own_symbol_ref(it, ln, str(row.get("src_description") or ""))
+            if it["symbol"]["ref"] == FERRITE_SYMBOL and Path(st["symbol"]["file"]).stem == AL.file_stem(ref) \
+                    and not Run.ferrite(it, ln):             # a bead only the part search names, drawn as a coil by an
+                it["symbol"]["ref"] = ref                    # older ecadlib: its Library Ref stays its file's
             for k in ("symbol", "footprint"):
                 r.written.setdefault(str(out / st[k]["file"]), st[k])
             # review 2026-12-06 (R3): the fingerprint leaves out the cells only the clash holds read (description,
@@ -6252,7 +6352,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
                 st = r.resolve(it, ln, row, keeps[it["name"]])
             st["key"], st["skipped"] = fpr, False
             LK.stamp_state(st, rec.take(it["name"]), rules)
-            st["build_rev"] = BUILD_REV
+            st["build_rev"], st["searched"] = BUILD_REV, _searched(row)
             state[it["name"]] = st
             if progress is not None:
                 gone = [k for k in ("symbol", "footprint") if not st.get(k)]
@@ -6282,7 +6382,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         # decisions people recorded while this run looked parts up (the web UI,
         old = _fresh_decisions(old, plan_f)    # `ecadlib approve`) are kept, not overwritten with the run's old copy
         for it in items:
-            apply_state(it, state[it["name"]], _line_for(it, lines, rows)[0])
+            apply_state(it, state[it["name"]], _line_for(it, *own_lines.get(_item_key(it), no_lines))[0])
             for k in DECISIONS:                                  # decisions people made survive re-runs
                 if old.get(it["name"], {}).get(k):
                     it[k] = old[it["name"]][k]

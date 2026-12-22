@@ -234,6 +234,8 @@ EXAMPLES = {
                              "the two is a slip; check which value the part is",
     "librarian.kind_word_clash": "part kind: filed under Resistors but the BOM description 'Capacitor 10k' names a "
                                  "capacitor: check which part the BOM line is",
+    "librarian.symbol_kind_clash": "part kind: the symbol drawn is an inductor's but the part search description 'VARISTOR "
+                                   "25V 120A 0805' names a varistor: check which part the BOM line is",
     "librarian.check_failed": "check: the value check could not read this line (TypeError): check the part by hand",
     "librarian.edits_unreadable": "check: /w/librarian/bom/footprint_edits.json cannot be read (it is not whole JSON), so "
                                   "the footprint edits made by hand are not known and nothing is saved over it. Put "

@@ -11,7 +11,8 @@ from tests.fixtures_lite import skip
 FIX = Path(__file__).parent / "fixtures" / "kicad"
 USB = (FIX / "USB_C_Receptacle_HRO_TYPE-C-31-M-12.kicad_mod").read_text()
 REG = (FIX / "Regulator_Linear_AMS1117.kicad_sym").read_text()
-STEP = "ISO-10303-21;\nDATA;\n#1=CARTESIAN_POINT('',(-4.5,-3.6,0.));\n#2=CARTESIAN_POINT('',(4.5,3.6,3.26));\nENDSEC;\n"
+STEP = "ISO-10303-21;\nDATA;\n#1=CARTESIAN_POINT('',(-4.5,-3.6,0.));\n#2=CARTESIAN_POINT('',(4.5,3.6,3.26));\nENDSEC;\n" \
+       "END-ISO-10303-21;\n"
 FP_PATH = "Connector_USB.pretty/USB_C_Receptacle_HRO_TYPE-C-31-M-12.kicad_mod"
 STEP_PATH = "Connector_USB.3dshapes/USB_C_Receptacle_HRO_TYPE-C-31-M-12.step"
 SPEC = {"mpn": "TYPE-C-31-M-12", "footprint": "Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12", "footprint_as": "USB_C_16P",
