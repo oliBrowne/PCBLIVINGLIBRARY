@@ -104,7 +104,6 @@ NOT_LIBRARY_WRITERS = {
     "ecadlib.altium_native": "Altium's own rebuild of files ecadlib already wrote (same content, Altium's bytes)",
     "ecadlib.easy_setup": "setup copies",
     "ecadlib.firstrun": "the demo folder",
-    "ecadlib.agent": "copies of pictures for the review queue",
     "ecadlib.migrate": "backups of files it upgrades",
     "ecadlib.parity": "survey work folder",
     "ecadlib.rebuild": "rebuild --check copies the library to a temporary folder (in-place rebuild runs the librarian)",
