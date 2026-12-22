@@ -51,10 +51,11 @@ def test_no_segment_is_kicads_name():
 
 def test_a_segment_that_is_another_pins_name_fails():
     text = TEXT.replace("SPI1_MOSI", "SPI1_MOSI PTD0")                 # even printed in the row
-    assert fails(swap("1", "PTD1/PTD0"), text=text) and fails(swap("1", "PTD1/SPI1_MOSI/PTD0"), text=text)
+    assert fails(swap("1", OURS[0][1] + "/PTD0"), text=text)
+    assert fails(swap("1", "PTD1/PTD0"), text=TEXT.replace("KBI1_P1", "PTD0"))
     assert fails([("1", OURS[1][1]), ("2", OURS[0][1])] + OURS[2:])     # two pins swapped
     kicad = KICAD[:4] + [("5", "VSS/VSSA"), KICAD[5]]                    # one of the names KiCad joins on another pin
-    assert fails(swap("1", "PTD1/VSSA", swap("5", "VSS/VSSA")), kicad, TEXT.replace("SPI1_MOSI", "VSSA"))
+    assert fails(swap("1", "PTD1/VSSA", swap("5", "VSS/VSSA")), kicad, TEXT.replace("KBI1_P1", "VSSA"))
 
 
 def test_an_active_low_bar_on_one_side_only_fails():
@@ -71,6 +72,23 @@ def test_an_invented_or_moved_function_fails():
     assert fails(OURS, text=TEXT.replace("2 2 PTD01", "2 12 PTD01").replace("2 12", "12 12"))   # not pin 2's row
     many = [f"F{i}X" for i in range(S.MAX_JOINED)]
     assert fails(swap("1", "/".join(["PTD1"] + many)), text=TEXT.replace("PTD11", "PTD11 " + " ".join(many)))
+
+
+def test_words_of_the_rows_description_are_not_functions():
+    kicad = [("1", "OUT"), ("2", "ADJ"), ("3", "VIN")]
+    text = "1 OUT Output voltage, see FB and EN\n2 ADJ Adjust\n3 VIN Supply input"
+    assert fails(swap("1", "OUT/FB", kicad), kicad, text)
+    assert fails(swap("1", "OUT/VOLTAGE", kicad), kicad, text)
+    assert fails([("1", "OUT/EN"), ("2", "ADJ/ADJUST"), ("3", "VIN/SUPPLY")], kicad, text)
+    assert fails(swap("2", "ADJ/Adjust", kicad), kicad, text)             # as printed, yet a word and not a name
+    assert fails(swap("1", "OUT/FB", kicad), kicad, "1 OUT Output FB")     # a word between
+    assert fails(swap("1", "OUT/FB", kicad), kicad, "1 OUT (FB)")          # more than spaces, slashes and dashes between
+    for row in ("1 OUT FB Output voltage", "1 OUT/FB Output voltage", "1 OUT \u2014 - FB"):
+        assert run(swap("1", "OUT/FB", kicad), kicad, row)[0], row
+
+
+def test_a_row_with_three_packages_pin_numbers_and_a_footnote_mark():
+    assert run(OURS, text=TEXT.replace("1 1 PTD11", "1 1 1 PTD11"))[0]
 
 
 def test_one_wrong_name_beside_joined_ones_fails():
