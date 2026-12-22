@@ -187,3 +187,25 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             f()
     print("ok")
+
+
+def test_pads_proved_elsewhere_counts_only_what_looked_at_the_pads():
+    own = {"footprint": {"source": "datasheet:x.pdf"}}
+    table = {"checks": [{"source": "standard table", "status": "agreed", "agreed": ["pin_count", "pitch"]},
+                        {"source": "second read", "status": "agreed", "agreed": ["pads"]}]}
+    assert not L.pads_proved_elsewhere(own, table)              # a table that never saw the pads is no proof
+    assert not L.pads_proved_elsewhere(own, None)               # no record: the read alone
+    assert not L.pads_proved_elsewhere(own, {"checks": [{"source": "second read", "status": "agreed", "agreed": ["pads"]}]})
+    assert L.pads_proved_elsewhere(own, {"checks": [{"source": "pdf land text", "status": "agreed", "agreed": []}]})
+    assert L.pads_proved_elsewhere(own, {"checks": [{"source": "other", "status": "agreed", "agreed": ["pads"]}]})
+    assert L.pads_proved_elsewhere({"footprint": {"source": "standard:SOT23"}}, table)     # not the read's land
+    assert L.pads_proved_elsewhere({"footprint": {"source": "kicad:Package_TO_SOT_SMD"}}, None)
+    assert L.pads_proved_elsewhere({}, None)                                               # symbol only
+
+
+def test_description_fits_sees_the_built_footprint_name():
+    item = {"folder": "ICs", "footprint": {}}
+    st = {"footprint": {"name": "SOT-23-5", "source": "standard:Package_TO_SOT_SMD:SOT-23-5"}}
+    t = "300 mA low-noise CMOS LDO regulator, SOT-23-5"
+    assert not L.description_fits(t, item, {})
+    assert L.description_fits(t, item, {}, st)

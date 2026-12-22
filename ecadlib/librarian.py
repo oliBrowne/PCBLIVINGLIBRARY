@@ -4148,9 +4148,6 @@ class Run:
         cc = res.get("cross_check")
         if cc:
             st["cross_check"] = cross_check_state(cc)
-            agreed = [c for c in cc.get("checks") or [] if c.get("status") == "agreed"]
-            # the pads rest on two agreeing reads of the PDF (or the read alone), nothing else confirmed them
-            st["two_reads_only"] = bool(cc.get("agreeing_reads")) or not agreed or all(c.get("source") == "second read" for c in agreed)
             if CC.no_answer(cc):                      # asked again by the next runs (second_read_owed)
                 st["second_read"] = {"no_answer": 1}
             st["tried"].append(f"cross-check ({cc['mode']}): {cc['status']}: {CC.summary_line(cc)}")
@@ -4161,6 +4158,7 @@ class Run:
             st["found"]["datasheet_description"] = (said, DS_DESC_SOURCE)
         res = self.series_land_agrees(st, res, job)   # the read's land, checked against KiCad's land for its series
         self.kicad_land_confirmed(st, res)            # a KiCad land picked by name, checked against the read's land
+        st["two_reads_only"] = not pads_proved_elsewhere(st, cc)
         drawn = {}
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
                                  plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None)
@@ -5932,7 +5930,24 @@ _PART_NOUN = re.compile(r"\b(amplifiers?|amp|op-?amps?|comparators?|regulators?|
                         r"connectors?|headers?|relays?|socs?|phy|ethernet|usb|uart|spi|i2c)\b", re.I)
 
 
-def description_fits(text, item, ln):
+def pads_proved_elsewhere(st, cc):
+    """False when the copper being built is the read's own land and nothing but the reads vouch for it. A land that is
+    not the read's (a standard or KiCad land built from tables, or one confirmed against KiCad's) is proof. For the
+    read's own land only a check that looked at the pads counts, and not a second read of the same PDF: the PDF's
+    printed land text, or another source that agreed on 'pads'. A table entry that compared body size, pitch and lead
+    span is not (12-22 stress test)."""
+    src = str((st.get("footprint") or {}).get("source") or "")
+    if not src.startswith("datasheet"):
+        return True
+    for c in (cc or {}).get("checks") or []:
+        if c.get("status") != "agreed":
+            continue
+        if c.get("source") == "pdf land text" or (c.get("source") != "second read" and "pads" in (c.get("agreed") or ())):
+            return True
+    return False
+
+
+def description_fits(text, item, ln, st=None):
     """A read's summary used for a Description must agree with what was built: any package it names is the part's own
     (footprint name or BOM package), and a kind of part it names (transistor, diode ...) is the library folder it is
     in. A summary of another part, or text that is not a description, never reaches the part (12-22 attack)."""
@@ -5946,7 +5961,9 @@ def description_fits(text, item, ln):
         if re.search(rf"\b{word}s?\b", low) and cat and cat not in cats and not (cat == "ICs" and ic_like):
             return False
     fp = item.get("footprint") or {}
-    pool = re.sub(r"[^A-Z0-9]", "", " ".join(str(v) for v in (fp.get("kicad"), fp.get("ref"), fp.get("name"),
+    sfp = (st or {}).get("footprint") or {}          # the land as built: its name is not on the item yet inside a run
+    pool = re.sub(r"[^A-Z0-9]", "", " ".join(str(v) for v in (fp.get("kicad"), fp.get("ref"), fp.get("name"), sfp.get("name"),
+                                                           _named_land(sfp.get("source")),
                                                            (ln or {}).get("package"), (ln or {}).get("footprint")) if v).upper())
     for m in _PKG_WORD.finditer(text):
         tok = re.sub(r"[^A-Z0-9]", "", m.group(1).upper())
@@ -6193,7 +6210,7 @@ def apply_state(item, st, ln):
             item["description"], fields["Description"] = desc, "the BOM line's value and package"
     if not str(item.get("description") or "").strip() and "datasheet_description" in st.get("found", {}):
         said = st["found"]["datasheet_description"]             # the read's own summary, last of all, and only if it
-        if description_fits(said[0], item, ln) and not (st.get("two_reads_only") and DESC_NEEDS_OTHER_PROOF):                 # agrees with what was built (package, kind of part)
+        if description_fits(said[0], item, ln, st) and not (st.get("two_reads_only") and DESC_NEEDS_OTHER_PROOF):                 # agrees with what was built (package, kind of part)
             item["description"], fields["Description"] = said
             _set_par(item, "Description Source", f"{said[1]} (not checked against a second source)")   # in the library file too
     if ln.get("value_from_mpn"):                 # the BOM had no Value: read from the part number (mpn_decode)
