@@ -4468,6 +4468,8 @@ def read_confirmed(res, job, got, drawn=None):
         # few_named, as variant_agrees and pinout_agrees apply it: a read that names two pins of eight and calls the
         # rest NC compared too little to release on (review 2026-11-23, 1.10)
         v = few_named(PT.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), blank=True), pins)
+        if v["status"] == "agreed" and PT.sister_doubt(PT.page_texts(data), v, job.get("part")):
+            return None                                # a sister part's table (its supplies may be the other way round)
         if v["status"] == "agreed":
             why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer)")
         elif v["status"] == "unchecked" and not v.get("doubt") and (res.get("cross_check") or {}).get("pins_reads") \

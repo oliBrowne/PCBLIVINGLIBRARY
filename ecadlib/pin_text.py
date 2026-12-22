@@ -664,6 +664,39 @@ def _breaks(text, rows=None):
     return out
 
 
+def _second_table(rows, pins, most, loose, cut):
+    """Does one of the page's tables (rows, parted at `cut`: _breaks) name every pin and give some of them other
+    numbers in every column (MCP6001's table over MCP6001R's, the supplies the other way round), while another agrees?
+    check() asks the same of a table on another page. A bigger package's table is not this part's (_top)."""
+    at = [0] + sorted(cut) + [len(rows)]
+    for a, b in zip(at, at[1:]):
+        part = rows[a:b]
+        got = [_find(part, nm, n, loose=norm_name(nm) in loose) for n, nm in pins]
+        missed = [nm for (_, nm), (cols, _) in zip(pins, got) if not cols]
+        if missed and all(seen for _, seen in got) and _a_table_names(part, missed, loose) \
+                and not (most and _top(part, pins, loose) > most) and not _fewer_channels(part, pins):
+            return True
+    return False
+
+
+def sister_doubt(page_texts, v, part):
+    """Why an agreeing table or drawing (v: check()'s verdict) may be a sister part's, or None: its heading (a
+    drawing's page: a line of six words or fewer) names a part number of this part's series and none that is this part
+    ('Pin Functions MCP6001R' for an MCP6001T-I/OT, whose supplies are the other way round). A heading that names no
+    part of the series says nothing."""
+    p = re.sub(r"[^A-Z0-9]", "", str(part or "").upper())
+    stem = re.match(r"\d*[A-Z]+\d{2}", p)
+    if not stem or v.get("status") != "agreed":
+        return None
+    text = v.get("above") or "\n".join(ln for ln in str((page_texts or {}).get(v.get("page")) or "").splitlines()
+                                       if len(ln.split()) <= 6)
+    series = {t for ln in text.splitlines() for _, _, t in _part_numbers(ln) if t.startswith(stem.group())}
+    if not series or any(p.startswith(t) or t.startswith(p) for t in series):
+        return None
+    return f"page {v['page']}'s {'table is headed' if v.get('above') else 'drawing is'} for {', '.join(sorted(series)[:4])}, " \
+           "not for this part"
+
+
 def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):
     """The pins the symbol calls NC, or leaves without a name, confirmed too (review 2026-11-23, 1.10: they were
     dropped before comparing, so a read that called EN and FB 'NC' agreed on the six pins left). In the table the
@@ -915,6 +948,10 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
             at = (rows, col, [pa, pb])
             cut = _breaks(ta) | {k + len(_rows(ta)) for k in _breaks(tb)}     # the page break itself is none
             break
+    if agreed is not None and cut and _second_table(at[0], pins, most, loose, cut):
+        return {"status": "unchecked", "page": agreed["page"], "doubt": True,
+                "why": f"page {agreed['page']} prints another pin table with other numbers for these pins (another package "
+                       "or variant?): which table is this part's is not in the text"}
     if agreed is not None and conflicts and part and _is_part(_titled_for((page_texts or {}).get(agreed["page"])), part):
         conflicts = [(pg, miss) for pg, miss in conflicts           # 'Pin Functions: TL071x' beside the agreeing
                      if not _titled_for((page_texts or {}).get(pg))  # 'Pin Functions: TL072x': another device's table

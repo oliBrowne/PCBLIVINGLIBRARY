@@ -163,7 +163,8 @@ def test_build_fields_are_the_numbers_the_pads_stand_on():
     assert {"pin_positions", "terminal_length", "terminal_width", "ep_length", "ep_width", "pitch"} <= set(CC.build_fields(spec(T.DFN8)))
     assert {"lead_span", "terminal_length", "terminal_width", "pitch", "pin_count"} <= set(CC.build_fields(spec(T.SOIC8)))
     land = dict(spec(T.SMA), land={"pad_length": 2.0, "pad_width": 1.7, "pad_center": 2.1})
-    assert CC.build_fields(land) == []                # the maker's land is the pads: the terminal moves none
+    assert CC.build_fields(land) == ["land"]          # the maker's land is the pads: the terminal moves none, and no
+    #                                                   second read is asked for the land (2026-12-22)
     assert CC.build_fields({"package_type": "custom", "pad_table": {"pads": []}}) == []
 
 

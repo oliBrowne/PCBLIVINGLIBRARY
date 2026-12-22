@@ -17,7 +17,8 @@ Second sources, in this order:
 
 A footprint built from the read's own numbers is confirmed only when every number that places or sizes a pad was
 compared (build_fields; review 2026-11-23): what no agreeing source gave is listed in the record's "uncompared", and a
-read's own unresolved entries that are not advisory in "unresolved". With either, the status is "agreed" only while a
+read's own unresolved entries that are not advisory in "unresolved". The maker's land is one of those numbers, and no
+second read is asked for it: only the land drawing's printed numbers confirm it (land_printed, land_rows_printed). With either, the status is "agreed" only while a
 checked standard land may be built in place of the read's pads (the librarian then asks built_from_read), and
 "self-checked" otherwise: the part waits for a person.
 
@@ -61,7 +62,7 @@ LABEL = {"pin_count": "pin count", "pitch": "pitch", "body_length": "body length
          "lead_span": "lead span", "ep_length": "exposed pad length", "ep_width": "exposed pad width",
          "has_ep": "exposed pad", "package_type": "package type", "pins": "pin numbers", "pin_names": "pin names",
          "pin_positions": "pins on each side", "terminal_length": "terminal length", "terminal_width": "terminal width",
-         "inner_span": "inner span", "pads": "each pad's place and size"}
+         "inner_span": "inner span", "land": "land pattern (the maker's pad sizes and places)", "pads": "each pad's place and size"}
 
 
 class Held(Exception):
@@ -210,8 +211,10 @@ def build_fields(spec):
     no second source was ever asked for it). Such a footprint is confirmed only when every one of them was compared
     (run / uncompared): a number the other source does not give is not compared, never agreed.
     The maker's whole lead land (footprint_gen.lead_land) replaces the IPC pads, so the terminal's size and the span it
-    stands on are not among them then (the build checks that land against the terminals, and the land text checks a
-    two-pad land itself). [] for the builders that draw the pads a read lists (pad tables, headers, BGA: pads_read and
+    stands on are not among them then; the land itself is ("land", 2026-12-22): the build only refuses a land that would
+    miss the lead, and a land 10 % too large or pushed out 0.2 mm passed it, while no second read is asked for the
+    land, so two reads that agreed on the package released the wrong pads. Only the land drawing's printed numbers
+    confirm it (land_printed, land_rows_printed). [] for the builders that draw the pads a read lists (pad tables, headers, BGA: pads_read and
     their own checks)."""
     from . import footprint_gen as FG
     t = spec.get("package_type") if isinstance(spec, dict) else None
@@ -223,7 +226,7 @@ def build_fields(spec):
     except (KeyError, TypeError, ValueError):
         land = False
     if t in ("chip", "molded"):                       # footprint_gen._two_terminal
-        return [] if land else ["body_length"] + [k for k in ("terminal_length", "inner_span") if has(k)] + \
+        return ["land"] if land else ["body_length"] + [k for k in ("terminal_length", "inner_span") if has(k)] + \
             ["terminal_width" if has("terminal_width") else "body_width"]
     out = [] if spec.get("pin_positions") else ["pin_count", "pitch"]
     if t == "qfn":
@@ -240,7 +243,23 @@ def build_fields(spec):
         out += list(TERMINAL)
     if isinstance(spec.get("exposed_pad"), dict) and spec["exposed_pad"]:
         out += ["ep_length", "ep_width"]
+    if land or own_copper(spec):
+        out.append("land")
     return out
+
+
+def own_copper(spec):
+    """Does the read's land size copper of its own besides the leads': a tab (tab_*), or a thermal land that is not the
+    exposed pad's own size (which the second read compares)?"""
+    land = spec.get("land") if isinstance(spec.get("land"), dict) else {}
+    if any(_num(land.get(k)) for k in ("tab_length", "tab_width", "tab_center")):
+        return True
+    ep = spec.get("exposed_pad") if isinstance(spec.get("exposed_pad"), dict) else {}
+    got = [land.get(k) for k in ("ep_across", "ep_along")]
+    if not any(_num(v) for v in got):
+        return False
+    pad = [_val(ep.get(k)) for k in ("length", "width")]
+    return not all(_num(v) and p and abs(float(v) - p[0]) <= PAD_TOL for v, p in zip(got, pad))
 
 
 def pads_read(spec):
@@ -1433,6 +1452,19 @@ def land_printed(job, res):
     return rec
 
 
+def land_rows_printed(job, res):
+    """The read's land of a two-row part against its package's land drawing (land_text.check_rows) -> the verdict, or
+    None with no land or no PDF. It confirms the land and nothing else: not the pins, the pitch or the sides."""
+    from . import land_text as LT
+    spec = res.get("spec") or {}
+    if job.get("data") is None or LT.two_pads(spec) or "land" not in build_fields(spec):
+        return None
+    try:
+        return LT.check_rows(LT.placed_runs(job["data"], limit=400), spec)
+    except Exception as e:                            # a PDF that cannot be read confirms nothing
+        return {"status": "unchecked", "why": repr(e)[:120]}
+
+
 # ---------------------------------------------------------------- the whole check
 READS_MODES = ("release", "hold")
 AGREEING_READS = "two agreeing reads by your assistant, not checked by a person"
@@ -1536,6 +1568,8 @@ def run(reader, job, res, model):
     land = land_printed(job, res)                     # a maker's two-pad land against its drawing's printed numbers
     if land:
         checks.append(land)
+    drawn = land_rows_printed(job, res) if not land else None    # a two-row land: confirms the land alone
+    first["land_printed"] = bool(drawn and drawn["status"] == "agreed")
     # a table has the package's common numbering, not the maker's: a read that placed its pins is always read again
     if mode == "always" or not strong and not (land and land["status"] == "agreed") or first.get("sides"):
         checks.append(second_read(reader, job, first, first_pins, model, **({"own_only": True} if filed else {})))
@@ -1612,7 +1646,13 @@ def run(reader, job, res, model):
         finally:
             for c in mine:
                 c["same_pages"] = ASSISTANT_SAME
-        if alt_status == "agreed" and not alt.get("uncompared") and not alt.get("unresolved"):
+        # the land no read compared (build_fields) matters only when the read's own pads are built: a checked standard
+        # land may stand in for them (standard_possible, or alt_status would not be agreed), and built_from_read takes
+        # the release back when it did not
+        open_land = alt_status == "agreed" and alt.get("uncompared") == ["land"]
+        if alt.get("uncompared"):
+            out.setdefault("uncompared", alt["uncompared"])
+        if alt_status == "agreed" and (open_land or not alt.get("uncompared")) and not alt.get("unresolved"):
             out["agreeing_reads"] = AGREEING_READS
             if alt.get("pads_waived"):                # agreed only because KiCad's bridge land stands in for the
                 out["pads_waived"] = alt["pads_waived"]   # read's unchecked pads: none if those are built (built_from_read)
@@ -1654,6 +1694,8 @@ def uncompared(first, checks):
     if any(c.get("source") == "pdf land text" for c in good):
         return []
     seen = {f for c in good for f in c.get("compared") or ()} | {"pin_positions" for c in good if c.get("rows_agree")}
+    if first.get("land_printed"):
+        seen.add("land")
     return [f for f in first.get("build") or () if f not in seen]
 
 
@@ -1691,8 +1733,9 @@ def built_from_read(rec):
     agreement for that footprint, so it is "self-checked" and waits for a person (review 2026-11-23, 1.7). So is one
     whose unchecked pads were waived for KiCad's bridge land (pads_waived), when the read's own pads are built
     instead. The same for a release on your assistant's two agreeing reads (agreeing_reads) whose pads were waived so:
-    the read's own pads are then what no read checked, and the part waits for a person (review 2026-12-15)."""
-    if rec and rec.get("agreeing_reads") and rec.get("pads_waived"):
+    the read's own pads are then what no read checked, and the part waits for a person (review 2026-12-15); so are they
+    when neither read compared the maker's land (uncompared, 2026-12-22)."""
+    if rec and rec.get("agreeing_reads") and (rec.get("pads_waived") or rec.get("uncompared")):
         return dict({k: v for k, v in rec.items() if k != "agreeing_reads"}, built="read")
     if rec and rec.get("status") == "agreed" and (rec.get("uncompared") or rec.get("unresolved") or
                                                   rec.get("pads_waived")):

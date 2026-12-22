@@ -67,7 +67,8 @@ When the second read agrees with the first, the part is built and released witho
 flagged in its review as "released on two agreeing reads by your assistant, not checked by a person", because both
 reads came from the same assistant and the same PDF. Compare it with the datasheet when you can. To have such parts
 wait for your look instead, set `agreeing_reads = "hold"` under `[datasheet]`. A second read that disagrees always
-holds the part.
+holds the part. The second read is not asked for the maker's recommended land, so when the pads are built from that land
+the part is released only if the numbers printed in the PDF's own land drawing confirm it; otherwise it waits for you.
 A third kind of read, `pins`, asks what the pinout drawing shows, to confirm the symbol. When the PDF's text has no
 pin table that names the pins, a symbol is released on two agreeing reads only once that drawing read agrees too; a
 drawing that disagrees, or a drawing read not yet answered, holds it as it would hold any other part.

@@ -906,6 +906,71 @@ def check(pages, spec, part=None):
     return {"status": "unchecked", "why": why}
 
 
+_TIMES = re.compile(r"(?<![\w.])(\d{1,3})\s*[Xx×]\s*\(?\s*(\d*\.\d+)")      # '14X (1.55)': fourteen pads that size
+TOE = 1.0      # mm: a gull-wing pad that reaches farther than this past the longest lead tip is no maker's land
+
+
+def check_rows(pages, spec):
+    """The read's land of a two-row gull-wing part against the land drawing the PDF prints for its package
+    (2026-12-22: a second read compares the package, never the land, so a land read 10 % too large, pushed out 0.2 mm
+    or 0.4 mm too long was released on two agreeing reads; UCC256301 with planted lands). pages: placed_runs.
+    "agreed" only when one page titled as a land drawing names the read's own drawing code (DDB0014A) and
+    - prints two sizes with the number of leads before them ('14X (1.55)', '14X (0.6)'), and they are the read's pad
+      length and width; turned, the pads would touch (else the text does not show which size runs along the lead);
+    - prints the read's distance between the two rows' centres; and no number it prints (the pitch and the end leads'
+      place along the row left out), taken as the centre distance, the outer span or the inner gap, gives pads at another place that could solder this lead.
+    Everything else is "unchecked", never "disagreed" (the drawing may be an image, or dimensioned another way)."""
+    no = lambda why: {"status": "unchecked", "why": why}
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+    land = spec.get("land") if isinstance(spec.get("land"), dict) else {}
+    if spec.get("package_type") != "gullwing" or spec.get("exposed_pad") or spec.get("tab") or spec.get("pad_table") \
+            or not all(num(land.get(k)) for k in ("pad_length", "pad_width", "pad_center")) \
+            or any(land.get(k) for k in ("pad_center_y", "pin1_length", "pin1_width")):
+        return no("not a land of two rows of equal pads")
+    n, pitch = spec.get("pin_count"), spec.get("pitch")
+    code = re.sub(r"[^A-Z0-9]", "", str((spec.get("source") or {}).get("drawing") or "").upper())
+    if not isinstance(n, int) or not num(pitch) or len(code) < 5 or not re.search(r"\d", code):
+        return no("the read gives no pin count, pitch or drawing code to find its land drawing by")
+    from .footprint_gen import dim
+    try:
+        span, foot = dim(spec["lead_span"]), dim(spec["terminal_length"])
+    except (KeyError, TypeError, ValueError):
+        return no("the read gives no lead to judge the land against")
+    length, width, centre = (float(land[k]) for k in ("pad_length", "pad_width", "pad_center"))
+    if length < pitch - 0.1:
+        return no("the pads would fit turned 90 degrees as well, so the text does not show which size runs along the lead")
+    at = [abs(p["offset"]) for p in spec.get("pin_positions") or [] if isinstance(p, dict)
+          and isinstance(p.get("offset"), (int, float))]
+    end = max(at) if at else (n / 2 - 1) * pitch / 2       # the end leads' place along the row: a number of the row's own,
+    along = (pitch, end, 2 * end)                          # as the pitch is (TI prints '(4.445) TYP' beside '10X (1.27)')
+    why, good = "no land drawing in the PDF's text names the read's drawing", []
+    for pg in sorted(pages):
+        runs = pages[pg]
+        named = any(re.sub(r"[^A-Z0-9]", "", w.upper()) == code for r in runs for w in str(r[2]).split())
+        if not named or not any(t[2] for t in titles(runs)):
+            continue
+        times = [(int(m.group(1)), float(m.group(2)), m.group(2)) for r in runs for m in _TIMES.finditer(str(r[2]))]
+        sizes = {(v, tok) for k, v, tok in times if k == n}
+        fits = lambda a, b: abs(a - b[0]) <= _tol(b[1])
+        if len(sizes) != 2 or not any(fits(length, a) and fits(width, b) and a != b for a in sizes for b in sizes):
+            return no(f"page {pg}'s land drawing does not print the read's pad as the size of its {n} pads")
+        places = [(v, tok) for r in runs for v, tok, *_ in numbers(r) if "." in tok and (v, tok) not in sizes
+                  and all(abs(v - a) > 0.005 for a in along)]
+
+        def solders(c):                               # could pads at c solder this lead? (footprint_gen.land_short's limits)
+            return c + length / 2 >= span[0] / 2 - 0.05 and c - length / 2 <= span[2] / 2 - foot[0] + 0.05 \
+                and c + length / 2 <= span[2] / 2 + TOE
+        if not any(abs(2 * centre - v) <= _tol(tok) for v, tok in places):
+            return no(f"page {pg}'s land drawing does not print the read's distance between the rows")
+        other = [tok for v, tok in places for c in (v / 2, (v - length) / 2, (v + length) / 2)
+                 if solders(c) and abs(c - centre) > 0.03]
+        if other:
+            return no(f"page {pg}'s land drawing prints {other[0]}, which could place the rows elsewhere")
+        good.append(pg)
+    return {"status": "agreed", "page": good[0], "printed": {"pad length": length, "pad width": width,
+                                                             "row centres": 2 * centre}} if good else no(why)
+
+
 def placed_runs(pdf_bytes, limit=80):
     """{page: [(x, y, text, size, vertical, places)]}: the PDF's text as placed, one run per stretch of text with no
     wide gap, places = the (x, y) centre of each character (pdfium places every glyph where it is drawn, also in a

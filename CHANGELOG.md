@@ -20,6 +20,12 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
+- **Pads read from the maker's land wait for a person unless the PDF confirms them.** The second read checks the package
+  and the pins but is never asked for the recommended land, so a land read 10 % too large, 0.4 mm too long or pushed out
+  0.2 mm was still released on two agreeing reads. The land now counts as unchecked until the numbers printed in the
+  PDF's own land drawing agree with it (Texas Instruments' style of drawing for two-row parts, two-pad lands as before).
+  More parts wait for a look than before. A pin table headed for a sister part, or a second pin table on the page with
+  other numbers, no longer confirms a symbol.
 
 - A gull-wing part with a square body and an exposed pad (TI's 3 x 3 mm PowerPAD HVSSOP) is no longer held because the
   second datasheet read gives the pad's length and width the other way round, when the maker's land can lie only one

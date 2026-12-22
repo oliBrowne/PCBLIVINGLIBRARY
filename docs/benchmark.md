@@ -33,7 +33,8 @@ Baseline on main (2026-12-15, no PDFs given, the run CI makes):
 Released on two agreeing reads of your assistant: 1 part (SRP1265A-100M, a footprint only), none wrong. Until
 2026-12-15 evening it was 5: TPS54560DDAR, FUSB302BMPX, AP63205WU-7 and RP2040 had their symbols released on the two
 agreeing reads alone. Their symbols now also wait for the pinout drawing check, as any symbol with no pin table in
-the PDF's text does, and with no PDF there is no drawing to check. Second read against the first read alone
+the PDF's text does, and with no PDF there is no drawing to check. Since 2026-12-22 SRP1265A-100M waits too: its pads
+are the maker's land, which no second read is asked for, and with no PDF no printed number confirms it. Second read against the first read alone
 (26 parts with reads): the 9 second reads that agreed all agreed with a right first read; of the 8 that disagreed, 5
 were with a first read that was right (the part was then not built), 1 with a wrong one (FH34SRJ: no mounting pin in
 the symbol), 2 where the first read alone builds nothing either. A run with the PDFs (`--pdfs DIR` or `--fetch-pdfs`,
