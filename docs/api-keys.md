@@ -51,12 +51,16 @@ About > Advanced system settings > Environment Variables; macOS / Linux: the lin
 The accuracy gate (`ecadlib eval gate`) and the golden builds never read the key store
 (`ECADLIB_NO_STORED_KEYS=1`), so they can never make a paid call.
 
+To make sure nothing paid can start whatever key is stored, set `[ai] paid_reads = false` in `ecadlib.toml` ("No AI for
+now" on the setup page writes it): [docs/models.md](models.md).
+
 ## The cost, before and after every AI step
 
 The Altium dialog, the KiCad window and the web UI never start a paid model call on their own.
 
-1. **Fill the library** and **Add part from MPN** run every free source first (your libraries, KiCad, EasyEDA,
-   standard parts). A part only a datasheet read can finish is priced, not sent.
+1. **Fill the library** and **Add part from MPN** ask the sources in this order: your libraries, KiCad, ecadlib's
+   standard packages, the datasheet, EasyEDA. The free ones run; a part only a datasheet read can finish is priced,
+   not sent.
 2. You see the AI step: how many parts, **which model**, **about** how much and **at most** how much (every answer
    at its longest, every retry on the part's route, and the cross-check's second read). Nothing is sent until you
    click **Read with AI**.

@@ -168,7 +168,8 @@ def test_save_writes_the_workspace_rules_and_settings():
         assert st["done"] and st["ai"] == {"provider": "openai", "model": "gpt-5-mini"} and st["tool"] == "kicad"
         ES.save(ws, {"provider": "none", "tool": "altium", "workspace": str(ws)})
         rules = RU.load(ws / "ecadlib.toml")
-        assert "datasheet" not in rules["sources"]["order"] and ES.state(ws)["ai"]["provider"] == "none"
+        assert "datasheet" in rules["sources"]["order"] and rules["ai"]["paid_reads"] is False    # the free reads stay on
+        assert ES.state(ws)["ai"]["provider"] == "none"
         ES.save(ws, {"provider": "anthropic", "tool": "both", "workspace": str(ws)})
         assert ES.state(ws)["ai"] == {"provider": "anthropic", "model": "claude-opus-5-5"}
         assert "datasheet" in RU.load(ws / "ecadlib.toml")["sources"]["order"]

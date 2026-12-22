@@ -23,6 +23,8 @@ Settings (ecadlib.toml), all optional - with no [ai] table everything is exactly
     detect = true                 # ask an openai-compatible server what the model can do (context, vision, price)
     temperature = "auto"          # auto | off | 0..2: temperature 0 + seed where the model takes them (llm.sampling)
     region = ""                   # bedrock only: the AWS region ("" = AWS_REGION / AWS_DEFAULT_REGION)
+    paid_reads = true             # false (the setup's "No AI for now"): nothing is sent to a model that costs money,
+                                  #   whatever key is stored; a local server and your own assistant still read
     [ai.profiles."qwen2.5:7b"]    # override what ecadlib assumes about a model (ecadlib.llm.profiles)
     tier = "small"                # frontier | mid | small
     [ai.endpoints.local]          # named endpoints for a mixed ladder: [datasheet] ladder = ["local:qwen2.5:7b",
@@ -49,12 +51,15 @@ ANTHROPIC_MODEL = "claude-opus-5-5"
 ANTHROPIC_KEY = "ANTHROPIC_API_KEY"
 DEFAULTS = {"provider": "anthropic", "model": "", "base_url": "", "api_key_env": "", "assist": "auto",
             "feedback_retry": True, "detect": True, "profiles": {}, "endpoints": {}, "temperature": "auto",
-            "region": ""}
+            "region": "", "paid_reads": True}
 SECTION_KEYS = ("provider", "base_url", "assist")       # added to [datasheet] and [agent.proof] (empty = [ai])
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+\-]{0,199}")
 ENV_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ENDPOINT_KEYS = ("provider", "base_url", "api_key_env", "assist")
 NO_KEY = "no-key-needed"                                # a local endpoint: there is no key to send
+PAID_OFF = ("paid AI reads are switched off (\"No AI\" on the setup page, or [ai] paid_reads = false in ecadlib.toml): pick a "
+            "model on the setup page (`ecadlib setup`), or set paid_reads = true, to switch them on; free, with no key: "
+            "`ecadlib librarian BOM --read-with-assistant` hands each read to an AI assistant you already use")
 
 
 class AIConfigError(ValueError):
@@ -83,6 +88,13 @@ def is_local(url):
 def _ai(rules):
     got = (rules or {}).get("ai") if isinstance(rules, dict) else None
     return {**DEFAULTS, **{k: v for k, v in (got or {}).items() if k in DEFAULTS}}
+
+
+def paid_off(rules):
+    """[ai] paid_reads = false: no key is taken for a model that costs money (key_for, datasheet.require_key), so no
+    paid request can start, whatever starts it. A setting of its own: leaving datasheet out of [sources] order, as the
+    setup's "no" did before, also switched off the free reads (audit 2026-12-21, U4)."""
+    return isinstance(rules, dict) and _ai(rules)["paid_reads"] is False
 
 
 def _section(rules, section):
@@ -224,16 +236,20 @@ def endpoint(rules=None, section="datasheet", model=None):
     ref = f"{name}:{mref}" if name else mref
     if preset == "bedrock":
         base, key_env = "", ""                        # signed with AWS credentials: no URL, no key to name
+    off = paid_off(rules) and not is_local(base)      # (and its server is not asked what the model can do either)
     return {"provider": provider, "preset": preset, "base_url": base.rstrip("/") if base else "", "key_env": key_env,
             "region": ai["region"] if preset == "bedrock" else "",
             "model": mref, "ref": ref, "name": name or (preset or provider), "local": is_local(base),
-            "assist": assist, "feedback_retry": bool(ai["feedback_retry"]), "detect": bool(ai["detect"])}
+            "assist": assist, "feedback_retry": bool(ai["feedback_retry"]), "detect": bool(ai["detect"]) and not off,
+            "paid_off": off}
 
 
 def key_for(ep, explicit=None, environ=None):
     """The key for an endpoint (userconfig.secret: stored for this user, else the environment). Anthropic: explicit,
     the named key, then ANTHROPIC_API_KEY (as datasheet.require_key always did). A local endpoint needs none (NO_KEY). Otherwise None."""
     env = os.environ if environ is None else environ
+    if ep.get("paid_off"):                            # [ai] paid_reads = false: not even a key given by hand
+        return None
     if ep.get("preset") == "bedrock":                 # no secret: a marker naming the region (llm.bedrock)
         from . import bedrock as BR
         try:
@@ -265,6 +281,8 @@ def key_host(ep):
 def key_refused(ep, environ=None):
     """Why the key this endpoint names is not sent to its server (one plain message naming both), or None. Claude's
     own endpoint is never refused: a name that belongs to another service is skipped for ANTHROPIC_API_KEY."""
+    if ep.get("paid_off"):
+        return PAID_OFF
     if ep.get("preset") == "bedrock" or ep.get("provider") == "anthropic" or not ep.get("key_env"):
         return None
     return None if KH.ok(ep["key_env"], key_host(ep), environ) else KH.refusal(ep["key_env"], key_host(ep))
@@ -283,6 +301,8 @@ def host_text(ep):
 
 
 def needs_key_message(ep):
+    if ep.get("paid_off"):
+        return PAID_OFF
     if ep.get("preset") == "bedrock":
         return ("Bedrock needs an AWS region: set [ai] region (e.g. \"us-east-1\") or AWS_REGION, and AWS credentials "
                 "(AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY, or an AWS CLI profile with botocore installed)")

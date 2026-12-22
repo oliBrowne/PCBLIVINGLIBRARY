@@ -348,6 +348,21 @@ def not_sent(e):
                for c in type(why).__mro__)
 
 
+def no_answer(e, url, clean=str):
+    """(words, may the request have arrived?) for a requests error of a model call: the address that could not be reached
+    or did not answer, and the error's name; any other error keeps its own text. A proxy that refused or could not be
+    reached passed nothing on."""
+    from urllib.parse import urlsplit
+    from .llm import is_local
+    host, name = urlsplit(url).hostname or "the server", type(e).__name__
+    if not_sent(e) or isinstance(e, requests.exceptions.ProxyError):
+        return f"{host} could not be reached ({name}): check " + (
+            "that it is running" if is_local(url) else "your internet connection or proxy"), False
+    if isinstance(e, requests.exceptions.Timeout):
+        return f"{host} did not answer in time ({name})", True
+    return f"{name}: {clean(e)[:200]}", True
+
+
 def safe_url(url):
     """url without user:password@ (a gateway's basic-auth credentials), for logs and messages."""
     from urllib.parse import urlsplit, urlunsplit
@@ -431,8 +446,9 @@ class Client:
                          requests.get(url, **_no_redirects(requests.get, dict(headers=h, timeout=self.timeout))))
             except requests.RequestException as e:
                 again = retry_on is None and (not paid or not_sent(e))
-                err = APIError(f"API request failed: {type(e).__name__}: {self._scrub(e)[:200]}"
-                               + ("" if again or not paid else " (the request may have reached the API and been billed, "
+                why, arrived = no_answer(e, url, self._scrub)
+                err = APIError(f"API request failed: {why}"
+                               + ("" if again or not paid or not arrived else " (the request may have reached the API and been billed, "
                                   "so it is not sent again; run again to retry)"), retryable=again)
                 err.maybe_billed = paid and not not_sent(e)   # the cost cap keeps its hold
                 rec.update(error=str(err), ms=int((time.time() - t0) * 1000))
@@ -523,8 +539,9 @@ class Client:
                     r = requests.post(burl, **_no_redirects(requests.post, dict(headers=h, data=raw, timeout=self.timeout)))
             except requests.RequestException as e:
                 again = retry_on is None and (not paid or not_sent(e))
-                err = APIError(f"Bedrock request failed: {type(e).__name__}: {self._scrub(e)[:200]}"
-                               + ("" if again or not paid else " (the request may have reached Bedrock and been billed, "
+                why, arrived = no_answer(e, burl, self._scrub)
+                err = APIError(f"Bedrock request failed: {why}"
+                               + ("" if again or not paid or not arrived else " (the request may have reached Bedrock and been billed, "
                                   "so it is not sent again; run again to retry)"), retryable=again)
                 err.maybe_billed = paid and not not_sent(e)
                 rec.update(error=str(err), ms=int((time.time() - t0) * 1000))
@@ -1150,6 +1167,9 @@ def require_key(key=None, rules=None, via_rules=True):
     """The API key: explicit, else the key stored under the name [datasheet] api_key_env gives (default
     ANTHROPIC_API_KEY; `ecadlib keys set`, the setup page), else an environment variable of that name, else
     ANTHROPIC_API_KEY. The key itself never goes in a rules file, log, cache or the environment."""
+    from .llm import PAID_OFF, paid_off
+    if paid_off(rules):                               # [ai] paid_reads = false: no key, so no paid request
+        raise DatasheetError(PAID_OFF)
     if via_rules and not (isinstance(key, str) and key and not key.startswith("aws-bedrock:")):
         from . import llm as LL                       # [ai] provider = "bedrock": AWS signs, the "key" names the region
         try:
@@ -8764,7 +8784,7 @@ def batch_main(argv, estimate=False):
                                  description="Read the datasheet of every part that still needs a symbol or footprint, "
                                              "as one Message Batch; build them, mark them verify, re-run the release check.")
     ap.add_argument("target", help="a librarian plan.json (fills its open parts) or a BOM (runs the librarian with the batch)")
-    ap.add_argument("-o", "--out", help="librarian output folder for a BOM (default out/librarian)")
+    ap.add_argument("-o", "--out", help="librarian output folder for a BOM (default: as `ecadlib librarian`)")
     ap.add_argument("--lib", action="append", default=[], help="local KiCad library dir for a BOM run (repeatable)")
     ap.add_argument("--part", action="append", default=[], help="only these parts (plan mode)")
     ap.add_argument("--no-batch", action="store_true", help="synchronous Messages API calls instead of the Batches API")
@@ -8787,8 +8807,10 @@ def batch_main(argv, estimate=False):
     from .httpcache import CachedHTTP
     target = Path(a.target)
     plan_mode = target.suffix.lower() == ".json"
-    out = target.parent if plan_mode else Path(a.out or "out/librarian")
-    rules = RU.load(a.rules, start=out)
+    from . import firstrun as FR                   # the folder and the rules `ecadlib librarian` takes for this BOM: another
+    out = target.parent if plan_mode else Path(    # BOM's library is not replaced (audit 2026-12-21, U10)
+        a.out or FR.default_out("librarian", str(target), note=lambda m: print(m, file=sys.stderr)))
+    rules = RU.load(a.rules, start=FR.rules_start(out, plan_mode or a.out))
     http = CachedHTTP(a.cache, min_interval=0.5, offline=a.offline, timeout=60)
     rd = Reader(out, a.cache, rules=rules, http=http, model=a.model, effort=a.effort, batch=not a.no_batch,
                 wait=not a.no_wait, poll=a.poll, estimate=estimate or a.estimate, yes=a.yes)
@@ -8800,7 +8822,8 @@ def batch_main(argv, estimate=False):
     #                                                   searched for), whatever the provider or --no-batch
     if not rd.key and not rd.estimate_only and not rd.offline:
         from . import llm as LL
-        why = f"{settings(rules)['api_key_env']} is not set" if rd.ep['provider'] == 'anthropic' else LL.needs_key_message(rd.ep)
+        why = f"{settings(rules)['api_key_env']} is not set" if rd.ep['provider'] == 'anthropic' and not rd.ep["paid_off"] \
+            else LL.needs_key_message(rd.ep)
         print(f"{ap.prog}: {why} (use `ecadlib datasheet estimate` to see the cost without a key)", file=sys.stderr)
         return 1
     try:

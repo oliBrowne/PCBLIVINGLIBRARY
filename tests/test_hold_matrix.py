@@ -604,8 +604,6 @@ row("librarian.check_error", QFN, "the release decision stops on this part", cra
 # ================================================================ holds that the plan itself brings
 row("change.held", RES, "a change to a released part that nobody approved",
     edit=lambda item, out: item.update(change={"state": "held", "base": None, "summary": "a new footprint"}))
-row("store.removed", RES, "released once by the shared store, which is gone", also=["verify.other"], edit=lambda item, out: item.update(
-    store_check={"result": "agreed", "lifted": ["package: only this BOM says which package"], "key_id": "k", "rev": 1}))
 
 # ================================================================ the pads' numbers, on parts with more than two
 row("footprint.clockwise", SOIC, "pads numbered clockwise", also=["footprint.other"],

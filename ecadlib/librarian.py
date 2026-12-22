@@ -6397,7 +6397,7 @@ def main(argv=None):
     ap.add_argument("bom")
     ap.add_argument("--lib", action="append", default=[], help="local KiCad library dir (repeatable)")
     ap.add_argument("-o", "--out", help="plan folder (default: <[setup] workspace>/librarian/<BOM name> after "
-                    "`ecadlib init`, else out/librarian)")
+                    "`ecadlib init`, else out/librarian, or out/librarian-<BOM name> when that holds another BOM's)")
     ap.add_argument("--sources", help="order of sources to try (default: the rules' [sources] order, else " +
                     ",".join(RU.DEFAULT_SOURCES) + ")")
     ap.add_argument("--refresh", nargs="*", metavar="PART", help="redo finished parts: all, or the named ones")
@@ -6459,21 +6459,21 @@ def main(argv=None):
         from .firstrun import bom_hint
         print(f"ecadlib librarian: {e}" + bom_hint(e), file=sys.stderr)
         return 2
+    if prog is not None:                                 # the live line ends here: what follows starts on its own line
+        prog.t.clear_live()
     if D.settings(rules).get("reader") == "assistant" and not a.json:   # said on every terminal (the log may be quiet)
         from . import ds_assistant as DA
         wait = DA.waiting(DA.root(a.out))
         if wait:
             print(f"{len(wait)} datasheet read(s) wait for your assistant: see {DA.root(a.out) / DA.README}, "
                   "then run this command again", file=sys.stderr)
-    from .firstrun import blockers
     held = sum(i["status"] != "ready" for i in items)
-    why = blockers(review_rows(items), rules, a.offline)
+    why = FR.blockers(review_rows(items), rules, a.offline) + FR.search_down(items, a.out, a.offline) \
+        + FR.number_in_value(items, a.bom, rules)
     if a.json:
         print(json.dumps({"plan": str(Path(a.out) / "plan.json"), "review": str(Path(a.out) / "review.md"), "parts": len(items),
                           "ready": len(items) - held, "held": held, "blockers": [{"message": m, "fix": f} for m, f in why]}))
         return 2 if held else 0
-    if prog is not None:
-        prog.t.clear_live()
     print_result(items, Path(a.out), why, t, tool=(rules.get("setup") or {}).get("tool") if isinstance(rules, dict) else None)
     return 2 if held else 0
 
@@ -6494,7 +6494,7 @@ def print_result(items, out, why=(), t=None, tool=None):
     if t.styled or t.verbose:
         rows = []
         for it in items:
-            why_ = M.explain_all(it.get("hold_reasons") or []) if it.get("status") == "held" else []
+            why_ = M.explain_all(it.get("hold_reasons") or [], it) if it.get("status") == "held" else []
             src = it.get("source") or {}
             rows.append([t.status(it.get("status") or "", M.status_word(it.get("status"))), it["name"],
                          why_[0]["text"] if why_ else t.dim(f"{src.get('symbol') or '-'} / {src.get('footprint') or '-'}")])

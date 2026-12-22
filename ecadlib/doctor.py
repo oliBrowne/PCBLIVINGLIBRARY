@@ -175,7 +175,9 @@ def check_ai(rules=None, environ=None):
     if ep["provider"] == "anthropic":                  # its key is the `key anthropic` line below
         return out
     key = LL.key_for(ep, environ=environ)
-    if key == LL.NO_KEY:
+    if ep["paid_off"]:
+        out.append(_c("ai key", "OK", PAID_OFF))
+    elif key == LL.NO_KEY:
         out.append(_c("ai key", "OK", "none needed (a server on this machine or your network)"))
     elif key:
         out.append(_c("ai key", "OK", f"{ep['key_env'] or 'ANTHROPIC_API_KEY'} set"))
@@ -194,6 +196,9 @@ def check_ai(rules=None, environ=None):
 # no key at all: the datasheet reads are handed to an AI assistant the person already uses (ds_assistant), free
 NO_KEY_HINT = ("or no key at all: `ecadlib librarian BOM --read-with-assistant` hands each datasheet read to an AI "
                "assistant you already use (free)")
+
+
+PAID_OFF = "not used: paid AI reads are switched off ([ai] paid_reads = false; the setup page switches them on)"
 
 
 def _assistant_reads(rules):
@@ -222,6 +227,10 @@ def _configured(name, rules):
 def check_keys(rules=None, environ=None):
     environ = os.environ if environ is None else environ
     out, lookups = [], []
+    from .firstrun import reads_off
+    from .llm import paid_off
+    if reads_off(rules, paid=False):                   # the free reads are recommended below: they are off here
+        out.append(_c("datasheet reads", "WARN", *reads_off(rules, paid=False).split(". ", 1)))
     for name, env, why in key_services(rules):
         ok = all(UC.secret(e, environ) for e in env)
         if name == "altium365" and not ok:             # Altium 365 commands use only NEXAR_TOKEN / the sign-in: a
@@ -236,7 +245,9 @@ def check_keys(rules=None, environ=None):
         if why.endswith("part lookups"):                 # optional extra sources: one line for all of them
             lookups.append((name, env, ok))
             continue
-        if ok:
+        if name == "anthropic" and paid_off(rules):
+            out.append(_c(f"key {name}", "OK", PAID_OFF, NO_KEY_HINT.replace("or no key at all", "free")))
+        elif ok:
             out.append(_c(f"key {name}", "OK", f"{' + '.join(env)} set"))
         elif name == "anthropic" and _assistant_reads(rules):
             out.append(_c(f"key {name}", "OK", f"{' + '.join(env)} not set; not needed: your own assistant reads the "

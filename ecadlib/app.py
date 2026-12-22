@@ -20,7 +20,7 @@ from pathlib import Path
 import pandas as pd
 
 from . import bom_triage as T, footprint_gen as F, providers as P, rules as RU, sexpr
-from .fsutil import portable_stem, report_file, write_text_atomic
+from .fsutil import portable_stem, report_file, short_stem, write_text_atomic
 from .httpcache import CachedHTTP
 from .kicad_index import KiCadIndex
 from . import userconfig as UC
@@ -146,7 +146,7 @@ class Workspace:
                     or (self.root / "reports" / f"triage_{old}.csv").is_file()):
                 return old
             return f"{bom_path.stem}@{bom_path.suffix.lstrip('.').lower()}"
-        return f"{bom_path.stem}_{h}"
+        return f"{short_stem(bom_path.stem)}_{h}"
 
     def _triage_csv(self, bom_path):
         return self.root / "reports" / f"triage_{self._key(bom_path)}.csv"
@@ -735,6 +735,10 @@ class Workspace:
                           f"{', ...' if len(nolink) > 8 else ''}): if you find a part's datasheet, save it as "
                           "datasheet/assistant/pdfs/<part number>.pdf or pass it to put_datasheet (part, and url or "
                           "content_base64), then call assistant_reads again; otherwise tell the user which PDFs to find.")
+        from .firstrun import reads_off
+        if reads_off(rules, paid=False):               # nothing was handed over: not "nothing waits" (audit U4)
+            r["next"] = (f"No datasheet was handed to you: {reads_off(rules, paid=False)}. Tell the user; change their "
+                         "settings only when they ask you to.")
         return r
 
     def _assistant_base(self, bom, rid=None):
@@ -904,12 +908,13 @@ class Workspace:
             # that never comes (MCP test 2026-12-15/16: MMPC0402-1R0MT, a 0402 chip inductor built from the BOM's
             # "0402", was told "it reads ... and lists the read it needs" and no read ever appeared)
             src = ((item.get("source") or {}).get("footprint") or "").strip()
-            why = [str(h) for h in item.get("hold_reasons") or () if str(h).strip()]
+            from . import messages as M
+            why = [e["text"] for e in M.explain_all(item.get("hold_reasons") or [], item)]
             r["read"] = False
             r["next"] = (f"{mpn} was found without a datasheet read{f' (its footprint is {src})' if src else ''}, so "
                          "no read is asked for it and assistant_reads will not list one: the PDF is saved for the user "
                          "to compare with. "
-                         + (f"It is held for: {why[0].rstrip('. ')}. " if item.get("status") == "held" and why else "")
+                         + (f"It is held: {why[0]} " if item.get("status") == "held" and why else "")
                          + "Tell the user to compare the part's footprint with this datasheet on ecadlib's page; "
                          "releasing it is theirs")
         ask = DA.unvouched(base, f.name, data, None, [job.get("url")] if rid else [])
@@ -933,7 +938,9 @@ class Workspace:
         """ai_cost.approve for every paid step. Review 2026-11-23 (2.3): when the step was asked for over MCP, the
         approval is the person's, not the call's arguments: their grant of this quote (on the ecadlib page) or the cap
         they set themselves on their setup page (confirm.spend, own_cap); without either nothing starts (confirm.NeedsPerson)."""
-        from . import ai_cost as AC, confirm as CF
+        from . import ai_cost as AC, confirm as CF, llm as LL
+        if LL.paid_off(self.rules()):                 # "No AI": nobody is asked to approve money that cannot be spent
+            raise ValueError(LL.PAID_OFF)
         if CF.caller():
             approved_usd, over_limit_ok, price_unknown_ok = CF.spend(self.root, q, approved_usd, what)
         return AC.approve(q, approved_usd, over_limit_ok, price_unknown_ok)
@@ -1152,10 +1159,11 @@ class Workspace:
     def held_parts(self, bom):
         """Held plan items: name, folder, missing halves, hold reasons and where each half came from. No network."""
         from . import resolve as R
-        bom_path, plan_f, _ = self._plan(bom)
+        bom_path, plan_f, items = self._plan(bom)
         from . import messages as M            # each reason also as a plain sentence + next step (code kept)
-        held = [dict(h, reasons=[{k: e[k] for k in ("code", "text", "fix", "note")} for e in M.explain_all(h["hold_reasons"])])
-                for h in R.held(plan_f)]
+        held, by = R.held(plan_f), {i["name"]: i for i in items}
+        held = [dict(h, reasons=[{k: e[k] for k in ("code", "text", "fix", "note")}
+                                 for e in M.explain_all(h["hold_reasons"], by.get(h["name"]))]) for h in held]
         return {"bom": self._bom_label(bom_path), "plan": self.rel(plan_f), "held": held}
 
     def part_candidates(self, bom, part, kind=None, limit=10, progress=None):
@@ -1176,7 +1184,8 @@ class Workspace:
             out[k] = R.candidates(it, k, plan_f.parent, src, limit)
         if progress:
             progress(len(kinds), len(kinds), "done")
-        return {"part": part, "item": R.show(plan_f, part), "candidates": out}
+        return {"part": part, "item": R.show(plan_f, part), "candidates": out,
+                "no_candidate": {k: R.no_candidate(it, k) for k, cs in out.items() if not cs}}
 
     _CID = re.compile(r"(kicad|local):[^:/\\\0]+:[^:/\\\0]+|spec:[^:/\\\0]+")
 
@@ -1388,6 +1397,9 @@ class Workspace:
         bom_path = self._bom_path(bom)
         out = self._librarian_dir(bom_path)
         rd = self._datasheet_reader(out, batch=not sync, wait=wait, yes=yes)
+        if not rd.key and rd.ep["paid_off"]:
+            from .llm import PAID_OFF
+            raise ValueError(PAID_OFF)
         if not rd.key:
             raise ValueError(f"{D.settings(self.rules())['api_key_env']} is not set: the datasheet reader needs a Claude API key "
                              "(datasheet_estimate works without one)")
@@ -1790,8 +1802,10 @@ class Workspace:
         rejected = []
         quote = None
         if ai:
-            if self.offline:
-                raise ValueError("--offline: the model is not asked; run without --offline to reword with it")
+            from . import llm as LL
+            if self.offline or LL.paid_off(self.rules()):
+                raise ValueError("--offline: the model is not asked; run without --offline to reword with it" if self.offline
+                                 else LL.PAID_OFF)
             quote = self.restyle_quote(items, prof, model, only)
             if approved_usd is None and not (price_unknown_ok and not quote["price_known"]):
                 return {"changes": done, "rejected": [], "written": False, "plan": self.rel(plan_f), "ai": quote,
@@ -1883,7 +1897,10 @@ class Workspace:
         pr = VC.prove(item, self.root, rules, client=client, out_dir=out, render_only=True)
         est = pr.get("estimate")
         q = None
-        if est:
+        from . import llm as LL
+        if est and LL.paid_off(rules):                 # "No AI": the pictures, no price to approve
+            pr["reason"] = f"{LL.PAID_OFF}; no visual proof was run (the pictures are written for a person to compare)"
+        elif est:
             from . import ai_cost as AC
             cfg = VC._settings(rules)
             q = AC.request_quote("visual", pr.get("model") or cfg["model"], est.get("usd"), est.get("usd_max"), rules,

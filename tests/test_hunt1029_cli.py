@@ -132,7 +132,7 @@ def test_review_fix_commands_quote_a_part_number_with_brackets(tmp_path):
     plan = tmp_path / "my lib" / "plan.json"
     cmds = R.fix_commands(plan, item, [("symbol", {"id": "kicad:Connector:Conn_01x04"})])
     assert cmds, cmds
-    for c in cmds:
+    for _, c in cmds:
         words = shlex.split(c)
         assert str(plan) in words and "SM04B-SRSS-TB(LF)(SN)" in words, (c, words)
         assert "'SM04B-SRSS-TB(LF)(SN)'" in c or '"SM04B-SRSS-TB(LF)(SN)"' in c, c     # quoted: bash reads ( as syntax

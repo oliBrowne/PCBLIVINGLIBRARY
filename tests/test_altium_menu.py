@@ -486,7 +486,8 @@ def test_add_part_held_says_why_and_publishes_nothing():
     r = AM.run_job(_job(menu, {"action": "add-part", "mpn": "NE555DR", "manufacturer": "Texas Instruments"}))
     assert r["status"] == "held" and r["install"] == "" and r["build"] == "", r
     assert r["message"].startswith("NE555DR is held") and "There is no symbol for this part yet." in r["message"], r
-    assert "review queue" in r["fix"] and "release it anyway" in r["fix"] and "plan.json" not in r["message"] + r["fix"]
+    assert "review queue" in r["fix"] and "plan.json" not in r["message"] + r["fix"]
+    assert "pick a symbol or footprint." in r["fix"] and "release it" not in r["fix"], r     # (without a symbol it cannot be)
     assert not cfg["library"].exists() or not list(cfg["library"].glob("*.DbLib"))
     for bad in ("", "  ", "x;del *", "A" * 90):
         r = AM.run_job(_job(menu, {"action": "add-part", "mpn": bad}))

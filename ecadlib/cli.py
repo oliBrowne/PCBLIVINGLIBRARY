@@ -215,6 +215,14 @@ def _main(argv=None):
         print(f"ecadlib {argv[0]}: {REMOVED[argv[0]]}", file=sys.stderr)
         return 2
     cmd = COMMANDS.get(argv[0])
+    if not cmd and os.path.isfile(argv[0]):                  # `ecadlib my_bom.csv`
+        from .cliutil import shell_word
+        ext = os.path.splitext(argv[0])[1].lower()
+        use = (f"`ecadlib review {shell_word(argv[0])}` goes through a plan's held parts" if ext == ".json" else
+               f"`ecadlib datasheet {shell_word(argv[0])} --part NAME` reads a datasheet" if ext == ".pdf" else
+               f"`ecadlib librarian {shell_word(argv[0])}` finds the symbols and footprints for a BOM")
+        print(f"ecadlib: {argv[0]} is a file, not a command\n  hint: {use}", file=sys.stderr)
+        return 2
     if not cmd:
         import difflib
         near = difflib.get_close_matches(argv[0], list(COMMANDS), n=1, cutoff=0.75)

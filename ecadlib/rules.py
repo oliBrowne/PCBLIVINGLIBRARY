@@ -257,6 +257,11 @@ def parse_text(text, name="ecadlib.toml"):
     try:
         return tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
+        at = re.search(r"line (\d+)", str(e))
+        line = (text.splitlines() + [""] * 2)[int(at[1]) - 1].strip() if at else ""
+        path = re.sub(r"""\"([^"']*\\[^"']*)\"""", r"'\1'", line)        # "C:\Users\me": \U starts an escape in "..."
+        if path != line:
+            raise RulesError(f"{name}: not valid TOML: line {at[1]}: a path with \\ goes in single quotes: {path}") from None
         raise RulesError(f"{name}: not valid TOML ({e})") from None
 
 
@@ -265,6 +270,17 @@ def merge(base, over):
     for k, v in (over or {}).items():
         out[k] = merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else copy.deepcopy(v)
     return out
+
+
+def page_says_no_ai():
+    """"No AI" on the setup page ("Nothing paid is ever started"): [ai] paid_reads = false in the workspace picked there
+    (settings.json). It holds in every folder whose own ecadlib.toml has no [ai] section."""
+    from . import userconfig as UC
+    try:
+        f = Path(str(UC.load_settings().get("workspace") or "")).expanduser() / "ecadlib.toml"
+        return f.is_absolute() and f.is_file() and (parse_text(read_file(f), f.name).get("ai") or {}).get("paid_reads") is False
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def load(path=None, start="."):
@@ -281,7 +297,10 @@ def load(path=None, start="."):
         if path and not f.is_file():
             raise RulesError(f"rules file {path} not found")
         if not f:
-            return dict(copy.deepcopy(DEFAULTS), _file="")
+            out = dict(copy.deepcopy(DEFAULTS), _file="")
+            if page_says_no_ai():
+                out["ai"]["paid_reads"] = False
+            return out
         raw, where = parse_text(read_file(f), f.name), str(f)
     if isinstance(raw, dict) and "schema_version" in raw:      # ecadlib/migrate.py: a file from a newer ecadlib is refused
         from . import migrate as MG
@@ -292,6 +311,8 @@ def load(path=None, start="."):
     validate(raw, where)
     raw = _drop_publishing(raw, where)          # removed 2026-12-15: ignored, with a note
     out = merge(DEFAULTS, {k: v for k, v in raw.items() if not k.startswith("_")})
+    if not isinstance(path, dict) and not raw.get("ai") and page_says_no_ai():
+        out["ai"]["paid_reads"] = False
     out["_file"] = "" if isinstance(path, dict) else where
     out["_set"] = sorted(f"{s}.{k}" for s, v in raw.items() if isinstance(v, dict) and not s.startswith("_") for k in v)
     _normalise(out)
@@ -1045,6 +1066,8 @@ HELP = {
           "key); assist = auto | off | full (guide rails by the model's tier); feedback_retry; detect; [ai.profiles.\"model\"] "
           "tier/pdf/vision/json_schema/context overrides; [ai.endpoints.name] for a mixed ladder (name:model)",
     "ai.assist": "auto: rails by the model's tier (frontier: none beyond support) | off: support only | full: every rail",
+    "ai.paid_reads": "false (the setup's \"No AI for now\"): nothing is sent to a model that costs money, whatever key is stored; "
+                     "the free reads go on (a local server, --read-with-assistant)",
     "ai.feedback_retry": "one more turn with datasheet's exact check errors before a failing answer is kept (every model)",
     "datasheet.provider": "\"\" = [ai] provider; set it to read datasheets with another provider than the rest",
     "symbols": "IC symbols: pins grouped by function (inputs left, outputs right, power top, ground bottom); see `ecadlib symbol -h`",
