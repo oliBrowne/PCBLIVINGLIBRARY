@@ -70,7 +70,7 @@ def test_a_value_code_that_is_not_the_value_is_found_and_the_usual_readings_agre
             ("Inductors", "LQW18AN10NG00D", ("47uH", "10uH", "100nH"), ("10nH", "10n")), ("Inductors", "LQG15HS2N7S02D", ("27nH", "2.7uH"), ("2.7nH", "2n7")),
             ("Inductors", "IHLP4040DZERR56M01", ("5.6uH",), ("0.56uH", "560nH")), ("Inductors", "SWPA4020S1R0MT", ("2uH", "10uH", "4uH"), ("1uH",)),
             ("Inductors", "MLZ1608N100LT000", ("16uH", "1uH"), ("10uH",)), ("Inductors", "PA4342.472NLT", ("47uH",), ("4.7uH",)),
-            ("Inductors", "BLM18PG121SN1D", ("220R@100MHz", "600R"), ("120R@100MHz", "120R-2A", "120Ω/100MHz", "120 ohm")),
+            ("Inductors", "GZ1608D121TF", ("220R@100MHz", "600R"), ("120R@100MHz", "120R-2A", "120Ω/100MHz", "120 ohm")),
             ("Resistors", "CRG0603F10K", ("1k", "4.7k", "603R"), ("10k", "10K 1%")), ("Resistors", "WSL2512R0100FEA", ("0.1R", "10R"), ("10mR", "0.01R")),
             ("Resistors", "WSLP25125L000FEA", ("5R", "50mR"), ("5mR",)), ("Resistors", "RG1608P-5232-B-T5", ("5.23k", "523R"), ("52.3k",)),
             ("Capacitors", "EEE-FK1V101P", ("10uF", "47uF"), ("100uF", "100uF 35V")), ("Capacitors", "GPC0603104-25", ("1uF", "10nF"), ("0.1uF", "100nF")),
@@ -142,6 +142,44 @@ def test_a_series_that_is_no_plain_chip_is_held_on_a_two_pad_land_with_or_withou
         assert "two-pad" not in said, (mpn, land, said)
     for mpn in ("CAT24C32YI-GT3", "LTR-329ALS-01", "TC2185-3.3VCTTR", "SRF1060-BP", "ERJ-3EKF1002V", "BLM18PG121SN1D", "YC1206", "EXB", ""):                        # other parts whose names begin alike
         assert SP.not_two_pad(mpn, "R_1206_3216Metric") == "", mpn
+
+
+# ------------------------------------------------------------------ 4: thermistors, beads, TVS diodes, a description of another part
+
+def test_a_thermistor_bead_or_tvs_of_another_value_is_held():
+    for ref, value, mpn, desc, both in (
+            ("TH1", "100k", "NCP18XH103F03RB", "NTC thermistor", ("100k", "10kΩ")), ("RT1", "100k NTC", "NCP18XH103F03RB", "", ("100k", "10kΩ")),
+            ("R1", "47k", "NTCG163JF103FT1", "", ("47k", "10kΩ")), ("TH1", "NTC 10k", "NCP15WF104F03RC", "", ("10k", "100kΩ")),
+            ("RT1", "NTC", "ERT-J1VG103FA", "THERM NTC 100KOHM 0603", ("100KOHM", "10kΩ")), ("TH2", "10k", "B57560G0104F000", "", ("10k", "100kΩ")),
+            ("FB2", "50mΩ 220Ω@100MHz 0603", "BLM18PG121SN1D", "", ("220Ω", "120Ω")), ("FB2", "220R", "BLM18PG121SN1D", "", ("220R", "120Ω")),
+            ("FB1", "120R@100MHz", "MPZ2012S102AT000", "", ("120R", "1kΩ")), ("L3", "1k@100MHz", "BK1608HS601-T", "", ("1k", "600Ω")),
+            ("FB1", "Ferrite", "BLM18PG121SN1D", "Ferrite bead 600 ohm 0603", ("600 ohm", "120Ω")),
+            ("D1", "SMAJ12A", "SMAJ12A", "TVS 24V", ("24V", "12V")), ("D1", "TVS 24V", "SMBJ5.0CA", "", ("24V", "5.0V"))):
+        hold = _hold(designator=ref, value=value, mpn=mpn, description=desc)
+        assert mpn in hold and all(b in hold for b in both) and "one of the two is wrong" in hold, (value, mpn, hold)
+    for ref, value, mpn, desc in (
+            ("TH1", "10k", "NCP18XH103F03RB", "NTC thermistor 10k B3380K"), ("TH1", "NTC10K 3950K", "NTCG163JF103FT1", ""), ("RT1", "103", "NCP18XH103F03RB", ""),
+            ("RT1", "NTC", "NCP15XH103F03RC", "THERMISTOR NTC 10KOHM 3380K 0402"), ("TH1", "NCP18XH103F03RB", "NCP18XH103F03RB", "Thermistor, 100 mW, -40..125 C"),
+            ("TH1", "10K@25C", "103AT-2", ""), ("FB1", "120R@100MHz", "BLM18PG121SN1D", "FERRITE BEAD 120 OHM 0603 50 mOhm 2A"),
+            ("FB1", "600Ω", "BLM18AG601SN1D", "0.38 Ohm DCR"), ("L1", "120R-3A", "MPZ1608S121ATA00", ""), ("FB3", "BLM18PG121SN1D", "BLM18PG121SN1D", "Ferrite Bead"),
+            ("D1", "SMAJ12A", "SMAJ12A", "TVS DIODE 12VWM 19.9VC SMA"), ("D1", "SMBJ26CA", "SMBJ26CA", "TVS for the 12 V input"), ("D2", "TVS", "SMAJ5.0A", "TVS 5V 9.2V clamp, ESD 30kV"),
+            ("U1", "NCP1117ST33T3G", "NCP1117ST33T3G", "LDO 3.3V 1A")):
+        assert not _hold(designator=ref, value=value, mpn=mpn, description=desc), (value, mpn, desc, _hold(designator=ref, value=value, mpn=mpn, description=desc))
+
+
+def test_a_short_description_that_is_another_part_is_held_and_one_that_compares_is_not():
+    for value, mpn, desc, other in (
+            ("AMS1117-3.3", "AMS1117-3.3", "AMS1117-5.0 regulator", "AMS1117-5.0"), ("MMBT3904", "MMBT3904", "MMBT3906", "MMBT3906"), ("", "MMBT3904", "PNP transistor MMBT3906", "MMBT3906"),
+            ("AO3400A", "AO3400A", "AO3401A P-MOSFET", "AO3401A"), ("SS34", "SS34", "SS14 Schottky", "SS14"), ("BC847B", "BC847B", "BC857B SOT-23", "BC857B"),
+            ("MMBT3904", "", "MMBT3906", "MMBT3906")):
+        hold = _hold(designator="Q1", value=value, mpn=mpn, description=desc)
+        assert other in hold and "two different parts" in hold, (mpn, desc, hold)
+    for value, mpn, desc in (
+            ("AMS1117-3.3", "AMS1117-3.3", "AMS1117 regulator"), ("AMS1117-3.3", "AMS1117-3.3", "replaces LM1117-3.3"), ("MMBT3904", "MMBT3904", "NPN, complement MMBT3906"),
+            ("MMBT3904", "MMBT3904LT1G", "MMBT3904-7-F"), ("BC847C", "BC847C,215", "BC847B NPN"), ("AO3400A", "AO3400A", "like AO3401A"), ("LM358", "LM358DR", "LM358DT op amp"),
+            ("BQ24073", "BQ24073RGTR", "BQ24074 (4.4 V OUT) sibling with TD instead of ITERM"), ("USB", "USB4105-GF-A", "USB2.0 Type-C"), ("2N7002", "2N7002", "SOT-23 MOSFET"),
+            ("TPS54331", "TPS54331DR", "buck TPS54331 3A"), ("10k", "RC0603FR-0710KL", "RC0402 series")):
+        assert not _hold(designator="U1", value=value, mpn=mpn, description=desc), (mpn, desc, _hold(designator="U1", value=value, mpn=mpn, description=desc))
 
 
 if __name__ == "__main__":

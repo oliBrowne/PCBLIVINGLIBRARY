@@ -536,7 +536,7 @@ def code_values(mpn, cat):
     text = text if "#" in text else re.sub(rf"^(\D*)\d{{4,}}(?![\d{mark}])", r"\1#", text)
     rest = re.sub(r"^[^\d#]*\d+", lambda m: "#" * len(m[0]), text)       # (the first number may be a code, but does not show one)
     forms = (rf"(?<![\dXYZ])\d{{1,3}}[{mark}]\d{{0,{4 if ohm else 2}}}", r"(?<![\dR])\d{3,4}" if ohm else r"(?<!\d)\d{3}", rf"[{mark}]\d{{2,4}}")
-    shown = next((m for f in forms if (m := re.search(rf"(?:{f})(?=[BCDFGHJKMNSTVY]|X(?!\dR)|[^A-Z\d]|$)", rest))), None)
+    shown = next((m for f in forms if (m := re.search(rf"(?:{f})(?=[{'AR' * (cat == 'Beads')}BCDFGHJKMNSTVY]|X(?!\dR)|[^A-Z\d]|$)", rest))), None)
     if not shown:
         return "", [], []
     return shown[0], _code_reads(text, shown.start(), cat), [v for i in range(len(text)) for v in _code_reads(text, i, cat)]
@@ -545,13 +545,13 @@ def code_values(mpn, cat):
 def code_clash(mpn, value, cat):
     """Why the Value of a resistor, capacitor, coil or bead is not the part number's, for a number no rule reads: a value code
     stands in it and none of its readings is the Value ('Value 47uH but the part number SRN4018-100M says 100 ...'). '' when one is,
-    when no code stands there, or when the Value names no value."""
-    from . import rules as RU
+    when no code stands there, or when the Value names no value. (A bead of a known series: words_clash.)"""
+    from . import rules as RU, stdparts as SP
     value = str(value or "").strip()
-    reads = value_reads(value, cat)
+    reads = value_reads(value, cat) if cat != "Inductors" or not SP.is_ferrite(mpn=mpn) else []
     if cat == "Inductors" and not reads and re.search(r"(?i)\d\s*(?:[rk]|ohms?|Ω)(?![a-z])", value):       # a bead's '120R@100MHz'
         cat, reads = "Beads", value_reads(re.split(r"[@/\s-]", value)[0], "Resistors")
-    code, means, every = code_values(mpn, cat) if any(reads) else ("", [], [])
+    code, means, every = code_values(mpn, cat) if any(reads) and not SP.is_ferrite(mpn=mpn) else ("", [], [])
     if not code or any(abs(r - v) <= 0.02 * max(r, v) for r in reads for v in every):
         return ""
     said = [RU.fmt_number(v, "Resistors" if cat == "Beads" else cat, "si_unit") + ("Ω" if cat in ("Beads", "Resistors") else "")
@@ -594,6 +594,46 @@ def bead_clash(line):
         toks, ours = _on_kind(letter, line.get("designator"))
         if toks and ours:
             return f"{toks[0]} is a {what} but {says}"
+    return ""
+
+
+# where a thermistor's resistance at 25 °C stands in its number (103: 10k): Murata NCP / NCU / NXFT, TDK NTCG, EPCOS B57,
+# Panasonic ERTJ, Vishay NTCS / NTCLE, Sunlord SDNT, Semitec 103AT-2 (stdparts.SENSOR_MPN knows the series, not the value)
+_THERMISTOR = re.compile(r"(?:N(?:C[PU]|XFT)\d\d[A-Z]{2}|NTCGS?\d{3}[A-Z]{2}|B57\d{3}[A-Z]\d|ERT-?J[01Z][A-Z]{2}|NTCS\d{4}E\d|NTCLE\d{3}E\d|"
+                         r"SDNT\d{4}X)(\d{3})[A-Z]|(\d{3})[AGJ]T-\d")
+_LIKE = re.compile(r"(?i)replac|instead|compat|equiv|alternat|similar|sibling|substitut|complement|second source|\b(?:like|for|or|vs|not|to|of|than|"
+                   r"was|old|ex|and|with)\b")
+
+
+def words_clash(line):
+    """Why the Value or the description of a line is not its part number's, for the kinds no value rule reads (audit 2026-12-21, BOM-8):
+    a thermistor (NCP18XH103F03RB is 10k) or ferrite bead (BLM18PG121SN1D: 120 ohm) beside other ohms; a TVS of a lower voltage
+    than every one the text names ('TVS 24V' on SMAJ12A; its breakdown and clamp voltages are up to 1.9 times its own); a short
+    description that is another part of the same family ('AMS1117-5.0 regulator' on AMS1117-3.3), not one that says what it replaces."""
+    from . import stdparts as SP
+    from .altium_export import description_values
+    mpn, value, desc = (str(line.get(k) or "").strip() for k in ("mpn", "value", "description"))
+    number = re.sub(r"\s", "", mpn.upper())
+    ntc, tvs, bead = _THERMISTOR.match(number), SP.TVS_SERIES.match(number), SP.is_ferrite(mpn=mpn)
+    ohms = [_eia(ntc[1] or ntc[2], low_mult=True)] if ntc else code_values(mpn, "Beads")[1] if bead else []
+    for text, named in ((value, f"Value {value}"), (desc, f"the description {desc[:60]!r}")):
+        is_ = ""
+        if ohms:                                      # ('NTC10K 3950K' is 10k and its B value; a bead's 50 mOhm its DC resistance)
+            plain = re.sub(r"(?i)[@:,|]|\b[2-4]\d{3}\s*K\b|(?<=[a-z])(?=\d+(?:\.\d+)?k?(?:ohms?|r|Ω)?(?![\w.]))", " ", text)
+            said = [float(v) for _, v in description_values(plain, "Resistors", loose=True)] or (value_reads(text, "Resistors") if text is value else [])
+            said = [v for v in said if v >= 3 or not bead]
+            is_ = said and not any(_near(v, o) for v in said for o in ohms) and value_text({"kind": "R", "value": ohms[0]})
+        elif tvs:
+            volts = [float(v) for v in re.findall(r"(?i)(?<![\w.])(\d+(?:\.\d+)?)\s*V", text)]
+            is_ = volts and min(volts) > 1.9 * float(tvs[1]) and f"a {tvs[1]}V TVS"
+        if is_:
+            return f"{named} but the part number {mpn} is {is_} by its series code: one of the two is wrong; fix the BOM line"
+    own, words = mpn or value, re.split(r"[\s,;()\[\]]+", desc)
+    family = lambda t: re.sub(r"\d", "0", re.match(r"\d{0,2}[A-Z]*\d*", t.upper())[0])                    # AMS1117: AMS and four digits
+    others = [w for w in words if _part_code(w)]
+    if _part_code(own) and len(words) <= 8 and len(others) == 1 and family(others[0]) == family(own) and not _LIKE.search(desc) \
+            and _apart(others[0], own) and _two_types(others[0], own) == "two":
+        return f"the description {desc[:60]!r} and the part number {own} name two different parts: check which of the two the line is, then fix the BOM line"
     return ""
 
 
@@ -648,7 +688,7 @@ def fill_lines(lines):
             ln["bom_note"] = "; ".join(x for x in (ln.get("bom_note"), note) if x)
         d = decode(mpn) if mpn else None
         if not d:                                     # (a number of its own that the codes read is compared below)
-            for other in (bead_clash(ln), order_code_clash(ln)):
+            for other in (bead_clash(ln) or words_clash(ln), order_code_clash(ln)):
                 if other:
                     _hold(ln, other)
             continue
