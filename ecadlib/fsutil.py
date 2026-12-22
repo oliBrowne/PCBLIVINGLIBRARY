@@ -162,6 +162,13 @@ def read_ini_text(path):
         return data.decode("latin-1"), "latin-1"      # any byte, written back unchanged
 
 
+def network_path(p):
+    """Whether p names another computer's share (\\\\host\\share, //host/share, file://host/...). Only looked at, never
+    opened: on Windows even asking whether such a file exists offers this person's sign-in to that computer."""
+    s = str(p).strip()
+    return bool(re.match(r"[\\/]{2}|[\\/]\?\?[\\/]|file:[\\/]{2}[^\\/]|file:[\\/]{4}", s, re.I))
+
+
 _HELD = threading.local()                # plan.lock folders this thread holds (plan_lock is re-entrant per thread)
 
 

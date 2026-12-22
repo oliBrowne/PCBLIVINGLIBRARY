@@ -3,7 +3,6 @@ datasheets itself through assistant_reads / assistant_read / assistant_answer. N
 an AI service, and the answers go through the same parser, cross-check and holds as a paid read.
     python3 -m tests.test_mcp_assistant_reads"""
 import base64
-import io
 import json
 import re
 import os
@@ -13,7 +12,7 @@ from unittest import mock
 from ecadlib import datasheet as D, ds_assistant as DA, mcp_server as M
 from ecadlib.app import Workspace
 from tests import test_crosscheck as TC, test_datasheet_batch as TB, test_ds_assistant as TA
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, mcp_in_turn
 
 URLS = ("https://example.com/ds.pdf", "https://www.lcsc.com/datasheet/C9999.pdf")
 
@@ -36,11 +35,8 @@ def _rpc(ws, calls):
              {"jsonrpc": "2.0", "method": "notifications/initialized"}]
     for i, (name, args) in enumerate(calls, 1):
         lines.append({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": args}})
-    buf = io.BytesIO()
-    M.serve(ws, io.BytesIO("\n".join(map(json.dumps, lines)).encode() + b"\n"), buf)
     out = {}
-    for ln in buf.getvalue().decode().splitlines():
-        r = json.loads(ln)
+    for r in mcp_in_turn(ws, lines):
         if "id" in r:
             out[r["id"]] = r.get("result") or r.get("error")
     return out
