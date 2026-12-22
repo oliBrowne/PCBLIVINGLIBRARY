@@ -2620,7 +2620,8 @@ class Run:
     def kicad_land_confirmed(self, st, res):
         """A KiCad footprint chosen by name (named after the MPN or its series) waits for a person to compare it with
         the datasheet's land. When this datasheet read gave the maker's land (land or pad table; not IPC pads from the
-        body) and it is the same land (lands_agree), that is the comparison: the hold is lifted and the check said."""
+        body) and it is the same land (lands_agree), that is the comparison: the hold is lifted and the check said.
+        A drawing that prints only the holes (ds_route.holes_only) is compared by them (holes_agree)."""
         fp = st.get("footprint") or {}
         waits = [v for v in st["verify"] if re.match(r"footprint \S+ chosen by (footprint named|shortest)", v)]
         if not waits or not str(fp.get("source") or "").startswith("kicad:") or not fp.get("kicad_mod"):
@@ -2636,6 +2637,14 @@ class Run:
         except Exception:
             return False
         same, how = lands_agree(mine, theirs)
+        from . import ds_route as DR
+        holes = None if same or not all("chosen by footprint named after" in v for v in waits) else DR.holes_only(res)
+        if holes:                                      # the maker prints holes and no copper: the holes are the
+            same, how = holes_agree(holes, theirs)     # comparison, the copper KiCad's (Oliver 2026-12-08: "build AND
+            if same:                                   # release"), said in the review
+                st["review"].append("footprint: the datasheet prints the holes but no pad size, so the pads' copper is "
+                                    f"KiCad's ({fp['source'].rsplit(':', 1)[-1]}, {how}); check them against the maker's "
+                                    "recommended land")
         if not same:
             st["tried"].append(f"datasheet land vs {fp['source']}: {how} (still held for a look)")
             return False
@@ -3999,6 +4008,58 @@ def logic_pins(chain):
     except (IndexError, TypeError, ValueError):
         return {}
     return out
+
+
+HOLE_TOL = 0.05                                 # mm: a hole's place and drill, both printed: rounding only
+
+
+def holes_agree(holes, kicad_text):
+    """Is every hole of a read (ds_route.holes_only) a hole of the KiCad land, and every pad of the land one of them: the
+    same number, plated or not, the distances between them and the drill within HOLE_TOL, copper round every
+    plated one -> (True, how) or (False, why). Never turned to fit: with no copper to compare, holes that match only
+    turned are said and left to a person."""
+    from . import sexpr as SX
+    try:
+        theirs = []
+        for p in SX.find(SX.parse(kicad_text), "pad"):
+            at, size, drill = SX.first(p, "at"), SX.first(p, "size"), SX.first(p, "drill")
+            d = [float(v) for v in (drill or [])[1:] if isinstance(v, str) and v != "oval"]
+            if p[2] not in ("thru_hole", "np_thru_hole") or not d:
+                return False, f"KiCad's pad {p[1] or '(unnumbered)'} has no hole"
+            d, w, h = (d[0], d[-1]), float(size[1]), float(size[2])
+            if p[2] == "thru_hole" and min(w - d[0], h - d[1]) < 0.1:
+                return False, f"KiCad's pad {p[1] or '(unnumbered)'} has no copper round its hole"
+            if len(at) > 3 and float(at[3]) % 180:     # (a turned pad: its drill is turned with it)
+                d = d[::-1]
+            theirs.append((str(p[1]), float(at[1]), float(at[2]), d, p[2] == "thru_hole"))
+    except Exception as e:                             # noqa: BLE001 -- a land that does not read confirms nothing
+        return False, f"not readable ({type(e).__name__})"
+    if sorted((q[0], q[4]) for q in holes) != sorted((q[0], q[4]) for q in theirs):
+        return False, "KiCad's land has other pad numbers or holes than the datasheet prints"
+
+    def centred(ps):
+        cx, cy = ((min(p[k] for p in ps) + max(p[k] for p in ps)) / 2 for k in (1, 2))
+        return [(p[0], p[1] - cx, p[2] - cy, p[3], p[4]) for p in ps]
+
+    def fits(mine, left):                              # the distance between any two holes is within HOLE_TOL (one hole
+        off = []                                       # 0.1 off moves the centre 0.05, and would look half as far off)
+        for n, x, y, d, plated in mine:
+            q = min((q for q in left if q[0] == n and q[4] == plated and
+                     max(abs(q[3][0] - d[0]), abs(q[3][1] - d[1])) <= HOLE_TOL + 1e-6),
+                    key=lambda q: abs(q[1] - x) + abs(q[2] - y), default=None)
+            if q is None:
+                return False
+            off.append((q[1] - x, q[2] - y))
+            left = [r for r in left if r is not q]
+        return all(max(v) - min(v) <= HOLE_TOL + 1e-6 for v in zip(*off))
+    mine, theirs = centred(holes), centred(theirs)
+    if fits(mine, theirs):
+        return True, f"{len(mine)} holes at the places and drills the datasheet prints"
+    for turn in (90, 180, 270):
+        mine = [(n, -y, x, d[::-1], plated) for n, x, y, d, plated in mine]
+        if fits(mine, theirs):
+            return False, f"the same holes, but turned {turn} degrees"
+    return False, f"the holes differ from the datasheet's by more than {HOLE_TOL} mm"
 
 
 def lands_agree(a, b):

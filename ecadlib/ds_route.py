@@ -1507,6 +1507,39 @@ def rule_sized_copper(spec):
     return notes if rule_sized_pads(spec) else []
 
 
+# what a read may leave open and still give every hole: the pads' copper, and the outline (KiCad's land has its own)
+HOLES_OPEN = ("body_length", "body_width", "body_outline")
+
+
+def holes_only(res):
+    """The holes [(pad number, x, y, (drill x, drill y), plated)] (mm, y down) of a read whose drawing prints holes and no
+    copper, and which is unsure of nothing else, or None: every pad of its table a hole with a drill, and every plated one
+    either with no size (tht_copper_unread) or with sizes the read says it chose (datasheet.copper_invented). None too when
+    KiCad's own rule sizes the pads (a header: rule_sized_pads; a plain DIP), when the pages sent print a recommended land
+    (its copper was missed), and for a pad size the read gives as the maker's."""
+    from . import datasheet as D, footprint_adv as FA
+    spec = res.get("spec") or {}
+    if spec.get("package_type") not in D.DRAWN_TABLE or not isinstance(spec.get("pad_table"), dict) or \
+            (res.get("sidecar") or {}).get("land_pages") or rule_sized_pads(spec):
+        return None
+    chosen = D.COPPER_CHOSEN in (spec.get("unresolved") or [])
+    if any(u != D.COPPER_CHOSEN and named_field(u) not in HOLES_OPEN and not pad_copper_only(u, spec.get("drill"))
+           for u in open_unresolved(spec)):
+        return None
+    try:
+        pads = FA.table_layout(spec)[0]
+        if D.standard_dip_holes(spec):
+            return None
+    except Exception:                                 # noqa: BLE001 -- a table that cannot be laid out gives no holes
+        return None
+    plated = [p for p in pads if p["kind"] == "thru_hole"]
+    if len(plated) < 2 or any(p["kind"] not in ("thru_hole", "np_thru_hole") or not p.get("drill") or
+                              None in tuple(p["drill"]) for p in pads) or \
+            not all(p.get("auto_size") or chosen for p in plated):
+        return None
+    return [(str(p["num"] or ""), p["x"], p["y"], tuple(p["drill"]), p["kind"] == "thru_hole") for p in pads]
+
+
 # check_pad_table's numbering errors (datasheet.py writes them "pad_table: ..."): no pin 1, a pad listed twice, a count
 # that is not pin_count. Geometry errors (overlaps, units) still hold the read.
 PAD_TABLE_NUMBERING = re.compile(r"^pad_table: (no pad numbered 1|pad \S+ is listed twice|pin_count is )")

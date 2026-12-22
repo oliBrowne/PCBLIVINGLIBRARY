@@ -134,6 +134,9 @@ EXAMPLES = {
     "datasheet.rule_sized_pads": "footprint: the datasheet prints the holes but no pad size, so the pads were "
                                  "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, narrower "
                                  "where the pins are close); check them against the maker's recommended land",
+    "datasheet.kicad_copper": "footprint: the datasheet prints the holes but no pad size, so the pads' copper is KiCad's "
+                              "(Jack_XLR_Neutrik_NC3FAAV1-0_Vertical, 3 holes at the places and drills the datasheet "
+                              "prints); check them against the maker's recommended land",
     "datasheet.tht_copper_unread": "footprint: the datasheet prints the hole but no pad size for pin pads 1, 2, 3; "
                                    "KiCad's connector rule (the hole plus 0.5 mm of copper) is KiCad's own land only for "
                                    "the pins of a pin header in rows at 2.5 mm or less whose holes are the drill the read "
@@ -416,7 +419,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 44, "datasheet.py": 11,
+    "librarian.py": 45, "datasheet.py": 11,
 }
 
 

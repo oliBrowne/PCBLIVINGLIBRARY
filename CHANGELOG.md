@@ -22,6 +22,13 @@ a minor release may change command-line options and file formats.
   note must name pad or copper size and the admission in one clause. 1.3 and 4.58 mm are no longer sent back as "not a
   standard pitch".
 
+- A KiCad land found by the part's name, for a part whose datasheet prints only the holes, no longer waits for a person when
+  every hole is where the datasheet prints it: same pin numbers, spacing and drill within 0.05 mm, never turned to fit. The
+  copper is then KiCad's, and the review says so. Holes that differ, or a read unsure of anything but the copper, still wait.
+- A read that says it chose its own pad sizes is held also when the sentence has a comma inside brackets ("Pad copper
+  diameters (2.6 mm for the 1.6 mm holes, 2.2 mm for the 1.2 mm hole) are chosen here"): Neutrik's NC3FAAV1-0 was still
+  built with 2.6 mm pads.
+
 - A right read of a part whose exposed pad is marked Do Not Connect (LTC2942-1) is no longer called incomplete for the
   pin the symbol leaves out on purpose: it asked for another read, which costs money with an API key. A pad named for a
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.

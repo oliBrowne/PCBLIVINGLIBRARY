@@ -4180,11 +4180,13 @@ _CU_ADMIT = re.compile(
 
 
 class _CopperAdmitted:
-    """A note clause (no comma, semicolon or sentence end inside) that names pad/copper size and admits the read chose it."""
+    """A note clause (no comma, semicolon or sentence end inside) that names pad/copper size and admits the read chose it.
+    Read as written, and once more with its brackets left out: a comma inside them ends no clause ("Pad copper diameters
+    (2.6 mm for the 1.6 mm holes, 2.2 mm for the 1.2 mm hole) are chosen here", NC3FAAV1-0 2026-12-21)."""
     @staticmethod
     def search(note):
         s = str(note or "")
-        for c in _CU_CLAUSE.split(s):
+        for c in _CU_CLAUSE.split(s) + _CU_CLAUSE.split(re.sub(r"\([^()]*\)", " ", s)):
             if _CU_SUBJECT.search(c) and _CU_SIZE.search(c) and _CU_ADMIT.search(c):
                 return True
         return None
@@ -4197,6 +4199,9 @@ def DR_rule_sized(spec):
     """A header whose copper KiCad's connector rule sizes (ds_route.rule_sized_pads): the note that says so is no admission."""
     from . import ds_route as DR
     return bool(DR.rule_sized_pads(spec))
+
+
+COPPER_CHOSEN = "pad copper diameter (not printed; the read chose the sizes, see its notes)"
 
 
 def copper_invented(spec, notes):
@@ -4212,7 +4217,7 @@ def copper_invented(spec, notes):
         [p.get("drill") for p in (pt.get("pads") or []) if isinstance(p, dict)] + [(pt.get("default_pad") or {}).get("drill")]
     if not any(isinstance(h, (int, float)) and not isinstance(h, bool) and h > 0 for h in holes):
         return None
-    return "pad copper diameter (not printed; the read chose the sizes, see its notes)"
+    return COPPER_CHOSEN
 
 
 def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, facts=None, tables=None, package=None):

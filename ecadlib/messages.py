@@ -290,6 +290,11 @@ CODES = {
                                   "If the maker recommends other pads, change them with ecadlib fp-edit.",
                                   [r"^(?:verify: )?footprint: the datasheet prints the holes but no pad size, so the "
                                    r"pads were sized by KiCad's connector rule"]),
+    "datasheet.kicad_copper": ("The datasheet prints the holes but no pad size, so the pads' copper is KiCad's ({land}); "
+                               "its holes are the ones the datasheet prints.",
+                               "If the maker recommends other pads, change them with ecadlib fp-edit.",
+                               [r"^(?:verify: )?footprint: the datasheet prints the holes but no pad size, so the pads' "
+                                r"copper is KiCad's \((?P<land>[^,)]+)"]),
     "datasheet.tht_copper_unread": ("The datasheet prints the hole but no pad size for {pads}. KiCad's connector rule "
                                     "(the hole plus 0.5 mm of copper) is KiCad's own land only for a pin header's pins, "
                                     "so these pads would be a guess.",
