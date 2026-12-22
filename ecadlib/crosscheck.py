@@ -244,7 +244,24 @@ def build_fields(spec):
         out += list(TERMINAL)
     if isinstance(spec.get("exposed_pad"), dict) and spec["exposed_pad"]:
         out += ["ep_length", "ep_width"]
+    if not land and own_copper(spec):
+        out.append("land")
     return out
+
+
+def own_copper(spec):
+    """Does a land that does not size the leads (footprint_gen.lead_land) still size copper no second read is asked
+    for: a tab (tab_*), or a thermal land that is not the exposed pad's own size, which compare() checks (OPA569DWP,
+    2026-12-22: a thermal land read 25 % too small passed the cross-check as agreed)?"""
+    land = spec.get("land") if isinstance(spec.get("land"), dict) else {}
+    if any(_num(land.get(k)) for k in ("tab_length", "tab_width", "tab_center")):
+        return True
+    ep = spec.get("exposed_pad") if isinstance(spec.get("exposed_pad"), dict) else {}
+    got = [land.get(k) for k in ("ep_across", "ep_along")]
+    if not any(_num(v) for v in got):
+        return False
+    pad = [_val(ep.get(k)) for k in ("length", "width")]
+    return not all(_num(v) and p and abs(float(v) - p[0]) <= PAD_TOL for v, p in zip(got, pad))
 
 
 def pads_read(spec):
@@ -342,7 +359,8 @@ def land_pads(spec):
         pads = built_layout(FG.build(spec)[0])
     except Exception:                                 # noqa: BLE001 -- does not build: there is nothing to compare
         return None
-    if pads and not (spec["land"].get("ep_across") and spec["land"].get("ep_along")):
+    # (never with a tab: a DPAK's tab is the largest pad and reaches over the middle, and it is the maker's land too)
+    if pads and not spec.get("tab") and not (spec["land"].get("ep_across") and spec["land"].get("ep_along")):
         pads = _centred(_no_thermal(pads))
     return pads
 

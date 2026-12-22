@@ -473,7 +473,8 @@ a source independent of that guess agrees, never on a confidence score:
   the drawing. The symbol must agree with the pin table printed in the same PDF, read from its text layer with no model
   (`ecadlib.pin_text`): every named pin on one line with its number, all in one column of one table. A table whose other
   columns number the same pins differently (SOIC and SOT-23 columns, or a variant with swapped supplies) is not an
-  agreement, because the text does not say which column is this part's. A scanned PDF never agrees.
+  agreement, because the text does not say which column is this part's; nor is a table or drawing headed only for a
+  sister part (MCP6001R for an MCP6001). A scanned PDF never agrees.
 * **KiCad symbol matched by name + an ordering suffix**, and **a family-table pinout** (SOT-23 regulators, transistors):
   the part search's case for this exact MPN must name the symbol's own land, and the datasheet's pin table must agree as
   above.

@@ -281,6 +281,10 @@ a minor release may change command-line options and file formats.
 - A datasheet part whose own package name picked the standard table entry it was checked against could never be
   released: no second read was asked. It is asked now, and it decides. With an API key this is one more small read for
   such a part, and for a part with the maker's land ([datasheet] cross_check = "off" makes none).
+- Three more wrong reads that the checks still let through now wait: a power package's tab (DPAK) is compared with the second
+  read's copy of the maker's land like its other pads, no longer left out as if it were a thermal pad; a maker's land
+  that sizes only the thermal pad or the tab, other than the exposed pad's own size, waits for a person; and a pin table
+  headed for a sister part only (MCP6001R for an MCP6001, the supplies the other way round) confirms no symbol.
 - With your assistant as the reader, a part that needs only its symbol from the datasheet is released when the pinout
   drawing agrees with it, as a part that needs both already was. The agreement was thrown away before.
 
