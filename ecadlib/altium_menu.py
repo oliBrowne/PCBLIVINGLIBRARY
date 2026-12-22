@@ -199,7 +199,8 @@ def run_vbs_text():
     return """' ecadlib menu: runs ecadlib_run.cmd without a console window and waits (written by `ecadlib altium-menu build`).
 ' Usage: wscript.exe //B //NoLogo ecadlib_run.vbs RUNNER.cmd JOBFOLDER
 q = Chr(34)
-line = "cmd.exe /s /c " & q & q & WScript.Arguments(0) & q & " " & q & WScript.Arguments(1) & q & q
+' (cmd.exe with its folder, which Run fills in: a bare name is looked for in the current folder first, the project's)
+line = "%SystemRoot%\\System32\\cmd.exe /s /c " & q & q & WScript.Arguments(0) & q & " " & q & WScript.Arguments(1) & q & q
 CreateObject("WScript.Shell").Run line, 0, True
 """.replace("\n", "\r\n")
 
@@ -207,7 +208,7 @@ CreateObject("WScript.Shell").Run line, 0, True
 def vbs_line(runner, job):
     """The command line ecadlib_run.vbs hands to WScript.Shell.Run (Python mirror of its one expression, for tests)."""
     q = '"'
-    return "cmd.exe /s /c " + q + q + runner + q + " " + q + job + q + q
+    return "%SystemRoot%\\System32\\cmd.exe /s /c " + q + q + runner + q + " " + q + job + q + q
 
 
 def script_command_line(here, job, hidden=True):

@@ -346,7 +346,7 @@ one, keeps the script running, and Altium then runs no other script: "Another sc
 **How the script runs ecadlib.** No user text goes on a command line: each click makes `jobs\<id>\` next to the
 script and writes `request.ini` with `TIniFile` (action, mpn, manufacturer, project, config). It then calls
 `RunApplication('wscript.exe //B //NoLogo "<dir>\ecadlib_run.vbs" "<dir>\ecadlib_run.cmd" "<job>"')`; the .vbs runs
-`cmd.exe /s /c ""<runner>" "<job>""` with window style 0 (no console) and the .cmd, from its own folder and with
+`%SystemRoot%\System32\cmd.exe /s /c ""<runner>" "<job>""` with window style 0 (no console) and the .cmd, from its own folder and with
 `PYTHONSAFEPATH=1` (Python 3.11 and newer then imports nothing from the current folder), finds ecadlib (`command=` from the
 .ini via `command.txt`, else `ecadlib` on PATH, else `py -3 -m ecadlib`, else `python -m ecadlib`), runs
 `ecadlib altium-menu run-job "<job>"` and writes `exit.txt` (and `notfound.txt` when there is no ecadlib). The

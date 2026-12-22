@@ -539,3 +539,33 @@ def test_a_program_that_only_answers_like_ecadlib_is_another_program(tmp_path, m
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# ------------------------------------------------------------------ SEC-17, SEC-10: programs by name, the current folder first
+@lite
+def test_claude_code_is_never_a_program_in_the_current_folder(tmp_path, monkeypatch):
+    """Windows looks in the current folder before PATH, and so does shutil.which there (here: a PATH with an empty entry)."""
+    from ecadlib import assistant_setup as AS
+    real, project = tmp_path / "bin", tmp_path / "project"
+    for d in (real, project):
+        d.mkdir()
+        for n in ("claude", "codex"):
+            f = d / (n + (".cmd" if os.name == "nt" else ""))
+            f.write_text("")
+            f.chmod(0o755)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "no-codex"))
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("PATH", os.pathsep + ".")
+    assert not AS._plan("claude_code", tmp_path / "ws")[0]["can_write"] and not AS._plan("codex", tmp_path / "ws")[0]["found"]
+    monkeypatch.setenv("PATH", os.pathsep.join(["", ".", str(real)]))
+    shown, act = AS._plan("claude_code", tmp_path / "ws")
+    assert shown["can_write"] and Path(act["cli"]).parent.samefile(real), act
+    assert AS._plan("codex", tmp_path / "ws")[0]["found"]
+
+
+def test_the_altium_menus_script_starts_cmd_from_the_windows_folder():
+    """WScript.Shell.Run puts %SystemRoot% in itself; a bare cmd.exe is looked for in the current folder, the project's."""
+    from ecadlib import altium_menu as AM
+    line = next(l for l in AM.run_vbs_text().split("\r\n") if l.startswith("line = "))
+    assert line.startswith('line = "%SystemRoot%\\System32\\cmd.exe /s /c " & q & q & '), line
+    assert AM.vbs_line("R", "J") == '%SystemRoot%\\System32\\cmd.exe /s /c ""R" "J""'
