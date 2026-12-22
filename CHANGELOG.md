@@ -7,6 +7,11 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Fixed
+
+- A datasheet page that only pictures a circuit board ("Printed Circuit Board for DFN Device") is no longer taken for
+  the drawing of the part's package, so with `[datasheet] web_search_package` on the missing drawing is searched for.
+
 ## [0.4.2] - 2026-12-21
 
 The first release since 0.4.1, with four weeks of work from `main` (150 changes merged, PRs #281 to #441). It is
