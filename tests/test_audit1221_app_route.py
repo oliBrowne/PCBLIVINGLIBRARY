@@ -726,6 +726,104 @@ def test_a_pick_on_a_released_part_is_not_mixed_with_another_waiting_change():
                 assert a.ledger().head("XYZ99W")["revision"] >= 2 and a.ledger().proposal("XYZ99W") is None
 
 
+# ---------------------------------------------------------------- parts on one footprint file while a change of one of them waits
+PADS1, PADS2 = (1.6, 0.7), (1.2, 0.5)                          # KiCad's SOT-23 as A7 was released on it, and as it is now
+A7, B8 = (f"{q},1,{n},SOT-23,ACME,{n},,NPN transistor,https://maker.example/{n}.pdf\n" for q, n in (("Q1", "PARTA7"), ("Q2", "PARTB8")))
+A7_CORRECTED = A7.replace("SOT-23", "SOT-223")
+
+
+class Shelf:
+    """A library built from KiCad's symbols and lands alone."""
+
+    def __init__(self, d):
+        self.d, self.plan = d, Path(d) / "out" / "plan.json"
+
+    def kicad(self, pads, silk="0.12"):
+        """KiCad's library while its SOT-23 has pads this big and silkscreen this wide."""
+        t = re.sub(r'\(size [\d.]+ [\d.]+\)(?=\s*\(layers "F.Cu")', "(size {} {})".format(*pads), RK.gold("SOT-23"))
+        t = re.sub(r'\(width [\d.]+\)(?=\s*\(type \w+\)\s*\)\s*\(layer "F.SilkS"\))', f"(width {silk})", t)
+        return mock.patch.dict(TL.FOOTS, {SOT23_LAND[6:]: t, "Package_TO_SOT_SMD:SOT-223-3_TabPin2": RK.gold("SOT-223-3_TabPin2")})
+
+    def run(self, bom, pads, silk="0.12", **k):
+        """One run while KiCad's SOT-23 is that -> {part: item}."""
+        package = {"PARTA7": "Package_TO_SOT_SMD:SOT-223-3_TabPin2"} if A7_CORRECTED in bom else {}
+        syms = {f"Transistor_BJT:{n}": TL.ksym(n, "123", "Q", package.get(n, SOT23_LAND[6:]), f"https://maker.example/{n}.pdf", "NPN")
+                for n in ("PARTA7", "PARTB8")}
+        with self.kicad(pads, silk):
+            return TL.run(self.d, TL.FakeHTTP(syms=syms), HEAD + bom, sources=["kicad"], **k)[0]
+
+    def pads(self, it):
+        pad = next(r for r in AL.read_pcblib(self.plan.parent / it["footprint"]["file"])[0]["records"] if r["type"] == "pad")
+        return round(AL.to_mm(pad["w"]), 2), round(AL.to_mm(pad["h"]), 2)
+
+    def ledger(self):
+        return LG.Ledger(self.plan.parent)
+
+
+@contextlib.contextmanager
+def _shelf():
+    with tempfile.TemporaryDirectory() as d:
+        a = Shelf(d)
+        assert a.run(A7, PADS1)["PARTA7"]["status"] == "ready"
+        yield a
+
+
+def test_a_new_part_never_stands_on_a_land_change_control_put_back():
+    def later(a):                                                   # KiCad's land is another one now: A7's change waits
+        a.run(A7, PADS2, refresh=["PARTA7"])
+
+    def rejected(a):
+        later(a)
+        CC.reject(a.plan, ["PARTA7"], who=CH.ANN, comment="no")
+
+    def taken_back(a):
+        later(a)
+        CC.approve(a.plan, ["PARTA7"], who=CH.ANN, comment="ok")
+        CC.revert(a.plan, "PARTA7@1", who=CH.ANN, comment="back")
+    for way, before, bom, refresh in (("the same run", None, A7 + B8, ["PARTA7"]), ("listed above it", None, B8 + A7, ["PARTA7"]),
+                                      ("a later run", later, A7 + B8, None), ("rejected", rejected, A7 + B8, None),
+                                      ("taken back", taken_back, A7 + B8, None), ("corrected", None, A7_CORRECTED + B8, None)):
+        with _shelf() as a:
+            if before:
+                before(a)
+            for again in (refresh, None):
+                got = a.run(bom, PADS2, refresh=again)
+                old, new = got["PARTA7"], got["PARTB8"]
+                assert a.pads(old) == PADS1 and old["footprint"]["ref"] == "SOT-23", (way, a.pads(old))
+                assert new["status"] == "ready" and a.pads(new) == PADS2, (way, a.pads(new), _holds(new))    # as it was built
+    with _shelf() as a:                                             # the released land itself is still shared
+        got = a.run(A7 + B8, PADS1, refresh=[])
+        assert got["PARTB8"]["status"] == "ready" and got["PARTB8"]["footprint"]["file"] == got["PARTA7"]["footprint"]["file"]
+
+
+def test_a_picked_land_is_not_shared_with_a_file_a_revert_put_back():
+    with _shelf() as a:
+        for pads, refresh in ((PADS1, None), (PADS2, [])):
+            a.run(A7 + B8, pads, refresh=refresh)                   # both parts on one file, then both on KiCad's new land
+        CC.approve(a.plan, ["PARTA7"], who=CH.ANN, comment="ok")
+        CC.revert(a.plan, "PARTA7@1", who=CH.ANN, comment="back")   # and both back, the build record still says the new one
+        with tempfile.TemporaryDirectory() as d, a.kicad(PADS2):
+            RS.choose(a.plan, "PARTB8", "footprint", SOT23_LAND, src=RS.Sources(d, http=TL.FakeHTTP()), user=CH.ANN)
+        old, new = json.loads(a.plan.read_text(encoding="utf-8"))
+        assert (new["name"], new["status"], a.pads(new)) == ("PARTB8", "ready", PADS2), (a.pads(new), _holds(new))
+        assert (old["name"], old["status"], a.pads(old)) == ("PARTA7", "ready", PADS1), (a.pads(old), _holds(old))
+
+
+def test_a_part_built_on_a_shared_file_leaves_the_change_that_waits_there_alone():
+    for silk in ("0.12", "0.2"):
+        with _shelf() as a:
+            a.run(A7_CORRECTED, PADS1)
+            waits = a.ledger().proposal("PARTA7")
+            assert waits["edited"] == "SOT-23 -> SOT-223" and "SOT-223" in waits["source"]["footprint"]
+            for pads, refresh in ((PADS1, None), (PADS1, None), (PADS2, ["PARTB8"])):
+                got = a.run(A7_CORRECTED + B8, pads, silk, refresh=refresh)
+                assert got["PARTA7"]["status"] == "held" and OLD_LINE in _holds(got["PARTA7"]), _holds(got["PARTA7"])
+                assert a.ledger().proposal("PARTA7") == waits and a.ledger().head("PARTA7")["revision"] == 1
+                assert got["PARTB8"]["status"] == "ready" and got["PARTB8"]["footprint"]["ref"] == "SOT-23", _holds(got["PARTB8"])
+                assert a.pads(got["PARTB8"]) == PADS1
+            assert "size 1.6 x 0.7 -> 1.2 x 0.5 mm" in str(a.ledger().proposal("PARTB8")["changes"])     # asked, not lost
+
+
 # ---------------------------------------------------------------- U1: a reversed diode is stopped under any footprint name
 def _named(land, name):
     """KiCad's land as ecadlib keeps it: under the BOM's text or the part number."""

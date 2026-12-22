@@ -750,7 +750,7 @@ class Guard:
     MOVED_TRIES = 3
 
     def _settle(self, items, tries=0):
-        rows, todo = [], {}
+        rows, todo, lands = [], {}, {}
         if not tries:                          # what this settle's _settle_sides leaves is what its releases copy
             self.sides_seen = {}
         for it in items:
@@ -763,6 +763,11 @@ class Guard:
                 self._line_moved_on(it, head)
             elif it["name"] in self.skipped and self.build_held(it["name"]):
                 self._still_waits(it, head)
+                land = {k: r for k, r in (head.get("files") or {}).items() if k != "symbol"}
+                if self.written.keys() & self._paths_of({"files": land}):     # another part's build wrote the file it is
+                    lands[it["name"]] = land                                  # released on: no change of this one, the
+                    self._mark_unchanged(it, head)                            # file goes back with the held ones
+                    continue
             new = FP.of_item(it, self.base)
             if new["hashes"]["digest"] == head.get("digest"):
                 self._rebuilt_as_head(it, head)
@@ -800,7 +805,7 @@ class Guard:
                 t["dec"] = dict(t["dec"], action="hold", why=why + list(t["dec"].get("why") or []))
                 t["rejected"] = self.ledger.rejected(t["item"]["name"], t["fp"]["hashes"]["digest"], t["fp"])
         self._check_releases([t for t in todo.values() if t["dec"]["action"] != "hold"])
-        held_files = {}
+        held_files = {p: name for name, land in lands.items() for p in self._paths_of({"files": land})}
         for name, t in todo.items():
             if t["dec"]["action"] == "hold":
                 for p in self._paths(t["item"]) | self._paths_of(t["head"]):
@@ -833,6 +838,8 @@ class Guard:
             t["prop"] = self._propose(t)
         for t in held:                         # then the held files go back, before anything is released
             rows.append(self._hold(t))
+        for land in lands.values():
+            self._restore(land)
         for name, t in todo.items():
             try:
                 if t["dec"]["action"] != "hold":
@@ -1090,6 +1097,21 @@ class Guard:
         return {str((self.base / r["path"]).resolve()) if not Path(r["path"]).is_absolute() else str(Path(r["path"]).resolve())
                 for r in (entry.get("files") or {}).values()}
 
+    def released_lands(self, items):
+        """{.PcbLib path, casefolded: [a footprint record of the land each release holds there, "by" its part]}, on the
+        ledger's own copies: a held or rejected change, a revert and an edit by hand all end in that land, whatever the
+        record of the last build says, so another part shares the file only for the same land (fp_share.pick)."""
+        out = {}
+        for it in items:
+            head = self.ledger.head(it["name"]) or {}
+            f, kmod = ((head.get("files") or {}).get(k) for k in ("footprint", "kicad_mod"))
+            if f:
+                blob = lambda r: str(self.ledger._blob(r["sha256"]).resolve()) if r else ""
+                out.setdefault(str(self.base / f["path"]).casefold(), []).append(
+                    {"by": it["name"], "source": (head.get("source") or {}).get("footprint"), "file": blob(f),
+                     "kicad_mod": blob(kmod)})
+        return out
+
     def build_held(self, part):
         """The digest of this part's last build when it was held and never released, else "": librarian_state.json then
         describes that build while the files on disk are the released ones, so the two are never put together (review
@@ -1250,8 +1272,8 @@ class Guard:
             return
         files = {(Path(r["path"]) if Path(r["path"]).is_absolute() else self.base / r["path"]).resolve(): r
                  for r in (head.get("files") or {}).values()}
-        if not any(str(f) in self.written for f in files):
-            return                             # not rebuilt by this run (skipped): nothing of it is this writer's
+        if it["name"] in self.skipped or not any(str(f) in self.written for f in files):
+            return                             # not rebuilt by this run: nothing of it is this writer's
         prop = self.ledger.proposal(it["name"])
         if prop and prop.get("base") == head.get("revision") and prop.get("writer") == self.writer:
             self.ledger.append({"event": "superseded", "part": it["name"], "digest": prop.get("digest"),

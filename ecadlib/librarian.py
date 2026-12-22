@@ -1972,6 +1972,7 @@ class Run:
             (self.models / d).mkdir(parents=True, exist_ok=True)
         self.api_key, self.written, self.gen_step = api_key, {}, gen_step
         self.syms, self.hashes = {}, {}               # SchLib path -> symbol dict; kicad_mod -> geometry hash
+        self.released = {}                            # the lands released parts hold (change_gate.released_lands)
         self._kicad, self._kicad_args = None, (kicad_cache, refresh_index)
         self.reader, self.waiting = reader, []          # datasheet reader; parts waiting for its batch
         self._read_pins, self._easyeda_after = {}, {}   # this run's only (not saved): note_read_pins, easyeda_after
@@ -1998,7 +1999,7 @@ class Run:
         share = source                                    # what the footprint is: decides sharing and the KiCad licence
         own_h = model["info"].get("height") if model else height    # the part's own body: shared only with one as high
         name, pcb, same, h = FS.pick(self.written, self.models, name, text, share, st["name"], self.out, self.hashes,
-                                     own_h)
+                                     own_h, self.released)
         renamed = {"renamed_from": bom_name} if name != bom_name else {}
         if same is not None:                    # (its own file from an earlier run, kept for a skipped part: not shared)
             if same.get("by") != st["name"]:    # another part's file is now this part's too: never rewritten for one
@@ -6623,6 +6624,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         reader.offline, reader.key = True, None                                # (a replay of recorded answers sends nothing)
     r = Run(out, http, index, libs, list(sources), api_key, Path(cache) / "kicad_library_index.json", refresh_index, gen_step, rules,
             reader)
+    r.released = gate.released_lands(items)
     owed = set()                                 # reader = "assistant": parts that waited on a read now answered are
     if getattr(reader, "assistant", None) is not None:   # built again, though otherwise finished (a second read's
         from . import ds_assistant as DA         # answer was never used: the part was skipped as done, 2026-12-01)

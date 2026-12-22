@@ -8638,6 +8638,12 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
     from . import change_gate as CG                    # change control (#105): a re-read may not change a released part
     gate = CG.Guard(out, "datasheet", rules=rules, log=log)
     gate.begin(items)
+    r.released = gate.released_lands(items)
+    from .resolve import _plan_half
+    for it in items:                                 # ... nor the file a part is released on while its last build waits
+        rec = _plan_half(it, "footprint")
+        if rec:
+            r.written.setdefault(str(out / rec["file"]), rec)
     todo = []
     for it in list(open_parts(plan_f, items, state, parts)):
         st = state.get(it["name"]) or {"name": it["name"], "symbol": None, "footprint": None, "tried": [], "review": [],

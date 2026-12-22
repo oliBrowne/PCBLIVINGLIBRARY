@@ -109,8 +109,10 @@ unlisted = "hold"           # hold | warn | pass: Altium project check, an out-o
 `pass` and `warn` record a new revision (`warn` also adds the changes to the part's review notes). `hold` keeps the
 released files and fields, stores the proposed version in `.ecadlib/proposed/<part>.json`, and lists the part in the
 review queue with the diff. The released revision stays ready and is what gets exported, unless the change comes from a
-corrected BOM line: then the part is held until the change is approved or rejected. A part that shares a file with a held part (two resistors in one `.SchLib`) is held with
-it. A change someone rejected is held again on the next run without asking.
+corrected BOM line: then the part is held until the change is approved or rejected. A part that shares a file with a held
+part (two resistors in one `.SchLib`) is held with it. Another part shares a released part's footprint file only for the
+land that was released there; with other pads it gets a file of its own (`SOT-23_<part>`), since a held change puts the
+released land back. A change someone rejected is held again on the next run without asking.
 
 A new part that carries the MPN of a released part that left the plan is compared with that part before its first
 release. This happens when a BOM change renames a part: a footprint change from 0603 to 0402 turns `RES-0603-10k` into

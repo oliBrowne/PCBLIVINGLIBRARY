@@ -433,13 +433,15 @@ def show(plan, part):
             "tried": (it.get("librarian") or {}).get("tried", []), "review": (it.get("librarian") or {}).get("review", [])}
 
 
-def _write(item, kind, cid, src, base, pin_map=None, others=None):
+def _write(item, kind, cid, src, base, pin_map=None, others=None, released=None):
     """Convert candidate `cid` into <base>/models like the librarian; returns the librarian-style half record.
     others: {PcbLib path: footprint record} of the plan's other parts: a footprint file one of them uses is shared only
-    when the pads are the same, else the chosen footprint gets its own name (fp_share), so it never rewrites theirs."""
+    when the pads are the same, else the chosen footprint gets its own name (fp_share), so it never rewrites theirs.
+    released: change_gate.released_lands."""
     rules = RU.load(None, start=base)              # the house rules (layers, density), as the librarian uses them
     r = L.Run(base, src.http, None, src.libs, [], rules=rules)
     r.written.update(others or {})
+    r.released = released or {}
     st = {"name": item["name"], "symbol": None, "footprint": None}
     got, height = load(cid, kind, src, rules)
     if kind == "footprint":
@@ -592,14 +594,16 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
         f = i is not it and (i.get("footprint") or {}).get("file")
         if f:
             rec = ((state or {}).get(i["name"]) or {}).get("footprint") or {}
-            others[str(base / f)] = rec if rec.get("file") == f and rec.get("by") and not gate.build_held(i["name"]) else dict(
+            same = rec.get("file") == f and rec.get("by") and not gate.build_held(i["name"])
+            # hash "": the pads are read from the file, where a revert may have put an older land back
+            others[str(base / f)] = dict(rec, hash="") if same else dict(
                 {k: v for k, v in i["footprint"].items() if k in ("file", "kicad_mod")}, by=i["name"],
                 name=i["footprint"].get("ref"), source=(i.get("source") or {}).get("footprint"),
                 **({"renamed_from": i["footprint"]["bom_ref"]} if i["footprint"].get("bom_ref") else {}))
     notes = [] if done else [f"{part} already has the {kind} {candidate_id}: nothing changed"]
     for k, cid, pm in done:
         try:
-            rec = _write(it, k, cid, src, base, pm, others if k == "footprint" else None)
+            rec = _write(it, k, cid, src, base, pm, others if k == "footprint" else None, gate.released_lands(items))
         except BaseException:
             if waiting:                        # the change waits on as it was
                 gate.take_back(part)
