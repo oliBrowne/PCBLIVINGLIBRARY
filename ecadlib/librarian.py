@@ -1232,7 +1232,7 @@ def passive_kind(item, ln=None, search=""):
         #                                      cell is read by what its column is: stdparts.cell_hold)
         said = next((t for t in (value, desc, *cells) if SP.says_polarized(t)), "") if polar and not mpn else ""
         if said:                             # 'C1, 10uF tantalum, 1206': the word that makes it a polarized part
-            hold = (f"the BOM line says {SP.POLAR_WORD.search(said).group(0).strip()!r} ({said.strip()[:60]!r}): a "
+            hold = (f"the BOM line says {SP.polar_word(said)!r} ({said.strip()[:60]!r}): a "
                     "capacitor with a + side is not a generic chip of its value and size; give its part number")
         if hold:
             item["generic_hold"] = hold

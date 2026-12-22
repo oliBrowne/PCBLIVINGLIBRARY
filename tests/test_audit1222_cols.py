@@ -4,7 +4,7 @@ Plain functions, no pytest needed: python3 -m tests.run_all test_audit1222_cols"
 import csv
 import io
 
-from ecadlib import bom_triage as T, librarian as L, mpn_decode as MD
+from ecadlib import bom_triage as T, librarian as L, mpn_decode as MD, stdparts as SP
 from tests.fixtures_lite import lite
 from tests.test_audit1221_bom_values import C, R, _run, _why
 
@@ -210,6 +210,66 @@ def test_a_package_field_of_a_drawing_holds_too(tmp_path):
     from tests.test_audit1221_schematic_inputs import R06, _held, _ready, part
     _held(tmp_path, [part("R1", "10k", R06, {"Package": "0402"})], "'Package' says 0402")
     _ready(tmp_path, [part("R1", "10k", R06, {"Package": "0603"})], ["RES-0603-10k"])             # put right: the next run releases it
+
+
+# ------------------------------------------------------------------ 5. words that name another kind of part
+
+def _cells(kind, title, cell):
+    """Why this one cell holds a no-part-number line of the kind ('' when it does not)."""
+    line = {"other_cells": f"{title}: {cell}", "footprint": R if kind == "R" else "C_1206_3216Metric"}
+    return SP.generic_passive_hold({"R": "Resistors", "C": "Capacitors"}[kind], "10k" if kind == "R" else "10uF", "", cells=T.line_cells(line)) or ""
+
+
+def test_a_column_that_names_another_kind_of_part_holds():
+    for title in ("Remarks", "Product", "Info", "Bemerkung", "Stock Text", "Buyer Text", "Category", "House Text"):
+        for cell in ("resistor array", "Resistor Network 4x", "PTC", "NTC 10k", "Thermistor", "Trimmer potentiometer", "Potenciometro", "Potenziometro 10k", "SMD varistor", "LDR"):
+            assert _cells("R", title, cell), (title, cell)
+        for cell in ("Tantalum", "Aluminium electrolytic", "Condensateur \u00e9lectrolytique", "Gold cap", "TaCap", "capacitor array", "Condensador de t\u00e1ntalo"):
+            assert _cells("C", title, cell), (title, cell)
+    for title in ("Remarks", "Notes", "Function", "Bemerkung"):                            # a note about a part beside it
+        for cell in ("see resistor array R5", "next to the trimmer", "for the NTC divider", "pull-up of the thermistor", "same as R5", "not a trimmer", "matched to the varistor",
+                     "like the PTC", "feedback divider", "Resistencia de potencia", "ok"):
+            assert not _cells("R", title, cell), (title, cell)
+        for cell in ("ceramic", "X7R", "decoupling", "Condensateur c\u00e9ramique", "see array C5", "bulk"):
+            assert not _cells("C", title, cell), (title, cell)
+    for title in ("Product", "Info", "Stock Text", "House Text"):
+        for cell in ("chip resistor", "1% 0603", "Yageo", "ok", "R\u00e9sistance 10k", "Festwiderstand"):
+            assert not _cells("R", title, cell), (title, cell)
+    for title in ("Stock Code", "Warehouse Ref", "House No"):
+        for cell in ("T491A106K010AT", "TAJA106K016RNJ", "EEEFK1E101P"):
+            assert _cells("C", title, cell), (title, cell)
+        for cell in ("CL21A106KQCLNNC", "GRM21BR61E106KA73L", "10045-A", "T491", "TAJ-SHELF-4"):
+            assert not _cells("C", title, cell), (title, cell)
+
+
+def test_common_words_of_four_languages_name_another_kind_of_part():
+    hold = lambda cat, value, desc: SP.generic_passive_hold(cat, value, desc) or ""
+    for desc in ("Potenciometro", "Potenci\u00f3metro 10k", "Potenziometro", "Potentiom\u00e8tre", "Resistencia ajustable", "R\u00e9sistance ajustable", "Resistencia bobinada", "Drahtwiderstand",
+                 "Widerstandsnetzwerk", "R\u00e9seau de r\u00e9sistances", "Arreglo de resistencias", "Fotoresistenza", "Fotorresistencia", "Magnetoresistor", "Sicherungswiderstand", "Hei\u00dfleiter",
+                 "Termistore", "Einstellbarer Widerstand", "Resistore regolabile"):
+        assert hold("Resistors", "10k", desc), desc
+    for desc in ("Resistencia potencia 10k", "R\u00e9sistance 10k 1%", "Resistencia 10k", "Widerstand 10k 1% 0603", "Resistore 10k", "Resistencia pel\u00edcula gruesa", "Dickschichtwiderstand",
+                 "R\u00e9sistance couche \u00e9paisse", "Festwiderstand", "Resistencia fija"):
+        assert not hold("Resistors", "10k", desc), (desc, hold("Resistors", "10k", desc))
+    for desc in ("Condensateur \u00e9lectrolytique", "Condensatore elettrolitico", "Condensador electrol\u00edtico", "Elektrolytkondensator", "Condensateur tantale", "Condensador de t\u00e1ntalo",
+                 "Condensatore al tantalio", "GoldCap", "Condensador de pel\u00edcula", "Condensatore variabile", "Kondensator, gepolt"):
+        assert hold("Capacitors", "10uF", desc), desc
+    for desc in ("Condensateur c\u00e9ramique", "Condensador cer\u00e1mico X7R", "Condensatore ceramico", "Keramikkondensator", "Kondensator 10uF", "Condensador 10uF 0805", "Condensateur multicouche"):
+        assert not hold("Capacitors", "10uF", desc), (desc, hold("Capacitors", "10uF", desc))
+    for value in ("10k multiturn", "10k 3950K", "10k 3435K 1%", "10k/3950K"):
+        assert hold("Resistors", value, ""), value
+    for value in ("2200K", "10k 1%", "3300K 5%", "10k 0603", "4700k"):
+        assert not hold("Resistors", value, ""), (value, hold("Resistors", value, ""))
+
+
+@lite
+def test_a_line_that_names_another_kind_of_part_is_held_from_every_input(tmp_path):
+    from tests.test_audit1221_schematic_inputs import C12, R06, _held, _ready, part
+    _held(tmp_path, [part("R1", "10k", R06, {"Remarks": "resistor array"})], "array")
+    _held(tmp_path, [part("C1", "10uF", C12, {"Stock Code": "T491A106K010AT"})], "T491A106K010AT")
+    for desc in ("Gold cap", "TaCap", "Ta-Cap 10uF", "Condensateur \u00e9lectrolytique"):
+        assert _part(tmp_path, "C1", "10uF", "C_1206_3216Metric", Description=desc)[0] == "held", desc
+    _ready(tmp_path, [part("R1", "10k", R06, {"Remarks": "see resistor array R5"})], ["RES-0603-10k"])
 
 
 if __name__ == "__main__":
