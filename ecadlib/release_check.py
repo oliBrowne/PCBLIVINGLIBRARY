@@ -723,7 +723,8 @@ def _check_item(item, base=".", rules=None):
             (add("footprint", f"{rule}: {msg}") if hard else warns.append(f"{lvl} {rule}: {msg}"))
         if kmod and text is not None:          # the rule book (footprint_rules): naming, layers, type, pin map ...
             try:
-                book = FR.check(text, filename=kmod.name, symbol_pins=pin_names if syms else None, geometry=False)
+                book = FR.check(text, filename=kmod.name, symbol_pins=pin_names if syms else None, geometry=False,
+                                source=item.get("source") or {})
             except Exception as e:             # a rule-book crash must not hide the other rules, nor pass the part
                 book = []
                 add("files", unchecked(f"the footprint rule book ({kmod.name})", e))

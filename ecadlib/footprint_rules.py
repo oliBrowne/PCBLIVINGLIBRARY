@@ -88,8 +88,15 @@ VIRTUAL = re.compile(r"^(MountingHole|TestPoint|Fiducial|NetTie|SolderJumper|Jum
 MODEL_SUFFIXES = re.compile(r"(_ThermalVias\d*|_ThermalVia|_HandSolder(ing)?|_Pad[\d.x]+mm(_HandSolder)?|"
                             r"_Mask[\d.x]+mm|_TopVias|_ViaInPad|_Hand_Soldering|_CircularHoles|_LongPads|"
                             r"_SMDSolder|_Drill[\d.]+mm|_[MNL])$")
-CATHODE = {"k", "c", "cathode", "kathode", "-", "neg", "n"}
-ANODE = {"a", "anode", "+", "pos", "p"}
+CATHODE = {"k", "c", "cathode", "kathode", "-", "neg", "n", "minus", "negative"}
+ANODE = {"a", "anode", "+", "pos", "p", "plus", "positive"}
+# which end pad 1 of a KiCad land is, by the land's name or its library's: diodes and LEDs mark the cathode there,
+# polarized capacitors, battery holders and buzzers mark + (read off the "K" and "+" those lands print)
+PAD1_CATHODE = re.compile(r"(?:D|LED)_|(?:Diode|LED)_[A-Z]+:")
+PAD1_PLUS = re.compile(r"CP_|(?:Battery|Buzzer_Beeper):")
+# KiCad libraries whose pads carry the package's or the connector's own lead numbers: no end to choose, no mark needed
+NUMBERED_LEADS = re.compile(r"(?:Package_|Connector|TerminalBlock)")
+END_TEXT = {"+": "+", "-": "-", "A": "+", "K": "-"}     # a polarity text a land prints beside a pad
 
 
 def _f(v):
@@ -1003,8 +1010,8 @@ def _pin_map(symbol_pins):
     return {str(k): "" for k in symbol_pins}
 
 
-def connect_rules(s, symbol_pins, add):
-    """Symbol pins vs pads (rules connect and pinmap)."""
+def connect_rules(s, symbol_pins, add, source=None):
+    """Symbol pins vs pads (rules connect and pinmap). source: see check."""
     pins = _pin_map(symbol_pins)
     pads = {p["num"] for p in s["copper"] if p["num"]}
     mount = set(s["mount"])
@@ -1023,32 +1030,81 @@ def connect_rules(s, symbol_pins, add):
     if ep_extra:
         add("error", "connect", f"exposed pad {', '.join(ep_extra)} has no symbol pin: it would float. It is the part's "
                                 "heat path and usually its ground return (datasheet; Bogatin: every return path engineered)")
-    # polarity: KiCad's D / LED symbols have the cathode on pin 1, CP_ has + on pin 1
-    name = s["name"]
-    if re.match(r"^(D|LED)_", name) and len(pins) == 2 and {"1", "2"} <= set(pins):
-        p1, p2 = pins["1"].strip().lower(), pins["2"].strip().lower()
+    if len(pins) == 2 and {"1", "2"} <= set(pins):
+        _polarity_pins(s, pins, source, add)
+
+
+def _end_texts(s):
+    """{pad number: "+" or "-"} from the polarity texts a land prints on its silkscreen or fab outline (+, -, A, K), each
+    given to the pad it plainly stands at (KiCad's DO-41 prints K at pad 1, its XT60 a - at pad 1 and a + at pad 2)."""
+    out = {}
+    for t in sexpr.find(s["tree"], "fp_text"):
+        end, at, layer = END_TEXT.get(str(t[2]).strip() if len(t) > 2 else ""), sexpr.first(t, "at"), sexpr.first(t, "layer")
+        if not end or not at or not layer or not str(layer[1]).endswith((".SilkS", ".Fab")):
+            continue
+        far = {}
+        for p in s["copper"]:
+            if p["num"]:
+                d = math.hypot(float(at[1]) - p["x"], float(at[2]) - p["y"])
+                far[p["num"]] = min(d, far.get(p["num"], d))
+        near = sorted(far, key=far.get)
+        if len(near) > 1 and far[near[0]] * 1.5 < far[near[1]]:
+            out[near[0]] = end
+    return out
+
+
+def _polarity_pins(s, pins, source, add):
+    """Rule pinmap: a two-pin symbol's polarity against the end the land marks. KiCad's D / LED symbols have the cathode
+    on pin 1, CP_ has + on pin 1. The land is known by its name, and by where it came from (source: the plan item's
+    {"symbol", "footprint"}): a land KiCad calls D_SMA goes into the library under the BOM's text ("SMA (DO-214AC)") or the
+    part number, and the name alone let a reversed diode through (audit 2026-12-21 U1)."""
+    p1, p2 = (pins[n].strip().lower() for n in ("1", "2"))
+    src = source or {}
+    fp_src, sym_src = str(src.get("footprint") or ""), str(src.get("symbol") or "")
+    land = fp_src.split(":", 1)[1] if fp_src.startswith(("kicad:", "standard:")) else ""        # Diode_SMD:D_SMA
+    names = [n for n in (s["name"], land.split(":")[-1], land) if n]
+    cathode = next((n for n in names if PAD1_CATHODE.match(n)), None)
+    plus = next((n for n in names if PAD1_PLUS.match(n)), None)
+    drawn = "polarized" in str((sexpr.first(s["tree"], "tags") or [None, ""])[1]).split()
+    if cathode:
         if p1 in ANODE and p2 in CATHODE:
-            add("error", "pinmap", f"the symbol puts the anode on pin 1 but {name.split('_')[0]} footprints put the cathode "
+            add("error", "pinmap", f"the symbol puts the anode on pin 1 but {cathode.split('_')[0]} footprints put the cathode "
                                    "on pad 1 (the marked end): the part would be placed backwards")
-    elif len(pins) == 2 and {"1", "2"} <= set(pins) and not re.match(r"^CP_", name) and \
-            "polarized" in str((sexpr.first(s["tree"], "tags") or [None, ""])[1]).split():
+    elif drawn and not plus:
         # a footprint ecadlib drew with its polarity mark on pad 1 (footprint_gen: the cathode bracket, tags
         # "polarized") under any name: a datasheet read's SOD-123F is not named D_. Anode / cathode only: "+" on the
         # marked pad is right for a tantalum and wrong for an LED, so +/- says nothing here
-        p1, p2 = pins["1"].strip().lower(), pins["2"].strip().lower()
         if p1 in ("a", "anode") and p2 in ("k", "c", "cathode", "kathode"):
             add("error", "pinmap", "the symbol puts the anode on pin 1 but this footprint marks pad 1 as the cathode "
                                    "(its polarity mark): the part would be placed backwards")
-    if re.match(r"^CP_", name) and len(pins) == 2 and {"1", "2"} <= set(pins):
-        p1 = pins["1"].strip().lower()
-        if p1 in ("-", "neg", "n", "minus", "k", "cathode"):
-            add("error", "pinmap", "the symbol puts - on pin 1 but polarized-capacitor footprints mark + on pad 1: the "
-                                   "capacitor would be placed backwards")
+    if plus and p1 in ("-", "neg", "negative", "n", "minus", "k", "cathode", "kathode"):
+        add("error", "pinmap", "the symbol puts - on pin 1 but polarized-capacitor footprints mark + on pad 1: the "
+                               "capacitor would be placed backwards" if plus.startswith("CP_") else
+                               f"the symbol puts - on pin 1 but KiCad's {plus.split(':')[0]} footprints mark + on pad 1: the "
+                               "part would be placed backwards")
+    ends = {n: "+" if p in ANODE else "-" if p in CATHODE else "" for n, p in (("1", p1), ("2", p2))}
+    if sorted(ends.values()) != ["+", "-"] or cathode or plus:
+        return                                  # no polarity in the names (~, A1 / A2), or said above
+    printed = _end_texts(s)
+    wrong = next((n for n in ("1", "2") if printed.get(n) and printed[n] != ends[n]), None)
+    if wrong:
+        add("error", "pinmap", f"the symbol calls pin {wrong} {pins[wrong].strip()} but the footprint prints the other end's mark "
+                               f"({'+ or A' if printed[wrong] == '+' else '- or K'}) at pad {wrong}: the part would be placed backwards")
+    # nothing says which end pad 1 is: only asked when the source is known, and not of two halves drawn for one another
+    # (one EasyEDA component, the user's own library) or a package whose leads have numbers of their own
+    elif source is not None and not printed and not drawn and not NUMBERED_LEADS.match(land) and not (
+            sym_src and (sym_src == fp_src and sym_src.startswith("easyeda:") or
+                         sym_src.startswith("local:") and fp_src.startswith("local:"))):
+        add("error", "pinmap", f"the symbol calls pin 1 {pins['1'].strip()} and pin 2 {pins['2'].strip()}, but nothing says "
+                               "which end of this footprint pad 1 is (no polarity mark, and no KiCad diode, LED or polarized-"
+                               "capacitor land): the part could be placed backwards")
 
 
 # ------------------------------------------------------------------ driver
-def check(text, filename=None, symbol_pins=None, require_model=False, geometry=True):
-    """footprint_check (geometry) + the rule book. -> [(level, rule, message)]."""
+def check(text, filename=None, symbol_pins=None, require_model=False, geometry=True, source=None):
+    """footprint_check (geometry) + the rule book. -> [(level, rule, message)]. source: the plan item's {"symbol",
+    "footprint"}, where each half came from ("kicad:Diode_SMD:D_SMA"): the land keeps its polarity under any name
+    (rule pinmap). None: not known, so only the footprint's own name and marks are read."""
     issues = list(FC.check(text)) if geometry else []
     add = lambda lvl, rule, msg: issues.append((lvl, rule, msg))
     tree = sexpr.parse(text)
@@ -1069,7 +1125,7 @@ def check(text, filename=None, symbol_pins=None, require_model=False, geometry=T
     _polarity_rules(tree, s, claim, add)
     _graphics_rules(tree, add)
     if symbol_pins is not None:
-        connect_rules(s, symbol_pins, add)
+        connect_rules(s, symbol_pins, add, source)
     return issues
 
 

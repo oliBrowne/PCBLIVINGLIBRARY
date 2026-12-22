@@ -1,17 +1,17 @@
 """Audit 2026-12-21, group app-route: a check must not depend on which way the part was made (REL-1, REL-4, U1, REL-11).
 Real App class, real librarian, real datasheet reader, real change control; only the network is faked.
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_app_route"""
-import contextlib, json, os, tempfile
+import contextlib, json, os, re, tempfile
 from pathlib import Path
 from unittest import mock
 
 import requests
 
-from ecadlib import altium_lib as AL, change_cli as CC, change_gate as CG, datasheet as D, ledger as LG, librarian as L
-from ecadlib import plugins as PL, providers as P, stdparts as SP, userconfig as UC
+from ecadlib import altium_lib as AL, change_cli as CC, change_gate as CG, datasheet as D, footprint_rules as FR
+from ecadlib import ledger as LG, librarian as L, plugins as PL, providers as P, stdparts as SP, userconfig as UC
 from ecadlib.app import Workspace
 from tests import test_change_control as CH, test_crosscheck as TC, test_datasheet as TD, test_datasheet_batch as TB
-from tests import test_rebuild_keeps_release_1201 as RB
+from tests import test_footprint_rulebook as RK, test_rebuild_keeps_release_1201 as RB
 from tests.fixtures_lite import lite
 
 URL = "https://maker.example/ds.pdf"
@@ -363,3 +363,89 @@ def test_a_held_change_puts_the_source_back_and_an_approval_takes_the_new_one(tm
     it = CH.item(CH.items_of(lib / "plan.json"), RB.P)
     assert it["source"] == new and it["built_from"]["value"] == "AO3401A-2", (it["source"], it["built_from"])
     assert LG.Ledger(lib).head(RB.P)["built_from"]["value"] == "AO3401A-2"
+
+
+# ---------------------------------------------------------------- U1: a reversed diode is stopped under any footprint name
+def _named(land, name):
+    """KiCad's land as ecadlib keeps it: under the BOM's text or the part number."""
+    return re.sub(r'^\((footprint|module) "?[^"\s]+"?', f'(footprint "{name}"', RK.gold(land), count=1)
+
+
+def _pinmap(text, pins, sym="local:My:PART", land="", known=True):
+    return [m for lvl, r, m in FR.check(text, filename="x.kicad_mod", symbol_pins=dict(zip("12", pins)), geometry=False,
+                                        source={"symbol": sym, "footprint": land} if known else None)
+            if r == "pinmap" and lvl == "error"]
+
+
+KICAD_LANDS = (("Diode_SMD:D_SMA", ("K", "A")), ("Diode_SMD:D_SOD-123", ("Cathode", "Anode")),
+               ("LED_SMD:LED_0603_1608Metric", ("K", "A")), ("Diode_THT:D_DO-41_SOD81_P10.16mm_Horizontal", ("K", "A")),
+               ("Capacitor_Tantalum_SMD:CP_EIA-3216-18_Kemet-A", ("+", "-")),
+               ("Capacitor_THT:CP_Radial_D5.0mm_P2.00mm", ("+", "-")))
+
+
+def test_a_reversed_part_is_held_whatever_name_the_footprint_got():
+    for land, right in KICAD_LANDS:
+        kind = land.split(":")[1]
+        for name in (kind, "SMA (DO-214AC)", "SS310", "LEDC1608X80N"):
+            for src in ("kicad:", "standard:"):
+                t = _named(kind, name)
+                assert _pinmap(t, right[::-1], land=src + land), (land, name)
+                assert "backwards" in _pinmap(t, right[::-1], land=src + land)[0]
+                assert not _pinmap(t, right, land=src + land), (land, name)
+                assert not _pinmap(t, ("", ""), land=src + land)          # C_Polarized names no pin: + is pin 1
+                assert not _pinmap(t, ("A1", "A2"), land=src + land)      # a TVS for both ways has no end
+    odd = _named("D_SOD-123", "SOD-123W")                                 # a diode land KiCad does not call D_
+    assert _pinmap(odd, ("A", "K"), land="kicad:Diode_SMD:Nexperia_CFP3_SOD-123W")
+    assert not _pinmap(odd, ("K", "A"), land="kicad:Diode_SMD:Nexperia_CFP3_SOD-123W")
+
+
+def test_a_land_that_marks_no_end_holds_a_part_with_two_named_ends():
+    plain, chip = _named("R_0603_1608Metric", "PART"), "standard:Resistor_SMD:R_0603_1608Metric"
+    for pins in (("K", "A"), ("A", "K"), ("+", "-"), ("-", "+")):
+        assert "nothing says which end of this footprint pad 1 is" in _pinmap(plain, pins, land=chip)[0], pins
+        assert _pinmap(plain, pins, "kicad:Device:LED", "easyeda:C2286")   # a land and a symbol nobody paired
+        assert _pinmap(plain, pins, "datasheet:u", "datasheet:u")          # a read's land with no polarity mark drawn
+        assert not _pinmap(plain, pins, "easyeda:C2286", "easyeda:C2286")  # one component's own pair
+        assert not _pinmap(plain, pins, "local:My:LED", "local:My:LED")    # the user's own pair
+        assert not _pinmap(plain, pins, "datasheet:u", "standard:Package_TO_SOT_THT:TO-220-2_Vertical")   # numbered leads
+        assert not _pinmap(plain, pins, known=False)                       # `ecadlib footprint check FILE`: no source known
+    for pins in (("", ""), ("~", "~"), ("1", "2"), ("A1", "A2")):          # a resistor, a fuse, a two-way TVS
+        assert not _pinmap(plain, pins, land=chip), pins
+
+
+def test_the_polarity_text_a_land_prints_is_read():
+    def printed(*marks):
+        x = "".join(f'(fp_text user "{t}" (at {x} 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))' for t, x in marks)
+        t = _named("R_0603_1608Metric", "PART").rstrip()
+        return t[:-1] + x + ")"
+    xt = "kicad:Connector_AMASS:AMASS_XT60PW-M_1x02_P7.20mm_Horizontal"   # KiCad's XT60: - at pad 1, + at pad 2
+    assert not _pinmap(printed(("-", -2), ("+", 2)), ("-", "+"), land=xt)
+    assert "prints the other end's mark" in _pinmap(printed(("-", -2), ("+", 2)), ("+", "-"), land=xt)[0]
+    assert not _pinmap(printed(("K", -2)), ("K", "A"), "datasheet:u", "easyeda:C1")
+    assert _pinmap(printed(("K", -2)), ("A", "K"), "datasheet:u", "easyeda:C1")
+    assert "nothing says" in _pinmap(printed(("+", 0)), ("+", "-"), "datasheet:u", "easyeda:C1")[0]     # over the middle
+
+
+@lite
+def test_a_users_reversed_diode_symbol_on_the_sma_land_is_held(tmp_path, monkeypatch):
+    # the BOM calls the package "SMA (DO-214AC)", a listing confirms it, the user's own symbol has the anode on pin 1
+    fx = "(effects (font (size 1.27 1.27)))"
+    for pins, cell, status in ((("A", "K"), "SMA (DO-214AC)", "held"), (("K", "A"), "SMA (DO-214AC)", "ready"),
+                               (("A", "K"), "D_SMA", "held"), (("K", "A"), "D_SMA", "ready")):
+        d = tmp_path / f"{pins[0]}{cell[:5]}".replace(" ", "")
+        (d / "My").mkdir(parents=True)
+        pin = "".join(f'(pin passive line (at {x} 0 {r}) (length 2.54) (name "{n}" {fx}) (number "{k}" {fx}))'
+                      for n, k, x, r in zip(pins, (1, 2), (-3.81, 3.81), (0, 180)))
+        prop = " ".join(f'(property "{k}" "{v}" (at 0 0 0) {fx})' for k, v in
+                        (("Reference", "D"), ("Value", "SS310"), ("Footprint", ""), ("Datasheet", ""), ("Description", "Schottky diode")))
+        (d / "My/My.kicad_sym").write_text(
+            f'(kicad_symbol_lib (version 20231120) (generator "kicad_symbol_editor") (symbol "SS310" (in_bom yes) (on_board yes) '
+            f'{prop} (symbol "SS310_1_1" {pin})))\n', encoding="utf-8")
+        (d / "bom.csv").write_text(HEAD + f'D1,1,SS310,{cell},MDD,SS310,,"Schottky diode 100V 3A",\n', encoding="utf-8")
+        listing = {"SS310": {"package": "SMA(DO-214AC)", "desc": "100V 3A Schottky Diodes SMA(DO-214AC)", "maker": "MDD"}}
+        with mock.patch.object(PL, "select", lambda *a, **k: [_search(listing)]):
+            it = L.run(d / "bom.csv", out=d / "out", libs=[str(d / "My")], sources=["standard"], providers=["digikey"],
+                       offline=True, cache=d / "cache", rules={}, log=lambda *a, **k: None)[0]
+        assert it["source"]["footprint"] == "standard:Diode_SMD:D_SMA" and it["source"]["symbol"] == "local:My:SS310", it["source"]
+        assert it["status"] == status, (pins, cell, _holds(it))
+        assert ("pinmap: the symbol puts the anode on pin 1" in _holds(it)) == (status == "held"), _holds(it)
