@@ -2496,8 +2496,8 @@ _ONE_OF = tuple(tuple((w, re.compile(rf"(?i)(?<![A-Za-z])(?:{rx})(?![A-Za-z])"))
     [("unidirectional", r"uni-?dir(?:ectional)?"), ("bidirectional", r"bi-?dir(?:ectional)?")],
     [(f"common {w}", rf"common[- ]?{w}s?") for w in ("anode", "cathode")],
     [(f"normally {w}", rf"normally[- ]?{w}") for w in ("open", "closed")]))
-_COLOUR = re.compile(r"(?i)(?<![A-Za-z])(?<!rohs )(?<!rohs/)(?<!free )(red|green|blue|white|yellow|amber|orange|infrared|IR)(?![A-Za-z])"
-                     r"(?! (?:compound|product|partner|package))")
+_LED_COLOUR = re.compile(r"(?i)(?<![A-Za-z])(?<!rohs )(?<!rohs/)(?<!free )(red|green|blue|white|yellow|amber|orange|infrared|IR)(?![A-Za-z])"
+                         r"(?! (?:compound|product|partner|package))")
 _VOLT = re.compile(r"(?<![A-Za-z0-9.,])(\d+(?:[.,]\d+)?) ?[Vv](?:(\d{1,2})(?!\d))?")
 _OUT_VOLT = re.compile(rf"(?i)\bREG(?:ULATOR)? (?:[A-Z]+ ){{0,3}}(?P<a>{_VOLT.pattern})|(?P<b>{_VOLT.pattern})[ ,]{{0,2}}(?:fixed|out(?:put)?)\b|"
                        rf"\b(?:fixed|output)(?: (?:output|voltage|positive|negative|of))*,? (?P<c>{_VOLT.pattern})")
@@ -2530,7 +2530,7 @@ def words_clash(st, item, ln, row):
             if len(a) == len(b) == 1 and a != b:
                 return f"part kind: the BOM line says {a[0]} but the {where} {text[:60]!r} says {b[0]}: check the part number"
         for said in cells if LISTED_KIND["LED"].search(text) else ():
-            a, b = ({{"amber": "yellow", "orange": "yellow", "ir": "infrared"}.get(c.lower(), c.lower()) for c in _COLOUR.findall(t)} for t in (said, text))
+            a, b = ({{"amber": "yellow", "orange": "yellow", "ir": "infrared"}.get(c.lower(), c.lower()) for c in _LED_COLOUR.findall(t)} for t in (said, text))
             if a and b and not a & b:
                 return (f"part kind: the BOM line says {'/'.join(sorted(a))} but the {where} {text[:60]!r} says "
                         f"{'/'.join(sorted(b))}: check the part number")
