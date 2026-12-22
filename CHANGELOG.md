@@ -659,6 +659,88 @@ a minor release may change command-line options and file formats.
 - A power part is no longer held because the second datasheet read calls its metal tab by its place ("CASE", "TAB",
   "mounting base") where the first names its net ("K"). The place is no name, so the pin names count as not checked
   and wait for a person's look; a different net on the tab, or on any other pin, still holds the part.
+- LCSC numbers are now read under the titles people use for them ("Supplier Part", "JLCPCB #", "Distributor code",
+  "id"). A list whose numbers were skipped before gets them, and a column "JLCPCB Price" is no longer taken for one.
+- A part number cell that holds only a body size ("D5.0mm", "6.3x7.7"), a case ("3216-18", "HC49") or an outline is no
+  part number any more: the part is held as one with no number.
+- A part weaker than its line asks for is held whatever the column is called: "50V" under "Vdc", "Vmax", "Spannung",
+  "Spec" or in a comment ("must be 50V"), "10uF 50WV" and "10u 50" in the Value, "X7R" in any column.
+- Power is compared too: "1W" on a part number that is a 0.1 W resistor is held, and so is a chip resistor asked for
+  more watts than its size is sold with ("10k 5W" on an 0603).
+- A second column for the package ("Package", "Size", "Case") that names another size or package than the footprint
+  holds the part. Metric codes are read as metric when the title says so. Correct the cell and the next run releases
+  the part.
+- A line with no part number is held when any of its columns says the part is an array, a network, a PTC, an NTC, a
+  trimmer or a tantalum, also in German, French, Spanish and Italian, or holds a tantalum's part number. "see resistor
+  array R5" in the remarks holds nothing.
+- "10k 3950K", "10k multiturn", "Gold cap" and "TaCap" are no plain chips any more: held.
+- A Value with a question mark ("10k?") is held as not decided. When every resistor of a list has one, it is a lost
+  ohm sign and is taken off.
+- "DNP" beside a value ("100n DNP"), a star ("44uF*", "*Samsung") and a maker called "unknown" or "n.a." no longer end
+  up in the finished part. Such parts lose the mark in their name: "RES-0603-10kDNP" is now "RES-0603-10k".
+- A part number cell that names two different transistors, diodes or regulators ("MMBT3904, MMBT3906", "AMS1117-3.3 /
+  AMS1117-5.0", "2N7002, BSS84") is held and both numbers are named. Before, the first one was built for every place
+  on the line. True second choices ("MMBT3904LT1G / MMBT3904-7-F") stay as they were.
+- A resistor, capacitor or coil is now held when a value code stands in its part number and no usual reading of it is
+  the line's Value: 47uH with SRN4018-100M (10 uH), 1k with RNCP0603FTD10K0. Both values are named. A number with no
+  value code in it (Würth 885012206071) keeps the note it had.
+- A fuse's, coil's or LED's part number on a line of resistors or capacitors is held: 1 ohm on R1 with Littelfuse's
+  0467001.NR.
+- More resistor numbers are read whole, with size and tolerance: Stackpole RNCP / RNCF, TE CPF, Fojan FRC, Walsin WR,
+  UNI-ROYAL's other rows and Panasonic's ERJ-PB / ERJ-S and ERA-V.
+- Chip series that are never a plain two-pad part are held on a two-pad land by their part number alone, also when the
+  shop's text names only the size or there is no shop text: four-terminal shunts (Vishay WSK, Ohmite LVK),
+  wide-terminal resistors (ROHM LTR, Susumu PRL), resistor arrays (CAY16, EXB, YC164, 4D03 ...), feed-through and wide
+  capacitors (Murata NFM, LLL) and common-mode filters (ACM, DLW). Plain shunts (WSL, WSLP, PMR) are not touched.
+- A thermistor or ferrite bead whose Value or description says other ohms than its part number is held (100k with
+  NCP18XH103F03RB, a 10k one; 220 ohm with BLM18PG121SN1D, 120 ohm), and so is a TVS diode of a lower voltage than the
+  line names ("TVS 24V" with SMAJ12A).
+- A short description that is another part of the same family is held: "AMS1117-5.0 regulator" on AMS1117-3.3,
+  "MMBT3906" on MMBT3904. "Replaces ...", "compatible with ..." and the like are read as such.
+- The value a distributor's own number says in clear is compared with the line's Value on resistors: DigiKey's
+  311-10.0KHRCT-ND, P10.0KHCT-ND, 541- and RHM numbers and Mouser's 71-CRCW0402-10K-E3 (all 10k) beside a Value of 47R
+  hold the line. A number that agrees, or that says nothing, changes nothing.
+- A distributor's number is now also compared when the line has a part number of its own: 47R with RC0603FR-0747RL and
+  DigiKey's 311-10.0KHRCT-ND (10k) is held.
+- A capacitor of 1 mF or more on an 0805 or smaller is held ("Value 1mF reads as 1000uF, which no 0805 capacitor
+  has"): mF is almost always a slip for uF or nF there.
+- Descriptions that write the unit out are compared with the Value: "10 KILO OHM", "1 Meg", "0.47 microfarad", "4.7
+  MFD", and the code in "CAP CER 104 50V" (100 nF).
+- A part is held when the datasheet reader itself says that the sheet is another part's, that the package is unclear,
+  or that pads or pins were guessed or unreadable. The hold quotes the reader's sentence.
+- A footprint without a thermal pad or tab is held when the datasheet read's own package name, the BOM's footprint or
+  the part search ("Exposed Pad", "PowerPAD", "-EP", "(5 Leads + Tab)") names one.
+- Another part's datasheet that only compares itself with yours ("Replaces XYZ99", "Similar parts: ...") is no longer
+  taken for your part's own: the part is held and the sentence is quoted.
+- Pins that agree only with another package's pin table (headed "DCK PACKAGE" or "reverse pinout", or on a page that
+  names only another package) no longer release a part, and the hold quotes the heading. A table headed with the
+  package code in the part's own number (DRV, RGT) is no longer refused.
+- When both datasheet reads give the same wrong pads, the numbers printed in the datasheet's land drawing now hold the
+  part. The hold names both numbers.
+- LEDs, diodes and polarized capacitors whose pads come from the datasheet's pad table now get the polarity mark at
+  pad 1, and are released when pad 1 is the cathode (or the + of a capacitor). Reversed ones stay held.
+- When two KiCad footprints with different pads carry the same part number, the shorter name is no longer taken
+  without a look: the part is held and both footprints are named.
+- A footprint from your own library is now compared with the package the line names: when its pads are another size,
+  pitch or number, the part is held and the line says both ("the land built is MYRES (your own: 2 pads 1.02 mm apart,
+  0.64 mm wide) but the part number names 0603"). The name of your footprint is not trusted alone. Where ecadlib has
+  nothing to compare with, one review line says so.
+- A diode or LED with a symbol and a footprint of your own is held when the symbol's pin 1 is the anode and the
+  footprint draws the cathode bar at pad 1. When the footprint shows no mark, a review line says that the direction
+  was not checked.
+- An assistant can no longer set a default field, or shorten the list of required fields, without asking you. A
+  default is not written on a part whose line, listing or part number says another value ("50V" on a 16 V capacitor);
+  a note says so.
+- If your rules do not require a part number, a diode, connector, crystal or IC known by its value alone is asked for
+  its package. Resistors, capacitors and inductors go as before.
+- A released part that gets another library's symbol, or the symbol of another kind of part (a resistor's for a
+  capacitor's), waits for your approval. A symbol that is only renamed or redrawn still passes.
+- Two exchanged balls are now found on small ball grids too (2x3, 3x2, 3x3 without its centre, a 4x4 ring).
+- `dblib-sync`, `altium-pkg` and `release-check` end with the number of ready parts whose Altium library has less
+  solder paste than KiCad's (libraries built before 2026-12-21), and how to build them again.
+- `fp-edit same-net` refuses a pad that does not exist. `parity pair`, `export-parts`, `part show` and `part status`
+  say what is wrong with a damaged file instead of "internal error" or "no held changes".
+- The Altium menu starts Windows' own programs with their full path. Run `ecadlib altium-menu build` again to get it.
 
 ## [0.4.2] - 2026-12-21
 
