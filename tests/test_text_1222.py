@@ -167,7 +167,8 @@ def test_a_pad_tied_to_a_numbered_pin():
     assert _status(PADDED, page) == "agreed"
     v = PT.check_pdf(_pdf(page), PADDED)               # the line reader sees GND at 4 only: 'other numbers'
     assert v["status"] == "agreed", v
-    for wrong in (_rename(PADDED, "7", "SW"), _rename(PADDED, "7", "IN"), _swap(PADDED, "3", "4"), _swap(PADDED, "5", "6")):
+    assert _status(PADDED[:-1], page) != "agreed"      # the row says there is a pad
+    for wrong in (_rename(PADDED, "7", "~{GND}"), _rename(PADDED, "7", "SW"), _rename(PADDED, "7", "IN"), _swap(PADDED, "3", "4"), _swap(PADDED, "5", "6")):
         assert _status(wrong, page) != "agreed", wrong
         assert PT.check_pdf(_pdf(page), wrong)["status"] != "agreed", wrong
     for said in ("Ground", "Ground. Do not connect the exposed pad to Pin 4.", "Ground. Connect the exposed pad to copper."):

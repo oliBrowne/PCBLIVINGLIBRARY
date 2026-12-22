@@ -779,11 +779,14 @@ def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None, p
             tab = lambda r: re.match(r"(?i)\W*(?:mb|mounting|tab)\b", r["nums"][k]) and PT.norm_name(_pad_words(r)[1]) in called
             if not pad and not all(tab(r) for r in pads):                # (a D2PAK's tab is its pin 2: 'mb D' beside '2 D')
                 return {"status": "other", "why": "it prints an exposed pad, and the symbol has no pin for it"}
+            if not pad and not pads and pad_nets([r["say"] for r in t["rows"]], pins):
+                return {"status": "other", "why": "one of its rows ties an exposed pad to a pin, and the symbol has no pin for the pad"}
             return _against(t, k, got, pads, by, pad, pins, part, drawn, nets, blank)
     return {"status": "other", "why": why}
 
 
 def _against(t, k, got, pads, by, ep, pins, part, drawn, nets=None, blank=True):
+    from .eval.score import active_low
     names = list(dict.fromkeys(nm for _, nm in pins))
     first = lambda nm: PT.norm_name(nm.split("/")[0])
     names_once = lambda nm: sum(first(o) == first(nm) for _, o in pins) == 1     # ('VDD' for 'VDD' over 'IO' beside a VDD: no)
@@ -814,7 +817,7 @@ def _against(t, k, got, pads, by, ep, pins, part, drawn, nets=None, blank=True):
         if PT.NC.match(nm) and PT._TIE.search(row["say"]) and not PT._NOT_TIE.search(row["say"]):
             return {"status": "differs", "why": f"pin {n} must be connected ('{row['say'][:50]}') and the symbol calls it not connected"}
     if ep and not _pad_is(ep[1], pads, [p for p in pins if p != ep]) and not (
-            not pads and nets and nets() == {PT.norm_name(ep[1])}):    # (no pad row: a sentence of the PDF may say it)
+            not pads and nets and not active_low(ep[1]) and nets() == {PT.norm_name(ep[1])}):    # (no pad row: a sentence of the PDF may say it)
         return {"status": "other", "why": f"it does not print the exposed pad {ep[1]}={ep[0]} as this part's"}
     if wrong:
         return {"status": "differs", "wrong": wrong, "why": "it names " + ", ".join(f"pin {n} {p}" for n, _, p in wrong[:4])
