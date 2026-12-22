@@ -453,6 +453,15 @@ def test_a_private_address_is_a_site_outside_only_where_a_sure_name_says_so(monk
         assert refused(url), url
 
 
+def test_every_range_of_private_addresses_is_refused_in_a_strangers_link():
+    """fec0::/10, IPv6's private range before fc00::/7, too: Python calls it a public one."""
+    from ecadlib import datasheet as D
+    for a in ("10.0.0.1", "172.16.0.1", "192.168.0.1", "100.64.0.1", "[fc00::1]", "[fd00::1]", "[fec0::1]", "[feff::1]",
+              "[::ffff:192.168.0.1]", "[64:ff9b::192.168.0.1]"):
+        assert "private network" in (D.unsafe_download(f"http://{a}/x.pdf", True) or ""), a
+        assert D.unsafe_download(f"http://{a}/x.pdf") is None, a           # the person's own BOM may name it
+
+
 def test_a_confined_server_takes_a_makers_link_on_such_a_network_too(monkeypatch):
     """--confine, the default over HTTP: the link an assistant gives put_datasheet or visual_check (mcp_server._check_url)."""
     from ecadlib import mcp_server as MS
