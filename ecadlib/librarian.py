@@ -1374,9 +1374,10 @@ def package_clash(st, item, ln, row, kind):
         own and not _lands_named(built, False) and bool(_lands_named(built, True))
     mine = _families_named(built)
     # a table land: compared by name too (another maker's land: by family); a person's own library spells it their way
-    # (SOT23-5, SC70-5, DO-214AC)
-    lands = {built} if built in SP.packages() else \
-        _lands_named(built, diode, weak=True, kind="D" if diode else kind) if own else set()
+    # (SOT23-5, SC70-5, DO-214AC), and what the name can mean counts ('SOT-23-3': KiCad's land of it, or a SOT-23)
+    lands = own and _lands_named(built, diode, kind="D" if diode else kind, may=True) or {built} & set(SP.packages())
+    if own and (fp.get("pads") or 3) > 3:
+        lands -= {"SOT-23"}                                       # (one's 'SOT23' of five pads: the family, not the 3-lead land)
     # a description's bare 'SOT23' is a diode's or transistor's 3-lead package, but the family beside a land of more leads
     if (diode or cat == "Transistors" or read.get("pins")) and (read.get("pins") or 0) - bool(read.get("pad")) <= 3 and \
             not any(re.match(r"(?:T?SOT-23|SC-74)-[4-9]", n) for n in lands):
@@ -1400,7 +1401,7 @@ def package_clash(st, item, ln, row, kind):
             no_lead = kind_ in ("QFN", "DFN")
             other = []
             for k2, p2, w2, b2 in _families_named(t):
-                if {k2, kind_} in ({"TSSOP", "MSOP"}, {"SSOP", "QSOP"}) and not w2:
+                if {k2, kind_} in ({"TSSOP", "MSOP"}, {"SSOP", "QSOP"}) and not (width and w2):
                     continue          # NXP's 'TSSOP8' is a 3 mm body, a widthless SSOP may be a QSOP: names neither
                 if k2 != kind_ or p2 != pins or (not no_lead and width and w2 and abs(width - w2) > 0.2) or \
                         (no_lead and body and b2 and any(abs(x - y) > 0.2 for x, y in zip(body, b2))):

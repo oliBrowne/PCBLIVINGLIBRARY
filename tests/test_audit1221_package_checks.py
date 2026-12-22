@@ -127,6 +127,29 @@ def test_a_diodes_or_transistors_own_land_is_compared_whatever_kind_the_run_give
     assert _notes("kicad:Package_TO_SOT_THT:TO-247-3_Vertical", "Diodes", None, "XQ340", footprint="TO-220AB")
 
 
+def test_a_bare_name_of_ones_own_land_says_which_package_it_is():
+    # (own land, texts that contradict it, texts that name it)
+    for land, wrong, right in (
+            ("SOT23", ("SOT-323", "SC-70, SOT-323", "SOT-89", "SOT-223", "SOT-23-5"), ("SOT-23", "SOT-23-3", "TO-236-3, SC-59, SOT-23-3")),
+            ("SOT23-3", ("SOT-323", "SOT-89", "SOT-23-5"), ("SOT-23", "SOT23", "SOT-23-3", "TO-236AB")),
+            ("SOT-23-3", ("SOT-323", "SOT-23-6"), ("SOT-23", "SOT-23-3")),
+            ("SOT223", ("SOT-23", "TO-252-3", "TO-243AA"), ("SOT-223-3", "TO-261-4, TO-261AA")),
+            ("DPAK", ("SOT-223", "TO-263-3", "TO-252-5"), ("TO-252-3, DPak (2 Leads + Tab), SC-63", "TO-252-3")),
+            ("TO220", ("TO-92-3", "TO-263-3"), ("TO-220-3", "TO-220AB")),
+            ("SSOP16", ('16-SOIC (0.154", 3.90mm Width)', "20-SSOP"), ('16-SSOP (0.154", 3.90mm Width)', '16-SSOP (0.209", 5.30mm Width)', "16-QSOP")),
+            ("TSSOP8", ("8-SOIC", "14-TSSOP"), ('8-TSSOP, 8-MSOP (0.118", 3.00mm Width)', '8-TSSOP (0.173", 4.40mm Width)', "8-VSSOP"))):
+        for t in wrong:
+            for ln, row in ((dict(footprint=t), {}), ({}, {"src_package": t})):
+                said = _notes(f"local:mylib:{land}", "ICs", None, "XQ340", "Maker", row=row, **ln)
+                assert len(said) == 1 and f"the land built is {land} but the" in said[0], (land, t, said)
+        for t in right:
+            for ln, row in ((dict(footprint=t), {}), (dict(description=t), {}), ({}, {"src_package": t}), ({}, {"src_description": t})):
+                assert _notes(f"local:mylib:{land}", "ICs", None, "XQ340", "Maker", row=row, **ln) == [], (land, t, ln, row)
+    # one's own 'SOT23' may be a land of the family: its pads say it
+    st = {"footprint": {"source": "local:mylib:SOT23", "pads": 5}, "verify": []}
+    assert L.line_clashes(st, _item("XQ340", "Maker", "ICs"), {"mpn": "XQ340", "footprint": "SOT-23-5"}, {}, None) == []
+
+
 def _own_library(folder, *lands, **own):
     """A KiCad library folder of one's own: KiCad lands under their names, or under one's own ({name: KiCad land})."""
     from ecadlib import stdparts as SP
@@ -163,6 +186,16 @@ def test_a_diode_on_ones_own_land_of_another_case_is_held(tmp_path):
         assert it["source"]["footprint"] == f"local:saved:{land}", it["source"]
         assert (it["status"] == "ready") is ready, (mpn, it["hold_reasons"])
         assert ready or any(f"the land built is {land} but the" in h for h in it["hold_reasons"]), (mpn, it["hold_reasons"])
+
+
+@lite
+def test_a_transistor_on_ones_own_sot23_of_another_package_is_held(tmp_path):
+    lib = _own_library(tmp_path / "own", SOT23="SOT-23")
+    got = _own_run(tmp_path / "run", lib, [("Q1", "SOT23", "XQ301", "TRANS NPN 45V 0.1A SOT323"), ("Q2", "SOT23", "XQ302", "TRANS NPN 45V 0.1A SOT23-3"),
+                                          ("U3", "SOT23", "XQ303", "IC REG LINEAR 3.3V SOT89"), ("U4", "SOT23", "XQ304", "IC VREF 2.5V SOT23")], pins=("1", "2", "3"))
+    for mpn, ready in (("XQ301", False), ("XQ302", True), ("XQ303", False), ("XQ304", True)):
+        it = got[mpn]
+        assert it["source"]["footprint"] == "local:saved:SOT23" and (it["status"] == "ready") is ready, (mpn, it["source"], it["hold_reasons"])
 
 
 @lite

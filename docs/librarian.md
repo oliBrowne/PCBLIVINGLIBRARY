@@ -481,7 +481,9 @@ a source independent of that guess agrees, never on a confidence score:
   holds the part, whichever land was built. Two names of one outline (SOT-25 and SOT-23-5, SC-70 and SOT-323) are no
   contradiction, and a name ecadlib does not know says nothing.
 * **A land from your own library**, or one you saved in the workspace, is compared with the BOM line and the part search
-  in the same way as KiCad's: a chip size, package, kind of part or pin count that contradicts them holds the part.
+  too, as far as its name says what it is: `R0603`, `RESC1608X55N`, `SOT23-3`, `SOIC8`, `SMA`. A chip size, package,
+  kind of part or pin count that contradicts it holds the part, and so does a listing of an array or a four-terminal part
+  on a land of two pads. A name ecadlib cannot read (`SO8N`, `SOIC127P600X175-8N`, `MY_PART_7`) is compared with nothing.
 * **KiCad symbol matched by name + an ordering suffix**, and **a family-table pinout** (SOT-23 regulators, transistors):
   the part search's case for this exact MPN must name the symbol's own land, and the datasheet's pin table must agree as
   above.
