@@ -50,7 +50,6 @@ _COUNT_AFTER = re.compile(r"\A\s*(?:\([A-Z]{1,4}\)\s*\|\s*(\d{1,3})(?![\d.])|\(\
                           re.I)
 _COUNT_BEFORE = re.compile(r"(?<![\d.])(\d{1,3})[ -]*(?:pins?|leads?|ld|L)\)?,?\s+(?:(?:plastic|thin|low|profile|small|outline|quad|flat|package|"
                            r"shrink|narrow|body|surface|mount|molded|low-profile)[ ,-]*){0,7}[(\[]?\Z", re.I)
-_NEXT_COUNT = re.compile(r"\A\((?:[A-Z]{1,4}),\s*(\d{1,3})\)")
 _CODE_COUNT = re.compile(r"\A,\s*(\d{1,3})\)")                 # 'D (SOIC, 14) 8.65mm x 6mm'
 _REEL_CODE = r"(?<=[A-Z0-9])[HE]\d{4}[A-Z]{2,4}\d?$"        # Infineon's tail (BSS84P + H6327 + XTSA2: datasheet.mentions_part)
 _NUM = r"(\d{1,2}(?:\.\d{1,3})?)"
