@@ -746,8 +746,12 @@ def pin_symbols(shape):
 
 
 def overline(s):
-    """KiCad '~{RESET}' overbar -> Altium 'R\\E\\S\\E\\T\\' (a backslash after each overlined character)."""
-    return "" if s == "~" else re.sub(r"~\{([^}]*)\}", lambda m: "".join(c + "\\" for c in m.group(1)), s)
+    """KiCad '~{RESET}' overbar -> Altium 'R\\E\\S\\E\\T\\' (a backslash after each overlined character). A KiCad
+    subscript or superscript ('V_{DD}', 'I^{2}C') has no Altium pin-name form: written plain ('VDD', 'I2C')."""
+    if s == "~":
+        return ""
+    s = re.sub(r"~\{([^}]*)\}", lambda m: "".join(c + "\\" for c in m.group(1)), s)
+    return re.sub(r"[_^]\{([^}]*)\}", r"\1", s)
 
 
 def pin_rec(num, name, etype, orient, x, y, length, show=True, hidden=False, part=1, show_name=None, show_num=None,
