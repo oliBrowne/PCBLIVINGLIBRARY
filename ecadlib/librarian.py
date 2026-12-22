@@ -2660,6 +2660,18 @@ def picked_under(st):
     return str(rec.get("chosen_under") or "") if rec.get("chosen") and rec.get("chosen_by") != "assistant" else ""
 
 
+def package_asked_once(st, clashes):
+    """A datasheet read that a second source confirmed in everything but the package (the BOM, the part search or the part
+    number names another one: crosscheck.package_doubt) waits for that one question. When the line checks ask it in
+    their own words (_read_clash: 'the land built is ... but the BOM footprint names ...'), the read's general line
+    ('datasheet reader output: compare with ...') would send the person to look a second time for the same fault: it is
+    taken out, and what the read's review says stays as a note."""
+    asked = st.pop("package_asked", None)
+    if asked and any("(from the datasheet read)" in c for c in clashes):
+        st["verify"] = [v for v in st.get("verify") or [] if v not in asked["verify"]]
+        st.setdefault("review", []).extend(asked["review"])
+
+
 def line_clashes(st, item, ln, row, kind, rerun=False):
     """The source-clash holds of a built part (chip_size_clash and _clashes: the land built against the BOM line's and
     the part search's own package, kind, value and maker), written into its verify list. They read the BOM line, not
@@ -2683,6 +2695,7 @@ def line_clashes(st, item, ln, row, kind, rerun=False):
     except Exception as e:                           # noqa: BLE001 -- on a re-run too: a check's own failure holds
         size = f"check: the chip size check could not read this line ({type(e).__name__}): check the part by hand"
     now = list(dict.fromkeys(c for c in [size] + _clashes(cst, item, ln, row, kind) if c))
+    package_asked_once(st, now)
     if row.get("src_lcsc") or row.get("src_lcsc_mpn") and _passive(item) not in _KIND_WORD:
         st["lcsc_compared"] = ln.get("lcsc")            # (lcsc_unread: no "not compared" note, on a later run either)
     if row.get("src_lcsc_mpn"):
@@ -5548,9 +5561,10 @@ class Run:
         res = self.series_land_agrees(st, res, job)   # the read's land, checked against KiCad's land for its series
         self.kicad_land_confirmed(st, res)            # a KiCad land picked by name, checked against the read's land
         drawn = {}
+        plain = two_contacts(res, res.get("cross_check"), self.pad_numbers(st)) or \
+            (self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None)
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
-                                 plain=two_contacts(res, res.get("cross_check"), self.pad_numbers(st)) or
-                                 (self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None))
+                                 plain=plain)
         unmarked = polarity_unmarked(st.get("symbol"), res, got, self.symbol_pins(st))
         if unmarked:                                  # (said for a part held anyway too: the person who looks must see it)
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
@@ -5579,6 +5593,7 @@ class Run:
             # a note that some value has no source stopped the land being used at all: kicad_land_adopted)
             st["review"].extend(f"datasheet read: {r}" for r in res["needs_review"])
         else:
+            had = len(st["verify"])
             st["verify"].append(f"datasheet reader output ({', '.join(got)}): compare with {url or where}; "
                                 "see datasheet/*.review.md"
                                 + (f" ({len(res['needs_review'])} items flagged)" if res["needs_review"] else ""))
@@ -5597,6 +5612,12 @@ class Run:
                 # its own second look, is not its to pass a third time (decision 2026-12-01: not independent of itself)
                 st["verify"].append(ASSISTANT_READ + " (your assistant read it, so its own review is not an "
                                     "independent check)")
+            but_for = not (unmarked or turned) and (cc or {}).get("but_for_package")
+            why = but_for and read_confirmed(dict(res, cross_check=dict(cc, **but_for)), job, got, plain=plain)
+            if why:                                   # (line_clashes: package_asked_once)
+                st["package_asked"] = {"verify": st["verify"][had:], "review": [
+                    *([f"datasheet read: {AGREEING_FLAG}"] if AGREEING in why else []),
+                    *(f"datasheet read: {r}" for r in res["needs_review"])]}
 
     def drawn_pins(self, st, res, job):
         """The pinout drawing's verdict on the read's symbol (ecadlib.pin_drawing), for a PDF whose text layer has no pin

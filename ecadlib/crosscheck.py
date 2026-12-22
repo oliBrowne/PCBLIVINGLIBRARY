@@ -2218,6 +2218,8 @@ def run(reader, job, res, model):
         if (missing or unsure) and not standard_possible(job, res, first_pins, reader):
             out["status"] = status = "self-checked"
         if doubt and status in ("agreed", "self-checked"):   # (none when a table entry the BOM names agreed)
+            if status == "agreed":                    # what the record says but for this (librarian.package_asked_once)
+                out["but_for_package"] = {"status": status}
             out["status"], out["package_doubt"] = "self-checked", doubt
             status = "self-checked"
         return out, status, pads_unchecked
@@ -2239,6 +2241,8 @@ def run(reader, job, res, model):
         finally:
             for c in mine:
                 c["same_pages"] = ASSISTANT_SAME
+        if alt.get("but_for_package") and not alt.get("uncompared") and not alt.get("unresolved"):
+            out["but_for_package"] = {"agreeing_reads": AGREEING_READS}
         if alt_status == "agreed" and not alt.get("uncompared") and not alt.get("unresolved"):
             out["agreeing_reads"] = AGREEING_READS
             if alt.get("pads_waived"):                # agreed only because KiCad's bridge land stands in for the
