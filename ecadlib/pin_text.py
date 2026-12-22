@@ -853,9 +853,14 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
     (TL074's 20-pin LCCC table after its 14-pin SOIC one) is another package's: it is not a doubt about this one."""
     pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or [] if str(n).strip()]
     ep = _ep_pin(pins, pin_count) if _ep else None     # (from every pin: a no-connect left out is never the pad)
-    tab = _ep and not ep and isinstance(pin_count, int)       # a maker that counts the metal tab among the pins: only
-    if tab:                                            # the tab's own row, by the maker's word for it, stands for it
+    tab = _ep == "tab"                                 # a maker that counts the metal tab among the pins: only the
+    if _ep and not ep and isinstance(pin_count, int):  # tab's own row, by the maker's word for it, stands for it
         ep = _ep_pin(pins, pin_count - 1)
+        if ep and not tab:                             # (it only ever adds an agreement: else the plain verdict stands)
+            v = check(page_texts, pins, figures, pin_count, part, package, bars, blank, _ep=False)
+            w = check(page_texts, pins, figures, pin_count, part, package, bars, blank, _ep="tab") \
+                if v["status"] == "unchecked" and not v.get("doubt") else v
+            return w if w["status"] == "agreed" else v
     every = pins                                       # (the plain check below gets the no-connects too)
     most = max([int(n) for n, _ in pins if n.isdigit()] + [pin_count if isinstance(pin_count, int) else 0])
     # confirmed after the named ones agree (_quiet). blank: a pin with no name too (a datasheet read's symbol; not a
@@ -872,9 +877,13 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
         if v.get("missed") == [ep[0]] and any(norm_name(nm) == norm_name(ep[1]) for n, nm in pins if n != ep[0]):
             # the one difference is a pad that carries a lead's name (GND on 6 and on the pad): the table prints the
             # name with the lead's number and gives the pad no number. No difference once the other pins agree and
-            # the page says the pad is that ground ("Thermal Pad - Connect this pad to GND pin": pad_is_ground)
+            # the page says the pad is that ground ("Thermal Pad - Connect this pad to GND pin": pad_is_ground); but
+            # an un-numbered pad row confirms no net either (review B, 2026-12-06): left for the drawing's second read
             w = check(page_texts, every, figures, pin_count, part, package, bars, blank, _ep="tied")
-            return w if w["status"] == "agreed" else v
+            return v if w["status"] != "agreed" else {
+                "status": "unchecked", "page": w["page"],
+                "why": f"page {w['page']}'s table names {len(pins) - 1} of {len(pins)} pins: the exposed pad "
+                       f"{ep[1]}={ep[0]} has no number there, only words that tie it to {ep[1]}"}
         if v.get("status") in ("agreed", "disagreed") or v.get("doubt"):
             return v                                   # (only when the plain check finds no table at all)
         pins = [p for p in pins if p != ep]            # after the table that names the others agrees (_ep_printed)

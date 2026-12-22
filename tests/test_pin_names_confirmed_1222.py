@@ -34,6 +34,14 @@ def test_a_number_the_table_gives_to_a_lead_is_not_the_tab():
     assert PT.check({2: text.replace("5 KS", "5. KS")}, MOS, pin_count=5)["status"] != "agreed"
 
 
+def test_a_part_with_no_tab_row_keeps_the_plain_checks_words():
+    # pin 3 has another name in the table: said so, not that an exposed pad is missing
+    text = "Pin Name Description\n1 IN Input\n2 GND Ground\n3 EN Enable\n4 OUT Output\n5 SW Switch\n"
+    pins = [("1", "IN"), ("2", "GND"), ("3", "FB"), ("4", "OUT"), ("5", "SW")]
+    v = PT.check({1: text}, pins, pin_count=5)
+    assert v == PT.check({1: text}, pins, pin_count=5, _ep=False) and "exposed pad" not in v["why"], v
+
+
 def test_a_tab_no_row_names_stays_held():
     # BAT160C: columns A, C and S with other pinouts, the tab numbered 4 as the leads are
     text = "PINNING\nPIN\nBAT160\nA C S\n1 k1 a1 a1\n2 n.c. n.c. n.c.\n3 k2 a2 k2\n4 a1, a2 k1, k2 k1, a2\n"
@@ -51,7 +59,9 @@ PAD_TABLE = ("Table 6-1. Pin Functions\nEN 2 I Enable input.\nGND 6 G Return for
 
 def test_a_pad_named_as_a_lead_is_no_contradiction_when_the_page_ties_it_to_that_lead():
     v = PT.check({4: PAD_TABLE}, DRV, pin_count=8)
-    assert v["status"] == "agreed" and v["pins"] == 9, v
+    # no difference, and no confirmation either: an un-numbered pad row alone never confirms a net (review B,
+    # 2026-12-06), so the second read of the pinout drawing decides
+    assert v["status"] == "unchecked" and not v.get("doubt") and "names 8 of 9 pins" in v["why"], v
 
 
 def test_a_pad_the_page_does_not_tie_to_the_lead_stays_a_difference():
@@ -65,11 +75,11 @@ def test_a_pad_the_page_does_not_tie_to_the_lead_stays_a_difference():
 def test_a_wrong_lead_beside_a_tied_pad_is_still_a_difference():
     swap = lambda i, j: [(n, dict(DRV)[{i: j, j: i}.get(n, n)]) for n, _ in DRV]
     for i, j in (("1", "2"), ("6", "7"), ("8", "9"), ("3", "6")):
-        assert PT.check({4: PAD_TABLE}, swap(i, j), pin_count=8)["status"] != "agreed", (i, j)
+        assert PT.check({4: PAD_TABLE}, swap(i, j), pin_count=8)["status"] == "disagreed", (i, j)
     assert PT.check({4: PAD_TABLE}, DRV[:8] + [("9", "SW")], pin_count=8)["status"] == "disagreed"
     assert PT.check({4: PAD_TABLE}, DRV[:8] + [("9", "~{GND}")], pin_count=8)["status"] == "disagreed"
     # a lead 9 the table does number is a lead, not the pad
-    assert PT.check({4: PAD_TABLE.replace("SW 7 O", "SW 7, 9 O")}, DRV, pin_count=8)["status"] != "agreed"
+    assert PT.check({4: PAD_TABLE.replace("SW 7 O", "SW 7, 9 O")}, DRV, pin_count=8)["status"] == "disagreed"
 
 
 GRID = {"A1": "GND", "A2": "VOS", "B1": "VIN", "B2": "SW", "C1": "VSET", "C2": "EN"}
