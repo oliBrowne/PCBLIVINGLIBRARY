@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://pcblivinglibrary.vercel.app/sitemap.xml
