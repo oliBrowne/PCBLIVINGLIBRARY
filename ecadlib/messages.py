@@ -386,6 +386,16 @@ CODES = {
                                     "number.",
                                     [r"^(?:verify: )?part kind: the symbol drawn is (?P<drawn>.+?)'s but the (?P<where>part "
                                      r"search|BOM) description .* names (?P<said>an? .+?): check which part the BOM line is"]),
+    "librarian.words_clash": ("The BOM line says {said}, but the {where} says {other}.",
+                              "Check the part number: one of the two is a slip. Fix the BOM line, then run again.",
+                              [r"^(?:verify: )?part kind: the BOM line says (?P<said>.+?) but the (?P<where>(?:part search|text of) .+) "
+                               r"says (?P<other>.+?): check the part number",
+                               r"^(?:verify: )?part kind: the BOM's value is (?P<said>.+?) but the (?P<where>(?:part search|text of) .+) "
+                               r"says (?P<other>.+?): check the part number"]),
+    "librarian.chip_other_package": ("The footprint built is {have}, but the BOM's footprint cell says {said}.",
+                                     "Check which package the part has, then fix the BOM line's footprint or part number.",
+                                     [r"^(?:verify: )?footprint: the land built is (?P<have>\S+) but the BOM footprint says "
+                                      r"(?P<said>.+?): check which package the part has"]),
     "librarian.check_failed": ("The {name} check could not read this BOM line, so the part is held.",
                                "Check the part by hand, then release it or fix the BOM line.",
                                [r"^(?:verify: )?check: the (?P<name>[a-z ]+) check could not read this line"]),

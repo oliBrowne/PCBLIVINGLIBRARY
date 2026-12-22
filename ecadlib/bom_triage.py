@@ -194,6 +194,19 @@ def _metric_only_codes(df, j):
     return sorted(found)
 
 
+def _others_metric(df, j, refs):
+    """The metric chip codes ('1005', '1608', '2012') the resistor and capacitor rows of an unlabelled footprint column
+    give, sorted, when no cell of it holds an inch one ('0805', 'C_1206'): its 0603 is then 0.6 x 0.3 mm (inch 0201) as
+    likely as not. (A coil's, an LED's or a crystal's size is often metric in a list of inch chips: not counted.)"""
+    from .kicad_index import METRIC_TO_IMPERIAL
+    inch = "|".join(sorted(set(METRIC_TO_IMPERIAL.values()) - set(METRIC_TO_IMPERIAL)))
+    cells = [str(c).strip() for c in df.iloc[:, j]]
+    if any(re.search(rf"(?<!\d)(?:{inch})(?!\d)", c) for c in cells):
+        return []
+    return sorted({c for c, r in zip(cells, df.iloc[:, refs]) if c in METRIC_TO_IMPERIAL and c not in METRIC_TO_IMPERIAL.values()
+                   and _classes(str(r)) and _classes(str(r)) <= {"R", "C"}})
+
+
 # columns that say where a part sits on the board or which row of the sheet it is, not what the part is: never a
 # difference between two lines of one part (other_cells)
 _PLACE_HEADER = re.compile(r"(?:(?:mid|center|centre|ref|pos|position|pad)\s*)?[xy](?:\s*(?:mm|mil|mils|pos|position))?|"
@@ -1563,6 +1576,8 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
     mixed_fp = "footprint" in col and mixed_header(_hnorm(headers[col["footprint"]]))   # 'Case (Metric / Imp.)'
     mm_inch = metric_fp and _inch_only_codes(df, col["footprint"])   # a 'Package (mm)' column holding 1206 / 0805
     mm_backed = metric_fp and _metric_only_codes(df, col["footprint"])   # ... holding 1608 / 2012: it is metric
+    others_mm = [] if metric_fp or mixed_fp or not {"footprint", "designator"} <= set(col) else \
+        _others_metric(df, col["footprint"], col["designator"])
     nxt =_column_shapes(df, col["value"] + 1, hlen) if text_src and "value" in col else set()   # what the column
                                                                   # after Value holds in the rows that fit the header
     left = {j: _column_shapes(df, j, hlen) for f, j in col.items() if f == "qty" and text_src
@@ -1665,6 +1680,11 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                         f"inch and mm codes ({', '.join(mm_inch)} is no metric size), so {d['footprint']} may be an "
                         "inch or a metric code: not used (give the inch size in an inch column, or the footprint name)")
             d["footprint"] = ""
+        elif others_mm and _size_code(d.get("footprint", "")) in ("0402", "0603"):     # second reader, 2026-12-22
+            note.append(f"footprint '{d['footprint']}' from the column '{headers[col['footprint']]}': the other resistors and "
+                        f"capacitors there have metric sizes ({', '.join(others_mm)}), so {d['footprint']} may be the metric "
+                        "one too: not used (give the inch size, e.g. 0201, or the footprint name)")
+            d["footprint"] = ""
         elif metric_fp and d.get("footprint"):                   # 'Case Code (mm)': 1608 is an 0603, 0603 an 0201
             was = d["footprint"]
             d["footprint"], extra = metric_size(d["footprint"], headers[col["footprint"]])
@@ -1757,6 +1777,11 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
             if d.get("manufacturer"):                             # a maker named beside it: it may be the maker's
                 d["bom_hold"] = f"{d['bom_hold']}; {msg}" if d.get("bom_hold") else msg   # own number ending -ND
             d["digikey"] = d.pop("mpn")
+        if "?" in str(d.get("mpn") or "") and re.search(r"[A-Za-z0-9]", d["mpn"]):       # second reader, 2026-12-22
+            hold = (f"the MPN cell says {d['mpn'][:60]!r}: no part number has a question mark; write the number itself, or "
+                    "empty the cell while it is open")
+            note.append(hold)
+            d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
         for h in unshown:                                         # review 2026-12-06 (B3)
             hold = (f"the cell under '{h}' is a number whose Excel number format shows text the file does not store "
                     "(a unit, a multiplier, a percent sign): what the sheet means there is not known; type the cell "

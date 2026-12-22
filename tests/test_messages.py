@@ -260,6 +260,10 @@ EXAMPLES = {
                                  "capacitor: check which part the BOM line is",
     "librarian.symbol_kind_clash": "part kind: the symbol drawn is an inductor's but the part search description 'VARISTOR "
                                    "25V 120A 0805' names a varistor: check which part the BOM line is",
+    "librarian.words_clash": "part kind: the BOM line says PNP but the part search description 'TRANS NPN 40V 0.2A SOT23-3' says NPN: "
+                             "check the part number",
+    "librarian.chip_other_package": "footprint: the land built is R_0603_1608Metric but the BOM footprint says 'SOT-89': check which "
+                                    "package the part has",
     "librarian.check_failed": "check: the value check could not read this line (TypeError): check the part by hand",
     "librarian.edit_other_read": "footprint edit: the one saved by hand (rename 1=2 2=1; pat <pat@x.example>, 2026-12-22T09:55:33) "
         "was made on another read of the datasheet (pad 1 was at 2, 0 mm and is at -2, 0 mm now), so it is not used and the land is "

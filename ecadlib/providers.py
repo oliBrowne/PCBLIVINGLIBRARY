@@ -521,6 +521,29 @@ def bom_land(line):
     return m.group(0) if m else ""
 
 
+def names_one(text):
+    """A package name says which package it is ('DIP-8', 'DO-41'), not only 'SMD' or 'Tube'."""
+    from . import librarian as L
+    return any(L._names_package(text, diode, None) for diode in (False, True))
+
+
+def one_package(a, b):
+    """True unless two package names are two packages: 'DIP-8' and 'PDIP-8', 'SOT-23' and 'SOT-23-3', 'TO-252' and 'DPAK',
+    a QFN whose pad only one of them mentions are one, and a name that says none ('SMD', 'Tube') is no second one."""
+    from . import librarian as L
+    from .altium_export import lands_differ
+    from .kicad_index import EP_FAMILY, EP_HINT, EP_NAME
+    if not lands_differ(a, b) or not (names_one(a) and names_one(b)):
+        return True
+    la, lb = (set(L._lands_named(t, False, may=True)) | set(L._lands_named(t, True, may=True)) for t in (a, b))
+    if la or lb:
+        return bool(la & lb)
+    pads = [bool(EP_NAME.search(t) or EP_HINT.search(t) or EP_FAMILY.search(t)) for t in (a, b)]
+    fa, fb = ([(k, n, w or (3.9 if k == "SO" and n <= 16 else None), body) for k, n, w, body in L._families_named(t)] for t in (a, b))
+    return any(ka == kb and na == nb and (pads[0] == pads[1] or ka in ("QFN", "DFN")) and (not wa or not wb or abs(wa - wb) <= 0.2)
+               and (not ba or not bb or all(abs(x - y) <= 0.2 for x, y in zip(ba, bb))) for ka, na, wa, ba in fa for kb, nb, wb, bb in fb)
+
+
 def in_one_case(own, best, land, case_of):
     """(listing, the packages) for one maker's listings of one part number. A maker can sell one number in two packages
     (HGSEMI's NE555X in DIP-8 and SOP-8), and the order of an answer says nothing: then the listing in the BOM line's
@@ -530,11 +553,13 @@ def in_one_case(own, best, land, case_of):
     cases = []
     for i in own:
         c = str(case_of(i) or "").strip()
-        if c and all(lands_differ(c, k) for k in cases):
+        if c and not any(one_package(c, k) for k in cases):
             cases.append(c)
     if len(cases) < 2:
         return best, []
-    return next((i for i in own if land and case_of(i) and not lands_differ(land, str(case_of(i)))), None), cases
+    said = [(i, str(case_of(i))) for i in own if land and case_of(i)]
+    return next((i for i, c in said if not lands_differ(land, c)), None) or next(
+        (i for i, c in said if names_one(c) and names_one(land) and one_package(land, c)), None), cases
 
 
 def cases_note(source, mpn, maker, cases, land=""):

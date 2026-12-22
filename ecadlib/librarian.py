@@ -1391,6 +1391,10 @@ def package_clash(st, item, ln, row, kind):
             if said and said != chip:
                 return (f"footprint: the land built is {chip} ({built}) but the {w} says {said} ({t[:60]!r}): "
                         "check which size the part is")
+        cell = str(ln.get("footprint") or "").strip()[:200]   # 'SOT-89' on an RC0603FR-0710KL (second reader, 2026-12-22)
+        if not SP.chip_size(cell) and (_families_named(cell) or _lands_named(cell, kind in ("D", "LED") or built.startswith("D_"), kind=kind)
+                                       or _sits_another_way(cell, built)):
+            return f"footprint: the land built is {built} but the BOM footprint says {cell[:60]!r}: check which package the part has"
         return None
     # passive_kind names no diode and no transistor: a diode is known by its land (KiCad's name, one's own 'SMA') or folder
     cat = str(item.get("folder") or "").rsplit("/", 1)[-1]
@@ -1561,6 +1565,7 @@ def _clashes(st, item, ln, row, kind):
     for name, f, args in (("package", package_clash, (st, item, ln, row, kind)),
                           ("land kind", land_kind_clash, (st, item)), ("part kind", kind_clash, (item, ln, row)),
                           ("symbol kind", symbol_clash, (st, row, ln)),
+                          ("part words", words_clash, (st, item, ln, row)),
                           ("land size", land_text_clash, (st, item, ln)),
                           ("mounting", mounting_clash, (st, item, ln, row)),
                           ("value", value_clash, (item, ln, row)), ("rating", rating_clash, (item, ln, row)),
@@ -2124,6 +2129,59 @@ def symbol_clash(st, row, ln=None):
         if shows:
             return (f"part kind: the symbol drawn is {_an(shows[0])} {shows[0]}'s but the {where} {t[:60]!r} names "
                     f"{_an(shows[1])} {shows[1]}: check which part the BOM line is")
+    return None
+
+
+# words that cannot both be true of one part, and the voltages a text gives ('3V3', '5.1V', '5VWM')
+_ONE_OF = tuple(tuple((w, re.compile(rf"(?i)(?<![A-Za-z])(?:{rx})(?![A-Za-z])")) for w, rx in group) for group in (
+    [(f"{c}-channel", rf"{c}(?: ?(?:[/+&,]|and) ?\d?[NP])?[- ]?(?:ch(?:an(?:n?els?)?)?|mos(?:fets?)?|fets?)") for c in "NP"],   # 'N/P-CH'
+    [("NPN", "NPN"), ("PNP", "PNP")],
+    [("unidirectional", r"uni-?dir(?:ectional)?"), ("bidirectional", r"bi-?dir(?:ectional)?")],
+    [(f"common {w}", rf"common[- ]?{w}s?") for w in ("anode", "cathode")],
+    [(f"normally {w}", rf"normally[- ]?{w}") for w in ("open", "closed")]))
+_COLOUR = re.compile(r"(?i)(?<![A-Za-z])(?<!rohs )(?<!rohs/)(?<!free )(red|green|blue|white|yellow|amber|orange|infrared|IR)(?![A-Za-z])"
+                     r"(?! (?:compound|product|partner|package))")
+_VOLT = re.compile(r"(?<![A-Za-z0-9.,])(\d+(?:[.,]\d+)?) ?[Vv](?:(\d{1,2})(?!\d))?")
+_OUT_VOLT = re.compile(rf"(?i)\bREG(?:ULATOR)? (?:[A-Z]+ ){{0,3}}(?P<a>{_VOLT.pattern})|(?P<b>{_VOLT.pattern})[ ,]{{0,2}}(?:fixed|out(?:put)?)\b|"
+                       rf"\b(?:fixed|output)(?: (?:output|voltage|positive|negative|of))*,? (?P<c>{_VOLT.pattern})")
+
+
+def _volts_of(text):
+    return {float(a.replace(",", ".")) if not b else float(f"{re.split('[.,]', a)[0]}.{b}") for a, b in _VOLT.findall(str(text or ""))}
+
+
+def words_clash(st, item, ln, row):
+    """'part kind: ...' when the BOM line and the part its number names say opposite things: a PNP beside an MMBT3904, a
+    P-channel beside an AO3400A, a GREEN beside a red LED, a Value of 3V3 beside a 1.8 V regulator (second reader,
+    2026-12-22). What the part is: the part search's text, the text of the line's own LCSC number, the KiCad symbol of
+    this very number. A cell or a text that names both of a pair settles nothing."""
+    value, cells = str(ln.get("value") or "").strip(), [str(ln.get(k) or "") for k in ("value", "description")]
+    asked = re.fullmatch(rf"[+ ]*{_VOLT.pattern}(?: ?DC)?(?: (?:LDO|reg\w*|zener|TVS|relay|VREF))?", value)
+    asked = _volts_of(value) if asked else set()
+    texts = [("part search description", (row or {}).get("src_description")), (_lcsc_words(ln), (row or {}).get("src_lcsc"))]
+    texts += [(f"text of {src}", t) for t, src in ((st.get("found") or {}).get(k) or ("", "") for k in ("description", "kicad_description"))
+              if str(src).startswith("KiCad symbol ")]
+    for where, text in ((w, str(t)) for w, t in texts if t):
+        for said, group in ((c, g) for c in cells for g in _ONE_OF):
+            a, b = ([w for w, rx in group if rx.search(t)] for t in (said, text))
+            if len(a) == len(b) == 1 and a != b:
+                return f"part kind: the BOM line says {a[0]} but the {where} {text[:60]!r} says {b[0]}: check the part number"
+        for said in cells if LISTED_KIND["LED"].search(text) else ():
+            a, b = ({{"amber": "yellow", "orange": "yellow", "ir": "infrared"}.get(c.lower(), c.lower()) for c in _COLOUR.findall(t)} for t in (said, text))
+            if a and b and not a & b:
+                return (f"part kind: the BOM line says {'/'.join(sorted(a))} but the {where} {text[:60]!r} says "
+                        f"{'/'.join(sorted(b))}: check the part number")
+        if asked:
+            volts, over = set(), 0.03
+            if re.search(r"(?i)\bTVS\b|suppress|transil|zener|\bVREF\b|voltage reference|\brelay", text):
+                volts = _volts_of(text)
+                over = 0.3 if re.search(r"(?i)\bTVS\b|suppress|transil", text) else over    # (a TVS by its breakdown voltage)
+            elif not re.search(r"(?i)\badj|variable|programmable", text):
+                volts = {v for m in _OUT_VOLT.finditer(text) for v in _volts_of(m.group("a") or m.group("b") or m.group("c"))}
+            if volts and not any(abs(v - w) <= 0.03 * w for v in asked for w in volts) \
+                    and not any(min(volts) <= v <= (1 + over) * min(volts) for v in asked):
+                return (f"part kind: the BOM's value is {value} but the {where} {text[:60]!r} says "
+                        f"{', '.join(f'{v:g} V' for v in sorted(volts))}: check the part number")
     return None
 
 

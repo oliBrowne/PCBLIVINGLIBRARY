@@ -252,6 +252,7 @@ row("files.no_symbol", DIODE, "the part search calls it a Zener, the BOM a plain
     search={"src_description": "DIODE ZENER 5.1V 500MW SOD123"})
 row("librarian.symbol_kind_clash", LISTED, "the part search calls it a fuse, the symbol is a capacitor's",
     search={"src_description": "FUSE 1A 0603"})
+row("librarian.chip_other_package", RES, "a chip resistor's line says SOT-89", bom={"Footprint": "SOT-89"})
 row("librarian.package_unconfirmed", DIODE, "only the BOM names the package",
     search={"src_package": "", "src_description": "", "src_manufacturer": ""})
 row("librarian.package_unconfirmed_searched", DIODE, "the listing names no such package",
@@ -418,6 +419,7 @@ E_B_C = good("an NPN in TO-92 (E B C)", **leads("2N3904", "TRANS NPN 40V 0.2A TO
 C_B_E = good("an NPN in TO-92 (C B E)", **leads("BC547B", "TRANS NPN 45V 0.1A TO92-3", "TO-92", TO92, "C", "B", "E"))
 S_G_D = good("a FET in TO-92 (S G D)", **leads("2N7000", "MOSFET N-CH 60V 200MA TO92-3", "TO-92", TO92, "S", "G", "D"))
 D_G_S = good("a FET in TO-92 (D G S)", **leads("BS170", "MOSFET N-CH 60V 500MA TO92-3", "TO-92", TO92, "D", "G", "S"))
+row("librarian.words_clash", NPN, "the Value says PNP, the part search NPN", bom={"Value": "PNP"})
 SOT23_DIODE = [(396, 589, "3"), (396, 579, "CATHODE"), (480, 589, "1"), (480, 579, "ANODE"), (434, 673, "1"), (453, 663, "2"),
                (474, 696, "3")]                                  # the drawing beside the title: pin 1 anode, pin 3 cathode
 BAS16 = good("a diode in SOT-23", leads("BAS16LT1G", "DIODE STANDARD 100V 200MA SOT23-3", "SOT-23", SOT23),

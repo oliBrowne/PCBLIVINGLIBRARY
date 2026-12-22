@@ -804,12 +804,13 @@ TOL_RE = re.compile(r"(?<![\d.])±?\s?(\d+(?:\.\d+)?)\s?%")
 VOLT_RE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s?V(?:DC|\d+(?![.\d]))?(?![A-Za-z\d])")   # 6V3: IEC 60062, not 6V
 DIEL_RE = re.compile(r"\b(X[5-8][RSTPV]|C0G|NP0|COG|NPO|Y5V|Z5U)\b", re.I)    # COG / NPO: a letter O for the 0
 POWER_RE = re.compile(r"(?<![\w.])(\d+/\d+|\d+(?:\.\d+)?)\s?W(?:\d+(?![.\d]))?(?![A-Za-z\d])")   # 0W5 is 0.5 W
+COMMA_RE = re.compile(r"(?<![\w.,])(\d{1,2}),(\d|(?<=\b0,)\d{2,3})(?=\s?[VW%](?![A-Za-z\d]))")   # '6,3V', '0,25 W': not '3V'
 
 
 def line_fields(ln, cat, pkg, rules=None, ref=""):
     """Template fields for one BOM line (dict from bom_triage.read_bom)."""
     from .kicad_index import METRIC_TO_IMPERIAL
-    text = " ".join(str(ln.get(k, "")) for k in ("value", "description"))
+    text = COMMA_RE.sub(r"\1.\2", " ".join(str(ln.get(k, "")) for k in ("value", "description")))
     g = lambda rx: (rx.search(text).group(0).replace(" ", "").lstrip("±") if rx.search(text) else "")
     met = {v: k for k, v in METRIC_TO_IMPERIAL.items()}.get(pkg or "", "")
     diel = g(DIEL_RE).upper().replace("COG", "C0G").replace("NPO", "NP0")
