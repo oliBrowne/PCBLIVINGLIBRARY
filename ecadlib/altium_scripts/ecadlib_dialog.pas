@@ -737,10 +737,17 @@ End;
 Procedure OpenDialog(AMode : String; AProject : String; AMpn : String);
 Var
     J : String;
+    Q : String;
 Begin
     J := DoneWaitingJob;
+    Q := '';
     If J <> '' Then
-        If ConfirmNoYes('ecadlib finished ' + Asked(J, 'title') + ' while you kept working.' + #13#10 + 'Put it into the library now? (No skips it.)') Then
+        Q := 'ecadlib finished ' + Asked(J, 'title') + ' while you kept working.';
+    If J <> '' Then
+        If Asked(J, 'from') = 'mcp' Then
+            Q := 'ecadlib: ' + Asked(J, 'title') + #13#10 + #13#10 + 'Your AI assistant built this with ecadlib and asks to put it into your library.';
+    If J <> '' Then
+        If ConfirmNoYes(Q + #13#10 + 'Put it into the library now? (No skips it.)') Then
         Begin
             OpenFinished(J);
             Exit;

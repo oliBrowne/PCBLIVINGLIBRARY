@@ -321,9 +321,9 @@ class Nexar:
     def folder_id(self, ws, path):
         return self.folder(ws, path)["id"]
 
-    def transition(self, ws, defs, component_id, name, note):
-        """Move a component revision through the life-cycle transition called `name` (or the one ending in state
-        `name`). -> the transition's name; NexarError when the workspace has no such transition."""
+    def find_transition(self, defs, name):
+        """The workspace's life-cycle transition called `name` (or the one ending in state `name`), read only;
+        NexarError when it has no such transition."""
         lc = (defs.get("componentLifeCycle") or {}).get("id")
         if not lc:
             raise NexarError("the workspace has no component life cycle definition")
@@ -333,6 +333,11 @@ class Nexar:
             next((t for t in ts if t and ((t.get("lifeCycleStateAfter") or {}).get("name") or "").lower() == low), None)
         if not t:
             raise NexarError(f"no life-cycle transition {name!r} (have: {', '.join(sorted(x['name'] for x in ts if x))})")
+        return t
+
+    def transition(self, ws, defs, component_id, name, note):
+        """Move a component revision through the life-cycle transition `name` (find_transition). -> its name."""
+        t = self.find_transition(defs, name)
         inp = {"componentId": component_id, "lifeCycleStateTransitionId": t["lifeCycleStateTransitionId"], "comment": note}
         errs = self.gql(M_LIFECYCLE, {"input": inp})["desUpdateComponentLifeCycleState"]["errors"]
         if errs:
@@ -843,6 +848,80 @@ def push_revision(it, client, ws, defs, upload, models_root, node, halves, rev, 
     return {"action": "new_revision", "detail": detail, "models": models}
 
 
+class _Telling:
+    """A client that calls tell() before anything that changes the workspace (a push may then be half done)."""
+    SENDS = ("upload", "release", "update_params", "transition", "folder", "folder_id")
+
+    def __init__(self, client, tell):
+        self._client, self._tell = client, tell
+
+    def __getattr__(self, name):
+        got = getattr(self._client, name)
+        if name in self.SENDS:
+            def told(*a, **k):
+                self._tell()
+                return got(*a, **k)
+            return told
+        return got
+
+
+class _Rehearsal:
+    """A client that reads the workspace and only writes down what would be sent (push's rehearse). What this run
+    would have released answers as if it were there."""
+
+    def __init__(self, client, sends):
+        self._client, self._sends, self._new, self._done = client, sends, set(), {}
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+    def upload(self, path):
+        return f"<file {Path(path).name}>"
+
+    def folder_id(self, ws, path):
+        return f"<id of {path}>"
+
+    def folder(self, ws, path):
+        return {"id": f"<id of {path}>", "guid": f"<id of {path}>"}
+
+    def find(self, ws, name):
+        node = self._client.find(ws, name)
+        if name in self._done:
+            return {**(node or {"id": f"<id of {name}>", "name": name}), "revision": {"revisionId": self._done[name]}}
+        return node
+
+    def find_model(self, ws, kind, name, folder):
+        return f"<id of {name}>" if (kind, name.lower()) in self._new else self._client.find_model(ws, kind, name, folder)
+
+    def release(self, inp):
+        self._sends.append(["release", inp])
+        self._done[inp["componentItemName"]] = "<new revision>"
+        self._new.update((kind, inp[key].lower()) for kind, key, files in (
+            ("symbols", "symbolItemName", "symbolFiles"), ("footprints", "footprintItemName", "footprintFiles"))
+            if inp.get(key) and inp.get(files))
+
+    def update_params(self, component_id, params, note, replace=False):
+        self._sends.append(["update_params", component_id, params, note, replace])
+        return component_id
+
+    def transition(self, ws, defs, component_id, name, note):
+        t = self._client.find_transition(defs, name)
+        self._sends.append(["transition", component_id, t["name"], note])
+        return t["name"]
+
+
+def _upload_checked(client, p, want):
+    """Upload library file p when it is still the file that was agreed (its sha256); the bytes compared are the ones sent."""
+    import hashlib, tempfile
+    data = Path(p).read_bytes()
+    if hashlib.sha256(data).hexdigest() != want:
+        raise ValueError(f"{Path(p).name} changed since you were asked: nothing was sent for this part")
+    with tempfile.TemporaryDirectory(prefix="ecadlib-a365-") as d:
+        f = Path(d) / Path(p).name
+        f.write_bytes(data)
+        return client.upload(str(f))
+
+
 def _upload_released(client, lg, it, p, folder):
     """Upload library file p of part `it` as its released revision has it (change_gate.released_bytes): the push
     checked the files before its uploads, and an editor saving meanwhile takes no lock, so an edit saved since is not
@@ -864,7 +943,7 @@ def _upload_released(client, lg, it, p, folder):
 
 
 def push(items, client, ws, dry_run=False, note="ecadlib sync", policy=None, rules=None, folder=None,
-         forget_missing=False):
+         forget_missing=False, shas=None, on_send=None, rehearse=None):
     """Release new parts, update parameters of parts already in the workspace.
     dry_run: no uploads or mutations; records the requests that would be sent.
     policy: the plan's approval policy (approvals.load_policy); None uses the one release_check stored per item.
@@ -878,7 +957,10 @@ def push(items, client, ws, dry_run=False, note="ecadlib sync", policy=None, rul
     Several plan folders may push the same part (R-FX15-3, as dblib-sync's rows): which ones did is kept beside them
     (change_gate.publishers_file). A new revision of a component another plan folder released waits until that plan's
     released revision is the same drawings (it signed the change off too); a component that already holds this
-    revision's drawings gets no second revision. forget_missing: drop the claim of a plan folder that is gone."""
+    revision's drawings gets no second revision. forget_missing: drop the claim of a plan folder that is gone.
+    shas: {file: sha256} as the person agreed to them: another file is not sent. on_send: called before each request
+    that changes the workspace. rehearse: a list; the run then decides everything as a real one does, reading the
+    workspace, but sends nothing and records nothing: the requests it would send are added to the list."""
     from . import release_check as RC, rules as RU
     from .approvals import push_block
     from .rules import house_item
@@ -892,6 +974,10 @@ def push(items, client, ws, dry_run=False, note="ecadlib sync", policy=None, rul
     items = [house_item(i, rules) for i in items]
     if isinstance(client, Nexar):              # find reads the MPN under the house name too (pick_named)
         client.rules = rules
+    if rehearse is not None:
+        client = _Rehearsal(client, rehearse)
+    elif on_send and client is not None:
+        client = _Telling(client, on_send)
     defs = {} if dry_run else client.release_defs(ws)
     results, uploaded, released = [], {}, set()   # one upload per file per run; (kind, name) released this run
     sent_models = {}                           # "kind:name" -> (digest, part, revision) released this run
@@ -905,7 +991,7 @@ def push(items, client, ws, dry_run=False, note="ecadlib sync", policy=None, rul
                                           computer=CG.computer_publishers_file())
     if lg is not None:                         # which plan folders pushed each part to this workspace
         claims = load_claims()
-        me = claims.me(folder, create=not dry_run) or "?this"
+        me = claims.me(folder, create=not dry_run and rehearse is None) or "?this"
         if forget_missing:
             gone = sorted({p for v in claims.claims.values() for p in v
                            if not claims.is_me(p, me, folder) and claims.folder(p) is None})
@@ -949,12 +1035,15 @@ def push(items, client, ws, dry_run=False, note="ecadlib sync", policy=None, rul
     transition = ((rules or {}).get("change") or {}).get("a365_transition") or None
     def upload(p):
         if p not in uploaded:
-            uploaded[p] = "<fileId>" if dry_run else _upload_released(client, lg, it, p, folder)
+            uploaded[p] = "<fileId>" if dry_run else (
+                _upload_checked(client, p, shas.get(str(p))) if shas is not None and lg is None
+                else _upload_released(client, lg, it, p, folder))
         return uploaded[p]                     # (`it`: the part being pushed when this is called)
     def recheck(res, why):                     # the release check, run again here, holds it back
         res.update(action="skip", detail="held: " + "; ".join(why), recheck=why)
     for it, block, why in zip(items, blocks, rechecks):
         res = {"name": it["name"], "action": "", "detail": ""}
+        asked = len(rehearse or [])
         if it.get("status") == "held":         # release_check held it back: no release, no parameter update
             res["action"], res["detail"] = "skip", "held: " + "; ".join(it.get("hold_reasons") or ["release check"])
             results.append(res)
@@ -1000,7 +1089,7 @@ def push(items, client, ws, dry_run=False, note="ecadlib sync", policy=None, rul
                     recheck(res, why)
                 else:
                     digests = {k: model_digest(lg, head, k) for k in ("symbols", "footprints")}
-                    if not dry_run:
+                    if not dry_run and rehearse is None:
                         note_sent(lg, it["name"], target, head)
                     res.update(push_revision(it, client, ws, defs, upload, models_root, existing, halves,
                                              head["revision"], dry_run, note, transition, digests, lg, target,
@@ -1098,7 +1187,8 @@ def push(items, client, ws, dry_run=False, note="ecadlib sync", policy=None, rul
                     res["detail"] = {"mutation": "desReleaseComponent", "input": inp,
                                      **({"parent_folder": parent} if parent else {})}
                 else:
-                    note_sent(lg, it["name"], target, head)
+                    if rehearse is None:
+                        note_sent(lg, it["name"], target, head)
                     try:
                         client.release(inp)
                     except NexarError as e:    # the schema does not say which folder id the parent takes: try the GUID
@@ -1119,12 +1209,14 @@ def push(items, client, ws, dry_run=False, note="ecadlib sync", policy=None, rul
             recheck(res, e.args[0])
         except Exception as e:                 # keep going; report per part
             res["action"], res["detail"] = "error", f"{type(e).__name__}: {e}"
+        if rehearse and res["action"] == "error":  # a part that is not sent has no requests
+            del rehearse[asked:]
         sim = (it.get("sim_model") or {}).get("attached", {}).get("altium")
         if sim and res["action"] in ("release", "update_parameters", "up_to_date", "new_revision"):
             res["sim_model"] = (f"{sim['type']} link {sim['model_name']} travels inside the .SchLib; the model file "
                                 f"{sim.get('file') or '(none: built-in)'} is not uploaded (Nexar has no simulation-model input)")
         results.append(res)
-    if lg and not dry_run:                     # what went up, per part, at which ledger revision
+    if lg and not dry_run and rehearse is None:    # what went up, per part, at which ledger revision
         from . import change_gate as CG
         # an in-place result (up_to_date / update_parameters) proves nothing about the drawings: it is recorded only
         # over an earlier publish line of that part (never the first publish of a part already in the workspace)

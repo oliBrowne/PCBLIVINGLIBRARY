@@ -347,6 +347,11 @@ def test_workspace_and_mcp_tools():
         r = _quiet(M.call_tool, ws, "project_bom", {"project": str(f), "variant": "Lite"})[0]
         assert r["variants"] == ["Lite", "Alt LDO"] and r["csv"].startswith("reports/project_")
         assert any(l["designator"] == "J1" and l["dnp"] for l in r["lines"])
+        from ecadlib import ds_assistant as DA                    # a project that came over MCP: so did its BOM's links
+        assert not DA.assistant_bom(ws.root / r["csv"])
+        DA.mark_bom(f)
+        assert DA.assistant_bom(ws.root / _quiet(M.call_tool, ws, "project_bom", {"project": str(f)})[0]["csv"])
+        DA.mark_bom(f, False)
         lines, _ = _quiet(ws._read_bom, f)[0]                     # binary-file guard lets .PrjPcb/.SchDoc through
         assert lines
         w = _quiet(M.call_tool, ws, "where_used", {"projects": [str(Path(td) / "proj")], "part": "LM358"})[0]

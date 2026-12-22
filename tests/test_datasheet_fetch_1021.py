@@ -61,9 +61,10 @@ def sources(api):
 
 
 def test_a_link_the_api_could_not_fetch_moves_on_to_the_next_one():
+    first_only = {"datasheet": {"download": "plain", "cross_check": "off"}}     # the first read's links are at issue
     api = TB.FakeAPI(script=[(400, NO_FETCH)])
     with tempfile.TemporaryDirectory() as d, TB.patched(api):
-        rd = D.Reader(d, d, key=TB.KEY, http=Scripted({A: [403], B: [403]}), log=None, sleep=lambda s: None, rules=PLAIN)
+        rd = D.Reader(d, d, key=TB.KEY, http=Scripted({A: [403], B: [403]}), log=None, sleep=lambda s: None, rules=first_only)
         j = rd.job("TESTPART", [(A, "BOM"), (B, "mouser datasheet link")], "RGT")
         assert j["prov"]["sent_as"] == "url" and j["url"] == A
         res = rd.read_now(j)

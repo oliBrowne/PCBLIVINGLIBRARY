@@ -1418,6 +1418,7 @@ async function decide(part, decision, btn) {
 $("#apprstatus").addEventListener("click", e => action(e.target, $("#approut"), async () => {
   const r = await api("/api/approvals/status", { bom: current.bom });
   return (r.policy_file ? `Policy ${fileLink(r.policy_file)}: ${r.awaiting_approval} part(s) awaiting approval.`
+    : r.policy && r.policy.unset ? `Waiting for ${esc(r.policy.unset)}.`
     : "No approvals.json next to the plan: decisions are recorded, but Altium 365 push does not wait for them.") +
     (r.audit ? ` Log: ${fileLink(r.audit)}` : "") +
     `<div class="scroll"><table style="margin-top:6px"><thead><tr><th>Part</th><th>Status</th><th>Needs sign-off</th><th>Approved by</th><th>Missing</th><th>Stale</th></tr></thead><tbody>` +
