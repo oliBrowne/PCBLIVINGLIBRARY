@@ -2710,9 +2710,6 @@ def triage(lines, index, provs, http, shared=None, progress=None):
                 except P.NotConfigured:
                     unconfigured.append(prov.name)
                     continue
-                except NotImplementedError as e:
-                    notes.append(str(e)[:80])
-                    continue
                 except Exception as e:                         # a third-party plugin (ecadlib.plugins) never stops triage
                     if not getattr(prov, "_plugin", False):
                         raise

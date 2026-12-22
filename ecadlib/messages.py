@@ -571,6 +571,17 @@ CODES = {
     "librarian.symbol_match": ("The symbol {sym} was matched by {how}.",
                                "Check its pin names and numbers against the datasheet, then release it anyway if they match.",
                                [r"^(?:verify: )?symbol (?P<sym>\S+) matched by (?P<how>.+)"]),
+    "librarian.symbol_pins": ("KiCad's symbol {sym} does not match the maker's pin table on page {page} of the datasheet: "
+                              "{pins}.",
+                              "Open that page. If the datasheet is right, pick another symbol or have the datasheet reader "
+                              "draw one; if the symbol is right, release it anyway.",
+                              [r"^(?:verify: )?symbol (?P<sym>\S+) differs from the maker's pin table \(page (?P<page>\d+) of "
+                               r".*?\): (?P<pins>pin .+): check the pins against the datasheet"]),
+    "librarian.symbol_hidden": ("KiCad's symbol {sym} hides {pins} as not connected, but the name says it is a real "
+                                "input/output pin, so it could not be wired.",
+                                "Check the pin in the datasheet's pin table, then pick another symbol, or release it "
+                                "anyway if you do not need that pin.",
+                                [r"^(?:verify: )?symbol (?P<sym>\S+) hides (?P<pins>pin .+) as not connected, though its name"]),
     "librarian.variant_alternate": ("{mpn} is a variant's alternate part and has the base part's footprint {fp}.",
                                     "Check that {mpn} comes in that package, or give the alternate its own footprint.",
                                     [r"^(?:verify: )?variant alternate part (?P<mpn>\S+): footprint (?P<fp>\S+) is the "
