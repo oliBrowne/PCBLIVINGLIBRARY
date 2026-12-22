@@ -134,7 +134,7 @@ def test_a_finished_bead_keeps_the_link_to_the_symbol_it_was_built_with(tmp_path
     the symbol in its file."""
     line = [("L1", "600R", "0603", "Laird", "XB1", "", "FERRITE BEAD 600 OHM 0603 1LN", C06)]
     now = SP.is_ferrite
-    monkeypatch.setattr(SP, "is_ferrite", lambda *a: False)
+    monkeypatch.setattr(SP, "is_ferrite", lambda *a, **k: False)
     old = _run(tmp_path, monkeypatch, line)["XB1"]
     assert (_drawn(old), old["symbol"]["ref"]) == (("ready", "L"), "Inductor")
     monkeypatch.setattr(SP, "is_ferrite", now)
