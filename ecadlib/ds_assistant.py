@@ -511,7 +511,8 @@ def answered(base, state):
     """Names of the parts whose state still says they wait for one of your assistant's reads (a first read, the
     cross-check's second read or a pin drawing read) whose folder now holds answer.json: the librarian builds them
     again, so the answer is used. A part that is otherwise finished is skipped on a re-run, so the second read's
-    answer was never read (2026-12-01: answered, re-run, still "waiting for your assistant's second read")."""
+    answer was never read (2026-12-01: answered, re-run, still "waiting for your assistant's second read"). So does a
+    part whose second read was refused for its form ("answer it afresh from its pages"): its answer may be corrected."""
     b = Path(base)
     try:
         done = [p.name for p in b.iterdir() if p.is_dir() and (p / "answer.json").is_file()]
@@ -524,7 +525,7 @@ def answered(base, state):
         if not isinstance(st, dict):
             continue
         text = json.dumps({k: st.get(k) for k in ("tried", "verify", "review", "notes", "cross_check")}, default=str)
-        if "waiting for your assistant" in text and any(n in text for n in done):
+        if re.search(r"waiting for your assistant|answer it afresh from its pages", text) and any(n in text for n in done):
             out.add(name)
     return out
 
