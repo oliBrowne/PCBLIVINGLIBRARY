@@ -585,6 +585,52 @@ def drop_own_designators(lines):
     return lines
 
 
+_BARE_CELL = re.compile(r"\s*(\d+(?:[.,]\d+)?|[.,]\d+)(?=\s*(?:$|[/;(±]|,\s)|\s+(?:[^\s\d.,x×*]|\d[\d.,/]*\s*(?:%|m?[VWA](?![A-Za-z]))))")
+#                                                                        # '10', '10 1%', '0.1/50V'; not '4 7', '2 x 10'
+
+
+UNIT_COLUMN = re.compile(r"(?i)(?:val(?:ue)?[ _-]?)?(?:units?|multiplier)")               # a column beside the Value's
+
+
+def _header_units(header):
+    """The units a Value column's header names -> {kind letter: {unit as a cell writes it}}: 'Value (kOhm / uF)' ->
+    {'R': {'k'}, 'C': {'uF'}}. A lone multiplier letter only in brackets ('Value [k]', '(u)')."""
+    from .kicad_index import read_value
+    h, out = str(header or ""), {}
+    h = re.sub(r"(?i)(?<![A-Za-z])(k|m|u|µ|μ|n|p|kilo|mega?|milli|micro|nano|pico)[\s\-]+(?=(?:ohms?|[" + _OHM + r"]|f|h|farads?|henr(?:y|ys|ies))"
+               r"(?![A-Za-z]))", r"\1", h)                                    # 'k Ohm', 'micro-farad'
+    for m in re.finditer(r"[^\s()\[\]{}/,;:|_\-]+", h):
+        _, pre, unit, rest = read_value("1" + m.group(0))
+        lone = not unit and bool(re.search(r"[(\[{]\s*$", h[:m.start()]) and re.match(r"\s*[)\]}]", h[m.end():]))
+        if rest or unit not in ("R", "F", "H") and not (lone and pre) or m.group(0) == "R":
+            continue
+        for kind in {"R": "R", "F": "C", "H": "L"}.get(unit) or ("R" if pre in "kKMG" else "CL"):
+            out.setdefault(kind, set()).add(pre + ({"R": "Ω" if pre in ("", "m") else "", "F": "F", "H": "H"}.get(unit, "")))
+    return out
+
+
+def header_unit(value, header, designator):
+    """A bare number in a Value column whose header names the unit ('Value (kOhm)' 10, 'Value [uF]' 0.1; audit
+    2026-12-21, BOM-6), or with it in a Unit column ('Value (kOhm)' is handed in for it), -> (the value with it, a
+    note, a hold). The unit was dropped and 10 built as 10 ohm. Held, as typed: the header names no unit of the
+    line's kind, or more than one, or the cell is no plain number."""
+    from .bom_triage import _EXP, _part_kinds
+    from .kicad_index import read_value
+    units, text = _header_units(header), str(value or "").strip()
+    v, pre, unit, _ = read_value(text)
+    kinds = {k for k in ("R", "C", "L") if {"R": "Resistors", "C": "Capacitors", "L": "Inductors"}[k] in _part_kinds(designator)}
+    if not units or pre or unit or not (v or _EXP.fullmatch(text)) or str(designator or "").strip() and len(kinds) != 1:
+        return value, "", ""
+    mine = set().union(*(units.get(k, set()) for k in kinds or units))
+    m, one = _BARE_CELL.match(text), next(iter(mine), "")
+    code = one == "pF" and re.fullmatch(r"\d\d[3-9]", m.group(1) if m else "")         # 104 pF, or the code for 100 nF
+    if len(mine) == 1 and one not in ("F", "H") and m and not code:
+        new = text if one == "Ω" else m.group(1) + one + text[m.end():]
+        return new, "" if one == "Ω" else f"Value {text} read as {new}: its unit is the column's ({str(header)[:40]!r})", ""
+    return value, "", (f"the Value {text[:40]!r} has no unit and its column ({str(header)[:40]!r}) does not say one that "
+                       "fits it: write the unit in the cell")
+
+
 # a line that says itself that its value or part is still open: 'TBD', 'VALUE TO BE DETERMINED', 'select on test'. (No
 # mark: '10k?', a lost ohm sign in a real file; '; to be selected', a value whose maker is still open)
 _UNDECIDED = re.compile(r"(?i)(?<![A-Za-z0-9])(?:T\.?B\.?[ACD]|to be (?:determined|decided|defined|confirmed|specified|calculated)|"

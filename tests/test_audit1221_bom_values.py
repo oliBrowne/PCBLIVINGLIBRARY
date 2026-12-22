@@ -200,3 +200,40 @@ def test_an_undecided_value_or_part_is_held(tmp_path):
     for value, desc, mpn in [("10k?", "", ""), ("10k", "Resistor; to be selected", ""), ("10k", "", "RC0603FR-0710KL"),
                              ("10k", "tested, confirmed on the test bench", ""), ("10k", "Resistor for the test input", "")]:
         assert _one(tmp_path, value, desc=desc, mpn=mpn)[0] == "ready", (value, desc, mpn, _one(tmp_path, value, desc=desc, mpn=mpn))
+
+
+# ---- BOM-6: the unit stands in the header of the Value column ----------------------------------------------------
+
+def test_the_unit_of_a_header_goes_to_a_bare_number():
+    for header, ref, cell, want in [
+            ("Value (kOhm)", "R1", "10", "10k"), ("Value (kΩ)", "R1, R2", "4.7", "4.7k"), ("Value [k]", "R1", "4,7", "4,7k"),
+            ("Value (Megohm)", "R1", "1", "1M"), ("Value, kilo ohm", "R1", "10 1%", "10k 1%"), ("Value (mOhm)", "R1", "5", "5mΩ"),
+            ("Value [uF]", "C1", "10", "10uF"), ("Value (µF)", "C1", "0.1/50V", "0.1µF/50V"), ("Value (nF)", "C1", "100", "100nF"),
+            ("Value (pF)", "C1", "22", "22pF"), ("Value (uH)", "L1", "4.7", "4.7uH"), ("Value (kOhm / uF)", "C1", "10", "10uF"),
+            ("Value (kOhm / uF)", "R1", "10", "10k"), ("Value (Ohm)", "R1", "100", "100"), ("Value (u)", "C1", "10", "10u"),
+            # the cell says it itself, says nothing, or the header names no unit
+            ("Value (kOhm)", "R1", "4k7", "4k7"), ("Value (kOhm)", "R1", "100R", "100R"), ("Value (kOhm)", "R1", "10 Ohm", "10 Ohm"),
+            ("Value (kOhm)", "R1", "0", "0"), ("Value (kOhm)", "R1", "DNP", "DNP"), ("Value (kOhm)", "R1", "", ""),
+            ("Value (kOhm)", "U1", "74", "74"), ("Value", "R1", "10", "10"), ("Value (mm)", "R1", "10", "10"),
+            ("Value / Rating", "R1", "10", "10"), ("Value (USD)", "C1", "10", "10"), ("Val", "C1", "100", "100")]:
+        assert SP.header_unit(cell, header, ref)[::2] == (want, ""), (header, ref, cell, SP.header_unit(cell, header, ref))
+    for header, ref, cell in [("Value (kOhm)", "C1", "100"), ("Value (Ohm/kOhm)", "R1", "10"), ("Value (uF)", "R1", "10"), ("Value (F)", "C1", "0.1"),
+                              ("Value (nF, uF)", "C1", "10"), ("Value (kOhm)", "R1", "2 x 10"), ("Value (kOhm)", "R1", "1e1"),
+                              ("Value (pF)", "C1", "104")]:
+        value, _, hold = SP.header_unit(cell, header, ref)
+        assert value == cell and "its column" in hold, (header, ref, cell, value, hold)
+
+
+@lite
+def test_a_unit_in_the_header_is_built_right_or_held(tmp_path):
+    for header, ref, cell, desc, name in [("Value (kOhm)", "R1", "10", "Resistor 1%", "RES-0603-10k"), ("Value [k]", "R1", "4.7", "", "RES-0603-4.7k"),
+                                          ("Value (uF)", "C1", "0.1", "Ceramic capacitor X7R", "CAP-0603-0.1uF"), ("Value (pF)", "C1", "22", "", "CAP-0603-22pF")]:
+        items = _run(tmp_path, ["Designator", header, "Footprint", "Description"], [ref, cell, C if ref[0] == "C" else R, desc])
+        assert [(i["status"], i["name"]) for i in items] == [("ready", name)], (header, cell, items[0]["name"], _why(items[0]))
+    assert _one(tmp_path, "4.7", desc="", header="Value (kOhm)")[:2] == ("ready", "RES 4.7kΩ 0603")
+    for header, ref, cell in [("Value (kOhm)", "C1", "100"), ("Value (Ohm/kOhm)", "R1", "10")]:
+        status, _, why = _one(tmp_path, cell, ref=ref, desc="Ceramic capacitor X7R" if ref == "C1" else "Resistor 1%", header=header)
+        assert status == "held" and "its column" in why, (header, ref, cell, status, why)
+    for unit, want in [("kOhm", ("ready", "RES-0603-10k")), ("pcs", ("ready", "RES-0603-10")), ("uF", ("held", "RES-0603-10"))]:
+        items = _run(tmp_path, ["Designator", "Value", "Unit", "Footprint", "Description"], ["R1", "10", unit, R, "Resistor 1%"])
+        assert (items[0]["status"], items[0]["name"]) == want, (unit, items[0]["name"], _why(items[0]))
