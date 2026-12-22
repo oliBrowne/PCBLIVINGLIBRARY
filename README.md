@@ -41,12 +41,13 @@ assistant you already use (see [no API key](#no-api-key)).
 schematics, or a hand-made CSV, XLSX or old XLS, with whatever column names it has. Each line comes back as already in your
 library, available from a source, needs a footprint, or DNP. `ecadlib where-used` shows which projects use which part.
 
-**2. Fill the library.** Your own libraries first, then the official KiCad libraries, then EasyEDA/LCSC (an unofficial
-source, checked against the datasheet and used last; `[providers] unofficial = false` turns it off), then ecadlib's checked table of standard packages. The order
-is `[sources] order` in `ecadlib.toml`. Nexar, DigiKey and Mouser identify the part. When nobody has it, a datasheet
-reader (Claude by default, or any model you choose, local ones included) reads the package drawing and a
-deterministic IPC-7351B generator draws the land: chips, gull-wing and no-lead ICs, QFPs, BGAs, connectors and pad
-tables. A ball-grid part whose datasheet has no ball map gets its pins from the maker's pin-out file (held as a draft for a person). Symbols follow one pin rule (inputs left,
+**2. Fill the library.** Your own libraries first, then the official KiCad libraries, then ecadlib's checked table
+of standard packages. When none of them has it, a datasheet reader (Claude by default, or any model you choose, local
+ones included) reads the package drawing and a deterministic IPC-7351B generator draws the land: chips, gull-wing and
+no-lead ICs, QFPs, BGAs, connectors and pad tables. EasyEDA/LCSC, an unofficial source, always comes last: its pads are
+compared with the package's standard land, and the part waits for a person (`[providers] unofficial = false` turns it
+off). The order of the others is `[sources] order` in `ecadlib.toml`. Nexar, DigiKey and Mouser identify the part. A
+ball-grid part whose datasheet has no ball map gets its pins from the maker's pin-out file (held as a draft for a person). Symbols follow one pin rule (inputs left,
 outputs right, power top, ground bottom), and parts get a 3D model (KiCad's, EasyEDA's, or a package-shaped STEP that
 ecadlib makes).
 
@@ -227,7 +228,7 @@ ecadlib init
 ```
 
 **2. Fill the library.** The librarian triages the BOM, reuses what you already have, and for each missing part tries
-the official KiCad libraries, EasyEDA (if allowed), ecadlib's standard packages and finally the datasheet reader. It
+the official KiCad libraries, ecadlib's standard packages, the datasheet reader and finally EasyEDA (if allowed). It
 writes the Altium files, a `plan.json` and a review, then runs the release check.
 
 ```
@@ -315,8 +316,8 @@ What has been measured so far:
 
 | What | Result | What it tells you |
 |---|---|---|
-| **Reading real datasheets** (the number that matters) | Internal test, 2026-12-09: 95 of 110 real parts fully right with 0 built wrong. **Not a live paid run.** The last paid live run (2026-12-08, older code, 11 parts never read after it hit its cost cap) re-scores at 72 on today's code. | The internal test uses Claude Opus sub-agents as free stand-ins for the API reads, with the same prompts, checks and scorer. The code was tuned on these same 110 parts, so this flatters it, and "0 built wrong" is a test result, not a guarantee. A fresh set and a new paid run are the real tests. Check every part before you build a board with it. Method, every miss and earlier runs: [docs/benchmark.md](docs/benchmark.md), [CHANGELOG](CHANGELOG.md). |
-| **A 1000-part BOM** (998 lines of real parts, many makers) | 709 of 998 ready with no person's look, measured 2026-11-20 on the code of that day | An offline replay of the whole pipeline with saved datasheets, the datasheet reads made by Claude Haiku 5.5 (on Amazon Bedrock, about half a cent a part). The rest were held, mostly for a missing symbol, footprint or datasheet, not for a bad read. The first run released one part built wrong (an oscillator's pad misread); the check that missed it was fixed (PR #279) before the 709. None of the 709 was found built wrong. |
+| **Reading real datasheets** (the number that matters) | Live paid run, 2026-12-21: 81 of 110 real parts fully right, 4 built wrong (all 4 held for a person), 4 that could not be checked, 21 not built | Claude Sonnet 5.6 read the datasheets, for $20.14. The code was tuned on these same 110 parts, so expect less on yours. Nearly everything a model draws waits for a person: 17 of the 110 were ready with nobody looking, 10 of them plain capacitors. The 95 of 110 given here before was an internal test on saved reads, and fresh reads did not repeat it. Check every part before you build a board with it. Method, every miss and earlier runs: [docs/benchmark.md](docs/benchmark.md), [CHANGELOG](CHANGELOG.md). |
+| **A 1000-part BOM** (998 lines of real parts, many makers) | 727 of 998 ready with no person's look, measured 2026-12-21 | An offline replay of the whole pipeline with saved datasheets and saved reads. Ready means that the part passed ecadlib's own checks; the 727 were not compared with their datasheets one by one, and a run in November did release one part built wrong (an oscillator's pad misread, fixed in PR #279). Why the other 271 wait: [docs/benchmark.md](docs/benchmark.md#a-998-line-bom-replayed-on-2026-12-21-727-parts-ready). |
 | **Real open-source BOMs**, no keys and no AI | 95 of 323 lines ready across 9 BOMs from open-source boards, measured 2026-11-22 on main with PR #284 | A fresh install as a new user, with no API key, no DigiKey / Mouser / Nexar keys and no EasyEDA (the test machine could not reach it). The rest wait for a key, a datasheet read or a person. Version 0.4.0 from PyPI got 0 of 16 ready on the first of those BOMs, where main of the same day got 6. What the test found was fixed in PR #284. |
 | **Public BOMs in bulk**, no keys and no AI | 1,552 BOM files from 1,301 open-source hardware projects on GitHub, 2026-11-22: no crashes (one run stopped on a footprint name, now fixed) | A stress test of BOM reading, not an accuracy number. With fake BOMs in the same formats, it found three ways a part could be built wrong (a resistor value that disagreed with its part number, a chip size read as a value, a part number's size under a footprint name of another size); all three are held now (PR #285). With the KiCad source on 150 of the BOMs, the 68 ready ICs, connectors and switches were checked by hand and none was wrong. |
 | **Real-part scoreboard**, on every pull request | 30 real parts, 2026-12-16: 3 released and right, **0 released wrong**, 15 held although the read was right, 12 not built | Your assistant's real free reads of one 12 December BOM, replayed offline through the checks and the build and scored against KiCad's library. It shows whether a change makes ecadlib better or worse on real reads; 30 parts the code has since been tuned on is a small set, not an accuracy rate. [docs/benchmark.md](docs/benchmark.md#real-part-scoreboard-every-pr-offline-free) |
