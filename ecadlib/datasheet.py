@@ -2590,6 +2590,11 @@ def _lead_numbers(spec):
     return {str(p.get("number")) for p in _listed(spec)}
 
 
+# 5.08 mm = 0.2 in, a real through-hole pitch (bridge rectifiers KBU / GBU, terminal blocks): the only one past 5 mm that
+# passes: a 6.0 header, a 6.5 buzzer, a 7.5 terminal block or 12.7 (0.5 in as mm) stay flagged for a person to check the unit
+WIDE_PITCH = (5.08,)
+
+
 def sanity(spec, review, evidence=""):
     spec = F.qfp_frame(spec)[0]                       # a QFP's body in footprint_gen's frame, however the read named it
     t, n, e = spec.get("package_type"), spec.get("pin_count"), spec.get("pitch")
@@ -2624,7 +2629,7 @@ def sanity(spec, review, evidence=""):
     bl = g("body_length")
     if bl and bl[2] < 0.35:
         review.append(f"body_length: {bl[2]} mm is implausibly small (inch values labelled mm?)")
-    if e is not None and not 0.2 <= e <= 5:
+    if e is not None and not 0.2 <= e <= 5 and not (t in NO_BODY and any(abs(e - b) < 0.006 for b in WIDE_PITCH)):
         review.append(f"pitch: {e} mm is implausible (unit mislabelled?)")
     b = g("terminal_width")
     review.extend(_body_and_lead(spec, t, bl, g("body_width"), b))
@@ -3368,6 +3373,8 @@ def check_pins(spec, ext, review, no_pin=()):
 # so a correct read was sent back for a wider one (free 30-part batch 2026-12-12)
 STD_PITCH = (0.3, 0.35, 0.4, 0.5, 0.635, 0.65, 0.75, 0.8, 0.95, 1.0, 1.1, 1.25, 1.27, 1.5, 1.7, 1.778, 1.9, 2.0, 2.28, 2.29, 2.3,
              2.5, 2.54, 2.6, 3.0, 3.5, 3.81, 3.96, 4.5, 5.0, 5.08, 6.5)
+# measured on real parts (SC-82AB 1.3, DPAK 4.58): no reading error, but no grid pitch a range may settle on either
+SEEN_PITCH = (1.3, 4.58)
 FAMILY_CODES = re.compile(r"(T?SOT|SSOT|SuperSOT|SOD|TO|DO|SC|SMA|SMB|SMC|D?PAK|DO-?\d+)\d*", re.I)   # first number is the outline, not pins
 # package_type -> (pitch mm range or None, longest body side mm range, pin_count range). A family the schema gains
 # later (BGA, connectors, ...) has no entry: it gets the generic checks and an info line saying so.
@@ -3661,6 +3668,16 @@ def _pitch_shift(spec, name_pitch):
     return abs(name_pitch - e) * max(per - 1, 1) / 2
 
 
+def _placed_pitch(spec, e):
+    """True when two leads of the read's own places (pin_positions, one side) are one pitch e apart: the drawing gives
+    the pitch twice, so an unusual one (1.14, BTS6143D) is no unit slip."""
+    by = {}
+    for p in _listed(spec):
+        if isinstance(p.get("offset"), (int, float)) and not isinstance(p.get("offset"), bool):
+            by.setdefault(p.get("side"), []).append(float(p["offset"]))
+    return any(abs(abs(a - b) - e) < 0.02 for v in by.values() for a in v for b in v if a != b)
+
+
 def self_check(spec, ext, review, package=None):
     """Compare what the model read with what its own package name says and with the family's usual range.
     Disagreements go to review (prefixed 'self-check:'); returns info lines (what was and was not checked).
@@ -3736,7 +3753,7 @@ def self_check(spec, ext, review, package=None):
         add(f"name says EP {f['ep_size'][0]:g}x{f['ep_size'][1]:g} mm, the drawing gives {eps[0]:g}x{eps[1]:g} mm"
             + (f": {TOO_FAR} (another package variant's pad, a size read half or twice, or a unit?)" if far else ""),
             "ds.too_far" if far else None)
-    if e is not None and not any(abs(e - s) < 0.006 for s in STD_PITCH):
+    if e is not None and not any(abs(e - s) < 0.006 for s in STD_PITCH + SEEN_PITCH) and not _placed_pitch(spec, e):
         add(f"pitch {e} mm is not a standard pitch ({', '.join(map(str, STD_PITCH[:12]))} ...): unit or reading error?")
     norm = FAMILY_NORMS.get(t)
     if not norm:
@@ -4153,6 +4170,51 @@ def dnc_pad(spec, pins, review):
     return [p for p in pins if p is not row]
 
 
+_CU_CLAUSE = re.compile(r"(?<!\d)[.;,](?!\d)|[;,]|\.(?=\s|$)")
+_CU_SUBJECT = re.compile(r"\b(?:pads?|copper|annular)\b", re.I)
+_CU_SIZE = re.compile(r"\b(?:diameters?|sizes?|sized|sizing|copper|annular|widths?)\b", re.I)
+_CU_ADMIT = re.compile(
+    r"\b(?:(?:do|does)\s+not\s+(?:print|give|show|dimension|state|specify)|(?:is|are|was|were)?\s*not\s+(?:printed|given|dimensioned|shown|specified|listed|stated)|chosen|"
+    r"my\s+(?:own\s+)?choice|design\s+choices?|assumed|guess\w*|estimated|picked|myself|"
+    r"(?:gives|prints|shows|dimensions)\s+only\s+(?:the\s+)?holes?|only\s+(?:the\s+)?holes?\s+(?:is|are)\s+dimensioned)\b", re.I)
+
+
+class _CopperAdmitted:
+    """A note clause (no comma, semicolon or sentence end inside) that names pad/copper size and admits the read chose it."""
+    @staticmethod
+    def search(note):
+        s = str(note or "")
+        for c in _CU_CLAUSE.split(s) + _CU_CLAUSE.split(re.sub(r"\([^()]*\)", " ", s)):   # a comma in brackets ends no clause
+            if _CU_SUBJECT.search(c) and _CU_SIZE.search(c) and _CU_ADMIT.search(c):
+                return True
+        return None
+
+
+COPPER_ADMITTED = _CopperAdmitted()
+
+
+def DR_rule_sized(spec):
+    """A header whose copper KiCad's connector rule sizes (ds_route.rule_sized_pads): the note that says so is no admission."""
+    from . import ds_route as DR
+    return bool(DR.rule_sized_pads(spec))
+
+
+def copper_invented(spec, notes):
+    """The unresolved entry for a through-hole pad table whose pad sizes the read gave itself and says in its notes it
+    chose (Neutrik NC3FAAV1-0, NC3FBH2-DA, NC3MBV-1, paid Sonnet 5.6 run 2026-12-21: "Pad copper diameters (2.6 mm for the
+    1.6 mm holes) are chosen here; the datasheet gives only hole sizes"). The pads carry a number, so tht_copper_unread
+    (pads with no size) saw nothing and the read passed its checks; the read's own admission holds it like an unresolved
+    pad size. None otherwise (no through-hole pins in a table, or no such note)."""
+    pt = spec.get("pad_table") if isinstance(spec.get("pad_table"), dict) else None
+    if not pt or not any(COPPER_ADMITTED.search(str(n or "")) for n in notes or []):
+        return None
+    holes = [a.get("drill") for a in (pt.get("arrays") or []) if isinstance(a, dict)] + \
+        [p.get("drill") for p in (pt.get("pads") or []) if isinstance(p, dict)] + [(pt.get("default_pad") or {}).get("drill")]
+    if not any(isinstance(h, (int, float)) and not isinstance(h, bool) and h > 0 for h in holes):
+        return None
+    return "pad copper diameter (not printed; the read chose the sizes, see its notes)"
+
+
 def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, facts=None, tables=None, package=None):
     """Extraction -> {spec, symbol, sidecar, needs_review}. Never alters a value to make a check pass.
     n_sent: how many pages were sent when offset is an int (--pages A-B), so citations past them are caught too.
@@ -4187,6 +4249,9 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
     rows_unread(spec, review)
     grid_from_balls(spec, ext, review)
     ep_number(spec, ext, review)
+    invented = copper_invented(spec, ext.get("notes"))
+    if invented and not DR_rule_sized(spec) and not standard_dip_holes(spec) and invented not in (spec.get("unresolved") or []):
+        spec["unresolved"] = list(spec.get("unresolved") or []) + [invented]
     read_ext, read_pins = ext, ext["pins"]            # as read: the review and the cross-check compare these
     merged, no_pin = merge_pins(spec, ext["pins"], review), set()   # no_pin: a pad the symbol leaves out on purpose
     if merged is not None:                            # leads joined to the pad: one pad, so one pin (KiCad's symbols)
@@ -4835,6 +4900,22 @@ def _numeric_core(main, key):
     return end - (n - 2) if i and n >= 4 else end
 
 
+def _printed_as_token(sub, raw, flat, end=False, digits=False):
+    """Is sub (capitals and digits) printed in raw (upper case) where a part number starts: no letter or digit right
+    before it (74HC595D is not printed inside SN74HC595D, another maker's part number). Anything else may stand inside
+    it, as flat reads it (ESP32-S3-WROOM-1 for ESP32S3WROOM1). digits: the part number is digits only (a connector
+    maker's 1050281001): letters before it are a label the text layer glued to it ('SIZE1050281001' in a drawing's
+    title block), not a longer part number, and so are leading zeros (Molex prints 53261-0471 as 0532610471); any
+    other digit before it still makes a longer number. end: sub is the whole part number, and when it
+    ends in a digit no digit may follow (BAS16 is not printed inside BAS160); a shorter prefix may run on (PIC12F15 of
+    PIC12F1572 in 'PIC12F1571/2': mentions_part's numeric core decides how short)."""
+    if not sub or sub not in flat:
+        return False
+    head = r"(?<![0-9])0*" if digits else r"(?<![A-Z0-9])"
+    tail = r"(?![0-9])" if end and sub[-1].isdigit() else ""
+    return re.search(head + r"[^A-Z0-9]*".join(map(re.escape, sub)) + tail, raw) is not None
+
+
 def mentions_part(texts, mpn, short=False, whole=False):
     """Does the text of a PDF's first pages name the part? True: the MPN, or a prefix of it that keeps its whole
     numeric core (AD5274BRM -> AD5274 in "AD5272/AD5274"; LTC4060EDHC -> LTC4060, never LTC40, which LTC4054 has;
@@ -4859,13 +4940,15 @@ def mentions_part(texts, mpn, short=False, whole=False):
     if sum(ord(c) < 32 and c not in "\t\n\r" for c in raw) > 0.05 * len(raw):
         return None                                   # a text layer that does not read (JST: every character 31 low)
     n = max(4, core)
-    if any(key[:i] in flat for i in range(len(key), len(key) - 1 if whole else n - 1, -1)):
+    digits = key.isdigit()
+    if any(_printed_as_token(key[:i], raw, flat, end=i == len(key), digits=digits)
+           for i in range(len(key), len(key) - 1 if whole else n - 1, -1)):
         return True
     if whole:   # the ordering form's plating or reel tail is not the part: a document prints S13B-EH for
         # S13B-EH(LF)(SN) and XC6206P332MR for XC6206P332MR-G. A series letter never goes: S13B-EH stays apart from S13B-XH
         base = re.sub(r"-(?:G|T|TR|R|RL|LF|PBF|E\d|T\d|R\d)$", "", re.sub(r"(?:\([A-Z0-9]{1,4}\))+$", "", main))
         b = re.sub(r"[^A-Z0-9]", "", base)
-        return b != key and len(b) >= n and b in flat
+        return b != key and len(b) >= n and _printed_as_token(b, raw, flat, end=True, digits=b.isdigit())
     tape = re.fullmatch(r"([A-Z0-9]*\d[A-Z0-9]*?)([HE]\d{4})(?:[A-Z]{2,4}\d?)?", key)
     if tape and len(tape.group(1)) >= 4 and re.search(r"(?<![A-Z0-9])" + tape.group(1) + r"(?![A-Z0-9])", raw) and \
             re.search(r"(?<![A-Z0-9])" + tape.group(2) + r"(?![0-9])", raw):
@@ -5863,8 +5946,40 @@ def schema_version():
     return _version()
 
 
+# Every version of the reading instructions (schema_version: the output schema and the prompt) whose saved answers still
+# count, newest first. A saved answer is looked for under the current version, then under each older one listed below it,
+# so a part read (and paid for) before an update is not read again after it. When schema_version() changes, add the new
+# version on top and keep the older ones while an answer given under them is still a whole answer (a field added, a
+# sentence made clearer); cut the list under the new version only when the older answers would build a part wrong.
+# tests/test_saved_answers_1221.py fails until the new version is listed. (2026-12-21: only the oldest was known, so
+# the 12-12 change dropped every answer saved since 10-30: 227 of 998 parts asked to be read again.)
+SCHEMA_HISTORY = ("aff255379d6a",                     # 2026-12-12: land.pad_outer_span / pad_inner_gap
+                  "8245556a21cd",                     # 2026-10-30: pin_sides, joined_pins, land.ep_center
+                  "af365d52d7c1")                     # 2026-10-24
+
+
+def replayed_versions():
+    """The earlier versions whose saved answers still count, newest first (none while the current one is not listed)."""
+    now = schema_version()
+    return SCHEMA_HISTORY[SCHEMA_HISTORY.index(now) + 1:] if now in SCHEMA_HISTORY else ()
+
+
+def earlier_keys(key):
+    """The keys this request had under the earlier versions of the reading instructions, newest first."""
+    seg = f"-{schema_version()}-"
+    return [key.replace(seg, f"-{v}-", 1) for v in replayed_versions()] if seg in str(key) else []
+
+
+def every_version(key):
+    """This request's key under each version in SCHEMA_HISTORY, itself first: what must go when its answer is replaced
+    (an answer.json asked for before an update is cached under the version that used it)."""
+    v = next((v for v in dict.fromkeys((schema_version(), *SCHEMA_HISTORY)) if f"-{v}-" in key), None)
+    return [key] + [key.replace(f"-{v}-", f"-{o}-", 1) for o in dict.fromkeys((schema_version(), *SCHEMA_HISTORY))
+                    if v and o != v]
+
+
 def legacy_schema_version():
-    """The version the schema had before ADDED_FIELDS, whose cached answers ResultCache.get still replays."""
+    """The version the schema had before ADDED_FIELDS, the oldest one whose cached answers still replay."""
     return _version(_legacy_schema())
 
 
@@ -5904,17 +6019,16 @@ class ResultCache:
     def get(self, key):
         """The cached record, or None; a damaged entry (cut short by a crash, a sync tool) is a miss, not a crash. An
         answer this parser reads that an earlier one rejected (put_rejected) is the record, marked reparsed. With no
-        answer under this schema, one read under the schema before its ADDED_FIELDS is the record, marked
-        legacy_schema (the same request less the new optional fields: a re-score or a re-run stays free)."""
+        answer under this version of the reading instructions, one read under an earlier version that still counts
+        (SCHEMA_HISTORY) is the record, marked legacy_schema: a re-score or a re-run stays free."""
         if not self.plain_key(key):
             return None
         rec = self._get(key)
-        seg = f"-{schema_version()}-"
-        if rec is None and not key.startswith("check-") and seg in key:
-            old = legacy_schema_version()
-            prev = self._get(key.replace(seg, f"-{old}-", 1)) if f"-{old}-" != seg else None
-            if prev is not None:
-                return dict(prev, legacy_schema=old)
+        if rec is None and not key.startswith("check-"):
+            for old in earlier_keys(key):
+                prev = self._get(old)
+                if prev is not None:
+                    return dict(prev, legacy_schema=old.rsplit("-", 2)[1])
         return rec
 
     def _get(self, key):
@@ -5935,7 +6049,7 @@ class ResultCache:
         open, or the key is no plain file name: nothing is deleted on its word)."""
         if not self.plain_key(key):
             return False
-        for f in (self.dir / f"{key}.json", self.dir / "rejected" / f"{key}.json"):
+        for f in [p for k in every_version(key) for p in (self.dir / f"{k}.json", self.dir / "rejected" / f"{k}.json")]:
             try:
                 f.unlink()
             except FileNotFoundError:
