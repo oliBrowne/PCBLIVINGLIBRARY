@@ -1,9 +1,10 @@
 """Audit 2026-12-22, group "mpn": what the part number says against the line it stands on. Two parts in one part number cell,
 a value code the tool did not read, a part of another kind by its series; the right lines beside them stay as they were.
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1222_mpn"""
-from ecadlib import bom_triage as T, mpn_decode as MD
+from ecadlib import bom_triage as T, librarian as L, mpn_decode as MD, stdparts as SP
 from tests.fixtures_lite import lite
 from tests.test_audit1221_line_match import _held, _hold, _ready, _run
+from tests.test_audit1221_package_checks import _notes
 
 S23, S223 = "Package_TO_SOT_SMD:SOT-23", "Package_TO_SOT_SMD:SOT-223-3_TabPin2"
 
@@ -106,6 +107,41 @@ def test_a_number_that_says_another_value_is_held_and_the_right_lines_stay_ready
     _held(got["0467001.NR"], "fuse")
     _ready(got["LQW18AN68NJ00D"], got["885012206071"])
     assert "value not checked against the part number" in " ".join(got["885012206071"]["librarian"]["review"])
+
+
+# ------------------------------------------------------------------ 3: a series that is never the plain two-pad chip
+
+SPECIAL = (("WSK2512R0100FEA", "R_2512_6332Metric", "R", "four-terminal"), ("LVK12R010DER", "R_1206_3216Metric", "R", "four-terminal"),
+           ("LTR18EZPFSR010", "R_1206_3216Metric", "R", "long sides"), ("PRL1632-R010-F-T1", "R_1206_3216Metric", "R", "long sides"),
+           ("RCWE0612R100FKEA", "R_1206_3216Metric", "R", "long sides"), ("CAY16-103J4LF", "R_1206_3216Metric", "R", "array"),
+           ("CRA06S08310K0FTA", "R_1206_3216Metric", "R", "array"), ("EXB38V103JV", "R_1206_3216Metric", "R", "array"),
+           ("TC164-JR-0710KL", "R_1206_3216Metric", "R", "array"), ("742C083103JP", "R_1206_3216Metric", "R", "array"),
+           ("NFM18PC104R1C3D", "C_0603_1608Metric", "C", "feed-through"), ("LLL185R71A224MA01L", "C_0603_1608Metric", "C", "long sides"),
+           ("DLW21HN900SQ2L", "L_0805_2012Metric", "L", "common-mode"), ("ACM2012-900-2P-T002", "L_0805_2012Metric", "L", "common-mode"),
+           ("ERJ-B2CFR01V", "R_1206_3216Metric", "R", "long sides"), ("4D03WGJ0103T5E", "R_0603_1608Metric", "R", "array"),
+           ("WA06X103JTL", "R_0603_1608Metric", "R", "array"), ("SRF2012-900YA", "L_0805_2012Metric", "L", "common-mode"))
+PLAIN = (("WSL2512R0100FEA", "R_2512_6332Metric", "R"), ("WSLP1206R0100FEA", "R_1206_3216Metric", "R"), ("PMR100HZPJV2L0", "R_2512_6332Metric", "R"),
+         ("CRA2512-FZ-R020ELF", "R_2512_6332Metric", "R"), ("LVT12R0200FER", "R_1206_3216Metric", "R"), ("RCWE120610L0FKEA", "R_1206_3216Metric", "R"),
+         ("KRL1220E-M-R010-F-T5", "R_0805_2012Metric", "R"), ("C1608X7R1H104K080AA", "C_0603_1608Metric", "C"), ("LQW18AN10NG00D", "L_0603_1608Metric", "L"),
+         ("WSK2512R0100FEA", "R_Shunt_Vishay_WSK2512_6332Metric_T1.19mm", "R"), ("LTR18EZPFSR010", "R_0612_1632Metric", "R"),
+         ("CAY16-103J4LF", "R_Cat16-4", "R"), ("ACM2520-301-2P-T002", "L_CommonModeChoke_TDK_ACM2520-2P", "L"))
+FOLDER = {"R": "Resistors", "C": "Capacitors", "L": "Inductors"}
+
+
+def test_a_series_that_is_no_plain_chip_is_held_on_a_two_pad_land_with_or_without_a_listing():
+    for mpn, land, kind, word in SPECIAL:
+        size = land.split("_")[1]
+        for row in ({}, {"src_mpn": mpn, "src_package": size, "src_description": f"10mR 1% {size}"}):
+            said = " ".join(_notes(f"kicad:Lib:{land}", FOLDER[kind], kind, mpn, row=row))
+            assert land in said and mpn in said and word in said, (mpn, row, said)
+        assert not L._search_confirms({"src_mpn": mpn, "src_package": size}, land, False, kind), mpn     # the size alone confirms no land
+    row = {"src_mpn": "CAY16-103J4LF", "src_package": "1206"}                                    # known by its LCSC number only
+    assert "CAY16-103J4LF" in " ".join(_notes("kicad:Lib:R_1206_3216Metric", "Resistors", "R", "", row=row))
+    for mpn, land, kind in PLAIN:
+        said = " ".join(_notes(f"kicad:Lib:{land}", FOLDER[kind], kind, mpn))
+        assert "two-pad" not in said, (mpn, land, said)
+    for mpn in ("CAT24C32YI-GT3", "LTR-329ALS-01", "TC2185-3.3VCTTR", "SRF1060-BP", "ERJ-3EKF1002V", "BLM18PG121SN1D", "YC1206", "EXB", ""):                        # other parts whose names begin alike
+        assert SP.not_two_pad(mpn, "R_1206_3216Metric") == "", mpn
 
 
 if __name__ == "__main__":

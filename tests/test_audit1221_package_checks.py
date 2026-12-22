@@ -556,8 +556,9 @@ def test_the_triage_keeps_a_refused_case_text():
     for provs in ([dk], [dk, other], [other, dk]):
         row = BT.triage([ln], KiCadIndex([]), provs, None)[0]
         assert row["src_package_said"] == said and not L._search_confirms(row, "R_1206_3216Metric", False, "R"), row
-    plain = _Search("digikey", mpn=ln["mpn"], manufacturer="Yageo", package="1206 (3216 Metric)", description="RES 10K OHM 1206")
-    row = BT.triage([ln], KiCadIndex([]), [plain], None)[0]
+    one = dict(ln, mpn="RC1206FR-0710KL")                      # (YC164 is an array whatever its listing says: stdparts.not_two_pad)
+    plain = _Search("digikey", mpn=one["mpn"], manufacturer="Yageo", package="1206 (3216 Metric)", description="RES 10K OHM 1206")
+    row = BT.triage([one], KiCadIndex([]), [plain], None)[0]
     assert row["src_package_said"] == "" and L._search_confirms(row, "R_1206_3216Metric", False, "R"), row
     someone = _Search("digikey", mpn="YC164-JR-0710KLX", manufacturer="Yageo", package=said, description="RES ARRAY")
     assert BT.triage([ln], KiCadIndex([]), [someone], None)[0]["src_package_said"] == ""           # another part's text

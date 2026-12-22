@@ -1697,6 +1697,7 @@ def package_clash(st, item, ln, row, kind):
     if series:
         pre = re.match(r"(?i)(?:P\d|1\.5|1)?SM[ABC]J?", mpn.strip())
         texts.append((f"part number's series name ({pre.group(0).upper() if pre else series}: {series})", series))
+    special = next((o for n in (mpn, row.get("src_mpn")) if (o := _search_refuses({"src_mpn": n}, built))), "")    # (no listing: too)
     if built in SP.TANT_LAND.values():                        # a tantalum case: size by code, words and part number
         have = built.split("-")[1]
         said = [(w, t, c) for w, t in texts for c in _tant_cases(t)]
@@ -1721,7 +1722,7 @@ def package_clash(st, item, ln, row, kind):
         texts.append((f"datasheet's ordering table (page {order.get('page')})", order["package"]))
     chip = SP.chip_size(built, strict=True) if built else None
     if chip and not str(chip).startswith("conflict"):        # a chip land: the part search's size words too
-        if not read and not SP.MAKER_LAND.match(built) and (other := _search_refuses(row, built)) and _two_pads(fp):
+        if not read and not SP.MAKER_LAND.match(built) and (other := _search_refuses(row, built) or special) and _two_pads(fp):
             return f"footprint: the land built is {built} but the {other}: check which package the part has"
         for w, t in texts:
             if not w.startswith("part search") and not (read and w == "BOM footprint"):
@@ -1758,7 +1759,7 @@ def package_clash(st, item, ln, row, kind):
         return _read_clash(read, texts, order, diode, kind)
     # (its case text is not asked: a 'TO-220-2 Full Pack' has the pads of the plain one)
     said = {k: row.get(k) for k in ("src_description", "src_dims")}
-    other = next((o for n in sorted(lands) if (o := _search_refuses(said, n))), "")
+    other = next((o for n in sorted(lands) if (o := _search_refuses(said, n))), special)
     if other and _two_pads(fp):
         return f"footprint: the land built is {built} but the {other}: check which package the part has"
     for w, t in texts:
@@ -1989,11 +1990,12 @@ def _search_refuses(row, built):
     text says so ('1206 (3216 Metric), 4 PC Pad', bom_triage's src_package_said; never the same as a listing with no case
     text, whose description may name the size), or the land has two pads and the listing counts other terminations (the
     4-terminal WSK2512's case is a plain '2512 (6332 Metric)') or describes an array, a 4-terminal resistor, a
-    feed-through capacitor, a two-colour LED (audit 2026-12-21, P15). Then nothing else confirms the land.
+    feed-through capacitor, a two-colour LED, or its part number is of a series that is always one
+    (stdparts.not_two_pad: the listing may give the size alone) (audit 2026-12-21, P15). Then nothing else confirms the land.
     -> what it says, as package_clash words it, or ''."""
     from . import stdparts as SP
     from .search_land import dims
-    case, desc = (str((row or {}).get(k) or "").strip() for k in ("src_package_said", "src_description"))
+    case, desc, mpn = (str((row or {}).get(k) or "").strip() for k in ("src_package_said", "src_description", "src_mpn"))
     if SP.CASE_LEADS_TAB.search(case) and SP.case_text(SP.CASE_LEADS_TAB.sub("", case), desc):
         case = ""                                  # it only counts the leads beside the tab: compared with the land's own
         #                                            count (_outline_listed, stdparts.not_plain_land)
@@ -2001,7 +2003,8 @@ def _search_refuses(row, built):
     if not case and ends.isdigit() and ends != "2" and SP.two_ends(built):
         case = f"Number of Terminations: {ends}"
     if not case and not SP.not_two_ends(desc, built):
-        return ""
+        what = SP.not_two_pad(mpn, built)
+        return f"part number {mpn} names a part that is not the plain two-pad one ({what!r})" if what else ""
     return f"part search {'package' if case else 'description'} names a part that is not the plain two-pad one ({(case or desc)[:60]!r})"
 
 
