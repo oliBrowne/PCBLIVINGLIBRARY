@@ -78,8 +78,10 @@ def version():
     return hashlib.sha256((json.dumps(schema(), sort_keys=True) + SYSTEM).encode()).hexdigest()[:12]
 
 
-def pages(texts, part=None, package=None):
-    """The pages (1-based) that draw the land or the package, best first and at most MAX_PAGES, from the pages' texts."""
+def pages(texts, part=None, package=None, cited=()):
+    """The pages (1-based) that draw the land or the package, at most MAX_PAGES, from the pages' texts. cited: the pages an
+    earlier read took its dimensions from, for a sheet whose own caption is only its part's name ("(9-2) SG-210STF"); where
+    to look is all this look is ever told of that read."""
     from . import ds_route as DR
     n = len(texts or ())
     if n <= WHOLE:
@@ -91,7 +93,8 @@ def pages(texts, part=None, package=None):
     lands, draws = ranked("land"), ranked("drawing")
     worded = sorted((i + 1 for i, t in enumerate(texts) if LAND_PAGE.search(t or "") and not rows[i]["toc"]),
                     key=lambda p: -len(LAND_PAGE.findall(texts[p - 1])))
-    out = list(dict.fromkeys([*lands[:3], *worded[:0 if lands else 2], *draws[:2], *worded, *lands, *draws]))[:MAX_PAGES]
+    cited = [p for p in dict.fromkeys(cited) if isinstance(p, int) and 1 <= p <= n][:3]
+    out = list(dict.fromkeys([*cited, *lands[:3], *worded[:0 if lands else 2], *draws[:2], *worded, *lands, *draws]))[:MAX_PAGES]
     return sorted(out) or (list(range(1, n + 1)) if n <= MAX_PAGES else [])
 
 
@@ -158,7 +161,7 @@ def parse(msg, page_list=()):
 
 def read(reader, job, package=None):
     """The maker's drawings of this job's PDF -> {"status": "read" | "waiting" | "none", "why", "lands", "outlines",
-    "pages", "via"}. job: at least "data" (the PDF) and "part". Raises only when the API gave no answer (retried next run)."""
+    "pages", "via"}. job: at least "data" (the PDF) and "part"; "cited_pages" (pages). Raises only when the API gave no answer (retried next run)."""
     from . import datasheet as D, pdf_render as PR
     none = lambda why, status="none": {"status": status, "why": why, "lands": [], "outlines": [], "pages": []}
     data, part = job.get("data"), str(job.get("part") or "")
@@ -166,9 +169,11 @@ def read(reader, job, package=None):
         return none("no datasheet PDF here")
     # the package's words only: a KiCad name goes on with the sizes ("SOIC-8_3.9x4.9mm_P1.27mm"), which the look must not see
     package = re.split(r"_(?=P?\d|EP\d|Pad\d|Pitch)", str(package or "").rsplit(":", 1)[-1])[0]
+    if package in (part, str(job.get("name") or "")):  # (no package known: the part's own name stands in for it)
+        package = ""
     digest = hashlib.sha256(data).hexdigest()
     texts = reader._page_texts(data, digest) or []
-    page_list = pages(texts, part, package)
+    page_list = pages(texts, part, package, job.get("cited_pages") or ())
     if not texts:                                     # (a PDF whose text cannot be read: its first pages, when it is short)
         n = D.pdf_pages(data) or 0
         page_list = list(range(1, n + 1)) if n <= MAX_PAGES else []

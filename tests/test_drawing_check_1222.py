@@ -259,6 +259,24 @@ def test_read_is_blind_and_keyed():
     assert "NE555DR" in said and "SOIC-8" in said and "1.55" not in said
 
 
+def test_pages():
+    texts = ["cover"] + ["words"] * 5 + ["(9-1) SG2016CAN Recommended Footprint", "(9-2) SG-210STF Units: mm", "more", "end"]
+    assert 8 not in DR.pages(texts, "SG-210STF")
+    assert {7, 8} <= set(DR.pages(texts, "SG-210STF", cited=[8, 99, None]))
+    assert DR.pages(["a", "b"]) == [1, 2] and DR.pages([]) == []
+
+
+def test_the_part_named_as_its_own_package_is_no_package():
+    r = FakeReader(answer())
+    from ecadlib import pdf_render as PR
+    was, PR.render_png = PR.render_png, lambda *a, **k: b"png"
+    try:
+        DR.read(r, {"data": b"%PDF-x", "part": "SG-210STF"}, "SG-210STF")
+    finally:
+        PR.render_png = was
+    assert "Package:" not in json.dumps(r.asked[0][1]["messages"])
+
+
 def test_no_answer_is_said_and_never_a_pass():
     from ecadlib import datasheet as D
     got, _ = looked(DR.Unavailable("no key"))

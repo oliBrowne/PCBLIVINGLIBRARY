@@ -3958,7 +3958,8 @@ class Run:
         url, where = pdf.get("url") or job["url"], pdf.get("where") or job["where"]
         # what the look at the drawing is asked with: this very PDF, and the package the BOM or the part search gave
         self.__dict__.setdefault("_read_job", {})[st["name"]] = {"data": job.get("data"), "part": job.get("part"), "name": st["name"],
-                                                                 "url": url, "package": job.get("package") or job.get("search_package")}
+                                                                 "url": url, "package": job.get("package") or job.get("search_package"),
+                                                                 "cited_pages": cited_pages(res)}
         self.reading(st)                              # read: no refused-download advice left
         from . import fp_edit as FE                   # hand edits of this part's pad table (ecadlib fp-edit)
         try:
@@ -4276,7 +4277,7 @@ class Run:
                               plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None):
             return
         try:
-            look = rd.drawings(job, job.get("package") or job.get("search_package"))
+            look = rd.drawings(dict(job, cited_pages=cited_pages(res)), job.get("package") or job.get("search_package"))
         except D.DatasheetError as e:                 # no answer: the part waits as it did
             st["tried"].append(f"pad drawing: {str(e)[:200]}")
             return
@@ -5777,6 +5778,13 @@ def read_confirmed(res, job, got, drawn=None, plain=None):
         else:
             return None
     return "; ".join(why) or None
+
+
+def cited_pages(res):
+    """The datasheet pages a read took its package dimensions from, the most cited first."""
+    dims = ((res or {}).get("sidecar") or {}).get("dimensions") or {}
+    got = [d["page"] for d in dims.values() if isinstance(d, dict) and isinstance(d.get("page"), int)]
+    return sorted(set(got), key=lambda p: (-got.count(p), p))
 
 
 def cross_check_state(cc):
