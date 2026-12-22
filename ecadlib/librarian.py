@@ -2453,8 +2453,10 @@ class Run:
                     # land: diode_pair_doubt, once the sources are done)
                     if other:
                         st["verify"].append(other)
-                    if str((st.get("symbol") or {}).get("source") or "").startswith("kicad:"):
-                        st["kicad_pair"] = cand        # KiCad's own symbol-and-land pair (release check: its N.C. pads)
+                if cand == lib.footprint(st["hint_fp"]) and \
+                        str((st.get("symbol") or {}).get("source") or "").startswith("kicad:"):
+                    st["kicad_pair"] = cand            # KiCad's own symbol-and-land pair, whoever names the land (release
+                    #                                    check: its N.C. pads, and which end pad 1 is)
                 return
         st["tried"].append(f"kicad: no footprint for '{bom_fp or fp_name}'")
 

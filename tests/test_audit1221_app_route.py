@@ -713,10 +713,64 @@ def test_a_land_that_marks_no_end_holds_a_part_with_two_named_ends():
         assert _pinmap(plain, pins, "datasheet:u", "datasheet:u")          # a read's land with no polarity mark drawn
         assert not _pinmap(plain, pins, "easyeda:C2286", "easyeda:C2286")  # one component's own pair
         assert not _pinmap(plain, pins, "local:My:LED", "local:My:LED")    # the user's own pair
-        assert not _pinmap(plain, pins, "datasheet:u", "standard:Package_TO_SOT_THT:TO-220-2_Vertical")   # numbered leads
+        assert not _pinmap(plain, pins, "datasheet:u", "standard:Connector_JST:JST_PH_B2B-PH-K_1x02_P2.00mm_Vertical")   # numbered leads
         assert not _pinmap(plain, pins, known=False)                       # `ecadlib footprint check FILE`: no source known
     for pins in (("", ""), ("~", "~"), ("1", "2"), ("A1", "A2")):          # a resistor, a fuse, a two-way TVS
         assert not _pinmap(plain, pins, land=chip), pins
+
+
+def test_a_pin_name_is_read_by_its_leading_word_and_its_sign():
+    sma, res = _named("D_SMA", "SMA (DO-214AC)"), _named("R_0603_1608Metric", "PART")
+    for a, k in (("A1", "K1"), ("A", "CAT"), ("AN", "KA"), ("A", "K@1"), ("+A", "-K"), ("A(+)", "K(-)"), ("+/A", "-/K"), ("A_", "K_"),
+                 ("Anode (A)", "Cathode (K)"), ("BAT+", "BAT-"), ("C+", "C-"), ("POS", "NEG"), ("+", "?"),       # "?": a SchLib's
+                 ("A", ""), ("ANODE", "2"), ("", "K"), ("A", "NC"), ("N.C.", "K"), ("+", "~")):    # printed minus; one name alone
+        assert "backwards" in _pinmap(sma, (a, k), land="kicad:Diode_SMD:D_SMA")[0], (a, k)
+        assert not _pinmap(sma, (k, a), land="kicad:Diode_SMD:D_SMA"), (k, a)
+        assert "nothing says which end" in _pinmap(res, (k, a), land="easyeda:C1")[0], (k, a)
+    for pins in (("VIN", "VOUT"), ("A1", "A2"), ("P1", "P2"), ("A", "B"), ("C", "E"), ("L", "N"), ("I/O", "GND"), ("COM", "NC"), ("N", ""),
+                 ("ANT", "GND"), ("Pin_1", "Pin_2"), ("In", "Ext"), ("", "")):                 # names that say no end
+        for p in (pins, pins[::-1]):
+            assert not _pinmap(sma, p, land="kicad:Diode_SMD:D_SMA") and not _pinmap(res, p, land="easyeda:C1"), p
+
+
+def test_kicads_nonpolar_can_land_has_its_plus_end_at_pad_1():
+    """Its outline has the can's two cut corners at pad 1, as every CP_Elec_ land has them beside the +."""
+    can = "kicad:Capacitor_SMD:C_Elec_5x5.4"
+    for name in ("C_Elec_5x5.4", "EEE-1EA100SR"):
+        assert not _pinmap(_named("R_0603_1608Metric", name), ("", ""), "kicad:Device:C_Polarized", can)
+        assert not _pinmap(_named("R_0603_1608Metric", name), ("+", "-"), land=can)
+        assert "capacitor would be placed backwards" in _pinmap(_named("R_0603_1608Metric", name), ("-", "+"), land=can)[0]
+
+
+def test_a_two_lead_power_land_does_not_say_which_lead_is_the_cathode():
+    for land in ("TO-220-2_Vertical", "TO-220F-2_Vertical", "TO-247-2_Vertical"):
+        for pins in (("K", "A"), ("A", "K")):
+            text = _named("R_0603_1608Metric", land)
+            for src in ("kicad:", "standard:"):
+                assert "nothing says which end" in _pinmap(text, pins, land=f"{src}Package_TO_SOT_THT:{land}")[0], (land, pins)
+            assert not _pinmap(text, pins, "easyeda:C1", "easyeda:C1")        # one component's own pair
+        assert not _pinmap(text, ("", ""), land=f"kicad:Package_TO_SOT_THT:{land}")                 # a TO-220 resistor
+    for land in ("Package_TO_SOT_THT:TO-92-2", "Package_TO_SOT_SMD:SOT-23", "TerminalBlock_Phoenix:X_1x02", "Connector_JST:JST_XH_1x02"):
+        assert not _pinmap(_named("R_0603_1608Metric", "X"), ("+", "-"), land="kicad:" + land), land     # leads with numbers
+
+
+def test_kicads_own_symbol_on_the_land_it_names_is_not_asked_which_end_pad_1_is():
+    """A photodiode: K and A, on a land with no mark that KiCad drew for it. Whoever names the land (the symbol, the BOM)."""
+    ref, name = "OptoDevice:Osram_DIL2_4.3x4.65mm_P5.08mm", "PD43"
+    sym = TL.ksym(name, "12", "D", ref, "https://example.com/pd43.pdf", "Photodiode").replace('"P1"', '"K"').replace('"P2"', '"A"')
+    land = {ref: _named("R_0603_1608Metric", ref.split(":")[1])}
+    for cell in ("", ref):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(TL.FOOTS, land):
+            http = TL.FakeHTTP(syms={f"Sensor_Optical:{name}": sym, "Sensor_Optical:PD44": sym.replace(name, "PD44").replace(ref, "")})
+            bom = "Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,Description,Datasheet\n" \
+                  f"D1,1,{name},{cell},ACME,{name},Photodiode,https://example.com/pd43.pdf\n"
+            it = TL.run(d, http, bom, sources=["kicad"])[0][name]
+            assert it["status"] == "ready" and it["source"]["footprint"] == f"kicad:{ref}", (cell, _holds(it))
+            plan, src = Path(d) / "out/plan.json", RS.Sources(d, http=http)
+            for sid, pins, status in ((f"Sensor_Optical:{name}", {"1": "2", "2": "1"}, "held"), ("Sensor_Optical:PD44", None, "held")):
+                RS.choose(plan, name, "symbol", f"kicad:{sid}", src=src, user=CH.ANN, pin_map=pins)      # no longer that pair
+                it = json.loads(plan.read_text(encoding="utf-8"))[0]
+                assert "nothing says which end of this footprint pad 1 is" in _holds(it), (cell, sid, _holds(it))
 
 
 def test_a_plan_with_no_source_is_not_asked_for_a_polarity_mark():

@@ -625,8 +625,11 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
             it[k]["pin_map"] = dict(pm)
         else:
             it[k].pop("pin_map", None)
-        it.setdefault("source", {"symbol": None, "footprint": None})[k] = cid
         lib = it.setdefault("librarian", {"tried": [], "review": [], "notes": []})
+        if pm or (it.get("source") or {}).get(k) != cid:       # no longer KiCad's own symbol on the land it names
+            for e in (lib, st):
+                e.pop("kicad_pair", None)
+        it.setdefault("source", {"symbol": None, "footprint": None})[k] = cid
         msg = f"resolve: {k} {cid} chosen by {'user' if approve else 'your assistant'}" + (f" (pin map {pm})" if pm else "")
         lib.setdefault("tried", []).append(msg)
         notes += rec.get("notes", [])
