@@ -4213,6 +4213,7 @@ class Run:
         res = self.series_land_agrees(st, res, job)   # the read's land, checked against KiCad's land for its series
         self.kicad_land_confirmed(st, res)            # a KiCad land picked by name, checked against the read's land
         drawn = {}
+        self.land_drawn(st, res, job, got, drawn)     # pads no second source compared, against the maker's drawing
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
                                  plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None)
         unmarked = checked and polarity_unmarked(st.get("symbol"), res, got)
@@ -4251,6 +4252,46 @@ class Run:
                 # its own second look, is not its to pass a third time (decision 2026-12-01: not independent of itself)
                 st["verify"].append(ASSISTANT_READ + " (your assistant read it, so its own review is not an "
                                     "independent check)")
+
+    def land_drawn(self, st, res, job, got, drawn):
+        """A read whose own pads are all that waits for a second source: the maker's printed land, copied by a separate
+        look that was told nothing of the read, is one (drawing_check: every pad's place and size, and how many). When it
+        is the copper built, the cross-check record says so and the read is released like any the cross-check agreed with.
+        Not asked where it could not settle the part: another difference or doubt stands, the symbol waits anyway, or the
+        read placed its pads one by one and nothing compared which number each pad has (the look does not say)."""
+        from . import drawing_check as DC
+        cc, fp = res.get("cross_check") or {}, st.get("footprint") or {}
+        rd = getattr(self, "reader", None)
+        if "footprint" not in got or cc.get("status") not in ("self-checked", "unchecked") or cc.get("agreeing_reads") \
+                or cc.get("package_doubt") or cc.get("pins") == "disagreed" or st.get("verify") or rd is None \
+                or not str(fp.get("source") or "").startswith("datasheet:") or self.drawing_check_off() \
+                or any(c.get("status") == "disagreed" for c in cc.get("checks") or ()):
+            return
+        first = CC.critical(res["spec"])
+        if (first.get("sides") or first.get("pads_read")) and not any(
+                "pin_positions" in (c.get("agreed") or ()) for c in cc.get("checks") or ()):
+            return
+        fine = dict(res, cross_check=dict(cc, status="agreed", checks=[]))
+        if not read_confirmed(fine, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
+                              plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None):
+            return
+        try:
+            look = rd.drawings(job, job.get("package") or job.get("search_package"))
+        except D.DatasheetError as e:                 # no answer: the part waits as it did
+            st["tried"].append(f"pad drawing: {str(e)[:200]}")
+            return
+        if look["status"] != "read":                  # (a request to your assistant is named: its answer builds the part again)
+            st["tried"].append(f"pad drawing: {look['why']}")
+            return
+        v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), look)
+        if v["status"] == "maker":
+            where = f"the maker's printed land on PDF page {v['page']}" if v.get("page") else "the maker's printed land"
+            res["cross_check"] = dict(cc, status="agreed", land="drawing", checks=[*(cc.get("checks") or ()), {
+                "source": "land drawing", "against": f"{where} (a separate look at the drawing: every pad's place and size)",
+                "status": "agreed", "compared": ["pads"], "agreed": ["pads"], "disagreed": [], "not_compared": []}])
+            st["cross_check"] = cross_check_state(res["cross_check"])
+        else:
+            st["tried"].append(f"pad drawing: {v['status']}: {'; '.join(v['why'])[:200]}")
 
     def drawn_pins(self, st, res, job):
         """The pinout drawing's verdict on the read's symbol (ecadlib.pin_drawing), for a PDF whose text layer has no pin
