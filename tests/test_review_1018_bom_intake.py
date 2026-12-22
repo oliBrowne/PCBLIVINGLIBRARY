@@ -5,7 +5,7 @@ from pathlib import Path
 
 import openpyxl
 
-from ecadlib import bom_triage as T, cli, part_lookup as S
+from ecadlib import bom_triage as T, cli, lifecycle as L
 from ecadlib.kicad_index import parse_value
 
 
@@ -66,7 +66,7 @@ def test_european_decimal_quantities():
     """'1,0' / '2,00' from a European Excel (numbers formatted with decimals) counted 10 and 200 pieces."""
     text = "Designator;Value;Qty\nR1;10k;1,00\nR2,R3;1k;2,0\nC1;1n;1.0\nR4-R1003;10k;1,000\n"
     lines, _ = T.read_bom(_write("bom.csv", text))
-    assert [S._int(l["qty"]) for l in lines] == [1, 2, 1, 1000], lines
+    assert [L._int(l["qty"]) for l in lines] == [1, 2, 1, 1000], lines
 
 
 def test_mostly_utf8_file_with_one_cp1252_byte():
