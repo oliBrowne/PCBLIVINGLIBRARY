@@ -91,7 +91,17 @@ def test_stdio_batches_cancels_and_the_bound_on_calls_at_once(tmp_path):
     ran.clear()
     msgs = [_msg(i, "doctor") for i in range(M.CALLS_AT_ONCE)] + [_msg("late", "doctor"), {
         "jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "late"}}]
-    got = _serve(ws, msgs)
+    # (the calls before it end only once the cancel was read: on a busy machine a 50 ms call was over before that)
+    cancelled, real = threading.Event(), M.respond
+
+    def respond(ws_, msg, send=None):
+        r = real(ws_, msg, send)
+        if isinstance(msg, dict) and msg.get("method") == "notifications/cancelled":
+            cancelled.set()
+        return r
+    ws.doctor = lambda: (cancelled.wait(60), doctor())[1]
+    with mock.patch.object(M, "respond", respond):
+        got = _serve(ws, msgs)
     assert "late" not in {r["id"] for r in got} and len(ran) == M.CALLS_AT_ONCE == len(got), (len(ran), got)
     assert not ws._mcp_pending
 
