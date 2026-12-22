@@ -4,26 +4,24 @@ librarian.package_unconfirmed holds a part whose package only the BOM names (Oli
 own part). The maker's datasheet is a source of its own: "NCP662SQ15T1G ... SC-82AB" in the ordering table says what the
 BOM says without having read it. confirms() reads that, in code, with no model.
 
-One rule: what is not plainly said is open, and open stays held.
+The rule: a package is confirmed only by a row that prints this very number, or, when none does, this number with more ordering
+code behind it, and that row itself names the package and its lead count. Its size is on the row too, or is given for the same maker's
+code, family and lead count ('SOP (NS) | 16' and 'NS (SOP, 16) 10.2 mm x 7.8 mm'), or KiCad has one land of that name and count.
+
+Nothing else is evidence: not a sibling's row, nor the number without its packing code (PN2222ATA is not PN2222ABU: one is taped, on
+formed leads), nor the one package a sheet names, nor a lead count or an exposed pad told elsewhere. Lists of package names and of
+ways to say "comes in" are never complete, so what a sheet does not seem to say proves nothing (reviews of 2026-12-22: 'VML0806').
 
   land      what a text must say for a land (want): a package's own name ('SC-82AB', 'SOT23-5'), or an outline family with
             its lead count, body and exposed pad. Of a KiCad land the pitch and the pad's size count too.
   mention   what one line says beside one package name (_read_line): lead count, body, the maker's code, a pad, and whether a
             word stands there that no list here knows ('SMA, flat leads', 'SOIC-8 EIAJ').
-  judge     'yes' only when the mention says every one of these. What it leaves out is taken from another mention of the same
-            family word and the same maker's code ('SOP (NS) | 16' and 'NS (SOP, 16) 10.2 mm x 7.8 mm'), or need not be
-            said because KiCad has a single land of that family and lead count. Nothing is taken from elsewhere when the line
-            holds a width word or a number of its own that was not read ('SOIC (D) wide', 'SOIC (D) - 14').
-  row       a line that prints this part number and a package. Every such line must name the land's package and no other, and
-            one must say it plainly. The part's own lines count alone: a line of the number without its packing code, or of a
-            sibling with another one, is read only when the sheet prints this very number nowhere (PN2222ATA is not PN2222ABU:
-            one is taped, on formed leads). A line that prints another part's number, or speaks of replacements, confirms nothing;
-            nor does a sentence ('ABC123 drives a MOSFET in a SOT-23-6 package'): every word of a row is a row's (_ROW_WORDS).
-  document  no line does, but the sheet is this part's (its number is in the title, or on an ordering page) and names one
-            package only, plainly, the land's. A package-like word no table knows is another package, and so is a package told in
-            other words ('6-ball chip scale package', 'bare die': _hidden). It must be named as this part's: by a label or a
-            feature ('Case: SOD-123', 'Tiny 6-Pin SOT-23 Package') or a sentence that says the part comes in it (_about_this).
-            Any other sentence may be about another component ('an external MOSFET in a SOT-23-6 package').
+  judge     'yes' only when the mention says every one of these. No size is taken from elsewhere when the line holds a width word
+            or a number of its own that was not read ('SOIC (D) | 16 wide').
+  verdict   one row says 'yes', and nothing speaks against it: no line of this number (a sentence or a footnote included) names
+            another package, and every longer number the sheet prints is listed too. A line that prints another part's number, or
+            speaks of replacements, confirms nothing; nor does a sentence ('ABC123 drives a MOSFET in a SOT-23-6 package'):
+            every word of a row is a row's (_ROW_WORDS).
 
 Chip sizes are never read here: '0603' is a number like any other in a text. Package names come from the tables the rest of
 ecadlib reads: stdparts.ALIASES / DIODE_ALIASES (JEDEC, JEITA and maker names -> land), librarian._FAMILY_KIND (IC families),
@@ -32,11 +30,10 @@ import functools
 import re
 from collections import defaultdict, namedtuple
 
-PAGES = 80             # pages read. A longer PDF's other pages may name other packages: only a row counts there
+PAGES = 80             # pages read. A longer PDF's other pages may list other ordering codes: only this very number's row counts there
 MIN_TEXT = 200         # characters: less is a scan or a cover page, which says nothing
 WHERE = 60             # characters of a line kept for the note
 LINE = 600             # characters: a longer line is a table run together, in which nothing says what belongs to what
-TITLE = 12             # printed lines at the top of a page that may be its title
 
 _DASH = {ord(c): "-" for c in "\u2010\u2011\u2012\u2013\u2014\u2212\ufffe\x02"}
 # package names pin_text's reader leaves out, because a pin table's heading does not need them. One alternative each;
@@ -59,6 +56,7 @@ _MORE = re.compile(
 # what every name above and pin_text's has in it: most lines of a datasheet have none, and are not read further
 _HINT = re.compile(r"(?i)SO[TDIPJWN]|S[CO]\W?\d|TO\W|TO\d|DO\W|DO\d|SM[ABCFPX]|MELF|LL|DI|PAK|QF|DFN|[BL]GA|LCC|CSP|WLP|ML[PF]|[DSZ]IP|US\d|"
                    r"FET|TSST|MINI|MT\d|MD\d|VS|[EU]S[6V]|U[FS]|SPT|LINE|SST|CFP|FL|SON|HSOF|PMD|PMCP|DSN|CST|ESC|MITE|package|\bcase|outline|\bin\s")
+_X_IS_COUNT = re.compile(r"(?<![\w-])SOT-([59])X(3)(\s+\(?[A-Z]{3}\)?)([\s|]+)([5-8])(?![\w.,/-])")      # TI's 'SOT-5X3 DRL 6': SOT-563
 _PAD_WORDS = re.compile(r"(?i)exposed[ -](?:[a-z]+[ -]){0,3}?(?:pad|paddle|die|tab)|power ?pad|thermal(?:ly)?[ -]enhanced|"
                         r"(?:thermal|heat|bottom|backside|die)[ -]?(?:[a-z]+[ -])?(?:pad(?:dle)?|tab|slug|sink|spreader|attach)(?![a-z])|"
                         r"(?<![A-Z])E-?PAD(?![A-Z])|(?<![A-Z0-9])EP(?![A-Z0-9])")
@@ -123,9 +121,8 @@ _NO_NAME = frozenset("""PLASTIC SMALL OUTLINE JEDEC EIAJ JEITA ROHS SMD SMT TOP 
 # a line that sets this part beside others: what it names may be theirs
 _CROSS = re.compile(r"(?i)\breplac|\bsimilar|equivalent|cross[ -]?ref|\bcompatib|\bcompar|\binstead|\balternativ|\bsubstitut|second[ -]source|"
                     r"\bcompetit|recommended|as good|smaller than|larger than|\bversus\b|\bvs\.")
-_SAYS = re.compile(r"(?i)\b(?:packag|case|outline|housed|encaps|mechanical|available|offered)|\bin\s+(?:an?|the)\b")
-# Sentences (review 2026-12-22). A list of verbs is never complete, so it is the words that a row, a label and a feature may have
-# that are listed; one more word, and the line says something else.
+# Sentences (review 2026-12-22). A list of verbs is never complete, so it is the words that a row may have that are listed; one
+# more word, and the line says something else.
 _ARTICLES = frozenset("a an the for is are and or as at on by from only also".split())
 _PARTS = frozenset("""diode diodes rectifier rectifiers transistor transistors mosfet mosfets schottky fet fets jfet igbt bjt pmos nmos
     npn pnp zener tvs led leds inductor inductors capacitor capacitors resistor resistors""".split())     # another component, on an IC's sheet
@@ -135,34 +132,17 @@ _ROW_WORDS = (_PLAIN_IC | frozenset("""level call ti year years large small base
     push pull push-pull open-drain reset width height max commercial industrial extended automotive temperature deg c mounted case
     units unit/reel pack dry straight ld ends new released full pins/package post plat nom wt mm pcs/reel reel/box moisture sensitivity
     rail stick tj ta sn ni pd au gold finish plating""".split())) - _ARTICLES
-_LABEL_WORDS = (_PLAIN_IC - frozenset("the for is are or by from only also".split())) | frozenset("""compact tiny ultra ultra-small
-    ultra-thin ultra-tiny space saving space-saving space-efficient miniature popular thermally enhanced thermally-enhanced thermally-efficient carrier orientation millimeters inches millimeter inch mils ref
-    reference popular simple easy convenient cost effective low-cost overall size footprint-compatible die paddle multilayer board
-    configuration configurations description descriptions options option summary outlines suffix designator family rev pads base emitter
-    collector gate drain source anode cathode width height weight about approx approximately c weight mg g ti pb-free
-    lead-free pg unit units""".split())
 _ANY_WORD = re.compile(r"(?<![\w-])[A-Za-z][A-Za-z'/-]*(?![\w])")
 _PACKED = re.compile(r"(?i)\btape\s*(?:and|&|/)\s*(?:reel|ammo|box)\b|\bN/A for pkg type\b|\btape\s*&\s*ammo\b")
 _DESIGNATOR = re.compile(r"(?<![\w-])(?:[QDLMU]\d{1,2}|[QDL][1-9][AB])(?![\w-])")
-_NUMBER = re.compile(r"(?<![\w-])[A-Z][A-Za-z]{1,4}\d{3,}\w*")          # 'Si3456', which pin_text's reader takes for no number
-_ADVICE = re.compile(r"(?i)\b(?:external|companion|suggested|recommended|optional)\b(?!(?:\W+\w+){0,3}?\W+(?:land|pads?|solder\w*|foot\w*|layout|pcb|"
-                     r"stencil|mount\w*|operating|reflow|patterns?|for new|dimensions?))")
-_BULLET = re.compile(r"\A\s*(?:[^\w\s(\[]+|n(?= [A-Z0-9]))\s*")
-_THIS = r"(?:(?:the|this|these|both|all|each)\s+)?(?:devices?|parts?|products?|series|family|ics?|it|they|versions?|models?|types?|packages?)"
-_COMES = re.compile(rf"(?i)\A(?:{_THIS}\s+)?(?:(?:is|are)\s+)?(?:(?:now|currently|both|all|also)\s+)?(?:available|offered|housed|supplied|"
-                    r"packaged|encapsulated|assembled|provided|delivered|mounted|packed|comes?)\s+(?:in|into)\s+")
-_TITLE_IN = re.compile(r"(?i)\s*:?(?:\s+(?!(?:an?|the|to|for|of|by|on|with|and|or|that|which|is|are|one)\b)[a-z0-9.,%/-]*(?:[^s\W]|series|ss)(?<!ed)(?=\s)){1,8}\s+in\s")   # 'buck converter in a': no verb
-_GOES_ON = re.compile(r"(?i)(?<![\w-])(?:an?|the|in|into|of|with|for|and|or|to|by|is|are|as|on|from|such|using|external|small|tiny|low|thin|"
-                      r"saving|not|no|except|without|than|its|their|space-saving|miniature|compact|standard)\Z|[-,]\Z")
-# a package told without a name that a table has
-_NAMELESS = re.compile(r"(?i)(?<![a-z])(?:(?:chip|wafer|die)[ -]?(?:scale|size[d]?[ -]pack\w*)|wafer[ -]?level|(?:bare|naked|unpackaged|tested|known[ -]good)[ -]di[ec]e?"
-                       r"|(?:die|dice|wafer)[ -](?:form|sales?|package\w*)|flip[ -]?chip(?=\W+(?:\w+\W+){0,3}packag)|(?:in|as)\s+(?:di[ec]e?|wafers?)(?=\s*(?:[.,;)]|\Z)))(?![a-z])")
-_MAKERS_NAME = re.compile(r"(?<![\w/.-])(?:[A-Z]{3,5}-?\d{1,2}[A-Z]?|[A-Z]{1,5}-\d{1,2}[A-Z]{0,2}|[A-Z]-[A-Z]{3,5}|[A-Za-z]{4,8}(?<=[a-z])(?:MELF|SMP|SMA|Pak|PAK|SOT|MITE|mite)\d?)(?![\w/-])")
-_NOT_A_NAME = re.compile(r"(?i)MSL|AEC|IEC|ISO|JESD|UL|PCN|REV|IPC|EN-?\d|MIL|CLASS|LEVEL|PIN|FIG|TA|TJ|TC|NOTE|PAGE|USB|GPIO|SPI|I2C|T-")
-_BUMPS = re.compile(rf"(?i)(?<![\w.\-]){_N}[ -]?(?:solder[ -])?(?:balls?|bumps?)(?![a-z])")
-_COUNTED_PACKAGE = re.compile(rf"(?i)(?<![\w.\-/]){_N}[ -]?(?:pins?|leads?|leaded|terminals?|lands?|pads?)[ ,]+(?:[a-z][\w.-]*[ ,]+){{0,5}}?packages?(?![a-z])")
-_ORDERING = re.compile(r"(?i)\border(?:ing|able)|package (?:option|information)|part number|type number")
-_RELATED = re.compile(r"(?i)\s*related (?:parts|products|devices)\b")
+# a package's drawing number beside its name ('TSSOP8 ... SOT505-2', 'CASE 948S', 'MO-187') and the body of those known: (leads, width, length)
+_DRAWING = re.compile(r"(?<![\w-])(?:SOT-?\d{2,4}-\d(?!\d)|SOT[1-9]\d{2,3}(?![\d-])|(?i:case)\s*(?:no\.?\s*)?\d{3,4}[A-Z]{0,2}(?![\w])|M[OS]-?\d{3}(?!\d)[A-Z-]*)")
+_DRAWN = {"SOT961": (8, 3.9, 4.9), "SOT1081": (14, 3.9, 8.65), "SOT1091": (16, 3.9, 9.9), "SOT1621": (16, 7.5, 10.3), "SOT1631": (20, 7.5, 12.8),
+          "SOT1371": (24, 7.5, 15.4), "SOT1361": (28, 7.5, 17.9), "SOT4021": (14, 4.4, 5.0), "SOT4031": (16, 4.4, 5.0), "SOT3601": (20, 4.4, 6.5),
+          "SOT3551": (24, 4.4, 7.8), "SOT3611": (28, 4.4, 9.7), "SOT5301": (8, 4.4, 3.0), "SOT5051": (8, 3.0, 3.0), "SOT5521": (10, 3.0, 3.0),
+          "SOT3371": (14, 5.3, 6.2), "SOT3381": (16, 5.3, 6.2), "SOT3391": (20, 5.3, 7.2), "SOT3401": (24, 5.3, 8.2), "SOT3411": (28, 5.3, 10.2)}
+# what a table's cell runs on to, below a package's name: '-5', 'Thin', '5L'
+_RUNS_ON = re.compile(rf"(?i)\s*[(\[]?\s*(?:-\s?\d{{1,2}}[A-Z]?|\d{{1,2}}\s?(?:L|leads?|pins?)|(?:{_OTHER}|large|narrow|EIAJ|flat|thin)(?:[ -](?:body|leads?|type|outline|small outline))?)\s*[)\]]?\s*(?:\Z|\s\d[\d,]{{2,}}\b)")
 _REEL_CODE = r"(?<=[A-Z0-9])[HE]\d{4}[A-Z]{2,4}\d?$"        # Infineon's tail (BSS84P + H6327 + XTSA2: datasheet.mentions_part)
 _NO_PART = re.compile(r"[HE]\d{4}\Z|DS\d{5,}|SL[A-Z]{2}\d\w+\Z|REV\d")   # ... in a cell of its own; a document's number
 _REEL_TAIL = re.compile(r"[RT](?:[EG]\d)?(?:\.[A-Z])?")
@@ -196,7 +176,8 @@ _FAM = re.compile(r"(\d{1,3})?([A-Z]*?(?:TSSOP|VSSOP|SSOP|MSOP|QSOP|SOIC|TSOP|SO
 
 
 def norm_line(s):
-    return str(s or "").translate(_DASH).replace("HTTSOP", "HTSSOP")   # (TI's own misprint, bq24004 and others)
+    s = str(s or "").translate(_DASH).replace("HTTSOP", "HTSSOP")   # (TI's own misprint, bq24004 and others)
+    return _X_IS_COUNT.sub(r"SOT-\1\5\2\3\4\5", s) if "X" in s else s
 
 
 def page_texts(data, limit=PAGES):
@@ -328,8 +309,9 @@ def _family(w):
 # ---------------------------------------------------------------- what a line names
 # what: as _named gives it, an IC family with its lead count and the body the line gives beside it. code: the maker's. pad: the
 # line speaks of a pad under it. odd: a word stands beside it that no list knows. unread: the line holds a width or a number that
-# was not read ("beside": a number next to the name), so what the mention leaves out may not be taken from elsewhere
-Mention = namedtuple("Mention", "start end what code pad odd unread", defaults=(False,))
+# was not read ("beside": a number next to the name), so what the mention leaves out may not be taken from elsewhere. drawn: (leads,
+# width, length) of the package drawing whose number the line gives
+Mention = namedtuple("Mention", "start end what code pad odd unread drawn", defaults=(False, None))
 
 
 def _named(key, count, diode):
@@ -455,6 +437,8 @@ def _read_line(line, diode=False):
         out.append(Mention(a, b, what, code, pad, odd or _odd(line[max(left, a - 90):a], after, code, ic), unread))
     if len(out) > 1 and any(_family(m.what) for m in out):     # NXP's own outline number beside the package ('SO8 ... SOT96-1'):
         out = [m for m in out if not (m.what[0] == "other" and re.fullmatch(r"SOT\d{2,4}(?:-\d)?", m.what[1]))]   # one more name of it
+    if drawn := _drawings(line):
+        out = [_as_drawn(m, drawn) if _family(m.what) else m for m in out]
     known = [(m.start, m.end) for m in out]
     for rx in _UNKNOWN:
         for m in rx.finditer(line):
@@ -465,6 +449,22 @@ def _read_line(line, diode=False):
             known.append((a, b))
             out.append(Mention(a, b, ("other", t.upper(), None, None), None, False, False))
     return tuple(sorted(out, key=lambda m: m.start))
+
+
+def _drawings(line):
+    return [_flat(m.group()) for m in _DRAWING.finditer(line) if not re.fullmatch(r"SOT-?23-\d", m.group())]
+
+
+def _as_drawn(m, codes):
+    """A Mention of an outline family with the drawing numbers printed beside it: judge() compares the body of the one known here; with an
+    unknown one (or two that differ) the mention confirms nothing, unless the line gives the body itself (TSSOP8 is 4.4 mm wide as
+    SOT530-1 and 3 mm as SOT505-2)."""
+    size = m.what[3] if len(m.what) > 3 else None
+    got = {_DRAWN.get(c) for c in codes}
+    one = got.pop() if len(got) == 1 else None
+    if one:
+        return m._replace(drawn=one, odd=m.odd or m.what[2] not in (None, one[0]))
+    return m if size and size[1] else m._replace(odd=True)
 
 
 def _bare_number(before, after):
@@ -563,25 +563,17 @@ def judge(m, want, sheet=None, three=False):
     w = m.what
     own = _own(w)
     if own or w[0] == "count":
-        if w[0] == "count" and not w[2]:
-            n = {x for x, _, _ in sheet.also(m) if x} if sheet else set()
-            if m.unread:                               # (a transistor's bare 'SOT-23' has three leads by its name alone)
-                n = 3 if three and w[1] in _THREE and m.unread != "beside" and not n - {3} else None
-            else:
-                n = n.pop() if len(n) == 1 else 3 if three and w[1] in _THREE else None
-            if not n:
+        if w[0] == "count" and not w[2]:               # (a transistor's bare 'SOT-23' has three leads by its name alone)
+            if not three or w[1] not in _THREE or m.unread == "beside":
                 return "open" if any(_flat(o).startswith(_flat(w[1])) for o in want["own"]) else "no"
-            own = f"{w[1]}-{n}"
+            own = f"{w[1]}-3"
         if _flat(own) not in {_flat(o) for o in want["own"]}:
             return "no"
         return "open" if m.odd else "yes"
-    also = sheet.also(m) if sheet and not m.unread else []
     n, body = w[2], w[3]
-    if n is None:
-        ns = {x for x, _, _ in also if x}
-        n = ns.pop() if len(ns) == 1 else None
+    also = sheet.also(m) if sheet and n and not m.unread else []
     if body is None:
-        sizes = {b for x, b, _ in also if b and x in (None, n)}
+        sizes = {b for _, b, _ in also if b}
         fits = {_fits(b, want) for b in sizes}
     else:
         sizes, fits = {body}, {_fits(body, want)}
@@ -593,12 +585,14 @@ def judge(m, want, sheet=None, three=False):
     pad = m.pad or any(p for _, _, p in also)
     if kind in _LEADED and pad and not want["ep"]:     # a pad under a leaded body is another land of the same name
         return "no"
+    drawings = {m.drawn} if m.drawn else set(sheet.drawn.get((_family(w), n), ())) if sheet and body is None else set()
+    if any(not d or want["body"] and any(abs(x - y) > 0.25 for x, y in zip(sorted(d[1:]), sorted(want["body"]))) for d in drawings):
+        return "open"                                  # (its drawing, beside it or elsewhere in the sheet, is another or an unknown one)
     if m.odd or not n or m.unread and body is None or (fits != {True} if fits else kind != want["kind"] or not _only_land(want, _family(w), n)):
         return "open"
     if {_sides(_family(w)), _sides(want["name"])} == {2, 4}:
         return "open"                                  # a DFN-16 and a QFN-16 of 3 x 5 mm
-    if want["ep"] and not pad and not (kind == "NL" and sheet and sheet.pads) or \
-            not want["ep"] and sheet and (kind == "NL" and sheet.pads or kind in _LEADED and sheet.padded(m)):
+    if want["ep"] and not pad or not want["ep"] and sheet and (kind == "NL" and sheet.pads or kind in _LEADED and sheet.padded(m)):
         return "open"
     return "open" if want.get("table") and _pad_sizes(want) > 1 else "yes"
 
@@ -750,73 +744,64 @@ def _continues(token, mpn, line):
 
 # ---------------------------------------------------------------- the whole PDF
 class Sheet:
-    """What a PDF's text says of packages, read once: rows (page, line, Mention, doubt, own, more) of the lines that print this
-    part number (doubt: it prints another part's too, or speaks of replacements; own: _printed; more: the lines a table's cell
-    runs on to), every (page, line, Mention) but a 'Related parts' table's. exact: some line prints this very number. told: a line
-    of this part's says something of its body's width or its leads and names no package. pages: the lines of each page, where: the
-    (page, line's place) of each of `every`. bare: (page, own) of this part's lines that name no package, unknown: a word on one that
-    may be a maker's name for one, kin: the pages on which another part's row names its package."""
+    """What a PDF's text says of one part number, read once. rows: (page, line, Mention, doubt, own, more) of the lines that print
+    it and a package (doubt: another part's number stands there too, or it speaks of replacements; own: _printed; more: the lines a
+    table's cell runs on to). unlisted: the longer numbers (more ordering code behind it) that have no row. counts, leads: the lead
+    counts the sheet gives names like 'SOT-23', and anything. coded: (count, body, pad) per family word and maker's code."""
 
     def __init__(self, texts, mpn, diode=False):
         texts = [norm_line(t) for t in texts or ()]
         self.text = sum(map(len, texts)) >= MIN_TEXT
         self.mpn = re.sub(r"(?<=\w{5})\(.*$", "", str(mpn or "").strip())   # Toshiba's 'TLP291(GB-TP,SE': rank and reel in brackets
-        self.forms, self.flat = _forms(self.mpn), _flat(self.mpn)
-        self.diode, self.named, self.ordered, self.pads, self.loose = diode, False, False, False, False
-        self.pages, self.where, self.bare, self.kin, self.unknown = [t.splitlines() for t in texts], [], [], set(), ""
-        self.rows, self.every, self.leads, self.exact, self.told = [], [], set(), False, False
+        self.forms, self.flat, self.diode = _forms(self.mpn), _flat(self.mpn), diode
+        self.rows, self.named, self.pads, self.loose, self.leads, self.counts = [], False, False, False, set(), set()
+        self.coded, self.families, self.drawn = defaultdict(list), defaultdict(set), defaultdict(set)
         self.taped = any(_FORMED.search(t) for t in texts)
-        self.coded, self.families = defaultdict(list), defaultdict(set)
+        longer, listed = set(), set()
         for i, t in enumerate(texts if self.text else (), 1):
-            related, ordering = False, bool(_ORDERING.search(t))
             for m in _CODE_CELL.finditer(t):
                 self.coded[m.group(2), m.group(1)].append((int(m.group(3)), (float(m.group(4)), float(m.group(5))), False))
             lines = t.splitlines()
             for k, line in enumerate(lines):
-                related = related or bool(_RELATED.match(line))
                 got = _read_line(line, diode)
-                mine = self.prints(line)
-                if mine:
+                below = lines[k + 1] if got and k + 1 < len(lines) else ""       # the cell runs on: 'SOT-23' / '-5', 'TSSOP8' / 'SOT505-2'
+                if _RUNS_ON.match(below):
+                    got = got[:-1] + (got[-1]._replace(odd=True),)
+                if _DRAWING.match(below.strip()) and len(below.split()) <= 3 and _family(got[-1].what) and (codes := _drawings(below)):
+                    got = got[:-1] + (_as_drawn(got[-1], codes),)
+                for m in got:
+                    if _family(m.what) and (m.drawn or _drawings(line)) and not (m.what[3] and m.what[3][1]):
+                        self.drawn[_family(m.what), m.what[2]].add(m.drawn)
+                if mine := self.prints(line):
                     self.named |= not _CROSS.search(line)
-                    self.ordered |= mine != "doubt" and ordering
-                    own = self._printed(line)
-                    self.exact |= own == 2 and not _CROSS.search(line)
-                    more = self._more(lines[k + 1:k + 4]) if got else ""
-                    self.rows += [(i, line, m, mine == "doubt", own, more) for m in got]
-                    if not got and own and len(line.split()) > 1 and mine == "row":
-                        unknown = next((t for t in _MAKERS_NAME.findall(line) if _flat(t) not in self.flat and _flat(t) not in self._longer(line) and not _flat(t).startswith(self.flat[:4]) and not _NOT_A_NAME.match(t)), "")
-                        if not self.speaks(line) or re.search(r"\s\d[\d,]{2,}\b", line) and not _ARTICLES & set(line.split()):
-                            self.bare.append((i, own))
-                            self.unknown = self.unknown or unknown
-                    self.told |= not got and own > 0 and bool(_WIDE_WORD.search(line) or _NARROW_WORD.search(line) or _ANY_WIDTH.search(line) or
-                                                              _LEADS.search(line))
-                self.every += [(i, line, m) for m in got if not related]
-                self.where += [(i, k)] * (0 if related else len(got))
-                if got and not related and not (mine and self._printed(line)) and self.others(line) + self._longer(line) and not self.speaks(line):
-                    self.kin.add(i)                    # (another part's row that names its package)
+                    more, numbers = self._more(lines[k + 1:k + 4]) if got else "", self._numbers(line)
+                    self.rows += [(i, line, m, mine == "doubt", self._printed(line), more) for m in got]
+                    notes = [x for d in (re.findall(r"\((\d)\)", line) if got else ()) for x in lines if x.lstrip().startswith(f"({d})")]
+                    notes += lines[k + 1:k + 2] if self.speaks(line) else []           # its footnote, and what a sentence runs on to
+                    self.rows += [(i, x, m, True, self._printed(line), "") for x in notes for m in _read_line(x, diode)]
+                    longer |= numbers
+                    listed |= numbers if got else set()
                 pad = bool(_PAD_WORDS.search(line))
                 self.pads |= pad
                 self.loose |= pad and not any(_family(m.what) for m in got)
                 self.leads |= {_number(m.group(1)) for m in _LEADS.finditer(line)}
                 for m in got:
-                    fam = _family(m.what) or m.what[0] == "count" and m.what[1]
-                    if fam:
+                    if m.what[0] == "count":
+                        self.counts.add(m.what[2])
+                    if fam := _family(m.what):
                         self.families[fam].add((m.code, m.pad))
                         if m.code:
-                            self.coded[fam, m.code].append((m.what[2], m.what[3] if len(m.what) > 3 else None, m.pad))
-        self.title = self._titled(texts) if self.text and self.forms else None
+                            self.coded[fam, m.code].append((m.what[2], m.what[3], m.pad))
+        self.unlisted = sorted(longer - listed)
+
+    def _numbers(self, line):
+        """The numbers on a line that are this one with more ordering code behind it ('NDS331N/D' is onsemi's number for the sheet)."""
+        return {x for x in (_flat(m.group()) for m in _TOKEN.finditer(line) if not m.group().endswith("/D")) if x.startswith(self.flat) and x != self.flat}
 
     def _printed(self, line):
         """2: this very number stands on the line. 1: it does with more ordering code behind it. 0: only what is left of it without
         its packing code does, or a sibling with another one."""
-        got = [_flat(m.group()) for m in _TOKEN.finditer(line)]
-        return 2 if self.flat in got else 1 if any(x.startswith(self.flat) for x in got) else 0
-
-    def _longer(self, line):
-        """The numbers on a line that share this one's first letters and digits: its siblings' ('MMBT2907A-7' for MMBT2907AMC-7)."""
-        base = re.match(r"\d{0,2}[A-Z]+\d+", self.flat)
-        return [x for x in (_flat(m.group()) for m in _TOKEN.finditer(line)) if base and len(base.group()) > 3 and
-                x.startswith(base.group()) and not x.startswith(self.flat)]
+        return 2 if self.flat in {_flat(m.group()) for m in _TOKEN.finditer(line)} else 1 if self._numbers(line) else 0
 
     def _text(self, line):
         """A line without the packages it names, its part numbers and any other token with a digit, and how it is packed."""
@@ -840,86 +825,6 @@ class Sheet:
             return True
         return any(re.search(r"[a-z]{2}", w) and w.lower() not in _ROW_WORDS for w in words)
 
-    def _foreign(self, line):
-        """Does a line print another part's number, 'Si3456' included?"""
-        bare = line
-        for m in reversed(_read_line(line, self.diode)):
-            bare = f"{bare[:m.start]} {bare[m.end:]}"
-        return bool(self.others(line)) or any(_flat(x)[:4] != self.flat[:4] for x in _NUMBER.findall(bare))
-
-    def about_this(self, k, m, three):
-        """Does the text name the package of self.every[k] as this part's: by a label or a feature every word of which is known, or a
-        sentence that says this part comes in it? The lines a sentence runs over are read together."""
-        three = three or self.diode
-        page, at = self.where[k]
-        lines = self.pages[page - 1]
-        line = lines[at]
-        if self._foreign(line) or _CROSS.search(line):
-            return False
-        before, i = "", at - 1
-        while i >= 0 and at - i <= 4 and not _BULLET.match(lines[i + 1]):
-            up = lines[i].strip()
-            here = lines[i + 1].strip()
-            if up and not (_GOES_ON.search(up) or here[:1].islower() and not up.endswith((".", ":")) and not _BULLET.match(here)):
-                break
-            before, i = f"{up} {before}", i - 1
-        start = len(before) + m.start
-        text, end = before + line, len(before) + m.end
-        for nxt in lines[at + 1:at + 3]:
-            if not nxt.strip()[:1].islower() or text.rstrip().endswith((".", ":")) or re.match(r"\s*n [A-Z0-9]", nxt):
-                break
-            text = f"{text.rstrip()} {nxt.strip()}"
-        cut = max((x.end() for x in re.finditer(r"[.;]\s+(?=[A-Z])", text[:start])), default=0)
-        stop = re.search(r"[.;](?:\s|\Z)", text[end:])
-        said = text[cut:end + stop.start() if stop else len(text)]
-        words = [w.lower() for w in _ANY_WORD.findall(self._text(said))]
-        words = [y for w in words for y in ([w] if w in _LABEL_WORDS or w in _SHY else re.split(r"[/-]", w)) if len(y) > 1 and y != str(m.code or "").lower()]
-        up = lines[max(0, at - 3):at]
-        near = [w.lower() for x in up for w in _ANY_WORD.findall(x)]
-        head = {w.lower() for x in up if len(x.split()) <= 6 for w in _ANY_WORD.findall(x)}     # a heading or a table's cells
-        first, _, rest = said.strip().partition(" ")   # (a title may break before its 'in', or right behind the number)
-        title = (len(before.split()) < 2 or line.lstrip().startswith("in ")) and any(f in _flat(first) for f in self.forms) and \
-            _TITLE_IN.match(" " + rest)
-        if title and not three and set(words[1:]) & _PARTS:            # 'ABC123 pass transistor in a': a figure's
-            return False
-        shy = set(words) & (_SHY - {"with", "recommended", "non"}) or not (three or title) and set(words) & _PARTS or _DESIGNATOR.search(said)
-        if shy or not three and head & _PARTS or any(_ADVICE.search(x) for x in up):
-            return False
-        if title:
-            return "title"
-        if all(w in _LABEL_WORDS for w in words):
-            return True
-        said = _BULLET.sub("", said)
-        for f in sorted((self.mpn, *re.findall(r"(?<!\w)[A-Z]{2,}\d\w*", said)), key=len, reverse=True):
-            if f and self.flat.startswith(_flat(f)):
-                said = re.sub(rf"(?<!\w){re.escape(f)}\S*", "device", said, flags=re.I)
-        ahead = set(near) | {w.lower() for w in _ANY_WORD.findall(text[:cut])}      # 'It is available in': what is?
-        if ahead & {"external", "companion", "recommended"} or not three and ahead & _PARTS or \
-                any(self._foreign(x) for x in (*lines[max(0, at - 2):at], text[:cut])):
-            return False
-        got = _COMES.match(said)                       # what follows 'in' up to the name: its own words, at most a few
-        lead = said[got.end():max(got.end(), len(said) - (len(text[start:]) if not stop else end + stop.start() - start))] if got else ""
-        return bool(got) and len(lead.split()) <= 8 and not set(re.findall(r"[a-z]+", lead.lower())) & {"which", "that", "when", "where", "to", "by"}
-
-    def hidden(self, want):
-        """A package this sheet tells of in words that no table has, or '': balls, a chip-scale or wafer-level package or a bare die (a
-        land of balls is one), and a lead count that is not the land's beside 'package' with no name."""
-        pins = set(want["pins"]) | {int(x) for o in want["own"] if o[:3] in ("SOT", "SC7", "TSO") for x in re.findall(r"-(\d)\Z", o)}
-        pins |= {n - 1 for n in pins} if want["ep"] else set()
-        for lines in self.pages:
-            for k, line in enumerate(lines):
-                if not re.search(r"(?i)scale|level|di[ec]e?\b|wafer|flip|size|ball|bump|package", line) or len(line) > LINE:
-                    continue
-                near = [_family(m.what) for x in lines[max(0, k - 1):k + 2] for m in _read_line(x, self.diode)]
-                if want["kind"] != "BGA" and not any(f and _outline(f) in ("BGA", "NL") for f in near) and \
-                        (x := _NAMELESS.search(line) or _BUMPS.search(line)):
-                    return x.group()
-                text = line if re.search(r"(?i)packages?\W*\Z", line) else " ".join(lines[k:k + 2])
-                for x in _COUNTED_PACKAGE.finditer(text):
-                    if x.start() < len(line) and pins and _number(x.group(1)) not in pins and not _read_line(x.group(), self.diode):
-                        return x.group()
-        return ""
-
     def _more(self, lines):
         """What the lines below a row add to it: up to the next that prints a part number or names a package."""
         out = []
@@ -930,9 +835,8 @@ class Sheet:
         return " ".join(out)
 
     def also(self, m):
-        """[(lead count, body, pad)] the sheet gives for the same family word with the same maker's code; [] without a code."""
-        fam = _family(m.what) or m.what[0] == "count" and m.what[1]
-        return self.coded.get((fam, m.code), []) if m.code and fam else []
+        """[(lead count, body, pad)] the sheet gives for the same family word, maker's code and lead count; [] without a code."""
+        return [x for x in self.coded.get((_family(m.what), m.code), ()) if x[0] == m.what[2]] if m.code else []
 
     def padded(self, m):
         """May the package of a mention that says nothing of a pad have one? The same family word has one elsewhere (Linear calls
@@ -958,7 +862,8 @@ class Sheet:
             got = "alone" if mine and all(mine) else got or any(mine) and "beside" or None
         if not got:
             return None
-        return "doubt" if got == "beside" or _CROSS.search(line) or self.others(line) else "row"
+        digits = self.flat.isdigit() and any(len(x) == len(self.flat) and x != self.flat for x in re.findall(r"\d+", line))    # Wuerth's
+        return "doubt" if got == "beside" or digits or _CROSS.search(line) or self.others(line) else "row"
 
     def others(self, line):
         """The other parts' numbers a line prints. A number that stands in this one is none, its last letters apart: a base number,
@@ -974,24 +879,6 @@ class Sheet:
                 out.append((a, t))
         return out
 
-    def _titled(self, texts):
-        """Is the sheet this part's by its title (the first line with a part number at the top of its first pages)? None when no part
-        number stands there. A series ('BAT160', 'SS32 THRU SS36') is this part's when its number differs in the last digit."""
-        from .pin_text import _part_numbers
-        base = re.match(r"\d{0,2}[A-Z]+\d+", self.flat)
-        base = base.group() if base else self.flat
-        for t in texts[:3]:
-            for line in [x for x in t.splitlines() if x.strip()][:TITLE]:
-                if _CROSS.search(line):
-                    continue
-                kin = [(a, x) for a, x in self.others(line) if len(base) > 3 and re.match(r"\d{0,2}[A-Z]+\d+", x).group()[:-1] == base[:-1]]
-                if kin or self.mpn.upper() in line.upper() or base in line.upper() or \
-                        any(len(x) >= 4 and self.flat.startswith(x) for _, _, x in _part_numbers(line)):
-                    return True
-                if self.others(line):
-                    return False
-        return None
-
 
 def verdict(sheet, want, whole=True, three=False, facts=None):
     """(True, how) when the PDF's text gives this part number the package `want` (land_shape, read_shape), else (False, why).
@@ -1000,63 +887,30 @@ def verdict(sheet, want, whole=True, three=False, facts=None):
         return False, "the land's package has no name a text could tell apart from the others of its kind"
     if not sheet.text:
         return False, "the PDF has no text to read"
-    three = three and not sheet.leads - {1, 2, 3} and \
-        not any(m.what[0] == "count" and m.what[2] not in (None, 3) for _, _, m in sheet.every)
+    three = three and not sheet.leads - {1, 2, 3} and not sheet.counts - {None, 3}
     say = lambda got: ", ".join(sorted({_say(m.what) for m in got})[:4])
-    # the lines that print this very number count alone; the lines of a longer one (more ordering code behind it) then only speak
-    # against the land. Those of the number without its packing code, or of a sibling, are read when there is no other, and
-    # confirm nothing when the sheet prints this number somewhere else
-    talk = {ln for _, ln, *_ in sheet.rows if sheet.speaks(ln, three)}
-    said = [(*x, judge(x[2], want, sheet, three)) for x in sheet.rows]
-    said = [x for x in said if not (x[1] in talk and x[-1] == "yes")]      # a sentence is no row: it only speaks against the land
-    top = max((own for *_, own, _, _ in said), default=0)
-    rows = []
-    for p, ln, m, doubt, own, more, x in said:
-        if own < top and not (own and x == "no"):
-            continue
-        shaped = x == "yes" and (_formed(want, ln, more, sheet) or not own and want["own"] == ["TO92-3"] and
-                                not sheet.flat.endswith("BU"))     # (a sibling's leads; BU: bulk)
-        rows.append((p, ln, m._replace(odd=True) if shaped else m, "open" if x == "yes" and (doubt or shaped or not own and sheet.exact) else x))
+    rows = [(p, ln, m, doubt, own, more, judge(m, want, sheet, three)) for p, ln, m, doubt, own, more in sheet.rows if own]
+    rows = [x for x in rows if not (x[-1] == "yes" and sheet.speaks(x[1], three))]     # a sentence is no row: it only speaks against the land
     if facts and facts.get("package"):
         ln = f"{facts.get('part')} {facts['package']} ({facts.get('code') or '-'}) | {facts['pins']}"
-        own = sheet._printed(ln)
-        if sheet.prints(ln) == "row" and own >= top and (own or not sheet.exact) and not _formed(want, ln, "", sheet):
-            rows += [(facts["page"], ln, m, judge(m, want, sheet, three)) for m in _read_line(ln, sheet.diode)]
+        if sheet.prints(ln) == "row" and sheet._printed(ln):
+            rows += [(facts["page"], ln, m, False, sheet._printed(ln), "", judge(m, want, sheet, three)) for m in _read_line(ln, sheet.diode)]
     if not sheet.named and not rows:
         return False, "the PDF does not print this part number"
-    if no := [x[2] for x in rows if x[3] == "no"]:
+    if no := [x[2] for x in rows if x[-1] == "no"]:
         return False, f"the PDF names {say(no)} on a line with this part number"
-    yes = next((x for x in rows if x[3] == "yes"), None)      # (another line may name the family alone: 'SOT-23' in TI's reel table)
-    if yes and not any(x[2].odd for x in rows):
-        return True, f"page {yes[0]} lists it with that package ({' '.join(yes[1].split())[:WHERE]!r})"
-    if rows:
+    if not rows:
+        return False, "no row of the PDF lists this part number with a package"
+    top = max(x[4] for x in rows)                      # the lines of a longer number confirm only when this very one has none
+    rows = [x for x in rows if x[4] == top]
+    yes = next((x for x in rows if x[-1] == "yes" and not x[3] and not _formed(want, x[1], x[5], sheet)), None)
+    if not yes or any(x[2].odd or _formed(want, x[1], x[5], sheet) for x in rows):
         return False, f"the PDF's {say(x[2] for x in rows)} on a line with this part number does not say plainly which package or size it is"
-    if not whole:
-        return False, "only a part of this long PDF was read, and no line of it names the part's package"
-    if sheet.title is False or not sheet.title and not sheet.ordered:
-        return False, "the PDF prints this part number, but neither its title nor an ordering table says the sheet is this part's"
-    every = [(p, ln, m, judge(m, want, sheet, three)) for p, ln, m in sheet.every]
-    if not every:
-        return False, "the PDF names no package"
-    if no := [x[2] for x in every if x[3] == "no"]:
-        return False, f"the PDF names {say(no)} and does not say which package this part has"
-    if x := sheet.hidden(want):
-        return False, f"the PDF also tells of a package in words no list knows ({' '.join(x.split())!r})"
-    if sheet.unknown and not any(o for *_, o, _ in sheet.rows):
-        return False, f"a line with this part number says {sheet.unknown}, which may be a package no list knows"
-    own = max((o for _, o in sheet.bare), default=0)
-    if any(p in sheet.kin for p, o in sheet.bare if o == own) and not any(o for _, ln, _, _, o, _ in sheet.rows if ln not in talk):
-        return False, "the PDF gives other parts' rows a package and this part's none that is known here"
-    if sheet.told or want["own"] and want["own"][0] in _HOLES and any(_formed(want, ln, "", sheet) for _, ln, _, x in every if x == "yes"):
-        return False, "the PDF says something of this part's body or leads that names no package known here"
-    told = [(x, sheet.about_this(k, x[2], three)) for k, x in enumerate(every) if x[3] == "yes" and not _CROSS.search(x[1])]
-    short = lambda t: bool(_SAYS.search(t)) or len(re.findall(r"\w+", t)) <= 4
-    yes = [x for x, how in told if how == "title" or how and short(x[1])]
-    if not yes:
-        return False, f"the PDF's {say(x[2] for x in every)} does not say plainly which package or size this part has"
-    if yes[0][0] > 1 and len({x[0] for x, how in told if x in yes or short(x[1])}) == 1:
-        return False, f"the PDF names {say(x[2] for x in yes)} on page {yes[0][0]} only, which need not be this part's package"
-    return True, f"it prints this part number and names this package only (page {yes[0][0]})"
+    if sheet.unlisted:
+        return False, f"the PDF gives no package for {sheet.unlisted[0]}, this part number with more ordering code"
+    if top == 1 and not whole:
+        return False, "only a part of this long PDF was read, and it may list this part number with other ordering codes"
+    return True, f"page {yes[0]} lists it with that package ({' '.join(yes[1].split())[:WHERE]!r})"
 
 
 def _formed(want, line, more, sheet):

@@ -61,7 +61,7 @@ def test_a_size_the_text_leaves_out_is_open_when_kicad_has_two():
     assert not _reads("LM393DR Active Production SOIC (D) | 8 2500", "LM393DR", "SOP-8_3.76x4.96mm_P1.27mm")
     assert not _ok("XYZ99 SSOP-16 2500", "XYZ99", "QSOP-16_3.9x4.9mm_P0.635mm")       # or 5.3 x 6.2 mm
     quad = dict(_spec("QFN-16-1EP_3x5mm_P0.5mm_EP1.65x3.65mm", 16, 3, 5), package_type="qfn", exposed_pad={"length": {"nom": 3}, "width": {"nom": 1}})
-    row = "XYZ99 16-pin %s 3 mm x 5 mm\nExposed pad"
+    row = "XYZ99 16-pin %s 3 mm x 5 mm exposed pad"
     assert _reads(row % "QFN", "XYZ99", quad) and not _reads(row % "DFN", "XYZ99", quad)
     # one land of that name and lead count: its size need not be said
     assert _reads("AD5274BRMZ-100 -40°C to +125°C 10-Lead MSOP RM-10 DED", "AD5274BRM", _spec("MSOP-10_3x3mm_P0.5mm", 10, 3, 3))
@@ -87,15 +87,14 @@ def test_a_line_that_prints_another_part_confirms_nothing():
                  "SK34 SS34 SMC 3000", "SS34 equivalent in SMC"):
         assert not _ok(text, "SS34", "D_SMC", **DIODE) and not _reads(text, "SS34", "D_SMC"), text
     assert _ok("SS34 SMC 3000 / reel", "SS34", "D_SMC", **DIODE)
-    assert _ok("SS32 THRU SS36 Schottky rectifiers\nCase: SMC\nSS34 40 V", "SS34", "D_SMC", **DIODE)
     # the marking on TI's rows is this part's own number, cut short
     assert _ok("PW (TSSOP, 14) 5 mm x 4.4 mm\nLMV324IPWR ACTIVE TSSOP PW 14 2000 Level-1-260C MV324I", "LMV324IPWR",
                "TSSOP-14_4.4x5mm_P0.65mm")
 
 
-def test_the_whole_document_must_be_this_parts():
+def test_a_label_is_no_row():
     one = "\nCase: SMC"
-    assert _ok("SS34 Schottky rectifier" + one, "SS34", "D_SMC", **DIODE)
+    assert not _ok("SS34 Schottky rectifier" + one, "SS34", "D_SMC", **DIODE)
     assert not _ok("XYZ340 Schottky rectifier" + one + "\nSS34 40 V", "SS34", "D_SMC", **DIODE)
     assert not _ok("XYZ340 regulator" + one + "\n" + PAD * 3 + "D1 is an SS34", "SS34", "D_SMC", **DIODE)
 
@@ -120,7 +119,7 @@ def test_a_package_word_no_table_knows_is_another_package():
         for text in (f"Q1234Z in {x}\nQ1234 series: power as good as SMA", f"Q1234Z {x} package\nSMA package",
                      f"Q1234Z diode\nPackage: {x}\nCase: SMA"):
             assert not _ok(text, "Q1234Z", "D_SMA", **DIODE), text
-    assert _ok("Q1234Z diode\nCase: SMA", "Q1234Z", "D_SMA", **DIODE)
+    assert _ok("Q1234Z diode SMA", "Q1234Z", "D_SMA", **DIODE)
 
 
 def test_a_long_ordering_table_is_read_in_a_second():
