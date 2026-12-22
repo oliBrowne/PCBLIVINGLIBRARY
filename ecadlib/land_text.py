@@ -379,7 +379,8 @@ def check_drawing(drawing, pads):
     dimensions for each role, or why it shows none); pads: two_pads().
     The read agrees when every size the drawing dimensions on the pads is the read's own, and the pad width and two
     of the four sizes along the line through the pads (pad length, gap, span, centre distance: any two give the
-    other two) are among them. One size that differs gives no verdict."""
+    other two) are among them. One size that differs gives no verdict, but it is marked (contradicts): nothing that
+    agrees only within a tolerance answers it (librarian.series_land_check)."""
     if drawing.get("why"):
         return {"status": "unchecked", "why": drawing["why"]}
     along, across, centre = pads
@@ -390,7 +391,8 @@ def check_drawing(drawing, pads):
            abs(read[r] - sizes[r][0]) > _tol(sizes[r][1]) + (0.0 if r in ("pad length", "pad width") else 0.01)]
     if off:
         said = "; ".join(f"{r} {sizes[r][1]} (the read: {read[r]:.4g})" for r in off)
-        return {"status": "unchecked", "why": f"the land drawing dimensions another land than the read's: {said}"}
+        return {"status": "unchecked", "why": f"the land drawing dimensions another land than the read's: {said}",
+                "contradicts": True}
     if "pad width" not in sizes or sum(r in sizes for r in LD.ALONG) < 2:
         return {"status": "unchecked", "why": "the land drawing does not dimension the pad width and two sizes along "
                                               "the line through the pads"}
@@ -1129,13 +1131,13 @@ def check(pages, spec, part=None, shapes=None, values=(), pictures=None):
     lands = {tuple(sorted((r, n[0]) for r, n in d["sizes"].items())) for _, _, d in read if d.get("sizes")}
     if len(lands) > 1:                                # (two drawings that differ in a number with no decimal point)
         return {"status": "unchecked", "why": two.format(len(lands))}
-    why = None
+    why, off = None, False
     for pg, title, drawing in read:
         v = check_drawing(in_mm(pages, pg, title, drawing), pads)
         if v["status"] == "agreed":
             return dict(v, page=pg)
-        why = why or v["why"]
-    return {"status": "unchecked", "why": why}
+        why, off = why or v["why"], off or v.get("contradicts", False)
+    return {"status": "unchecked", "why": why, **({"contradicts": True} if off else {})}
 
 
 def placed_runs(pdf_bytes, limit=80):

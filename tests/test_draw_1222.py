@@ -160,6 +160,13 @@ def test_a_five_lead_drawing_of_another_package_confirms_nothing_and_objects():
     assert place(tight, other) is not None and place(five_lead(100, 500, AMP, "SOT23-5", across=30.0), AMP) is None
 
 
+def test_a_five_lead_drawing_that_confirms_says_where_it_stands():
+    """another_name() asks whose the drawing is by its place on the page: placed_names must hand that place over."""
+    at = []
+    assert place(five_lead(100, 500, AMP, "SOT23-5"), AMP, found=at) is None
+    assert len(at) == 1 and at[0][0] == 1 and len(at[0][1]) == 4 and at[0][1] in at[0][2], at
+
+
 def test_no_five_lead_drawing_is_cut_out_of_a_bigger_one():
     for n in (6, 8, 14):
         h = n // 2

@@ -505,15 +505,16 @@ def land_alike(a, b, turns=(0, 1, 2, 3), ep=(None, False), loose=(), quad=False)
     contradicts the build, and the land then stays uncompared (the part waits for a person).
     Every pad built has one of the copy within PAD_TOL in place and size (_land_pairs), the tab and the thermal pad too,
     and a number the drawing prints at a pad is the number it is built with (_numbers_differ).
-    ep: land_ep. A thermal pad the read's land does not size is built from the package's: a copy that gives one of
-    another size contradicts that pad alone, so the leads agree and the land is left uncompared; a copy that gives none
-    says nothing of it (compare() checks its size as the package's).
+    ep: land_ep. A copy whose leads agree and whose thermal pad alone has another size leaves the land uncompared: it is
+    built as read and waits for a person (a drawing often prints the metal and a smaller solder mask opening, and one
+    read took the other: BQ24004, TPS26600PWP, 2026-12-22). A copy that gives none says nothing of one the read's land
+    does not size (compare() checks its size as the package's).
     turns: the quarter turns the body allows (compare). quad: pads on all four sides of a square body, where a copy that
     fits only a quarter turn round and prints no number does not say which way round it is."""
     show = lambda ps: f"{len(ps)} pads: " + "; ".join(f"{w:g}x{h:g} at ({x:g}, {y:g})" for _, x, y, w, h in sorted(
         ps, key=lambda p: p[1:])[:4])
     size = lambda p: f"{p[3]:g}x{p[4]:g}"
-    thermal = [p for p in a if ep[0] and p[0] == ep[0] and not ep[1]]
+    thermal = [p for p in a if ep[0] and p[0] == ep[0]]
     leads = [p for p in a if p not in thermal]
 
     def fit(ours, theirs):
@@ -530,14 +531,15 @@ def land_alike(a, b, turns=(0, 1, 2, 3), ep=(None, False), loose=(), quad=False)
         return (good[0], None) if good else (found[0][0], "turn") if found else (None, differ)
     q, bad = fit(a, b)
     if q is None and not bad and len(thermal) == 1 and leads:
-        if len(b) == len(leads):
+        if len(b) == len(leads) and not ep[1]:
             q, bad = fit(_centred(leads), _centred(b))
         elif len(b) == len(a):                        # the same leads round another thermal pad?
             for o in sorted(b, key=lambda p: -p[3] * p[4])[:2]:
                 rest = [p for p in b if p is not o]
                 k, why = fit(_centred(leads), _centred(rest))
                 if k is not None and why is None:
-                    return None, f"thermal pad built {size(thermal[0])} mm, the package's exposed pad", \
+                    return None, f"thermal pad built {size(thermal[0])} mm" + \
+                        ("" if ep[1] else ", the package's exposed pad"), \
                         f"{size(o)} mm in the maker's land"
                 bad = bad or (why if k is None else None)
     if bad == "turn":
@@ -1231,17 +1233,6 @@ def numbered(num, name):
 ANY_NUMBER = re.compile(r"\s*(?:PIN|P|#)?[\s_#.-]*\d+\s*", re.I)    # a name that is only a pin number, any pin's
 
 
-TAB_WORD = re.compile(r"\s*(?:TAB|MB|MOUNTING BASE|HEAT ?SINK|HEAT ?SLUG|CASE)\s*", re.I)   # where a pin is, not its name
-
-
-def only_tab(num, a, b, tab):
-    """One read calls the read's own-numbered tab just "TAB" where the other names its net (LM317DCYR: 4 OUTPUT against
-    4 TAB). That names no net: nothing is compared for the pin, so the names never agree on it and the datasheet's own
-    pin table has to say it. Never a lead's number: "TAB" on one of those is a numbering difference (SOT-223)."""
-    return tab is not None and str(num) == str(tab) and \
-        bool(TAB_WORD.fullmatch(str(a or ""))) != bool(TAB_WORD.fullmatch(str(b or "")))
-
-
 def placeholder(num, a, b, na=None, nb=None):
     """One read names the pin by its own number only ("PIN 1": C3D08060G, whose datasheet labels its terminals so)
     and the other gives a real name: the first gave no name, as an empty one gives none, so nothing is compared. A
@@ -1259,6 +1250,27 @@ def placeholder(num, a, b, na=None, nb=None):
     if numbered(num, b) and not ANY_NUMBER.fullmatch(str(a or "")):
         return not moved(a, nb)
     return False
+
+
+# what a drawing calls a power package's tab: where the pin is, not what it carries
+TAB_PLACE = re.compile(r"(?:METAL)?(?:CASE|TAB|FIN|FLANGE|HEATSINK|MOUNTINGBASE|MB)(?:TAB|CASE)?", re.I)
+
+
+def placed(num, na, nb, tab):
+    """The second read (nb) names the tab only by its place ("CASE", "TAB", "mounting base") and the first (na, the
+    symbol) by its net: C3D02065E and C3D08060G print PIN 1, PIN 2 and CASE on a diode drawing, and "K" against
+    "CASE" held both (benchmark 2026-12-21). A place is no name, as "PIN 1" is none (placeholder): nothing is compared,
+    so the names stay unchecked and never agree. Only for the tab under its own number (critical's own_tab): on a
+    lead's number it is a numbering difference, and any word more ("ANODE (CASE)") is a name. Not where the second read
+    puts the tab's name on a lead the first does not name so (the name moved), nor the other way round (the symbol
+    would say CASE where the second read found the net)."""
+    if tab is None or str(num) != str(tab) or numbered(num, na[num]) or names_agree(na[num], nb[num]):
+        return False
+    bare = lambda s: re.sub(r"[\s()_-]+", "", str(s or ""))
+    if not TAB_PLACE.fullmatch(bare(nb[num])) or not bare(na[num]) or TAB_PLACE.fullmatch(bare(na[num])):
+        return False
+    return not any(m != num and _names(na[num]) & _names(x) and not _names(na[num]) & _names(na.get(m))
+                   for m, x in nb.items())
 
 
 _ITEMS = r"[A-Za-z]{0,4}\d+(?:\s*(?:,|&|\band\b)\s*[A-Za-z]{0,4}\d+)+"     # "TR1 and TR2", "Q1, Q2 & Q3"
@@ -1359,7 +1371,8 @@ def compare_pins(a, b, ep=(), tab=None):
     only be the exposed pad (both reads have one, and the number is past the leads both count): one read may number
     it while the other leaves it out (MAX22201: 13 is the TDFN-12's pad), and its name may be the pad's or its net's
     (OPA569DWP: "V-" vs "PowerPAD", PCA9557BS: "VSS" vs "exposed center pad"). Its copper is compared as the exposed
-    pad's size; a number inside the leads (SOT-223's tab, pin 2 again) is never one."""
+    pad's size; a number inside the leads (SOT-223's tab, pin 2 again) is never one. tab: the first read's tab under
+    a number of its own (critical's own_tab), which b may name by its place only (placed)."""
     out = []
     # a datasheet that prints no pin numbers (a bridge rectifier's marks ~ ~ + -: GBU4A, KBU4A) gives a second read whose
     # pins carry no number: the same names in the same order as the first read's numbered list agree with it
@@ -1413,7 +1426,7 @@ def compare_pins(a, b, ep=(), tab=None):
     # (spelled_out), or one letter twice against the bare letter (stems), is the same pin (12-07 benchmark run)
     spelled = lambda n: not flipped(n) and (spelled_out(n, na, nb) or stems(n, na, nb))
     diff = [n for n in sorted(set(da) & set(db), key=key) if da[n] and db[n] and not same(n)
-            and not placeholder(n, na[n], nb[n], na, nb) and not only_tab(n, na[n], nb[n], tab)
+            and not placeholder(n, na[n], nb[n], na, nb) and not placed(n, na, nb, tab)
             and (not (names_agree(na[n], nb[n]) or _one_of(na[n], nb[n], (list(na.values()), list(nb.values()))))
                  or flipped(n))
             and not (n in ep and (ep_named(na[n]) or ep_named(nb[n])))
@@ -1430,15 +1443,16 @@ def names_compared(a, b, ep=(), tab=None):
     2026-10-23 cache) compared none, so it never agrees on them (review R-RT-3). Nor when any shared pin is named by its
     own number in one read and by a real name in the other (placeholder): that pin's name was never compared, and a
     pin-out the second read gave only as numbers says nothing about which pin is which (review 12-07, C2). ep: the
-    exposed pad's number (ep_numbers), whose name compare_pins sets aside when either read names it as the pad."""
+    exposed pad's number (ep_numbers), whose name compare_pins sets aside when either read names it as the pad.
+    tab: as for compare_pins; a tab b names by its place only was never compared either (placed)."""
     b = [(n, s) for n, s in b if not NO_PIN.search(str(s or ""))]
     na, nb = {str(n): str(s or "").strip() for n, s in a}, {str(n): str(s or "").strip() for n, s in b}
     shared = set(na) & set(nb)
     ep = {str(n) for n in ep}
-    if any(na[n] and nb[n] and only_tab(n, na[n], nb[n], tab) for n in shared):
-        return False
     if any(na[n] and nb[n] and placeholder(n, na[n], nb[n], na, nb) and
            not (n in ep and (ep_named(na[n]) or ep_named(nb[n]))) for n in shared):
+        return False
+    if any(placed(n, na, nb, tab) for n in shared):
         return False
     named = [n for n in shared if na[n] and nb[n] and not (numbered(n, na[n]) and numbered(n, nb[n]))]
     return bool(shared) and 2 * len(named) > len(shared)
@@ -1578,7 +1592,7 @@ Do not convert units, compute, round or fill in values from memory or JEDEC norm
 # asked only when the first read copied the maker's land pad by pad (pads_read), so every other check keeps its key
 SYSTEM_PADS = """
 
-Also give pad_table_json: the recommended land pattern (PCB footprint / land pattern / solder pad layout) drawing of this part as a JSON object written as text, with "unit" ("mm", "in" or "mil" as printed), "view" ("top" unless the drawing says bottom view), "y_axis": "up", "origin": "center", and "pads": a list of {"number", "x", "y", "w", "h"}, one entry per pad, the pad's centre and its width (along x) and height (along y) in that unit. Number each pad only as the pages show it: the number printed at the pad, or the pin number a pinout drawing in the same view puts at that place. Where the pages do not show which pad is which pin, give every pad "number": "" (do not number pads in reading order or from a photo). Work every value out from the drawing's own printed dimensions, not from memory; "" if the pages print no land pattern."""
+Also give pad_table_json: the recommended land pattern (PCB footprint / land pattern / solder pad layout) drawing of this part as a JSON object written as text, with "unit" ("mm", "in" or "mil" as printed), "view" ("top" unless the drawing says bottom view), "y_axis": "up", "origin": "center", and "pads": a list of {"number", "x", "y", "w", "h"}, one entry per pad, the pad's centre and its width (along x) and height (along y) in that unit. Number each pad only as the pages show it: the number printed at the pad, or the pin number a pinout drawing in the same view puts at that place. Where the pages do not show which pad is which pin, give every pad "number": "" (do not number pads in reading order or from a photo). Work every value out from the drawing's own printed dimensions, not from memory; "" if the pages print no land pattern. For a thermal or exposed pad give the metal (copper) area; where the drawing prints a smaller solder mask opening on it as well, that opening is not the pad."""
 
 # asked when the first read placed the pins itself (pin_positions, pin_sides) and for every no-lead package, whose row
 # split places its pads (review 2026-11-23, 1.8)
@@ -2015,6 +2029,8 @@ def land_printed(job, res):
     else:
         rec["why"] = v.get("why")
         rec["not_compared"] = ["land"]
+        if v.get("contradicts"):                      # the drawing's own numbers are not the read's
+            rec["contradicts"] = True
     return rec
 
 

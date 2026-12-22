@@ -904,7 +904,9 @@ def _variant_unsaid(name, part, texts, package=()):
     """The part's number goes on after the device's printed name with letters the PDF does not explain: an ABC6001R
     (its supply pins exchanged) is given an ABC6001's column where the sheet names no R. No doubt when the letters are
     a reel's T alone, a TI package code (with R or T for the reel) of three letters or of this part's own package, or
-    the number as ordered, up to its first mark, is printed in the PDF (an ordering table)."""
+    the number as ordered, up to its first mark, is printed in the PDF (an ordering table). But a PDF that lists the
+    number both with the letters and without them in the one package ('MCP6231UT-I/OT' and 'MCP6231T-I/OT') sells two
+    different parts under them, and the column's heading does not say whether their pins are the same."""
     tail = re.match(r"[A-Z]*", re.sub(r"[^A-Z0-9\-/#+,. ]", "", str(part or "").upper())[len(name):]).group(0)
     if tail in ("", "T"):
         return False
@@ -916,6 +918,14 @@ def _variant_unsaid(name, part, texts, package=()):
             if len(code) >= 3 or any(_bodies(re.sub(r"\([^)]*\)", " ", t)) & _own_bodies(package) for t in texts_of):
                 return False
     whole = re.split(r"[\-/#+,. ]", str(part).upper())[0]
+    rest = re.sub(r"\s+", "", str(part).upper())[len(name) + len(tail):]
+    if not rest and len(tail) == 1:                    # (LMV321R under LMV321: the heading is the plain number itself)
+        return True
+    grade = re.fullmatch(r"-[A-Z](/[A-Z0-9]+)", rest)  # Microchip's '-I/OT': the grade and the reel's T are no other part
+    end = r"(?:-[A-Z])?" + re.escape(grade.group(1)) if grade else re.escape(rest)
+    plain = re.compile(rf"(?<![A-Z0-9]){re.escape(name)}T?{end}(?![A-Z0-9])")
+    if rest and any(plain.search(re.sub(r"[ \t]*([-/#])[ \t]*", r"\1", str(t or "").upper())) for t in texts.values()):
+        return True
     return not any(whole in str(t or "").upper() for t in texts.values())
 
 

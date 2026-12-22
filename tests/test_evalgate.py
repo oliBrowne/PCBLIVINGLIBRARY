@@ -37,6 +37,22 @@ def test_replay_pack_is_committed_compact_and_reproducible():
         assert again.read_bytes() == p.read_bytes(), "replay pack is stale: python -m ecadlib eval gate --make-replay"
 
 
+def test_every_synthetic_second_read_gives_the_first_answers_sizes():
+    """2026-12-22: the second reads were written in an old layout and lost every size, so a part with an exposed pad was
+    compared with a read that had none; nothing noticed while no such part was read twice."""
+    pack = G.load_replay(G.replay_path())
+    with_pad = 0
+    for mpn, ans in pack["answers"].items():
+        p, dims = ans["package"], {d["name"]: d for d in pack["checks"][mpn]["package"]["dims"]}
+        for k in ("body_length", "body_width", "lead_span"):
+            assert (k in dims) == bool(p.get(k)), (mpn, k)
+        if p.get("exposed_pad"):
+            with_pad += 1
+            for k in ("length", "width"):
+                assert float(dims[f"exposed_pad.{k}"]["nom"]) == p["exposed_pad"][k]["nom"], (mpn, k)
+    assert with_pad > 20, with_pad
+
+
 def test_synthetic_answers_pass_the_readers_schema():
     """Every answer is what strict structured outputs would return; parse_message validates the schema."""
     from ecadlib import crosscheck as CC, datasheet as D
@@ -131,9 +147,10 @@ def test_gate_runs_offline_and_catches_a_wrong_answer():
         c3 = next(c for c in rep3["cases"] if c["id"] == custom["id"])
         assert not res["ok"] and not c3["pass"] and any("cross-check disagrees" in t for t in c3["tried"]), (res["text"], c3["tried"])
     assert {c["cross_check"] for c in rep["cases"] if c["source"] == "datasheet"} <= {"agreed", "self-checked", "unchecked"}
-    # DS-13: the gate's cases name no BOM package, so a table entry is found only by the read's own package name:
-    # "self-checked", not an independent agreement. The second read is asked for then (2026-12-21) and agrees here;
-    # with no second read on record the same parts stay self-checked
+    # DS-13: the gate's cases name no BOM package, so a table entry is found only by the read's own package name: no
+    # independent agreement, and since 2026-12-22 the second read is asked for and settles it (so none stays "self-checked")
+    assert "agreed" in {c["cross_check"] for c in rep["cases"]} and "self-checked" not in {c["cross_check"] for c in rep["cases"]}
+    # (with no second read on record the same parts stay self-checked)
     was = {c["id"]: c["cross_check"] for c in rep["cases"]}
     with tempfile.TemporaryDirectory() as d:
         alone = Path(d) / "alone.json.gz"
