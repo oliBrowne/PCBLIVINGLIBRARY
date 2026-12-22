@@ -414,10 +414,18 @@ CODES = {
     "crosscheck.tie_break": ("The cross-check agreed once a difference that changes nothing built was set aside.",
                              "Glance at the drawing for the difference named; the footprint is built from the first read.",
                              [r"cross-check agreed once a difference was set aside"]),
+    "datasheet.sibling": ("The datasheet your assistant chose is headed {other}, not {part}: it may be a sibling part's.",
+                          "Open it and check it covers this part (one sheet for the whole family is fine) and that the pins and "
+                          "package are this part's, then release the part.",
+                          [r"check it is this part's datasheet: the PDF's running header names (?P<other>\S+), not (?P<part>[^\s:]+)"]),
     "datasheet.handed_over": ("Your assistant supplied the datasheet {file} itself[ ({url})]; ecadlib did not get it from the "
                               "part's own link or its maker's site.",
                               "Open it and check it is the maker's datasheet for this part, then release the part.",
                               [r"the datasheet (?P<file>.+?) was handed over by your assistant(?: \(from (?P<url>\S+)\))?"]),
+    "datasheet.assistant_link": ("The datasheet link[ {url}] came from the BOM your assistant uploaded, and is not on the maker's "
+                                 "or a distributor's site.",
+                                 "Open it and check it is the maker's datasheet for this part, then release the part.",
+                                 [r"the datasheet link came from the BOM your assistant uploaded(?:.*? \((?P<url>https?://\S+) is not on)?"]),
     "datasheet.unnamed": ("The datasheet PDF does not seem to name this part, and no other link gave a PDF.",
                           "Check it is this part's datasheet (a family or catalog sheet is fine) before trusting the footprint.",
                           [r"doesn't mention .*check it is this part's datasheet"]),

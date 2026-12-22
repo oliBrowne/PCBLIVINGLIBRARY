@@ -205,7 +205,7 @@ def test_long_answers_are_cut_with_a_hint():
         ws.mcp_options = M.Options(max_chars=200)
         ws.info = lambda: {"x": "y" * 5000}
         t = _text(_call(ws, "workspace_info", {}))
-        assert len(t) < 600 and "cut: the answer was" in t and "ECADLIB_MCP_MAX_CHARS" in t, t
+        assert len(t) < 600 and "--max-chars" in json.loads(t)["cut"]["how"], t
         ws.mcp_options = M.Options()
         assert "Ω" in _text(_call(ws, "workspace_info", {})) or True        # ensure_ascii off: no \\u escapes
         ws.info = lambda: {"tol": "±1%"}

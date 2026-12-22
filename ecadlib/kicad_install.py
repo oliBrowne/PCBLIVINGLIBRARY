@@ -314,6 +314,13 @@ def install(lib_dir, name=None, kicad=None, var=None, dry_run=False, uninstall=F
     (the MCP tool kicad_install): unless a dry run now plans exactly those, nothing is written (ValueError).
     Returns {library, nick, folder, var, versions: {series: {status, changed, notes, entries, variable}}, warnings,
     backups, planned}."""
+    if dry_run:
+        return _install(lib_dir, name, kicad, var, True, uninstall, environ, home, platform, templates, log, nick, expect)
+    with fsutil.computer_lock("kicad-install"):   # two libraries at once: each read KiCad's tables, the last one written won
+        return _install(lib_dir, name, kicad, var, False, uninstall, environ, home, platform, templates, log, nick, expect)
+
+
+def _install(lib_dir, name, kicad, var, dry_run, uninstall, environ, home, platform, templates, log, nick, expect):
     if expect is not None and not dry_run:
         pre = install(lib_dir, name, kicad, var, True, uninstall, environ, home, platform, templates,
                       lambda *a, **k: None, nick)

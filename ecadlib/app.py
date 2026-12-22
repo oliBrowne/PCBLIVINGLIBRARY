@@ -103,7 +103,7 @@ class Workspace:
         except OSError:                                    # name too long, ...
             found = False
         if not found:
-            raise ValueError(f"BOM not found: {bom_path.name[:80]} is not a file in the workspace")
+            raise ValueError(f"BOM not found: {bom_path.name[:80]} is not a file in the workspace{self._known_boms()}")
         head = bom_path.read_bytes()[:4096]                # UTF-16 with a byte-order mark: Excel "Unicode Text", fine
         if (bom_path.suffix.lower() not in (".xlsx", ".xlsm", ".xls", ".schdoc", ".prjpcb", ".bomdoc")
                 and b"\0" in head and head[:2] not in (b"\xff\xfe", b"\xfe\xff") and not T.utf16_without_bom(head)):
@@ -177,13 +177,29 @@ class Workspace:
         except (OSError, ValueError):
             return False
 
+    def _known_boms(self, most=8):
+        """". BOMs in this workspace: ..." for an error about a wrong BOM path, or "" (none uploaded)."""
+        boms = self._uploaded_boms()
+        more = f" and {len(boms) - most} more (workspace_info lists them)" if len(boms) > most else ""
+        return f". BOMs in this workspace: {', '.join(b[:120] for b in boms[:most])}{more}" if boms else ""
+
+    def _no_plan(self, bom, first="run the librarian (Fill missing parts) first"):
+        """The error for a BOM with no librarian plan: a path that is no file is said as that, not as a missing plan."""
+        p = self._bom_path(bom)
+        try:
+            found = p.is_file()
+        except OSError:                                    # name too long, ...
+            found = False
+        return ValueError(f"no librarian plan for this BOM yet: {first}" if found else
+                          f"BOM not found: {str(bom)[:200]!r} is not a file{self._known_boms()}")
+
     def _uploaded_boms(self):
         """uploads/<name> (older workspaces) and uploads/<stamp>-<rand>/<name>, newest upload folder first.
         Links are skipped, so nothing outside the workspace is listed."""
         up = self.root / "uploads"
         flat = sorted(p for p in up.iterdir() if p.is_file() and not p.is_symlink())
         nested = [f for d in sorted((d for d in up.iterdir() if d.is_dir() and not d.is_symlink()), reverse=True)
-                  for f in sorted(d.iterdir()) if f.is_file() and not f.is_symlink()]
+                  for f in sorted(d.iterdir()) if f.is_file() and not f.is_symlink() and f.name[0] != "."]
         return [self.rel(p) for p in nested + flat if self._is_inside(p)]
 
     def _fence(self, p):
@@ -198,12 +214,13 @@ class Workspace:
         except ValueError:
             return False
 
-    def save_upload(self, filename, data: bytes):
+    def save_upload(self, filename, data: bytes, by=None):
         """Store an uploaded BOM as uploads/<UTC stamp>-<random>/<plain file name> and return that path. Every
         upload gets its own new folder, so the earlier upload's file is never overwritten. Its triage report and
         librarian plan are keyed by the file name (_key): BOM.csv uploaded again continues the same plan, so change
         control holds what changed since the parts were released and the sign-offs stay. The file keeps its
-        (sanitised) name."""
+        (sanitised) name. by = "assistant": it came over MCP, which is kept beside it (ds_assistant.mark_bom), so its
+        datasheet links are not taken for the person's own."""
         if not data:
             raise ValueError(f"{filename} is empty")
         name = self.safe_name(filename)
@@ -224,6 +241,9 @@ class Workspace:
         else:
             raise FileExistsError("couldn't make a new upload folder; try again")
         p = d / name
+        if by == "assistant":                         # (before the BOM itself: never one without its mark)
+            from . import ds_assistant as DA
+            DA.mark_bom(p)
         fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
         with os.fdopen(fd, "wb") as f:
             f.write(data)
@@ -253,6 +273,8 @@ class Workspace:
         stem = self.root / "reports" / f"triage_{self._key(bom_path)}"
         with lock or contextlib.nullcontext():
             counts = T.write_reports(rows, mapping, provs, http, stem, bom_path.name)
+            from . import ds_assistant as DA         # (the report can be run as a BOM: it is whose the BOM is)
+            DA.mark_bom(report_file(stem, ".csv"), DA.assistant_bom(bom_path, self.root))
             out = {"bom": self.rel(bom_path) if self.root in bom_path.resolve().parents else str(bom_path),
                    "mapping": mapping, "rows": rows,
                    "counts": {k: int(v) for k, v in counts.items()},
@@ -450,11 +472,16 @@ class Workspace:
 
     def footprint_facts(self, spec, density=None):
         """What a person is shown before a footprint an assistant generated is saved into the workspace library: the
-        pad count, pitch, land span (toe to toe) and body from the spec as the generator builds it, and whether the
+        pad count, each pad's number and place (y up, as a drawing is read), pitch, land span (toe to toe) and body from the spec as the generator builds it, and whether the
         workspace, KiCad's library or the standard table has a footprint of that name. The parts of the workspace's
         plans that would take it are not recorded here: the page works them out when it shows the request
         (confirm._takers), from the plans as they are then."""
+        from .fsutil import network_path
         spec = self.footprint_name(spec)
+        if network_path(spec.get("model_3d") or ""):
+            raise ValueError(f"model_3d {str(spec['model_3d'])[:80]!r} is on another computer (a network path): KiCad would "
+                             "ask that computer for it whenever the footprint is opened. Give a file on this computer, "
+                             "or leave model_3d out")
         name, rep = spec["name"], self.preview_footprint(spec, density)["report"]
 
         def nom(v):
@@ -468,6 +495,7 @@ class Workspace:
         ep = [nom(ep[0]), nom(ep[1])] if isinstance(ep, (tuple, list)) and len(ep) >= 2 else []
         two_sided = spec.get("pins_top_bottom") == 0     # a DFN's rows left and right: no toe-to-toe span top to bottom
         return {"pads": len(rep.get("pads") or []) + bool(ep), "exposed_pad": ep,
+                "pad_list": [[str(p["num"]), round(p["x"], 3), round(-p["y"], 3)] for p in rep.get("pads") or []],
                 "pitch": nom(spec.get("pitch")), "type": str(rep.get("type") or ""),
                 "span": [x for x in (nom(rep.get("Z")), None if two_sided else nom(rep.get("Zy"))) if x is not None],
                 "body": [x for x in (nom(spec.get("body_length")), nom(spec.get("body_width"))) if x is not None],
@@ -636,7 +664,9 @@ class Workspace:
         items = L.run(str(bom_path), self.libs + [str(self.root / "footprints")], out,
                       list(sources) if sources else None, refresh, False, list(allow), offline,
                       self.root / "http_cache", 0.5, provs, log=note, rules=self.rules(), reader=reader,
-                      generated=[str(self.root / "footprints")])
+                      generated=[str(self.root / "footprints")],
+                      # (40 lines on slow part sites said 1/40, and could not be stopped, until all were looked up)
+                      lookup=progress and (lambda i, total, label: progress(i, total, f"looking up {label}"[:80])))
         r = self._librarian_summary(bom_path, items, log)
         if not ai:
             from . import ai_cost as AC
@@ -650,7 +680,7 @@ class Workspace:
         out = self._librarian_dir(self._bom_path(bom))
         plan_f = out / "plan.json"
         if not plan_f.exists():
-            raise ValueError("no librarian plan for this BOM yet: run the librarian (Fill missing parts) first")
+            raise self._no_plan(bom)
         rd = self._datasheet_reader(out, batch=False, estimate=True)
         return self._offline_note(AC.quote(D.estimate_plan(plan_f, rd, set(parts or []) or None), self.rules(),
                                            key_set=bool(rd.key)))
@@ -695,7 +725,8 @@ class Workspace:
         rd.say = note
         items = L.run(str(bom_path), self.libs + [str(self.root / "footprints")], out, None, None, False, [],
                       self.offline, self.root / "http_cache", 0.5, self._librarian_providers(), log=note, rules=rules,
-                      reader=rd, generated=[str(self.root / "footprints")])
+                      reader=rd, generated=[str(self.root / "footprints")],
+                      lookup=progress and (lambda i, total, label: progress(i, total, f"looking up {label}"[:80])))
         r = self._librarian_summary(bom_path, items, log)
         base = DA.root(out)
         wait = [DA.describe(base, base / w) for w in DA.waiting(base)]
@@ -708,7 +739,8 @@ class Workspace:
             state = json.loads((out / "librarian_state.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             state = {}
-        bad = DA.rejected(base, state)
+        late = DA.late(base, state)                    # (saved while this run went on: not used yet, not refused)
+        bad = [x for x in DA.rejected(base, state) if x["part"] not in late]
         r["not_built"] = bad
         # a part with no datasheet link has no read to wait on (librarian: "no datasheet URL known"), so needs_pdf never
         # names it: say put_datasheet takes its PDF too (MCP test 2026-12-07)
@@ -725,11 +757,17 @@ class Workspace:
                         "content_base64; the part then waits for the user to check the PDF. Then call "
                         "assistant_reads again; or tell the user which PDFs to save." if any(
                             "needs_pdf" in w for w in wait) else ""))
+        if late:
+            r["next"] = ("" if not wait else r["next"] + " ") + (
+                f"{len(late)} answer(s) were saved while this run went on and are not used yet ({', '.join(sorted(late)[:8])}"
+                f"{', ...' if len(late) > 8 else ''}): call assistant_reads again to build them.")
         if bad:
-            r["next"] += (f" {len(bad)} answered read(s) built no part (not_built says why, with the read's id): look at "
+            r["next"] += (f" {len(bad)} answered read(s) built no part or were not used (not_built says why, with the read's id): look at "
                           "the pages again with assistant_read; where the datasheet shows what is missing or wrong, fix "
                           "the answer and save it with assistant_answer and replace true, then call assistant_reads "
                           "again. Where the datasheet really does not show it, leave the part held and tell the user why.")
+        if r.get("released_on_your_reads"):
+            r["next"] += " Tell the user about released_on_your_reads."
         if nolink:
             r["next"] += (f" {len(nolink)} held part(s) have no datasheet link (no_datasheet: {', '.join(nolink[:8])}"
                           f"{', ...' if len(nolink) > 8 else ''}): if you find a part's datasheet, save it as "
@@ -752,7 +790,7 @@ class Workspace:
             if hit is not None:                       # id is unique in the workspace, so it alone finds the BOM's folder
                 return hit
             raise ValueError(f"BOM not found: {str(bom)[:300]!r} is not a file. Pass the bom exactly as you passed it "
-                             "to assistant_reads (copy the path character by character)")
+                             f"to assistant_reads (copy the path character by character){self._known_boms()}")
         return DA.root(self._librarian_dir(p))
 
     def _assistant_base_of(self, rid):
@@ -912,10 +950,12 @@ class Workspace:
                          + (f"It is held for: {why[0].rstrip('. ')}. " if item.get("status") == "held" and why else "")
                          + "Tell the user to compare the part's footprint with this datasheet on ecadlib's page; "
                          "releasing it is theirs")
-        ask = DA.unvouched(base, f.name, data, None, [job.get("url")] if rid else [])
+        ask = DA.unvouched(base, f.name, data, None, DA.own_links([(job.get("url"), job.get("where"))]) if rid else [], mpn)
         if ask and not unsure:                         # (said now, while the assistant can still find the maker's link)
-            r["note"] = (f"{ask}. The part is built from it, but waits for a person. If you have the PDF's address on the "
-                         "maker's own site, pass that as url instead: ecadlib then downloads it itself")
+            r["note"] = (f"{ask}. The part is built from it, but waits for a person. " + (
+                f"If it is not {mpn}'s datasheet, put_datasheet the right one (it replaces this one)"
+                if "running header names" in ask else "If you have the PDF's address on the maker's own site, pass that as "
+                "url instead: ecadlib then downloads it itself"))
         if unsure:
             r["note"] = unsure
             r["next"] = f"{unsure}. Then {r['next']}"
@@ -1028,7 +1068,7 @@ class Workspace:
         out = self._librarian_dir(bom_path)
         plan_f = out / "plan.json"
         if not plan_f.exists():
-            raise ValueError("no librarian plan for this BOM yet: run the librarian (Fill missing parts) first")
+            raise self._no_plan(bom)
         items = json.loads(plan_f.read_text(encoding="utf-8"))
         unknown = set(allow) | set(unallow)
         unknown -= {i["name"] for i in items}
@@ -1089,6 +1129,18 @@ class Workspace:
         finally:
             LG.unlock(key)
 
+    @staticmethod
+    def _own_reads(items, most=20):
+        """{"released_on_your_reads": {count, parts, say}}: ready parts only the assistant's own two reads confirmed
+        (librarian.AGREEING_FLAG) and no person has signed off or released; {} when there are none."""
+        from .librarian import AGREEING_FLAG
+        names = [i["name"] for i in items if i["status"] == "ready" and not i.get("allow")
+                 and not (i.get("approval") or {}).get("approved_by")
+                 and any(AGREEING_FLAG in str(x) for x in (i.get("librarian") or {}).get("review") or ())]
+        return {"released_on_your_reads": {"count": len(names), "parts": names[:most], "say":
+                "ready, but only the assistant's own two reads of the datasheet confirm them and no person has looked: "
+                "tell the user, so they can compare them with the datasheet"}} if names else {}
+
     def _librarian_summary(self, bom_path, items, log):
         from . import librarian as L, reports as RP
         out = self._librarian_dir(bom_path)
@@ -1108,7 +1160,10 @@ class Workspace:
                 "held": sum(i["status"] == "held" for i in items),
                 "awaiting_approval": sum(i["status"] == "awaiting_approval" for i in items),
                 "duplicates": sum(i["status"] == "duplicate" for i in items),
-                "needs_person": sum(bool(r["needs_human"]) for r in rows), "review": rows,
+                # held or waiting for a sign-off, so the counts add up; a ready part's note is for a look when there is time
+                "needs_person": sum(i["status"] in ("held", "awaiting_approval") for i in items),
+                "ready_with_notes": sum(i["status"] == "ready" and bool(r["needs_human"]) for i, r in zip(items, rows)),
+                **self._own_reads(items), "review": rows,
                 "reports": [self.rel(f) for f in files if f.exists()], "log": log[-60:]}
 
     # ------------------------------------------------------------------ held parts (ecadlib.resolve)
@@ -1117,7 +1172,7 @@ class Workspace:
         bom_path = self._bom_path(bom)
         plan_f = self.inside(self.rel(self._librarian_dir(bom_path) / "plan.json"))
         if not plan_f.exists():
-            raise ValueError("no librarian plan for this BOM yet: run the librarian (Fill missing parts) first")
+            raise self._no_plan(bom)
         items = json.loads(plan_f.read_text(encoding="utf-8"))
         if isinstance(items, list):                # a part on a status only a removed feature wrote: held
             from .kicad_export import held_if_old
@@ -1248,7 +1303,7 @@ class Workspace:
         it, base = self._part(items, part), plan_f.parent
         policy = AP.load_policy(base)
         entry = {"ts": AP.now(), "plan": str(plan_f), "part": part, "who": user, "role": role or "", "decision": decision,
-                 "comment": comment, "via": via}
+                 "comment": comment, "via": via, **AP.part_id(it)}
         try:
             rec = AP.decide(it, decision, user, role, comment, base, policy)
         except AP.Refused as e:
@@ -1279,7 +1334,7 @@ class Workspace:
         from . import dedupe as D
         _, plan_f, _ = self._plan(bom)
         libs = [p for p in (self.models, self.root / "footprints") if p.exists()]
-        r = D.run(plan_f, libs, do_merge=bool(merge), who="ecadlib ui/mcp")
+        r = D.run(plan_f, libs, do_merge=bool(merge), who="ecadlib ui/mcp", keep_held=True)
         keep = ("name", "origin", "mpn", "used_by", "status", "where", "files", "file")
         short = lambda f: self.rel(f) if self._is_inside(f) else str(f)
         groups = []
@@ -1332,6 +1387,8 @@ class Workspace:
         groups = AP.bom_groups(prj, variant)
         variants = [v["name"] for v in prj["variants"]]
         out = AP.write_bom_csv(groups, self.root / "reports" / f"project_{self._key(p)}{'_' + self.safe_name(variant) if variant else ''}.csv", variants)
+        from . import ds_assistant as DA
+        DA.mark_bom(out, DA.assistant_bom(p, self.root))                # a project the assistant uploaded: so are its BOM's links
         keep = ("designator", "qty", "mpn", "manufacturer", "value", "footprint", "description", "libref", "design_item_id",
                 "dnp", "alternates", "variant_notes", "variants", "lifecycle", "item_guid", "revision_guid")
         return {"project": prj["name"], "variant": variant, "variants": variants, "sheets": [Path(s).name for s in prj["sheets"]],
@@ -1369,7 +1426,7 @@ class Workspace:
         out = self._librarian_dir(self._bom_path(bom))
         plan_f = out / "plan.json"
         if not plan_f.exists():
-            raise ValueError("no librarian plan for this BOM yet: run the librarian (Fill missing parts) first")
+            raise self._no_plan(bom)
         rd = self._datasheet_reader(out, batch=not sync, estimate=True)
         return AC.quote(D.estimate_plan(plan_f, rd, set(parts or []) or None), self.rules(), key_set=bool(rd.key))
 
@@ -1390,8 +1447,7 @@ class Workspace:
             raise ValueError(f"{D.settings(self.rules())['api_key_env']} is not set: the datasheet reader needs a Claude API key "
                              "(datasheet_estimate works without one)")
         if not (out / "plan.json").exists():
-            raise ValueError("no librarian plan for this BOM yet: run the librarian (librarian_run) first, then "
-                             "datasheet_estimate for the cost")
+            raise self._no_plan(bom, "run the librarian (librarian_run) first, then datasheet_estimate for the cost")
         q = self.datasheet_quote(bom, sync, parts)
         if q is not None:                             # None: nothing left to buy (a submitted batch is only collected)
             cap, unknown_ok = self._approve_cost(q, approved_usd, over_limit_ok, price_unknown_ok, out)
@@ -1414,7 +1470,7 @@ class Workspace:
         out = self._librarian_dir(bom_path)
         plan_f = out / "plan.json"
         if not plan_f.exists():
-            raise ValueError("no librarian plan for this BOM yet: run the librarian (Fill missing parts) first")
+            raise self._no_plan(bom)
         rd = self._datasheet_reader(out, estimate=True)
         est = D.estimate_plan(plan_f, rd)
         from . import ai_cost as AC                   # datasheet_batch's approved_usd is this quote's approve_usd
@@ -1429,7 +1485,7 @@ class Workspace:
         out = self._librarian_dir(self._bom_path(bom))
         plan_f = out / "plan.json"
         if not plan_f.exists():
-            raise ValueError("no librarian plan for this BOM yet: run the librarian (Fill missing parts) first")
+            raise self._no_plan(bom)
         parts = []
         for it in json.loads(plan_f.read_text(encoding="utf-8")):
             if not it.get("cross_check"):
@@ -1528,24 +1584,73 @@ class Workspace:
                for w in A.Nexar(_nexar_token()).workspaces()]
         return {"workspaces": got, "configured": conf, "rules": self._label(self.rules_in_use() or self.rules_file())}
 
-    def altium365_push(self, bom, workspace_url, dry_run=True):
+    def altium365_push(self, bom, workspace_url, dry_run=True, agreed=None):
         """Release ready parts and update parameters of existing ones; parts the release check held are left
         alone. dry_run (the default) sends nothing and returns the requests that would be made. A real push goes only
-        to the workspace the rules name ([altium365] workspace), as the CLI and the menu do; no URL means that one."""
-        workspace_url = self._a365_push_target(workspace_url, dry_run)
+        to the workspace the rules name ([altium365] workspace), as the CLI and the menu do; no URL means that one.
+        agreed: what the person said yes to over MCP (altium365_question): only those parts are touched, and nothing
+        is sent when the parts, files, settings or workspace are no longer the ones they saw."""
         import contextlib
         from . import change_gate as CG
         lib_plan = self._librarian_dir(self._bom_path(bom)) / "plan.json"
         # a real push of a librarian library holds the library lock from the settle step to the record (change control)
         with contextlib.nullcontext() if dry_run or not lib_plan.is_file() else CG.publishing(lib_plan.parent):
-            return self._altium365_push(bom, workspace_url, dry_run, lib_plan)
+            rules = self.rules()               # read once: settings saved during the push do not change it halfway
+            url = self._a365_push_target(workspace_url, dry_run, rules)
+            return self._altium365_push(bom, url, dry_run, lib_plan, rules, agreed)
 
-    def _a365_push_target(self, workspace_url, dry_run):
+    def altium365_question(self, bom, workspace_url):
+        """What a real push would do now, for the person to agree to (confirm.ask_push): the push itself, rehearsed
+        (altium365.push's rehearse: it reads the workspace and sends nothing). What cannot run raises here. A hand edit
+        since the last writer is settled first, as every export does. -> {"workspace", "parts": [{"name", "action"}],
+        "left_out": [{"name", "why"}], "transition", "digest"}; the digest covers the requests and the model files."""
+        import contextlib
+        from . import altium365 as A, change_gate as CG, confirm as CF
+        lib_plan = self._librarian_dir(self._bom_path(bom)) / "plan.json"
+        with CG.publishing(lib_plan.parent) if lib_plan.is_file() else contextlib.nullcontext():
+            rules = self.rules()
+            url = self._a365_push_target(workspace_url, False, rules)
+            client = A.Nexar(_nexar_token())
+            if lib_plan.is_file():
+                CG.publish_guard(lib_plan, json.loads(lib_plan.read_text(encoding="utf-8")), "altium365", rules=rules)
+            items, policy, folder = self._a365_items(bom, rules)
+            odd = [i["name"] for i in items if not CF.askable(i["name"])]
+            rows, digest, _ = self._a365_rehearse(client, [i for i in items if i["name"] not in odd], url, rules, policy, folder)
+        sent = ("release", "new_revision", "update_parameters")
+        return {"workspace": url, "parts": [{"name": r["name"], "action": r["action"]} for r in rows if r["action"] in sent],
+                "left_out": [{"name": r["name"], "why": "already there and up to date" if r["action"] == "up_to_date" else
+                              str(r.get("detail") or r["action"])} for r in rows if r["action"] not in sent] +
+                            [{"name": n, "why": "its name holds a hidden character or is too long to show: correct it in the BOM"}
+                             for n in odd],
+                "transition": str((rules.get("change") or {}).get("a365_transition") or ""), "digest": digest}
+
+    def _a365_items(self, bom, rules):
+        """(items, sign-off policy, library folder or None) of a push."""
+        plan = self.altium365_plan(bom)
+        if plan["source"] != "librarian":
+            return plan["items"], None, None
+        from .approvals import load_policy        # the sign-off policy as it is now, not as at the last check
+        folder = self.inside(plan["plan"]).parent
+        return plan["items"], load_policy(folder), folder
+
+    def _a365_rehearse(self, client, items, url, rules, policy, folder):
+        """A push of items with nothing sent -> (its results, a hash of the requests it would send and the model files
+        of the parts it sends, {file: sha256})."""
+        import hashlib
+        from . import altium365 as A
+        sends = []
+        rows = A.push(items, client, url, policy=policy, rules=rules, folder=folder, rehearse=sends)
+        names = {r["name"] for r in rows if r["action"] in ("release", "new_revision", "update_parameters")}
+        files = {str((i.get(k) or {}).get("file") or "") for i in items if i["name"] in names for k in ("symbol", "footprint")}
+        shas = {f: hashlib.sha256(Path(f).read_bytes()).hexdigest() if Path(f).is_file() else None for f in files - {""}}
+        return rows, hashlib.sha256(json.dumps([url, sends, shas], sort_keys=True, default=str).encode("utf-8")).hexdigest(), shas
+
+    def _a365_push_target(self, workspace_url, dry_run, rules=None):
         """The workspace URL a push goes to. A real push (it creates components) is refused when the rules name no
         Altium 365 workspace, or name another one than workspace_url (compared as altium365.ws_target: host case and a
         trailing slash do not count). A dry run sends nothing and may name any workspace."""
         from .altium365 import ws_target
-        conf = str((self.rules().get("altium365") or {}).get("workspace") or "").strip()
+        conf = str(((rules or self.rules()).get("altium365") or {}).get("workspace") or "").strip()
         url = str(workspace_url or "").strip() or conf
         if dry_run:
             return url
@@ -1560,24 +1665,28 @@ class Workspace:
                              "workspace in the rules first. A dry run to any workspace is still allowed.")
         return url
 
-    def _altium365_push(self, bom, workspace_url, dry_run, lib_plan):
+    def _altium365_push(self, bom, workspace_url, dry_run, lib_plan, rules, agreed=None):
         from . import altium365 as A
         if not dry_run and lib_plan.is_file():        # change control: a hand edit since the last writer settles first
             from . import change_gate as CG
-            CG.publish_guard(lib_plan, json.loads(lib_plan.read_text(encoding="utf-8")), "altium365", rules=self.rules())
-        plan = self.altium365_plan(bom)
+            CG.publish_guard(lib_plan, json.loads(lib_plan.read_text(encoding="utf-8")), "altium365", rules=rules)
+        items, policy, folder = self._a365_items(bom, rules)
         client = None if dry_run else A.Nexar(_nexar_token())
-        policy = None
-        if plan["source"] == "librarian":             # the sign-off policy as it is now, not as at the last check
-            from .approvals import load_policy
-            policy = load_policy(self.inside(plan["plan"]).parent)
+        shas = None
+        if agreed is not None:
+            names = {x["name"] for x in agreed["parts"]}
+            items = [i for i in items if i["name"] in names]
+            _, now, shas = self._a365_rehearse(client, items, workspace_url, rules, policy, folder)
+            if now != agreed["digest"]:
+                raise ValueError("nothing was pushed: a part, a model file or a setting changed while the push started. "
+                                 "Call altium365_push again: the person is asked about the parts as they are now")
         import time
         t0 = time.time()
-        results = A.push(plan["items"], client, workspace_url or "https://<workspace>", dry_run=dry_run, policy=policy,
-                         rules=self.rules(),
-                         folder=self.inside(plan["plan"]).parent if plan["source"] == "librarian" else None)
-        if not dry_run and plan["source"] == "librarian":
-            A.record_push(self.inside(plan["plan"]).parent, t0, results)
+        results = A.push(items, client, workspace_url or "https://<workspace>", dry_run=dry_run, policy=policy,
+                         rules=rules, folder=folder, **({} if agreed is None else {
+                             "shas": shas, "on_send": agreed.get("on_send")}))
+        if not dry_run and folder:
+            A.record_push(folder, t0, results)
         out = self.root / "altium365" / f"push_{'dry_run_' if dry_run else ''}{self._key(self._bom_path(bom))}.json"
         out.write_text(json.dumps(results, indent=2), encoding="utf-8")
         return {"dry_run": dry_run, "results": results, "report": self.rel(out)}
@@ -1770,6 +1879,7 @@ class Workspace:
                              None if worst is None else round(worst, 4), self.rules(), key_set=bool(LL.key_for(inf["ep"])),
                              what=f"Rewording to the house style asks the model {len(bodies)} time(s)")
         q["requests"] = len(bodies)
+        q["names"] = [str(it["name"]) for it in items if not only or it["name"] in only]    # (what a yes over MCP is for)
         return q
 
     def apply_house_style(self, bom, ai=False, model=None, dry_run=True, part=None, approved_usd=None,
@@ -1906,10 +2016,12 @@ class Workspace:
         from . import parts_export as PE
         if fmt not in ("csv", "json", "xlsx"):
             raise ValueError(f"format must be csv, json or xlsx, not {str(fmt)[:20]!r}")
-        bom_path, plan_f, _ = self._plan(bom)
+        bom_path, plan_f, items = self._plan(bom)
         out = self.root / "reports" / f"parts_{self._key(bom_path)}.{fmt}"
         rows = PE.rows(plan_f, name, include_held, rules=self.rules_in_use(), previous=PE.previous_rows(out, fmt))
         out = PE.write(rows, out, fmt)
+        from . import ds_assistant as DA              # (the table can be given back as a BOM: its links keep their origin)
+        DA.mark_bom(out, any(i.get("bom_from") == "assistant" for i in items))
         return {"file": self.rel(out), "parts": len(rows), "columns": PE.COLUMNS}
 
     def kicad_dblib(self, bom, name="ecadlib", driver=None, include_held=False):

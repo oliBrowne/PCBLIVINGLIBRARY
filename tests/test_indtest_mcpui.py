@@ -88,12 +88,12 @@ def test_cut_answer_advises_only_arguments_the_tool_takes_and_library_parts_page
     assert not _mcp(ws, "librarian_run", {"bom": bom, "sources": ["standard"]})[0]
     for tool in ("library_parts", "altium365_plan"):
         err, txt = _mcp(ws, tool, {"bom": bom})
-        note = txt[txt.index("[cut:"):]
-        assert "offset and limit" in note and "summary_only" not in note and "smaller page" not in note, note
+        cut = json.loads(txt)["cut"]
+        assert cut["of"] == 12 and "offset" in cut["how"] and "summary_only" not in cut["how"], cut
     seen, off = [], 0
     while off is not None:
         err, txt = _mcp(ws, "library_parts", {"bom": bom, "offset": off, "limit": 2})
-        assert not err and "[cut:" not in txt, txt[-300:]
+        assert not err and "cut" not in json.loads(txt), txt[-300:]
         r = json.loads(txt)
         seen += [p["part"] for p in r["parts"]]
         off = r["page"]["next_offset"]
@@ -104,7 +104,7 @@ def test_cut_answer_advises_only_arguments_the_tool_takes_and_library_parts_page
     assert json.loads(txt)["parts"] == []
     ws.mcp_options = M.Options(wait=120, max_chars=200)
     err, txt = _mcp(ws, "workspace_info", {})
-    assert "cannot return less" in txt and "--max-chars" in txt, txt
+    assert "--max-chars" in json.loads(txt)["cut"]["how"], txt
 
 
 def _http(url, method, headers, body=None):
