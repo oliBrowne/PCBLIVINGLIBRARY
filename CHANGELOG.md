@@ -49,6 +49,8 @@ a minor release may change command-line options and file formats.
   datasheet's own land drawing prints other numbers. Vishay's IHLP-1616 was read with the 1.930 mm gap as the pad
   width; KiCad's land is within the comparison's tolerance of that, so the part was ready while its second read was
   still to come. It now waits.
+- KiCad's land for a part confirms a land read from the datasheet only when every pad is within 0.05 mm of it in place
+  and size. It was 0.15 mm, wide enough for a misread pad to pass.
 - A pin with no printed name, named by its number, no longer gets an active-low bar because a line of the drawing runs
   above the digits. An inductor's pin 1 became "1 with a bar", which counted as a real name and held the part.
 - A bar drawn over a pin name (active low) is no longer lost when the page draws the same bar again further along

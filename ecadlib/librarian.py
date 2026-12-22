@@ -5376,7 +5376,7 @@ def upright_fit(a, b):
                    for n, p in pa.items()) for turn in (1, -1))
 
 
-def grouped_lands_agree(read, kicad, groups):
+def grouped_lands_agree(read, kicad, groups, tol=None):
     """A KiCad land that numbers several pads alike (a tact switch's 1, 1, 2, 2: the pads one contact joins) against a
     read's land numbered pad by pad (1 to 4) -> (True, how) or (False, why). The same land when the copper is the same
     with the repeated numbers left aside: every pad (holes too) at the other's place and of its size within
@@ -5386,7 +5386,8 @@ def grouped_lands_agree(read, kicad, groups):
     KiCad number are exactly one of the read's own groups (groups: its same_net, the pads it says are joined), each
     read pad in no group standing alone. Each pad's hole is compared as lands_agree(holes=True) does (on both or on
     neither, within LAND_DRILL_TOL). A KiCad land with no number twice, an ambiguous fit (two pads in one place) or a
-    turn that pairs other pads: no agreement."""
+    turn that pairs other pads: no agreement. tol: a closer limit on the pads, asked last (the turns that fit are
+    looked for within the wide one, as every one of them counts)."""
     try:
         pa, pb = land_holes(read), land_holes(kicad)
     except Exception as e:
@@ -5446,6 +5447,8 @@ def grouped_lands_agree(read, kicad, groups):
     if bad:
         return False, (f"KiCad's pad numbers join other pads than the read's joined pads (turned {bad[0] * 90} "
                        "degrees)")
+    if tol and worst > tol:
+        return False, f"pads differ by {worst:.2f} mm"
     joined = "; ".join(",".join(sorted(g, key=lambda n: (len(n), n))) for g in sorted(want, key=lambda g: sorted(g))
                        if len(g) > 1)
     return True, (f"{len(A)} pads within {worst:.2f} mm, " + (f"{len(once)} of them by their own numbers, the others' "
@@ -5527,13 +5530,18 @@ def printed_series(text, word):
     return bool(word) and bool(re.search(r"(?<![A-Za-z0-9])" + re.escape(word) + r"\s+[Ss]eries\b", str(text or "")))
 
 
+READ_TOL = CC.PAD_TOL + 1e-6     # mm: how near each pad of KiCad's land must be when it is the only witness of a read
+
+
 def read_land_agrees(built, text, groups=None):
     """lands_agree with the holes compared too (a read's through-hole land is KiCad's only with KiCad's holes), and for
     a KiCad land that numbers the pads one contact joins alike (1, 1, 2, 2) grouped_lands_agree with the read's joined
-    pads (groups: read_joins) -> (True, how) or (False, why)."""
-    same, how = lands_agree(built, text, holes=True)
+    pads (groups: read_joins) -> (True, how) or (False, why). Every
+    pad must lie within READ_TOL: this agreement releases a land nothing else has checked, and KiCad's land 0.1 mm away is
+    a misread as easily as another drawing of the same part (stress test 2026-12-22)."""
+    same, how = lands_agree(built, text, holes=True, tol=READ_TOL)
     if not same and how == "other pad numbers" and groups:
-        got = grouped_lands_agree(built, text, groups)
+        got = grouped_lands_agree(built, text, groups, tol=READ_TOL)
         if got[0]:
             return got
     return same, how
@@ -5633,7 +5641,7 @@ def land_holes(text):
     return [list(p) + [o[3], o[4]] for p, o in zip(pads, out)]
 
 
-def lands_agree(a, b, holes=False):
+def lands_agree(a, b, holes=False, tol=None):
     """Two .kicad_mod texts give the same land: the same pad numbers, each pad's centre and size within LAND_POS_TOL /
     LAND_SIZE_TOL of the other's, after centring both on their pads and turning one by 0 / 90 / 180 / 270 degrees (a
     whole footprint turned is the same land), one pad for one: each pad is paired with the nearest pad of its number
@@ -5643,7 +5651,7 @@ def lands_agree(a, b, holes=False):
     -> (True, how) or (False, why). holes (the series check of a read's land,
     read_land_agrees; 2026-12-09): each pad's hole too, on both or on neither, its width and height (a slot's both
     sizes, turned with the land) within LAND_DRILL_TOL. The other callers (same_copper, measured_land,
-    kicad_land_confirmed) compare the copper only, as before."""
+    kicad_land_confirmed) compare the copper only, as before. tol: a closer limit for both, in mm."""
     from . import footprint_bench as B
     try:
         pa, pb = (land_holes(a), land_holes(b)) if holes else (B.numbers(a)["pads"], B.numbers(b)["pads"])
@@ -5681,7 +5689,7 @@ def lands_agree(a, b, holes=False):
             for q in (Bc[i], Bc[near]):               # the pad taken, and (as before) the nearest of its number
                 d = max(abs(q[1] - x), abs(q[2] - y))
                 s = max(abs(q[3] - w), abs(q[4] - h))
-                if d > LAND_POS_TOL or s > LAND_SIZE_TOL:
+                if d > (tol or LAND_POS_TOL) or s > (tol or LAND_SIZE_TOL):
                     ok = False
                 elif holes and not same_hole(q[5:7], (hw, hh)):
                     other_hole = other_hole or f"pad {n or '(hole)'}'s hole is not KiCad's ({_hole_text(hw, hh)} " \

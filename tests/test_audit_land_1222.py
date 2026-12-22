@@ -116,7 +116,7 @@ def test_kicads_near_land_does_not_answer_a_drawing_that_prints_another():
     """IHLP1616BZER2R2M11: the read took the printed gap for the pad width. KiCad's land lies within lands_agree's
     tolerance of the misread, and it released the part while its second read was still to come."""
     sheet, _, _ = land_sheet(2.5, 3.5, 3.7)           # pad length, pad width, gap (centres 6.2 apart)
-    near = coil(pad_length=2.6)
+    near = coil(pad_length=2.55)
     built_near, kicad = built(near), [("Inductor_SMD:L_ACME_XYZ73", built(coil()), "named after the MPN's series")]
     for spec, clash in ((near, True), (coil(), False)):
         rec = CC.land_printed({"data": sheet.pdf(), "part": "XYZ73-2R2M"}, {"spec": spec})
@@ -125,6 +125,22 @@ def test_kicads_near_land_does_not_answer_a_drawing_that_prints_another():
         assert bool(L.series_land_check(cc, built(spec), kicad)) is not clash, rec
     no_drawing = {"status": "self-checked", "checks": []}      # the lands do agree: only the drawing objects
     assert L.series_land_check(no_drawing, built_near, kicad)
+
+
+def test_kicads_land_confirms_a_read_only_within_the_narrow_limit():
+    """Nothing else may have looked at the read (a drawing that is a picture, a second read still to come), so a land
+    0.1 mm off KiCad's is a misread as likely as another drawing (stress test 2026-12-22: NRS4018, TPS61023)."""
+    cc, ref = {"status": "self-checked", "checks": []}, "Inductor_SMD:L_ACME_XYZ73"
+    kicad = [(ref, built(coil()), "named after the MPN's series")]
+    for off, near in (({}, True), ({"pad_width": 3.55}, True), ({"pad_center": 3.15}, True),
+                      ({"pad_width": 3.56}, False), ({"pad_length": 2.4}, False), ({"pad_center": 3.17}, False)):
+        assert bool(L.series_land_check(cc, built(coil(**off)), kicad)) is near, off
+        assert L.lands_agree(built(coil(**off)), built(coil()))[0], off     # (the wider limit other callers keep)
+    pads = lambda dx: ("(footprint x " + " ".join(f'(pad "{n}" smd rect (at {x} {y}) (size 1 0.6) (layers F.Cu))'
+                       for n, x, y in zip(dx, (-3, 3, -3, 3), (-1, -1, 1, 1))) + ")")
+    joined, read = [{"1", "2"}, {"3", "4"}], pads("1234")
+    assert L.read_land_agrees(read, pads("1122"), joined)[0]                # a switch: the pads one contact joins
+    assert not L.read_land_agrees(read.replace("(at 3 1)", "(at 3.2 1)"), pads("1122"), joined)[0]
 
 
 def test_check_pdf_agrees_with_the_drawings_land_only():
