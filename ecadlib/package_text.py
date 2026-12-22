@@ -14,6 +14,8 @@ One rule: what is not plainly said is open, and open stays held.
             family word and the same maker's code ('SOP (NS) | 16' and 'NS (SOP, 16) 10.2 mm x 7.8 mm'), or need not be
             said because KiCad has a single land of that family and lead count. Nothing is taken from elsewhere when the line
             holds a width word or a number of its own that was not read ('SOIC (D) wide', 'SOIC (D) - 14').
+  cells     text that comes out one cell to a line: which cell is this row's is not certain, so one unexplained word in any cell around
+            the number does the same (_strange_cell), before it or behind it, under a heading or none.
   strange   a row of this part's own with one word that nothing explains (_strange, _ROW_SAYS: its number, marking, quantity, packing,
             status, temperature) takes nothing from elsewhere: no size or lead count, no sibling's row, no document's one package.
             The word may be its package's name ('MMBT2907AMC-7 ZF VML0806 3000'); lists of such names are never complete.
@@ -169,11 +171,11 @@ _MAKERS_NAME = re.compile(r"(?<![\w/.-])(?:[A-Z]{3,5}-?\d{1,2}[A-Z]?|[A-Z]{1,5}-
 _ROW_SAYS = frozenset("""package packages packaged pkg packing packaging pack smd smt surface mount standard jedec aec industry in to of per and or
     a at available unit units pcs pc pieces ea qty quantity tape reel reels tube tubes tray trays bulk bag bags box boxes ammo rail stick cut dry
     t&r t/r tr small large level call ti active production prod preview obsolete nrnd new released full lifebuy status device devices product
-    products part parts number type ordering order marking mark code top bottom pin pins lead leads free pb lf green rohs halogen compliant exempt yes no
+    products part parts number type ordering order marking mark code top bottom pin pins lead leads free pb lf green rohs halogen halide compliant exempt yes no
     na n/a nipdau nipdauag sn sac snagcu matte tin gold ni pd au ag finish plating msl unlim year years hr hour hours temp temperature range
     commercial industrial extended automotive deg max min typ nom
     diode diodes rectifier rectifiers transistor transistors mosfet schottky npn pnp n-channel p-channel n-ch p-ch nmos pmos single dual quad
-    regulator converter amplifier switch each on from note notes example e.g ld plastic epoxy ordering information aec-q100 aec-q101""".split())
+    regulator converter amplifier switch common anode cathode each on from note notes example e.g ld plastic epoxy ordering information aec-q100 aec-q101""".split())
 _TEMPERATURE = re.compile(r"(?i)(?<![\w.])[-+\u00b1]?\s?\d{1,3}\s*(?:\u00b0|\u00ba|deg)?\s*C?\s*(?:to|~|\.\.+|/)\s*[-+]?\s?\d{2,3}\s*(?:(?:\u00b0|\u00ba|deg)\s*C?|C)?(?![\w.-])|"
                           r"(?<![\w.])[-+]\d{2,3}\s*(?:\u00b0|\u00ba)?\s*C?(?![\w.-])")
 _LEVEL = re.compile(r"(?i)(?<![\w-])(?:level|msl)[- ]?\d[a-c]?(?:-\d{3}C(?:-[\w ]+?)?)?(?=[\s,;|)]|\Z)(?:-?(?:unlim|\d+ ?(?:year|hour|hr)s?))?")
@@ -182,6 +184,7 @@ _QUANTITY = re.compile(r"(?<![\w.,/-])(?:\d{1,3}(?:[, ]\d{3})+|\d{2,3}00|\d{2}50
 _IN_A_REEL = re.compile(r"(?i)(?<=\d)\s*/?\s*(?=(?:tape|reel|tube|tray|bulk|ammo|box|bag|rail|units?|pcs)(?![a-z]))")
 _NOTED = re.compile(r"(?i)\(?(?<![a-z])notes?\s*\d{1,2}(?:\s*,\s*\d{1,2})*\)?")
 _MARK, _MARK_BESIDE, _COUNTING = (re.compile(x) for x in (r"[A-Z0-9]{1,4}", r"[A-Z0-9]{1,5}", r"\d[A-Z]"))      # (BESIDE: on a row that names its package)
+_MARK_CELL = re.compile(r"[A-Z0-9]{1,2}|(?![A-Z]{2}[A-Z\d]\Z)[A-Z0-9]{3}")      # ... in a cell of its own ('CPH5' under 'Marking' may be the package)
 # a package's drawing number beside its name ('TSSOP8 ... SOT505-2', 'CASE 948S', 'MO-187') and the body of those known: (leads, width, length)
 _DRAWING = re.compile(r"(?<![\w-])(?:SOT-?\d{2,4}-\d(?!\d)|SOT[1-9]\d{2,3}(?![\d-])|(?i:case)\s*(?:no\.?\s*)?\d{3,4}[A-Z]{0,2}(?![\w])|M[OS]-?\d{3}(?!\d)[A-Z-]*)")
 _DRAWN = {"SOT961": (8, 3.9, 4.9), "SOT1081": (14, 3.9, 8.65), "SOT1091": (16, 3.9, 9.9), "SOT1621": (16, 7.5, 10.3), "SOT1631": (20, 7.5, 12.8),
@@ -196,8 +199,16 @@ _COUNTED_PACKAGE = re.compile(rf"(?i)(?<![\w.\-/]){_N}[ -]?(?:pins?|leads?|leade
 _ORDERING = re.compile(r"(?i)\border(?:ing|able)|package (?:option|information)|part number|type number")
 _RELATED = re.compile(r"(?i)\s*related (?:parts|products|devices)\b")
 # a table's heading: a column for the part and one for its package, marking or quantity
-_COLUMNS = re.compile(r"(?i)(?=.*\b(?:parts?|devices?|types?|products?|numbers?|order)\b)(?=.*\b(?:package|case|outline|marking|quantity|qty|packing|shipping)\b)"
+_COLUMNS = re.compile(r"(?i)(?=.*\b(?:parts?|devices?|types?|products?|numbers?|order|models?|items?|p/n|mpn)\b)(?=.*\b(?:packages?|case|outline|marking|quantity|qty|packing|shipping|reel)\b)"
                       r"\W*(?:[\w/.#()-]+\W+){1,11}[\w/.#()-]+\W*\Z")
+_HEADING_CELL = re.compile(r"(?i)(?:(?:part|device|type|product|order(?:ing|able)?|model|item|package|case|outline|marking|quantity|qty|packing|shipping|reel|"
+                           r"p/n|mpn|number|no|code|status|name|top|per|size|pins?|temp(?:erature)?|range|spq|moq)s?[\s.:/()-]*){1,5}")
+# where a table ends: a section's title
+_SECTION = re.compile(r"(?i)\W*\d{1,2}\.[\d.]*\s+[a-z]{3}|other qualified versions|[\W\d]*(?:(?:general|product|key|main|typical|electrical|absolute|thermal|pin|functional|device)\s+)?(?:features?|descriptions?|applications?|"
+                      r"characteristics|ratings|summary|overview|introduction|contents|configurations?|pinout|disclaimer|maximum|symbol|parameter)\b")
+_FIGURE = re.compile(r"(?<![A-Za-z])(?:[PADS]?GND[A-Z]?|V(?:CC|DD|SS|IN|OUT|EE|BAT)|V(?:CEO|CBO|EBO|RRM|dc|DC)|(?i:top view|bottom view))(?![A-Za-z])|"
+                     r"\d\s?[\u00b5\u03bcunp]F\b|\([munp\u00b5\u03bc]?[FAVW]\)|= (?:Specific )?Device Code|(?<![\w])[A-Za-z][A-Za-z]?\s*=|^\W*[a-z]{2,4}-?\d{3,}")     # what a circuit, a pinout, a curve or a rating is labelled with
+_PIN_TABLE = re.compile(r"(?i)\W*(?:pins?\W*(?:descriptions?|functions?|names?|no\.?|numbers?)?(?:\W+(?:name|function|type|description))*|name\W+function.*)\W*\Z")
 _REEL_CODE = r"(?<=[A-Z0-9])[HE]\d{4}[A-Z]{2,4}\d?$"        # Infineon's tail (BSS84P + H6327 + XTSA2: datasheet.mentions_part)
 _NO_PART = re.compile(r"[HE]\d{4}\Z|DS\d{5,}|SL[A-Z]{2}\d\w+\Z|REV\d")   # ... in a cell of its own; a document's number
 _REEL_TAIL = re.compile(r"[RT](?:[EG]\d)?(?:\.[A-Z])?")
@@ -827,7 +838,7 @@ class Sheet:
         self.coded, self.families = defaultdict(list), defaultdict(set)
         self.strange, self.short, self.drawn, self.axial = [], set(), defaultdict(set), False
         self.pins = {_flat(m.group(1)) for t in texts for m in re.finditer(r"(?<![\w-])([A-Z][A-Z0-9/]{0,7})\s*\((?i:pins?)\s+\d", t)}      # 'SW (Pins 9, 10)'
-        mine_at = []
+        mine_at, self._often = [], None
         for i, t in enumerate(texts if self.text else (), 1):
             related, ordering = False, bool(_ORDERING.search(t))
             for m in _CODE_CELL.finditer(t):
@@ -895,7 +906,12 @@ class Sheet:
         if self.speaks(line) and not (re.search(r"\s\d[\d,]{2,}\b", line) or table and not _SHY & {w.lower() for w in words}) or \
                 {"a", "an", "the", "is", "are", "for", "and"} & set(_PACKED.sub(" ", line).split()):
             return ""
-        top = next((j for j in range(max(0, (head or 0) - 12), head or 0) if _ORDERING.search(lines[j]) or _COLUMNS.match(lines[j])), head)     # (cells below each other)
+        split = None
+        if not table and len(words) <= 12:              # a heading's cells below each other: 'Device' / 'Package' / 'Shipping'
+            split = next(((i, j) for j in range(k - 1, max(-1, k - 40), -1) if _HEADING_CELL.fullmatch(lines[j].strip()) for i in range(max(0, j - 5), j)
+                          if all(_HEADING_CELL.fullmatch(x.strip()) for x in lines[i:j]) and _COLUMNS.match(" ".join(x.strip() for x in lines[i:j + 1]))), None)
+            table = split is not None and any(self._printed(w) for w in words[:3])
+        top = split[0] if table and split else next((j for j in range(max(0, (head or 0) - 12), head or 0) if _ORDERING.search(lines[j]) or _COLUMNS.match(lines[j])), head)     # (cells below each other)
         above = lines[max(0, k - 40) if top is None else top:k]
         heading = next((j for j, x in enumerate(above) if self.prints(x)), len(above)) if table else 0
         above, columns = " ".join(above), " ".join(x for x in above[:heading] if not re.search(r"(?i)\border(?:ing|able) (?:and )?(?:package )?info", x))
@@ -905,14 +921,74 @@ class Sheet:
             # ('1B', '1E', '1F') are markings; '3L', '5L' are lead counts
             marks = _COUNTING if len({x[1] for y in lines[head:k + 60] for x in y.split() if _COUNTING.fullmatch(x)}) >= 4 else None
         odd = self._unexplained(line, got, above, marks)
-        if odd or got or not table:
-            return odd
-        for x in lines[k + 1:k + 3]:                   # a cell below the number: 'VML0806' alone on its line
-            if self.prints(x) or _read_line(x, self.diode) or len(x.split()) > (4 if re.match(r"\W*\d", x) else 2) or self._longer(x) or not re.search(r"\w", x):
-                break
-            if (odd := self._unexplained(x, (), above, marks)) and not re.search(r"(?i)www|\.com|^(?:rev|page|doc)", x):
+        return odd if odd or got else self._strange_cell(page, k, table, above, marks)
+
+    def _strange_cell(self, page, k, table, above, marks):
+        """A text layer may print a table one cell to a line, by rows or by columns, the package before the number or behind it, under a
+        heading or none: which cell is this row's is not known. So an unexplained word in any cell around the number counts, or "". The
+        cells up to the next part number are looked at, all of the block's when numbers stand below each other."""
+        lines = self.pages[page - 1]
+        if not table and (_FIGURE.search(lines[k]) or any(_flat(w) in self.pins for w in lines[k].split()) or any(_PIN_TABLE.match(x) for x in lines[max(0, k - 4):k])):
+            return ""                                  # (in a drawing, over a pin table's column)
+        header, cells = self._furniture(lines[k]), []
+        for step in (1, -1):
+            j, n, column = k + step, 0, False
+            while 0 <= j < len(lines) and n < (60 if column else 8):
+                x, j = re.sub(r"[\u2020\u2021*]", "", lines[j]).strip(), j + step
+                if not re.search(r"\w", x) or self.prints(x) and self._printed(x) and len(x.split()) == 1:
+                    continue
+                if header != self._furniture(x):       # (a page's header beside its text)
+                    if header:
+                        break
+                    continue
+                words = x.split()
+                if len(words) > 14 or len(words) > 3 and self.speaks(x) or _SECTION.match(x) or _FIGURE.search(x) or x.endswith(".") and len(x) > 6 or step < 0 and _HEADING_CELL.fullmatch(x):
+                    break
+                if _HEADING_CELL.fullmatch(x):         # ('Package' above its own column)
+                    continue
+                if self._longer(x) or self._sister(x):
+                    if n and not column:
+                        break
+                    column = True
+                n += 1
+                cells.append(x)
+        sold = table or any(re.fullmatch(r"\W*\d[\d, ]*(?:00|50)\b.*", x) and not re.search(r"[a-z]{2}", self._text(x)) or _PACKED.search(x) for x in cells)
+        marks = marks and (_MARK_CELL if marks is _MARK else marks)
+        for x in cells:
+            if x == str(page) and x in [y.strip() for y in lines[:TITLE] + lines[-TITLE:]]:
+                continue
+            got = _read_line(x, self.diode)            # its series' numbers ('SS32 THRU SS36'), the sheet's own ('29421f' of LTC2942-1), a tape's code
+            x = " ".join(w for w in re.sub(r"(?i)\btape (?:type|code)\W+\w+", "", x).split() if w.upper() not in ("THRU", "THROUGH") and
+                         not re.fullmatch(r"[-+]?\d+\.\d+|(?i:\d* ?ppm(?:/\W*C)?)", w) and
+                         not self._sister(w) and not _flat(w).startswith(tuple(self.forms)) and
+                         not (re.fullmatch(r"\d{4,}[a-z]{1,3}", w) and re.match(r"\d+", w).group() in self.flat))
+            x = _PAD_WORDS.sub(" ", x) if got else x
+            if re.search(r"(?i)www|\.com|^(?:rev|page|doc)", x):
+                continue
+            odd = self._unexplained(x, _read_line(x, self.diode), above, _MARK_CELL if got else marks)
+            # (with no sign of a table a word in small letters is a title's; a name has a digit or capitals)
+            if odd and (sold and len(x.split()) <= 4 or not self.speaks(x) and re.search(r"\d|[A-Z]{2}", odd)):
                 return odd
         return ""
+
+    def _furniture(self, line):
+        """Does a line stand on three pages or more: a header or footer?"""
+        if self._often is None:
+            self._often = defaultdict(int)
+            for p in self.pages:
+                for x in {y.strip() for y in p[:TITLE] + p[-TITLE:]}:
+                    self._often[x] += 1
+        return self._often.get(line.strip(), 0) >= 3
+
+    def _sister(self, line):
+        """Is a line one number of this part's series alone ('BC846B' for BC847B)?"""
+        base, got = self._base(), re.match(r"([A-Z]{2,})(\d{2,})", _flat(line))
+        if base and got and len(base.group()) > 3:     # 'BC850' of BC846, 'BAS16' of SBAS16
+            letters, digits = re.fullmatch(r"\d{0,2}([A-Z]+)(\d+)", base.group()).groups()
+            if len(got.group(2)) == len(digits) and got.group(2)[0] == digits[0] and len(letters) > 1 and \
+                    (letters.endswith(got.group(1)) or got.group(1).endswith(letters)):
+                return True
+        return bool(base and len(base.group()) > 3 and re.fullmatch(rf"[A-Z]{{0,4}}{re.escape(base.group()[:-1])}\d[A-Z0-9]*", _flat(line)))
 
     def _unexplained(self, text, got, above, marks):
         """The first word of a row (or cell) that is no number of this part's, quantity, packing, status, temperature or rating, nor a pin's
