@@ -1,6 +1,6 @@
 """Extreme test 2026-12-22: Windows and Mac file rules. Most pass on Linux; they are meant for the Windows and macOS
 CI jobs (names Windows reserves, names that differ only in case, CRLF files, a file another program holds, long paths)."""
-import contextlib, csv, io, json, os, sys, threading
+import contextlib, csv, io, json, os, sys, threading, unittest
 
 from tests.fixtures_lite import lite
 
@@ -82,7 +82,7 @@ def test_a_file_held_open_for_a_moment_is_still_replaced(tmp_path):
 def test_a_file_that_stays_open_leaves_the_old_one_whole(tmp_path):
     """Excel keeps the target open: the write fails with an error, the old file is whole, no temp file stays."""
     if sys.platform != "win32":                                     # elsewhere the rename goes through
-        return
+        raise unittest.SkipTest("Windows only")
     from ecadlib import fsutil as FS
     f = tmp_path / "ecadlib.xlsx"
     f.write_bytes(b"old")
