@@ -18,10 +18,13 @@ Per plan item, like `altium365 push`: `held` items (release_check) are left exac
 both models are `skipped`; a `ready` item is checked again here (release_check.publish_problems) and is `held` when
 its files fail the check; otherwise the row is `added`, `updated` (row fields or a model file changed) or
 `up_to_date`. A part that is not released now while an earlier run delivered its row is named with why it is held and
-how to release it or take it out (`held_in_library`): it can still be placed, and taking it out is the owner's decision. Row updates merge: columns added by hand in the sheet survive, plan values win, the plan's
-`cleared` fields are blanked. Rows and model files no longer in the plan are reported (`not_in_plan`) and only
-deleted with --prune, and only if this tool wrote them. Unchanged files are not rewritten. Model files written
-are read back with altium_lib's readers and must contain the Library Ref / Footprint Ref the row names.
+how to release it or take it out (`held_in_library`): it can still be placed, and taking it out is the owner's decision.
+Row updates merge: plan values win in ecadlib's columns, the plan's `cleared` fields are blanked, and what a person made in
+the workbook (sheets, notes, formulas, columns, also one whose name differs from ecadlib's only in case) stays: xlsx_edit
+changes the file in place. A dated copy is kept before anything ecadlib did not write is written over. Rows and model
+files no longer in the plan are reported (`not_in_plan`) and only deleted with --prune, and only if this tool wrote them.
+Unchanged files are not rewritten. Model files written are read back with altium_lib's readers and must contain the
+Library Ref / Footprint Ref the row names.
 
 An existing .DbLib/.SVNDbLib is updated, not replaced: settings made in Altium's DbLib editor are kept, missing
 tables and field maps are appended, and ConnectionString / SVNRepositoryURL are only rewritten when --win-dir /
