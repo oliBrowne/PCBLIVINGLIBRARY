@@ -737,6 +737,15 @@ def hand_land(errata, mine, spec, fields, body):
     return bool(S.only_maker_land(fields, S.maker_land(mine, dict(spec or {}, land=hl)), body))
 
 
+def edition_errata(errata, sha):
+    """The case's errata for a part read from the PDF `sha`: a hand-checked land that names its edition ("pdf_sha256")
+    is left out for any other PDF. Makers change a land between editions, so one edition's page can neither prove nor
+    contradict a read of another: that part stays unverified (AP1117-18, 2026-12-21: AP1117_R21.pdf was read, the
+    land was checked in Rev. 23-2)."""
+    of = ((errata or {}).get("land") or {}).get("pdf_sha256")
+    return {k: v for k, v in errata.items() if k != "land"} if of and of != sha else errata
+
+
 def other_source_land(src, sc, errata, mine):
     """A part built by another source (EasyEDA, the standard land) is right by the maker's land when its pads miss
     KiCad's only where the case's land checked by hand (errata "land") has them: the hand-checked land is the truth
@@ -1056,7 +1065,8 @@ def run(set_name="kicad-v1", out="out/eval/run", limit=None, model=None, record=
         ml = S.maker_land(mine, used.get("spec")) if src == "datasheet" else None
         body = S.body_evidence(used.get("spec"), ref_fp, S.drop_vias(ref)) if src == "datasheet" else None
         own_land = reads_own_land(sc, ml, body)
-        hand = hand_land(erratas.get(c["mpn"]), mine, used.get("spec"), sc["fields"], body) if own_land else None
+        read = edition_errata(erratas.get(c["mpn"]), (used.get("datasheet") or {}).get("sha256"))
+        hand = hand_land(read, mine, used.get("spec"), sc["fields"], body) if own_land else None
         ds_body = bool(not sc["pass"] and src == "datasheet" and S.datasheet_body(
             sc["fields"], S.drop_vias(mine) if mine else None, used.get("spec"), ref_fp, S.drop_vias(ref)))
         it_status = it.get("status") or ""

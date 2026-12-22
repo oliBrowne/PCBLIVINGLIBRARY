@@ -75,6 +75,13 @@ a minor release may change command-line options and file formats.
   runs, and neither the front page nor the README gives the internal test's 95 of 110 any more. The privacy page and
   PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in crash
   reports that only version 0.4.1 has.
+- **Benchmark scoring, not accuracy: four more lands were checked by hand against the maker's page.** UCC256301 (TI,
+  page 70), LTC7810 (Analog Devices, page 40), AP1117-18 (Diodes, page 11) and AL8860MP (Diodes, page 17) are built on
+  the land their maker prints, where KiCad's library has another. They were reported as "unverified" and now count as
+  right by the datasheet. ecadlib builds, holds and releases exactly what it did before, so a score with this change is
+  up to 4 parts higher than an older one for the same files: compare only scores made with the same errata. A checked
+  land can now name the datasheet edition it was read in; a part read from another edition stays unverified.
+
 - **The website's opening animation is 30 % shorter**: 6 screens of scrolling on a laptop, not 8.5. The first and last
   screen and the moves between the beats lost the most, the six steps about a fifth.
 
