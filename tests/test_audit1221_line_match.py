@@ -476,6 +476,8 @@ def test_an_lcsc_number_is_looked_up_on_a_line_with_its_own_description():
     assert _asked(_Shop(), value="100k", description="SMD resistor")["src_lcsc"] == ""                     # no number, no ask
     assert "10kΩ" in _asked(_Shop(None, {"C25804": "0603WAF1002T5E"}), value="100k", description="x", lcsc="C25804")["src_lcsc"]
     assert _asked(_Shop(None, {"C25804": "XYZ-1"}), value="100k", description="x", lcsc="C25804")["src_lcsc"] == ""
+    row = _asked(_Shop(None, {"C20917": "AO3400A"}), designator="Q1", mpn="AO3400A", value="AO3400A", description="x", lcsc="C20917")
+    assert row["src_lcsc"] == "AO3400A", row                                  # EasyEDA names the line's own part: compared
 
 
 def test_a_part_the_library_has_is_asked_about_too_and_a_list_of_makers_is_no_listing():

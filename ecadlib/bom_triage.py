@@ -2835,7 +2835,7 @@ def triage(lines, index, provs, http, shared=None):
                                                                # answer without CAD data (official APIs give none)
                     if r.found:
                         if not lcsc_says and isinstance(prov, P.EasyEDA) and r.lcsc and r.lcsc == P.lcsc_number(ln.get("lcsc")):
-                            lcsc_says = listing_text(r)        # no LCSC search answered for the number, EasyEDA did
+                            lcsc_says = listing_text(r) or (r.mpn if own else "")   # no LCSC search answered, EasyEDA did
                         if not desc and (r.extra or {}).get("description"):
                             desc, desc_from = r.extra["description"], prov.name
                         # that exact MPN's maker, only where the source says it is the only one: its list of makers
