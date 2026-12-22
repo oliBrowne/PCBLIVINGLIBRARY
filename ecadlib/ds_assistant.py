@@ -193,7 +193,7 @@ def _stem(s):
     return re.sub(r"[^A-Za-z0-9._-]+", "_", str(s or "part")).strip("._") or "part"
 
 
-KINDS = ("check-", "pins-")                           # a second read's and a pin drawing read's keys say what they are
+KINDS = ("check-", "pins-", "pads-")                  # a second read's, a pin drawing read's and a pad drawing look's keys
 
 
 def _names(job):
@@ -404,6 +404,13 @@ def request(base, job):
                "The earlier answer written here again, citing a page number that is another page here, is not taken "
                f"(it is set aside as {COPIED} and this read is asked for again). A value these pages do not print "
                "either still stays out: that answer is taken.", ""]
+    if str(job.get("key") or "").startswith("pads-"):       # ecadlib.drawing_read
+        md += ["## A separate look at the drawings", "",
+               "ecadlib compares the finished pads with these dimensions in code before the part is released. Copy them from "
+               "these pictures alone: do not open any other folder's answer.json or a built footprint, and do not copy numbers "
+               "from an earlier answer. If you read this part before in this conversation, have a fresh session or sub-agent "
+               "do this one. A difference holds the part for a person, which is safe; a copied number agrees with any "
+               "mistake.", ""]
     refused = refused_before(job)
     if refused:                                              # the checks' reasons, as a paid read's feedback turn gets them
         md += ["## Your earlier answer was refused", "",
@@ -789,13 +796,14 @@ def pending_line(base, job, d):
 
 def kind_of(name):
     """first | check (the cross-check's second read) | pins (a pin drawing read), from a request folder's name."""
-    return "check" if "-check-" in name else "pins" if "-pins-" in name else "first"
+    return "check" if "-check-" in name else "pins" if "-pins-" in name else "pads" if "-pads-" in name else "first"
 
 
 KIND_SAYS = {"first": "the datasheet read: package dimensions and pin list",
              "wider": "the datasheet read again with more pages, because the answer before fell short of the checks",
              "check": "the cross-check: a second, separate read of the same part, compared in code with the first read",
-             "pins": "a pin drawing read: the pinout drawing's pin numbers and names"}
+             "pins": "a pin drawing read: the pinout drawing's pin numbers and names",
+             "pads": "a separate look at the land and package drawings: the printed dimensions and what each one measures"}
 
 
 def find(base, rid, exact=False):

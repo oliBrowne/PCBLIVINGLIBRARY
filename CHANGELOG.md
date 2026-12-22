@@ -143,6 +143,19 @@ a minor release may change command-line options and file formats.
 - **The docs say what the code does.** README, docs/benchmark.md and docs/librarian.md give the release rule as it is (by
   default two agreeing reads of one datasheet by your own assistant can release a part, marked so in its review), what
   the 328 of 331 measures and what is only a note. The setup page says what checking a BOM sends and how to switch it off.
+- **Finished pads are compared with the maker's own drawing before a part is released.** This covers pads built from a
+  datasheet read and KiCad footprints that were picked by their name. A separate look at the datasheet's drawing pages,
+  which is not told what was built, copies the printed dimensions, and ecadlib compares them with the pads in code. Two
+  reads that made the same mistake used to agree with each other and release the part.
+  - Pads built from a read are released only when they are the maker's printed copper, or when every lead of the maker's
+    drawing lies on its pad and no printed land says otherwise. Otherwise the part waits.
+  - A KiCad footprint waits when a lead misses its pad, or when the number of pads or the thermal pad is not the maker's.
+    When there is nothing to compare, it is released as before with a warning that says so.
+  - A read whose pads were the only open question is released when the drawing says it is this part's and gives exactly
+    those pads.
+  - It costs one more AI look for each such part. `pad_drawing_check = "off"` under `[datasheet]` turns it off.
+  - Not covered: footprints from the built-in tables of standard packages, leads that go through the board, and which
+    pin is on which pad.
 
 ### Removed
 
