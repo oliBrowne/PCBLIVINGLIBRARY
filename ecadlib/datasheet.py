@@ -76,6 +76,7 @@ SETTINGS = {"model": MODEL, "effort": "high", "api_key_env": "ANTHROPIC_API_KEY"
             "cross_check": "auto", "cross_check_model": "",  # second source before a footprint is accepted: ecadlib.crosscheck
             "agreeing_reads": "release",          # your assistant's two agreeing reads: release, flagged | hold (crosscheck)
             "pin_drawing_check": "auto",          # a pinout drawn as a picture: ecadlib.pin_drawing
+            "pad_drawing_check": "auto",          # finished pads against the maker's drawing: ecadlib.drawing_check
             "folder": "",                                   # PDFs a person downloaded, <MPN>.pdf: tried before any link
             "archive": True,                                # no link gave a PDF: the Internet Archive's copy (ecadlib.ds_archive)
             "standard_land": "auto",                        # a read that identifies a standard package: off | auto | always

@@ -1,4 +1,5 @@
-"""A KiCad footprint taken by its name, held against the maker's own drawing before the part is released.
+"""A footprint held against the maker's own drawing before its part is released: one of KiCad's or the checked table's
+taken by its name (applies, judge), and one built from a datasheet read (from_read, judge_read).
 
 KiCad's symbol names a footprint, or the BOM or the part search names a package KiCad has one for, and until 2026-12-22
 that name was all that was looked at: the pads themselves were never compared with the datasheet (Oliver 2026-12-22: that
@@ -11,7 +12,11 @@ an answer means for the release:
   could not be shown to fit: held; nearer than that: released with a warning that names the difference;
 - nothing to compare (no key, no PDF, a datasheet that draws neither): released as before, with a warning that says the
   pads were not compared. KiCad's footprints were right on 89 of the 92 compared by hand, and a missing drawing is no
-  sign against one."""
+  sign against one.
+
+Pads built from a read have no such record: two reads that make the same mistake agree with each other (stress test
+2026-12-22: 34 of 98 wrong lands released that way). They are released only when the separate look at the drawing shows
+them: the maker's printed copper, or, where the maker prints none, every lead on its pad."""
 import re
 
 CHIP = re.compile(r"_(?:01005|0201|0402|0603|0805|1008|1206|1210|1808|1812|2010|2512)_\d{4}Metric")
@@ -29,6 +34,28 @@ def applies(st):
         return False
     lib, _, name = src[len("kicad:"):].rpartition(":")
     return lib not in NO_PART and not CHIP.search(name)
+
+
+def from_read(st):
+    """Were this part's pads built from the numbers of a datasheet read (and is nothing else holding it)?"""
+    return str((st.get("footprint") or {}).get("source") or "").startswith("datasheet:") and bool(st.get("symbol")) \
+        and not st.get("verify")
+
+
+def judge_read(verdict):
+    """drawing_check.verdict's answer for pads built from a read -> (HELD | FITS, what to say)."""
+    v = verdict or {}
+    s, why = v.get("status"), "; ".join(str(w) for w in v.get("why") or ())[:300]
+    page = f" (datasheet page {v['page']})" if v.get("page") else ""
+    if s == "maker":
+        return FITS, f"the pads built from the read are the maker's printed land, by a separate look at the drawing{page}"
+    if s == "leads" and v.get("land") != "differs":
+        return FITS, f"every lead of the maker's drawing lies on the pads built from the read, by a separate look at it{page}"
+    if s == "waiting":
+        return HELD, f"footprint: the pads built from the read are not yet compared with the maker's drawing: {why}"
+    if s == "differs" or v.get("land") == "differs":
+        return HELD, f"footprint: the pads built from the read do not fit the maker's drawing{page}: {why or 'its pads differ'}"
+    return HELD, f"footprint: the pads built from the read could not be shown to be the maker's: {why or 'no drawing'}"
 
 
 def judge(verdict, land):
