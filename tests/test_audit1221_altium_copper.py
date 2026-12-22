@@ -371,6 +371,67 @@ def test_a_polarised_symbol_with_its_pins_in_each_others_place_is_held(tmp_path)
     assert _decided(ch) == "hold" and "pins 2 (E) and 3 (C) changed places" in ch[0]["text"], ch
 
 
+_LINE = '(polyline (pts %s) (stroke (width 0.3) (type default)) (fill (type none)))'
+_drawn = lambda *lines: " ".join(_LINE % " ".join(f"(xy {x} {y})" for x, y in line) for line in lines)
+_TRIANGLE = _drawn([(-5.08, 5.08), (5.08, 0), (-5.08, -5.08), (-5.08, 5.08)])
+
+
+def _drawn_change(tmp_path, *units):
+    """Changes between two symbols given as units [(drawing, {pin number: (name, x, y, angle)})], through their .SchLib files."""
+    from ecadlib import change_diff as CD, fingerprint as FP
+    got = []
+    for n, sym in enumerate(units):
+        text = '(symbol "S" (in_bom yes) (on_board yes) (property "Reference" "U" (at 0 0 0)) (property "Value" "S" (at 0 0 0))'
+        for u, (art, pins) in enumerate(sym, 1):
+            text += f'(symbol "S_{u}_1" {art} ' + " ".join(f'(pin passive line (at {x} {y} {r}) (length 2.54) (name "{name}") (number "{num}"))'
+                                                            for num, (name, x, y, r) in pins.items()) + ")"
+        f = AL.write_schlib(tmp_path / f"{n}.SchLib", [K.convert_symbol([sexpr.parse(text + ")")], notes=[])])
+        got.append(FP.of_item({"name": "P", "symbol": {"ref": "S", "file": str(f)}, "parameters": []}, tmp_path))
+    return CD.diff(*got)
+
+
+@lite
+def test_pins_that_go_round_among_themselves_are_held(tmp_path):
+    left, top, low = (-7.62, 0, 0), (2.54, 7.62, 270), (2.54, -7.62, 90)
+    bjt = _drawn([(0, 2.54), (0, -2.54)], [(0, 1), (2.54, 2.54)], [(0, -1), (2.54, -2.54)])
+    tr = lambda b, e, c: [(bjt, {"1": ("B", *b), "2": ("E", *e), "3": ("C", *c)})]
+    for now in ((top, left, low), (low, top, left)):                           # base, emitter and collector moved round, either way
+        ch = _drawn_change(tmp_path, tr(left, low, top), tr(*now))
+        assert _decided(ch) == "hold" and [c["text"] for c in ch if "pins 1 (B), 2 (E) and 3 (C) changed places" in c["text"]], ch
+    ch = _drawn_change(tmp_path, tr(left, low, top), tr(left, top, (7.62, 0, 180)))      # no ring: one end has no wire now
+    assert _decided(ch) == "warn" and "pin end moved: pins 2, 3" in ch[0]["text"], ch
+
+
+@lite
+def test_drawn_pins_without_names_are_told_apart_by_the_drawing(tmp_path):
+    """A crystal with its case on pins 2 and 4 is another part than one with it on 2 and 3; turned round as a whole it is the same."""
+    west, north, east, south = (-7.62, 0, 0), (0, 7.62, 270), (7.62, 0, 180), (0, -7.62, 90)
+    xtal = _drawn([(-1, 2), (-1, -2)], [(1, 2), (1, -2)], [(-2, 3), (2, 3)], [(-2, -3), (2, -3)])
+    four = lambda *at, names=("1", "2", "3", "4"): [(xtal, {str(k): (names[k - 1], *a) for k, a in enumerate(at, 1)})]
+    old = four(west, north, east, south)
+    ch = _drawn_change(tmp_path, old, four(west, north, south, east))
+    assert _decided(ch) == "hold" and "pins 3 and 4 changed places" in ch[0]["text"], ch
+    ch = _drawn_change(tmp_path, old, four(east, north, west, south))
+    assert _decided(ch) == "warn" and "pin end moved: pins 1, 3" in ch[0]["text"], ch
+    ch = _drawn_change(tmp_path, four(west, north, east, south, names="AGBG"), four(west, south, east, north, names="AGBG"))      # two pins of one signal
+    assert _decided(ch) == "warn" and "pin end moved: pins 2, 4" in ch[0]["text"], ch
+
+
+@lite
+def test_a_drawn_symbol_whose_units_or_power_pins_move_is_held_not_a_crash(tmp_path):
+    out, plus, minus = (7.62, 0, 180), (-7.62, 2.54, 0), (-7.62, -2.54, 0)
+    amp = lambda *rows: [(_TRIANGLE, {o: ("", *out), p: ("+", *plus), m: ("-", *minus)}) for o, p, m in rows] \
+        + [("", {"4": ("V+", 0, 7.62, 270), "11": ("V-", 0, -7.62, 90)})]
+    a, b, c, d = ("1", "3", "2"), ("7", "5", "6"), ("8", "10", "9"), ("14", "12", "13")
+    ch = _drawn_change(tmp_path, amp(a, b, c, d), amp(b, c, a, d))
+    assert _decided(ch) == "hold" and any("moved from unit 1 to unit 3" in c["text"] for c in ch), ch
+    apart = [(_TRIANGLE, {"1": ("A", *plus), "2": ("B", *minus), "3": ("Y", *out)}), ("", {"5": ("VCC", 0, 7.62, 270), "4": ("GND", 0, -7.62, 90)})]
+    one = [(_TRIANGLE, {"1": ("A", -7.62, 5.08, 0), "2": ("B", -7.62, 0, 0), "3": ("Y", 7.62, 2.54, 180), "5": ("VCC", *plus), "4": ("GND", *minus)})]
+    for x, y in ((apart, one), (one, apart)):
+        ch = _drawn_change(tmp_path, x, y)
+        assert _decided(ch) == "hold" and any("pin 5 (VCC) moved from unit" in c["text"] for c in ch), ch
+
+
 @lite
 def test_a_named_pair_in_a_box_is_held_and_a_box_laid_out_again_only_warns(tmp_path):
     box = lambda *names: AL.ic_symbol("U", [{"num": str(k), "name": n, "type": "passive", "side": "left" if k % 2 else "right"}

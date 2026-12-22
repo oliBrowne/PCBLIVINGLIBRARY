@@ -413,13 +413,14 @@ def _symbol(o, n, out):
         if a.get("shape") != b.get("shape"):
             art.append(c)
     _stacked(so, sn, out)
-    for c, d in _traded(pairs, so, len(po) == len(pn) == 2):
-        named = [f"{x} ({po[x]['raw']})" if _own_name(x, po[x]) else x for x in (c, d)]
-        _chg(out, "electrical", "symbol", "pin ends", [c, d], [d, c],
-             f"pins {named[0]} and {named[1]} changed places: the drawing and the wires of placed schematics now meet the other pin")
+    for ring in _traded(pairs, so, len(po) == len(pn) == 2):
+        named = [f"{x} ({po[x]['raw']})" if _own_name(x, po[x]) else x for x in ring]
+        _chg(out, "electrical", "symbol", "pin ends", None, ring,
+             f"pins {', '.join(named[:-1])} and {named[-1]} changed places: the drawing and the wires of placed schematics now meet "
+             + ("the other pin" if len(ring) == 2 else "another pin"))
         # kicad_export.released_differs: another drawing (or a box, each name beside its pin) is right in itself; the
         out[-1]["drawing"] = _boxed(so) or so.get("art") != sn.get("art")      # same one with the pins moved is not
-        ends = [e for e in ends if e not in (c, d)]
+        ends = [e for e in ends if e not in ring]
     ends = list(dict.fromkeys(ends))
     moved, art = [c for c in dict.fromkeys(moved) if c not in ends], list(dict.fromkeys(art))
     if ends:
@@ -455,43 +456,60 @@ def _own_name(c, x):
 
 
 def _traded(pairs, so, two):
-    """[(pin, pin)] that took each other's place where the drawing says which is which: a diode or a capacitor with a
-    plus sign now stands the other way round, a transistor's emitter is its collector, and the wires of placed schematics meet the
-    other pin. Looked for in a two-pin symbol (each pin ends on the other's side now) and in a drawn one (each ends where the
-    other did). In a box of more pins every name stands beside its pin, so a new order is a new layout (pin end moved). Two
-    pins nobody can tell apart (a resistor: no name but the number, a drawing that is the same turned round) do not count."""
+    """[[pin, pin, ...]] that took each other's places where the drawing says which is which: a diode or a capacitor with a
+    plus sign now stands the other way round, a transistor's emitter is its collector, its three pins moved round, and the wires of
+    placed schematics meet another pin. Looked for in a two-pin symbol (each pin ends on the other's side now) and in a drawn one
+    (each ends where another did). In a box of more pins every name stands beside its pin, so a new order is a new layout (pin end
+    moved). Pins nobody can tell apart (a resistor: no name but the number, a drawing that is the same turned round) do not count."""
     key = lambda x: (x.get("unit") or 0, x.get("style") or 1, *x["end"])
     ok = [(c, a, b) for c, a, b, _ in pairs if a.get("end") and b.get("end") and a["name"] == b["name"]]
     if two and len(ok) == 2 and key(ok[0][1])[:2] == key(ok[1][1])[:2]:
         (c, a, b), (d, p, q) = ok
         turned = sum((p["end"][k] - a["end"][k]) * (q["end"][k] - b["end"][k]) for k in (0, 1)) < 0
-        told = _own_name(c, a) != _own_name(d, p) or not _same_turned(so.get("art") or (), a["end"], p["end"])
-        return [(c, d)] if turned and told else []
+        return [[c, d]] if turned and _told(so, [(c, a), (d, p)]) else []
     if _boxed(so):
         return []
-    was, now = {key(a): (c, a) for c, a, _ in ok}, {(c, *key(b)[:2]): key(b) for c, _, b in ok}
-    out = []
+    took = {}                                  # a place -> the places its pins stand in now
+    for _, a, b in ok:
+        took.setdefault(key(a), set()).add(key(b))
+
+    def onward(at):
+        seen, todo = set(), [at]
+        while todo:
+            new = took.get(todo.pop(), set()) - seen
+            seen |= new
+            todo += new
+        return seen
+    rings = {}                                 # places whose pins go round among them -> those pins
     for c, a, b in ok:
-        d, p = was.get(key(b)) or (c, a)
-        if _natkey(c) < _natkey(d) and now[(d, *key(a)[:2])] == key(a) and _own_name(c, a) != _own_name(d, p):
-            out.append((c, d))
-    return list(dict.fromkeys(out))
+        if key(a) != key(b) and key(a) in onward(key(b)):
+            rings.setdefault(frozenset(x for x in onward(key(a)) if key(a) in onward(x)), []).append((c, a))
+    return [sorted(dict.fromkeys(c for c, _ in ring), key=_natkey) for ring in rings.values()
+            if _told(so, ring, [(c, a, b) for c, a, b in ok if key(a)[:2] == key(ring[0][1])[:2]])]
 
 
-def _same_turned(art, a, b):
+def _told(so, ring, pins=()):
+    """The pins [(number, pin)] can be told apart: by their names or, when they have none, by the drawing (pins: all that must have
+    gone along, for the whole symbol turned round to be the same part)."""
+    names, (_, a), (_, b) = {_own_name(c, x) for c, x in ring}, ring[0], ring[-1]
+    art = [g for g in so.get("art") or () if g[1] in (0, -1, None, a.get("unit") or 0)]
+    return len(names) > 1 or names == {""} and not _same_turned(art, a["end"], b["end"], pins)
+
+
+def _same_turned(art, a, b, pins=()):
     """The drawing is the same with the ends a and b in each other's place: turned half round, or mirrored."""
     mx, my, size = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, math.hypot(b[0] - a[0], b[1] - a[1]) or 1
     ux, uy = (b[0] - a[0]) / size, (b[1] - a[1]) / size
 
-    def shapes(along, across):
+    def shapes(along, across, which=1):
         got = []
-        for kind, unit, style, pts, *rest in art:
+        for kind, unit, style, pts, *rest in [*art, *(("pin", 0, 0, [p[which]["end"]], p[0]) for p in pins)]:
             q = [(round(along * ((x - mx) * ux + (y - my) * uy) / 0.03), round(across * ((y - my) * ux - (x - mx) * uy) / 0.03)) for x, y in pts]
             if kind in ("rectangle", "round_rect") and q:
                 q = [tuple(map(min, zip(*q))), tuple(map(max, zip(*q)))]
             got.append(repr((kind, unit, style, sorted(set(q)), rest)))      # (a closed line names its first point twice)
         return sorted(got)
-    return shapes(1, 1) in (shapes(-1, -1), shapes(-1, 1))
+    return shapes(1, 1, 2) in (shapes(-1, -1), shapes(-1, 1))
 
 
 def _new_views(po, pn, out):
