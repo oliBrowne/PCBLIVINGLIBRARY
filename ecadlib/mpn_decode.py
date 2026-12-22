@@ -412,13 +412,15 @@ def bead_clash(line):
 
 
 def order_code_clash(line):
-    """Why a part number in a cell the reader takes for no part number (a distributor's order code in a 'Digikey PN'
-    column, the symbol's name) contradicts a line with no readable number of its own: the maker's code reads as another value than the Value or another
-    size than the footprint. '' when it agrees or no code reads it (the owner's decision: bom_triage.HOLD_ORDER_CODES;
-    audit 2026-12-21, BOM-16 / P7: RMCF0805JT10K0CT-ND beside a 47R on R_0603)."""
+    """Why a part number the codes do not read as it stands (a distributor's order code in a 'Digikey PN' column or in
+    the MPN cell, the symbol's name) contradicts its line: without the distributor's ending or prefix the maker's code
+    reads as another value than the Value, another size than the footprint or a worse part than the line asks for. ''
+    when it agrees or no code reads it (the owner's decision: bom_triage.HOLD_ORDER_CODES; audit 2026-12-21, BOM-16 /
+    P7: RMCF0805JT10K0CT-ND beside a 47R on R_0603)."""
     from . import bom_triage as T, stdparts as SP
     value, land = str(line.get("value") or "").strip(), str(line.get("footprint") or "").strip()
-    for head, cell in [*T.other_cells(line).items(), ("LibRef", str(line.get("libref") or ""))]:
+    own = str(line.get("digikey") or line.get("mpn") or "")             # (read_bom moves a '...-ND' out of the MPN)
+    for head, cell in [("MPN", own), *T.other_cells(line).items(), ("LibRef", str(line.get("libref") or ""))]:
         for tok in T._PN_SPLIT.split(cell):
             core = re.sub(r"(?i)(?:CT|TR|DKR|-\d)?-ND$", "", tok)                              # DigiKey's ending
             d = decode(core) or decode(re.sub(r"^\d{2,3}-", "", core))                         # Mouser's 603-...
@@ -433,6 +435,9 @@ def order_code_clash(line):
             if says:
                 return (f"the cell under {head!r} holds {tok}, which is {' and '.join(says)} by its {d['series']} code: one "
                         "of the two is wrong; fix the BOM line")
+            worse = worse_than_line(line, d, d["kind"], f"{tok} under {head!r}, by its {d['series']} code,")
+            if worse:
+                return worse
     return ""
 
 

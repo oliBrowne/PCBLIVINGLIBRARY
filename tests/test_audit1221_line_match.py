@@ -376,6 +376,24 @@ def test_a_contradicting_order_code_holds_in_the_whole_run(tmp_path):
     _ready(got["4k7"])
 
 
+def test_an_order_code_in_the_part_number_cell_is_compared_too():
+    for ln in (dict(digikey="RMCF0603JT10K0CT-ND"), dict(mpn="603-RC0603JR-0710KL"), dict(other_cells="Mouser Part Number: 603-RC0603JR-0710KL")):
+        assert "10kΩ, not 47R" in _hold(designator="R1", value="47R", footprint=R6, **ln), ln
+        assert "an 0603, not the 0805" in _hold(designator="R1", value="10k", footprint="Resistor_SMD:R_0805_2012Metric", **ln), ln
+        assert "asks for 1% tolerance" in _hold(designator="R1", value="10k 1%", footprint=R6, **ln), ln
+        assert not _hold(designator="R1", value="10k", footprint=R6, **ln) and not _hold(designator="R1", value="10k 5%", footprint=R6, **ln), ln
+    for ln in (dict(digikey="311-10.0KHRCT-ND"), dict(digikey="WM15144-ND"), dict(mpn="302-S101")):       # no maker's code reads it
+        assert not _hold(designator="R1", value="47R", footprint=R6, **ln), ln
+
+
+@lite
+def test_a_digikey_number_of_another_value_holds_in_the_whole_run(tmp_path):
+    items = _run(tmp_path, [{"Designator": d, "Value": v, "Footprint": R6, "MPN": m, "Description": "Resistor"} for d, v, m in (
+        ("R1", "47R", "RMCF0603JT10K0CT-ND"), ("R2", "22k", "RMCF0603JT22K0CT-ND"))])
+    _held(items["47R"], "RMCF0603JT10K0CT-ND", "10kΩ, not 47R")
+    _ready(items["22k"])
+
+
 # ------------------------------------------------------------------------------ BOM-11: a bare number on a capacitor
 
 def _clash(folder, value, description="", mpn="", found=""):
