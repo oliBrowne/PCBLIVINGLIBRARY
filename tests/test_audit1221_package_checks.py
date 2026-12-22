@@ -496,6 +496,67 @@ def test_a_part_whose_listing_refuses_the_plain_land_is_never_released(tmp_path)
             assert ready is (i > 3), (mpn, cell, it["source"], it["hold_reasons"])
 
 
+def test_a_listing_that_refuses_the_plain_land_is_compared_with_every_land_of_two_pads():
+    # whatever library the land is from, and also when the BOM names no package (its part number gave the size)
+    refused = ("2512 (6332 Metric), 4 PC Pad", "RES 0.01 OHM 1% 1W 2512"), ("", "RES ARRAY 4 RES 10K OHM 2512"), \
+        ("Wide 2512 (6332 Metric), 1225", "RES 0.01 OHM 1% 1W 2512")
+    for case, words in refused:
+        row = {"src_package_refused": case, "src_description": words}
+        for land in ("local:mylib:R2512", "local:mylib:RES_2512", "local:saved:R_2512_6332Metric_Pad1.40x3.35mm_HandSolder", "spec:R_2512_6332Metric",
+                     "kicad:Resistor_SMD:R_2512_6332Metric", "standard:Resistor_SMD:R_2512_6332Metric"):
+            said = _notes(land, "Resistors", "R", "XQ2512", "Maker", row=row)
+            assert len(said) == 1 and "names a part that is not the plain two-pad one" in said[0] and (case or words) in said[0], (land, said)
+        # an array's or a sense resistor's own land may be named by its size alone: its pads say it
+        item, st = _item("XQ2512", "Maker", "Resistors"), {"footprint": {"source": "local:mylib:RES_2512", "pads": 4}, "kind": "R", "verify": []}
+        assert L.line_clashes(st, item, {"mpn": "XQ2512"}, row, "R") == []
+    for land, words in (("SMA", "BRIDGE RECT 1PHASE 100V 1A SMA"), ("SOD123", "DIODE ARRAY SCHOTTKY 30V SOD123")):
+        for src in (f"local:mylib:{land}", {"SMA": "kicad:Diode_SMD:D_SMA", "SOD123": "standard:Diode_SMD:D_SOD-123"}[land]):
+            assert any("not the plain two-pad one" in v for v in _notes(src, "Diodes", None, "XQ1", row={"src_description": words})), src
+    for land, folder, kind, row in (
+            ("local:mylib:R2512", "Resistors", "R", {"src_package": "2512 (6332 Metric)", "src_description": "RES 0.01 OHM 1% 1W 2512"}),
+            ("kicad:Inductor_SMD:L_Wuerth_WE-PD-Typ-LS_1210", "Inductors", "L", {"src_package_refused": "Nonstandard", "src_description": "FIXED IND 10UH 1.5A SMD"}),
+            ("local:mylib:TO220-2", "Diodes", None, {"src_package_refused": "TO-220-2 Full Pack, Isolated Tab", "src_description": "DIODE GEN PURP 600V 8A"}),
+            ("local:mylib:SOT23", "Diodes", None, {"src_package": "TO-236-3, SC-59, SOT-23-3", "src_description": "DIODE ARRAY SCHOTTKY 30V SOT23"}),
+            ("local:mylib:SMA", "Diodes", None, {"src_package": "DO-214AC, SMA", "src_description": "DIODE SCHOTTKY 40V 1A SMA"})):
+        assert _notes(land, folder, kind, "XQ1", row=row) == [], (land, row)
+
+
+@lite
+def test_an_array_or_a_four_terminal_part_on_ones_own_two_pad_land_is_held(tmp_path):
+    from ecadlib import messages as M
+    lib = _own_library(tmp_path / "own", R2512="R_2512_6332Metric", R1206="R_1206_3216Metric")
+    kelvin = {"src_package_refused": "2512 (6332 Metric), 4 PC Pad", "src_description": "RES 0.01 OHM 1% 1W 2512"}
+    array = {"src_package_refused": "1206 (3216 Metric), Convex", "src_description": "RES ARRAY 4 RES 10K OHM 1206"}
+    plain = {"src_package": "1206 (3216 Metric)", "src_description": "RES 10K OHM 1% 1/4W 1206"}
+    got = _own_run(tmp_path / "run", lib, [("R1", "R2512", "XQ201", "RES 0.01 2512"), ("R2", "R1206", "XQ202", "RES 10K"), ("R3", "R1206", "XQ203", "RES 10K"),
+                                          ("R4", "R2512", "XQ204", "RES 0.01 2512")], listed={"XQ201": kelvin, "XQ202": array, "XQ203": plain})
+    for mpn, ready in (("XQ201", False), ("XQ202", False), ("XQ203", True), ("XQ204", True)):
+        it = got[mpn]
+        assert it["source"]["footprint"].startswith("local:saved:"), it["source"]
+        assert (it["status"] == "ready") is ready, (mpn, it["hold_reasons"])
+        assert ready or [M.explain(h)["code"] for h in it["hold_reasons"]] == ["librarian.source_package_clash"], (mpn, it["hold_reasons"])
+
+
+@lite
+def test_a_part_number_alone_never_releases_a_land_its_listing_refuses(tmp_path):
+    # no footprint on the BOM: the part number says 0805, the listing says that its terminals are on the long sides
+    for i, (package, ready) in enumerate((("Wide 0805 (2012 Metric), 0508", False), ("1206 (3216 Metric), 0612", False), ("0805 (2012 Metric)", True))):
+        it = _bom_run(tmp_path / str(i), "R1,1,10k,,Yageo,RC0805FR-0710KL,RES,", package, "RES 10K OHM 1% 1/8W", "Yageo")
+        assert it["source"]["footprint"] == "standard:Resistor_SMD:R_0805_2012Metric", it["source"]
+        assert (it["status"] == "ready") is ready, (package, it["hold_reasons"])
+
+
+def test_a_can_or_box_named_by_its_measurements_stays_confirmed():
+    # 'Radial, Can' is where DigiKey files every can: refused as a chip's or an outline's case, no word against the can's own land
+    can = 'mounting=Surface Mount | case=Radial, Can - SMD | size=0.248" Dia (6.30mm) | height=0.303" (7.70mm) | land=0.260" L x 0.260" W (6.60mm x 6.60mm)'
+    row = {"src_package_refused": "Radial, Can - SMD", "src_package_from": "digikey", "src_dims": can, "src_description": "CAP ALUM 100UF 20% 16V SMD"}
+    assert L._search_confirms(row, "CP_Elec_6.3x7.7", False, "CP") and not L._search_confirms(row, "CP_Elec_8x10", False, "CP")
+    st = {"footprint": {"source": "kicad:Capacitor_SMD:CP_Elec_6.3x7.7"}, "symbol": {"source": "kicad:Device:C_Polarized"}, "kind": "CP", "verify": []}
+    ln = {"footprint": "CP_Elec_6.3x7.7", "mpn": "XQ16V100"}
+    assert L.package_unconfirmed(st, _item("XQ16V100", "Maker", "Capacitors"), ln, row, "CP") is None
+    assert "only this BOM says" in L.package_unconfirmed(st, _item("XQ16V100", "Maker", "Capacitors"), ln, dict(row, src_dims=""), "CP")
+
+
 # ------------------------------------------------------------------ P3: KiCad's one SMA land for a whole diode series
 
 SERIES = "KiCad draws Diode:SS34 and its whole series on this one land"

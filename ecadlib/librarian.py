@@ -1321,6 +1321,8 @@ def package_clash(st, item, ln, row, kind):
         texts.append((f"datasheet's ordering table (page {order.get('page')})", order["package"]))
     chip = SP.chip_size(built, strict=True) if built else None
     if chip and not str(chip).startswith("conflict"):        # a chip land: the part search's size words too
+        if not read and not SP.MAKER_LAND.match(built) and (other := _search_refuses(row, built)) and _two_pads(fp):
+            return f"footprint: the land built is {built} but the {other}: check which package the part has"
         for w, t in texts:
             if not w.startswith("part search") and not (read and w == "BOM footprint"):
                 continue                                      # (the BOM's own texts: chip_size_clash)
@@ -1349,6 +1351,10 @@ def package_clash(st, item, ln, row, kind):
         kind = "D" if diode else "Q"
     if read:
         return _read_clash(read, texts, order, diode, kind)
+    # (its case text is not asked: a 'TO-220-2 Full Pack' has the pads of the plain one)
+    other = next((o for n in sorted(lands) if (o := _search_refuses({"src_description": row.get("src_description")}, n))), "")
+    if other and _two_pads(fp):
+        return f"footprint: the land built is {built} but the {other}: check which package the part has"
     for w, t in texts:
         if w == "BOM value" and not re.search(r"[A-Za-z]{2}", t):
             continue
@@ -1545,13 +1551,16 @@ def easyeda_case(row):
 
 
 def _search_refuses(row, built):
-    """True when the part search's listing of this very part says it is not the plain part the land is for: its case
+    """Says when the part search's listing of this very part says it is not the plain part the land is for: its case
     text was refused ('1206 (3216 Metric), 4 PC Pad'; never the same as a listing with no case text, whose description
     may name the size), or its description is an array's, a 4-terminal resistor's, a feed-through capacitor's, a
-    two-colour LED's while the land has two pads (audit 2026-12-21, P15). Then nothing else confirms the land."""
+    two-colour LED's while the land has two pads (audit 2026-12-21, P15). Then nothing else confirms the land.
+    -> what it says, as package_clash words it, or ''."""
     from . import stdparts as SP
-    return bool(str((row or {}).get("src_package_refused") or "").strip()) or \
-        SP.not_two_ends((row or {}).get("src_description"), built)
+    case, desc = (str((row or {}).get(k) or "").strip() for k in ("src_package_refused", "src_description"))
+    if not case and not SP.not_two_ends(desc, built):
+        return ""
+    return f"part search {'package' if case else 'description'} names a part that is not the plain two-pad one ({(case or desc)[:60]!r})"
 
 
 def _measures(row, built, kind):
@@ -1591,11 +1600,13 @@ def _search_confirms(row, built, diode, kind):
     case gives none), or, when the listing has no package field, a description that names it (_names_built). A
     listing several makers share is not this part's, and one that refuses the plain land confirms nothing."""
     from . import stdparts as SP
-    if not row or row.get("src_several") or easyeda_case(row) or _search_refuses(row, built):
+    if not row or row.get("src_several") or easyeda_case(row):
         return False
     case, device = str(row.get("src_package") or "").strip(), str(row.get("src_package_device") or "").strip()
     if _measures(row, built, kind) or _outline_listed(case, device, built):
-        return True
+        return True                                # (asked first: every can is filed under 'Radial, Can', a refused case)
+    if _search_refuses(row, built):
+        return False
     if case or device:
         land = case_or_device_land(case, device, kind)
         if built in SP.TANT_LAND.values():         # a tantalum: its EIA case ('2917 (7343 Metric)'), whatever height
@@ -1812,8 +1823,8 @@ def _datasheet_confirms(st, item, row, mpn, built, diode, kind, pdf, shape=None)
     from . import ds_route as DR, package_text as PX
     if not str((st.get("footprint") or {}).get("source") or "").startswith("datasheet:"):
         shape = None if str(row.get("status") or "").startswith("dnp") or row.get("src_several") or \
-            any(_names_package(row.get(k), diode, kind) for k in ("src_package", "src_package_device", "src_description")) \
-            else PX.land_shape(built)
+            any(_names_package(row.get(k), diode, kind) for k in ("src_package", "src_package_device", "src_package_refused",
+                                                                  "src_description")) else PX.land_shape(built)
     if not shape:
         return False
     try:
@@ -2179,6 +2190,7 @@ class Run:
         AL.write_pcblib(pcb, [fp], RU.layers(self.rules))
         st["footprint"] = {"source": source, "file": self.rel(pcb), "kicad_mod": self.rel(kmod), "notes": notes, "by": st["name"],
                            "name": name, "hash": h, "hash_v": FS.HASH_V, "height": fp.get("height_mm") or None, **renamed,
+                           "pads": sum(1 for p in fp["pads"] if p.get("designator")),
                            **({"mount_pads": explicit_mount_pads(spec)} if explicit_mount_pads(spec) else {}),
                            **({"model": {"source": f"easyeda:{model['ref']['uuid']}", "url": model["ref"]["url"],
                                          "title": model["ref"]["title"], "credit": EC.CREDIT}} if model else {})}
@@ -6360,6 +6372,12 @@ def _named_lib(fp):
     """The library that land is in ('Resistor_SMD'), or ''."""
     src = _land_source(fp)
     return src.split(":")[-2] if src.count(":") >= 2 else ""
+
+
+def _two_pads(fp):
+    """False when the land built is known to have more than two pads: a person's own array or sense resistor land can be
+    named by its size alone (RES_2512_SENSE, CAY16_1206)."""
+    return (fp.get("pads") or 2) == 2
 
 
 def _own_named(fp):
