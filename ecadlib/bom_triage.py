@@ -235,6 +235,28 @@ def other_cells(line):
     return out
 
 
+_FIELD_WORDS = {"designator": "designator", "value": "value", "mpn": "part number", "manufacturer": "maker", "footprint": "footprint",
+                "description": "description", "qty": "quantity", "lcsc": "LCSC number", "libref": "library reference",
+                "datasheet": "datasheet", "dnp": "not fitted", "fitted": "fitted"}
+
+
+def columns_note(lines, mapping):
+    """One plain line for a person: which column of the BOM was read as what, which of designator, value, part number
+    and footprint has no column, and the columns with text in them that were not read (read_bom's lines and mapping). A
+    BOM's holds mostly come from a column that was not taken for what it is (code audit 2026-12-21, U6)."""
+    def name(h):
+        return re.sub(r"[\x00-\x1f\x7f-\x9f\s]+", " ", str(h)).strip()[:40]
+    read = [f"{w} from {name(mapping[f])}" for f, w in _FIELD_WORDS.items() if mapping.get(f)]
+    none = [_FIELD_WORDS[f] for f in ("designator", "value", "mpn", "footprint") if not mapping.get(f)]
+    left = sorted(dict.fromkeys(name(h) for ln in lines for h in other_cells(ln)), key=admin_header)   # prices last
+    out = "columns read: " + ", ".join(read)
+    if none:
+        out += "; no " + " or ".join(filter(None, (", ".join(none[:-1]), none[-1]))) + " column"
+    if left:
+        out += "; not read: " + ", ".join(left[:8]) + (f" and {len(left) - 8} more" if len(left) > 8 else "")
+    return out + (" (name one in [bom.columns] of ecadlib.toml to have it read)" if none and left else "")
+
+
 # review 2026-11-23 round 2 (I3): columns that say how the part is bought or where it is used, not what it is. Two
 # lines of one value and footprint that differ only there are one part (a per-row price, stock, supplier name, the
 # sheet the row is on, what the resistor is for). A column that carries a number of the part ('Supplier Part Number',
@@ -3132,7 +3154,7 @@ def main(argv=None):
     index = KiCadIndex(a.lib)
     say = (lambda *x: None) if a.json else print
     from . import term as TM
-    say(f"BOM: {len(lines)} lines; columns: " + ", ".join(f"{k} = {v!r}" for k, v in mapping.items()))
+    say(f"BOM: {len(lines)} lines; {columns_note(lines, mapping)}")
     if a.lib or TM.VERBOSITY > 0:
         say(f"your KiCad libraries: {len(index.symbols)} symbols, {len(index.footprints)} footprints")
     rows = triage(lines, index, provs, http)

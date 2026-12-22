@@ -148,3 +148,28 @@ def test_designation_is_the_value_only_when_it_holds_values(tmp_path):
         assert mapping["value"] == h and [l["value"] for l in lines] == ["4k7", "1uF"], (mapping, lines)
     lines, mapping = _read(tmp_path, "Reference;Designation;Vmag\nHD 95086;XO-5;7.4\nWASP-166;HR 472;9.4\nPSR B0633+17;WASP-63;8.1\n")
     assert "value" not in mapping, mapping                                                  # a star catalogue
+
+
+# ------------------------------------------------------------------ U6: a run says which columns it read
+
+@lite
+def test_a_run_says_which_columns_it_read(tmp_path):
+    bom = tmp_path / "bom.csv"
+    bom.write_text("Ref,Comment,Qty,Tolerance,PartNo,Empty,Unit Price\nR1,10k,1,1%,,,0.01\nU1,LM358,1,,A1,,0.30\n", encoding="utf-8")
+    said = []
+    L.run(bom, out=tmp_path / "lib", sources=["standard"], offline=True, cache=tmp_path / "cache", log=lambda m="", *a, **k: said.append(str(m)))
+    said = [m for m in said if "columns" in m]
+    assert len(said) == 1 and said[0].startswith("  BOM: ") and len(said[0]) < 300, said      # ("  BOM:": shown on a terminal)
+    for t in ("designator from Ref", "value from Comment", "quantity from Qty", "no part number or footprint column", "not read: Tolerance, PartNo, Unit Price"):
+        assert t in said[0], (t, said)
+    assert "Empty" not in said[0], said
+
+
+@lite
+def test_the_line_about_the_columns_stays_short_and_plain(tmp_path):
+    heads = [f"Extra {n}" for n in range(1, 30)]
+    lines, mapping = _read(tmp_path, "Designator,Value,Footprint,MPN," + ",".join(heads) + "\nU1,LM358,SOIC-8,LM358DR," + ",".join("x" * 29) + "\n")
+    said = BT.columns_note(lines, mapping)
+    assert "Extra 8" in said and "Extra 9" not in said and "and 21 more" in said and "\n" not in said, said
+    lines, mapping = _read(tmp_path, 'Designator,Value,"Part\x1b[31m\nNumber",Footprint\nU1,LM358,LM358DR,SOIC-8\n')
+    assert "\x1b" not in BT.columns_note(lines, mapping), BT.columns_note(lines, mapping)
