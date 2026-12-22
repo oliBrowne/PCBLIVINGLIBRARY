@@ -1021,8 +1021,8 @@ def compare(first, second, kind="read", tab_left_out=False):
             whole = None not in body
             square = whole and abs(body[0] - body[1]) <= 0.1 and abs(body[2] - body[3]) <= 0.1
             turns = (0, 1, 2, 3) if square else (1, 3) if whole and "body" in turned else (0, 2)
-            if first.get("package_type") in ("chip", "molded") and not first.get("pad_layout"):
-                turns = (0, 1, 2, 3)      # its length runs along its two pads by definition, however the land is drawn
+            if first.get("package_type") in ("chip", "molded", "gullwing") and not first.get("pad_layout"):
+                turns = (0, 1, 2, 3)      # built along its own rows (or two pads), however the sheet turns the land drawing
             if second.get("pad_layout"):
                 put("pads", *pads_alike(ours, theirs, turns))
             else:
