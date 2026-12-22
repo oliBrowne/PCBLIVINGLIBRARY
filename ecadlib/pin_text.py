@@ -1195,7 +1195,7 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
             if named is not None:                   # the header names each column's package, and one is this part's
                 col, other = named
             elif other:                             # another package or variant of the part numbers these pins other
-                return {"status": "unchecked", "page": page, "doubt": True,   # ways: which column is this part's is not in
+                return {"status": "unchecked", "page": page, "doubt": True, "columns": True,   # ways: which is this part's is not in
                         "why": f"page {page}'s table gives these pins other numbers in another column ({other}): which "
                                "column is this part's package or variant is not in the text"}
             if agreed is None:
@@ -1845,8 +1845,25 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     package: this part's land name and case texts (a table with one column per package then checks its column)."""
     if not pdf_bytes:
         return {"status": "unchecked", "why": "none of the part's datasheet links gave a PDF to check it against"}
-    return check(page_texts(pdf_bytes), pins, figures=page_figures(pdf_bytes), pin_count=pin_count, part=part,
-                 package=package, bars=lambda pages: bar_rows(pdf_bytes, pages), blank=blank)
+    v = check(page_texts(pdf_bytes), pins, figures=page_figures(pdf_bytes), pin_count=pin_count, part=part,
+              package=package, bars=lambda pages: bar_rows(pdf_bytes, pages), blank=blank)
+    return by_lines(pdf_bytes, v, pins, part, package, blank)
+
+
+def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False):
+    """A text verdict `v` and what the pin table says read by its ruled lines (ecadlib.pin_grid): that reader is asked
+    when the text settled nothing and has no doubt, or doubts only which number column is this part's (check's
+    'columns'): there its agreement counts when it stands on that same table's page, with the column picked. Its own
+    doubt is one, whatever the text said."""
+    if v.get("status") != "unchecked" or v.get("doubt") and not v.get("columns"):
+        return v
+    from . import pin_grid
+    w = pin_grid.check(pdf_bytes, pins, part, package, blank)
+    if not w or w["status"] == "agreed" and v.get("columns") and v.get("page") not in w["pages"]:
+        return v
+    if w["status"] == "agreed" or w.get("doubt") and not v.get("doubt"):
+        return w
+    return v if v.get("doubt") else dict(v, why=f"{v.get('why')}; {w['why']}")
 
 
 def bar_rows(pdf_bytes, pages):

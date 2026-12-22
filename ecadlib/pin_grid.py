@@ -1,0 +1,806 @@
+"""A pin table read by its RULED LINES: which cell of the table each word stands in. No model, no network.
+
+pin_text reads a table line by line, and a table whose cells wrap loses its rows there: a list of pins over two lines
+('1, 6, 11,' / '15, 20'), a name broken by a narrow column ('GND/HEATSI' / 'NK', 'AIN6/IOUT/VBIAS/' / 'REFIN2(+)'), a
+ball column with one ball a line, a range of names beside a range of numbers. Nearly every maker draws the table's
+lines, and they say where a cell starts and ends. This reader takes the lines from the PDF (path objects), puts each
+printed word in the cell between them and reads the table column by column:
+  tables(pdf_bytes)      [{page, pages, heads, rows}] of every ruled table with a column headed 'NAME' / 'SYMBOL' /
+                         'MNEMONIC' and one or more columns of pin numbers (_page_tables)
+  check(pdf_bytes, pins) those tables against a symbol's pins
+
+Stricter than pin_text where it can be: it agrees only when the numbers of ONE column, over the whole table (all its
+pages), are exactly the symbol's, each given to one name, and every name is the symbol's, active-low marks compared
+function by function. The one exception is the exposed pad, which a table prints by name with no number.
+  which column   a table with several number columns: the one whose heading names this part's package and no other
+                 does; else the only one that holds exactly these pin numbers, every other column another set.
+  which row      a number two rows claim ('OVP 8 (For TPS26630 Only)', 'PLIM 8 (For TPS26632, TPS26633 Only)') is the
+                 row's whose devices are this part's; rows that do not say so leave a doubt.
+  which table    two whole tables that give these numbers different names: a doubt, unless the other's title names
+                 other devices only.
+  name ranges    'OUTB0-OUTB7 | 9, 12, ... 30' gives no name a number of its own (MAX7219: 'DIG 0-DIG 7 | 2, 3, 5-8,
+                 10, 11', and DIG 4 is pin 3): read in order, and believed only when a drawing or list in the text
+                 prints each of those names with that number."""
+import re
+
+from . import pin_text as PT
+
+PAGES = 80
+NEAR = 3.0                # pt: two ends nearer than this meet
+HEAD = 45                 # pt: a table heading is no higher than this
+GAP = 10                  # pt: rows drawn as boxes of their own stand no further apart than this
+LONG = 60                 # pt: a horizontal line that hangs on no vertical one is a table's when this long
+VIA = "the table's ruled lines"
+_SEEN = {}                # sha256 of a PDF -> tables (the last few)
+_NAME_HEAD = re.compile(r"(?i)^(?:(?:pin|pad|ball|bump|terminal|signal|lead)\s*)?(?:names?|symbols?|mnemonics?)"
+                        r"(?:\s*\(?[\d*]\)?)?$|^(?:signal|mnemonic)s?$")
+_NOTE = re.compile(r"(?<=.)(?:\[\d\]|\(\d\)(?:\(\d\))*)$")        # a footnote's mark on a cell: '6[1]', 'NC(1)'
+_NUMBER = re.compile(r"^(?:\d{1,3}|[A-Z]{1,2}\d{1,2})$")
+_RUN = re.compile(r"^(\d{1,3})[-–—](\d{1,3})$")
+_PAD = re.compile(r"(?i)^(?:PowerPAD(?:TM)?|(?:exposed|e|thermal|die|center|centre|power)?[\s-]*(?:thermal|die)?[\s-]*pad(?:dle)?|"
+                  r"E\.?P\.?(?:AD)?|TP|DAP|mb|mounting\s+base|tab|flag|slug|bottom)\b")
+_DEVICE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{1,6}\d{2,}[A-Za-z0-9]*")
+_TIED_TO = re.compile(r"(?i)\b(?:connect|solder|tie|short)\w*\b[^.]*?\bto\s+([^.]*)")
+_TITLE_LINES = 60         # pt over a table: its title
+
+
+# ---------------------------------------------------------------- the lines a page draws
+def _rules(page, turned=None):
+    """The straight horizontal and vertical lines of a page's paths, long ones only: ([(x0, x1, y)], [(y0, y1, x)]).
+    A filled or stroked rectangle gives its four sides (a table drawn box by box, a shaded row)."""
+    import ctypes
+    import pypdfium2.raw as R
+    from . import pdf_overline as OV
+    across, up, forms = [], [], {0: (1, 0, 0, 1, 0, 0)}
+    x, y = ctypes.c_float(), ctypes.c_float()
+    for o in page.get_objects(max_depth=4):
+        lv = getattr(o, "level", 0)
+        above = forms.get(lv, (1, 0, 0, 1, 0, 0))
+        if o.type == R.FPDF_PAGEOBJ_FORM:
+            forms[lv + 1] = OV._then(o.get_matrix().get(), above)
+            continue
+        if o.type != R.FPDF_PAGEOBJ_PATH:
+            continue
+        n = R.FPDFPath_CountSegments(o.raw)
+        if not 0 < n <= 20000:
+            continue
+        m, start, last = OV._then(o.get_matrix().get(), above), None, None
+
+        def line(a, b):
+            if abs(a[1] - b[1]) <= 0.6 and abs(a[0] - b[0]) >= 8:
+                across.append((min(a[0], b[0]), max(a[0], b[0]), (a[1] + b[1]) / 2))
+            elif abs(a[0] - b[0]) <= 0.6 and abs(a[1] - b[1]) >= 5:
+                up.append((min(a[1], b[1]), max(a[1], b[1]), (a[0] + b[0]) / 2))
+        for i in range(n):
+            seg = R.FPDFPath_GetPathSegment(o.raw, i)
+            if not R.FPDFPathSegment_GetPoint(seg, ctypes.byref(x), ctypes.byref(y)):
+                continue
+            at, kind = OV._apply(m, x.value, y.value), R.FPDFPathSegment_GetType(seg)
+            if kind == R.FPDF_SEGMENT_MOVETO:
+                start = at
+            elif kind == R.FPDF_SEGMENT_LINETO and last:
+                line(last, at)
+            last = at
+            if R.FPDFPathSegment_GetClose(seg) and start:
+                line(at, start)
+                last = start
+    return across, up
+
+
+def _runs(lines):
+    """Lines [(a, b, at)] joined where they continue each other: [(a, b, at)]."""
+    out = []
+    for a, b, at in sorted(lines, key=lambda q: (round(q[2] / 1.5), q[0])):
+        for k in range(len(out) - 1, max(len(out) - 40, -1), -1):
+            p = out[k]
+            if abs(p[2] - at) <= 1.5 and a <= p[1] + NEAR and b >= p[0] - NEAR:
+                out[k] = (min(a, p[0]), max(b, p[1]), p[2])
+                break
+        else:
+            out.append((a, b, at))
+    return out
+
+
+def _table_lines(across, up):
+    """A page's lines that may be a table's: the vertical ones, and the horizontal ones that run from one vertical
+    line to another, or are long (LONG) and end where the horizontal lines of three or more heights end (a table
+    with no outer or no vertical lines). The bar over a name, an underline and a drawing's strokes end anywhere."""
+    up = [u for u in _runs(up) if u[1] - u[0] >= 8]
+    ends = {}
+    for a, b, y in across:
+        for x in (a, b):
+            for k in (round(x / 2) - 1, round(x / 2), round(x / 2) + 1):
+                ends.setdefault(k, set()).add(round(y))
+    at_up = lambda x, y: any(abs(u[2] - x) <= NEAR and u[0] - NEAR <= y <= u[1] + NEAR for u in up)
+    many = lambda x: len(ends.get(round(x / 2), ())) >= 3
+    kept = _runs([q for q in across if all(many(x) or at_up(x, q[2]) for x in q[:2])])
+    return [q for q in kept if q[1] - q[0] >= LONG or at_up(q[0], q[2]) and at_up(q[1], q[2])], up
+
+
+def _carried(across, up):
+    """A table that draws its vertical lines in the heading only (NXP: 'Symbol | Pin | Description' boxed, the rows
+    under lines from side to side): the heading's vertical lines carried down to the last line of the same two ends,
+    and one row step more (the last row of a page has no line under it). -> (across, up, [where a step was added])."""
+    across, up, ends = list(across), list(up), []
+    for y in sorted({round(u[0], 1) for u in up}):
+        feet = [u for u in up if abs(u[0] - y) <= NEAR]
+        base = [q for q in across if abs(q[2] - y) <= NEAR and all(q[0] - NEAR <= u[2] <= q[1] + NEAR for u in feet)]
+        if len({round(u[2] / 4) for u in feet}) < 2 or not base:
+            continue
+        a, b, low = base[0]
+        under = sorted((q[2] for q in across if abs(q[0] - a) <= NEAR and abs(q[1] - b) <= NEAR and q[2] < low - NEAR), reverse=True)
+        steps = [p - q for p, q in zip([low] + under, under)]
+        while steps and max(steps) > 4 * sorted(steps)[len(steps) // 2]:       # a line far below is another table's
+            cut = next(k for k, d in enumerate(steps) if d > 4 * sorted(steps)[len(steps) // 2])
+            under, steps = under[:cut], steps[:cut]
+        if len(under) < 2 or any(a + NEAR < u[2] < b - NEAR and u[1] <= low + NEAR and u[1] > under[-1] + NEAR for u in up):
+            continue
+        end = under[-1] - sorted(steps)[len(steps) // 2]
+        across.append((a, b, end))
+        ends.append(end)
+        up += [(end, low, u[2]) for u in feet]
+    for y in sorted({round(u[1], 1) for u in up}):     # ... and the other way round (Analog Devices: the rows are divided,
+        tops = [u for u in up if abs(u[1] - y) <= NEAR]     # the heading over them is not): carried up into the heading
+        base = [q for q in across if abs(q[2] - y) <= NEAR and all(q[0] - NEAR <= u[2] <= q[1] + NEAR for u in tops)]
+        if len({round(u[2] / 4) for u in tops}) < 2 or not base:
+            continue
+        a, b, _ = max(base, key=lambda q: q[1] - q[0])
+        over = [q[2] for q in across if abs(q[0] - a) <= NEAR and abs(q[1] - b) <= NEAR and y + NEAR < q[2] <= y + HEAD]
+        if over and not any(a + NEAR < u[2] < b - NEAR and u[0] < max(over) - NEAR and u[1] > y + NEAR for u in up):
+            up += [(y, max(over), u[2]) for u in tops]
+    return across, _runs(up), ends
+
+
+_HEAD_WORD = re.compile(r"(?i)^(?:PINS?|TERMINALS?|BALLS?|BUMPS?|LEADS?|PADS?|NO\.?|NOS\.?|NUMBERS?|#|I/O|TYPE)$")
+
+
+def _divided(words, across, up):
+    """A name column and its number columns that stand in one box ('NAME NO.' with no line between them, older TI
+    sheets): a line drawn down each gap that runs between the heading's words and through every row under it."""
+    cells = {}
+    for w in words:
+        at = _cell_of(w, across, up)
+        if at:
+            cells.setdefault(at, []).append(w)
+    more = []
+    for head, ws in cells.items():
+        lines = _printed_rows(ws)
+        said = [w["text"] for w in lines[-1]]
+        if len(said) < 2 or not any(_NAME_HEAD.match(t) for t in said) or \
+                not all(_NAME_HEAD.match(t) or _HEAD_WORD.match(t) or PT._family(t) for t in said):
+            continue
+        low, inside = head[2], [lines[-1]]
+        while True:
+            nxt = next((at for at in cells if at[:2] == head[:2] and abs(at[3] - low) <= NEAR), None)
+            if nxt is None:
+                break
+            inside.append(cells[nxt])
+            low = nxt[2]
+        if len(inside) < 3:
+            continue
+        spans = sorted((w["x0"], w["x1"]) for ln in inside for w in ln)
+        gaps, end = [], spans[0][1]
+        for x0, x1 in spans:
+            if x0 - end >= 3:
+                gaps.append((end + x0) / 2)
+            end = max(end, x1)
+        tops = lines[-1]
+        cuts = []
+        for a, b in zip(tops, tops[1:]):
+            got = [g for g in gaps if a["x1"] <= g + 2 and g - 2 <= b["x0"]]
+            if len(got) == 1:
+                cuts.append(got[0])
+            elif not (_HEAD_WORD.match(a["text"]) and (_NAME_HEAD.match(b["text"]) or _HEAD_WORD.match(b["text"]))):
+                break
+        else:
+            more += [(low, lines[-1][0]["y"] + lines[-1][0]["size"], g) for g in cuts]
+    return across, up + more
+
+
+# ---------------------------------------------------------------- words into cells
+def _cell_of(w, across, up):
+    """The cell a word stands in: (left, right, bottom, top), the nearest lines around its middle; None where a side
+    is open above or below. A side with no line left or right is open (None there): a table with no outer lines."""
+    x, y = (w["x0"] + w["x1"]) / 2, w["y"]
+    over = min((q[2] for q in across if q[0] - NEAR <= x <= q[1] + NEAR and q[2] > y), default=None)
+    under = max((q[2] for q in across if q[0] - NEAR <= x <= q[1] + NEAR and q[2] <= y), default=None)
+    if over is None or under is None:
+        return None
+    left = max((u[2] for u in up if u[0] - NEAR <= y <= u[1] + NEAR and u[2] <= x), default=None)
+    right = min((u[2] for u in up if u[0] - NEAR <= y <= u[1] + NEAR and u[2] > x), default=None)
+    r = lambda v: None if v is None else round(v / 2) * 2
+    return r(left), r(right), round(under, 1), round(over, 1)
+
+
+def _printed_rows(words):
+    """A cell's words -> its printed lines, top to bottom, each its words left to right."""
+    out = []
+    for w in sorted(words, key=lambda w: (-w["y"], w["x0"])):
+        if out and abs(out[-1][0]["y"] - w["y"]) <= 0.45 * max(w["size"], out[-1][0]["size"]):
+            out[-1].append(w)
+        else:
+            out.append([w])
+    return [sorted(ln, key=lambda w: w["x0"]) for ln in out]
+
+
+def _said(words):
+    return " ".join(w["text"] for ln in _printed_rows(words) for w in ln)
+
+
+def numbers(text):
+    """A number cell's pins: ['1', '6', '11', '15', '20'] for '1, 6, 11, 15, 20'; [] for a dash; None for a cell that is
+    no list of pins. '5-8' is written out."""
+    out = []
+    text = re.sub(r"\bN/A\d?(?![A-Za-z])", " ", str(text or ""))
+    for t in re.split(r"[\s,;/]+|\band\b", text.strip()):
+        t = _NOTE.sub("", t)
+        if not t or t in PT.EMPTY:
+            continue
+        m = _RUN.match(t)
+        if m and 0 < int(m.group(1)) < int(m.group(2)) <= 300:
+            out += [str(k) for k in range(int(m.group(1)), int(m.group(2)) + 1)]
+        elif _NUMBER.match(t):
+            out.append(t)
+        else:
+            return None
+    return out
+
+
+def _is_numbers(text):
+    return numbers(text) is not None or bool(_PAD.match(text.strip()))
+
+
+def _split(name, parts):
+    """One name cell and the number cells beside it (their words, one list a column) -> [(name lines, [each column's
+    words])] rows, or None. One row, or, where the cell holds several rows no line is drawn between, one for each name
+    line with a number (or dash) printed beside it, two or more. A number line beside no name goes on with a list
+    ('5, 8,' over '11'); a name line with no number beside it with a name that hands over ('A/', 'A or') or it starts
+    with a bracket or a slash itself. Any other line: whose it is is not drawn, None."""
+    names, cols = _printed_rows(name), [_printed_rows(p) for p in parts]
+    beside = lambda ln, col: next((q for q in col if abs(q[0]["y"] - ln[0]["y"]) <= 0.35 * ln[0]["size"]), None)
+    paired = [ln for ln in names if any(beside(ln, c) for c in cols)]
+    if len(names) < 2 or len(paired) < 2:
+        return [(names, parts)]
+    rows = []
+    for ln in names:
+        if ln in paired:
+            rows.append(([ln], [list(beside(ln, c) or ()) for c in cols]))
+        elif rows and (re.search(r"(?i)[/&,]$|^or$|^and$", rows[-1][0][-1][-1]["text"]) or re.match(r"[(/\[]", ln[0]["text"])):
+            rows[-1][0].append(ln)
+        else:
+            return None
+    for k, col in enumerate(cols):
+        last = None
+        for q in col:
+            own = next((r for r in rows if beside(r[0][0], [q])), None)
+            if own is None:
+                if last is None or not last[1][k][-1]["text"].endswith(","):
+                    return None
+                last[1][k].extend(q)
+            else:
+                last = own
+    return rows if len(rows) > 1 else [(names, parts)]
+
+
+def _page_tables(words, across, up, page=0):
+    """A page's words ({x0, x1, y, size, text, barred, over}) and lines -> its pin tables: [{page, heads: [each number
+    column's heading], rows: [{name: [lines of words], nums: [each column's text], say: the row's other text}], title,
+    unclear}]. A table hangs from its name column: the cell headed 'NAME' / 'SYMBOL' and the cells of the same left
+    and right side under it, each starting where the one above ends."""
+    across, up, ends = _carried(*_table_lines(across, up))
+    across, up = _divided(words, across, up)
+    cells = {}
+    for w in words:
+        at = _cell_of(w, across, up)
+        if at:
+            cells.setdefault(at, []).append(w)
+    text = {at: _said(ws) for at, ws in cells.items()}
+    near = lambda a, b: a == b or a is not None and b is not None and abs(a - b) <= NEAR
+    out = []
+    for head in sorted((at for at in cells if _NAME_HEAD.match(text[at])), key=lambda at: -at[3]):
+        same = sorted((at for at in cells if near(at[0], head[0]) and near(at[1], head[1]) and at[3] <= head[2] + NEAR),
+                      key=lambda at: -at[3])
+        body, low = [], head[2]
+        for at in same:
+            if _NAME_HEAD.match(text[at]):
+                break
+            if at[3] < low - GAP:                      # not where the one above ends: an empty name cell, or the end
+                if not any(c[2] - NEAR <= at[3] and c[3] <= low + NEAR and c is not at for c in cells):
+                    break
+            body.append(at)
+            low = at[2]
+        if not body or len(body) < 2 and len(_printed_rows(cells[body[0]])) < 3:
+            continue
+        top, bottom = body[0][3], body[-1][2]
+        mine = [at for at in cells if at[3] <= top + NEAR and at[2] >= bottom - NEAR and at not in body]
+        columns = {}
+        for at in mine:
+            if at[0] is None and at[1] is None:
+                continue
+            key = next((k for k in columns if near(k[0], at[0]) and near(k[1], at[1])), (at[0], at[1]))
+            columns.setdefault(key, []).append(at)
+        if any(abs(bottom - e) <= 0.2 for e in ends) and len(body) > 2:      # the step added under the last line: a row
+            step = [at for ats in columns.values() for at in ats if at[2] <= bottom + 0.2]      # only when it has the
+            others = {k for k, ats in columns.items() if all(_is_numbers(text[at]) for at in ats if at not in step)}
+            if any(at in step and not _is_numbers(text[at]) for k in others for at in columns[k]) \
+                    or not any(at in step for k in others for at in columns[k]):   # numbers a row has (a note, the page's foot)
+                body = body[:-1]
+                columns = {k: [at for at in ats if at not in step] for k, ats in columns.items()}
+        nums = [k for k, ats in columns.items() if ats and all(_is_numbers(text[at]) for at in ats)
+                and sum(len(numbers(text[at]) or ()) for at in ats) >= 2]
+        dashes = [k for k, ats in columns.items() if k not in nums and ats and all(numbers(text[at]) == [] for at in ats)]
+        if not nums:
+            continue
+        nums = sorted(nums + dashes, key=lambda k: k[0] if k[0] is not None else -1)
+        heads, feet, sides = [], [], [head[:2]] + nums
+        all_left = min(-1 if a is None else a for a, _ in sides)
+        all_right = max(9999 if b is None else b for _, b in sides)
+        for l, r in nums:                              # every cell over the column, up to the table's own top
+            lo, hi = l if l is not None else -1, r if r is not None else 9999
+            left, right = (lambda at: at[0] if at[0] is not None else -1), (lambda at: at[1] if at[1] is not None else 9999)
+            ups = [at for at in cells if at[2] >= top - NEAR and left(at) <= lo + NEAR and right(at) >= hi - NEAR
+                   and left(at) >= all_left - NEAR and right(at) <= all_right + NEAR]     # (a title runs across it all)
+            said, edge = [], top
+            for at in sorted(ups, key=lambda at: at[2]):
+                if abs(at[2] - edge) <= GAP:
+                    said.insert(0, text[at])
+                    edge = at[3]
+            heads.append(" ".join(said))
+            feet.append(said[-1] if said else "")
+        gone = {k for k, h in zip(nums, heads) if k in dashes and not any(PT._family(w) for w in re.split(r"[\s,/()]+", h))}
+        feet = [h for k, h in zip(nums, feet) if k not in gone]
+        heads = [h for k, h in zip(nums, heads) if k not in gone]     # a column of dashes: a package's this page has no
+        nums = [k for k in nums if k not in gone]                     # pin of, or none of pin numbers at all
+        rows, unclear = [], False
+        for at in body:
+            beside, spans = [], False
+            for k in nums:
+                got = [c for c in columns[k] if min(c[3], at[3]) - max(c[2], at[2]) > NEAR]
+                spans = spans or any(c[3] > at[3] + NEAR or c[2] < at[2] - NEAR for c in got)
+                beside.append(sorted(got, key=lambda c: -c[3]))
+            rest = [w for k, ats in columns.items() if k not in nums for c in ats
+                    if min(c[3], at[3]) - max(c[2], at[2]) > NEAR for w in cells[c]]
+            if spans:                                  # one number cell beside two names: whose it is, is not drawn
+                unclear = True
+                continue
+            split = _split(cells[at], [[w for c in got for w in cells[c]] for got in beside])
+            if split is None:
+                unclear = True
+                continue
+            tops = [name[0][0]["y"] + 0.4 * name[0][0]["size"] for name, _ in split] if len(split) > 1 else [at[3]]
+            for (name, parts), hi, lo in zip(split, tops, tops[1:] + [at[2]]):       # (several rows in one cell: each its
+                say = _said([w for w in rest if len(split) == 1 or lo < w["y"] <= hi])         # own part of the description)
+                rows.append({"name": name, "nums": [_said(p) for p in parts], "say": say})
+        over = [w for w in words if top < w["y"] <= head[3] + _TITLE_LINES + 40]
+        title = "\n".join(" ".join(w["text"] for w in ln) for ln in _printed_rows(over))
+        if rows:
+            out.append({"page": page, "pages": [page], "heads": heads, "feet": feet, "rows": rows, "title": title, "unclear": unclear})
+    return out
+
+
+def _page_words(pdf_bytes, pages):
+    """{page: [words]} as _page_tables takes them; a page whose bars cannot be read is left out."""
+    from . import pin_sources as PS
+    placed, barred = PS.visual_lines(pdf_bytes, pages), PS.bar_words(pdf_bytes, pages)
+    out = {}
+    for p in pages:
+        if p not in placed or p not in barred or len(placed[p]) != len(barred[p]):
+            continue
+        words = []
+        for a, b in zip(placed[p], barred[p]):
+            if len(a) != len(b):
+                break
+            words += [{"x0": q[0], "x1": q[1], "size": q[3], "y": q[4], "text": r[1], "barred": r[2], "over": r[3]}
+                      for q, r in zip(a, b)]
+        else:
+            out[p] = words
+    return out
+
+
+def tables(pdf_bytes):
+    """Every ruled pin table of a PDF, one that goes on over the next page(s) joined (the same headings, and no pin
+    number twice in any column)."""
+    import hashlib
+    from . import pin_sources as PS
+    key = hashlib.sha256(bytes(pdf_bytes)).hexdigest()
+    if key in _SEEN:
+        return _SEEN[key]
+    texts = PS.visual_texts(pdf_bytes)
+    head = re.compile(r"(?im)\b(?:names?|symbols?|mnemonics?|signals?)\b")
+    likely = [p for p, t in sorted(texts.items()) if head.search(str(t or "")) and re.search(r"(?i)\b(?:pins?|terminals?|"
+              r"balls?|bumps?|pads?|leads?)\b", str(t or ""))][:40]
+    found = []
+    if likely:
+        doc, raw = PS._open(pdf_bytes)
+        try:
+            words = _page_words(pdf_bytes, likely)
+            for p in likely:
+                if p not in words:
+                    continue
+                chars, frame = PS._page_chars(doc[p - 1].get_textpage(), raw)
+                if frame[0] != (1, 0):                 # a table set sideways: left to the other readers
+                    continue
+                found += _page_tables(words[p], *_rules(doc[p - 1]), page=p)
+        finally:
+            doc.close()
+    out = _join(found)
+    if len(_SEEN) > 4:
+        _SEEN.clear()
+    _SEEN[key] = out
+    return out
+
+
+_ABSENT = re.compile(r"(?i)^(?:missing|no\s*pin|pin\s*(?:removed|omitted|missing)|not\s*present|depopulated|omitted|removed)(?:\s*pins?)?$")
+
+
+def _column(t, k):
+    """{number: [rows]} of a table's number column k; the rows whose cell there names the exposed pad: (map, pads)."""
+    got, pads = {}, []
+    for r in t["rows"]:
+        n = numbers(r["nums"][k])
+        if n and _ABSENT.match(" ".join(w["text"] for ln in r["name"] for w in ln)):
+            continue                                   # 'Missing 2, 13': a lead left out of the package, for creepage
+        if n is None or _pad_words(r)[0]:
+            pads.append(r)
+        for x in dict.fromkeys(n or ()):
+            got.setdefault(x, []).append(r)
+    return got, pads
+
+
+def _pad_words(row):
+    """Does a row's name cell name the exposed pad, and what other name does it give: (True, '') for 'PowerPAD',
+    (True, 'SGND') for 'SGND EPAD', (False, 'GND') for 'GND'."""
+    words = [w["text"] for ln in row["name"] for w in ln]
+    for k in range(len(words)):
+        if _PAD.match(" ".join(words[k:])) and (k == 0 or re.fullmatch(_PAD.pattern + r"\W*", " ".join(words[k:]))):
+            return True, "" if k == 0 else "".join(words[:k])
+    return False, "".join(words)
+
+
+def _join(found):
+    out = []
+    key = lambda t: [re.sub(r"[^A-Z0-9]", "", re.sub(r"(?i)\(\d\)|continued", "", h).upper()) for h in t["feet"]]
+    for t in found:
+        last = next((o for o in reversed(out) if key(o) == key(t)), None)      # (its own part of the page before)
+        if last and t["page"] - last["pages"][-1] in (0, 1) \
+                and all(not set(_column(last, k)[0]) & set(_column(t, k)[0]) for k in range(len(t["heads"]))) \
+                and not (PT._titled_for(t["title"]) - PT._titled_for(last["title"])):
+            last["rows"] = last["rows"] + t["rows"]
+            last["pages"] = last["pages"] + [t["page"]] * (t["page"] != last["pages"][-1])
+            last["unclear"] = last["unclear"] or t["unclear"]
+            continue
+        out.append(dict(t))
+    return out
+
+
+# ---------------------------------------------------------------- the symbol against a table
+def _name_text(row):
+    return "".join(w["text"] for ln in row["name"] for w in ln)
+
+
+def _spelt(row):
+    """The names a row's name cell may spell: as printed, and without a footnote's mark."""
+    s, (pad, own) = _name_text(row), _pad_words(row)
+    return [s] + ([_NOTE.sub("", s)] if _NOTE.search(s) else []) + ([own] if pad and own else [])
+
+
+def _for_part(row, part):
+    """Does the row say which devices it is for: True (this part's), False (others only), None (it does not say)?
+    Only a bracket or sentence with 'only' / 'for' and device names counts, and a device in brackets in the name cell."""
+    p = re.sub(r"[^A-Z0-9]", "", str(part or "").upper())
+    if not p:
+        return None
+    said = re.findall(r"\(([^()]*)\)", " ".join(w["text"] for ln in row["name"] for w in ln))
+    said += [m for m in re.findall(r"(?i)\(([^()]*)\)", row["say"]) if re.search(r"(?i)\bonly\b|^\s*for\b", m)]
+    devices = {d.upper() for m in said for d in _DEVICE.findall(m) if not PT.package_words(d) and not PT._family(d)}
+    if not devices:
+        return None
+    return any(p.startswith(d) or d.startswith(p) for d in devices)
+
+
+def _pick(rows, part):
+    """The one row of those that claim a number: the only one, or the only one that is not another device's."""
+    left = [r for r in rows if _for_part(r, part) is not False]
+    mine = [r for r in left if _for_part(r, part)] or left
+    names = {PT.norm_name(_spelt(r)[-1]) for r in mine}
+    return mine[0] if len(names) == 1 else None
+
+
+def _signed_rail(name):
+    """'+' / '-' for a rail spelt with its sign and no more (V+, VS+, +VS; V-, VS-, -VS), else None. MAX232's charge
+    pump outputs: KiCad's VS+ is the sheet's V+, though VCC is a supply of the part too."""
+    s = PT.norm_name(name)
+    return "+" if s in ("V+", "VS+", "+VS", "+V") else "-" if s in ("V-", "VS-", "-VS", "-V") else None
+
+
+def same_name(want, row, loose, names, signed=True):
+    """Is a symbol's pin name the row's? Letter for letter (norm_name), by its class where the symbol has one name of
+    that class (loose), or a signed rail's other spelling. -> True / False"""
+    for s in _spelt(row):
+        got = PT.norm_name(s)
+        if got == PT.norm_name(want) or got in PT.TERMINAL_ALT.get(PT.norm_name(want), ()):
+            return True
+        if PT.NC.match(want) and PT._NC_ROW.match(s.strip(" .,;:")):
+            return True
+        if PT.norm_name(want) in loose and PT.loose_class(want) and PT.loose_class(want) == PT.loose_class(got):
+            return True
+        if signed and _signed_rail(want) and _signed_rail(want) == _signed_rail(got) \
+                and sum(1 for n in names if _signed_rail(n) == _signed_rail(want)) == 1:
+            return True
+    return False
+
+
+def _marks(want, row, names):
+    """The active-low marks of the row's printed name against the symbol's, function by function: None when they
+    are the same; 'lost' when the page marks one the symbol does not; 'more' when the symbol marks one the page does
+    not; 'unclear'."""
+    from . import pin_sources as PS
+    words = [(w["x0"], w["text"], w["barred"], w["over"]) for ln in row["name"] for w in ln]
+    if _NOTE.search(words[-1][1]) and _NOTE.sub("", words[-1][1]):
+        t = _NOTE.sub("", words[-1][1])
+        words[-1] = (words[-1][0], t, words[-1][2], tuple(words[-1][3])[:len(t)])
+    if not any(w[2] or any(w[3]) for w in words) and "".join(w[1] for w in words) == re.sub(r"\s+", "", want):
+        return None                                    # the very same characters ('/RST/C2CK'), and no bar drawn
+    mine, seen = PS._name_parts(want, names), PS._run_parts(words)[1]
+    if len(mine) != len(seen):
+        seen = [("", s) for s in {s for _, s in seen}] if len({s for _, s in seen}) == 1 else seen
+        mine = [("", s) for s in {s for _, s in mine}] if len({s for _, s in mine}) == 1 else mine
+        if len(mine) != len(seen):
+            return "unclear"
+    for (_, a), (_, b) in zip(mine, seen):
+        if b is None:
+            return "unclear"
+        if a != b:
+            return "lost" if b else "more"
+    return None
+
+
+def _series(row, k):
+    """A row that names a range ('OUTB0-OUTB7') and lists as many rising numbers in column k -> {number: name}, or
+    None. '{}' for a range that cannot be read so."""
+    many = _name_text(row).split(",")
+    if len(many) > 1 and all(many):                    # 'PLL_MODE0, PLL_MODE1 | 38, 39'
+        n = numbers(row["nums"][k]) or []
+        return dict(zip(n, many)) if len(n) == len(many) == len(set(n)) else {}
+    s = re.sub(r"[–—…]|\.\.", "-", _name_text(row))
+    m = re.match(r"^(.+?)(?:-|\bto\b)(.+)$", s) if "-" in s else None
+    names = PT._name_series(m.group(1), m.group(2)) if m else None
+    if not names:
+        return None
+    n = numbers(row["nums"][k]) or []
+    if len(n) != len(names) or not all(x.isdigit() for x in n) or any(int(a) >= int(b) for a, b in zip(n, n[1:])):
+        return {}
+    return dict(zip(n, names))
+
+
+def _drawn(pdf_bytes, pairs):
+    """Is each (number, name) printed beside each other somewhere in the PDF's lines, as a drawing or a list does?"""
+    from . import pin_sources as PS
+    want, seen = {(n, PT.norm_name(nm)) for n, nm in pairs}, set()
+    for t in PS.visual_texts(pdf_bytes).values():
+        for line in str(t or "").splitlines():
+            cells = line.split()
+            for a, b in zip(cells, cells[1:]):
+                for n, nm in ((a, b), (b, a)):
+                    if (n, PT.norm_name(nm)) in want:
+                        seen.add((n, PT.norm_name(nm)))
+    return want <= seen
+
+
+def _by_name(text, pins):
+    """'to pin 4' -> 'to GND', the symbol's name for that pin."""
+    names = {str(n): nm for n, nm in pins}
+    return re.sub(r"(?i)\bpins?\s+(\d{1,3})\b", lambda m: names.get(m.group(1)) or m.group(), text)
+
+
+def _pad_is(ep, pads, pins):
+    """Does one of a table's exposed-pad rows give the pad the symbol's name for it? The row's own name ('GND |
+    PowerPAD', 'D | mb'); the symbol's name for the pad is itself a pad's ('EP'); or the row says the pad is connected
+    to it ('Connect PowerPAD to GND plane') and to no other pin of the symbol."""
+    name = PT.norm_name(ep)
+    others = {PT.norm_name(nm) for _, nm in pins} - {name}
+    for r in pads:
+        pad, own = _pad_words(r)
+        own = {PT.norm_name(own), PT.norm_name(_NOTE.sub("", own))}
+        if name in own or PT.loose_class(name) == "neg" and "neg" in {PT.loose_class(o) for o in own}:
+            return True
+        if not pad or own - {""}:
+            continue
+        if _PAD.match(ep):
+            return True
+        m = _TIED_TO.search(r["say"])                  # the first pin named after 'connected to'
+        to = [PT.norm_name(t.strip("().,;:")) for t in _by_name(m.group(1), pins).split()] if m else []
+        first = next((t for t in to if t == name or t in others or t == "GROUND"), None)
+        if first == name or first == "GROUND" and PT.loose_class(name) == "neg":
+            return True
+    return False
+
+
+_PINNISH = re.compile(r"(?i)\b(?:pins?|no|nos|number|balls?|bumps?|terminals?|leads?|pads?)\b|#")
+_NOT_PINS = re.compile(r"(?i)\b(?:notes?|bytes?|bits?|min|max|typ|units?|address|value|qty)\b")
+
+
+def _own_columns(t, want, package):
+    """The number columns of table t that may be this part's: ([k], a reason when none can be told). A column whose
+    heading names neither pins nor a package holds something else's numbers."""
+    mine = PT.package_families(package)
+    heads = [{f for f in (PT._family(_NOTE.sub("", w)) for w in re.split(r"[\s,/()]+", h)) if f} for h in t["heads"]]
+    if not any(heads) and (any(_NOT_PINS.search(h) for h in t["heads"]) or not any(_PINNISH.search(h) for h in t["heads"])):
+        return [], ""
+    full = [k for k in range(len(heads)) if want <= set(_column(t, k)[0])]
+    if len(heads) == 1:
+        if mine and heads[0] and not heads[0] & mine:
+            return [], "its number column is headed for another package"
+        return full, ""
+    if mine and any(heads):
+        named = [k for k, h in enumerate(heads) if h & mine]
+        if len(named) == 1:
+            return [k for k in named if k in full], ""
+        if named:                                      # '80 LQFP', '64 LQFP': the one with this part's pin count
+            named = [k for k in named if set(_column(t, k)[0]) == want]
+            return (named, "") if len(named) == 1 else ([], "several of its columns name this part's package")
+        if all(heads):
+            return [], "none of its columns names this part's package"
+    same = [k for k in range(len(heads)) if set(_column(t, k)[0]) == want]
+    if len(same) == 1:
+        return same, ""
+    return [], "which of its number columns is this part's is not in the text" if len(same) > 1 else ""
+
+
+_PAD_WORDS = r"(?:(?:exposed|thermal|die|cent(?:er|re))[\s-]+(?:(?:thermal|die|cent(?:er|re)|metal)\s+)?(?:pad(?:dle)?)|PowerPAD(?:TM|™)?|E-?PAD)"
+_PAD_TO = re.compile(r"(?i)" + _PAD_WORDS + r"\b(?:(?!\bnot\b|\bor\b)[^.;:]){0,80}?\b(?:connect|solder|tie|short)\w*\b(?:(?!\bnot\b)[^.;:]){0,40}?\bto\s+([^.;:]{1,60})"
+                     r"|\bconnected\s+to\s+both\s+(?:the\s+)?([^.;:]{1,20}?)\s+pins?\s+and\s+(?:the\s+)?" + _PAD_WORDS)
+
+
+def pad_nets(texts, pins):
+    """The nets a PDF's sentences connect the exposed pad to ('The exposed pad must be connected to GND', 'die supply
+    ground is connected to both the VSS pin and the exposed center pad'), as norm_names of the pins: the first of them
+    named after 'to'; 'ground' in words is the symbol's only ground name. A sentence that names none of them (the pad
+    soldered 'to the PCB') says nothing."""
+    norm = {PT.norm_name(n) for _, n in pins if n}
+    grounds = {n for n in norm if PT.loose_class(n) == "neg" or re.fullmatch(r"[APSD]?GND|VSS[AD]?", n)}
+    out = set()
+    for t in texts:
+        for m in _PAD_TO.finditer(re.sub(r"\s+", " ", str(t or ""))):
+            for w in _by_name(m.group(1) or m.group(2), pins).split():
+                n = PT.norm_name(w.strip("(),"))
+                if n in norm:
+                    out.add(n)
+                    break
+                if n in ("GROUND", "GND"):
+                    out |= grounds if len(grounds) == 1 else {"?"}
+                    break
+    return out
+
+
+def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None):
+    """One table against the symbol: {'status': 'agreed' | 'differs' | 'other', ...}. 'other': not a whole table of
+    these pins (another package's, a list of some of them): it says nothing. drawn: asked for the pairs a range of
+    names was read to (_drawn)."""
+    pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins if str(n).strip()]
+    by = {}
+    for n, nm in pins:
+        by.setdefault(n, []).append(nm)
+    if any(len(set(v)) > 1 for v in by.values()) or blank and not all(v[0] for v in by.values()):
+        return {"status": "other"}                     # a number with two names, a read's pin with none: not for this reader
+    called = {PT.norm_name(nm) for v in by.values() for nm in v} - {""}
+    printed = {PT.norm_name(s) for r in t["rows"] for s in _spelt(r)}
+    printed |= {PT.norm_name(x) for r in t["rows"] for x in _name_text(r).split(",")}
+    if 2 * len(called & printed) < len(called):
+        return {"status": "other"}                     # few of the names: another device's, or no pin table at all
+    ep = PT._ep_pin(list(dict.fromkeys(pins)))         # (a count may or may not have the pad in it)
+    tries = [set(by)] + ([set(by) - {ep[0]}] if ep else [])
+    why = ""
+    for want in tries:
+        ks, said = _own_columns(t, want, package)
+        why = why or said
+        for k in ks:
+            got, pads = _column(t, k)
+            if set(got) != want:
+                continue
+            if t["unclear"]:
+                return {"status": "differs", "why": "some of its rows cannot be told apart"}
+            return _against(t, k, got, pads, by, ep if want != set(by) else None, pins, part, drawn, nets)
+    return {"status": "other", "why": why}
+
+
+def _against(t, k, got, pads, by, ep, pins, part, drawn, nets=None):
+    names = list(dict.fromkeys(nm for _, nm in pins))
+    loose, wrong, lost, more, ranged = PT.loose_names(pins), [], [], [], []
+    for n in sorted(got, key=lambda x: (len(x), x)):
+        nm, row = by[n][0], _pick(got[n], part)
+        if row is None:
+            return {"status": "differs", "why": f"two rows give pin {n} different names and do not say which device each is for"}
+        if not nm:                                     # (a KiCad symbol's gate pin, drawn with no name: not compared)
+            continue
+        series = _series(row, k)
+        if series is not None:
+            if not series:
+                return {"status": "other", "why": "a range of names beside numbers that are not in one rising row"}
+            if PT.norm_name(series[n]) != PT.norm_name(nm):
+                wrong.append((n, nm, series[n]))
+            ranged.append((n, nm))
+            continue
+        if not same_name(nm, row, loose, names):
+            wrong.append((n, nm, _name_text(row)))
+            continue
+        m = None if PT.NC.match(nm) else _marks(nm, row, names)
+        if m:
+            (lost if m == "lost" else more).append((n, nm))
+        if PT.NC.match(nm) and PT._TIE.search(row["say"]) and not PT._NOT_TIE.search(row["say"]):
+            return {"status": "differs", "why": f"pin {n} must be connected ('{row['say'][:50]}') and the symbol calls it not connected"}
+    if ep and not _pad_is(ep[1], pads, [p for p in pins if p != ep]) and not (
+            not pads and nets and nets() == {PT.norm_name(ep[1])}):    # (no pad row: a sentence of the PDF may say it)
+        return {"status": "other", "why": f"it does not print the exposed pad {ep[1]}={ep[0]} as this part's"}
+    if wrong:
+        return {"status": "differs", "wrong": wrong, "why": "it names " + ", ".join(f"pin {n} {p}" for n, _, p in wrong[:4])
+                + f", and the symbol {', '.join(nm for _, nm, _ in wrong[:4])}"}
+    if lost:
+        return {"status": "differs", "why": f"it marks {', '.join(f'pin {n} {nm}' for n, nm in lost[:4])} active low, and the "
+                                            "symbol does not"}
+    if more:
+        return {"status": "other", "why": f"it does not show the active-low mark of {', '.join(f'pin {n} {nm}' for n, nm in more[:4])}"}
+    if ranged and not (drawn and drawn(ranged)):
+        return {"status": "other", "why": f"it names {', '.join(nm for _, nm in ranged[:3])} ... by a range only, and nothing "
+                                          "else in the PDF prints each with its number"}
+    return {"status": "agreed", "column": k, "head": t["heads"][k]}
+
+
+def check(pdf_bytes, pins, part=None, package=(), blank=True):
+    """The PDF's ruled pin tables against a symbol's pins -> a verdict as pin_text.check gives it, or None when no
+    whole table of these pin numbers is found. 'agreed' only when a table agrees and no other whole table of the
+    same numbers says otherwise (one titled for other devices only is not asked)."""
+    from . import pin_sources as PS
+    if not pdf_bytes or len(pins or ()) < 3 or not [1 for _, nm in pins if str(nm or "").strip() and not PT.NC.match(str(nm))]:
+        return None
+    try:
+        all_tables = tables(pdf_bytes)
+    except Exception:
+        return None
+    agreed, against, other = None, None, None
+    for t in all_tables:
+        titled = PT._titled_for(t["title"])
+        if part and titled and PT._others_only(t["title"], part):
+            continue
+        got = compare(t, pins, part, package, blank, drawn=lambda pairs: _drawn(pdf_bytes, pairs),
+                      nets=lambda: pad_nets([*PT.page_texts(pdf_bytes).values(), *PS.visual_texts(pdf_bytes).values()],
+                                            [(str(n).strip(), str(nm or "")) for n, nm in pins]))
+        if got["status"] == "agreed" and agreed is None:
+            agreed = (t, got)
+        elif got["status"] == "differs" and against is None:
+            against = (t, got)
+        elif got.get("why") and other is None:
+            other = (t, got)
+    if against:
+        t, got = against
+        return {"status": "unchecked", "doubt": True, "page": t["page"], "why": f"page {t['page']}'s ruled pin table: {got['why']}"}
+    if not agreed:
+        return {"status": "unchecked", "page": other[0]["page"], "why": f"page {other[0]['page']}'s ruled pin table: "
+                f"{other[1]['why']}"} if other else None
+    t, got = agreed
+    held = _barred_elsewhere(pdf_bytes, t, pins)
+    if held:
+        return {"status": "unchecked", "doubt": True, "page": t["page"], "why": held}
+    pages = f" (pages {t['pages'][0]} to {t['pages'][-1]})" if len(t["pages"]) > 1 else ""
+    head = f", its '{got['head'][:40]}' column" if len(t["heads"]) > 1 else ""
+    return {"status": "agreed", "page": t["page"], "pages": t["pages"], "column": got["column"], "pins": len({str(n) for n, nm in pins if str(nm or "").strip()}),
+            "where": f"ruled pin table{pages}{head}", "above": t["title"], "via": VIA}
+
+
+def _barred_elsewhere(pdf_bytes, t, pins):
+    """The page draws a bar over a name the symbol (and the table's row) has without one: which is right is not
+    settled. None when no name is so."""
+    from . import pin_sources as PS
+    from .eval.score import active_low
+    names = [nm for _, nm in pins]
+    plain = {PT.norm_name(nm) for nm in names} - {PT.norm_name(nm) for nm in names if active_low(nm, names)}
+    pages = list(dict.fromkeys(t["pages"]))
+    seen = PS.bar_words(pdf_bytes, pages)
+    if set(seen) != set(pages):
+        return f"the bars drawn on page {t['page']} could not be read"
+    for p in pages:
+        for line in seen[p]:
+            for _, text, barred, _ in line:
+                if barred and PT.norm_name(text.strip(",;:()")) in plain:
+                    return f"page {p} prints {text} with an active-low bar somewhere, and the table's row and the symbol have none"
+    return None
