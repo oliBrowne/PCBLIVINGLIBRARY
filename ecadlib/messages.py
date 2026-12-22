@@ -355,12 +355,13 @@ CODES = {
     # `verify: BOM line REFS: ...`, the release check as `fields: ...`; bom.fix_line, further down, takes the rest
     "bom.unread_column": ("The BOM line[ {refs}] has no part number, but its column {col} holds {cell}, which looks like "
                           "one. That column is not read.",
-                          "If it is the part number, copy it into the MPN column. If not, empty the cell. Then run again.",
+                          "If it is the part number, copy it into the MPN column. If that column holds your values, put "
+                          "value = {col} under bom.columns in ecadlib.toml. If neither, empty the cell. Then run again.",
                           [_LINE + r": the line has no part number, and the column (?P<col>" + _CELL + r") holds (?P<cell>"
                            + _CELL + r")"]),
     "bom.row_shifted": ("Row {row} of the BOM[ ({refs})] has {n} cells but the header has {h}, so its cells are in the wrong "
                         "columns.",
-                        "Put quotes around the cell that has a comma in it, then run again.",
+                        "Correct that row (a comma inside a cell needs quotes around the cell), then run again.",
                         [_LINE + r": row (?P<row>\d+) has (?P<n>\d+) cells but the header has (?P<h>\d+)"]),
     "bom.described_differently": ("The BOM lines[ {refs}] have no part number and the same value and footprint, so they "
                                   "became one part, but the lines say different things: {differ}.",
@@ -375,7 +376,7 @@ CODES = {
     "bom.word_unread": ("The BOM line[ {refs}] has no part number, and its {where} says {word}, so it may not be a plain "
                         "chip {kind}.",
                         "Add the part number to the BOM line[, or take {out} out if it is a plain chip]. Then run again.",
-                        [_NO_NUMBER + r"the BOM line's (?P<where>[^'\"]+?) " + _CELL + r" says (?P<word>" + _CELL
+                        [_NO_NUMBER + r"the BOM line's (?P<where>[^'\"]+?) (?P<cell>" + _CELL + r") says (?P<word>" + _CELL
                          + r"), which is not read as part of a plain two-pad chip (?P<kind>\w+).*?"
                          r"(?P<out>, or take the word out|$)"]),
     "bom.not_plain_chip": ("The BOM line[ {refs}] has no part number. Only a plain chip resistor or capacitor can do "
@@ -400,7 +401,7 @@ CODES = {
     "fields.no_datasheet": ("There is no datasheet link.", "Add the datasheet link to the BOM line or the part.",
                             [r"^fields: no datasheet link"]),
     "fields.no_description": ("The description is empty: the BOM line has none and no part source had one.",
-                              "Type the maker's or distributor's on the BOM line, e.g. \"MOSFET N-CH 30 V 5 A SOT-23\", "
+                              "Type the maker's or distributor's description on the BOM line, e.g. \"MOSFET N-CH 30 V 5 A SOT-23\", "
                               "then run again.",
                               [r"^fields: Description is empty"]),
     "fields.empty": ("{field} is empty.", "Fill in {field} on the BOM line or the part.",
@@ -650,6 +651,9 @@ CODES = {
                       [r"^(?:verify: )?(?:this part (?:came from the shared store|was released because a shared store "
                        r"record agreed with it)|shared store\b|footprint: the BOM names \S+(?: \(\d+ pins\))? but the "
                        r"shared store's record)"]),
+    "bom.one_of_lines": ("The BOM line[ {refs}] has no part number, and {detail}.", "Correct the BOM line, then run again.",
+                         [r"^verify: BOM line (?P<refs>.+?) is one of \d+ lines with no part number built as one part .+?, "
+                          r"and (?P<detail>.+?)\.?$"]),
     "bom.fix_line": ("The BOM line[ {refs}] has to be corrected: {detail}.", "Correct the BOM line, then run again.",
                      [_LINE + r": (?P<detail>.+?)\.?$", r"^verify: (?P<detail>BOM lines? .+?|.+; (?:fix the BOM|write it "
                       r"in the description).*?)\.?$"]),
@@ -738,7 +742,22 @@ BECAUSE = {"files.no_symbol": ("There is no symbol yet: without a part number th
            "footprint of a library": ("There is no footprint yet: {fp}, the one the BOM line names, is in no library "
                                       "ecadlib searched.",
                                       "If the library is your own, add it to `libs` under setup in ecadlib.toml. If not, "
-                                      "write the package on the BOM line (SOT-23, SOIC-8, 0603). Then run again.")}
+                                      "write the package on the BOM line (SOT-23, SOIC-8, 0603). Then run again."),
+           "footprint of a package": ("There is no footprint yet: the BOM line says {fp}, but that alone does not tell "
+                                      "ecadlib which footprint this part needs.",
+                                      "Say on the BOM line what the part is (its value or its part number), then run again; "
+                                      "or pick a footprint yourself.")}
+# the same three when the BOM line has a distributor's order number: the part search is asked by it, so it gave nothing
+BY_ORDER = {"fields.no_part_number": ("There is no manufacturer part number, and none was found by the order number (LCSC, "
+                                      "DigiKey, Mouser) on the BOM line.",
+                                      "Run again when the part search answers, or add the maker's part number to the BOM "
+                                      "line in a column named MPN."),
+            "files.no_symbol": ("There is no symbol yet: nothing was found by the order number on the BOM line.",
+                                "Run again when the part search answers, or add the part number to the BOM line; or pick a "
+                                "symbol yourself."),
+            "fields.no_description": ("The description is empty: nothing was found by the order number on the BOM line.",
+                                      "Run again when the part search answers, or add the part number to the BOM line; or "
+                                      "type a description there.")}
 
 
 def held(code, **values):
@@ -771,7 +790,8 @@ def _bom_line(code, v):
         v["differ"] = said if code == "bom.described_differently" else (
             f"they name two footprints, {said}" if v.get("lands") else f"the lines differ in {said}")
     elif code == "bom.word_unread":
-        v["out"] = v.get("word") if v.get("out") else None
+        whole = v.get("where") == "Value" and v.get("word") == v.get("cell")      # (an empty Value is held too)
+        v["out"] = v.get("word") if v.get("out") and not whole else None
     elif code == "bom.not_plain_chip":
         why = re.sub(r" \(another symbol, such as [^)]*\)", "", str(v.get("why") or "?"))
         why = re.sub(r"^(the BOM line says " + _CELL + r") \(.*\): a capacitor with a \+ side.*", r"\1, so it has a + side", why)
@@ -901,18 +921,35 @@ def _bom_footprint(item):
     return None
 
 
+def _order_number(item):
+    """The distributor's order number the item's BOM line gives (LCSC C129366), or ''."""
+    return next((str(p.get("value") or "").strip() for p in (item or {}).get("parameters") or []
+                 if isinstance(p, dict) and p.get("name") == "Supplier Part Number 1"), "")
+
+
+def _package_name(text):
+    """Is this footprint text a package's name ecadlib reads (0603, SOT223, SO8)?"""
+    from . import stdparts as SP
+    return bool(SP.chip_size(text) or any(SP.named_package(text)) or any(SP.ic_package(text, defaults=False)))
+
+
 def _because(e, codes, item):
-    """An explained missing symbol, footprint or description, with its cause when it is known (BECAUSE)."""
+    """An explained missing symbol, footprint or description, with its cause when it is known (BECAUSE, BY_ORDER)."""
     code, values = e["code"], {}
+    if code in BY_ORDER and codes & set(NO_NUMBER) and _order_number(item):
+        return dict(e, text=BY_ORDER[code][0], fix=BY_ORDER[code][1])
     if code == "files.no_footprint":
         fp = _bom_footprint(item)
         if fp is None:
             return e
         if fp:
-            code, values = "footprint of a library" if ":" in fp else "footprint named", {"fp": repr(fp)}
+            code, values = ("footprint of a library" if ":" in fp else "footprint of a package" if _package_name(fp) else
+                            "footprint named"), {"fp": repr(fp)}
     elif code not in BECAUSE or not codes & set(NO_NUMBER):
         return e
     text, fix = BECAUSE[code]
+    if e["code"] == "files.no_footprint" and not codes & set(NO_NUMBER):      # it has a part number
+        fix = e["fix"] if code == "footprint of a package" else fix + " Or have ecadlib read its datasheet and build one."
     return dict(e, text=clean(fill(text, values)), fix=fix)
 
 

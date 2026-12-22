@@ -89,12 +89,15 @@ def test_u9_the_words_of_the_most_common_reasons():
     assert say(BOM_LINES[0]) == (
         "The BOM line J5, J6, J105 (and 2 more) has no part number, but its column 'MANUFACTURER #' holds 'PRPC023DAAN-RC', "
         "which looks like one. That column is not read.",
-        "If it is the part number, copy it into the MPN column. If not, empty the cell. Then run again.")
+        "If it is the part number, copy it into the MPN column. If that column holds your values, put value = 'MANUFACTURER #' "
+        "under bom.columns in ecadlib.toml. If neither, empty the cell. Then run again.")
     assert say(BOM_LINES[1])[0] == ("Row 98 of the BOM (C2) has 10 cells but the header has 8, so its cells are in the wrong "
                                     "columns.")
     text, fix = say(BOM_LINES[4])                                         # was 60+ words
     assert text == ("The BOM line C30 has no part number, and its Value says 'UUD1H101MNL1GS', so it may not be a plain chip "
                     "capacitor."), text
+    assert fix == "Add the part number to the BOM line. Then run again.", fix      # (it is the whole Value: never "take it out")
+    text, fix = say(BOM_LINES[4].replace("Value 'UUD1H101MNL1GS'", "Value '100uF UUD1H101MNL1GS'"))
     assert fix == ("Add the part number to the BOM line, or take 'UUD1H101MNL1GS' out if it is a plain chip. Then run "
                    "again."), fix
     text, fix = say("verify: symbol Transistor_FET:DMG1012T matched by name + ordering suffix '7' (check the variant)")
@@ -134,6 +137,20 @@ def test_u9_a_missing_symbol_or_footprint_says_why():
     text, fix = _why([fp], own)[0]
     assert "'pmd:ADI_LGA-16'" in text and "`libs`" in fix, (text, fix)
     assert _why([fp])[0][0] == "There is no footprint for this part yet."          # nothing says what the BOM named
+    assert "read its datasheet" in fix and "read its datasheet" not in _why([fp, NO_MPN], odd)[0][1]    # it has a part number
+    for name in ("0603", "SOT223", "SO8"):                                         # a package ecadlib does know
+        text, fix = _why([fp, NO_MPN], [f"kicad: no footprint for '{name}'"])[0]
+        assert "does not know" not in text and "Write the package" not in fix and "what the part is" in fix, (text, fix)
+        assert _why([fp], [f"kicad: no footprint for '{name}'"])[0][1].startswith("Have ecadlib read its datasheet")
+
+
+def test_u9_an_order_number_on_the_line_is_not_nothing():
+    hold = [NO_MPN, "files: no symbol model (.SchLib)", "fields: Description is empty"]
+    item = {"name": "U1", "status": "held", "hold_reasons": hold, "librarian": {"tried": [], "review": []},
+            "parameters": [{"name": "Supplier 1", "value": "LCSC"}, {"name": "Supplier Part Number 1", "value": "C129366"}]}
+    said = M.explain_all(hold, item)
+    assert all("order number" in e["text"] and "part search answers" in e["fix"] for e in said) and len(said) == 3, said
+    assert "order number" not in " ".join(e["text"] for e in M.explain_all(hold, dict(item, parameters=[])))
 
 
 def _item(name, *hold):

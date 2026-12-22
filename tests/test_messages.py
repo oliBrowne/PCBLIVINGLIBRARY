@@ -76,6 +76,8 @@ EXAMPLES = {
     "bom.not_plain_chip": "fields: Manufacturer Part Number is empty: the BOM line says 'Polarised' ('Capacitor (SMD "
                           "Polarised Electrolytic)'): a capacitor with a + side is not a generic chip of its value and "
                           "size; give its part number",
+    "bom.one_of_lines": "verify: BOM line C39 is one of 11 lines with no part number built as one part CAP-TBD (same value and "
+                        "footprint), and the BOM line's Value 'TBD' says the value is not decided; write the one it has",
     "bom.fix_line": "verify: BOM line R26: Value 3.8k but the part number RC0402FR-073K83L is 3.83k by its Yageo code: "
                     "check it against the BOM line",
     "fields.no_part_number": "fields: Manufacturer Part Number is empty",
