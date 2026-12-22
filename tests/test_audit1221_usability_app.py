@@ -180,6 +180,30 @@ def test_u3_what_the_bom_names_is_offered_and_a_letter_or_a_size_is_no_evidence(
 
 
 @lite
+def test_u3_a_symbol_named_in_another_script_stops_no_suggestion(tmp_path):
+    """Review 6 (A, F2): a symbol of the person's own library whose name has no Latin letter or digit was an IndexError
+    for the part's footprint suggestions."""
+    src = _sources(tmp_path)
+    for name in ("Резистор", "贴片蜂鸣器"):
+        it = _held("BZ1", "Misc", "Buzzer", "MLT-5020", source={"symbol": f"local:Lib:{name}"})
+        assert _offered(src, it, "footprint") == [], name
+
+
+@lite
+def test_u3_a_fuse_gets_no_diodes_land_for_the_size_in_its_name(tmp_path):
+    """Review 6 (A, F3): "0603 1608Metric" in a fuse's or a ferrite's own footprint name offered the diode's, the coil's and
+    the resistor's land of that size, the diode's first."""
+    more = {"Fuse_2": ["Fuse_0603_1608Metric"], "Diode_SMD": ["D_0603_1608Metric"], "Heatsink": ["Heatsink_38x38mm"],
+            "Resistor_THT": ["R_Array_SIP5"]}
+    with mock.patch.dict(FOOTPRINTS, {**FOOTPRINTS, **more}):
+        src = _sources(tmp_path)
+        of = lambda fp, **k: _offered(src, _held("X1", "Misc", fp=fp, **k), "footprint")
+        assert of("Fuse_0603_1608Metric_Pad", value="500mA") == ["Fuse_2:Fuse_0603_1608Metric"]
+        assert of("Ferrite_0603_1608Metric", value="600R") == []
+        assert of("R_Array_SIP5") == ["Resistor_THT:R_Array_SIP5"] and of("", desc="Heatsink 38x38mm") == ["Heatsink:Heatsink_38x38mm"]
+
+
+@lite
 def test_u3_every_suggestion_says_its_evidence(tmp_path):
     from ecadlib import resolve as R
     src = _sources(tmp_path)
