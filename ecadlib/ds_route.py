@@ -1526,6 +1526,27 @@ def pad_copper_only(u, drill=None):
     return not holes or _holes_are_drill(holes, drill)
 
 
+def table_drill(spec):
+    """The hole a read printed only in its pad table (S10B-PH-K, S28B-PHDSS: arrays of drill 0.7, label "φ0.7 +0.1/0", no
+    drill of its own): one number when every array gives the same drill and its label prints that number, else None.
+    The label is the drawing's own words, so the hole is the drawing's, as for a drill the read gives."""
+    pt = spec.get("pad_table") if isinstance(spec.get("pad_table"), dict) else {}
+    arrays = pt.get("arrays") or []
+    dflt = pt.get("default_pad") if isinstance(pt.get("default_pad"), dict) else {}   # (S28B-PHDSS: the hole is the default's)
+    holes = set()
+    for a in arrays:
+        d, label = (a.get("drill", dflt.get("drill")) if isinstance(a, dict) else None), \
+            str(a.get("label") or "") if isinstance(a, dict) else ""
+        if not isinstance(d, (int, float)) or isinstance(d, bool) or d <= 0 or \
+                not any(abs(float(m) - d) < 0.005 for m in re.findall(r"\d+(?:\.\d+)?", label)):
+            return None
+        # a label that also prints another diameter ("\u03c60.7 hole, \u03c61.4 land") prints a pad size too: the maker's, not KiCad's rule
+        if any(abs(float(m) - d) > 0.005 for m in re.findall(r"[\u03c6\u00d8\u2300\u00f8]\s*(\d+(?:\.\d+)?)", label)):
+            return None
+        holes.add(round(float(d), 3))
+    return {"nom": holes.pop()} if len(holes) == 1 else None
+
+
 def rule_sized_pads(spec):
     """Every through-hole pin pad of the read's pad table has a hole and no size of its own, the read gives the drill
     (the hole is the drawing's) and no note doubts it, and the pins stand in straight rows at one pitch of 2.5 mm or
@@ -1534,7 +1555,8 @@ def rule_sized_pads(spec):
     an LED or a DIP drawn as a pad table are not headers: KiCad's lands for them are not that rule's), in one row or
     two rows on one grid (not staggered)."""
     from . import footprint_adv as FA
-    if spec.get("package_type") != "connector" or not spec.get("pad_table") or not spec.get("drill") or any(
+    drill = spec.get("drill") or table_drill(spec)
+    if spec.get("package_type") != "connector" or not spec.get("pad_table") or not drill or any(
             re.match(r"\s*(drill|holes?)\b", str(x), re.I) for x in spec.get("unresolved") or []):
         return False
     try:
@@ -1546,7 +1568,7 @@ def rule_sized_pads(spec):
         return False
     # every pin's hole is the drill the read gives (its nominal or min): the pads are sized from the table's own
     # holes, and a table whose holes are not the read's drill is not that drawing's (review 2026-12-08)
-    printed, lim = _printed_hole(spec.get("drill")), _drill_range(spec.get("drill"))
+    printed, lim = _printed_hole(drill), _drill_range(drill)
     inside = lambda d: "min" in lim and "max" in lim and lim["min"] - 0.005 <= d <= lim["max"] + 0.005 and \
         lim["max"] - lim["min"] <= 0.2 + 1e-9                 # (drilled 1.0 for a hole printed 0.9 +0.1/0)
     if not printed or any(not any(abs(d - h) <= 0.005 for h in printed) and not inside(d) for p in pins
