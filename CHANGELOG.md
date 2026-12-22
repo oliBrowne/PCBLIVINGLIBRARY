@@ -24,6 +24,10 @@ a minor release may change command-line options and file formats.
   and any word beside the package's name that ecadlib does not know ("SMA, flat leads", "SOIC-8 EIAJ").
   Only the lines that print this very part number count when the sheet prints it (a taped TO-92 is not its bulk sibling),
   and a body width or number on them that was not understood ("WB", "Large") is never filled in from another line.
+  A sentence is no ordering row ("... drives a MOSFET in a SOT-23-6 package", "... is not available in SOT-23-5"). The one package a
+  sheet names counts only where a label, a feature or "available in ..." gives it to the part, never from a sentence about
+  another component, and not at all when the sheet also tells of a package in other words ("6-ball chip scale package", a bare
+  die) or the part's own row has another word where its siblings' rows name the package.
 ### Security
 
 - Over MCP, a symbol or footprint your assistant picks (`choose_part`) no longer releases a held part: the part is
