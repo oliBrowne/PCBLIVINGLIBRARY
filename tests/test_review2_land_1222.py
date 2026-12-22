@@ -55,10 +55,12 @@ def test_a_holder_with_tabs_or_a_mounting_pin_is_compared_too():
         assert held(mod(three), bad, land=ref), bad
 
 
-def test_a_rails_name_says_nothing_of_a_diode_but_of_an_led():
+def test_a_rails_name_does_not_say_which_end_a_diodes_is_but_an_leds():
     text = mod(TWO)
     assert held(text, {"1": "V+", "2": "V-"}, land="LED_SMD:LED_0603", device="diode")
-    assert not held(text, {"1": "V+", "2": "V-"}, land="Diode_SMD:D_SMA", device="diode")          # a zener's cathode is V+
+    for one, two in (("V+", "V-"), ("V-", "V+")):                    # a zener's cathode is V+, another diode's anode: a
+        said = held(text, {"1": one, "2": two}, land="Diode_SMD:D_SMA", device="diode")        # person says which it is
+        assert "does not say which end of a diode each is" in said[0], (one, two, said)
     assert held(text, {"1": "V-", "2": "V+"}, land="Capacitor_SMD:CP_Elec_6.3x7.7")
     assert held(led(False), {"1": "V+", "2": "V-"}) and FR.terminal("V+") is None
 

@@ -60,3 +60,37 @@ def test_a_plan_a_released_version_wrote_still_loads(tmp_path):
     assert ready == PLAN_031[0] and RC.doubts(ready) == [] and RC.chip_size_problem(ready) is None, ready
     assert old["status"] == "held" and old["hold_reasons"] == ["old status: existing"] and "a365" not in old, old
     assert [L.kicad_origin(it, h) for it in (ready, old) for h in ("symbol", "footprint")] == [False, False, True, True]
+
+
+@lite
+def test_a_part_the_removed_store_vouched_for_waits_for_a_person(tmp_path):
+    """A folder of a version between the two releases: a part built from a store record, or released because one agreed
+    with it, may be a record that was withdrawn since. Nothing can say so any more, so it is held."""
+    from ecadlib import librarian as L, messages as M, release_check as RC, rules as RU
+    record, land = "store:0123456789abcdef0123456789abcdef@r3", "kicad:Resistor_SMD:R_0402_1005Metric"
+    built = dict(PLAN_031[0], source={"symbol": "kicad:Device:R", "footprint": record}, store={"footprint": land}, verify=["another"])
+    assert RC.doubts(built) == ["another", RC.STORE_GONE] == RC.doubts(dict(built, verify=["another", RC.STORE_GONE]))
+    assert f"verify: {RC.STORE_GONE}" in RC.publish_problems(built, tmp_path, RU.load({}), policy={})     # even one called ready
+    looked = "datasheet reader output (footprint, symbol): compare with the PDF"
+    agreed = dict(PLAN_031[0], store_check={"result": "agreed", "lifted": [looked]})
+    assert RC.doubts(agreed) == [looked, RC.STORE_LIFTED]
+    for other in ({"result": "agreed", "lifted": [looked], "revoked": "withdrawn"}, {"result": "disagreed"}, ["junk"]):
+        assert RC.doubts(dict(PLAN_031[0], store_check=other)) == []
+    for text in (RC.STORE_GONE, RC.STORE_LIFTED, "shared store record ACME|R1 r1 was withdrawn from the store: build it again"):
+        assert M.explain(f"verify: {text}")["code"] == "store.removed", text
+    # what the record was made from still says which size the land is
+    small = dict(built, parameters=[{"name": "Manufacturer Part Number", "value": "RC0603FR-0710KL"}])
+    assert "0402" in RC.chip_size_problem(small) and RC.chip_size_problem(dict(small, store={})) is None
+    # and a run on such a folder: the part it skips as finished is held
+    bom = tmp_path / "bom.csv"
+    bom.write_text("Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,Description\n"
+                   "R1,1,10k,0603,Yageo,RC0603FR-0710KL,RES 10k 1% 0603\n", encoding="utf-8")
+    run = lambda: L.run(bom, out=tmp_path / "out", offline=True, cache=tmp_path / "cache", sources=["standard"], log=lambda *a: None)[0]
+    it, state_f = run(), tmp_path / "out" / "librarian_state.json"
+    assert it["status"] == "ready", it.get("hold_reasons")
+    state = json.loads(state_f.read_text(encoding="utf-8"))
+    half = state[it["name"]]["footprint"]
+    half.update(origin=half["source"], source=record)
+    state_f.write_text(json.dumps(state), encoding="utf-8")
+    it = run()
+    assert it["status"] == "held" and it["hold_reasons"] == [f"verify: {RC.STORE_GONE}"], it.get("hold_reasons")

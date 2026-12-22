@@ -127,7 +127,9 @@ def test_the_release_check_holds_each_wrong_polarity():
         assert bool(release(pins, "datasheet:x", text)) is bad, (pins, bad)
     plain = gold("R_0603_1608Metric")
     assert release(ka, "kicad:Resistor_SMD:R_0603_1608Metric", plain)
-    assert not release(ka, "local:my.pretty", plain)                 # a person's own land: a warning, not a hold
+    # a person's own land with no mark, under a symbol that is not from their library: nothing pairs the two (the audit of
+    # 2026-12-21 holds it, as any land with no known end; until the two were joined it was a warning here)
+    assert release(ka, "local:my.pretty", plain)
 
 
 # ------------------------------------------------------------------ REL-7: KiCad's symbol over the read's land
