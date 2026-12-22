@@ -205,12 +205,36 @@ def _rank(rows):
     return r
 
 
+def _odd_pads(text):
+    """The places of a .kicad_mod's pads that are no plain rectangle, oval or circle standing square to the axes."""
+    from . import footprint_check as FC, sexpr as SX
+    tree, out = SX.parse(text), []
+    for p, r in zip(SX.find(tree, "pad"), FC._pad_rects(tree)):
+        cut = SX.first(p, "chamfer_ratio")
+        if str(p[3]) not in ("rect", "roundrect", "oval", "circle") or cut and float(cut[1]) > 0 and SX.first(p, "chamfer") \
+                or str(p[3]) != "circle" and abs(r["rot"] / 90 - round(r["rot"] / 90)) > 1e-6:
+            out.append((str(r["num"]), r["x"], r["y"]))
+    return out
+
+
+def _fills(boxes, whole):
+    """Do these boxes together cover the box round them (a thermal pad in tiles does, an L of two rectangles does not)?"""
+    xs, ys = (sorted({v for b in boxes for v in b[i:i + 2]}) for i in (0, 2))
+    area = sum((x1 - x0) * (y1 - y0) for x0, x1 in zip(xs, xs[1:]) for y0, y1 in zip(ys, ys[1:])
+               if any(b[0] <= x0 and x1 <= b[1] and b[2] <= y0 and y1 <= b[3] for b in boxes))
+    return area >= .97 * (whole["x1"] - whole["x0"]) * (whole["y1"] - whole["y0"])
+
+
 def pads_of(text):
-    """The pads of a .kicad_mod text for `check`: [{"num", "c": (x, y), "s": (w, h), "hole": (w, h), "ep"}], centred;
-    pads of one number that touch are one pad (a thermal pad in tiles, its vias)."""
+    """The pads of a .kicad_mod text for `check`: [{"num", "c": (x, y), "s": (w, h), "hole": (w, h), "ep", "odd"}], centred;
+    pads of one number that touch are one pad (a thermal pad in tiles, its vias). odd: the copper is not the plain
+    rectangle, oval or circle its size says."""
     from . import librarian as L
+    odd = _odd_pads(text)
     rows = [dict(num=str(p[0]), x0=p[1] - p[3] / 2, x1=p[1] + p[3] / 2, y0=p[2] - p[4] / 2, y1=p[2] + p[4] / 2,
-                 hole=(p[6], p[7])) for p in L.land_holes(text)]
+                 hole=(p[6], p[7]), odd=any(str(p[0]) == n and abs(p[1] - x) < .01 and abs(p[2] - y) < .01 for n, x, y in odd)) for p in L.land_holes(text)]
+    for r in rows:
+        r["of"] = [(r["x0"], r["x1"], r["y0"], r["y1"])]
     out = []
     for r in sorted(rows, key=lambda r: -(r["x1"] - r["x0"]) * (r["y1"] - r["y0"])):
         same = next((q for q in out if r["num"] and q["num"] == r["num"] and r["x0"] <= q["x1"] and q["x0"] <= r["x1"]
@@ -219,13 +243,14 @@ def pads_of(text):
             out.append(r)
         else:
             same.update(x0=min(same["x0"], r["x0"]), x1=max(same["x1"], r["x1"]), y0=min(same["y0"], r["y0"]),
-                        y1=max(same["y1"], r["y1"]), hole=(0.0, 0.0) if not any(same["hole"]) else same["hole"])
+                        y1=max(same["y1"], r["y1"]), odd=same["odd"] or r["odd"], of=same["of"] + r["of"], hole=(0.0, 0.0) if not any(same["hole"]) else same["hole"])
     if not out:
         return []
     cx = (min(r["x0"] for r in out) + max(r["x1"] for r in out)) / 2
     cy = (min(r["y0"] for r in out) + max(r["y1"] for r in out)) / 2
     pads = [{"num": r["num"], "c": ((r["x0"] + r["x1"]) / 2 - cx, (r["y0"] + r["y1"]) / 2 - cy),
-             "s": (r["x1"] - r["x0"], r["y1"] - r["y0"]), "hole": r["hole"], "ep": False} for r in out]
+             "s": (r["x1"] - r["x0"], r["y1"] - r["y0"]), "hole": r["hole"], "ep": False,
+             "odd": r["odd"] or not _fills(r["of"], r)} for r in out]
     area = sorted(p["s"][0] * p["s"][1] for p in pads)
     mid = area[len(area) // 2]
     for p in pads:                                    # the thermal pad or tab: one pad far bigger than the others
@@ -361,6 +386,8 @@ def check(pads, drawing, swapped=False):
         unsure = ["which way round the pads lie: with length and width swapped they fit the drawing too"]
     if not differ and _cut_out(pads, drawing):
         unsure = ["the maker's pads have a cut-out, these are plain ones"]
+    if not differ and not unsure and any(p.get("odd") for p in pads):
+        unsure = ["the pads built are not all plain rectangles or circles, and only their size was compared"]
     if not differ and not unsure and drawing.get("pad_shape", "plain") != "plain":   # (drawing_read.parse always sets it)
         unsure = ["the maker's pads are not plain rectangles or circles" if drawing["pad_shape"] == "other" else
                   "whether the maker's pads are plain rectangles or circles"]

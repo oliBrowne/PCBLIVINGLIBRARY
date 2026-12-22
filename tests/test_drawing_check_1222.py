@@ -515,6 +515,30 @@ def test_pads_the_look_does_not_call_plain_are_not_proved():
     assert "pad_shape" not in DR.schema()["properties"]["outlines"]["items"]["properties"]
 
 
+def test_a_built_pad_of_an_odd_shape_is_not_proved_by_its_box():
+    """An L-shaped pad fills the same box as the maker's plain one (review of the pad shape question)."""
+    land = {"pads_drawn": 2, "unit": "mm", "for_part": "yes", "page": 1, "pad_shape": "plain", "dims": [
+        dim("pad_size", H, 2.0), dim("pad_size", V, 5.3), dim("centres", H, 4.0)]}
+    two = lambda body: "(footprint \"x\" (layer \"F.Cu\") " + " ".join(body.format(n=n, x=x) for n, x in ((1, -2), (2, 2))) + ")"
+    smd = '(pad "{n}" smd %s (at {x} 0%s) (size %s) (layers "F.Cu")%s)'
+    poly = (' (options (clearance outline) (anchor rect)) (primitives (gr_poly (pts (xy -1 -2.65) (xy 1 -2.65) (xy 1 -2) '
+            '(xy -0.3 -2) (xy -0.3 2.65) (xy -1 2.65)) (width 0) (fill yes)))')
+    chamfer = " (roundrect_rratio %s) (chamfer_ratio 0.5) (chamfer top_left bottom_left)"
+    ok = [smd % ("rect", "", "2 5.3", ""), smd % ("oval", "", "2 5.3", ""), smd % ("rect", " 90", "5.3 2", ""),
+          smd % ("roundrect", "", "2 5.3", " (roundrect_rratio 0.25)"),
+          smd % ("roundrect", "", "2 5.3", " (roundrect_rratio 0.25) (chamfer_ratio 0)"),
+          '(pad "{n}" smd rect (at {x} -1.325) (size 2 2.65) (layers "F.Cu")) (pad "{n}" smd rect (at {x} 1.325) (size 2 2.65) (layers "F.Cu"))']
+    odd = [smd % ("custom", "", "0.5 0.5", poly), smd % ("trapezoid", "", "2 5.3", " (rect_delta 2 0)"),
+           smd % ("roundrect", "", "2 5.3", chamfer % 0), smd % ("roundrect", "", "2 5.3", chamfer % 0.25),
+           '(pad "{n}" smd rect (at {x} -2.325) (size 2 0.65) (layers "F.Cu")) (pad "{n}" smd rect (at {x} 0) (size 0.7 5.3) (layers "F.Cu"))']
+    for body, want in [(b, "agrees") for b in ok] + [(b, "unproven") for b in odd]:
+        pads = DC.pads_of(two(body))
+        assert len(pads) == 2 and max(abs(p["s"][0] - 2.0) + abs(p["s"][1] - 5.3) for p in pads) < .01, body
+        assert status(pads, land) == want, body
+    lps = '(footprint "x" (pad "1" smd custom (at -1.4749999999999999 0) (size 1 1) (layers "F.Cu")' + poly + "))"
+    assert DC._odd_pads(lps) and DC.pads_of(lps)[0]["odd"]                               # (found again where rounding splits it)
+
+
 if __name__ == "__main__":
     import sys
     from tests import run_all

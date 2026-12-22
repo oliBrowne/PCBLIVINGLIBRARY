@@ -165,8 +165,8 @@ pad_drawing_check = "auto"  # "auto" (default) | "off"
   the drawing does not say whose it is, when the maker's package drawing contradicts the maker's land, or when a printed
   number of the land was too hard to read. It is also held when pads with length and width swapped would fit as well.
 - The look also says whether every pad in the maker's land is a plain rectangle or circle. If not, or if it cannot tell, the
-  land is not taken as proof for the pads built here, which are always plain. The same goes for a printed radius too large for
-  a rounded corner. A shape the look mistakes for a plain one is not noticed.
+  land is not taken as proof for the pads built here. The same goes for a built pad that is not plain itself, and for a
+  printed radius too large for a rounded corner. A shape the look mistakes for a plain one is not noticed.
 - It does not cover chip resistor and capacitor sizes, footprints from the built-in tables of standard packages, or leads
   that go through the board. It does not compare which pin is on which pad: the pin checks do that.
 
