@@ -490,6 +490,12 @@ def test_u10_the_second_board_gets_its_own_folder_without_init(tmp_path):
             rc, out, err = run("boardB.csv")
             assert names("out/librarian") == a, "board A's library was replaced"
             assert names("out/librarian-boardB") != a and "out/librarian-boardB" in err.replace("\\", "/") and "boardA.csv" in err, err
+            assert "Sign-offs and releases anyway given there do not count here. Is this" in err, err
+            Path("out/librarian/approvals.json").write_text('{"required": 1}')
+            said = []
+            FR.default_out("librarian", "boardB.csv", note=said.append)      # A's sign-off rules hold nothing of board B
+            assert "its sign-off rules do not apply here (copy" in said[0] and "approvals.json to" in said[0], said
+            Path("out/librarian/approvals.json").unlink()
             rc, out, err = run("boardB.csv")                                # board B again: the same folder
             assert not Path("out/librarian-boardB_2").exists() and len(list(Path("out").glob("librarian*"))) == 2, list(Path("out").iterdir())
             rc, out, err = run("boardA.csv")
@@ -498,7 +504,12 @@ def test_u10_the_second_board_gets_its_own_folder_without_init(tmp_path):
             assert names("out/librarian") != a, "an explicit -o was not followed"
             Path("other").mkdir()
             Path("other/boardB.csv").write_text(row.format("L1", "10uH", "0805"))
-            Path("out2").mkdir()
+            was = {d.name: names(d) for d in Path("out").glob("librarian*")}      # another BOM of the same file name
+            rc, out, err = run("other/boardB.csv")
+            now = {d.name: names(d) for d in Path("out").glob("librarian*")}
+            (mine,) = set(now) - set(was)
+            assert re.fullmatch(r"librarian-boardB_[0-9a-f]{8}", mine) and "10u" in now[mine][0] and mine in err, (now, err)
+            assert {d: now[d] for d in was} == was, "another board's library was replaced"
             assert FR.default_out("librarian", "new.csv") == str(Path("out/librarian-new"))
         finally:
             os.chdir(here)

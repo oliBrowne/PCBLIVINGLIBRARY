@@ -295,8 +295,12 @@ def default_out(kind, bom, start=".", note=None):
                  next((k for k, other in enumerate(held) if not other or not mine or _same_bom(other, mine)),   # else the
                       len(places) - 1))                                               # first folder that is free
         if k and held[0] and note:                # never a silent replace
-            note(f"note: {places[0]} holds the plan for {held[0]}; this BOM's plan is in {places[k]} "
-                 f"(to continue the other one instead: -o {places[0]})")
+            from .approvals import policy_file
+            rules = None if policy_file(places[k]) else policy_file(places[0])
+            note(f"note: {places[0]} holds the plan for {held[0]}; this BOM's plan is in {places[k]}. Sign-offs and "
+                 "releases anyway given there do not count here" + (f", and its sign-off rules do not apply here (copy "
+                 f"{rules} to {places[k]} for the same rules)" if rules else "") + ". Is this the next revision of that "
+                 f"board? Run again with -o {places[0]} to go on with its library.")
         return str(places[k]) if ws or k else "out/librarian"
     return str(ws / "reports" / f"triage_{stem}") if ws else "out/triage"
 
