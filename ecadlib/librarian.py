@@ -4259,7 +4259,7 @@ class Run:
         look that was told nothing of the read, is one (drawing_check: every pad's place and size, and how many). When it
         is the copper built, the cross-check record says so and the read is released like any the cross-check agreed with.
         Not asked where it could not settle the part: another difference or doubt stands, the symbol waits anyway, or the
-        read placed its pads one by one and nothing compared which number each pad has (the look does not say)."""
+        read placed its pads one by one (or not as many on every side) and nothing compared which number each pad has (the look does not say)."""
         from . import drawing_check as DC
         cc, fp = res.get("cross_check") or {}, st.get("footprint") or {}
         rd = getattr(self, "reader", None)
@@ -4269,7 +4269,10 @@ class Run:
                 or any(c.get("status") == "disagreed" for c in cc.get("checks") or ()):
             return
         first = CC.critical(res["spec"])
-        if (first.get("sides") or first.get("pads_read")) and not any(
+        across = [q["s"][0] > q["s"][1] for q in DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")) if not q["ep"]]
+        uneven = any(across) and not all(across) and sum(across) * 2 != len(across)   # 6 + 4 pads a side read as 4 + 6 is
+        # the same copper turned, every number on another pad (KiCad thread, 2026-12-22)
+        if (uneven or first.get("rows_given") or first.get("sides") or first.get("pads_read")) and not any(
                 "pin_positions" in (c.get("agreed") or ()) for c in cc.get("checks") or ()):
             return
         fine = dict(res, cross_check=dict(cc, status="agreed", checks=[]))
@@ -4285,7 +4288,9 @@ class Run:
             st["tried"].append(f"pad drawing: {look['why']}")
             return
         v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), look)
-        if v["status"] == "maker":
+        if v["status"] == "maker" and not v["own"]:    # the read may have taken the very same wrong drawing, or count
+            v = dict(v, status="maker", why=["the pages do not say that this drawing, with this many pads, is this part's"])
+        elif v["status"] == "maker":
             where = f"the maker's printed land on PDF page {v['page']}" if v.get("page") else "the maker's printed land"
             res["cross_check"] = dict(cc, status="agreed", land="drawing", checks=[*(cc.get("checks") or ()), {
                 "source": "land drawing", "against": f"{where} (a separate look at the drawing: every pad's place and size)",

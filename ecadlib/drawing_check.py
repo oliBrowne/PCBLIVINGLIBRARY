@@ -487,17 +487,17 @@ def _whole(found):
 
 
 def _judge(pads, found, one):
-    """The best answer the drawings `found` give, and its page: a drawing that is for this part settles it; one that does
+    """The best answer the drawings `found` give, its page, and whether that drawing says it is this part's and shows every pad: a drawing that is for this part settles it; one that does
     not say whose it is, only when it is the only one there."""
     mine = [d for d in found if d.get("for_part") == "yes"]
     rest = [d for d in found if d.get("for_part") not in ("yes", "no")]
     mine = _whole(mine) if one is check_leads else mine
-    got = [(one(pads, in_mm(d)), d.get("page")) for d in mine or rest if d.get("dims")]
+    got = [(one(pads, in_mm(d)), d.get("page"), bool(mine) and not d.get("generic")) for d in mine or rest if d.get("dims")]
     if not got:
-        return None, None
+        return None, None, False
     best = min(got, key=lambda g: ("agrees", "differs", "unproven").index(g[0]["status"]))
     if not mine and (len(rest) > 1 or best[0]["status"] == "differs"):   # another package's, for all it says
-        return {"status": "unproven", "why": ["the page does not say which drawing is this part's"]}, best[1]
+        return {"status": "unproven", "why": ["the page does not say which drawing is this part's"]}, best[1], False
     return best
 
 
@@ -511,15 +511,16 @@ def verdict(pads, drawings):
     none      nothing was compared (no key, no PDF, no drawing): never a pass. "waiting": your assistant's answer is due
 
     "land" and "leads" say what each kind of drawing gave on its own (agrees | differs | unproven | None: none printed);
+    "own" (with maker): the pages say this drawing is this part's and it shows every pad, not a series with a broken row.
     "off" how far in mm the pads are from the printed land, at the dimension they are farthest from (None: not said)."""
     if drawings.get("status") != "read":
         return {"status": "waiting" if drawings.get("status") == "waiting" else "none",
                 "why": [str(drawings.get("why") or "no drawing")], "page": None, "land": None, "leads": None, "off": None}
-    land, lp = _judge(pads, drawings.get("lands") or [], check)
-    leads, ep = _judge(pads, drawings.get("outlines") or [], check_leads)
+    land, lp, own = _judge(pads, drawings.get("lands") or [], check)
+    leads, ep, _ = _judge(pads, drawings.get("outlines") or [], check_leads)
     out = {"land": land and land["status"], "leads": leads and leads["status"], "off": (land or {}).get("off")}
     if out["land"] == "agrees":
-        return dict(out, status="maker", why=[], page=lp)
+        return dict(out, status="maker", why=[], page=lp, own=own)
     counts = [d.get("pads_drawn") for d in drawings.get("lands") or [] if d.get("for_part") == "yes" and not d.get("generic")]
     if counts and all(n and n != len(pads) for n in counts):   # the maker solders another number of pads, however the leads fit
         return dict(out, status="differs", why=land["why"] if land else [f"the maker's land has {counts[0]} pads, the footprint "

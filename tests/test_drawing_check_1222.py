@@ -1,8 +1,11 @@
 """Finished pads held against the maker's drawing (drawing_check) and the blind look that copies it (drawing_read)."""
 import copy
 import json
+import pathlib
+import tempfile
 
 from ecadlib import drawing_check as DC, drawing_read as DR
+from tests.fixtures_lite import lite
 
 
 def pad(x, y, w, h, num="", ep=False):
@@ -260,9 +263,10 @@ def test_read_is_blind_and_keyed():
 
 
 def test_pages():
-    texts = ["cover"] + ["words"] * 5 + ["(9-1) SG2016CAN Recommended Footprint", "(9-2) SG-210STF Units: mm", "more", "end"]
-    assert 8 not in DR.pages(texts, "SG-210STF")
-    assert {7, 8} <= set(DR.pages(texts, "SG-210STF", cited=[8, 99, None]))
+    prose = "This page describes how the device behaves over temperature and supply voltage in words. " * 30
+    texts = [prose] * 10 + ["(9-1) SG2016CAN Recommended Footprint", "(9-2) SG-210STF Units: mm " + prose] + [prose] * 10
+    assert 11 in DR.pages(texts, "SG-210STF") and 12 not in DR.pages(texts, "SG-210STF")
+    assert {11, 12} <= set(DR.pages(texts, "SG-210STF", cited=[12, 99, None]))
     assert DR.pages(["a", "b"]) == [1, 2] and DR.pages([]) == []
 
 
@@ -294,6 +298,62 @@ def test_the_assistants_request_folder():
     job = {"part": "NE555DR", "key": "pads-0123456789abcdef"}
     name = DA.folder("nowhere", job).name
     assert name.startswith("NE555DR-pads-") and DA.kind_of(name) == "pads" and "pads" in DA.KIND_SAYS
+
+
+# ------------------------------------------------------------------------- a read whose pads are all that waits
+def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", **cc):
+    from ecadlib import librarian as L
+    text = "".join(f'(pad "{i + 1}" smd rect (at {p["c"][0]} {p["c"][1]}) (size {p["s"][0]} {p["s"][1]}) (layers "F.Cu"))'
+                   for i, p in enumerate(pads or soic()))
+    out = pathlib.Path(tempfile.mkdtemp())
+    (out / "land.kicad_mod").write_text(f'(footprint "x" {text})', encoding="utf-8")
+    monkeypatch.setattr(L, "read_confirmed", lambda res, *a, **k: res["cross_check"]["status"] == "agreed" and "yes")
+
+    class Run(L.Run):
+        def __init__(self):
+            self.out, self.rules, self.asked = out, None, 0
+            self.reader = self
+
+        def drawings(self, job, package):
+            self.asked += 1
+            return seen(lands=lands)
+
+        def plain_symbol(self, *a):
+            return None
+    run = Run()
+    st = {"name": "x", "verify": [], "tried": [], "footprint": {"source": "datasheet:u", "kicad_mod": "land.kicad_mod"}}
+    res = {"spec": spec or {"package_type": "gullwing", "pin_count": 8}, "cross_check": dict({"mode": "auto", "status": status, "checks": []}, **cc)}
+    run.land_drawn(st, res, {"part": "P"}, ["footprint", "symbol"], {})
+    return res["cross_check"]["status"], run.asked
+
+
+@lite
+def test_the_makers_printed_land_confirms_a_read(monkeypatch):
+    assert land_drawn(monkeypatch, [SOIC_LAND]) == ("agreed", 1)
+    assert land_drawn(monkeypatch, [SOIC_LAND], status="unchecked") == ("agreed", 1)
+    assert land_drawn(monkeypatch, [SOIC_LAND], pads=soic(cx=2.5)) == ("self-checked", 1)
+    # the read may have taken the same drawing of another package, or the same series without a count
+    assert land_drawn(monkeypatch, [dict(SOIC_LAND, for_part="unclear")]) == ("self-checked", 1)
+    assert land_drawn(monkeypatch, [dict(SOIC_LAND, generic=True)]) == ("self-checked", 1)
+
+
+@lite
+def test_what_the_look_cannot_settle_is_not_asked(monkeypatch):
+    for k in ({"status": "disagreed"}, {"package_doubt": "another package"}, {"pins": "disagreed"},
+              {"checks": [{"source": "x", "status": "disagreed"}]}):
+        assert land_drawn(monkeypatch, [SOIC_LAND], **k)[1] == 0, k
+
+
+@lite
+def test_rows_of_unequal_length_need_their_pins_compared(monkeypatch):
+    """4 pads on two sides and 6 on the others, read the other way round: the same copper turned, every number wrong."""
+    a = [(i - 1.5) * .5 for i in range(4)]
+    b = [(i - 2.5) * .5 for i in range(6)]
+    pads = [pad(s * 1.4, y, .8, .3) for s in (-1, 1) for y in a] + [pad(x, s * 1.9, .3, .8) for s in (-1, 1) for x in b]
+    spec = {"package_type": "qfn", "pin_count": 20}
+    assert land_drawn(monkeypatch, [], pads=pads, spec=spec)[1] == 0
+    assert land_drawn(monkeypatch, [], pads=pads, spec=spec, checks=[{"status": "agreed", "agreed": ["pin_positions"]}])[1] == 1
+    assert land_drawn(monkeypatch, [], pads=qfn(), spec=dict(spec, pin_count=16))[1] == 1
 
 
 if __name__ == "__main__":
