@@ -1785,7 +1785,7 @@ class Run:
         if same is not None:                    # (its own file from an earlier run, kept for a skipped part: not shared)
             if same.get("by") != st["name"]:    # another part's file is now this part's too: never rewritten for one
                 self.shared_fp = getattr(self, "shared_fp", set()) | {str(pcb).casefold()}    # of them (maker_land)
-            st["footprint"] = {**{k: v for k, v in same.items() if k not in ("renamed_from", "chosen")},
+            st["footprint"] = {**{k: v for k, v in same.items() if k not in ("renamed_from", "chosen", "chosen_by")},
                                "notes": _own_notes(same) if same.get("by") == st["name"] else
                                [f"shared with {same['by']}"], "name": name, "hash": h, "hash_v": FS.HASH_V, **renamed}
             _hold_lost_copper(st, name, same.get("notes") or [])
@@ -1890,7 +1890,8 @@ class Run:
               "maker": par.get("Manufacturer", "") if RC._filled(par.get("Manufacturer")) else ""}   # not "N/A"
         for k, rec in (keep or {}).items():
             st[k] = rec
-            st["tried"].append(f"resolve: {k} {rec['source']} chosen by user (kept)")
+            st["tried"].append(f"resolve: {k} {rec['source']} chosen by "
+                               f"{'your assistant' if rec.get('chosen_by') == 'assistant' else 'user'} (kept)")
         if ln.get("altium_mpn_source") == "Alternate" and ln.get("footprint"):   # alternate_footprint: the land
             st["alternate"] = True                     # is the base part's until the alternate's own read says so
         both = two_readings(ln.get("value"))
@@ -3284,6 +3285,12 @@ class Run:
         -> (bytes, url) or (None, None). Cached by the HTTP cache; never the hand-off to a person."""
         own = self.own_pdf(mpn)                    # <MPN>.pdf a person or their assistant saved: before every link
         if own[0] is not None:
+            if own[1].endswith(ASSISTANT_PDFS):    # what it confirms waits for a person unless ecadlib got it itself
+                from . import ds_assistant as DA
+                ask = DA.unvouched(DA.root(self.out), own[1].split(" in your assistant's ")[0], own[0], st.get("maker"),
+                                   [u for u, _ in D.datasheet_urls(item, ln, row, st["found"])])
+                if ask and ask not in st.setdefault("verify", []):
+                    st["verify"].append(ask)
             return own
         urls = D.datasheet_urls(item, ln, row, st["found"])   # (--offline: the PDF store reads its cache only)
         if not urls:
@@ -3312,7 +3319,7 @@ class Run:
         places = [(cfg.get("folder"), "the datasheet folder")]   # (not "your [datasheet] folder": src_datasheet drops those lines)
         if cfg.get("reader") == "assistant" and getattr(self, "out", None) is not None:
             from . import ds_assistant as DA
-            places.append((DA.pdf_folder(DA.root(self.out)), "your assistant's pdfs folder"))
+            places.append((DA.pdf_folder(DA.root(self.out)), ASSISTANT_PDFS))
         for folder, place in places:
             if not str(folder or "").strip():
                 continue
@@ -3442,7 +3449,7 @@ class Run:
                 bad = ("is not a PDF (a web page saved as .pdf?): replace it with the PDF" if not D.is_pdf(data) else
                        "is cut off (the download stopped early): replace it with the whole PDF"
                        if not D.pdf_complete(data) else None)
-                if bad is None and not (self.own_pdf(mpn or item["name"])[1] or "").endswith("assistant's pdfs folder"):
+                if bad is None and not (self.own_pdf(mpn or item["name"])[1] or "").endswith(ASSISTANT_PDFS):
                     bad = f"does not name {mpn or item['name']} or is not a datasheet: replace it with the part's own datasheet"
                 if bad:
                     st["tried"].append(f"datasheet: {f.name} in your assistant's pdfs folder {bad}")
@@ -5514,6 +5521,9 @@ def not_this_part(line):
     return HL.code_of(line) in HL.THIS_PART or bool(NOT_THIS_PART.search(str(line)))
 
 
+ASSISTANT_PDFS = "your assistant's pdfs folder"        # where own_pdf says a PDF put_datasheet saved came from
+
+
 def pinout_file(line):
     """The pins came from the maker's pin-out file (PINOUT_FILE)."""
     return HL.code_of(line) in HL.PINOUT or bool(PINOUT_FILE.match(str(line)))
@@ -5882,6 +5892,15 @@ def built_pins(out, st, sym_name):
 ASSISTANT_READ = "datasheet: a person compares this read with the PDF"    # the hold on a read your assistant made
 
 
+def assistant_holds(st):
+    """A half your assistant picked (resolve.choose, approve=False) keeps the part with a person however often it is
+    built again, and so does a part built onto a symbol file that pick wrote."""
+    for k in ("symbol", "footprint"):
+        rec = st.get(k) or {}
+        if rec.get("chosen_by") == "assistant" and HL.assistant_pick(k, rec) not in (st.get("verify") or []):
+            st.setdefault("verify", []).append(HL.assistant_pick(k, rec))
+
+
 def store_holds(st):
     """A part an older ecadlib built from a shared-store record, or released because a record agreed with it, is held
     on every run (skipped parts too: their state carries the hold, so the release check and every publisher hold
@@ -5938,7 +5957,7 @@ def alternate_footprint(ln, st):
     if ln.get("altium_mpn_source") != "Alternate" or not fp:
         return None, None
     mpn, rec = ln.get("mpn") or "(no part number)", st.get("footprint") or {}
-    if rec.get("chosen"):
+    if rec.get("chosen") and rec.get("chosen_by") != "assistant":
         return None, f"{ALTERNATE} {mpn}: footprint chosen by a person"
     if st.get("alt_own_land") and str(rec.get("source") or "").startswith(("datasheet:", "standard:")):
         return None, f"{ALTERNATE} {mpn}: footprint built from its own datasheet read, not the base part's {fp}"
@@ -6325,6 +6344,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     for it in items:                           # parts an older ecadlib built from the shared store (removed): held.
         if state.get(it["name"]):              # Parts that never used it are left as they are
             store_holds(state[it["name"]])
+            assistant_holds(state[it["name"]])
     if todo:
         save_state()                           # a stop while the summary is logged keeps them too
     from . import ledger as LG                 # the library lock across the whole block, then plan.lock (fsutil's order):
