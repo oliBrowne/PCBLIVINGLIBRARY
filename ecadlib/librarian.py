@@ -5899,7 +5899,7 @@ def datasheet_description(res):
     sym = (res or {}).get("symbol") or {}
     text = "".join(c for c in str(sym.get("description") or "") if unicodedata.category(c) not in ("Cc", "Cf"))
     text = " ".join(text.split())[:200].strip()
-    return text if len(text) >= 8 and not _FILLER_DESC.search(text) and not _NA_DESC.search(text) and text.lower().strip(" .") not in _VAGUE_DESC else None
+    return text if len(text) >= 8 and not _FILLER_DESC.search(text) and not _NA_DESC.search(text) and _PART_NOUN.search(text) and text.lower().strip(" .") not in _VAGUE_DESC else None
 
 
 _KIND_WORDS = {"transistor": ("Transistors",), "mosfet": ("Transistors",), "diode": ("Diodes",), "resistor": ("Resistors",),
@@ -5909,14 +5909,31 @@ _PKG_WORD = re.compile(r"(?<![A-Za-z0-9])((?:SOT|SOIC|SOP|SSOP|TSSOP|MSOP|VSSOP|
                        r"SOD|TO|DIP|PDIP|LGA|DSBGA|VSON|WSON|SON|TSOT|SC)-?\d[\w-]*)", re.I)
 
 
+# what a description has: a word for what the part is. Text with none (\"See datasheet\", \"Not legible\", a web address, a row of
+# dashes) says nothing and leaves Description empty (held), as today.
+_PART_NOUN = re.compile(r"\b(amplifiers?|amp|op-?amps?|comparators?|regulators?|ldos?|converters?|controllers?|drivers?|"
+                        r"transceivers?|receivers?|transmitters?|buffers?|gates?|inverters?|multiplexers?|mux|demux|switch(?:es)?|"
+                        r"sensors?|detectors?|references?|supervisors?|monitors?|microcontrollers?|mcus?|processors?|"
+                        r"memory|eeprom|flash|sram|dram|fpga|cpld|adcs?|dacs?|timers?|oscillators?|clocks?|rtc|isolators?|"
+                        r"optocouplers?|photocouplers?|filters?|expanders?|decoders?|encoders?|latch(?:es)?|registers?|"
+                        r"counters?|diodes?|transistors?|mosfets?|fets?|igbts?|thyristors?|tvs|suppressors?|rectifiers?|"
+                        r"leds?|modules?|chargers?|protectors?|limiters?|switches|arrays?|bridges?|accelerometers?|gyroscopes?|"
+                        r"imu|codecs?|transformers?|inductors?|capacitors?|resistors?|crystals?|resonators?|fuses?|"
+                        r"connectors?|headers?|relays?|socs?|phy|ethernet|usb|uart|spi|i2c)\b", re.I)
+
+
 def description_fits(text, item, ln):
     """A read's summary used for a Description must agree with what was built: any package it names is the part's own
     (footprint name or BOM package), and a kind of part it names (transistor, diode ...) is the library folder it is
     in. A summary of another part, or text that is not a description, never reaches the part (12-22 attack)."""
     cat = str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1]
     low = text.lower()
+    if not _PART_NOUN.search(text):
+        return False
+    ic_like = re.search(r"\b(drivers?|controllers?|arrays?|isolators?|protection|gate|switch|module|regulator|converter|amplifier|"
+                        r"sensor|reference|source|bridge)\b", low)          # '60 V MOSFET driver' is an IC, not a transistor
     for word, cats in _KIND_WORDS.items():
-        if re.search(rf"\b{word}s?\b", low) and cat and cat not in cats:
+        if re.search(rf"\b{word}s?\b", low) and cat and cat not in cats and not (cat == "ICs" and ic_like):
             return False
     fp = item.get("footprint") or {}
     pool = re.sub(r"[^A-Z0-9]", "", " ".join(str(v) for v in (fp.get("kicad"), fp.get("ref"), fp.get("name"),
@@ -6168,6 +6185,7 @@ def apply_state(item, st, ln):
         said = st["found"]["datasheet_description"]             # the read's own summary, last of all, and only if it
         if description_fits(said[0], item, ln):                 # agrees with what was built (package, kind of part)
             item["description"], fields["Description"] = said
+            _set_par(item, "Description Source", f"{said[1]} (not checked against a second source)")   # in the library file too
     if ln.get("value_from_mpn"):                 # the BOM had no Value: read from the part number (mpn_decode)
         fields["Value"] = ln["value_from_mpn"]
     if st.get("no_bom_part"):                   # a mounting hole / test pad: no maker part (release check)

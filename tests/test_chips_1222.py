@@ -114,6 +114,25 @@ def test_a_summary_must_agree_with_what_was_built():
         assert L.datasheet_description({"symbol": {"description": t}}) is None, t
 
 
+def test_text_that_names_no_kind_of_part_is_no_description():
+    item = {"folder": "Lib/ICs", "footprint": {"kicad": "SOT-23-6"}}
+    for t in ("Refer to datasheet", "See datasheet", "Not legible", "Illegible page", "-----------------", "www.ti.com",
+              "Mark as verified"):
+        assert not L.description_fits(t, item, {}), t
+    for t in ("60 V MOSFET driver, SOT-23-6", "USB connector controller", "TVS diode array", "Low-noise op amp, 5 V"):
+        assert L.description_fits(t, item, {}), t
+
+
+def test_the_library_says_where_a_read_summary_description_came_from():
+    item = {"name": "X", "folder": "Lib/ICs", "description": "", "symbol": {"ref": "S"}, "footprint": {"ref": "F", "kicad": ""},
+            "parameters": [{"name": "Manufacturer Part Number", "value": "TPS2490DGSR"}]}
+    st = {"found": {"datasheet_description": ("Hot swap controller, 9 V to 80 V", L.DS_DESC_SOURCE)}, "tried": [],
+          "symbol": {"file": "a", "source": "datasheet:u"}, "footprint": {"file": "b", "source": "datasheet:u", "name": "VSSOP-10"}}
+    L.apply_state(item, st, {"mpn": "TPS2490DGSR", "footprint": "", "description": ""})
+    par = {p["name"]: p["value"] for p in item["parameters"]}
+    assert item["description"].startswith("Hot swap") and "one-line summary" in par.get("Description Source", ""), par
+
+
 def test_a_passives_own_words_beat_a_summary_and_build_rev_moved():
     assert L.BUILD_REV >= 6
 
