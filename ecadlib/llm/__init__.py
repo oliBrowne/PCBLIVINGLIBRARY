@@ -58,9 +58,9 @@ MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+\-]{0,199}")
 ENV_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ENDPOINT_KEYS = ("provider", "base_url", "api_key_env", "assist")
 NO_KEY = "no-key-needed"                                # a local endpoint: there is no key to send
-PAID_OFF = ("paid AI reads are switched off in this workspace ([ai] paid_reads = false in ecadlib.toml): pick a model on "
-            "the setup page (`ecadlib setup`), or set it to true, to switch them on; free, with no key: `ecadlib librarian "
-            "BOM --read-with-assistant` hands each read to an AI assistant you already use")
+PAID_OFF = ("paid AI reads are switched off (\"No AI\" on the setup page, or [ai] paid_reads = false in ecadlib.toml): pick a "
+            "model on the setup page (`ecadlib setup`), or set paid_reads = true, to switch them on; free, with no key: "
+            "`ecadlib librarian BOM --read-with-assistant` hands each read to an AI assistant you already use")
 
 
 class AIConfigError(ValueError):

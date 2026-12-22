@@ -125,7 +125,7 @@ def ask_setup(existing=None, given=None, inp=input, out=print, interactive=True,
                 was = bool((existing.get("providers") or {}).get("unofficial", RU.DEFAULTS["providers"]["unofficial"]))
                 ans["unofficial"] = _yes(inp("  Also use EasyEDA/LCSC parts? They come from undocumented endpoints, not an "
                                              f"official API; review them before use [{'Y/n' if was else 'y/N'}]: "), default=was)
-            was_off = (existing.get("ai") or {}).get("paid_reads") is False
+            was_off = (existing.get("ai") or {}).get("paid_reads") is False or not existing.get("ai") and RU.page_says_no_ai()
             ds_key = ds_key and not was_off
             ds = _yes(inp(f"  Let a model read the datasheet for parts no library has? ({ds_need}) "
                           f"[{'Y/n' if ds_key else 'y/N'}]: "), default=ds_key)

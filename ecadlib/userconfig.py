@@ -346,6 +346,8 @@ class _Parser(argparse.ArgumentParser):
         if message.startswith("unrecognized arguments"):
             message = ("more was typed than the command takes. A key is never given on the command line (the shell keeps "
                        "what is typed there): run `ecadlib keys set NAME` and paste it when asked. Nothing was stored")
+        elif "ignored explicit argument" in message:      # --stdin=sk-...
+            message = "--stdin takes no value: pipe the key in. Nothing was stored"
         elif "invalid choice" in message:
             message = "the commands are list, set, remove, allow and check"
         super().error(message)

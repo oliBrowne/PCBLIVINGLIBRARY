@@ -93,7 +93,8 @@ profile and the rails a read runs; `--detect` asks the server about the model; `
 sends nothing to a model that costs money, whatever key is stored: datasheet reads, batches, the web search for a
 datasheet, the visual check and the style guide all say so instead. A server on your own machine or network and the
 free reads by your own assistant (`--read-with-assistant`, MCP `assistant_reads`) go on. Set it to `true`, or pick a
-model on the setup page, to switch paid reads on. (Until December 2026 the same answer took `datasheet` out of
+model on the setup page, to switch paid reads on. "No AI" on the setup page also holds in every other folder whose
+`ecadlib.toml` has no `[ai]` section, or that has no `ecadlib.toml`. (Until December 2026 the same answer took `datasheet` out of
 `[sources] order`, which switched the free reads off too: ecadlib now says so when a read is asked for, and adding
 `datasheet` to that list brings them back.)
 

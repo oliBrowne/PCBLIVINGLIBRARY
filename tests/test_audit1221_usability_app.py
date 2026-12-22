@@ -145,6 +145,40 @@ def test_u3_footprints_by_series_and_package_in_the_parts_own_class(tmp_path):
     assert _offered(src, it, "footprint") == [], _offered(src, it, "footprint")
 
 
+# names that went missing or became wrong with the first rule (review 2026-12-22)
+MORE_SYMBOLS = {**SYMBOLS, "Diode": ["1N4148"], "Interface_USB": ["FT231XS", "FT2232D"], "Diode_2": ["BAV19", "BAV199DW"],
+                "Connector_Generic": ["Conn_01x02"], "Switch_2": ["SW_DIP_x04"], "Connector_2": ["USB_B_Micro"]}
+MORE_FOOTPRINTS = {**FOOTPRINTS,
+                   "Package_DFN_QFN": ["QFN-20-1EP_3x3mm_P0.4mm_EP1.65x1.65mm", "QFN-20-1EP_3x3mm_P0.45mm_EP1.6x1.6mm"],
+                   "Connector_PinHeader_2.54mm": ["PinHeader_1x04_P2.54mm_Vertical", "PinHeader_1x40_P2.54mm_Vertical"],
+                   "TerminalBlock": ["TerminalBlock_MetzConnect_Type067_RT01904HDWC_1x04_P10.00mm_Horizontal"]}
+
+
+@lite
+def test_u3_what_the_bom_names_is_offered_and_a_letter_or_a_size_is_no_evidence(tmp_path):
+    with mock.patch.dict(SYMBOLS, MORE_SYMBOLS), mock.patch.dict(FOOTPRINTS, MORE_FOOTPRINTS):
+        src = _sources(tmp_path)
+
+        def first(kind, name="X1", folder="ICs", **k):
+            return next(iter(_offered(src, _held(name, folder, **k), kind)), None)
+        s, f = (lambda **k: first("symbol", **k)), (lambda **k: first("footprint", **k))
+        assert s(mpn="895-FT231XS-R", value="FT231XS") == "Interface_USB:FT231XS"         # the Value, beside an order code
+        assert s(mpn="FTDI: FT2232D") == "Interface_USB:FT2232D"                          # the maker in front
+        assert s(value="1n4148", folder="Diodes") == "Diode:1N4148"                       # no 1.4 nF
+        assert s(value="BAV199", folder="Diodes") != "Diode_2:BAV19"                      # a number is never cut
+        assert s(mpn="219-4MST", value="SW_DIP_x04", folder="Misc") == "Switch_2:SW_DIP_x04"
+        assert s(value="CONN_01X02", folder="Connectors", fp="Pin_Header_1x02") == "Connector_Generic:Conn_01x02"
+        for mpn in ("USB4110-GF-A", "UBF31-0171"):                                        # its last letter is no USB A
+            assert s(mpn=mpn, desc="USB-C 5V 3A", folder="Connectors") in ("Connector:USB_C_Receptacle_USB2.0_16P", None), mpn
+        assert s(mpn="10118194-0001LF", desc="Micro-B USB jack", folder="Connectors") == "Connector_2:USB_B_Micro"
+        for text in ("Crystal_SMD_3225-4Pin_3.2x2.5mm_custom", "Crystal SMD 3225-4Pin 3.2x2.5mm", "Crystal_SMD_3225-4Pin_3.2x2.5mm`"):
+            assert f(value="25MHz", folder="Crystals", fp=text) == "Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm", text
+        assert f(fp="QFN-20-1EP_3x3mm_P0.4mm_EP1.65x1.65mm_custom").endswith("P0.4mm_EP1.65x1.65mm")
+        assert f(value="U", fp="HTSSOP-56-1EP_6.1x14mm_P0.4mm") is None                   # another pitch
+        assert f(value="Header 1x4", desc="2.54 mm", folder="Connectors").endswith("PinHeader_1x04_P2.54mm_Vertical")
+        assert "MetzConnect" not in str(f(mpn="USB-31C-F-16P", desc="USB TYPE C 12+4P", folder="Connectors"))
+
+
 @lite
 def test_u3_every_suggestion_says_its_evidence(tmp_path):
     from ecadlib import resolve as R
@@ -348,6 +382,30 @@ def test_u4_an_old_workspace_says_that_the_reads_are_off_when_one_is_asked_for(t
         assert "1 datasheet read(s) wait for your assistant" in so + se, so + se
 
 
+@lite
+def test_u4_no_ai_on_the_setup_page_holds_in_every_folder(tmp_path):
+    """The page says "Nothing paid is ever started": a run from another folder sent paid requests."""
+    import os
+    from ecadlib import datasheet as D, easy_setup as S, firstrun as FR, rules as RU
+    ws, here = tmp_path / "ws", os.getcwd()
+    bare, own, ai = (_workspace(tmp_path / n) for n in ("bare", "own", "ai"))
+    (bare / "ecadlib.toml").unlink()                                       # no settings file; its own without a word on AI;
+    (ai / "ecadlib.toml").write_text('[ai]\nmodel = "claude-opus-5-5"\n', encoding="utf-8")            # its own choice
+    with _no_request({**KEYS, "ECADLIB_HOME": str(tmp_path / "home")}) as asked:
+        S.save(str(ws), {"provider": "none", "tool": "kicad", "libs": [], "workspace": str(ws)})
+        try:
+            for folder, paid in ((bare, False), (own, False), (ai, True)):
+                os.chdir(folder)
+                assert RU.load()["ai"]["paid_reads"] is paid, folder
+                if not paid:
+                    rc, so, se = _run(D.main, ["ds/ZX9981AD.pdf", "--part", "ZX9981AD", "--yes"])
+                    assert rc and "paid AI reads are switched off" in so + se and not asked, (rc, so, se, asked)
+                    ans = FR.ask_setup({}, inp=lambda q: "y" if "model read" in q else "", out=lambda *a: None, rules=RU.load())
+                    assert FR.setup_raw(ans)["ai"] == {"paid_reads": True}       # a yes to `ecadlib init` there is kept
+        finally:
+            os.chdir(here)
+
+
 # ------------------------------------------------------------------ U13: a part name with a typo
 @lite
 def test_u13_review_of_a_part_that_is_not_in_the_plan_says_so(tmp_path):
@@ -402,7 +460,8 @@ def test_u12_a_key_is_never_printed_back(tmp_path):
     from ecadlib import userconfig as UC
     with mock.patch.dict(os.environ, {"ECADLIB_HOME": str(tmp_path / "home")}):
         for args in (["set", "ANTHROPIC_API_KEY", "sk-ant-SECRET"], ["set", "sk-ant-SECRET"], ["sk-ant-SECRET"], ["remove", "sk-ant-SECRET"],
-                     ["set", "SECRET4f5a9c21d7e84b0a"], ["set", "ANTHROPIC_API_KEY", "--key=sk-ant-SECRET"]):
+                     ["set", "SECRET4f5a9c21d7e84b0a"], ["set", "ANTHROPIC_API_KEY", "--key=sk-ant-SECRET"],
+                     ["set", "ANTHROPIC_API_KEY", "--stdin=sk-ant-SECRET"]):
             said = []
             rc, out, err = _run(UC.main, args, inp=lambda q: "sk-ant-x", out=said.append)
             assert rc == 2 and "SECRET" not in out + err + " ".join(said) and not UC.stored_names(), (args, rc, out, err, said)
@@ -441,6 +500,25 @@ def test_u10_the_second_board_gets_its_own_folder_without_init(tmp_path):
             Path("other/boardB.csv").write_text(row.format("L1", "10uH", "0805"))
             Path("out2").mkdir()
             assert FR.default_out("librarian", "new.csv") == str(Path("out/librarian-new"))
+        finally:
+            os.chdir(here)
+
+
+@lite
+def test_u10_datasheet_batch_of_a_second_bom_leaves_the_first_library_alone(tmp_path):
+    import os
+    from ecadlib import datasheet as D, firstrun as FR, librarian as L
+    here = os.getcwd()
+    with _no_request({**KEYS, "ECADLIB_HOME": str(tmp_path / "home"), "ECADLIB_WORKSPACE": "", "ECADLIB_CONFIG": ""}):
+        os.chdir(tmp_path)
+        try:
+            for n in ("first", "second"):
+                Path(f"{n}.csv").write_text("Designator,Value,Footprint,Quantity\nR1,10k,0603,1\n", encoding="utf-8")
+            _run(L.main, ["first.csv", "--offline", "--sources", "standard", "--providers", ""])
+            was = Path("out/librarian/library.lock.json").read_bytes()
+            _run(D.main, ["batch", "second.csv", "--yes"])
+            assert Path("out/librarian/library.lock.json").read_bytes() == was and Path("out/librarian-second/plan.json").is_file()
+            assert Path(FR.default_out("librarian", "second.csv")) == Path("out/librarian-second")
         finally:
             os.chdir(here)
 

@@ -8696,7 +8696,7 @@ def batch_main(argv, estimate=False):
                                  description="Read the datasheet of every part that still needs a symbol or footprint, "
                                              "as one Message Batch; build them, mark them verify, re-run the release check.")
     ap.add_argument("target", help="a librarian plan.json (fills its open parts) or a BOM (runs the librarian with the batch)")
-    ap.add_argument("-o", "--out", help="librarian output folder for a BOM (default out/librarian)")
+    ap.add_argument("-o", "--out", help="librarian output folder for a BOM (default: as `ecadlib librarian`)")
     ap.add_argument("--lib", action="append", default=[], help="local KiCad library dir for a BOM run (repeatable)")
     ap.add_argument("--part", action="append", default=[], help="only these parts (plan mode)")
     ap.add_argument("--no-batch", action="store_true", help="synchronous Messages API calls instead of the Batches API")
@@ -8719,8 +8719,10 @@ def batch_main(argv, estimate=False):
     from .httpcache import CachedHTTP
     target = Path(a.target)
     plan_mode = target.suffix.lower() == ".json"
-    out = target.parent if plan_mode else Path(a.out or "out/librarian")
-    rules = RU.load(a.rules, start=out)
+    from . import firstrun as FR                   # the folder and the rules `ecadlib librarian` takes for this BOM: another
+    out = target.parent if plan_mode else Path(    # BOM's library is not replaced (audit 2026-12-21, U10)
+        a.out or FR.default_out("librarian", str(target), note=lambda m: print(m, file=sys.stderr)))
+    rules = RU.load(a.rules, start=FR.rules_start(out, plan_mode or a.out))
     http = CachedHTTP(a.cache, min_interval=0.5, offline=a.offline, timeout=60)
     rd = Reader(out, a.cache, rules=rules, http=http, model=a.model, effort=a.effort, batch=not a.no_batch,
                 wait=not a.no_wait, poll=a.poll, estimate=estimate or a.estimate, yes=a.yes)

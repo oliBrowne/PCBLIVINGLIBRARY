@@ -100,7 +100,9 @@ class Sources:
                 keys = set(runs) | {"w:" + w for w in [word.lower()] + _parts(word)[:1]}
                 if c == "J":
                     keys |= {f"{int(x)}x{int(y)}" for x, y in GRID.findall(n)} | {f"p{p}mm" for p in PITCH.findall(n)}
-                elif kind == "footprint":
+                if len(norm_mpn(n)) >= 12:
+                    keys.add("=" + norm_mpn(n))
+                if c != "J" and kind == "footprint":
                     keys |= {"p:" + p for p in _packages(n)} | {"p:" + n[:m.start()] for m in re.finditer("_|$", n)}
                 for key in keys:
                     by.setdefault(key, set()).add(at)
@@ -251,19 +253,30 @@ def _runs(text):
     return re.findall(r"\d+|[A-Z]+", str(text or "").upper().replace("\u00b5", "U").replace("\u03bc", "U"))
 
 
+COUNTED = re.compile(r"(?i)(?:pin|box|idc)?[ _-]*(?:header|socket|conn(?:ector)?|terminal|jumper|pins?|plug|jack|screw)[ _-]*\d{1,2}(?:x\d{1,2})?")
+#                                                     # 'Header 2', 'PinHeader 1x04': a word and a pin count, no part number
+
+
 def _numbers(item):
-    """[(text, own)] that can hold the part's number: the part number; else, for a BOM without that column, the Value (own=True;
-    a line without one is named by its designator, TP4). And the pieces of the BOM's own footprint name, which is often
-    named after the part or its series (SRN6045TA_SMD_Inductor, CONN-TH_B2B-PH-K-S): own=False."""
+    """[(text, own)] that can hold the part's number: the part number and the Value, whole and word by word ("FTDI: FT2232D",
+    "D_BAT54C"; a distributor's order code stands beside the KiCad name in the Value: 895-FT231XS-R, FT231XS), and the first
+    word of the description when both are empty (own=True; a line without one is named by its designator, TP4). And the
+    pieces of the BOM's own footprint name, which is often named after the part or its series (SRN6045TA_SMD_Inductor,
+    CONN-TH_B2B-PH-K-S): own=False."""
     par, fp = _par(item), item["footprint"]
     mpn = re.sub(r"\(.*", "", par.get("Manufacturer Part Number", "") or "").strip()
-    texts = [(mpn or par.get("Value"), True)]
-    texts += [(w, False) for t in (fp.get("bom_ref"), fp.get("ref")) for w in re.split(r"[_\s,;()]+", str(t or "").split(":")[-1])]
+    split = lambda t, at=r"[_\s,;:]+": [w for w in re.split(at, str(t or "")) if w]
+    whole = [str(t).strip() for t in (mpn, par.get("Value")) if str(t or "").strip()]
+    texts = [(t, True) for t in whole] + [(w, True) for t in whole for w in split(t)[:6] if w != t]
+    texts += [(w, False) for t in (fp.get("bom_ref"), fp.get("ref")) for w in split(str(t or "").split(":")[-1], r"[_\s,;()]+")]
+    texts += [(w, True) for w in split(item.get("description"))[:1] if not whole]
     out = {}
     for t, own in texts:
         t = str(t or "").strip()
-        if len(norm_mpn(t)) >= 4 and re.search(r"[A-Za-z]", t) and re.search(r"\d", t) and split_value(t)[0] is None:
-            if own or not re.search(r"(?i)\d ?mm$|^\d+metric$|^[PLWHDT]?[\d.]+(?:x[\d.]+)*$|^L[\d.]+-W", t) and not _packages(t, diode=True):
+        if len(norm_mpn(t)) >= 4 and re.search(r"[A-Za-z]", t) and re.search(r"\d", t) and (
+                split_value(t)[0] is None or re.fullmatch(r"(?i)\d+n\d{3,}[a-z]*", t)):      # (1n4148, 2n7002: no nanofarads)
+            if own and t in whole or not re.search(r"(?i)\d ?mm$|^\d+metric$|^[PLWHDT]?[\d.]+(?:x[\d.]+)*$|^L[\d.]+-W", t) \
+                    and not _packages(t, diode=True):
                 out.setdefault(t, own)                # (10uF 25V is a value; P2.54mm, 1608Metric a size, SOD-123 a package)
     return list(out.items())
 
@@ -290,7 +303,7 @@ def _same_series(text, name_runs, whole=False, maker=False):
         need = min(need or len(head), len(head))
     best = 0
     for i in range(len(name_runs)) if need else ():
-        if name_runs[i] == runs[0] and (not whole or i == 0 or i == 1 and maker):
+        if name_runs[i] == runs[0] and (not whole or i == 0 or i == 1 and maker or name_runs[i:i + len(runs)] == runs and len("".join(runs)) >= 7):
             n = next((k for k, (x, y) in enumerate(zip(runs, name_runs[i:])) if x != y), min(len(runs), len(name_runs) - i))
             best = max(best, n)
     if best < need or not any(r.isdigit() for r in runs[:best]) or \
@@ -309,8 +322,12 @@ def _alternatives(item, kind):
     return out
 
 
-GRID = re.compile(r"(?<![\d.])(\d{1,2})[xX](\d{1,2})(?![\d.])")          # 2x05 pins; 3.2x2.5 is a body
+GRID = re.compile(r"(?<![\d.])(\d{1,2})[xX](\d{1,2})(?![\d.]| ?mm)")     # 2x05 pins; 3.2x2.5 or 1x2mm is a body
 PITCH = re.compile(r"(?i)(?<![\d.])P?([12]\.\d\d?|0\.\d+|[2-9]\.\d\d)(?= ?mm)")   # P1.27mm, '2.54 mm'
+NAMED_PITCH = re.compile(r"(?<![A-Za-z\d.])P(\d+(?:[.,]\d+)?) ?mm")                   # a land's name: P0.4mm, P5.0mm, P10.00mm
+TYPED = re.compile(r"(?i)\b(?:usb|hdmi|type|micro|mini)[ _-]*(?:\d(?:\.\d)?[ _-]*)?(?:type[ _-]*|micro[ _-]*|mini[ _-]*)?([a-d])\b|"
+                   r"\b([a-d])[ _-]type\b")                               # USB-C, Micro-B, 'B type'
+NO_FAMILY = {"type", "series", "horizontal", "vertical", "straight", "angled", "side", "entry"}   # words any connector may have
 
 
 def _parts(word):
@@ -318,15 +335,18 @@ def _parts(word):
     return [p.lower() for p in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", word)]
 
 
-def _said(name, words, grids):
+def _said(name, words, grids, typed=()):
     """The words of a KiCad name the BOM line says, and those it does not: 'D_TVS' for "TVS Diode, 43V, SMC" (the class
-    letter in front is no word), 'USB_B' only for a line that says the B, 'MountingHole' for "mounting hole"."""
+    letter in front is no word), 'USB_B' only for a line that says USB B or type B (typed; the A of USB4105-GF-A is none),
+    'MountingHole' for "mounting hole"."""
     yes, no = [], []
     for w in re.sub(r"^[RCLDQ]_(?=.)", "", name).split("_"):
         grid = GRID.fullmatch(w)
         parts = _parts(w)
-        said = f"{int(grid[1])}x{int(grid[2])}" in grids if grid else w.lower() in words or len(parts) > 1 and set(parts) <= words
-        (yes if said else no).append(w)
+        said = f"{int(grid[1])}x{int(grid[2])}" in grids if grid else w.lower() in (typed if w in ("A", "B", "C", "D") else words) \
+            or len(parts) > 1 and set(parts) <= words
+        if said or w != "Receptacle":                  # (KiCad's word for every socket: USB_C_Receptacle for "USB-C")
+            (yes if said else no).append(w)
     return yes, no
 
 
@@ -362,16 +382,25 @@ def _name_scores(item, kind, src):
     words = set(re.findall(r"[a-z0-9.+]+", line.lower())) | {p for w in re.findall(r"[A-Za-z]+", line) for p in _parts(w)}
     grids = {f"{int(x)}x{int(y)}" for x, y in GRID.findall(line) + re.findall(r"(?i)[a-z](\d{1,2})x(\d{1,2})(?!\d)", line)} \
         or {f"1x{int(p)}" for p in re.findall(r"(?i)(?<![\d.])(\d{1,2})[ -]?(?:pins?|p|ways?|pos|positions?)\b", line)}
-    pitch = {f"p{p}mm" for p in PITCH.findall(line)}
+    pitch, typed = {f"p{p}mm" for p in PITCH.findall(line)}, {(x or y).lower() for x, y in TYPED.findall(line)}
+    mm = lambda t, any_=False: {float(p.replace(",", ".")) for p in NAMED_PITCH.findall(t.replace("_", " ")) + (PITCH.findall(t) if any_ else [])}
+    pitches = mm(line), mm(line, True)                # (for a chip only a land's own P0.5mm, never another size in its text)
     pkgs = _packages(*texts, diode=cls == "D") if kind == "footprint" else {}
     body, numbers, named = _outline(*texts), _numbers(item), {}
     for text, own in numbers:                         # the librarian's own matching of a number to a KiCad name
-        ref, how = lib.find_symbol(text) if own and kind == "symbol" else (own and lib.footprint_by_mpn(text), "in its name")
-        if ref:
+        ref, how = lib.find_symbol(text) if own and kind == "symbol" else (
+            own and not COUNTED.fullmatch(text) and lib.footprint_by_mpn(text), "in its name")
+        cut = re.search(r"ordering suffix '(\d)", how or "") and re.search(r"\d$", str(ref)) and "-" + how.split("'")[1] not in text
+        if ref and not cut:
             named.setdefault(f"kicad:{ref}", f"part number {text}: {how}")
     if other and kind == "footprint":                 # (the symbol found carries the part's own name)
         numbers = numbers + [(t, False) for t in [other] if len(norm_mpn(t)) >= 5]
-    at = set().union(*(by.get(_runs(t)[0], ()) for t, _ in numbers), *(by.get("w:" + w, ()) for w in words),
+    lands = set()
+    for t in (fp.get("bom_ref"), fp.get("ref"), *([par.get("Value")] if kind == "symbol" else [])):   # the BOM names a KiCad
+        t = norm_mpn(str(t or "").split(":")[-1])                       # land itself, whole or with a word after it (..._custom)
+        n = next((n for n in range(len(t), 11, -1) if "=" + t[:n] in by and not (t[n - 1:n].isdigit() and t[n:n + 1].isdigit())), 0)
+        lands |= by["=" + t[:n]] if n and (kind == "footprint" or n == len(t)) else set()
+    at = set().union(lands, *(by.get(_runs(t)[0], ()) for t, _ in numbers), *(by.get("w:" + w, ()) for w in words),
                      *(by.get("p:" + p, ()) for p in pkgs), *(by.get(g, ()) for g in grids or pitch if cls == "J"))
     at |= {i for r in named for i in by.get((_runs(r.split(":")[-1]) or [""])[0], ()) if rows[i][0] == r}
     out, best = {}, 0
@@ -382,7 +411,9 @@ def _name_scores(item, kind, src):
         maker = kind == "symbol" and bool(L.MAKER_NAMED.fullmatch(name))
         shared, text, own = max(((_same_series(t, runs, kind == "symbol", maker) if o or own_class else 0, t, o) for t, o in numbers),
                                 key=lambda x: (x[0], x[2]), default=(0, "", False))
-        if cid in named:
+        if i in lands:
+            s, why = 25.0, [f"the BOM names this {kind}"]
+        elif cid in named:
             s, why = 20.0, [named[cid]]
         elif shared:
             stem = "".join(_runs(text)[:shared])
@@ -393,28 +424,29 @@ def _name_scores(item, kind, src):
             libname.startswith("Package_") or not cid.startswith("kicad:")) else None      # (no fuse for an 0402 resistor)
         if pk:
             s, why = s + 5, why + [f"package {pkgs[pk]}"]
-        yes, no = _said(name, words, grids) if c == cls or not cls else ([], [])     # a generic part, named by the line's
+        yes, no = _said(name, words, grids, typed) if c == cls or not cls else ([], [])     # a generic part, named by the line's
         if not s and any(re.search(r"[A-Za-z]{3}", w) for w in yes) and not any(re.search(r"\d\d", w) and not GRID.search(w)
                                                                                 for w in yes):       # own words, no number
             if kind == "symbol" and all(re.fullmatch(r"GND\d+", w) for w in no) or c == cls == "J" and len(yes) >= 3:
                 s, why = s + 5 + len(yes) / 2 - len(no), why + ["the BOM line says " + " ".join(yes)]
-        have = {k: v for k, v in (("grid", {f"{int(x)}x{int(y)}" for x, y in GRID.findall(name)}),
-                                  ("pitch", {f"p{p}mm" for p in PITCH.findall(name)})) if v} if c == "J" else {}
+        have = {k: v for k, v in (("grid", {f"{int(x)}x{int(y)}" for x, y in GRID.findall(name)} if c == "J" else ()),
+                                  ("pitch", mm(name))) if v}
+        pitch = pitches[c == "J"]
         agree = [k for k, want in (("grid", grids), ("pitch", pitch)) if want & have.get(k, set())]
         if cls == "J" and agree and (name.startswith("Conn_") if kind == "symbol" else
-                                     any(len(p) >= 4 and p in words for w in name.split("_") for p in _parts(w))):
+                                     any(len(p) >= 4 and p in words - NO_FAMILY for w in name.split("_") for p in _parts(w))):
             s, why = s + 2 + len(agree), why + ["the same pin " + " and ".join(agree)]
         if s <= 0:
             continue
         for label, want in (("grid", grids), ("pitch", pitch)):          # stated on both sides: must agree
             if want and have.get(label) and not want & have[label]:
-                s, why = s - 10, why + [f"{label} {'/'.join(sorted(have[label]))}, not {'/'.join(sorted(want))}"]
+                s, why = s - 10, why + [f"{label} {'/'.join(map(str, sorted(have[label])))}, not {'/'.join(map(str, sorted(want)))}"]
         b = _outline(name) if kind == "footprint" and body else None
         if b:
             s, why = (s + 2, why + ["body size agrees"]) if b == body else (s - 10, why + [f"body {b[0]}x{b[1]} mm differs"])
         if s > 0:                                     # (ecadlib's own copy of a land comes after KiCad's)
             out[cid] = (s + len(words & {p for w in name.split("_") for p in _parts(w)}) / 4 - (libname == "spec"), why,
-                        len("".join(_runs(text)[:shared])) if shared and cid not in named and not pk else None)
+                        len("".join(_runs(text)[:shared])) if shared and cid not in named and i not in lands and not pk else None)
     # of the names of a series only those that agree with the part number longest (SM04B-SRSS, not SM04B-GHS)
     return {cid: (s, why) for cid, (s, why, stem) in out.items() if stem is None or stem == best}
 

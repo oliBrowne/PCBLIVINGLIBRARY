@@ -276,6 +276,17 @@ def merge(base, over):
     return out
 
 
+def page_says_no_ai():
+    """"No AI" on the setup page ("Nothing paid is ever started"): [ai] paid_reads = false in the workspace picked there
+    (settings.json). It holds in every folder whose own ecadlib.toml has no [ai] section."""
+    from . import userconfig as UC
+    try:
+        f = Path(str(UC.load_settings().get("workspace") or "")).expanduser() / "ecadlib.toml"
+        return f.is_absolute() and f.is_file() and (parse_text(read_file(f), f.name).get("ai") or {}).get("paid_reads") is False
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def load(path=None, start="."):
     """Rules merged over DEFAULTS. path: an explicit file (must exist), a dict (used as the file's content), or None to
     search `start` and its parents, then the current folder. No file -> a copy of DEFAULTS. Bad content raises RulesError
@@ -290,7 +301,10 @@ def load(path=None, start="."):
         if path and not f.is_file():
             raise RulesError(f"rules file {path} not found")
         if not f:
-            return dict(copy.deepcopy(DEFAULTS), _file="")
+            out = dict(copy.deepcopy(DEFAULTS), _file="")
+            if page_says_no_ai():
+                out["ai"]["paid_reads"] = False
+            return out
         raw, where = parse_text(read_file(f), f.name), str(f)
     if isinstance(raw, dict) and "schema_version" in raw:      # ecadlib/migrate.py: a file from a newer ecadlib is refused
         from . import migrate as MG
@@ -301,6 +315,8 @@ def load(path=None, start="."):
     validate(raw, where)
     raw = _drop_publishing(raw, where)          # removed 2026-12-15: ignored, with a note
     out = merge(DEFAULTS, {k: v for k, v in raw.items() if not k.startswith("_") and k != "store"})
+    if not isinstance(path, dict) and not raw.get("ai") and page_says_no_ai():
+        out["ai"]["paid_reads"] = False
     out["_file"] = "" if isinstance(path, dict) else where
     out["_set"] = sorted(f"{s}.{k}" for s, v in raw.items() if isinstance(v, dict) and not s.startswith("_") for k in v)
     gone = []                                 # the shared store (cut 2026-12-15): what an older file still says of it
