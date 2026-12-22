@@ -8,7 +8,7 @@ from unittest import mock
 import requests
 
 from ecadlib import altium_lib as AL, change_cli as CC, change_gate as CG, datasheet as D, footprint_rules as FR
-from ecadlib import fingerprint as FP, fp_edit as FE, kicad_export as KX, kicad_import as K, ledger as LG, librarian as L
+from ecadlib import fingerprint as FP, fp_edit as FE, fsutil, kicad_export as KX, kicad_import as K, ledger as LG, librarian as L
 from ecadlib import plugins as PL, providers as P, release_check as RC, resolve as RS, stdparts as SP, userconfig as UC
 from ecadlib.app import Workspace
 from tests import test_change_control as CH, test_crosscheck as TC, test_datasheet as TD, test_datasheet_batch as TB
@@ -683,6 +683,27 @@ def test_a_pick_that_fails_changes_nothing():
             except (IOError, ValueError):
                 assert not hand
             assert files(a) == was, [k for k in was if files(a).get(k) != was[k]]
+
+
+def test_a_broken_build_record_is_named_with_the_way_out():
+    for cut in (lambda t: "", lambda t: t[:len(t) // 2]):                    # emptied, cut short: a full disk, a sync tool
+        with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS), SOT23) as a:
+            a.click()
+            assert _pick(a, SOT23_LAND)["status"] == "held" and a.read()["status"] == "ready", _holds(a.item())
+            f, plan = a.out / "librarian_state.json", (a.out / "plan.json").read_bytes()
+            f.write_text(cut(f.read_text(encoding="utf-8")), encoding="utf-8")
+            for go in (a.click, lambda: _pick(a, BC847), lambda: D.estimate_plan(a.out / "plan.json", None),
+                       lambda: D.fill_plan(a.out / "plan.json", None, log=lambda *x: None)):
+                try:
+                    go()
+                except fsutil.StateError as e:
+                    assert str(f) in str(e) and "delete it and run the BOM again (released parts stay as they are" in str(e), e
+                else:
+                    raise AssertionError("a broken record was read")
+            assert (a.out / "plan.json").read_bytes() == plan
+            f.unlink()                                                        # and what it says is so
+            assert a.click()["status"] == "ready" and a.pins() == dict(BJT_PINS), _holds(a.item())
+            assert a.item()["source"]["footprint"] == SOT23_LAND
 
 
 def test_a_pick_on_a_released_part_is_not_mixed_with_another_waiting_change():

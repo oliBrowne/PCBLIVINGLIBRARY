@@ -25,7 +25,7 @@ from pathlib import Path
 
 from . import altium_lib as AL, footprint_gen as F, holds as HL, kicad_import as K, librarian as L, messages as M, release_check as RC, rules as RU, sexpr
 from .cliutil import shell_word
-from .fsutil import write_text_atomic
+from .fsutil import build_record, write_text_atomic
 from .httpcache import CachedHTTP
 from .kicad_index import KiCadIndex, _body, norm_mpn, package_of
 
@@ -551,7 +551,7 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
     items = _load_plan(plan)
     it = _item(items, part)
     state_f = base / "librarian_state.json"
-    state = json.loads(state_f.read_text(encoding="utf-8")) if state_f.exists() else None
+    state = build_record(base) if state_f.exists() else None
     from . import approvals as AP, change_gate as CG
     gate = CG.Guard(plan.parent, "resolve", base=base, chosen_by=AP.identity(user, cwd=plan.parent) if approve else None)
     gate.begin(items)

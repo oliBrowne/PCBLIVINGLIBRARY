@@ -24,7 +24,7 @@ import requests
 
 from . import altium_lib as AL, footprint_gen as F
 from . import httpcache as H
-from .fsutil import plain_stem as _plain_stem, write_text_atomic
+from .fsutil import build_record, plain_stem as _plain_stem, write_text_atomic
 from .kicad_index import norm_mpn
 from .pdf_fetch import looks_html
 from . import userconfig as UC
@@ -8603,8 +8603,7 @@ def estimate_plan(plan, reader, parts=None):
     counts. Writes nothing next to the plan."""
     plan_f = Path(plan)
     items = json.loads(plan_f.read_text(encoding="utf-8"))
-    sf = plan_f.parent / "librarian_state.json"
-    state = json.loads(sf.read_text(encoding="utf-8")) if sf.exists() else {}
+    state = build_record(plan_f.parent)
     jobs, skipped = [], []
     for it in open_parts(plan_f, items, state, parts):
         ln, mpn = _plan_line(it)
@@ -8630,7 +8629,7 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
     rules = RU.resolve(rules, out)
     items = json.loads(plan_f.read_text(encoding="utf-8"))
     state_f = out / "librarian_state.json"
-    state = json.loads(state_f.read_text(encoding="utf-8")) if state_f.exists() else {}
+    state = build_record(out)
     r = L.Run(out, reader.http, None, [], ["datasheet"], reader.key, rules=rules, reader=reader)
     for st in state.values():                         # files other parts own are shared, never overwritten
         for k in ("symbol", "footprint"):
