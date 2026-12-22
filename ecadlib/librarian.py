@@ -1071,14 +1071,37 @@ def _families_named(text):
     return out
 
 
+# names the trade and KiCad use for more than one land: each of them can be meant
+_MAY_BE = [(re.compile(rf"(?i)(?<![A-Z0-9])(?:{name})(?![A-Z0-9]|[-_]\d)"), lands) for name, lands in (
+    (r"SOT[-_ ]?223(?:[-_]?[34]L?)?|TO[-_ ]?261(?:[-_]?4|AA)?", ("SOT-223", "SOT-223-3_TabPin2")),
+    (r"SOT[-_ ]?23[-_]?3L?", ("SOT-23", "SOT-23-3")), (r"SOT[-_ ]?26", ("SOT-23-6", "SC-74-6_1.55x2.9mm_P0.95mm")),
+    (r"SC[-_ ]?70", ("SOT-323_SC-70", "SOT-353_SC-70-5", "SOT-363_SC-70-6")))]
+_TAB_NAME = re.compile(r"(?i)(?<![A-Z0-9])(?:D-?PAK|TO[-_ ]?252|(DDPAK|D(?:2|\u00b2)-?PAK|TO[-_ ]?263))(?:[A-C][A-D]|[-_]?(\d)L?)?(?![A-Z0-9]|[-_]\d)")
+
+
+def _tab_lands(text, family):
+    """The TO-252 / TO-263 lands a text can mean. KiCad counts the leads (TO-252-2, or -3 with the cut middle lead drawn),
+    a distributor the tab as well ('TO-252-3, DPak (2 Leads + Tab)'). family: a bare 'DPAK' gives no lead count."""
+    from . import stdparts as SP
+    out, leads = set(), re.search(r"(?i)\((\d)\s*(?:straight\s*)?leads?\s*\+\s*tab", text)
+    named = [(m.group(1), int(leads.group(1)) + 1 if leads else int(m.group(2) or 0)) for m in _TAB_NAME.finditer(text)]
+    for d2, n in [x for x in named if x[1]] or named:              # ('DDPAK/TO263-5': the name with the count says it)
+        for land in SP.packages():
+            k = re.match(r"TO-(252|263)-(\d)", land)
+            if k and (k.group(1) == "263") == bool(d2) and (int(k.group(2)) in (n - 1, n) if n else family or k.group(2) in "23"):
+                out.add(land)
+    return out
+
+
 def _lands_named(text, diode, weak=False, kind=None, may=False):
     """Every standard-table land a text names, read whole and by its comma / slash parts ('SOT-23-5 Thin, TSOT-23-5'
     names SOT-23-5 and TSOT-23-5). weak (a description): a bare family name ('SOT23' on a 5-pin regulator) names
     the 3-lead package only for a transistor or diode (stdparts.named_package). may (a check that holds, never one that
-    confirms): what the text can mean counts too, a diode's 'TO-220' as the 3-lead land."""
+    confirms): every land the text can mean, both of 'SOT-223', a diode's 'TO-220' as the 3-lead one."""
     from . import stdparts as SP
     t = str(text or "")
     out = set()
+    diode = diode or may and bool(re.search(r"(?i)(?<![A-Z0-9])(?:DO|SOD)-?\d\d", t))    # a diode's outline on any line
     for frag in [t] + [f for f in re.split(r"[,;/]|\s+-\s+", t) if f.strip()]:
         n, why = SP.named_package(frag, diode=diode, weak=weak, kind=kind)
         if not n and may and diode:
@@ -1088,6 +1111,11 @@ def _lands_named(text, diode, weak=False, kind=None, may=False):
         elif "ambiguous (KiCad has" in str(why or ""):   # TO-252-2: either tab numbering, the same outline
             out.update(n for n in re.findall(r"(?:has|and) (\S+?)(?=[ ,)])", str(why).split("ambiguous", 1)[1])[:4]
                        if n in SP.packages())
+    if may:
+        out = {n for n in out if not n.startswith(("TO-252-", "TO-263-"))} | _tab_lands(t, weak and kind not in ("Q", "D", "LED"))
+        for rx, lands in _MAY_BE:
+            if rx.search(t) and not out & set(lands):             # ('SC-70, SOT-323': the other name says which)
+                out.update(lands)
     return out
 
 
@@ -1139,8 +1167,11 @@ def _packages_said(text, diode, kind):
     for n in sorted(_lands_named(text, diode, weak=True, kind=kind, may=True)):
         s = SP.spec(n)
         b = sorted(v for v in (num(s, "body_length"), num(s, "body_width")) if v)
-        out.append((n, {"type": s.get("package_type"), "pins": s.get("pin_count"), "pitch": num(s, "pitch"),
-                        "bodies": [b] if len(b) == 2 else []}))
+        o = (s.get("pad_table") or {}).get("body") if len(b) != 2 else None
+        if o:                                             # a diode, tab or through-hole land: the body its outline draws
+            b = sorted((o["x2"] - o["x1"], o["y2"] - o["y1"]))
+        out.append((n if n.startswith("D_") else n.split("_")[0], {"type": s.get("package_type"), "pins": s.get("pin_count"), "pitch": num(s, "pitch"),
+                        "bodies": [b] if len(b) == 2 else [], "drawn": bool(o)}))
     for k, n, width, body in _families_named(text):
         t = {"QFN": "qfn", "DFN": "qfn", "QFP": "qfp", "DIP": "dip"}.get(k, "gullwing")
         said = {"type": t, "pins": n, "family": k, "bodies": [], "width": width if t in ("gullwing", "qfp") else None}
@@ -1163,7 +1194,7 @@ def _read_fits(read, said):
     counted), the coarse or fine pitch of a leaded family, the body."""
     n, m = read.get("pins"), said.get("pins")
     drawn = read.get("type") in _DRAWN and said.get("type") in _DRAWN
-    if n and m and abs(n - m) > (1 if read.get("pad") or not drawn else 0):
+    if n and m and abs(n - m) > (1 if read.get("pad") or not drawn and 2 not in (n, m) else 0):
         return False
     if drawn and read["type"] != said["type"]:
         return False
@@ -1179,7 +1210,8 @@ def _read_fits(read, said):
     if body and said.get("bodies"):
         near = 0.25 if fam in ("QFN", "DFN") else 0.45
         sides = sorted(body)[:1 if (n == 2 or m == 2) else 2]     # (two leads: the overall length is read as the body's)
-        return any(all(abs(x - y) <= near for x, y in zip(sides, b)) for b in said["bodies"])
+        part = 0.12 if said.get("drawn") else 0                   # (a drawn D2PAK is 10.25 mm long, a read gives 9.15)
+        return any(all(abs(x - y) <= max(near, part * y) for x, y in zip(sides, b)) for b in said["bodies"])
     return True
 
 
@@ -1346,7 +1378,7 @@ def package_clash(st, item, ln, row, kind):
     lands = {built} if built in SP.packages() else \
         _lands_named(built, diode, weak=True, kind="D" if diode else kind) if own else set()
     # a description's bare 'SOT23' is a diode's or transistor's 3-lead package, but the family beside a land of more leads
-    if (diode or cat == "Transistors") and (read.get("pins") or 0) - bool(read.get("pad")) <= 3 and \
+    if (diode or cat == "Transistors" or read.get("pins")) and (read.get("pins") or 0) - bool(read.get("pad")) <= 3 and \
             not any(re.match(r"(?:T?SOT-23|SC-74)-[4-9]", n) for n in lands):
         kind = "D" if diode else "Q"
     if read:
@@ -1360,7 +1392,8 @@ def package_clash(st, item, ln, row, kind):
             continue
         named = _lands_named(t, diode, weak="description" in w or w == "BOM value", kind=kind, may=True) if lands else set()
         if named and not named & lands and not any(SP._same_land([b, n]) or _same_outline(b, n) for b in lands for n in named):
-            return (f"footprint: the land built is {built} but the {w} names {'/'.join(sorted(named))} "
+            names = "/".join(sorted({n if n.startswith("D_") else n.split("_")[0] for n in named}))   # (SOT-363, no _SC-70-6)
+            return (f"footprint: the land built is {built} but the {w} names {names} "
                     f"({t[:60]!r}): check which package the part has")
         if mine:
             kind_, pins, width, body = mine[0]

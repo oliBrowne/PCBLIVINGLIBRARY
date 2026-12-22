@@ -270,6 +270,51 @@ def test_one_outline_has_many_names_and_a_right_read_is_released():
     assert _read_notes(dict(QFN16, pin_count=17), row={"src_package": "16-VFQFN Exposed Pad"}) == []
 
 
+# what a datasheet read gives for the small and the tab packages (recorded reads), with the names the trade uses for each
+SMALL_READS = {
+    "SOT-23": (dict(package_type="gullwing", pin_count=3, pitch=0.95, body_width=1.3, body_length=2.9), ("SOT-23", "SOT23-3", "TO-236-3, SC-59, SOT-23-3", "TRANS NPN 40V SOT23")),
+    "SOT-323": (dict(package_type="gullwing", pin_count=3, pitch=0.65, body_width=1.25, body_length=2.0), ("SC-70, SOT-323", "SC70", "SC-70-3")),
+    "SOT-223": (dict(package_type="gullwing", pin_count=4, pitch=2.3, body_width=3.5, body_length=6.5, tab=True), ("TO-261-4, TO-261AA", "SOT-223", "SOT223-3L", "LDO 3.3V SOT-223-3")),
+    "SOT-89": (dict(package_type="custom", pin_count=3, pitch=1.5, body_width=2.5, body_length=4.5, tab=True), ("TO-243AA", "SOT-89", "SOT-89-3")),
+    "DPAK": (dict(package_type="gullwing", pin_count=3, pitch=2.286, body_width=6.1, body_length=6.58, tab=True), ("TO-252-3, DPak (2 Leads + Tab), SC-63", "TO-252-3", "TO252-2", "DPAK", "MOSFET N-CH 100V TO-252AA")),
+    "D2PAK": (dict(package_type="gullwing", pin_count=3, pitch=2.54, body_width=9.15, body_length=10.2, tab=True), ("TO-263-3, D2Pak (2 Leads + Tab), TO-263AB", "TO-263-3", "D2PAK")),
+    "SMA": (dict(package_type="molded", pin_count=2, body_width=2.6, body_length=4.3), ("DO-214AC, SMA", "DO-214AC")),
+    "TO-220": (dict(package_type="custom", pin_count=3, pitch=2.54, body_width=4.5, body_length=9.9, tab=True), ("TO-220-3", "TO-220AB")),
+}
+
+
+def test_a_read_of_a_three_lead_a_tab_or_a_diode_package_is_compared_by_its_body():
+    # one read's numbers against the names of all the others: main and the first fix compared a SOT-323 read with 'SOT-223' not at all
+    for name, (read, own) in SMALL_READS.items():
+        read = {k: {"nom": v} if k.startswith("body") else v for k, v in dict(read, name=name).items()}
+        for other, (_, names) in SMALL_READS.items():
+            for t in names:
+                for row, ln in (({"src_package": t}, {}), ({"src_description": t}, {}), ({}, {"description": t}), ({}, {"footprint": t})):
+                    said = _read_notes(read, row=row, **ln)
+                    assert said == [] if other == name else len(said) == 1 and "(from the datasheet read)" in said[0], (name, t, row, ln, said)
+
+
+def test_a_name_that_can_mean_two_lands_holds_only_what_is_neither():
+    # (KiCad's land, texts that can mean it, texts that cannot)
+    for land, fits, wrong in (
+            ("SOT-223-3_TabPin2", ("SOT-223", "SOT223-3", "TO-261-4, TO-261AA"), ("SOT-89", "TO-252-3", "SOT-23-3")),
+            ("SOT-23", ("SOT-23-3", "TO-236-3, SC-59, SOT-23-3"), ("SOT-223", "SC-70", "TO-252-3", "SC-70, SOT-323")),
+            ("SOT-363_SC-70-6", ("SC-70", "SC-88", "SC-70-6"), ("SC-70, SOT-323", "SOT-23-3", "SOT-26")),
+            ("TO-252-3_TabPin2", ("TO-252-3, DPak (2 Leads + Tab), SC-63", "DPAK", "TO-252-3"), ("TO-263-3", "TO-252-5, DPAK (4 Leads + Tab), TO-252AD", "SOT-223")),
+            ("TO-252-2", ("TO-252-3, DPak (2 Leads + Tab), SC-63", "TO252-3"), ("TO-252-5", "D2PAK", "TO-263-3")),
+            ("TO-263-5_TabPin3", ("TO-263-6, D2PAK (5 Leads + Tab), TO-263BA", "DDPAK/TO263-5", "TO-263-5"), ("TO-263-3, D2Pak (2 Leads + Tab), TO-263AB", "TO-252-5"))):
+        for t in fits:
+            assert _notes(f"kicad:Package_TO_SOT_SMD:{land}", "ICs", None, "XQ1", row={"src_package": t}) == [], (land, t)
+            assert _notes(f"kicad:Package_TO_SOT_SMD:{land}", "ICs", None, "XQ1", footprint=t) == [], (land, t)
+        for t in wrong:
+            assert len(_notes(f"kicad:Package_TO_SOT_SMD:{land}", "ICs", None, "XQ1", row={"src_package": t})) == 1, (land, t)
+    # it only ever holds: a name that can mean two lands confirms neither
+    for land, t in (("SOT-223-3_TabPin2", "LDO 3.3V SOT-223-3"), ("SOT-23", "TRANS NPN 40V SOT23-3"), ("SOT-23-3", "TRANS NPN 40V SOT23-3"), ("TO-252-3_TabPin2", "LDO 3.3V TO252-3")):
+        assert not L._names_built(t, land, False, "Q"), (land, t)
+    said = _notes("kicad:Package_TO_SOT_SMD:SOT-89-3", "ICs", None, "XQ1", row={"src_package": "SC-70"})
+    assert "names SOT-323/SOT-353/SOT-363 ('SC-70')" in said[0], said
+
+
 def test_a_read_chip_of_another_size_is_held():
     led = {"name": "LED", "package_type": "chip", "pin_count": 2, "body_length": {"nom": 1.6}, "body_width": {"nom": 0.8}}
     for ln, row in ((dict(description="LED RED 0805"), {}), ({}, {"src_package": "0805 (2012 Metric)"}), (dict(footprint="LED_0805"), {})):
