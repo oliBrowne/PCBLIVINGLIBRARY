@@ -13,6 +13,7 @@ import json, os, re, tempfile
 from pathlib import Path
 
 from ecadlib import altium_lib as AL, footprint_check as FC, footprint_gen as F, footprint_rules as R, sexpr
+from tests.fixtures_lite import skip
 
 GOLD = Path(__file__).parent / "fixtures" / "kicad_golden"
 DOC = Path(__file__).parent.parent / "docs" / "footprint-rulebook.md"
@@ -506,7 +507,7 @@ def test_corpus():
     families. ECADLIB_KICAD_FOOTPRINTS=/path/to/kicad-footprints"""
     root = os.environ.get("ECADLIB_KICAD_FOOTPRINTS")
     if not root:
-        return
+        skip("no folder of KiCad's own footprints (ECADLIB_KICAD_FOOTPRINTS)")
     files = sorted(Path(root).glob("*.pretty/*.kicad_mod"))
     assert files
     core = ("Resistor_SMD", "Capacitor_SMD", "Package_SO", "Package_QFP", "Package_DFN_QFN", "Package_BGA")
