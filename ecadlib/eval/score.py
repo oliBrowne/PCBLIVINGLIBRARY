@@ -262,11 +262,16 @@ def one_of(ours, ref):
 MAX_JOINED = 8            # the most names one joined pin may carry: a port mux has eight places at most (Kinetis ALT0-ALT7)
 
 
+DASHES = "-\u2010\u2011\u2012\u2013\u2014\u2212"
+
+
 def _tokens(line):
-    """The names a line of the datasheet prints, as printed but for case and a bar (which the PDF's text rarely keeps): ours
-    carry it as ~{NMI}, or as Altium's N\\M\\I\\ when read back from a .SchLib."""
-    s = str(line or "").translate(OVERLINE).upper().replace("\\", "")
-    return [x.strip("(),;:") for x in re.split(r"[\s/]+", re.sub(r"~\{([^}]*)\}", r"\1", s)) if x.strip("(),;:")]
+    """The words a line of the datasheet prints, as printed (case kept: "Output" is not OUTPUT) but for a bar, which the
+    PDF's text rarely keeps: ours carry it as ~{NMI}, or as Altium's N\\M\\I\\ when read back from a .SchLib. Spaces and
+    slashes part words, a dash alone (an empty cell) is dropped; a comma or bracket stays on its word, so the word is
+    no name."""
+    s = re.sub(r"~\{([^}]*)\}", r"\1", str(line or "").translate(OVERLINE).replace("\\", ""))
+    return [x for x in re.split(r"[\s/]+", s) if x.strip(DASHES)]
 
 
 def joined_pins(mine_pins, ref_pins, text):
@@ -277,7 +282,9 @@ def joined_pins(mine_pins, ref_pins, text):
       - every name is different, of two characters or more, and there are at most MAX_JOINED;
       - none of the others is a name KiCad has on another pin only;
       - one row of the datasheet prints the pin's number, then KiCad's name (a footnote mark, one digit, may be stuck
-        to it: PTD11 for PTD1) and every other name exactly.
+        to it: PTD11 for PTD1) and directly after it every other name, in any order, with nothing but spaces, slashes and
+        lone dashes between; as printed, and never a word with a lower-case letter. So words of the row's description
+        ("1 OUT Output voltage, see FB and EN") are not functions of the pin.
     The row's text rarely keeps a bar, so a wrong bar on one of the other functions is not seen. -> [pin number]"""
     a, b = {str(n): str(s or "") for n, s in mine_pins or []}, {str(n): str(s or "") for n, s in ref_pins or []}
     kicad = {n: {norm_name(x) for x in [s, *s.split("/")]} - {""} for n, s in b.items()}
@@ -296,8 +303,11 @@ def joined_pins(mine_pins, ref_pins, text):
                 or any(norm_name(x) in v for x in rest for m, v in kicad.items() if m != n):
             continue
         name, others = _tokens(own[0])[0], {_tokens(x)[0] for x in rest}
+        if any(x != x.upper() for x in others):
+            continue
         mark = re.compile(re.escape(name) + r"\d?")
-        if any(others <= set(t) and any(mark.fullmatch(x) and n.upper() in t[:i] for i, x in enumerate(t)) for t in rows):
+        if any(mark.fullmatch(x) and n in t[:i] and set(t[i + 1:i + 1 + len(others)]) == others
+               for t in rows for i, x in enumerate(t)):
             out.append(n)
     return out
 

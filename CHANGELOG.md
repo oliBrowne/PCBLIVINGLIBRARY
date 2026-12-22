@@ -11,7 +11,7 @@ a minor release may change command-line options and file formats.
 
 - Scorer change, not an accuracy gain: `ecadlib eval run` accepts a pin named with its alternate functions
   (`PTD1/KBI1_P1/FTM2_CH3/SPI1_MOSI`) where KiCad has the port name alone (`PTD1`), when one row of the datasheet prints
-  the pin's number, that name and every other function, and every other pin name of the symbol agrees (NXP's MKE02
+  the pin's number, that name and every other function directly after it (words of the row's description do not count), and every other pin name of the symbol agrees (NXP's MKE02
   data sheet, Table 19, lists the functions of each port pin). The report names the parts that needed it, how many of
   their names were joined, and the result without the rule, which is the one to compare with earlier runs.
 

@@ -138,7 +138,7 @@ ecadlib eval compare out/eval/a out/eval/b                # pass rate and $/part
 pitch (most common nearest-neighbour spacing); every pad's centre/size/drill; courtyard box; symbol pin numbers and
 names (every name must agree after normalising overbars and case, or be a known spelling of KiCad's). A pin
 named with its alternate functions (`PTD1/KBI1_P1/FTM2_CH3`, KiCad's `PTD1`) counts only when one row of the datasheet
-prints its number and all of those names, and every other name agrees; the report then gives the result without that
+prints its number, KiCad's name and the other names directly after it (not words of its description), and every other name agrees; the report then gives the result without that
 rule too. It needs the PDF's text: a `--replay` that does not have the read's exact PDF on hand scores such a part as
 without the rule. Positions are compared after centring both pad boxes, so a
 different origin is reported but does not fail. Tolerances (`--tol pos=0.05 size=0.10 pitch=0.01 courtyard=0.25
