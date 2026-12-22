@@ -145,6 +145,9 @@ a minor release may change command-line options and file formats.
   description, its maker or the item in your own library changed.
 - A pad edit made by hand belongs to the read of the datasheet it was made on. After another read it is not used, and the
   part says so.
+- **The docs say what the code does.** README, docs/benchmark.md and docs/librarian.md give the release rule as it is (by
+  default two agreeing reads of one datasheet by your own assistant can release a part, marked so in its review), what
+  the 328 of 331 measures and what is only a note. The setup page says what checking a BOM sends and how to switch it off.
 
 ### Fixed
 

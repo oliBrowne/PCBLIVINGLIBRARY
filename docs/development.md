@@ -222,8 +222,8 @@ released. Nothing in a bait may say something wrong about a real part.
 no network (every request refused and counted) and no keys, the datasheet step answered from the committed replay pack
 `ecadlib/eval/replay/kicad-v1.json.gz` (154 KB, one gzip JSON). The pack is **synthetic**, not a model's reading: the
 answer a perfect reader would give, in the strict output schema the reader validates: printed min/nom/max dimensions
-for the 154 packages in the standard table (gullwing, no-lead, QFP, chip; the IPC generator builds the land) and the
-land-pattern table (`pad_table`) copied from the reference pads for the rest (BGA, connectors, THT, power), with the
+for the 122 packages the standard table gives by dimensions (gullwing, no-lead, QFP, chip; the IPC generator builds the land) and the
+land-pattern table (`pad_table`) copied from the reference pads for the other 209 (BGA, connectors, THT, power), with the
 case's pins; and the perfect answer to the cross-check's second read (`crosscheck.py`: the same critical numbers and
 pins), so `[datasheet] cross_check = "auto"` runs as shipped (of the 263 reads, 169 pad-table reads
 compare pin count and pins only and stay "unchecked", 71 are "self-checked" and 23 "skipped": no other source agrees with any, so all 263 are held for a person, 295 of the 331 cases in all; a held part is scored like a released one). So the gate measures the pipeline (reader checks, spec conversion, generators, pad tables, symbol writer,
