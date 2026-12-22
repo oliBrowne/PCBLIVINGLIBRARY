@@ -59,8 +59,10 @@ def test_an_exposed_pad_is_never_a_plain_land():
               "XY1234Z 14-lead TSSOP 4.4 x 5 mm\nThe exposed pad (pin 15) is GND."):
         assert not _ok(t, "XY1234Z", "TSSOP-14_4.4x5mm_P0.65mm"), t
     assert _ok("XY1234Z 14-lead TSSOP 4.4 x 5 mm", "XY1234Z", "TSSOP-14_4.4x5mm_P0.65mm")
-    assert P.land_shape("SOIC-8-1EP_3.9x4.9mm_P1.27mm_EP2.41x3.3mm") is None      # the pad's size is not in such texts
-    assert P.land_shape("QFN-16-1EP_3x3mm_P0.5mm_EP1.45x1.45mm") is None and P.land_shape("TO-252-5_TabPin3") is None
+    # the pad's size is not in such texts, and KiCad has several for these bodies
+    assert not _ok("XY1234Z SOIC-8 3.9 x 4.9 mm, exposed pad", "XY1234Z", "SOIC-8-1EP_3.9x4.9mm_P1.27mm_EP2.41x3.3mm")
+    assert not _ok("XY1234Z 16-pin QFN 3 x 3 mm, exposed pad", "XY1234Z", "QFN-16-1EP_3x3mm_P0.5mm_EP1.45x1.45mm")
+    assert P.land_shape("TO-252-5_TabPin3") is None
 
 
 def test_the_whole_document_counts_only_when_it_names_one_package():
@@ -154,16 +156,18 @@ def _reads(text, mpn, spec, **k):
 
 
 def test_a_read_of_one_of_the_sheets_packages_needs_the_sheet_to_give_it_to_this_number():
-    two = "Available in 16-pin VQFN (RGT) and 16-pin TSSOP (PW)\n"
-    assert not _reads(two + "Ordering: XYZ500RGT VQFN-16\nXYZ500PW TSSOP-16", "XYZ500PW", QFN16)
-    assert _reads(two + "Ordering: XYZ500RGT VQFN-16\nXYZ500PW TSSOP-16", "XYZ500PW", TSSOP16)
-    assert _reads(two + "Ordering: XYZ500RGT VQFN-16\nXYZ500PW TSSOP-16", "XYZ500RGT", QFN16)
+    two = "RGT (VQFN, 16) 3 mm x 3 mm\nPW (TSSOP, 16) 5 mm x 4.4 mm\nThe exposed pad of the VQFN is ground\n"
+    rows = "Ordering: XYZ500RGT VQFN (RGT) | 16\nXYZ500PW TSSOP (PW) | 16"
+    assert not _reads(two + rows, "XYZ500PW", QFN16) and not _reads(two + rows, "XYZ500RGT", TSSOP16)
+    assert _reads(two + rows, "XYZ500PW", TSSOP16) and _reads(two + rows, "XYZ500RGT", QFN16)
+    assert not _reads("Ordering: XYZ500RGT VQFN-16\nExposed pad", "XYZ500RGT", QFN16)       # 3 x 3 or 4 x 4 mm
     assert not _reads(two + "XYZ500PW buck converter", "XYZ500PW", QFN16)           # the sheet does not say which
     assert not _reads(two + "XYZ500PW buck converter", "XYZ500PW", TSSOP16)
-    assert _reads("XYZ500PW buck converter in a 16-pin VQFN", "XYZ500PW", QFN16)    # one package only: evidence
-    assert not _reads("XYZ500 buck converter in a 16-pin VQFN", "ABC700", QFN16)    # another part's sheet
+    one = "XYZ500PW buck converter in a 16-pin VQFN (3 mm x 3 mm) package\nThe exposed pad is ground"
+    assert _reads(one, "XYZ500PW", QFN16)                                            # one package only: evidence
+    assert not _reads(one, "ABC700", QFN16)    # another part's sheet
     assert not _reads("XYZ500PW VQFN-20", "XYZ500PW", QFN16) and not _reads("XYZ500PW 16-pin VQFN 4 x 4 mm", "XYZ500PW", QFN16)
-    apart = [PAD + "XYZ500PW buck converter\nin a 16-pin VQFN"]
+    apart = [PAD + "XYZ500PW buck converter\nin a 16-pin VQFN 3 mm x 3 mm\nExposed pad"]
     assert P.confirms_read(apart, "XYZ500PW", P.read_shape(QFN16))[0]
     assert not P.confirms_read(apart, "XYZ500PW", P.read_shape(QFN16), whole=False)[0]      # the pages not read may name another
 
@@ -188,28 +192,23 @@ def test_a_letter_more_is_another_part():
     assert P._continues("AD5274BRMZ-100", "AD5274BRM", "") and not P._continues("2N7002ZT", "2N7002", "")
 
 
-def test_an_ordering_key_and_a_headed_drawing():
-    key = "AT24CS01-MAHM-T Tape and Reel\nSS = JEDEC SOIC\nX = TSSOP\nMA = UDFN\n8-lead UDFN, 8-lead TSSOP"
-    dfn = _spec("DFN-8-1EP_3x2mm_P0.5mm_EP1.3x1.5mm", "qfn", 8, 2, 3, ep=True)
-    assert _reads(key, "AT24CS01-MAHM", dfn) and not _reads(key, "AT24CS01-SSHM", dfn) and not _reads(key, "AT24CS01-XHM", dfn)
-    lin = ("LTC4060EDHC and LTC4060EFE\nDHC Package\n16-Lead Plastic DFN (5mm x 3mm)\nFE Package\n16-Lead Plastic TSSOP (4.4mm)\n"
-           "exposed pad")
-    dhc = _spec("DFN-16-1EP_3x5mm_P0.5mm_EP1.65x4.4mm", "qfn", 16, 3, 5, ep=True)
-    assert _reads(lin, "LTC4060EDHC", dhc) and not _reads(lin, "LTC4060EFE", dhc)
+def test_linears_two_msop_drawings():
+    """'16-Lead Plastic MSOP' names LTC3630's MS and MSE package alike, and only one has a pad: the rows say neither."""
     ms = ("LTC3630EMSE#PBF 16-Lead Plastic MSOP\nLTC3630EMS#PBF 16-Lead Plastic MSOP\nMS Package\n16-Lead Plastic MSOP\n"
           "MSE Package\n16-Lead Plastic MSOP, Exposed Die Pad")
     flat = _spec("MSOP-16_3x4mm_P0.5mm", "gullwing", 16, 3, 4, 4.9)
     epad = _spec("MSOP-16-1EP_3x4mm_P0.5mm_EP1.65x2.85mm", "gullwing", 16, 3, 4, 4.9, ep=True)
-    assert _reads(ms, "LTC3630EMS", flat) and _reads(ms, "LTC3630EMSE", epad)
-    assert not _reads(ms, "LTC3630EMSE", flat) and not _reads(ms, "LTC3630EMS", epad)
+    assert not any(_reads(ms, m, s) for m in ("LTC3630EMS", "LTC3630EMSE") for s in (flat, epad))
 
 
 def test_other_parts_packages_do_not_count_against_a_sheet():
-    front = "LTC9999 gauge in a 6-Lead (2mm x 3mm) Plastic DFN\n"
+    front = "LTC9999 gauge in a 6-Lead (2mm x 3mm) Plastic DFN package\nExposed pad (pin 7) is GND\n"
     dfn = _spec("DFN-6-1EP_2x3mm_P0.5mm_EP1.65x1.35mm", "qfn", 6, 2, 3, ep=True)
     assert _reads([front, "Related Parts\nLTC1 charger MSOP-10\nLTC2 charger 14-Lead DFN"], "LTC9999", dfn)
     assert not _reads([front, "LTC9999 also in MSOP-10"], "LTC9999", dfn)
-    assert _reads([front, "Soldering: 240 C for SSOP and SON"], "LTC9999", dfn)
+    apart = front.replace(" gauge in", "\ngauge in")           # (no row: the whole sheet must name one package only)
+    assert _reads(apart, "LTC9999", dfn)
+    assert not _reads([apart, "Soldering: 240 C for SSOP and SON"], "LTC9999", dfn)       # nothing says it is none of its own
 
 
 # ---------------------------------------------------------------- package_unconfirmed on a land the read built
@@ -227,7 +226,8 @@ def _read_land(text, mpn, spec, line=None, row=None, maker="", **st):
         P.page_texts = was
 
 
-BOTH = "Ordering: XYZ500RGT VQFN-16\nXYZ500PW TSSOP-16"
+BOTH = ("RGT (VQFN, 16) 3 mm x 3 mm\nPW (TSSOP, 16) 5 mm x 4.4 mm\nThe exposed pad of the VQFN is ground\n"
+        "Ordering: XYZ500RGT VQFN (RGT) | 16\nXYZ500PW TSSOP (PW) | 16")
 
 
 def test_a_read_land_the_bom_alone_chose_is_held():
@@ -259,12 +259,8 @@ def test_a_listing_or_the_part_numbers_code_confirms_a_read_land():
     assert _read_land("", "TPS62130PWR", QFN16, maker=ti)
 
 
-def test_nxp_key_sot223_and_lfpak():
+def test_sot223_and_lfpak():
     """Right lands the maker's own sheet names were still held: their names had no reading here."""
-    key = "MKL24Z32VLK4\n32-pin QFN (FM)\n64-pin LQFP (LH)\n80-pin LQFP (LK)\nLH = 64 LQFP (10 mm x 10 mm)\nLK = 80 LQFP (12 mm x 12 mm)"
-    q80 = _spec("LQFP-80_12x12mm_P0.5mm", "qfp", 80, 12, 12, 14)
-    q64 = _spec("LQFP-64_10x10mm_P0.5mm", "qfp", 64, 10, 10, 12)
-    assert _reads(key, "MKL24Z32VLK4", q80) and not _reads(key, "MKL24Z32VLH4", q80) and not _reads(key, "MKL24Z32VLK4", q64)
     say = lambda text, mpn, land: P.confirms([PAD + text], mpn, land)[0]
     for land in ("SOT-223", "SOT-223-3_TabPin2"):
         assert say("ABC160A diode in a SOT223 (SC-73) package", "ABC160A", land)

@@ -282,7 +282,8 @@ def _read_run(tmp_path, line, addendum=""):
     from tests import test_crosscheck as TC, test_datasheet as TD, test_datasheet_batch as TB, test_librarian as TL
     url = "https://maker.example/ds.pdf"
     pins = "Pin Functions\nPIN NAME DESCRIPTION\n" + "\n".join(f"{p['num']} {p['name']} function" for p in TD.GOOD["pins"])
-    pdf = _pdf([f"{line.split(',')[5]} 3 A buck converter\nAvailable in 16-pin VQFN (RGT) and TSSOP (PW)", pins,
+    pdf = _pdf([f"{line.split(',')[5]} 3 A buck converter\nAvailable in 16-pin VQFN (RGT) and TSSOP (PW)\n"
+                "RGT (VQFN, 16) 3.00 mm x 3.00 mm\nPW (TSSOP, 16) 5.00 mm x 4.40 mm", pins,
                 "RGT0016C VQFN - 1 mm max height package outline\n16 pins 0.5 pitch 3.0 x 3.0 exposed pad 1.68 x 1.68"] +
                ([addendum] if addendum else []))
     http = TB.PdfHTTP({url: pdf})
