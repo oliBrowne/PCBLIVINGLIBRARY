@@ -631,12 +631,13 @@ def test_a_plan_with_a_part_of_no_name_is_read_as_it_was_before(tmp_path):
             assert "entry #1 is not a part" in str(e)
         else:
             raise AssertionError(f"{entry!r} was taken as a part")
-    try:                                                            # the publishers still want a name to publish under
-        X.check_plan([dict(held)], "plan.json")
+    X.check_plan([dict(held)], "plan.json")                         # the publishers leave a held one out (2026-12-21, X1)
+    try:                                                            # and still want a name to publish under
+        X.check_plan([dict(held, status="ready")], "plan.json")
     except X.PlanError as e:
         assert "entry #1" in str(e)
     else:
-        raise AssertionError("a part with no name was taken by a publisher's check")
+        raise AssertionError("a ready part with no name was taken by a publisher's check")
 
 
 @lite

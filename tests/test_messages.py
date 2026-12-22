@@ -96,12 +96,18 @@ EXAMPLES = {
     "fields.no_datasheet": "fields: no datasheet link",
     "fields.no_description": "fields: Description is empty",
     "fields.empty": "fields: Manufacturer is empty",
+    "verify.lost_copper": "verify: footprint SMA_Molex_EdgeMount: copper not written to the .PcbLib (B.Cu x2); draw it in Altium or "
+                          "choose another footprint",
+    "parity.copper": "parity: F.Cu copper extent: KiCad nothing more / Altium (-0.81, -0.105, 0.81, 1.525) (copper on one side only, "
+                     "x0, y0, x1, y1 mm; 1.1154 mm2)",
     "parity.pad_count": "parity: footprint pad count: KiCad 8 / Altium 9",
     "parity.pad_missing": "parity: pad 3 missing: KiCad present / Altium missing (at (1, 2))",
     "parity.pin_pad": "parity: pin 4 pad: KiCad pad / Altium no pad (pin -> pad mapping differs)",
     "parity.symbol": "parity: pin 2 name: KiCad GND / Altium VCC",
     "parity.courtyard": "parity: courtyard extent: KiCad (-1, -1, 1, 1) / Altium (-1, -1, 1, 2) (x0, y0, x1, y1 mm)",
     "parity.model3d": "parity: 3D model presence: KiCad SOT-23.step / Altium none",
+    "parity.loose_copper": "parity: pad 1 copper: KiCad one pad / Altium a piece that meets no pad (its shape does not reach its "
+                           "anchor: no net there)",
     "parity.pad": "parity: pad 1 size/rotation: KiCad (1, 0.8, 0) / Altium (1, 0.9, 0) (w, h mm, rotation deg)",
     "parity.other": "parity: exposed pad paste: KiCad 4 windows 50% / Altium 1 windows 80%",
     "verify.datasheet_read": "verify: datasheet reader output (footprint, symbol): compare with https://x.example/a.pdf; "

@@ -641,12 +641,18 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     if not name or name in (".", "..") or Path(name).name != name or PureWindowsPath(name).name != name:
         raise ValueError(f"--name {name!r} is a file name, not a path: use --to for the folder")
     check_existing_dblib(to / f"{name}{EXT[mode]}", data_file_name(name), name)
-    if not items and isinstance(plan, (str, Path)) and any((to / f).exists() for f in (STATE, f"{name}{EXT[mode]}")):
+    from .kicad_export import unnamed
+    left = unnamed(items, plan)                             # held entries without a name: publish_guard leaves them out
+    if len(left) == len(items) and isinstance(plan, (str, Path)) and any((to / f).exists() for f in (STATE, f"{name}{EXT[mode]}")):
         raise ValueError(f"{plan} has no parts: syncing it would empty the library {name}{EXT[mode]} in {to}; "
                          "nothing written (delete the library folder by hand if that is what you want)")
     from . import change_gate as CG                        # change control (#105): hand edits settle first; a held
     if not dry_run:                                         # change syncs the released revision
         CG.publish_guard(plan if isinstance(plan, (str, Path)) else base, items, mode, rules=rules, base=base)
+    else:
+        for it, said in left:
+            print(f"  {said}", file=sys.stderr)
+            items = [i for i in items if i is not it]
     if hold:                                # several plan folders' syncs into one DbLib folder: one at a time from
         hold()                              # the state read to the write (or one drops the other's rows)
     fname = data_file_name(name)

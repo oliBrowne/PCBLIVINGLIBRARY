@@ -171,7 +171,7 @@ def test_polygon_pad_is_an_anchor_pad_plus_regions_not_a_bounding_rectangle():
     assert len(vias) == 4 and all(v["mask"] == "none" for v in vias)            # tented, as in KiCad (*.Cu only)
 
 
-def test_kicad_import_offset_and_curved_custom_fallback():
+def test_kicad_import_offset_and_curved_custom_pad():
     sq = [(0, 0), (2, 0), (2, 1), (0, 1)]
     assert [tuple(round(v, 6) for v in q) for q in K._offset(sq, 0.1)] == [(-0.1, -0.1), (2.1, -0.1), (2.1, 1.1), (-0.1, 1.1)]
     assert [tuple(round(v, 6) for v in q) for q in K._offset(sq[::-1], 0.1)] == [(-0.1, 1.1), (2.1, 1.1), (2.1, -0.1), (-0.1, -0.1)]
@@ -180,7 +180,8 @@ def test_kicad_import_offset_and_curved_custom_fallback():
     arc = sexpr.parse('(pad "5" smd custom (at 0 0) (size 0.5 0.5) (layers "F.Cu" "F.Mask") '
                       '(primitives (gr_arc (start 0 0) (mid 1 1) (end 2 0) (width 0.2))))')
     K._pad(fp, arc, notes)
-    assert fp["pads"][0]["shape"] == "rect" and any("bounding" in n for n in notes), notes
+    assert (fp["pads"][0]["shape"], fp["pads"][0]["w"]) == ("round", 0.5) and not any("bounding" in n for n in notes), notes
+    assert [l for _, l in fp["regions"]] == [AL.TOP, AL.TOP_SOLDER]              # the arc as its pen draws it
 
 
 def test_mask_expansion_bytes_read_by_pyaltiumlib():

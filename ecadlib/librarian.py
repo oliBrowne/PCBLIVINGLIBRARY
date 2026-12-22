@@ -5802,9 +5802,10 @@ def _fingerprint(item, ln, row):
                        ln.get("footprint"), ln.get("datasheet"), row.get("local_symbol"), row.get("local_footprint")])
 
 
-BUILD_REV = 5              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
+BUILD_REV = 6              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
 #                            4: EasyEDA asked last, so a part held on EasyEDA is built again from the other sources;
-#                            5: EasyEDA's land refused for a lead a held read lists, and asked after a batch read)
+#                            5: EasyEDA's land refused for a lead a held read lists, and asked after a batch read;
+#                            6: curved, cut and slanted KiCad pads, copper round unplated holes and paste on plated ones, for Altium)
 
 
 def _built_now(st, rules):

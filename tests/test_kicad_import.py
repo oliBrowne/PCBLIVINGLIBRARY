@@ -125,7 +125,7 @@ def test_rotated_pad_slot_custom_and_arcs():
     assert (p["4"]["w"], p["4"]["h"], p["4"]["x"], p["4"]["y"], p["4"]["shape"], p["4"]["mask"]) == (0.5, 0.5, 0.0, 3.0, "rect", 0.0)
     shape = [(-0.25, 3.25), (1.75, 3.25), (1.75, 2.75), (-0.25, 2.75)]          # custom pad: anchor + its polygon
     assert [r for r in fp["regions"] if r[1] in (AL.TOP, AL.TOP_SOLDER)] == [(shape, AL.TOP), (shape, AL.TOP_SOLDER)]
-    assert p[""]["w"] == 1.2 and not p[""]["plated"]
+    assert (p[""]["w"], p[""]["hole"], p[""]["plated"]) == (1.5, 1.2, False)       # KiCad draws copper round this unplated hole
     arcs = {round(a[2], 4): a for a in fp["arcs"]}
     cx, cy, r, a0, a1, w, layer = arcs[1.0]                         # (-1,0)->(0,1)->(1,0) in y-up is clockwise
     assert (round(cx, 9), round(cy, 9), round(a0, 6), round(a1, 6), layer) == (0, 0, 0, 180, AL.TOP_OVERLAY)

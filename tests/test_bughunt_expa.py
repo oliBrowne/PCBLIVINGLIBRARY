@@ -502,7 +502,7 @@ def test_exp8_exp52_parity_reads_the_workbook_the_dblib_names(tmp_path):
 def test_exp49_npth_roundrect_corner_is_not_compared():
     from ecadlib import parity as P
     pad = {"num": "", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0, "rot": 0.0, "side": "NPTH", "offset": None,
-           "drill": (1.0, 1.0, None), "approx": []}
+           "drill": (1.0, 1.0, None), "approx": [], "bare": True}      # only a hole, no copper round it
     out = []
     P.compare_pad(dict(pad, shape="roundrect", corner=50), dict(pad, shape="roundrect", corner=0), out)
     assert not [d for d in out if d["field"] == "corner radius"], out
