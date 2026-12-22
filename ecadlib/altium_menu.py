@@ -1214,7 +1214,7 @@ def _part_result(cfg, ws, bom, rel, mpn, progress, ai=None, ai_cost=None):
     res = {"status": st, "part": nm, "mpn": mpn, "install": ";".join(pub.get("install") or []),
            "build": pub.get("build") or "", "refresh": pub.get("target", ""), "review": str(ws._librarian_dir(bom) / "review.md")}
     from . import messages as M
-    whys = M.explain_all(it.get("hold_reasons") or [])
+    whys = M.explain_all(it.get("hold_reasons") or [], it)
     if st == "ready":
         res["message"] = f"{mpn} is ready as {nm}: {_where(cfg, pub)}."
         notes = [M.explain(w)["text"] for w in (it.get("release_check") or {}).get("warnings") or [] if str(w).startswith("height:")]
@@ -1295,14 +1295,11 @@ def releasable(it):
     """The hold reasons a person may release anyway, explained ([] = none): not a missing or broken file (nothing to
     release) and not a held change (that waits for `ecadlib part approve`), as in `ecadlib review`."""
     from . import messages as M, release_check as RC
-    out = []
-    for r in it.get("hold_reasons") or []:
-        e = M.explain(r)
-        if e["code"].startswith("files.") or str(r).startswith(RC.CHANGE_HOLD) or str(r).endswith("(cannot be overridden)"):
-            return []
-        if e["text"] not in out:
-            out.append(e["text"])
-    return out
+    why = M.explain_all(it.get("hold_reasons") or [], it)
+    if any(e["code"].startswith("files.") or e["raw"].startswith(RC.CHANGE_HOLD) or e["raw"].endswith("(cannot be overridden)")
+           for e in why):
+        return []
+    return list(dict.fromkeys(e["text"] for e in why))
 
 
 RELEASE_SHOWN = 8           # hold reasons the dialog's Release anyway lists (ecadlib_dialog.pas AskRelease)

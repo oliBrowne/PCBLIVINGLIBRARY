@@ -818,9 +818,10 @@ def main(argv=None):
         r = held(a.plan)
         if emit:
             return emit(r) or 0
+        by = {i["name"]: i for i in _load_plan(a.plan)}
         for h in r:
             print(f"{h['name']}  ({h['folder']}){'  missing ' + ' + '.join(h['missing']) if h['missing'] else ''}")
-            for e in M.explain_all(h["hold_reasons"]):
+            for e in M.explain_all(h["hold_reasons"], by[h["name"]]):
                 print(f"    {e['text']}" + (f" {e['note']}" if e["note"] else "") + f"\n      next: {e['fix']}")
         print(f"{len(r)} held")
         return 0
@@ -840,7 +841,7 @@ def main(argv=None):
         if c:
             print(f"  pins vs pads: {'match' if c['match'] else 'pins without pad ' + str(c['pins_without_pad']) + ', pads without pin ' + str(c['pads_without_pin'])}"
                   + (f"; suggest --map {' --map '.join(f'{x}={y}' for x, y in c['pin_map'].items())}" if c and c["pin_map"] else ""))
-        for e in M.explain_all(r["hold_reasons"]):
+        for e in M.explain_all(r["hold_reasons"], _item(_load_plan(a.plan), a.part)):
             print(f"  held: {e['text']}\n        next: {e['fix']}")
         return 0
     if a.cmd == "list":
@@ -875,7 +876,7 @@ def main(argv=None):
             print(f"    note: {n}")
     else:
         print(f"{a.part}: {a.kind} <- {r['source']} ({r['file']}); now {r['status']}")
-        for e in M.explain_all(r["hold_reasons"]):
+        for e in M.explain_all(r["hold_reasons"], _item(_load_plan(a.plan), a.part)):
             print(f"    held: {e['text']}  next: {e['fix']}")
         for n in r["notes"]:
             print(f"    note: {n}")

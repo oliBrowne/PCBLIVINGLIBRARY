@@ -1159,16 +1159,21 @@ def allow_missing_3d(rules):
     return (rules.get("release") or {}).get("allow_missing_3d") is True
 
 
-def reader_said(plan):
-    """{part: [the librarian's own lines on why the datasheet reader built nothing]} from the plan file: a cross-check
-    that disagreed, or a read that failed (its checks, a size the datasheet does not print). {} when there is none."""
+def plan_items(plan):
+    """{name: item} of the plan file ({} when it cannot be read)."""
     try:
         items = json.loads(Path(str(plan)).read_text(encoding="utf-8")) if plan else []
     except (OSError, ValueError):
-        return {}
+        items = []
+    return {it.get("name"): it for it in items if isinstance(it, dict)} if isinstance(items, list) else {}
+
+
+def reader_said(plan):
+    """{part: [the librarian's own lines on why the datasheet reader built nothing]} from the plan file: a cross-check
+    that disagreed, or a read that failed (its checks, a size the datasheet does not print). {} when there is none."""
     out = {}
-    for it in items if isinstance(items, list) else []:
-        lib = it.get("librarian") if isinstance(it, dict) and isinstance(it.get("librarian"), dict) else {}
+    for it in plan_items(plan).values():
+        lib = it.get("librarian") if isinstance(it.get("librarian"), dict) else {}
         lines = [str(x) for x in lib.get("review") or [] if str(x).startswith("cross-check disagree")]
         lines += [str(x) for x in lib.get("tried") or [] if re.match(r"datasheet(?: reader)?: failed \(", str(x))]
         if lines:
@@ -1211,10 +1216,10 @@ def write_report(rows, stem, plan=""):
            else "Nothing is held."), ""]
     if held:
         md += [f"## Held ({len(held)})", ""]
-        said = reader_said(plan)
+        said, items = reader_said(plan), plan_items(plan)
         for r in held:
             md += [f"### {r['name']}", ""]
-            for e in with_reader(M.explain_all(_split(r["failures"])), said.get(r["name"])):
+            for e in with_reader(M.explain_all(_split(r["failures"]), items.get(r["name"])), said.get(r["name"])):
                 md.append(f"- {e['text']}" + (f" {e['note']}" if e["note"] else "") + f"  \n  **Next:** {e['fix']}")
             md.append("")
     rest = [r for r in rows if r["status"] != "held"]
@@ -1234,12 +1239,12 @@ def print_result(rows, plan, stem, t=None):
     """The terminal view: one row per part (status, name, the reason in plain words), then the summary."""
     from . import messages as M, term as TM
     t = t or TM.Term()
-    table = []
+    table, items = [], plan_items(plan)
     for r in rows:
         st = r["status"]                    # a pass that waits for sign-off (or is a duplicate) is not ready
         word = "released anyway" if r["result"] == "allowed" and st == "ready" else None
         reasons = _split(r["failures"]) if r["status"] == "held" else []
-        why = M.explain_all(reasons)
+        why = M.explain_all(reasons, items.get(r["name"]))
         first = why[0]["text"] + (f" (+{len(why) - 1} more)" if len(why) > 1 else "") if why else ""
         table.append([t.status(st, word), r["name"], first])
         if t.verbose:                       # -v: every reason, each with its next step

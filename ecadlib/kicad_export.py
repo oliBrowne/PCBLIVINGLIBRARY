@@ -1416,7 +1416,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         held like one the release check held. Nothing of it is written, and a version exported before stays."""
         from . import messages as M
         rep["skipped"].append({"part": it["name"], "why": "held: " + "; ".join(why), "recheck": why,
-                               "says": [{k: e[k] for k in ("code", "text", "fix")} for e in M.explain_all(why)]})
+                               "says": [{k: e[k] for k in ("code", "text", "fix")} for e in M.explain_all(why, it)]})
         held.append((it, why))
 
     fp_undo = {}                               # footprint name -> (file, bytes before | None, written-hash before | None)
@@ -1439,7 +1439,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         if status == "held" and not include_held:
             from . import messages as M        # "says": the same reasons in plain words, for dialogs (KiCad plugin)
             rep["skipped"].append({"part": it["name"], "why": "held: " + "; ".join(it.get("hold_reasons", [])),
-                                   "says": [{k: e[k] for k in ("code", "text", "fix")} for e in M.explain_all(it.get("hold_reasons"))]})
+                                   "says": [{k: e[k] for k in ("code", "text", "fix")} for e in M.explain_all(it.get("hold_reasons"), it)]})
             held.append((it, it.get("hold_reasons") or ["release check"]))
             continue
         if status == "awaiting_approval":      # never released (no ledger revision): nothing to publish yet (#105)
@@ -1452,7 +1452,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         if why and not include_held:                                                  # taken on trust
             from . import messages as M
             rep["skipped"].append({"part": it["name"], "why": "held: " + "; ".join(why), "recheck": why,
-                                   "says": [{k: e[k] for k in ("code", "text", "fix")} for e in M.explain_all(why)]})
+                                   "says": [{k: e[k] for k in ("code", "text", "fix")} for e in M.explain_all(why, it)]})
             held.append((it, why))
             continue
         sname, notes = ksym(it["name"]), []

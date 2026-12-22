@@ -1156,10 +1156,11 @@ class Workspace:
     def held_parts(self, bom):
         """Held plan items: name, folder, missing halves, hold reasons and where each half came from. No network."""
         from . import resolve as R
-        bom_path, plan_f, _ = self._plan(bom)
+        bom_path, plan_f, items = self._plan(bom)
         from . import messages as M            # each reason also as a plain sentence + next step (code kept)
-        held = [dict(h, reasons=[{k: e[k] for k in ("code", "text", "fix", "note")} for e in M.explain_all(h["hold_reasons"])])
-                for h in R.held(plan_f)]
+        held, by = R.held(plan_f), {i["name"]: i for i in items}
+        held = [dict(h, reasons=[{k: e[k] for k in ("code", "text", "fix", "note")}
+                                 for e in M.explain_all(h["hold_reasons"], by.get(h["name"]))]) for h in held]
         return {"bom": self._bom_label(bom_path), "plan": self.rel(plan_f), "held": held}
 
     def part_candidates(self, bom, part, kind=None, limit=10, progress=None):

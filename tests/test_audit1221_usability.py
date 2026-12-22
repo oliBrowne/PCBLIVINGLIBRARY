@@ -179,6 +179,37 @@ def test_u9_the_review_says_an_equal_reason_once_at_the_top():
     assert two.count(said) == 2 and "reason 1" not in two, two                                  # two parts: no list to jump to
 
 
+@lite
+def test_u9_every_place_that_shows_a_held_part_gives_the_same_cause(tmp_path, monkeypatch):
+    """The page, its queue, the MCP answer, a request to confirm, the KiCad and Altium dialogs, the reports, the commands."""
+    import json
+    from ecadlib import altium_menu as AM, confirm as CF, kicad_export as KX
+    from ecadlib.app import Workspace
+    monkeypatch.chdir(tmp_path)
+    ws = Workspace(tmp_path / "ws", [], providers=["digikey"], offline=True)
+    bom = ws.save_upload("b.csv", b"Designator,Value,Footprint,MPN,Description\nJ1,SWD,HDR2X30,,\nR1,10k,0402,,RES 10k 0402\n")
+    ws.librarian_run(bom, sources=["standard"])
+    plan = ws._plan(bom)[1]
+    items = json.loads(plan.read_text(encoding="utf-8"))
+    j1 = next(i for i in items if i["status"] == "held")
+    j1["librarian"]["tried"].append("kicad: no footprint for 'HDR2X30'")
+    plan.write_text(json.dumps(items), encoding="utf-8")
+    rc, table = _cli("release-check", plan)
+    shown = {"table": table, "report": (plan.parent / "release_check.md").read_text(encoding="utf-8"),
+             "queue": str(ws.held_parts(bom)["held"]), "page": str(ws.library_parts(bom, False)["parts"][0]["reasons"]),
+             "confirm": "\n".join(CF.describe({"kind": "release_anyway", "show": {"parts": [j1["name"]], "plan": str(plan)}})),
+             "write out": "\n".join(CF.describe({"kind": "export_held", "show": {"parts": [j1["name"]], "plan": str(plan)}})),
+             "kicad": str(KX.export(plan, tmp_path / "k", "k", log=lambda *a: None)["skipped"]),
+             "resolve list": _cli("resolve", plan, "list")[1], "resolve show": _cli("resolve", plan, "--part", j1["name"], "show")[1],
+             "review": _cli("review", plan, "--yes", "--offline", "--limit", "0")[1]}
+    for where, text in shown.items():
+        text = text.replace("\\'", "'")
+        assert "ecadlib does not know 'HDR2X30'" in text or where == "table" and "without a part number" in text, (where, text)
+        assert "no footprint for this part yet" not in text and "no symbol for this part yet" not in text, (where, text)
+    j1["hold_reasons"] = [r for r in j1["hold_reasons"] if not r.startswith("files:")]
+    assert AM.releasable(j1) == [e["text"] for e in M.explain_all(j1["hold_reasons"], j1)] and "without a part number" in str(AM.releasable(j1))
+
+
 # ------------------------------------------------------------------ U9: the commands `ecadlib review --yes` prints work as printed
 def _printed(text, start):
     """The words of each command printed after `start` (a Windows path read with /)."""
