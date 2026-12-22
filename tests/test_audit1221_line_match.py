@@ -156,3 +156,82 @@ def test_the_part_searchs_specs_reach_the_row():
     assert "6.3 V" in L.rating_clash(_item("Capacitors", "10uF 50V", line["mpn"]), line, row)
     Src.specs = {}
     assert T.triage([dict(line)], KiCadIndex([]), [Src()], None)[0]["src_ratings"] == ""
+
+
+# ------------------------------------------------------- P10: the public codes that were missing, and "not read" said
+
+def _dec(mpn):
+    d = MD.decode(mpn)
+    return d and (d["kind"], d["size"], float(f"{d['value']:.6g}"))
+
+
+def test_uni_royal_codes_of_every_size():
+    for mpn, want in (("0402WGF1002TCE", ("R", "0402", 10e3)), ("0402WGJ0103TCE", ("R", "0402", 10e3)), ("0805W8F1001T5E", ("R", "0805", 1e3)),
+                      ("1206W4F2702T5E", ("R", "1206", 27e3)), ("0603WAF220KT5E", ("R", "0603", 2.2)), ("0603WAF100JT5E", ("R", "0603", 10)),
+                      ("0402WGF0000TCE", ("R", "0402", 0)), ("0603WAF1002T5E", ("R", "0603", 10e3))):
+        assert _dec(mpn) == want, (mpn, _dec(mpn))
+    for mpn in ("0402WGF1002", "0402WGF1002TC", "0402WGF10021TCE", "0402WGX1002TCE", "0402WGF100MTCE"):
+        assert _dec(mpn) is None, mpn
+
+
+def test_walsin_and_fenghua_codes():
+    for mpn, want, volts, diel in (("0603B152K500NT", ("C", "0603", 1.5e-9), 50, "X7R"), ("0402CG330J500NT", ("C", "0402", 33e-12), 50, "C0G"),
+                                   ("1206B104K251NT", ("C", "1206", 100e-9), 250, "X7R"), ("0402B104K160CT", ("C", "0402", 100e-9), 16, "X7R"),
+                                   ("0402CG3R3C500NT", ("C", "0402", 3.3e-12), 50, "C0G"), ("0603X475K6R3CT", ("C", "0603", 4.7e-6), 6.3, "X5R")):
+        assert _dec(mpn) == want and (MD.decode(mpn)["volts"], MD.decode(mpn)["diel"]) == (volts, diel), (mpn, MD.decode(mpn))
+    for mpn in ("0603B152K500", "0603Q152K500NT", "0603B1522K500NT", "0603B152K500NX"):
+        assert _dec(mpn) is None, mpn
+
+
+def test_panasonic_era_and_jumpers():
+    for mpn, want in (("ERA-3AEB103V", ("R", "0603", 10e3)), ("ERA-6AEB9533V", ("R", "0805", 953e3)), ("ERA-8AEB1152V", ("R", "1206", 11.5e3)),
+                      ("ERA-2ARC102X", ("R", "0402", 1e3)), ("ERJ-2GE0R00X", ("R", "0402", 0)), ("ERJ-3GEY0R00V", ("R", "0603", 0)),
+                      ("ERJ-6GEY0R00V", ("R", "0805", 0))):
+        assert _dec(mpn) == want, (mpn, _dec(mpn))
+    for mpn in ("ERA-3AEB103", "ERA-4AEB103V", "ERA-3AEX103V", "ERJ-3GEY0R00", "ERJ-3GEY0R01V"):
+        assert _dec(mpn) is None, mpn
+
+
+def test_vishay_hp_and_the_makers_jumpers():
+    for mpn, want in (("CRCW0402100RFKEDHP", ("R", "0402", 100)), ("CRCW080522R0FKEAHP", ("R", "0805", 22)), ("CRCW2512200RFKEGHP", ("R", "2512", 200)),
+                      ("CRCW04020000Z0ED", ("R", "0402", 0)), ("CRCW04020000ZSTD", ("R", "0402", 0)), ("CRCW06030000Z0EA", ("R", "0603", 0)),
+                      ("CR0603-J/-000ELF", ("R", "0603", 0)), ("CR0402-J/-000GLF", None), ("RK73Z1ETTP", ("R", "0402", 0)),
+                      ("RK73Z1JTTD", ("R", "0603", 0)), ("RK73Z2ATTD", ("R", "0805", 0)), ("RMCF0402ZT0R00", ("R", "0402", 0)),
+                      ("RMCF0603ZT0R00", ("R", "0603", 0)), ("RMCF0805ZT0R00", ("R", "0805", 0))):
+        assert _dec(mpn) == want, (mpn, _dec(mpn))
+    for mpn in ("CRCW0402100RFKEDHQX", "CRCW04020000", "CRCW04020000X0ED", "RK73Z1ETT", "RK73Z9ETTP", "RMCF0402XT0R00"):
+        assert _dec(mpn) is None, mpn
+
+
+def test_the_real_line_with_another_value_is_held_and_the_right_ones_are_not():
+    s = _hold(designator="C28,C29", value="4.7uF", footprint="C0603", mpn="0603B152K500NT")
+    assert "4.7uF" in s and "1.5nF" in s and "0603B152K500NT" in s, s
+    for v, m in (("1k", "0402WGF1002TCE"), ("1k", "ERA-3AEB103V"), ("10k", "CRCW0402100RFKEDHP"), ("10k", "CRCW04020000Z0ED")):
+        assert m in _hold(designator="R1", value=v, mpn=m), (v, m)
+    for v, m in (("10k", "0402WGF1002TCE"), ("2.2", "0603WAF220KT5E"), ("30.9 kohm", "ERA-3ARB3092V"), ("22", "CRCW080522R0FKEAHP"),
+                 ("0R", "CRCW02010000Z0ED"), ("0.0OHM", "ERJ-2GE0R00X"), ("0.0 Ohm", "CR0603-J/-000ELF"), ("0R00", "RK73Z1ETTP")):
+        assert not _hold(designator="R1", value=v, mpn=m), (v, m)
+
+
+def test_a_code_two_makers_share_is_both_makers():
+    for maker in ("FH", "FH(??)", "FH (Guangdong Fenghua Advanced Tech)", "Walsin", "Walsin Technology", "Fenghua"):
+        assert L.maker_clash({"mpn": "0402CG330J500NT", "manufacturer": maker}, {}) is None, maker
+    assert "Yageo" in L.maker_clash({"mpn": "0402CG330J500NT", "manufacturer": "Yageo"}, {})
+
+
+@lite
+def test_a_value_nothing_could_compare_is_said_on_the_part(tmp_path):
+    got = _run(tmp_path, [dict(Reference="C1", Value="10uF", Footprint=F4, MPN="885012205018"),
+                          dict(Reference="R1", Value="10k", Footprint=R4, MPN="0402WGF1002TCE"),
+                          dict(Reference="R2", Value="4k7", Footprint=R4, MPN="")])
+    note = lambda i: [r for r in i["librarian"]["review"] if "value not checked" in r]
+    assert note(got["885012205018"]) and "885012205018" in note(got["885012205018"])[0], got["885012205018"]["librarian"]
+    _ready(*got.values())
+    assert not note(got["0402WGF1002TCE"]) and not note(got["4k7"]), got["0402WGF1002TCE"]["librarian"]
+
+
+def test_a_part_search_that_names_the_value_leaves_no_such_note():
+    item, line = _item("Capacitors", "10uF", "885012205018"), dict(value="10uF", mpn="885012205018")
+    assert L.value_unchecked(item, {"found": {}}, line)
+    assert L.value_unchecked(item, {"found": {"description": ("CAP CER 10UF 10V X7R 0402", "DigiKey part data")}}, line) is None
+    assert L.value_unchecked(_item("ICs", "LM358", "LM358DR"), {"found": {}}, line) is None

@@ -1498,13 +1498,14 @@ def maker_clash(ln, row):
                                         r"equivalent|equiv\.?", bom):
         return None                                      # a stand-in, not a maker
 
-    from . import mpn_decode as MD
+    from . import mpn_decode as MD, stdparts as SP
     mpn = str(ln.get("mpn") or "").strip()
     d = MD.decode(mpn) if mpn else None
     if d or (mpn and re.sub(r"[\s-]", "", bom).upper() == re.sub(r"[\s-]", "", mpn).upper()):
         words = d["series"].split(" ") if d else []
         coder = " ".join(words[:-1]) if len(words) > 1 else " ".join(words)   # 'Yageo RC/AC/..' -> Yageo
-        if not d or not P.same_maker(bom, coder):     # a maker's own ordering code (RC0402FR-07..L is Yageo's), or
+        shared = coder.split(" / ") if " / " in coder else []     # one code of two makers: each by the names it goes by (FH)
+        if not d or not (P.same_maker(bom, coder) or any(SP.maker_is(c.lower(), bom) for c in shared)):     # a maker's own ordering code (RC0402FR-07..L is Yageo's), or
             return (f"maker: the BOM names {bom} but the part number {mpn} is "   # the part number typed as the maker
                     + (f"{coder}'s ({d['series']} code)" if d else "in the maker column too")
                     + ": check whose part it is")
@@ -4852,6 +4853,22 @@ def store_block(item, st):
             item.pop(k, None)
 
 
+def value_unchecked(item, st, ln):
+    """'value not checked ...' for a resistor, capacitor or inductor whose Value nothing compared with its part number:
+    no ordering code reads the number (mpn_decode) and no source's text on it names a value (audit 2026-12-21, P10:
+    'not read' went out like 'agrees'). A note, no hold: most such lines are right."""
+    from . import mpn_decode as MD
+    from .altium_export import description_values
+    cat, par = str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1], _par(item)
+    mpn, value = str(par.get("Manufacturer Part Number") or "").strip(), str(par.get("Value") or "").strip()
+    if cat not in _KIND_WORD or not mpn or T.placeholder_mpn(mpn) or not RC._filled(value) or MD.decode(mpn) \
+            or T.norm_mpn(mpn) == T.norm_mpn(value):
+        return None
+    if description_values((st.get("found", {}).get("description") or ("",))[0], cat):     # value_clash compared it
+        return None
+    return f"value not checked against the part number: nothing the tool reads says which value {mpn} is"
+
+
 def apply_state(item, st, ln):
     """Copy a part's state into its plan item: model files, sources, filled-in fields, what was tried."""
     for k in ("symbol", "footprint"):
@@ -4925,7 +4942,7 @@ def apply_state(item, st, ln):
         item.pop("cross_check", None)
     item["librarian"] = {"tried": st.get("tried", []), "passive": bool(st.get("passive")),
                          "review": list(dict.fromkeys(st.get("review", []) + item.get("bom_notes", []) +
-                                                      ([alt_note] if alt_note else []))),
+                                                      [n for n in (alt_note, value_unchecked(item, st, ln)) if n])),
                          "notes": [n for k in ("symbol", "footprint") for n in (st.get(k) or {}).get("notes", [])]}
     if st.get("kicad_pair"):
         item["librarian"]["kicad_pair"] = st["kicad_pair"]

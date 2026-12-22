@@ -304,6 +304,10 @@ CODES = {
                               "Check which value the part is, then fix the BOM's value or description.",
                               [r"^(?:verify: )?value: Value (?P<value>.+?) but the (?P<where>BOM description|"
                                r"part search description) .* names another value"]),
+    "librarian.value_unchecked": ("Nothing the tool reads says which value {mpn} is, so the Value was not compared with it.",
+                                  "Compare the BOM's Value with the part's datasheet.",
+                                  [r"^value not checked against the part number: nothing the tool reads says which value "
+                                   r"(?P<mpn>.+?) is$"]),
     "librarian.rating_clash": ("The BOM line asks for {ask}, but the part search lists the part as {have}.",
                                "Pick a part that is rated as the line asks, or fix the BOM line.",
                                [r"^(?:verify: )?rating: .+? asks for (?P<ask>.+?) but the part search's part \(.*\) is "

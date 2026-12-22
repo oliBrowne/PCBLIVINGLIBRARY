@@ -35,7 +35,7 @@ EIA_C = r"(\d{3}|\dR\d|R\d\d)"                       # 104, 1R0, R50 (picofarads
 
 # What a code's letters say beside the value (audit 2026-12-21, P2: a 6.3 V capacitor was released on a line that asks
 # for 50 V): each maker's published tables. A letter that is not in its table says nothing.
-TOL_R = {"B": .1, "C": .25, "D": .5, "F": 1, "G": 2, "J": 5, "K": 10}             # percent
+TOL_R = {"W": .05, "B": .1, "C": .25, "D": .5, "F": 1, "G": 2, "J": 5, "K": 10}             # percent
 TOL_C = {"F": 1, "G": 2, "J": 5, "K": 10, "M": 20, "Z": 80}         # (B, C, D are picofarads, as F is below 10 pF)
 V_EIA = {"0E": 2.5, "0G": 4, "0J": 6.3, "1A": 10, "1C": 16, "1D": 20, "1E": 25, "1V": 35, "YA": 35, "1H": 50, "1J": 63,
          "1N": 75, "1K": 80, "2A": 100, "2D": 200, "2E": 250, "2W": 450, "2H": 500, "2J": 630, "3A": 1000, "3D": 2000}  # Murata, TDK
@@ -55,6 +55,7 @@ D_CL = {"A": "X5R", "B": "X7R", "C": "C0G", "X": "X6S", "Y": "X7S", "Z": "X7T", 
 D_TY = {"BJ": "X5R", "B7": "X7R", "C6": "X6S", "C7": "X7S", "CG": "C0G"}
 D_VJ = {"A": "C0G", "Y": "X7R"}
 D_KEMET = {"G": "C0G", "R": "X7R", "P": "X5R", "V": "Y5V", "U": "Z5U", "J": "U2J"}
+D_FH = {"CG": "C0G", "N": "C0G", "B": "X7R", "X": "X5R", "F": "Y5V", "S": "X6S"}
 D_AVX = {"A": "C0G", "U": "C0G", "C": "X7R", "D": "X5R", "G": "Y5V", "Z": "X7S"}
 # ceramic dielectrics, the least stable first: by the highest temperature, then by the change over it
 DIELECTRICS = ("Z5U", "Y5V", "X5S", "X5R", "X6T", "X6S", "X7U", "X7T", "X7S", "X7R", "X8L", "X8R", "U2J", "C0G")
@@ -69,18 +70,24 @@ RULES = [
     ("Samsung RC", "R", re.compile(r"^RC(0402|0603|1005|1608|2012|3216|3225|5025|6432)(?P<tol>[BDFGJ])" + EIA_R + r"CS$"), 1,
      "metric", 3, "eia", None),
     ("Panasonic ERJ", "R", re.compile(r"^ERJ-?(XG|1G|1T|12Z|12|14|PA[2368]|P0[368]|[2368])[A-Z]{0,3}?"
-                                      r"(?:(?P<tol>[BDF])(\d{4}|\d{1,2}R\d{1,2}|R\d{2,3})|(?P<tol2>[GJ])(\d{3}|\dR\d|R\d\d))"
-                                      r"[A-Z]$"), 1, ERJ, (3, 5), "eia", None),
+                                      r"(?:(?P<tol>[BDF])(\d{4}|\d{1,2}R\d{1,2}|R\d{2,3})|(?P<tol2>[GJ])(\d{3}|\dR\d|R\d\d)|(0R00))"
+                                      r"[A-Z]$"), 1, ERJ, (3, 5, 6), "eia", None),          # ERJ-3GEY0R00V: a jumper
+    # ERA-3AEB103V, ERA-6AEB9533V: size, temperature coefficient letter, tolerance, E24 / E96 value, packing
+    ("Panasonic ERA", "R", re.compile(r"^ERA-?([12368]A)[A-Z](?P<tol>[WBCD])(\d{3,4}|\d{1,2}R\d{1,2})[A-Z]$"), 1,
+     {"1A": "0201", "2A": "0402", "3A": "0603", "6A": "0805", "8A": "1206"}, 3, "eia", None),
     ("Vishay CRCW/TNPW/RCG/RCS", "R",
-     re.compile(r"^(?:CRCW|TNPW|RCG|RCS)" + IMP + r"(?=[0-9RKM]{4}[BCDFGJ])(\d{1,3}[RKM]\d{0,3})(?P<tol>[BCDFGJ])[A-Z0-9]{1,4}$"),
-     1, None, 2, "rkm", None),
-    ("Stackpole RMCF/RMCP", "R", re.compile(r"^RMC[FP]" + IMP + r"(?P<tol>[BDFGJ])[TG]" + RKM + r"$"), 1, None, 3, "rkm", None),
-    ("Bourns CR", "R", re.compile(r"^CR" + IMP + r"-(?P<tol>[BDFJ])[XW]-" + EIA_R + r"E?LF$"), 1, None, 3, "eia", None),
+     re.compile(r"^(?:CRCW|TNPW|RCG|RCS)" + IMP + r"(?:(?=[0-9RKM]{4}[BCDFGJ])(\d{1,3}[RKM]\d{0,3})(?P<tol>[BCDFGJ])[A-Z0-9]{1,4}|"
+                r"(0000)Z(?:0[A-Z]{2}|ST[A-Z]))(?:HP)?$"), 1, None, (2, 4), "rkm", None),    # ...FKEDHP; 04020000Z0ED: a jumper
+    ("Stackpole RMCF/RMCP", "R", re.compile(r"^RMC[FP]" + IMP + r"(?P<tol>[BDFGJZ])[TG]" + RKM + r"$"), 1, None, 3, "rkm", None),   # Z: 0R00
+    ("Bourns CR", "R", re.compile(r"^CR" + IMP + r"-(?P<tol>[BDFJ])[XW/]-" + EIA_R + r"E?LF$"), 1, None, 3, "eia", None),
     ("KOA RK73", "R", re.compile(r"^RK73[HB](1H|1E|1J|2A|2B|2E|2H|3A)TT[DP]" + EIA_R + r"(?P<tol>[BDFGJ])$"), 1, KOA, 2, "eia",
      None),
+    ("KOA RK73", "R", re.compile(r"^RK73Z(1H|1E|1J|2A|2B|2E|2H|3A)TT[DP]()$"), 1, KOA, 2, "jumper", None),
     ("Rohm MCR/ESR/KTR/UCR", "R", re.compile(r"^(?:MCR|ESR|KTR|UCR)(006|01|03|10|18|25|50|100)[A-Z]{3}(?P<tol>[BDFGJ])X?"
                                              + EIA_R + r"$"), 1, ROHM, 3, "eia", None),
-    ("UNI-ROYAL", "R", re.compile(r"^" + IMP + r"W[A-Z](?P<tol>[BDFGJ])(\d{4})T5E$"), 1, None, 3, "eia", None),
+    # 0402WGF1002TCE, 0805W8F1002T5E: size, power, tolerance, value (a last J / K / L is x0.1 / x0.01 / x0.001: 0603WAF220KT5E
+    # is 2.2 Ohm), tape, reel, lead-free
+    ("UNI-ROYAL", "R", re.compile(r"^" + IMP + r"W[A-Z0-9](?P<tol>[BDFGJ])(\d{3}[0-9JKL])T[0-9A-Z]E$"), 1, None, 3, "eia_jkl", None),
     ("Murata GRM/GCM/GJM/GRT/GCJ/GQM", "C",
      re.compile(r"^(?:GRM|GCM|GJM|GRT|GCJ|GCQ|GQM|ZRB)(02|03|15|18|21|31|32|43|55)[0-9A-Z](?P<diel>[0-9A-Z]{2})"
                 r"(?P<volt>[0-9A-Z]{2})" + EIA_C + r"(?P<tol>[BCDFGJKMWZ])[0-9A-Z]{2,4}$"), 1, M2, 4, "eia", (V_EIA, D_MURATA)),
@@ -97,7 +104,7 @@ RULES = [
      2, TY, 4, "eia", (V_TY, D_TY)),                      # EMK107BJ105KA-T, LMK107BBJ106MALT, JMK325B7476MM-PR
     ("Vishay VJ", "C", re.compile(r"^VJ" + IMP + r"(?P<diel>[ADGQXY])(\d{3}|\dR\d)(?P<tol>[BCDFGJKMZ])[A-Z](?P<volt>[A-Z])[A-Z]?"
                                   r"[A-Z0-9]{2,4}$"), 1, None, 3, "eia9", (V_VJ, D_VJ)),
-    ("KEMET C", "C", re.compile(r"^C" + IMP + r"[CX](\d{3}|\dR\d)(?P<tol>[BCDFGJKMZ])(?P<volt>\d)(?P<diel>[A-Z])[AE][CL]"
+    ("KEMET C", "C", re.compile(r"^C" + IMP + r"[CX](\d{3}|\dR\d)(?P<tol>[BCDFGJKMZ])(?P<volt>[0-9A-DFG])(?P<diel>[A-Z])[AE][CL]"
                                 r"(?:TU|AUTO|\d{4}|7\d{3})?$"), 1, None, 2,
      "eia9", (V_KEMET, D_KEMET)),                         # failure rate A, or E (C0805C102K5GECAUTO, ...RECTU)
     # (AC0603KRX7R9BB104: Yageo's automotive MLCC series, the same code as CC; not an AC resistor: review 2026-11-23;
@@ -106,6 +113,9 @@ RULES = [
                                     r"(?P<volt>[0-9A-DYZ])B[BN]" + EIA_C + r"$"), 1, None, 5, "eia", (V_CC, None)),
     ("KYOCERA AVX", "C", re.compile(r"^" + IMP + r"(?P<volt>[0-9YZ])(?P<diel>[ACDGUZ])(\d{3}|\dR\d)(?P<tol>[BCDFGJKMZ])A[T7J]"
                                     r"[0-9A-Z]{2}$"), 1, None, 4, "eia9", (V_AVX, D_AVX)),
+    # 0402B104K160CT (Walsin), 0402CG330J500NT (Fenghua): size, dielectric, value, tolerance, voltage (500 = 50 V, 6R3)
+    ("Fenghua / Walsin MLCC", "C", re.compile(r"^" + IMP + r"(?P<diel>CG|[NBXFS])(\d{3}|\dR\d)(?P<tol>[BCDFGJKMZ])"
+                                              r"(?P<volt>\d{3}|\dR\d)[NC]T$"), 1, None, 3, "eia", ("eia", D_FH)),
     ("KEMET T491", "CP", re.compile(r"^T491([ABCD])(\d{3})(?P<tol>[JKM])(?P<volt>\d{3})A[TS]\d{0,4}$"), 1, TANT_CASE, 2, "eia_uf",
      (V_TANT, None)),
     ("KYOCERA AVX TAJ", "CP", re.compile(r"^TAJ([ABCD])(\d{3})(?P<tol>[JKM])(?P<volt>\d{3})R[NJ]J?$"), 1, TANT_CASE, 2, "eia_uf",
@@ -116,7 +126,7 @@ RULES = [
 def _rkm(code):
     m = re.fullmatch(r"(\d*)([RKM])(\d*)", code)
     if not m or not (m.group(1) or m.group(3)):
-        return None
+        return 0.0 if code == "0000" else None        # Vishay's jumper
     mult = {"R": 1, "K": 1e3, "M": 1e6}[m.group(2)]
     return float(f"{m.group(1) or '0'}.{m.group(3) or '0'}") * mult
 
@@ -149,11 +159,15 @@ def decode(mpn):
         m = rx.match(s)
         if not m:
             continue
-        code = next((m.group(g) for g in (vg if isinstance(vg, tuple) else (vg,)) if m.group(g)), None)
+        code = next((m.group(g) for g in (vg if isinstance(vg, tuple) else (vg,)) if m.group(g) is not None), None)
         if code is None:
             return None
         if how == "rkm":
             v = _rkm(code)
+        elif how == "jumper":
+            v = 0.0
+        elif how == "eia_jkl" and code[-1] in "JKL":
+            v = int(code[:-1]) * {"J": 0.1, "K": 0.01, "L": 0.001}[code[-1]]
         elif how == "eia_uf":
             v = _eia(code)
             v = v * 1e-12 if v is not None else None             # tantalum codes are pF too: 106 = 10 uF
@@ -188,8 +202,10 @@ def _ratings(m, kind, value, tables):
     tol = (TOL_R if kind == "R" else TOL_C).get(letter)
     if (kind == "R" and not value) or (kind == "C" and letter == "F" and value < 10e-12):
         tol = None                                    # a jumper has none; F is +-1 pF below 10 pF
+    code = g.get("volt") or ""
+    volts = (float(code.replace("R", ".")) if "R" in code else _eia(code)) if volt == "eia" else volt.get(code)
     said = diel.get(said) if diel else SAME_DIELECTRIC.get(said, said)
-    return {"volts": volt.get(g.get("volt") or ""), "tol": tol, "diel": said if said in DIELECTRICS else None}
+    return {"volts": volts, "tol": tol, "diel": said if said in DIELECTRICS else None}
 
 
 def value_text(d):
