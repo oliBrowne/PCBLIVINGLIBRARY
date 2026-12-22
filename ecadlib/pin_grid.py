@@ -749,6 +749,7 @@ def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None, p
     called = {PT.norm_name(nm) for v in by.values() for nm in v} - {""}
     printed = {PT.norm_name(s) for r in t["rows"] for s in _spelt(r)}
     printed |= {PT.norm_name(x) for r in t["rows"] for x in _name_text(r).split(",")}
+    printed |= {PT.norm_name(x) for r in t["rows"] for k in range(len(t["heads"])) for x in (_series(r, k) or {}).values()}
     if 2 * len(called & printed) < len(called):
         return {"status": "other"}                     # few of the names: another device's, or no pin table at all
     ep = PT._ep_pin(list(dict.fromkeys(pins)))         # (a count may or may not have the pad in it)
