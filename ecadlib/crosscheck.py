@@ -1737,29 +1737,22 @@ def _settle_tab(checks, spec, pins=None, bom=None):
     still holds. A read that gives the maker's whole land, the leads' and the tab's (land.tab_*, footprint_gen.
     TAB_LAND), is built from that land, so the same counting differences move no copper there either (C3D02065E,
     benchmark 2026-10-25: Wolfspeed numbers the DPAK tab 3 on the cathode's net, which no checked tab land does; the
-    second read called it custom with 2 pins, and the read's own land matched Wolfspeed's). When both fit, the maker's
-    land is built, as standard_land = "auto" builds it for any read that gives one (C3D08060G, benchmark 2026-12-21:
-    the table's TO-263-2 took the place of Wolfspeed's printed land). -> the table name, or None (also when the read's
-    own land settles it)."""
+    second read called it custom with 2 pins, and the read's own land matched Wolfspeed's). -> the table name, or None
+    (also when the read's own land settles it)."""
     if not any(c["status"] == "disagreed" for c in checks):
         return None
     from . import stdparts as S
     name, how = S.identify_tab(spec, pins, bom)
-    if own_tab_land(spec) and _settle_tab_land(checks, spec, None, OWN_LAND):
-        return None
-    return name if name and _settle_tab_land(checks, spec, name, how, pins) else None
-
-
-OWN_LAND = "the read gives the maker's land for the leads and the tab"
-
-
-def _settle_tab_land(checks, spec, name, how, pins=None):
-    """_settle_tab for one land: the table's `name`, or the read's own (name None). -> True when it settles."""
-    from . import stdparts as S
     if name:                                          # a cut lead's number on the tab: the read's (tab_renumber)
         ren = S.tab_renumber(spec, name, pins)
         pads = {ren.get(str(p["number"]), str(p["number"])) for p in S.packages()[name]["pad_table"]["pads"]
                 if p.get("number")}
+    elif own_tab_land(spec):
+        pads = {str(p.get("number")) for p in spec.get("pin_positions") or [] if isinstance(p, dict)}
+        pads.add(str(spec["tab"].get("number")))
+        how = "the read gives the maker's land for the leads and the tab"
+    else:
+        return None
 
     def counting(d, c):
         f = d["field"]
@@ -1786,7 +1779,7 @@ def _settle_tab_land(checks, spec, name, how, pins=None):
         return f in ("body_length", "body_width") and SWAPPED in (d.get("note") or "")
     bad = [c for c in checks if c["status"] == "disagreed"]
     if not all(c["disagreed"] and all(counting(d, c) for d in c["disagreed"]) for c in bad):
-        return False
+        return None
     for c in bad:
         moved = "; ".join(f"{LABEL.get(d['field'], d['field'])} {d['first']} vs {d['second']}" for d in c["disagreed"])
         c.setdefault("tie_breaks", []).append(
@@ -1795,7 +1788,7 @@ def _settle_tab_land(checks, spec, name, how, pins=None):
                 f"{how}, so the footprint is built from that land"))
         c["agreed"] += [d["field"] for d in c["disagreed"]]
         c["disagreed"], c["status"], c["settled"] = [], "agreed", "standard table" if name else "maker land"
-    return True
+    return name
 
 
 def own_tab_land(spec):
