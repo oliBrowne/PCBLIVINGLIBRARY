@@ -5026,6 +5026,12 @@ def mentions_part(texts, mpn, short=False, whole=False):
         if "X" in t[1:] and re.search(r"\d", t) and n <= len(t) <= len(key) and \
                 re.match(re.escape(t[0]) + "".join("." if c == "X" else c for c in t[1:]), key):
             return True
+    # a crystal's number is its series and its frequency (ABM8-16.000MHZ-B2-T): the sheet prints the series and a range
+    # of frequencies, never this one. Only the series as a word of its own (ABM8 is not ABM8G) in a crystal's sheet
+    xtal = re.match(r"([A-Z]{2,}\d+[A-Z]?)-\d{1,3}\.\d{1,6}(?:[KM](?:HZ)?)(?![A-Z])", main)
+    if xtal and len(xtal.group(1)) >= 4 and re.search(r"(?<![A-Z0-9])" + xtal.group(1) + r"(?![A-Z0-9])", raw) and \
+            re.search(r"\b(?:CRYSTALS?|RESONATORS?|OSCILLATORS?)\b", raw):
+        return True
     lead = re.match(r"([A-Z]+)(\d+)", key)
     for m in re.finditer(r"\b([A-Z]+)\d+[A-Z]*((?:/[A-Z]*\d*[A-Z]*)+)", raw) if lead else ():
         for w in m.group(2).split("/")[1:]:            # ATMEGA48A/PA/88A/PA/168A/PA/328/P: 328 is ATMEGA328

@@ -55,3 +55,13 @@ def test_diodes_sot23_is_a_sot23():
         assert L.read_land_clash(_read(3, pitch, 2.4, 0.45, (2.9, 1.3)), land(1.9), "SOT-23") is None, pitch
     for pitch, gap in ((1.3, 1.9), (0.65, 1.9), (1.9, 1.3), (1.75, 1.9), (1.0, 1.3), (0.8, 1.0)):
         assert "pitch" in (L.read_land_clash(_read(3, pitch, 2.4, 0.45, (2.9, 1.3)), land(gap), "x") or ""), (pitch, gap)
+
+
+def test_a_crystals_sheet_names_its_series_not_its_frequency():
+    """Abracon's sheets print ABM8 and a range of frequencies, never ABM8-16.000MHZ-B2-T."""
+    from ecadlib.datasheet import mentions_part as names
+    page = "ABM8 3.2 x 2.5 x 1.0 mm CERAMIC SMD CRYSTAL features ultra low profile frequency range 10 to 54 MHz"
+    for mpn in ("ABM8-16.000MHZ-B2-T", "ABM8-24.576MHZ-10-1-U-T"):
+        assert names([page], mpn) is True, mpn
+        assert not names([page.replace("ABM8", "ABM8G")], mpn) and not names([page.replace("CRYSTAL", "INDUCTOR")], mpn)
+    assert not names([page], "ABM10-24.000MHZ-E20-T") and not names([page], "ABM8G-12.000MHZ-4Y-T3")
