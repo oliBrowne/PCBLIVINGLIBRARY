@@ -477,6 +477,10 @@ CODES = {
     "crosscheck.tie_break": ("The cross-check agreed once a difference that changes nothing built was set aside.",
                              "Glance at the drawing for the difference named; the footprint is built from the first read.",
                              [r"cross-check agreed once a difference was set aside"]),
+    "datasheet.handed_over": ("Your assistant supplied the datasheet {file} itself[ ({url})]; ecadlib did not get it from the "
+                              "part's own link or its maker's site.",
+                              "Open it and check it is the maker's datasheet for this part, then release the part.",
+                              [r"the datasheet (?P<file>.+?) was handed over by your assistant(?: \(from (?P<url>\S+)\))?"]),
     "datasheet.unnamed": ("The datasheet PDF does not seem to name this part, and no other link gave a PDF.",
                           "Check it is this part's datasheet (a family or catalog sheet is fine) before trusting the footprint.",
                           [r"doesn't mention .*check it is this part's datasheet"]),
@@ -595,6 +599,11 @@ CODES = {
     "librarian.footprint_guess": ("The footprint {fp} was chosen by its name, not from the datasheet: {how}.",
                                   "Compare it with the land pattern in the datasheet, then release it anyway if it matches.",
                                   [r"^(?:verify: )?footprint (?P<fp>\S+) chosen by (?P<how>.+?): compare"]),
+    "librarian.assistant_pick": ("Your assistant picked the {kind} {source}; no person has looked at it yet.",
+                                 "Compare it with the datasheet, then release the part if it matches, or pick another "
+                                 "{kind}.",
+                                 [r"^(?:verify: )?your assistant picked the (?P<kind>symbol|footprint) (?P<source>.+), "
+                                  r"no person has: compare"]),
     "librarian.other_makers_land": ("The footprint {fp} is the one KiCad drew for {theirs}'s part of this number; {rest}",
                                     "Check the package in this maker's datasheet is {fp}, then release it anyway if it is.",
                                     [r"^(?:verify: )?footprint (?P<fp>\S+): KiCad's symbol is (?P<theirs>.+?)'s part[;,] "
