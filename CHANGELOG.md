@@ -28,6 +28,8 @@ a minor release may change command-line options and file formats.
   check the PDF, unless ecadlib downloaded it itself from the part's own link or its maker's site.
 
 ### Fixed
+
+- **pypdf is held to 7.1 up to 8.** With pypdf 6.17 the second read of STULPI01A and M2GL090T picked other pages than the saved answers were made with, so the saved (paid) answer no longer matched its request and was asked for again. Pages picked by 7.1 and later agree.
 - A bar drawn over a pin name (active low) is no longer lost when the page draws the same bar again further along
   the line. International Rectifier's IR2104 draws its 8-lead package twice side by side, a bar over each SD: the two
   bars were joined into one line across the gap between the drawings, over neither name, so the page read as
