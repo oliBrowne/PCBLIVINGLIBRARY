@@ -5858,6 +5858,8 @@ def passive_description(item, st, ln):
         _named_land((st.get("footprint") or {}).get("source")))) if p), "")
     f = RU.line_fields(dict(ln, value=raw), cat, pkg)
     value = RU.fmt_number(v, cat, "si_unit") + ("Ω" if cat == "Resistors" else "")
+    if two_readings(raw):                                           # '4,700 pF' is held, 4.7 pF or 4.7 nF: as the BOM has it
+        value = re.match(r"[\d,\s]+\w*", raw).group(0)
     return " ".join(x for x in (f["cat3"], value, f["tolerance"], f["voltage"], f["dielectric"],
                                 f["power"], pkg) if x)
 

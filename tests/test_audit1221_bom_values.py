@@ -176,6 +176,15 @@ def test_a_zero_is_a_link_on_a_resistor_and_no_value_of_another_part(tmp_path):
 
 
 @lite
+def test_a_thousands_comma_is_built_as_neither_value(tmp_path):
+    """'4,700 pF' is 4.7 pF or 4.7 nF: held, and no text of the held part says one of them."""
+    for value, header, desc in [("4,700 pF", "Value", "CAP 4,700 pF 0603"), ("4,700PF 50V", "Value", "CAP 4,700PF 50V 0603"), ("4,700", "Value (pF)", "CAP 4,700pF 0603")]:
+        st, got, why = _one(tmp_path, value, "C1", header=header)
+        assert (st, got) == ("held", desc) and "reads two ways" in why, (value, st, got, why)
+    assert _one(tmp_path, "4,70 pF", "C1")[:2] == ("ready", "CAP 4.7pF 0603") and _one(tmp_path, "4700 pF", "C1")[:2] == ("ready", "CAP 4.7nF 0603")
+
+
+@lite
 def test_a_comma_in_a_description_is_a_decimal_comma(tmp_path):
     """With no Value column 'RES 4,7k' was built as 7 kohm, '0,1uF' as 1 uF, '4,700PF' as 700 pF and '10 000 ohm' as 0 ohm."""
     from ecadlib.altium_export import description_value
