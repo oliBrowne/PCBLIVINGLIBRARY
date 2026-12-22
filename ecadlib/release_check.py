@@ -909,13 +909,13 @@ def publish_problems(item, base=".", rules=None, policy=None):
 PUBLISHABLE = ("ready",)                      # change_gate.RELEASED_STATUSES: what a publisher may send (re-checked)
 
 
-def change_hold(it, base=".", ledger=None, revert=False):
+def change_hold(it, base=".", ledger=None, revert=""):
     """Why a part waits for `ecadlib part approve` with no released revision to fall back on (a new part held against
     the released part whose MPN it carries, adopted files waiting for approval; a part whose BOM line was corrected,
     since the released revision is the old line's part), or None. The release check never clears this: only an
     approval does (or, for a corrected line, a reject, or the line put back). Read from the item's change block and from
-    the library's held proposals, so a plan edited by hand does not drop it. revert: a person puts an older revision
-    back, which ends the waiting change of a corrected line."""
+    the library's held proposals, so a plan edited by hand does not drop it. revert: the part a person puts an
+    older revision back of, which ends the waiting change of its corrected line."""
     ch = it.get("change") or {}
     if ch.get("state") == "held" and ch.get("base") is None:
         return ch.get("summary") or "a held change"
@@ -925,7 +925,7 @@ def change_hold(it, base=".", ledger=None, revert=False):
         prop = lg.proposal(it["name"]) if (lg.store / "proposed").is_dir() else None
         if prop and prop.get("base") is None and not lg.head(it["name"]):
             return "; ".join(c.get("text", "") for c in (prop.get("changes") or [])[:3]) or "a held change"
-        if prop and prop.get("edited") and not prop.get("rejected") and not revert \
+        if prop and prop.get("edited") and not prop.get("rejected") and it["name"] != revert \
                 and prop.get("base") == (lg.head(it["name"]) or {}).get("revision"):
             return (f"the BOM line changed ({prop['edited']}) and released r{prop['base']} is the old line's part: approve "
                     f"the change built from the new line, or reject it to keep r{prop['base']} for that line")
@@ -1071,7 +1071,7 @@ def record_releases(items, base, names, who=None, log=None):
         g.close()
 
 
-def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, change_holds=True, ai=None, revert=False):
+def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, change_holds=True, ai=None, revert=""):
     """Run check_item on every item, set status ready / held, record --allow overrides. Returns report rows.
     rules: a loaded rules dict, a path, or None to use the ecadlib.toml found from `base` (defaults when none).
     change_holds: a part waiting for `ecadlib part approve` with no released revision (change_hold) stays held with

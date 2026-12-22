@@ -641,7 +641,7 @@ def _revert(plan, spec, who, comment):
     others = [i for i in items if i is not it and {str((folder / p).resolve()) for p in LG.item_files(i).values()} & written]
     group = [it] + others
     checked = [x for x in group if not x.get("_manifest")]
-    RC.apply(checked, folder, revert=True)
+    RC.apply(checked, folder, revert=part)
     bad = [x for x in checked if x.get("status") == "held"]
 
     def put_back():

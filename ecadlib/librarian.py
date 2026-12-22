@@ -1924,6 +1924,12 @@ def _said(cells):
     return {k: v for k, v in (cells or {}).items() if v or (v == 0 and v is not False)}
 
 
+def package_line(item, ln):
+    """The part number and the footprint cell of a BOM line: a footprint a person picked (resolve.choose) settles the
+    package for these, not for the line as it is corrected later."""
+    return [str(_par(item).get("Manufacturer Part Number") or "").strip(), str(ln.get("footprint") or "").strip()]
+
+
 def given_before(item, st):
     """What the first pass was given for a part, for a later step that goes on from its saved state (datasheet.fill_plan)
     -> (item, BOM line, part-search row, kind), as Run.sources_done takes them. item: the plan's, with the BOM's own
@@ -1985,7 +1991,7 @@ class Run:
         if same is not None:                    # (its own file from an earlier run, kept for a skipped part: not shared)
             if same.get("by") != st["name"]:    # another part's file is now this part's too: never rewritten for one
                 self.shared_fp = getattr(self, "shared_fp", set()) | {str(pcb).casefold()}    # of them (maker_land)
-            st["footprint"] = {**{k: v for k, v in same.items() if k not in ("renamed_from", "chosen", "chosen_by")},
+            st["footprint"] = {**{k: v for k, v in same.items() if k not in ("renamed_from", "chosen", "chosen_by", "chosen_for")},
                                "notes": _own_notes(same) if same.get("by") == st["name"] else
                                [f"shared with {same['by']}"], "name": name, "hash": h, "hash_v": FS.HASH_V, **renamed}
             _hold_lost_copper(st, name, same.get("notes") or [])
@@ -2205,8 +2211,11 @@ class Run:
         # checks read only a land whose source names its outline, so they are asked about the land it replaced (the
         # maker land was confirmed to be that package's): a clash the standard land had still holds the part
         line_clashes(st, item, ln, row, kind)                 # the line's own sources disagree: never the first read's
+        fp = st.get("footprint") or {}              # (a person's pick settles it; an assistant's is held for its land)
+        picked = fp.get("chosen_by") == "assistant" or fp.get("chosen_for") == package_line(item, ln)
         try:                                        # Oliver 12-06: a package only the BOM names is held, with the reason
-            doubt = self.diode_pair_doubt(st, ln, row, str(_par(item).get("Manufacturer Part Number") or "").strip()) \
+            doubt = None if picked else \
+                self.diode_pair_doubt(st, ln, row, str(_par(item).get("Manufacturer Part Number") or "").strip()) \
                 or package_unconfirmed(st, item, ln, row, kind)   # (st: a maker land a read confirmed is not asked)
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             doubt = f"check: the package check could not read this line ({type(e).__name__}): check the part by hand"

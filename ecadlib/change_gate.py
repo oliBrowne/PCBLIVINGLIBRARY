@@ -812,8 +812,8 @@ class Guard:
                         held_files.setdefault(p, name)
                     grew = True
         if self.chosen_by and self.mode == "gate" and self.policy["approvers"] <= 1:
-            for t in todo.values():            # a person's own choice is the approval
-                if t["dec"]["action"] == "hold":
+            for name, t in todo.items():       # a person's own choice is the approval (never of another part whose BOM
+                if t["dec"]["action"] == "hold" and (name in self.built or not self.line_change(name)):    # line changed)
                     t["approved"] = True
             bad = self._release_check([t for t in todo.values() if t.get("approved")])
             if bad:                            # like `part approve`: a version that fails the release check is not
@@ -1084,9 +1084,9 @@ class Guard:
                 for r in (entry.get("files") or {}).values()}
 
     def build_held(self, part):
-        """The last build of this part was held and never released: librarian_state.json describes that build while the
-        files on disk are the released ones, so the two are never put together (review 2026-12-22: the next free click
-        released the old pins under the new datasheet's name)."""
+        """The digest of this part's last build when it was held and never released, else "": librarian_state.json then
+        describes that build while the files on disk are the released ones, so the two are never put together (review
+        2026-12-22: the next free click released the old pins under the new datasheet's name)."""
         since = set()
         for e in reversed(self.ledger.history(part)):
             if e.get("event") in LG.RELEASES:
@@ -1094,10 +1094,25 @@ class Guard:
             if e.get("writer") not in BUILDERS:
                 continue
             if e.get("event") == "hold" and e.get("built", True):      # (no "built": an older ecadlib's line)
-                return e.get("digest") not in since
+                return "" if e.get("digest") in since else e.get("digest")
             if e.get("event") in (*LG.RELEASES, "rebuilt", "superseded"):
-                return False
-        return False
+                return ""
+        return ""
+
+    def line_change(self, part):
+        """The change of the released revision that a corrected BOM line made and nobody has rejected, or None."""
+        head, prop = self.ledger.head(part), self.ledger.proposal(part)
+        return prop if head and prop and prop.get("edited") and not prop.get("rejected") \
+            and prop.get("base") == head.get("revision") else None
+
+    def put_in_place(self, it, prop):
+        """A waiting change's files and fields where the released ones are, for a pick that goes onto it (resolve):
+        settle puts the released ones back unless the change is released, take_back does when the pick fails."""
+        self.ledger.restore_files(prop.get("files"), self.base)
+        LG.put_back(it, prop)
+
+    def take_back(self, part):
+        self._restore(self.ledger.head(part).get("files"))
 
     def _still_waits(self, it, head):
         """A part this run skipped whose last build is held: the released revision's fields go back beside its files, and
@@ -1268,7 +1283,7 @@ class Guard:
             entry["a365_revision"] = rid
         self.ledger.append(entry)
         old = self.ledger.proposal(it["name"])
-        if old and event == "release" and decision != "approved":
+        if old and event == "release" and (decision != "approved" or self.chosen_by):   # (`part approve` drops its own)
             self.ledger.append({"event": "superseded", "part": it["name"], "digest": old.get("digest"), "revision": rev,
                                 "writer": self.writer, "by": entry["by"]})
             self.ledger.drop_proposal(it["name"])
@@ -1446,8 +1461,9 @@ def publish_guard(plan, items, target, rules=None, user=None, log=None, base=Non
         def log(m, *a, **k):
             import sys
             held = m.split()[2] if m.startswith("  change hold") and len(m.split()) > 2 else None
-            print(m + (f"\n    held for approval; the released revision is published (ecadlib part show {plan} {held})"
-                       if held else ""), file=sys.stderr)
+            kept = any(i["name"] == held and released(i) for i in items)       # (not a part whose BOM line was corrected)
+            print(m + (f"\n    held for approval; {'the released revision is' if kept else 'nothing of it is'} published "
+                       f"(ecadlib part show {plan} {held})" if held else ""), file=sys.stderr)
     g = Guard(folder, "hand-edit", rules=rules, user=user, log=log, base=base or folder)
     try:                                       # under the library lock: parallel publishers settle one at a time
         g.hold_lock()

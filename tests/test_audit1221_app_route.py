@@ -8,11 +8,11 @@ from unittest import mock
 import requests
 
 from ecadlib import altium_lib as AL, change_cli as CC, change_gate as CG, datasheet as D, footprint_rules as FR
-from ecadlib import fingerprint as FP, fp_edit as FE, ledger as LG, librarian as L, plugins as PL, providers as P, release_check as RC
-from ecadlib import stdparts as SP, userconfig as UC
+from ecadlib import fingerprint as FP, fp_edit as FE, kicad_export as KX, kicad_import as K, ledger as LG, librarian as L
+from ecadlib import plugins as PL, providers as P, release_check as RC, resolve as RS, stdparts as SP, userconfig as UC
 from ecadlib.app import Workspace
 from tests import test_change_control as CH, test_crosscheck as TC, test_datasheet as TD, test_datasheet_batch as TB
-from tests import test_footprint_rulebook as RK, test_rebuild_keeps_release_1201 as RB, test_release_check as RG
+from tests import test_footprint_rulebook as RK, test_librarian as TL, test_rebuild_keeps_release_1201 as RB, test_release_check as RG
 from tests.fixtures_lite import lite
 
 URL = "https://maker.example/ds.pdf"
@@ -434,6 +434,8 @@ def test_a_corrected_link_never_ships_the_old_pins_under_the_new_link():
                 assert it["status"] == "held" and f"({URL} -> {URL2}) {OLD_LINE}" in _holds(it), (by, _holds(it))
                 assert a.pins() == dict(BJT_PINS) and it["source"]["symbol"].endswith(URL) and it["built_from"]["datasheet"] == URL
                 assert a.ledger().proposal("XYZ99W")["digest"] == waits["digest"] and _events(a) == ["release", "hold"], _events(a)
+            rep = KX.export(a.out / "plan.json", a.ws.root / "kicad", "t", log=lambda *x: None)
+            assert not rep["symbols"] and "the part is held, so it is not exported" in " ".join(rep["warnings"]), rep["warnings"]
             CC.approve(a.out / "plan.json", ["XYZ99W"], who=CH.ANN, comment="the right sheet")
             for again in (a.item, a.click):
                 it = again()
@@ -554,6 +556,119 @@ def test_an_older_revision_can_be_put_back_while_a_corrected_line_waits():
         for again in (a.item, a.click):
             it = again()
             assert it["status"] == "ready" and a.pins() == dict(BJT_PINS), _holds(it)
+
+
+# ---------------------------------------------------------------- picks: the last checks of a run are asked of a picked part too
+BC847, SOT23_LAND = "kicad:Transistor_BJT:BC847", "kicad:Package_TO_SOT_SMD:SOT-23"
+ONLY_BOM = "only this BOM says which package XYZ99W has"
+
+
+class KiCad(TL.FakeHTTP):
+    """KiCad's library with one transistor and its land (longer, wider pads than ecadlib's own: another revision)."""
+
+    def __init__(self):
+        self.routes, self.calls = {}, []
+        land = re.sub(r'\(size [\d.]+ [\d.]+\)(\s*\(layers "F.Cu")', r"(size 1.6 0.7)\1", RK.gold("SOT-23"))
+        for repo, lib, files, ext in (("symbols", "Transistor_BJT.kicad_symdir", {"BC847": TL.ksym("BC847", "123", "Q")}, "kicad_sym"),
+                                      ("footprints", "Package_TO_SOT_SMD.pretty", {"SOT-23": land}, "kicad_mod")):
+            for n, text in files.items():
+                self.routes[K.GITLAB.format(repo=f"kicad-{repo}", path=f"{lib}/{n}.{ext}")] = text
+
+
+def _pick(a, cid, approve=True):
+    """A person's pick (approve) or the assistant's of one half of the app's one part."""
+    with tempfile.TemporaryDirectory() as d:
+        RS.choose(a.out / "plan.json", a.item()["name"], "symbol" if "BJT" in cid else "footprint", cid,
+                  src=RS.Sources(d, http=KiCad()), user=CH.ANN, approve=approve)
+    return a.item()
+
+
+def test_a_picked_symbol_does_not_say_which_package_the_part_has():
+    for approve in (True, False):
+        with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS)) as a:      # the free pass: the BOM's SOT-23 land, no symbol
+            a.click()
+            for again in (lambda: _pick(a, BC847, approve), a.click, lambda: a.run(refresh=[])):
+                it = again()
+                assert it["status"] == "held" and _holds(it).count(ONLY_BOM) == 1, (approve, _holds(it))
+            it = _pick(a, SOT23_LAND)                                 # a person says which land: that settles it
+            assert ONLY_BOM not in _holds(it) and (it["status"] == "ready") == approve, (approve, _holds(it))
+            if not approve:
+                assert _pick(a, BC847)["status"] == "ready", _holds(a.item())
+            for again in (a.click, lambda: a.run(refresh=[])):
+                assert again()["status"] == "ready", (approve, _holds(a.item()))
+        with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS), SOT23) as a:      # a listing says it too: nothing to ask
+            a.click()
+            it = _pick(a, BC847, approve)
+            assert (it["status"] == "ready") == approve and ONLY_BOM not in _holds(it), _holds(it)
+
+
+def test_a_picked_land_answers_for_the_line_it_was_picked_for():
+    with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS)) as a:
+        a.click()
+        assert _pick(a, SOT23_LAND)["status"] == "held"                      # (no symbol yet)
+        a.bom_line(BJT.replace("SOT-23", "TO-236"))                          # the cell says something else now
+        a.click()
+        it = _pick(a, BC847)
+        assert it["status"] == "held" and f"{ONLY_BOM} (its footprint 'TO-236'" in _holds(it), _holds(it)
+        assert _pick(a, SOT23_LAND)["status"] == "ready", _holds(a.item())
+
+
+def test_a_pick_goes_onto_the_part_the_corrected_line_built():
+    # never the picked land under the old line's symbol (or the other way round)
+    with _corrected() as a:
+        it = _pick(a, SOT23_LAND)
+        assert it["status"] == "ready" and a.pins() == dict(RIGHT) and it["source"]["symbol"].endswith(URL2), _holds(it)
+        assert a.ledger().head("XYZ99W")["built_from"]["datasheet"] == URL2 and a.ledger().proposal("XYZ99W") is None
+        assert a.click()["status"] == "ready" and a.pins() == dict(RIGHT), _holds(a.item())
+    with _corrected() as a:
+        for again in (lambda: _pick(a, SOT23_LAND, approve=False), a.click):
+            it = again()
+            assert it["status"] == "held" and OLD_LINE in _holds(it) and a.pins() == dict(BJT_PINS), _holds(it)
+            assert a.ledger().proposal("XYZ99W")["source"]["symbol"].endswith(URL2)
+        CC.approve(a.out / "plan.json", ["XYZ99W"], who=CH.ANN, comment="checked")
+        for again in (a.item, a.click):
+            it = again()
+            assert it["status"] == "ready" and a.pins() == dict(RIGHT) and it["source"]["footprint"] == SOT23_LAND, _holds(it)
+
+
+def test_a_pick_that_fails_changes_nothing():
+    def files(a):
+        return {str(p): p.read_bytes() for p in sorted(a.out.rglob("*")) if p.is_file() and p.suffix != ".lock"}
+    for hand in (False, True):
+        with _corrected() as a:
+            if hand:                                        # an edit by hand took the place of the part built from the new line
+                it = a.item()
+                AL.write_schlib(a.out / it["symbol"]["file"], [AL.ic_symbol(it["symbol"]["ref"], RB.PINS, footprint="SOT-23")])
+                CG.publish_guard(a.out / "plan.json", [it], "kicad", log=lambda *x: None)
+            was = files(a)
+            try:
+                _pick(a, SOT23_LAND if hand else SOT23_LAND + "-9")
+                raise AssertionError("picked")
+            except RS.ResolveError as e:
+                assert hand and "an edit made by hand waits" in str(e) and "--refresh XYZ99W" in e.hint, e
+            except (IOError, ValueError):
+                assert not hand
+            assert files(a) == was, [k for k in was if files(a).get(k) != was[k]]
+
+
+def test_a_pick_on_a_released_part_is_not_mixed_with_another_waiting_change():
+    pin3 = lambda a: FP.of_item(a.item(), a.out)["symbol"]["pins"]["3"]["type"]
+    for approve in (True, False):
+        with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS), SOT23) as a:
+            a.click()
+            a.read()
+            was = pin3(a)
+            a.answers(_output("SOT-23", BJT_PINS))
+            a.run(refresh=[])                                # the BOM line as it was: another pin type waits, r1 stays ready
+            it = _pick(a, SOT23_LAND, approve)
+            assert it["status"] == "ready" and pin3(a) == was, _holds(it)
+            if not approve:                                  # an assistant's pick waits; a person approves it
+                assert it["change"]["state"] == "held" and it["source"]["footprint"].startswith("standard:"), it["source"]
+                CC.approve(a.out / "plan.json", ["XYZ99W"], who=CH.ANN, comment="ok")
+            for again in (a.item, a.click, a.click):
+                it = again()
+                assert it["status"] == "ready" and it["source"]["footprint"] == SOT23_LAND and pin3(a) == was, _holds(it)
+                assert a.ledger().head("XYZ99W")["revision"] >= 2 and a.ledger().proposal("XYZ99W") is None
 
 
 # ---------------------------------------------------------------- U1: a reversed diode is stopped under any footprint name
