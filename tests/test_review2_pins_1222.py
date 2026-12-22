@@ -159,3 +159,15 @@ def test_the_printed_lines_take_a_column_only_when_the_header_gives_it(monkeypat
     assert ask(two("SOT-23", "SC-70"), first, ("SOT-23-5",)) == "agreed" and ask(two("SOT-23", "SC-70"), second, ("SOT-23-5",)) != "agreed"
     dashed = _columns(("NAME", "ADJ", "FIXED"), (["IN", "GND", "EN", "FB", "NC", "OUT"], ["1", "2", "3", "4", "-", "5"], ["1", "2", "3", "-", "4", "5"]))
     assert ask(dashed, ADJ, ("SOT-23-5",)) != "agreed"
+
+
+def test_a_second_column_that_goes_past_the_last_pin_is_another_packages():
+    """TI's logic sheets: 'D, DB, N, / NS, PW, J, / or W' and 'FK' over 14 and 20 pins, the codes on three lines."""
+    pins = [("1", "1A"), ("2", "1B"), ("3", "1Y"), ("4", "GND"), ("5", "2Y"), ("6", "2B"), ("7", "2A"), ("8", "VCC")]
+    rows = lambda *second: "NAME\nD, DB,\nor W\nFK\n" + "\n".join(f"{nm} {n} {o} Text" for (n, nm), o in zip(pins, second))
+    v = {"column": 0, "where": "pin table"}
+    assert PS._column_known(v, rows(2, 3, 4, 6, 8, 9, 10, 20), pins, "SN74HC00DR", ("SOIC-8",)) is True
+    assert PS._column_known(v, rows(2, 1, 3, 4, 5, 6, 7, 8), pins, "SN74HC00DR", ("SOIC-8",)) is not True      # as many pins: whose?
+    assert PS._column_known(v, rows(2, 3, 4, 6, 8, 9, 10, 20), pins, "SN74HC00DR", ()) is not True              # which package is not known
+    assert PS._column_known({"column": 1, "where": "pin table"}, rows(2, 3, 4, 6, 8, 9, 10, 20),
+                            [(o, nm) for (_, nm), o in zip(pins, "2 3 4 6 8 9 10 20".split())], "X", ("SOIC-8",)) is not True

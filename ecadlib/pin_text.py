@@ -1286,8 +1286,8 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
                      if not _others_only((page_texts or {}).get(pg), part)]    # 'Pin Functions: TL072x': another device's table
     if agreed is not None and ep and not _ep_printed(ep, [(page_texts or {}).get(pg) for pg in at[2]]):
         return {"status": "unchecked", "page": agreed["page"],
-                "why": f"page {agreed['page']}'s table names {len(pins)} of {len(pins) + 1} pins: the exposed pad "
-                       f"{ep[1]}={ep[0]} is not printed as this part's exposed pad"}
+                "why": f"page {agreed['page']}'s table names {len(pins)} of {len(pins) + 1} pins: the last one, "
+                       f"{ep[1]}={ep[0]}, is printed neither with its number nor as the exposed pad"}
     if agreed is not None and ep:
         agreed["pins"] += 1
     if agreed is not None:

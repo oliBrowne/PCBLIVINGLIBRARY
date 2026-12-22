@@ -545,7 +545,12 @@ def _column_known(v, text="", pins=(), part=None, package=()):
         return None
     if all(len(c) == width and len({tuple(PT._numbers(x)) for x in c}) == 1 for c in each.values()):
         return True                                    # (every column has the same numbers: whose is whose does not matter)
-    said = []
+    top = lambda k: max((int(x) for c in each.values() for x in PT._numbers(c[k])), default=0)
+    leads = PG._leads(package)
+    if len(leads) == 1 and all(len(c) == width for c in each.values()) \
+            and top(col) <= max(leads) and all(top(k) > max(leads) for k in range(width) if k != col):
+        return True                                    # (every other column goes past this package's last pin: a larger
+    said = []                                          # one's, TI's '1A 1 2 ... VCC 14 20', SOIC-14 and LCCC-20)
     for line in head:
         words = line.split()
         named = [i for i, w in enumerate(words) if PT._family(w) or w in MD.TI_CODES]
