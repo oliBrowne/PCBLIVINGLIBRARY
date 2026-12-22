@@ -325,6 +325,15 @@ def two_parts(value, mpn):
     return not in_order(a, b) and not in_order(b, a)
 
 
+def listed_parts(numbers):
+    """Why the part numbers of one cell are no alternates of one part ('RC0603FR-0710KL is a 10kΩ 0603 resistor,
+    RC0603FR-07100RL a 100Ω 0603 resistor'), or '' when all that the maker codes read agree in kind, value and size
+    (audit 2026-12-21, BOM-4: the first of a list was released for every designator of the line)."""
+    kinds = {"R": "resistor", "C": "ceramic capacitor", "CP": "tantalum capacitor"}
+    says = {n: f"{value_text(d)} {d['size'] or d['case']} {kinds[d['kind']]}" for n in numbers if (d := decode(n))}
+    return "" if len(set(says.values())) < 2 else ", ".join(f"{n} is a {t}" for n, t in says.items())
+
+
 def _hold(ln, text):
     ln["bom_hold"] = f"{ln['bom_hold']}; {text}" if ln.get("bom_hold") else text
 

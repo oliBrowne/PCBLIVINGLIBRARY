@@ -307,7 +307,7 @@ CODES = {
     "mpn_decode.line_clash": ("The BOM line {refs} contradicts itself: {what}.",
                               "Check which of the two is right, fix the BOM line, then run again.",
                               [r"^(?:verify: )?BOM line (?P<refs>[^:]*): (?P<what>.+(?:name two different parts|the part is worse "
-                               r"than the line asks for|one of the two is wrong))(?:[:;]|$)"]),
+                               r"than the line asks for|one of the two is wrong|the MPN cell lists different parts \(.+\)))(?:[:;]|$)"]),
     "librarian.value_unchecked": ("Nothing the tool reads says which value {mpn} is, so the Value was not compared with it.",
                                   "Compare the BOM's Value with the part's datasheet.",
                                   [r"^value not checked against the part number: nothing the tool reads says which value "

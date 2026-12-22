@@ -264,3 +264,25 @@ def test_a_short_form_a_symbol_name_or_a_function_is_the_same_part():
                        ("SMBJ5.0A", "D_Zener"), ("SN74AHCT125RGYR", "IC BUS BUFFER TRI-ST QD 14VQFN"), ("TE0720-JB1,TE0720-JB2", "LSHM-150-04.0-L-DV")):
         s = _hold(designator="U1", value=value, mpn=mpn)
         assert "two different parts" not in s, (value, mpn, s)
+
+
+# ------------------------------------------------------------- BOM-4: several different part numbers in one cell
+
+@lite
+def test_a_list_of_different_parts_is_held_and_true_alternates_are_not(tmp_path):
+    got = _run(tmp_path, [
+        dict(Reference="R1,R2", Value="", Footprint=R6, MPN="RC0603FR-0710KL, RC0603FR-07100RL"),
+        dict(Reference="C1,C2", Value="", Footprint=F4, MPN="CL05C100JB5NNNC; GRM155R60J474KE19D"),
+        dict(Reference="R3", Value="10k", Footprint=R6, MPN="ERJ-3EKF1002V,RC0402FR-0710KL"),            # the size differs
+        dict(Reference="R4", Value="4.7k", Footprint=R6, MPN="RC0603FR-074K7L / 0603WAF4701T5E"),
+        dict(Reference="C3", Value="100nF", Footprint=F6, MPN="CL10B104KB8NNNC or CC0603KRX7R9BB104")])
+    _held(got["RC0603FR-0710KL"], "RC0603FR-0710KL", "RC0603FR-07100RL", "10kΩ", "100Ω")
+    _held(got["CL05C100JB5NNNC"], "GRM155R60J474KE19D", "10pF", "470nF")
+    _held(got["ERJ-3EKF1002V"], "0603", "0402")
+    _ready(got["RC0603FR-074K7L"], got["CL10B104KB8NNNC"])
+
+
+def test_listed_numbers_the_codes_cannot_read_are_left_to_the_note():
+    assert MD.listed_parts(["LM358DR", "TL072CDR"]) == "" and MD.listed_parts(["RC0603FR-0710KL", "LM358DR"]) == ""
+    assert MD.listed_parts(["RC0603FR-0710KL"]) == ""
+    assert "tantalum" in MD.listed_parts(["T491A106K016AT", "CL31A106KOHNNNE"])                     # another kind, another land

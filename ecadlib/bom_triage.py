@@ -1313,6 +1313,9 @@ def _read_bom(path, columns=None, rules=None, root=None):
             note += extra
             if mpn_dnp:
                 d["mpn_dnp"] = True                     # 'X (DNP)': read below as a Value '10k (DNF)' is
+            hold = next((n for n in extra if n.startswith("the MPN cell lists different parts")), "")
+            if hold:
+                d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
             if not d["mpn"]:
                 del d["mpn"]
                 hold = next((n for n in extra if "or a label, not a part number" in n), "")
@@ -1836,7 +1839,13 @@ def _split_mpn(mpn, maker=""):
         notes.append(f"'{raw}': 'or equivalent' dropped from the MPN")
     core = stripped or core.strip()
     parts = [x.strip() for x in re.split(r"\s+/\s+|\s*;\s*|,\s+|\s+or\s+|" + _ALT_SEP, core, flags=re.I) if x.strip()]
-    if len(parts) > 1 and all(_PN.fullmatch(x) for x in parts):
+    from .mpn_decode import decode, listed_parts
+    tight = [x.strip() for x in core.split(",")]           # 'RC0603FR-0710KL,RC0603FR-07100RL'; not 74HC4051D,653
+    parts = tight if len(tight) > 1 and all(decode(x) for x in tight) else parts
+    if len(parts) > 1 and (differ := listed_parts(parts)):
+        core = parts[0]
+        notes.append(f"the MPN cell lists different parts ({differ}): give each part its own BOM line")
+    elif len(parts) > 1 and all(_PN.fullmatch(x) for x in parts):
         core = parts[0]
         notes.append(f"MPN cell lists several part numbers ({raw.strip()}): {parts[0]} used, alternates "
                      f"{', '.join(parts[1:])}")
