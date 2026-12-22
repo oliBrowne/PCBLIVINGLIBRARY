@@ -57,7 +57,7 @@
   background: var(--bg); }                           /* solid: at the very top the page sits behind it */
 
 /* the pinned scene: our own light, a faint warm pool under the part, never a grey floor */
-.xh-scene { position: relative; height: 600vh; background: var(--xh-bg); }   /* also under a phone's collapsing toolbar */
+.xh-scene { position: relative; isolation: isolate; height: 600vh; background: var(--xh-bg); }   /* also under a phone's collapsing toolbar */
 .xh.xh-js { margin-top: calc(-1 * var(--xh-nav, 0px)); }
 .xh-stage { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; perspective: 2100px; perspective-origin: 50% 36%;
   background:
@@ -72,7 +72,9 @@
           mask-image: radial-gradient(ellipse 72% 62% at 50% 55%, #000 25%, transparent 78%); }
 .xh-shadow { position: absolute; left: 50%; top: 66%; width: 560px; height: 220px; margin: -110px 0 0 -280px; border-radius: 50%; pointer-events: none;
   background: radial-gradient(closest-side, var(--xh-floor), transparent); filter: blur(20px); }
-.xh-grain { position: absolute; inset: 0; pointer-events: none; z-index: 12; opacity: .06; background-image: var(--xh-noise); background-size: 180px 180px; mix-blend-mode: overlay; }
+/* pinned over the stage, not in it: WebKit draws the stack flat, without perspective, when the stage holds something blended */
+.xh-grain { position: sticky; top: 0; height: 100vh; height: 100svh; margin-top: -100vh; margin-top: -100svh; pointer-events: none; opacity: .06;
+  background-image: var(--xh-noise); background-size: 180px 180px; mix-blend-mode: overlay; }
 .xh-vignette { position: absolute; inset: 0; pointer-events: none; z-index: 11; background: radial-gradient(ellipse 85% 75% at 50% 50%, transparent 55%, var(--xh-vig)); }
 
 .xh-intro { position: absolute; left: max(16px, 6vw); top: 15vh; max-width: 31rem; z-index: 4; will-change: opacity, transform; }
@@ -299,7 +301,7 @@ svg.xh-leaders circle.xh-ring { fill: none; stroke: var(--copper); stroke-width:
 @media print {
   .xh.xh-scene, .xh .xh-stage { position: static; height: auto; margin: 0; overflow: visible; background: none; }
   .xh .xh-intro { position: static; opacity: 1 !important; transform: none !important; visibility: visible !important; padding: 0 clamp(16px, 4vw, 40px) 24px; }
-  .xh .xh-stage > :not(.xh-intro) { display: none !important; }
+  .xh .xh-stage > :not(.xh-intro), .xh .xh-grain { display: none !important; }
 }
 /* a browser without light-dark() (before 2024) keeps the dark hero: the second value of each pair above */
 @supports not (color: light-dark(#fff, #000)) {

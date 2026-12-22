@@ -221,9 +221,10 @@ const LAYERS = [
       el.insertAdjacentHTML('beforeend', `<svg viewBox="${VB}" aria-hidden="true">
         <defs><linearGradient id="xh-body" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3d3e45"/><stop offset=".55" stop-color="#1c1d21"/><stop offset="1" stop-color="#0f1013"/></linearGradient>
           <linearGradient id="xh-lead" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7d7f87"/><stop offset=".35" stop-color="#f1f2f5"/><stop offset=".6" stop-color="#a0a2aa"/><stop offset="1" stop-color="#d0d1d6"/></linearGradient>
-          <filter id="xh-mold" x="0" y="0" width="1" height="1"><feTurbulence type="fractalNoise" baseFrequency="3.2" numOctaves="2" seed="4"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="table" tableValues="0 .18"/></feComponentTransfer><feComposite in2="SourceGraphic" operator="in"/></filter></defs>
+          <filter id="xh-mold" x="0" y="0" width="1" height="1"><feTurbulence type="fractalNoise" baseFrequency="3.2" numOctaves="2" seed="4"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="table" tableValues="0 .18"/></feComponentTransfer><feComposite in2="SourceGraphic" operator="in"/></filter>
+          <filter id="xh-soft" x="-.2" y="-.2" width="1.4" height="1.4" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation=".6"/></filter></defs>
         <g class="xh-solid">
-          <ellipse cx=".4" cy=".8" rx="5.6" ry="7.6" fill="var(--xh-3d-shadow)" filter="blur(.6px)"/>
+          <ellipse cx=".4" cy=".8" rx="5.6" ry="7.6" fill="var(--xh-3d-shadow)" filter="url(#xh-soft)"/>
           <g>${pads.map(p => `<rect x="${p.x < 0 ? -4.1 : 3.05}" y="${p.y - .13}" width="1.05" height=".26" rx=".05" fill="url(#xh-lead)"/>`).join('')}</g>
           <rect x="-3.05" y="-6.25" width="6.1" height="12.5" rx=".2" fill="url(#xh-body)"/>
           <rect x="-3.05" y="-6.25" width="6.1" height="12.5" rx=".2" fill="#fff" filter="url(#xh-mold)"/>
