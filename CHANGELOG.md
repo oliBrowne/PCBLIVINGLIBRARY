@@ -17,6 +17,9 @@ a minor release may change command-line options and file formats.
   runs, and neither the front page nor the README gives the internal test's 95 of 110 any more. The privacy page and
   PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in crash
   reports that only version 0.4.1 has.
+- A package only the BOM names is no longer held when the text of the part's own datasheet lists that part number with
+  the package built, or prints the part number and names that one package only. A lead count, body size or exposed pad
+  the text leaves open keeps the part held, as does any other package named for it.
 ### Security
 
 - Over MCP, a symbol or footprint your assistant picks (`choose_part`) no longer releases a held part: the part is
@@ -272,6 +275,11 @@ a minor release may change command-line options and file formats.
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
 - A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
   with that place left out: it stays a failed read.
+- "Only this BOM says which package" now also holds a land built from the datasheet read (the reader is told the BOM's
+  package), do-not-populate lines included, unless the datasheet's text, the part number's own code or a distributor
+  listing ties the part number to that package. Maker part numbers of 4, 5, 8 or 9 digits (Würth, Molex, Keystone) are no
+  longer taken for a chip size and let through. A package code no longer confirms a land with another lead count than
+  the listing's. A listing confirms by its measurements too (SMD cans, crystals), and either KiCad land of SOT-223.
 
 ## [0.4.2] - 2026-12-21
 

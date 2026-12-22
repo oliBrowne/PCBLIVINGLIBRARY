@@ -308,13 +308,17 @@ def test_a_read_of_another_packages_page_is_never_released(tmp_path):
             ("U1,1,XYZ500,QFN-16,ACME,XYZ500X,Buck converter TSSOP-16", "", "BOM description names a 16-pin TSSOP"),
             ("U1,1,TPS99130,QFN-16,ACME,TPS99130PWR,Buck converter", TABLE, "ordering table (page 4)"),
             ("U1,1,TPS99130,QFN-16,ACME,TPS99130RGTR,Buck converter QFN-16", TABLE, ""),
-            ("U1,1,TPS62130,QFN-16,Texas Instruments,TPS62130RGTR,Buck converter 16-VQFN", "", ""))):
+            ("U1,1,TPS62130,QFN-16,Texas Instruments,TPS62130RGTR,Buck converter 16-VQFN", TABLE.replace("TPS99", "TPS62"), ""),
+            # (its sheet names two packages and lists this number under neither: the read is the BOM's word alone)
+            ("U1,1,TPS62130,QFN-16,Texas Instruments,TPS62130RGTR,Buck converter 16-VQFN", "", "only this BOM says which package"))):
         d = tmp_path / str(i)
         d.mkdir()
         it = _read_run(d, line, addendum)
         assert str(it["source"]["footprint"]).startswith("datasheet:"), it["source"]
         if want:
             assert it["status"] == "held" and any(want in h for h in it["hold_reasons"]), (line, it["hold_reasons"])
+            about = [v for v in it["verify"] if v.startswith(("footprint: ", "package: "))]
+            assert len(about) == 1, (line, about)                      # one question about the package, not two
         else:
             assert it["status"] == "ready", (line, it["hold_reasons"])
 
