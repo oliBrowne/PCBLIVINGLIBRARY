@@ -215,8 +215,9 @@ def _other_columns(df, headers, used):
             continue
         cells = [str(c).strip() for c in df.iloc[:, j]] if j < df.shape[1] else []
         nums = [int(c) for c in cells if re.fullmatch(r"\d{1,6}", c)]
-        if len(nums) >= 3 and len(nums) == sum(1 for c in cells if c) and all(b - a == 1 for a, b in zip(nums, nums[1:])):
-            continue                                              # 1, 2, 3 ...: the sheet's own line numbers
+        if nums and len(nums) == sum(map(bool, cells)) and (
+                nh == "id" or len(nums) >= 3 and all(b - a == 1 for a, b in zip(nums, nums[1:]))):
+            continue                                              # 1, 2, 3 ..., or numbers under 'Id': the sheet's own
         out.append(j)
     return out
 
@@ -243,8 +244,9 @@ _FIELD_WORDS = {"designator": "designator", "value": "value", "mpn": "part numbe
 
 def columns_note(lines, mapping):
     """One plain line for a person: which column of the BOM was read as what, which of designator, value, part number
-    and footprint has no column, and the columns with text in them that were not read (read_bom's lines and mapping). A
-    BOM's holds mostly come from a column that was not taken for what it is (code audit 2026-12-21, U6)."""
+    and footprint has no column, and the columns with text in them that are read into no field: the checks look at them (a
+    hold may quote one: review 2026-12-22), nothing is taken from them (read_bom's lines and mapping). A BOM's holds
+    mostly come from a column that was not taken for what it is (code audit 2026-12-21, U6)."""
     def name(h):
         return re.sub(r"[\x00-\x1f\x7f-\x9f\s]+", " ", str(h)).strip()[:40]
     read = [f"{w} from {name(mapping[f])}" for f, w in _FIELD_WORDS.items() if mapping.get(f)]
@@ -254,7 +256,7 @@ def columns_note(lines, mapping):
     if none:
         out += "; no " + " or ".join(filter(None, (", ".join(none[:-1]), none[-1]))) + " column"
     if left:
-        out += "; not read: " + ", ".join(left[:8]) + (f" and {len(left) - 8} more" if len(left) > 8 else "")
+        out += "; used for checks only: " + ", ".join(left[:8]) + (f" and {len(left) - 8} more" if len(left) > 8 else "")
     return out + (" (name one in [bom.columns] of ecadlib.toml to have it read)" if none and left else "")
 
 
@@ -1436,7 +1438,8 @@ def _reader_rows(p, lines, mapping):
     out = []
     for ln, d in zip(lines, read, strict=True):
         typed, now = ln.get("mpn", ""), d.get("mpn", "")
-        if typed and norm_mpn(typed) != norm_mpn(now) and not d.get("dnp"):
+        said = "the MPN cell" in str(d.get("bom_hold"))          # (_check_rows holds this cell: one sentence is enough)
+        if typed and norm_mpn(typed) != norm_mpn(now) and not d.get("dnp") and not said:
             d["bom_hold"] = "; ".join(x for x in (d.get("bom_hold"), (
                 f"the part number field holds {typed[:80]!r}, which was read as {now!r}: put the maker's part number "
                 "alone in it" if now else

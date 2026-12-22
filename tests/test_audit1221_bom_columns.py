@@ -238,9 +238,23 @@ def test_a_run_says_which_columns_it_read(tmp_path):
     L.run(bom, out=tmp_path / "lib", sources=["standard"], offline=True, cache=tmp_path / "cache", log=lambda m="", *a, **k: said.append(str(m)))
     said = [m for m in said if "columns" in m]
     assert len(said) == 1 and said[0].startswith("  BOM: ") and len(said[0]) < 300, said      # ("  BOM:": shown on a terminal)
-    for t in ("designator from Ref", "value from Comment", "quantity from Qty", "no part number or footprint column", "not read: Tolerance, PartNo, Unit Price"):
+    for t in ("designator from Ref", "value from Comment", "quantity from Qty", "no part number or footprint column", "used for checks only: Tolerance, PartNo, Unit Price"):
         assert t in said[0], (t, said)
     assert "Empty" not in said[0], said
+
+
+@lite
+def test_a_rescued_symbol_and_a_row_id_do_not_make_two_lines_different(tmp_path):
+    # 58c99ac0c4: 'C' beside 'C-RESCUE-..'; 999cdf9909: Id 22 beside 27. The same part, held as "described differently"
+    head = "Id,Designator,Value,Footprint,LibPart\n"
+    for a, b in [("Device:C", "SOLARMINIBAT01A-rescue:C-RESCUE-SOLARMINIBAT01A"), ("C", "C-SOLARMINIBAT01A-rescue"), ("C_Small", "Device:C")]:
+        got = _plan(tmp_path, head + f"22,C1,100nF,0603,{a}\n27,C2,100nF,0603,{b}\n")
+        assert [v[0] for v in got.values()] == ["ready"], (a, b, got)
+    for a, b in [("C", "CP-RESCUE-BOARD"), ("C", "C_Polarized-board-rescue")]:                  # another symbol, rescued or not
+        got = _plan(tmp_path, head + f"22,C1,100nF,0603,{a}\n27,C2,100nF,0603,{b}\n")
+        assert [v[0] for v in got.values()] == ["held"], (a, b, got)
+    got = _plan(tmp_path, "Id,Designator,Value,Footprint\nSM11,C1,100nF,0603\nSM12,C2,100nF,0603\n")      # a house number is no row number
+    assert [v[0] for v in got.values()] == ["held"], got
 
 
 @lite
