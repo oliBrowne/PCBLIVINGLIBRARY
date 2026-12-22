@@ -71,10 +71,17 @@ def test_listed_only_by_another_maker_is_said():
     assert r.found is False and "only from NXP USA Inc." in r.note and "Texas Instruments" in r.note, r.note
 
 
-def test_packaging_suffix_listings_are_named():
+def test_packaging_suffix_listings_are_the_part():
+    # (2026-12-21: once only named; the same maker's number plus its packing code is the part, ecadlib.packing)
     r = _dk(DK(None, [_prod("PCA9685PW,118", "NXP USA Inc."), _prod("PCA9685PW,112", "NXP USA Inc."),
                       _prod("PCA9555PW,118", "NXP USA Inc.")]), "PCA9685PW", "NXP")
-    assert r.found is False and "PCA9685PW,118" in r.note and "PCA9685PW,112" in r.note, r.note
+    assert r.found and r.mpn == "PCA9685PW" and r.listed_as == "PCA9685PW,118", r
+
+
+def test_near_listings_are_named():
+    r = _dk(DK(None, [_prod("PCA9685PWX", "NXP USA Inc."), _prod("PCA9685PWJ", "NXP USA Inc."),
+                      _prod("PCA9555PW,118", "NXP USA Inc.")]), "PCA9685PW", "NXP")
+    assert r.found is False and "PCA9685PWX" in r.note and "PCA9685PWJ" in r.note, r.note
     assert "PCA9555" not in r.note, r.note                      # another part is not a near number
 
 

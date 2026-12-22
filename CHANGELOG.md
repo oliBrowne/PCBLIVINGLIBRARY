@@ -274,6 +274,10 @@ a minor release may change command-line options and file formats.
   with that place left out: it stays a failed read.
 - CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
   macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
+- A part number written without its reel or lead-free code (TPS26600PWP, sold as TPS26600PWPR) now gets its package,
+  description and datasheet link from DigiKey, Mouser, Nexar and LCSC, and the line says which number they list. Before,
+  that answer was only named as a near number and thrown away. Only the listing maker's own packing codes count: a
+  missing package or grade letter (AD7606, sold as AD7606BSTZ) is still never taken.
 
 ## [0.4.2] - 2026-12-21
 

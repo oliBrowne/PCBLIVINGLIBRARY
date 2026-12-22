@@ -14,6 +14,7 @@ from . import providers as P, sheetsafe as SS
 from .fsutil import report_file
 from .httpcache import CachedHTTP
 from .kicad_index import KiCadIndex, norm_mpn, package_of, parse_value, two_readings
+from .packing import listed_note, same_part
 
 FIELDS = {   # canonical field -> header synonyms (normalised: lowercase, punctuation -> space)
     "mpn": ["mpn", "manufacturer part number", "mfr part number", "mfr part", "mfg part number", "mfr pn",
@@ -2638,6 +2639,7 @@ def triage(lines, index, provs, http, shared=None):
         limited = {}                                   # source -> its quota / plan-limit answer
         makers_seen = []                               # every maker any source lists for this exact MPN (src_makers)
         maker, maker_from = "", ""             # who makes this exact MPN, from a part search (BOM maker empty)
+        named_by = []                          # (maker, source, its listing is a reel's number) of every answer
         several = False                        # a source lists this exact MPN under more than one maker: none is filled
         from .release_check import _filled     # a BOM maker of "-" / "N/A" / "~" names none: filled like an empty one
         bom_maker = _filled(ln.get("manufacturer"))
@@ -2719,7 +2721,12 @@ def triage(lines, index, provs, http, shared=None):
                     r = P.SourceResult(getattr(prov, "name", "?"), error="plugin returned no SourceResult")
                 elif getattr(prov, "_plugin", False) and (bad := P.result_shape_problem(r)):
                     r = P.SourceResult(getattr(prov, "name", "?"), error=f"plugin returned a bad SourceResult ({bad})")
+                if r.found and not r.error and ln.get("mpn") and same_part(ln["mpn"], r.mpn, r.manufacturer, ln.get("manufacturer")):
+                    # EasyEDA's answer for the LCSC number of the reel: the BOM's part (ecadlib.packing)
+                    r.extra, r.mpn = {**(r.extra if isinstance(r.extra, dict) else {}), "listed_as": r.mpn}, ln["mpn"]
                 rdesc = (r.extra or {}).get("description") if isinstance(r.extra, dict) else ""
+                if r.found and isinstance(r.extra, dict) and r.extra.get("listed_as"):
+                    notes.append(listed_note(prov.name, ln.get("mpn") or work.get("mpn", ""), r.extra["listed_as"]))
                 # 2026-11-23 review 1.11: the BOM names a maker and this result is another maker's listing of the
                 # number (onsemi's SS34 is SMC, Vishay's is SMA): its case, device package, measurements and LCSC
                 # number are not this part's, whichever source or plugin it came from; said once per source.
@@ -2744,6 +2751,18 @@ def triage(lines, index, provs, http, shared=None):
                         foreign = f"is by {named[:60]}, not {theirs}"
                     elif P.other_makers(ln.get("manufacturer"), named):
                         foreign = f"names more than one maker ({named[:60]}), so it is not {theirs}'s own listing"
+                if r.found and not r.error and P.maker_key(named) and not bom_maker:
+                    # a reel listing (ecadlib.packing) is its own maker's part: with no maker on the line, another
+                    # source's other maker leaves nobody's package (2026-12-22: Diodes' B360A-13-F, SMA, beside
+                    # Taiwan Semiconductor's B360A, SMB, was released as an SMA by Taiwan Semiconductor)
+                    is_reel = bool(isinstance(r.extra, dict) and r.extra.get("listed_as"))
+                    other = next(((m, by) for m, by, reel in named_by if (reel or is_reel) and not P.same_maker(m, named)), None)
+                    named_by.append((named, prov.name, is_reel))
+                    if other and not several:
+                        several = True
+                        seen(other[0], named)
+                        notes.append(f"{other[1]} names the maker {other[0]}, {prov.name} names {named[:60]}: the maker is not "
+                                     "filled and no package is taken from either")
                 if number_only:
                     notes.append(f"{prov.name}: {str(r.mpn or r.lcsc)[:60]} {foreign}: only its LCSC number is used, "
                                  "its package, description and datasheet are not (check the BOM's maker)")

@@ -53,8 +53,9 @@ def test_mpn_to_lcsc_number_with_maker_package_and_datasheet():
 
 
 def test_only_an_exact_mpn_counts():
-    # CH340 / CH340G-TR are other numbers: nothing is taken from a near match (hold rather than build wrong)
-    http = Http({"CH340G": [row(1, "CH340"), row(2, "CH340G-TR")]}, {})
+    # CH340 / CH340GX are other numbers: nothing is taken from a near match (hold rather than build wrong). A number
+    # that adds a maker's packing code is that maker's part: tests/test_reel_code_1221.py
+    http = Http({"CH340G": [row(1, "CH340"), row(2, "CH340GX")]}, {})
     r = P.LCSCSearch(http).lookup({"mpn": "CH340G"})
     assert r.found is False and r.lcsc == "" and r.error == "", r
     assert not any("wmsc" in c for c in http.calls), http.calls      # no product page read for a near match
