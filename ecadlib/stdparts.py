@@ -2665,6 +2665,21 @@ ONE_ELEMENT = re.compile(r"(?i)\bPTC\b|\bPOLYFUSE\b|\bRESETTABLE\b|\bFUSE\b|\bTH
 MANY_ELEMENTS = re.compile(r"(?i)\barr(?:ays?|\.)?\b|\bnetworks?\b|\bbussed\b|\bisolated\b|\bquad\b|\bdual\b|\b\d+\s*R\b|"
                            r"\b\d+\s*(?:RES|RESISTORS?|CAPS?|CAPACITORS?|ELEMENTS?|LINES?|CH(?:ANNELS?)?|BITS?)\b|\d\s*x\s*\d|\bR\d+P\b")
 PLAIN_CHIP_CASE = re.compile(r"(?i)\d{4,5}\s*\(\d{4,5}\s*Metric\)")
+# the size written the other way round beside it ('1206 (3216 Metric), 0612', '0805 (2012 Metric), 0508'): the terminals
+# are on the long sides, another land
+TURNED_CHIP = re.compile(r"(?<![\d.])(\d\d)(?!\1)(\d\d)(?![\d.]).*(?<![\d.])\2\1(?![\d.])")
+TAB_LEADS = re.compile(r"(?i)\s*\(\s*\d+\s*(?:straight\s*)?leads?\s*\+\s*tab\s*\)")   # 'TO-252-3, DPAK (2 Leads + Tab), SC-63'
+# what a part search's description says of a part that is more than one element between two end terminals: an array or
+# network, a dual, 4 RES, 2LN (a choke's two lines), a feed-through, 4-terminal / Kelvin, two colours in one LED, a bridge
+_MANY_COLOUR = r"(?:red|green|grn|blue|blu|yellow|yel|ylw|amber|orange|org|white|wht)"
+MORE_THAN_TWO_ENDS = re.compile(
+    r"(?i)\barr(?:ays?|\.)?\b|\bnetworks?\b|\bbussed\b|(?<!non-)\bisolated\b|\bquad\b|\bdual\b|\bbridge\b|(?<!\d\s)\bkelvin\b|"
+    r"\bfeed[\s-]*th(?:ru|rough)\b|\bcommon[\s-]*(?:mode|cathode|anode)\b|\bCMC\b|\brgbw?\b|\b(?:bi|tri|two|multi)-?colou?r\b|"
+    r"\blong[\s-]*side\b|\bwide[\s-]*term|\bwide\s+\d{4}\b|\b\d{4}\s+wide\b|\b\d{4}\s*x\s*[2-9]\b|\b[2-9]\s*x\s*\d{4}\b|"
+    r"(?<![\w./-])(?:[2-9]|1[0-6])\s*-?\s*(?:res|resistors?|caps?|capacitors?|elements?|lines?|ln|circuits?)\b|"
+    r"(?<![\w./-])(?:[3-9]|1[0-6]|three|four|five|six|eight)[\s-]*(?:terminals?|terminations?|leads?|pins?|(?:pc\s*)?pads?)\b|"
+    + _MANY_COLOUR + r"\s*[/&]\s*" + _MANY_COLOUR + r"\b")
+TANTALUM_WORD = re.compile(r"(?i)\btant(?:alum)?\b|\bniobium\b|\bpolymer\b")
 
 
 PKG_WORD = re.compile(r"(?i)(?<![A-Z0-9])(?:SOT|SC|TO|SOD|SOIC|SO|SOP|SSOP|TSSOP|MSOP|QFN|DFN|LQFP|TQFP|DO|DPAK|D2PAK|"
@@ -2699,14 +2714,36 @@ def case_text(text, desc=""):
     if plain != t and PLAIN_CHIP_CASE.fullmatch(plain) and ONE_ELEMENT.search(str(desc or "")) \
             and not MANY_ELEMENTS.search(str(desc or "")):
         t = plain                                         # a fuse / PTC / thermistor chip: one element, two caps
-    if not t or CASE_EXTRA.search(t) or not re.search(r"\d", t):    # '-', 'Nonstandard': names no case
-        return ""
+    if not t or CASE_EXTRA.search(t) or not re.search(r"\d", t) or TURNED_CHIP.search(t):   # '-', 'Nonstandard': names no
+        return ""                                                                        # case; '1206, 0612': another land
     leads = re.search(r"(?i)\b(\d{1,3})\s*Leads?\b", t)
     if leads:
         first = re.match(r"\s*(\d{1,3})-", t)
         if not first or first.group(1) != leads.group(1):
             return ""
     return t
+
+
+def case_refused(text, desc=""):
+    """The case text of a listing that says the part is not the plain land its size names ('1206 (3216 Metric), Convex,
+    Long Side Terminals', '1206 (3216 Metric), 4 PC Pad', 'Nonstandard'): what case_text refuses for its words, or ''
+    for a text that names a case or says nothing ('', '-', 'SMD', a bare 'SMB'). A refusal is an answer: it must never
+    arrive as "no case text", or the size in the same listing's description confirms the plain land it refuses (audit
+    2026-12-21, P15). A tab package's '(2 Leads + Tab)' says what the tables know."""
+    t = str(text or "").strip()
+    if not (CASE_EXTRA.search(t) or TURNED_CHIP.search(t)) or case_text(t, desc) or case_text(TAB_LEADS.sub("", t), desc):
+        return ""
+    return t
+
+
+def not_two_ends(description, land):
+    """True when a part search's description says the part is not the plain two-terminal part the land is for: several
+    elements or terminals (MORE_THAN_TWO_ENDS), a tantalum on a ceramic chip's land. False for a land of more pads."""
+    d = str(description or "")
+    size = chip_size(land, strict=True)
+    if not (size and not str(size).startswith("conflict") or spec_pins(land) == 2):
+        return False
+    return bool(MORE_THAN_TWO_ENDS.search(d) or str(land).startswith("C_") and TANTALUM_WORD.search(d))
 
 
 HEADER_NOT_PLAIN = re.compile(r"(?i)RCPT|RECEPT|SOCKET|FEMALE|SHROUD|\bBOX|R/A|RIGHT\s*ANGLE|\bSMD\b|\bSMT\b|SURFACE|"

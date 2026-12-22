@@ -308,6 +308,122 @@ def test_a_read_of_another_packages_page_is_never_released(tmp_path):
             assert it["status"] == "ready", (line, it["hold_reasons"])
 
 
+# ------------------------------------------------------------------ P15: a case text that was refused is not an empty one
+
+NOT_PLAIN = ("1206 (3216 Metric), Convex, Long Side Terminals", "1206 (3216 Metric), 4 PC Pad", "0603 (1608 Metric), 3 PC Pad",
+             "0804, Concave", "1206 (3216 Metric), 0612", "Wide 0805 (2012 Metric), 0508", "Nonstandard",
+             "TO-226-3, TO-92-3 (TO-226AA) (Formed Leads)")
+SAYS_NOTHING = ("", "-", "N/A", "SMD", "Surface Mount", "SMB", "MELF", "1206 (3216 Metric)", "0612 (1632 Metric)", "2-SMD, No Lead",
+                "DO-214AC, SMA", "DO-204AL, DO-41, Axial", "TO-252-3, DPAK (2 Leads + Tab), SC-63",
+                "TO-263-3, D\u00b2Pak (2 Leads + Tab), TO-263AB", '8-SOIC (0.154", 3.90mm Width) Exposed Pad')
+
+
+def test_a_refused_case_text_is_told_from_an_empty_one():
+    from ecadlib import stdparts as SP
+    for text in NOT_PLAIN:
+        assert SP.case_refused(text) == text and SP.case_text(text) == "", text
+    for text in SAYS_NOTHING:
+        assert SP.case_refused(text) == "", text
+    assert SP.case_refused("1206 (3216 Metric), Concave", "PTC RESET FUSE 30V 500MA 1206") == ""     # one element, two caps
+    assert SP.case_refused("1206 (3216 Metric), Concave", "RES ARRAY 4 RES 10K OHM 1206")
+
+
+# (land with two pads, the part search's description): more than one element or more than two terminals
+MANY = [("R_1206_3216Metric", "RES ARRAY 4 RES 10K OHM 1206"), ("R_0603_1608Metric", "Resistor Networks & Arrays 10K 5% 4 resistors 0603"),
+        ("R_0603_1608Metric", "10k 4 62.5mW 5% 0603x4 ROHS"), ("R_2512_6332Metric", "RES 0.01 OHM 1% 1W 2512 4-terminal Kelvin"),
+        ("R_2512_6332Metric", "Current Sense Resistors - SMD 1watt .01ohms 1% 4-Terminal 2512"),
+        ("R_1206_3216Metric", "RES 0.01 OHM 1% 1W 1206 WIDE TERM"), ("C_0603_1608Metric", "CAP FEEDTHRU 0.1UF 20% 16V 0603"),
+        ("C_0805_2012Metric", "CAP ARRAY 0.1UF 16V X7R 0805"), ("C_1206_3216Metric", "CAP TANT 10UF 16V 10% 1206"),
+        ("L_0805_2012Metric", "CMC 330MA 2LN 90 OHM SMD 0805"), ("L_1206_3216Metric", "FERRITE ARRAY 600 OHM 1206 4LN"),
+        ("LED_0603_1608Metric", "LED GREEN/RED CLEAR 0603 SMD"), ("LED_0805_2012Metric", "LED RGB DIFFUSED 0805 SMD"),
+        ("D_SOD-123", "DIODE ARRAY SCHOTTKY 30V SOD123"), ("D_SMA", "BRIDGE RECT 1PHASE 100V 1A SMA")]
+PLAIN = [("R_1206_3216Metric", "RES 10K OHM 1% 1/4W 1206"), ("R_0603_1608Metric", "RES SMD 10R 1% 1/10W 0603"),
+         ("R_0603_1608Metric", "1k5 res, 0603, 1%, 1/10W"), ("R_0603_1608Metric", "RES SMD 5 OHM 0.5% 1/10W 0603"),
+         ("R_0603_1608Metric", "Res Thick Film 0603 10K Ohm 1% 0.1W Pad SMD T/R"), ("C_0603_1608Metric", "CAP CER 0.1UF 50V X7R 0603"),
+         ("L_0603_1608Metric", "FERRITE BEAD 600 OHM 0603 1LN"), ("LED_0603_1608Metric", "LED YELLOW-GREEN CLEAR 0603 SMD"),
+         ("LED_0603_1608Metric", "LED WHITE 3000 KELVIN 0603"), ("D_SOD-123", "DIODE SCHOTTKY 30V 500MA SOD123"),
+         ("D_SMA", "DIODE GEN PURP 100V 1A DO214AC"), ("SOT-23", "DIODE ARRAY SCHOTTKY 30V SOT23")]
+
+
+def _confirms(land, **row):
+    diode = land.startswith(("D_", "LED_", "SOT-23"))          # (as package_unconfirmed asks it)
+    return L._search_confirms(dict({"src_package_from": "digikey"}, **row), land, diode, "D" if diode else land.split("_")[0])
+
+
+def test_an_array_or_a_four_terminal_part_is_never_confirmed_as_a_plain_chip():
+    for land, desc in MANY:
+        size = {"R": "1206 (3216 Metric)", "C": "0603 (1608 Metric)"}.get(land[0], "") if land[2:6] in ("1206", "0603") else ""
+        assert not _confirms(land, src_description=desc) and not _confirms(land, src_package=size, src_description=desc), desc
+    for land, desc in PLAIN:
+        assert _confirms(land, src_description=desc), desc
+        assert not _confirms(land, src_description=desc, src_package_refused="1206 (3216 Metric), 4 PC Pad"), desc
+    st, item, ln = {"kind": "R"}, _item("RC1206FR-0710KL", "Yageo", "Resistors"), {"manufacturer": "Yageo"}
+    for row, want in (({}, True), ({"src_description": "RES 10K OHM 1% 1/4W 1206"}, True),
+                      ({"src_package_refused": "1206 (3216 Metric), 4 PC Pad"}, False), ({"src_description": MANY[0][1]}, False)):
+        assert L._mpn_names_package(st, item, ln, row, "R_1206_3216Metric", False, "R") is want, row     # its number says 1206
+
+
+class _Search:
+    """A part search that lists one part."""
+    def __init__(self, name, description="", **found):
+        self.name, self.found = name, dict(found, extra={"description": description})
+
+    def lookup(self, ln):
+        from ecadlib import providers as P
+        return P.SourceResult(self.name, found=True, **self.found)
+
+
+def test_the_triage_keeps_a_refused_case_text():
+    from ecadlib import bom_triage as BT
+    from ecadlib.kicad_index import KiCadIndex
+    ln = {"designator": "R1", "qty": "1", "value": "10k", "footprint": "1206", "mpn": "YC164-JR-0710KL", "manufacturer": "Yageo"}
+    said = "1206 (3216 Metric), Convex, Long Side Terminals"
+    dk = _Search("digikey", mpn=ln["mpn"], manufacturer="Yageo", package=said, description="RES ARRAY 4 RES 10K OHM 1206")
+    other = _Search("jlcpcb_search", mpn=ln["mpn"], manufacturer="Yageo", package="1206", description="RES ARRAY 1206")
+    for provs in ([dk], [dk, other], [other, dk]):
+        row = BT.triage([ln], KiCadIndex([]), provs, None)[0]
+        assert row["src_package_refused"] == said and not L._search_confirms(row, "R_1206_3216Metric", False, "R"), row
+    plain = _Search("digikey", mpn=ln["mpn"], manufacturer="Yageo", package="1206 (3216 Metric)", description="RES 10K OHM 1206")
+    row = BT.triage([ln], KiCadIndex([]), [plain], None)[0]
+    assert row["src_package_refused"] == "" and L._search_confirms(row, "R_1206_3216Metric", False, "R"), row
+    someone = _Search("digikey", mpn="YC164-JR-0710KLX", manufacturer="Yageo", package=said, description="RES ARRAY")
+    assert BT.triage([ln], KiCadIndex([]), [someone], None)[0]["src_package_refused"] == ""           # another part's text
+    assert BT.triage([dict(ln, dnp="yes")], KiCadIndex([]), [dk], None)[0].get("src_package_refused") == ""
+
+
+def _bom_run(folder, line, package, description, maker, **kw):
+    """One BOM line through the librarian (standard packages only) with a DigiKey listing of that very part."""
+    import os
+    from unittest import mock
+    from ecadlib import part_lookup as S
+    from tests import test_librarian as TL
+
+    def part(self, p, alternates=False):
+        r = S.PartInfo("digikey", mpn=p["mpn"], found=True, manufacturer=maker, description=description)
+        r.specs, r.makers = S.specs_from_pairs([("Package / Case", package)]), [maker]
+        return r
+    folder.mkdir()
+    with mock.patch.dict(os.environ, {"DIGIKEY_CLIENT_ID": "id", "DIGIKEY_CLIENT_SECRET": "s"}), \
+            mock.patch.object(S.DigiKeySourcing, "part", part):
+        items, _ = TL.run(folder, http=TL.FakeHTTP({}), bom=HDR + line + "\n", sources=["standard"], providers=["digikey"], **kw)
+    return next(iter(items.values()))
+
+
+@lite
+def test_a_part_whose_listing_refuses_the_plain_land_is_never_released(tmp_path):
+    array = ("YC164-JR-0710KL", "Yageo", "10k", "1206 (3216 Metric), Convex, Long Side Terminals", "RES ARRAY 4 RES 10K OHM 1206")
+    kelvin = ("WSK1206R0100FEA", "Vishay Dale", "0.01", "1206 (3216 Metric), 4 PC Pad", "RES 0.01 OHM 1% 1/2W 1206")
+    wide = ("LTR18EZPFSR010", "Rohm", "0.01", "1206 (3216 Metric), 0612", "RES 0.01 OHM 1% 1W 1206")
+    words = ("CSR1206FK10L0", "Stackpole", "0.01", "1206 (3216 Metric)", "RES 0.01 OHM 1% 1/2W 1206 4-TERM KELVIN")
+    good = ("CRCW120610K0FKEA", "Vishay Dale", "10k", "1206 (3216 Metric)", "RES 10K OHM 1% 1/4W 1206")
+    odd = ("ZZR1206X10K", "ACME", "10k", "1206 (3216 Metric)", "RES 10K OHM 1% 1/4W 1206")
+    for i, (mpn, maker, value, package, desc) in enumerate((array, kelvin, wide, words, good, odd)):
+        for cell in ("1206", ""):                     # the BOM names the size, or only the part search does
+            it = _bom_run(tmp_path / f"{i}{cell}", f"R1,1,{value},{cell},{maker},{mpn},,", package, desc, maker)
+            ready = it["status"] == "ready"
+            assert ready is (i > 3), (mpn, cell, it["source"], it["hold_reasons"])
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main

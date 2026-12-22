@@ -1365,13 +1365,23 @@ def easyeda_case(row):
     return str((row or {}).get("src_package_from") or "").strip().lower() == "easyeda"
 
 
+def _search_refuses(row, built):
+    """True when the part search's listing of this very part says it is not the plain part the land is for: its case
+    text was refused ('1206 (3216 Metric), 4 PC Pad'; never the same as a listing with no case text, whose description
+    may name the size), or its description is an array's, a 4-terminal resistor's, a feed-through capacitor's, a
+    two-colour LED's while the land has two pads (audit 2026-12-21, P15). Then nothing else confirms the land."""
+    from . import stdparts as SP
+    return bool(str((row or {}).get("src_package_refused") or "").strip()) or \
+        SP.not_two_ends((row or {}).get("src_description"), built)
+
+
 def _search_confirms(row, built, diode, kind):
     """True when a part search's listing of this very part names the land built: the land its case and device
     package give (case_or_device_land, as the sources read them; a device package naming another land than the
     case gives none), or, when the listing has no package field, a description that names it (_names_built). A
-    listing several makers share is not this part's."""
+    listing several makers share is not this part's, and one that refuses the plain land confirms nothing."""
     from . import stdparts as SP
-    if not row or row.get("src_several") or easyeda_case(row):
+    if not row or row.get("src_several") or easyeda_case(row) or _search_refuses(row, built):
         return False
     case, device = str(row.get("src_package") or "").strip(), str(row.get("src_package_device") or "").strip()
     if case or device:
@@ -1414,8 +1424,11 @@ def _mpn_names_package(st, item, ln, row, built, diode, kind):
     """True when the part number's own code names the land built: a chip size its maker's rule reads (RC0603...,
     LTST-C193...; only a maker the line or the part search names, review 2026-12-06), a thermistor / varistor
     series' size on a line of that kind, a tantalum case, an IC maker's ordering code whose package is the land
-    built (TI 'DR' on a SOIC land, never on SOT-23-8)."""
+    built (TI 'DR' on a SOIC land, never on SOT-23-8). Its size code says nothing of the terminals, so not when the
+    part search refuses the plain land (_search_refuses)."""
     from . import stdparts as SP, mpn_decode as MD
+    if _search_refuses(row, built):
+        return False
     par = _par(item)
     mpn = par.get("Manufacturer Part Number", "")
     makers = [m for m in dict.fromkeys(str(m or "").strip() for m in (ln.get("manufacturer"), (row or {}).get("src_manufacturer"),
@@ -2986,12 +2999,14 @@ class Run:
     @staticmethod
     def case_from_search(st, item, ln, row, easyeda_ok=False):
         """The part search's case text for this exact MPN, when the BOM says nothing of the package itself (no footprint,
-        no package or chip size in the description: then the two could disagree) and the MPN is not sold by several
-        makers the BOM does not pick between (a clone's case is not this part's) -> text or ''."""
+        no package or chip size in the description: then the two could disagree), the MPN is not sold by several
+        makers the BOM does not pick between (a clone's case is not this part's) and the listing does not say the part
+        has more than the two ends its size has pads for (_search_refuses) -> text or ''."""
         from . import stdparts as SP
         from .kicad_index import PKG_RE
         case = SP.case_text(row.get("src_package"))
-        if not case or row.get("src_several") or (easyeda_case(row) and not easyeda_ok):
+        if not case or row.get("src_several") or (easyeda_case(row) and not easyeda_ok) \
+                or _search_refuses(row, case_land(case, "R") or ""):      # an array's size names no two-pad land
             return ""
         if any(str(x or "").strip() for x in (ln.get("footprint"), item["footprint"].get("kicad"), st.get("hint_fp"))):
             return ""
