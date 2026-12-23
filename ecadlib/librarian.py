@@ -2223,6 +2223,8 @@ class Run:
             v = {"status": "failed", "why": [f"{type(e).__name__}: {str(e)[:120]}"]}
         what, said = KL.judge_read(v, bool(st.get("pads_listed"))) if read else KL.judge(v, land)
         st["land_check"] = {"result": what, "status": v.get("status"), "why": said}
+        if v.get("owed"):                            # a price comes first (ai_cost.quote): datasheet.fill_plan asks then
+            st["land_check"]["owed"], st["bom_line"] = True, [ln, row]
         st["tried"].append(f"{'datasheet' if read else 'kicad'}: {said}")
         if what == KL.HELD:
             st["verify"].append(said)
@@ -2246,9 +2248,11 @@ class Run:
                 return none(str(e)[:120])
         rd = self.reader
         from . import drawing_read as DRD
-        if job is None and getattr(rd, "assistant", None) is None and (getattr(rd, "estimate_only", False) or not
-                getattr(rd, "key", None)) and not DRD.saved_look(rd, mpn):      # (a read's PDF is here: the look says itself)
-            return none("no AI key to read the drawing with")
+        if job is None and getattr(rd, "assistant", None) is None and not DRD.saved_look(rd, mpn):   # (a read's PDF is here:
+            if not getattr(rd, "key", None):                                                          # the look says itself)
+                return dict(none("no AI key to read the drawing with"), owed=True)
+            if getattr(rd, "estimate_only", False):
+                return dict(none("an AI look at its datasheet costs money and waits for your yes"), owed=True)
         if job is not None:                           # never the name the read took: a wrong one would pick the same drawing
             return rd.drawings(job, job.get("package"))
         data, _ = self.datasheet_pdf(item, ln, row, st, mpn)
@@ -3973,12 +3977,26 @@ class Run:
         a yes or a no, while a part whose read finds the cost cap used up has nothing at all (audit 2026-12-22: the looks at 10
         KiCad chips left no money for the one part to read). They take what the cap has left."""
         from contextlib import nullcontext
+        self.say_looks_cost()
         while self.looks_after:
             st, item, ln, row = self.looks_after[0]
             with record.part(st["name"]) if record is not None else nullcontext():
                 self.kicad_land_drawn(st, item, ln, row)
             self._more_inputs(st, record)
             self.looks_after.pop(0)
+
+    def say_looks_cost(self):
+        """What the looks at KiCad's footprints can cost, said before the first is sent: they are paid, though the parts
+        themselves came free from the library."""
+        from . import ai_cost as AC, drawing_read as DRD
+        rd = self.reader
+        if self.drawing_check_off() or rd is None or not getattr(rd, "key", None) or getattr(rd, "assistant", None) is not None \
+                or getattr(rd, "estimate_only", False) or not hasattr(self, "log"):
+            return
+        names = [st["name"] for st, item, _, _ in self.looks_after
+                 if not DRD.saved_look(rd, str(_par(item).get("Manufacturer Part Number") or "").strip())]
+        if names:
+            self.log(f"  {AC.looks_text(names, getattr(rd, 'model', None), self.rules)} The cost cap holds for them too.")
 
     @staticmethod
     def _more_inputs(st, record):
@@ -6757,6 +6775,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             # review 2026-12-06 (R3): the fingerprint leaves out the cells only the clash holds read (description,
             # manufacturer, the part search's row), so a ready part stays as built; the holds are asked again
             line_clashes(st, it, ln, row, passive_kind(it, ln, str(row.get("src_description") or "")), rerun=True)
+            if (st.get("land_check") or {}).get("owed"):  # finished but for the look: no key was set, or only its price was asked
+                r.looks_after.append((st, it, ln, row))
         else:
             todo.append((it, ln, row, fpr))
     redone = [old[it["name"]] for it, *_ in todo if it["name"] in old]
@@ -6812,6 +6832,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     except BaseException:                      # stopped: the parts not looked at yet are not finished
         save_state()
         raise
+    if reader is not None and getattr(reader, "estimate_only", False):   # what a price is due for, beside the reads
+        reader.last_estimate = D.add_looks(dict(reader.last_estimate or {}), D.owed_looks(state), rules)
     for it, *_ in todo:                        # how many runs in a row the API gave the second read no answer
         got = state[it["name"]].get("second_read")
         if got and it["name"] in unanswered and not (refresh is not None and (not refresh or it["name"] in refresh)):

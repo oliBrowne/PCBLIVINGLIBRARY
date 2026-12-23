@@ -8702,8 +8702,9 @@ class _Advance:
 
 def format_estimate(est):
     usd = lambda v: f"${v:.2f}" if v is not None else "n/a"
+    looks = [f"  not in these figures: {est['looks_text']}"] if est.get("looks_text") else []
     if not est.get("rows"):
-        return "datasheet estimate: nothing to read (no part needs a datasheet read); $0.00"
+        return "\n".join(["datasheet estimate: nothing to read (no part needs a datasheet read); $0.00", *looks])
     lines = [f"datasheet estimate: {est['parts']} parts, {est['model']}, {est['mode']}, {est['prices']}",
              f"  input {est['input_tokens']:,} tokens ({'counted by count_tokens' if est['exact_input'] else 'rough: not counted, pages x ' + str(PAGE_TOKENS)});"
              f" expected {usd(est['usd'])}, at most {usd(est['usd_max'])} (every answer at max_tokens, plus a fallback re-run on synchronous calls)"]
@@ -8716,7 +8717,7 @@ def format_estimate(est):
         lines.append(f"  if every part also took every further step of its route (more pages, next model): at most {usd(est['usd_max_route'])}")
     lines += [f"  {r['part']:<28} {r['input_tokens']:>9,} in  {usd(r['usd']):>8}  {r.get('model') or est['model']}"
               + (f", {r['pages_sent']}/{r['pages_total']} pages" if r.get("pages_sent") else "") + f"  ({r['how']})" for r in est["rows"]]
-    return "\n".join(lines)
+    return "\n".join(lines + looks)
 
 
 # ---------------------------------------------------------------- whole BOM / plan in one batch
@@ -8735,6 +8736,21 @@ def open_parts(plan_f, items, state, parts=None):
 def _plan_line(it):
     par = {p["name"]: p["value"] for p in it.get("parameters", [])}
     return {"datasheet": par.get("Datasheet", ""), "lcsc": lcsc_number(it) or ""}, par.get("Manufacturer Part Number", "")
+
+
+def owed_looks(state, parts=None):
+    """Names of the finished parts whose KiCad footprint is not yet compared with the maker's drawing, because the AI look
+    costs money (librarian.kicad_land_drawn)."""
+    return [n for n, st in state.items() if isinstance(st, dict) and (st.get("land_check") or {}).get("owed") and st.get("bom_line")
+            and (not parts or n in parts)]
+
+
+def add_looks(est, names, rules=None):
+    """The looks due at KiCad's footprints (owed_looks), named and priced beside an estimate of the reads."""
+    from . import ai_cost as AC
+    if names and str(settings(rules).get("pad_drawing_check") or "auto") != "off":
+        est.update(looks=names, looks_text=AC.looks_text(names, est.get("model"), rules))
+    return est
 
 
 def estimate_plan(plan, reader, parts=None):
@@ -8756,7 +8772,8 @@ def estimate_plan(plan, reader, parts=None):
     est = reader.estimate([j for j in jobs if not reader.results.get(j["key"])])
     est["cached"] = [j["name"] for j in jobs if reader.results.get(j["key"])]
     est["skipped"] = skipped
-    return est
+    names = {it.get("name") for it in items}
+    return add_looks(est, [n for n in owed_looks(state, parts) if n in names], reader.rules)
 
 
 def finish_filled(r, st, it):
@@ -8817,6 +8834,14 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
     r.flush_datasheets(log)
     for it, st, _ in todo:                            # what a run checks once a part has both halves (review 2026-12-23: a
         finish_filled(r, st, it)                      # part read here was released with none of it asked)
+    owed, read = set(owed_looks(state, parts)), {it["name"] for it, _, _ in todo}
+    for it in items:                                  # KiCad's footprints whose look had its price said first (ai_cost.quote)
+        if it["name"] in owed - read:
+            st = state[it["name"]]
+            ln, row = st.pop("bom_line")
+            r.looks_after.append((st, it, ln, row))
+            todo.append((it, st, ln))
+    r.log = log
     r.land_looks()
     for it, st, ln in todo:
         L.apply_state(it, st, ln)
@@ -8909,6 +8934,8 @@ def batch_main(argv, estimate=False):
         print(f"{ap.prog}: {e}", file=sys.stderr)
         return 1
     if rd.last_estimate and rd.estimate_only:
+        if rd.last_estimate.get("looks_text"):        # (the reads were priced when their batch would have gone out)
+            print(f"  {rd.last_estimate['looks_text']}")
         return 0
     held = sum(i.get("status") == "held" for i in items)
     print(f"{len(items)} parts: {len(items) - held} ready, {held} held -> {out / 'plan.json'}; review {out / 'review.md'}"

@@ -127,6 +127,57 @@ def test_the_price_counts_the_look():
     assert q(cross_check="off")["usd"] is None
 
 
+def _reader(d, http, key="sk-test", **k):
+    return D.Reader(d / "out", d / "cache", key=key, http=http, batch=False, sleep=lambda s: None, log=lambda *a: None, **k)
+
+
+def _chip(d, monkeypatch, key="sk-test", **k):
+    """A run over one chip KiCad has, with no look bought. -> (items, looks asked for later, http)."""
+    asked = []
+    monkeypatch.setattr(D.Reader, "drawings", lambda self, job, package=None: (asked.append(job["part"]), dict(NOTHING, lands=[], outlines=[]))[1])
+    url = "https://example.com/ds1.pdf"
+    http = TB.PdfHTTP({url: TB.PDF}, syms={"Lib:ACM100": TL.ksym("ACM100", [str(n) for n in range(1, 9)], "U",
+                                                                 "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", datasheet=url)})
+    bom = "\n".join(CHIPS.splitlines()[:2]) + "\n"
+    items, _ = TL.run(d, http=http, bom=bom, sources=["kicad", "standard", "datasheet"], reader=_reader(d, http, key, **k))
+    return items, asked, http, bom
+
+
+@lite
+def test_a_look_at_a_library_part_is_priced_first_and_bought_after_the_yes(tmp_path, monkeypatch):
+    """The page, Altium and KiCad ask the price first: such a part was never looked at there, and a key was said to be missing."""
+    items, asked, http, _ = _chip(tmp_path, monkeypatch, estimate=True)
+    why = items["ACM100"]["librarian"]["land_check"]["why"]
+    assert not asked and "waits for your yes" in why and items["ACM100"]["status"] == "ready", why
+    est = D.estimate_plan(tmp_path / "out" / "plan.json", _reader(tmp_path, http, estimate=True))
+    q = AC.quote(est, {})
+    assert q["looks"] == q["names"] == ["ACM100"] and q["parts"] == 1 and .02 < q["usd"] < .3 and q["usd_max"] < 2, q
+    assert "1 KiCad footprint can be compared with the maker's drawing by AI" in q["text"] and "read" not in q["text"], q["text"]
+    assert "1 KiCad footprint is compared" in D.format_estimate(est) and not asked
+    assert AC.quote(est, {}, key_set=False) is None                  # no key: nobody is asked for one for a finished part
+    it = D.fill_plan(tmp_path / "out" / "plan.json", _reader(tmp_path, http), rules={}, log=RR.QUIET)[0]
+    assert asked == ["ACM100"] and "neither the maker's land" in it["librarian"]["land_check"]["why"], it["librarian"]["land_check"]
+    assert AC.quote(D.estimate_plan(tmp_path / "out" / "plan.json", _reader(tmp_path, http, estimate=True)), {}) is None    # once
+
+
+@lite
+def test_a_wrong_library_part_is_held_after_the_yes(tmp_path, monkeypatch):
+    _, _, http, _ = _chip(tmp_path, monkeypatch, estimate=True)
+    monkeypatch.setattr(KL, "judge", lambda v, land: (KL.HELD, "footprint: a lead stands off its pad"))
+    it = D.fill_plan(tmp_path / "out" / "plan.json", _reader(tmp_path, http), rules={}, log=RR.QUIET)[0]
+    assert it["status"] == "held" and "a lead stands off its pad" in str(it["hold_reasons"]), it["hold_reasons"]
+
+
+@lite
+def test_a_run_says_what_the_looks_cost_before_the_first_and_looks_when_a_key_came_later(tmp_path, monkeypatch):
+    items, asked, http, bom = _chip(tmp_path, monkeypatch, key=None)
+    assert not asked and "no AI key" in items["ACM100"]["librarian"]["land_check"]["why"]
+    said, order = [], []
+    monkeypatch.setattr(L.Run, "kicad_land_drawn", lambda self, st, *a: order.append(list(said)))
+    TL.run(tmp_path, http=http, bom=bom, sources=["kicad", "standard", "datasheet"], reader=_reader(tmp_path, http), log=said.append)
+    assert len(order) == 1 and any("1 KiCad footprint is compared" in m and "at most $" in m for m in order[0]), order
+
+
 @lite
 def test_a_benchmark_run_records_the_look_and_replays_it(tmp_path, monkeypatch):
     from ecadlib import pdf_render as PR

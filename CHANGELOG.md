@@ -105,8 +105,11 @@ a minor release may change command-line options and file formats.
     gets the checks a normal run ends with (a package only the BOM names, clashes with the BOM line, KiCad's symbol
     against the pin table); until now it was released without them. A plan made by an older version is held until you
     run the BOM again; the paid read is kept.
-  - KiCad's footprints are looked up after every part has been read, with what the cost cap has left. The price shown
-    before the reads counts the looks at the parts they build.
+  - With an AI key set, a part whose footprint comes from KiCad's library is no longer free: one paid look compares it
+    with the maker's drawing. The page, Altium, KiCad and `ecadlib datasheet estimate` show the price of these looks
+    first and buy them only after your yes; `ecadlib librarian` prints it before the first look and keeps to the cost cap.
+    They come after the parts to read, with what the cap has left. Without a key such parts are released as before,
+    with the warning.
   - `ecadlib eval run` records the look and replays it. A recording made before has none, so its parts built from a read
     are held in a replay with their PDF on hand; `pad_drawing_check = "off"` scores them as before.
   - Not covered: footprints from the built-in tables of standard packages, and leads that go through the board.
