@@ -31,6 +31,8 @@ import threading
 from pathlib import Path
 
 README = "READ_ME.md"
+COPIED = "answer.copied.json"                         # a wider read's answer.json that was the narrower read's answer
+#                                                       sent again (datasheet.Reader._ask): set aside under this name
 
 
 def root(out):
@@ -390,6 +392,16 @@ def request(base, job):
                "Where the instructions below ask for a page number or for null, schema.json wins: it has no page number "
                "and no null. Leave out a dimension the drawing does not give, write \"\" for a blank min, nom or max, "
                "and name what you could not read in unresolved.", ""]
+    elif job.get("earlier_keys") and not str(job.get("key") or "").startswith(KINDS) and isinstance(
+            prev := ((job.get("route") or {}).get("attempts") or [None])[-1], dict) and prev.get("pages") != (
+            len(job["offset"]) if isinstance(job.get("offset"), list) else "all"):   # a wider step of the part's
+        #   route (more pages), never a pin drawing read, nor the next model of a ladder on the same pages (2026-12-09)
+        md += ["## A read of more pages", "",
+               "This part was read before from fewer pages, and that answer fell short of ecadlib's checks, so more "
+               "pages are sent here. Read these pages afresh and cite every value by its page number in this sent.pdf. "
+               "The earlier answer written here again, citing a page number that is another page here, is not taken "
+               f"(it is set aside as {COPIED} and this read is asked for again). A value these pages do not print "
+               "either still stays out: that answer is taken.", ""]
     if str(job.get("key") or "").startswith("pads-"):       # ecadlib.drawing_read
         md += ["## A separate look at the drawings", "",
                "ecadlib compares the finished pads with these dimensions in code before the part is released. Copy them from "
@@ -664,7 +676,8 @@ def answered(base, state):
     """Names of the parts whose state still says they wait for one of your assistant's reads (a first read, the
     cross-check's second read or a pin drawing read) whose folder now holds answer.json: the librarian builds them
     again, so the answer is used. A part that is otherwise finished is skipped on a re-run, so the second read's
-    answer was never read (2026-12-01: answered, re-run, still "waiting for your assistant's second read")."""
+    answer was never read (2026-12-01: answered, re-run, still "waiting for your assistant's second read"). So does a
+    part whose second read was refused for its form ("answer it afresh from its pages"): its answer may be corrected."""
     b = Path(base)
     try:
         done = [p.name for p in b.iterdir() if p.is_dir() and (p / "answer.json").is_file()]
@@ -677,7 +690,7 @@ def answered(base, state):
         if not isinstance(st, dict):
             continue
         text = json.dumps({k: st.get(k) for k in ("tried", "verify", "review", "notes", "cross_check")}, default=str)
-        if "waiting for your assistant" in text and any(n in text for n in done):
+        if re.search(r"waiting for your assistant|answer it afresh from its pages", text) and any(n in text for n in done):
             out.add(name)
     return out
 
@@ -688,7 +701,9 @@ def rejected(base, state):
     a pin count the package cannot have); and the second reads not used, because the answer was the first read's copied,
     another part's or of another shape. -> [{"part", "id", "why"}], the newest answered read of each such part. The
     assistant was never told before: it saw the part held as "no symbol or footprint yet" and could not say why
-    (MCP test 2026-12-01: LMV321ILT and TP4057, both answered, both left unbuilt)."""
+    (MCP test 2026-12-01: LMV321ILT and TP4057, both answered, both left unbuilt). A part whose footprint another
+    source built is listed when its read failed (no symbol from it, or a copied answer that could not be set aside:
+    second review 2026-12-09, listed nowhere else); one that only waits for a read is waiting()'s."""
     b = Path(base)
     try:
         done = [p for p in b.iterdir() if p.is_dir() and (p / "answer.json").is_file()]
@@ -708,11 +723,11 @@ def rejected(base, state):
                 by_part[part] = (t, d.name)                            # differ from its MPN (review 2026-12-01)
     out = []
     for name, st in sorted((state or {}).items()):
-        if name not in by_part or not isinstance(st, dict) or st.get("footprint"):
+        if name not in by_part or not isinstance(st, dict):
             continue
         why = [t for t in st.get("tried") or [] if isinstance(t, str) and t.startswith(("datasheet: failed (", WAITING))]
         cc = st.get("cross_check") if isinstance(st.get("cross_check"), dict) else {}
-        if not why and cc.get("status") == "disagreed" and any(isinstance(t, str) and t.startswith(DISAGREED)
+        if not why and not st.get("footprint") and cc.get("status") == "disagreed" and any(isinstance(t, str) and t.startswith(DISAGREED)
                                                                  for t in st.get("tried") or []):
             # both reads answered and they differ: nothing is built and the part waits for a person. Without this the
             # assistant saw the part held as "no symbol or footprint yet" with no reason (MCP test 2026-12-14: SIMCom
@@ -722,7 +737,7 @@ def rejected(base, state):
                         "again: if the first read is wrong, correct the first read (this id, replace true) and a new "
                         "second read is asked; if the first read is right, leave the part held: a person settles it"})
             continue
-        if why:
+        if why and (not st.get("footprint") or why[-1].startswith("datasheet: failed (")):
             w = why[-1]
             if w.startswith(WAITING):                 # the read was asked again: why, and what it waits for
                 w = w[len("datasheet: "):]
