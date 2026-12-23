@@ -59,10 +59,8 @@ def test_the_neutrik_read_with_holes_only_is_held_unbuilt():
     assert sorted({round(p["w"], 2) for p in pads}) == [2.2, 2.6], pads
 
 
-def test_any_drill_only_pad_off_a_header_holds():
-    assert D.tht_copper_unread(terminal_block())                       # rows, but at 5.0 mm: not a header's pitch
-    assert D.tht_copper_unread(terminal_block(pitch=3.5))
-    assert D.tht_copper_unread(header(unresolved=["height_max"], package_type="custom"))   # a relay / TO-92 table
+def test_drill_only_pads_with_holes_of_more_than_one_size_hold():
+    # one printed hole for every pin is sized since 2026-12-22 (test_pads_round_a_printed_hole_1222)
     mixed = sized(xlr())
     mixed["pad_table"]["pads"][2].pop("d")                             # one pad left with its hole alone
     line = D.tht_copper_unread(mixed)
@@ -107,7 +105,7 @@ def test_a_silent_header_is_held_wherever_one_that_says_so_is():
     assert line and "mounting pad MP;" in line and "pin pads 1, 2, 3, 4, 5, 6, 7, 8 and" in line, line
 
 
-def test_a_254_mm_header_is_no_longer_sized_by_the_rule():
+def test_a_254_mm_header_is_sized_by_the_printed_hole_since_2026_12_22():
     # review 2026-12-09: KiCad's 2.54 mm pin headers have round 1.7 mm pads on 1.0 mm holes; the rule gives a
     # 1.74 x 2.0 oval, 0.3 mm off KiCad's (built wrong, said or not), where the JST 2.0 / 2.5 mm families match it
     from ecadlib import footprint_bench as FB
@@ -121,9 +119,10 @@ def test_a_254_mm_header_is_no_longer_sized_by_the_rule():
     pads = FA.table_layout(one_row)[0]
     FA.tht_pad_size(pads, 2.54)
     assert {(p["w"], p["h"]) for p in pads} == {(1.74, 2.0)}, pads     # what main built and released
-    assert D.tht_copper_unread(one_row)                                # held now, silent
+    # Oliver 2026-12-22 ("Size it and release"): built with that pad, 0.37 mm of copper at its narrowest, and a note
+    assert D.tht_copper_unread(one_row) is None and not DR.rule_sized_pads(one_row) and DR.ring_sized_pads(one_row)
     said = dict(one_row, unresolved=["height_max", "pad (annular ring) diameter not printed"])
-    assert DR.rule_sized_copper(said) == [] and DR.unread_copper(said)  # held now, said
+    assert DR.rule_sized_copper(said) and DR.unread_copper(said) == []
     assert DR.rule_sized_copper(header(pitch=2.5)) and DR.rule_sized_copper(header(pitch=2.0))
 
 

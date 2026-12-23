@@ -709,7 +709,7 @@ _NO_PAD = {"SOT23", "TSOT23", "SC70", "SC88", "SC59", "SC74", "SOT323", "SOT353"
 
 
 def _mine(package):
-    return PT.package_families(re.sub(r"-\d+EP(?![A-Za-z0-9])", "", str(p or "")) for p in package or ())
+    return PT.column_families([re.sub(r"-\d+EP(?![A-Za-z0-9])", "", str(p or "")) for p in package or ()])
 
 
 def _heads(t, k):

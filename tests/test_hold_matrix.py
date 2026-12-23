@@ -727,6 +727,7 @@ NO_ROW_YET = {
     "files.datasheet_not_pdf": "only when the API cannot fetch the link either: tests/test_datasheet_folder.py",
     "files.datasheet_refused": "only when the API cannot fetch the link either: tests/test_datasheet_downloads.py",
     "librarian.edit_left_open": "needs a footprint edit saved in the app: tests/test_audit1221_app_route.py",
+    "datasheet.no_bom_line": "needs a plan an older ecadlib made, filled by a read afterwards: tests/test_land_looks_1222.py",
     "change.bom_edited": "needs a released version from an earlier run: tests/test_audit1221_app_route.py",
     "librarian.run_holds": LATER, "librarian.run_other_files": LATER, "librarian.run_unchecked": LATER, "librarian.run_unknown": LATER,
     "librarian.read_lead_no_pad": "needs EasyEDA's land after a read: tests/test_easyeda_read_pins_1208.py",

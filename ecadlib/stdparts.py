@@ -163,7 +163,8 @@ MULTI_WORD = re.compile(
     r"(?:bi|tri|dual|two|three|multi|full|[2-9])[ _-]?colou?rs?(?:ed)?)(?![a-z])"
     r"|(?<![\d.A-Za-z])(?:[3-9]|three|four|five|six|eight)[ _-]?"
     r"(?:terminals?|term|pins?|pads?|leads?|elements?|res(?:istors?)?|caps?|ch(?:annels?)?|wires?)(?![a-z0-9])"
-    r"|(?<![\d.A-Za-z])4[ _-]?T(?![a-z0-9])"            # a 4-terminal sense resistor ('5T' is an air coil's turns)
+    r"|(?<![\d.A-Za-z])(?<![ -]3/)4[ _-]?T(?![a-z0-9])"   # a 4-terminal sense resistor ('5T' is an air coil's turns),
+    #                                                      not the lamp size 'T-1 3/4 T/H' ('4T/SMD', '1206/4T' are)
     r"|(?<![\d.A-Za-z])[2-9][ _-]?(?:lines?|LN|circuits?|windings?|in[ _-]?1)(?![a-z0-9])"
     # 8P4R / 4R8P (pins and resistors of an array), 'x4', '4x10k', '4x100nF', '4x0603': a count of elements, where a
     # body size ('2x1.25mm') is two lengths
@@ -2269,6 +2270,42 @@ def not_plain_land(text, name):
         return form.lower()
     n = leads_tab_clash(text, name)
     return f"{n} leads beside the tab" if n and n > len(_tab_entry(name)[1]) else None
+
+
+_TO92 = re.compile(r"(?i)\bTO-?(?:92|226)")
+_LONG_NAME = re.compile(r"(?i)long\s*body|\bTO-?92\s*-?(?:MOD|LM?|S?TM)\b|\bLSTM\b")
+_FORM_NAME = re.compile(r"(?i)\b(?:pre-?)?(?:formed|bent|kinked|staggered|offset|cropped)\b|\blead[- ]?form(?:ed|ing)?\b")
+
+
+def not_the_form_read(text, name, pads):
+    """not_plain_land() for a land built from a datasheet read, whose sheet may draw a part's straight and its formed leads:
+    what the listing's own case text says that neither the land's pads ([(number, x, y ...)], librarian.land_holes) nor the
+    name the read gave its package show, or None. Formed leads stand in two rows, or 2.5 mm apart on a TO-92 whose straight
+    ones stand 1.27; a TO-92's pads settle it whatever its name says, another package's name may say it too. Flat leads are
+    a package of their own. Every form named has to be answered ('TO-92-3 Long Body (Formed Leads)')."""
+    t, name = str(text or ""), str(name or "").replace("_", " ")
+    if re.search(r"(?i)long\s*body", t) and not _LONG_NAME.search(name):
+        return "long body"
+    formed = _FORM_NAME.search(t)
+    if formed:
+        at = [sorted({round(p[k], 2) for p in pads}) for k in (1, 2)]
+        rows = [[v for i, v in enumerate(a) if not i or v - a[i - 1] > 0.3] for a in at]
+        line = max(rows, key=len)
+        wide = _TO92.search(t) and len(line) > 1 and min(b - a for a, b in zip(line, line[1:])) >= 2.2
+        said = not _TO92.search(t) and _FORM_NAME.search(name) and not re.search(r"(?i)\bstraight\b", name)
+        if not (min(map(len, rows)) > 1 or wide or said):
+            return formed.group(0).lower()
+    m = CASE_LEADS_TAB.search(t)
+    return f"{m.group(1)} leads beside the tab" if m and pads and int(m.group(1)) > _lead_places(pads) + 1 else None    # (one may be cut)
+
+
+def _lead_places(pads):
+    """How many pads stand in the row of leads beside a tab, whatever their numbers (seven leads read as three nets), the
+    tab's own pieces and thermal vias left out."""
+    size = lambda p: (round(p[3], 2), round(p[4], 2))
+    tab = size(max(pads, key=lambda p: p[3] * p[4]))
+    leads = [p for p in pads if size(p) != tab and not p[6]]
+    return max((sum(abs(q[k] - p[k]) < 0.6 for q in leads) for k in (1, 2) for p in leads), default=len(pads))
 
 
 def leads_tab_clash(text, name):

@@ -1052,9 +1052,12 @@ def test_read_confirmed_takes_a_plain_symbol_only_after_its_own_holds(monkeypatc
 def test_put_datasheet_hands_the_plain_symbol_to_the_release_check():
     import inspect
     src = inspect.getsource(L.Run.put_datasheet)
-    call = "self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None"
+    src = " ".join(src.split())
+    call = ('(self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE or '
+            'CC.none_named((res.get("cross_check") or {}).get("checks")) else None')
     assert call in src and src.index("self.series_land_agrees(st, res, job)") < src.index(call), \
-        "put_datasheet must pass plain_symbol to read_confirmed, after the series land check, only while switched on"
+        "put_datasheet must pass plain_symbol to read_confirmed, after the series land check, only while switched on " \
+        "or when an agreeing second read found no printed names either (12-22)"
 
 
 @lite

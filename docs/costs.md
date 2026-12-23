@@ -3,10 +3,11 @@
 ecadlib is free and open source. The AI features use **your own API key** (or a model on your own computer),
 so you pay your model provider for what you use, and nothing to this project.
 
-Most parts never touch a model. KiCad library parts, EasyEDA parts and standard packages (resistors, capacitors,
-SOIC, QFN and the like) are found or built for free, and so are lifecycle, stock and KiCad upstream checks. A model
-is used only to **read a datasheet** for a part nothing else covers, and for the optional **visual check** that
-compares our footprint and symbol with the datasheet drawing.
+Most parts are found or built for free: KiCad library parts, EasyEDA parts and standard packages (resistors, capacitors,
+SOIC, QFN and the like), and so are lifecycle, stock and KiCad upstream checks. A model is used for three things: to
+**read a datasheet** for a part nothing else covers, for one **look at the maker's pad drawing** when a part was built
+from a read or uses a footprint from KiCad's library, and for the optional **visual check** that compares our footprint
+and symbol with the datasheet drawing. Without a key KiCad library parts stay free, and are not compared.
 
 ## Estimated cost per job
 
@@ -34,6 +35,10 @@ are not measured bills.
 
 - **Datasheet read:** about 27,770 tokens in (6 picked datasheet pages, the prompt and the output format)
   and about 6,000 tokens out. On Claude a synchronous read bills its input as a prompt-cache write (1.25x).
+- **Look at the pad drawing:** about $0.086 with Claude Opus 5.5, **not in the BOM and library columns**. One for each part
+  read, and one for each part with a footprint from KiCad's library, except chip resistors and capacitors. In our test
+  list of 998 parts, 248 parts with a KiCad footprint would get one. `ecadlib datasheet estimate BOM` prices them for your
+  BOM; `pad_drawing_check = "off"` under `[datasheet]` turns them off.
 - **Read as batch:** Claude's Message Batches API is half price. ecadlib sends a whole BOM as one batch
   (`ecadlib datasheet batch BOM`). Other providers are called one request at a time.
 - **Visual check:** about 39,728 tokens in (8 images) and 3,000 out. It needs a model that reads images

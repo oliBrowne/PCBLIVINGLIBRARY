@@ -375,6 +375,8 @@ TOOLS = [
                     "it to the user before ai_read. With no key, or to pay nothing, use assistant_reads instead.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},
+                                    "looks": {"type": "boolean", "description": "also compare KiCad's own footprints with the maker's "
+                                              "drawing (paid; default: the user's setting)"},
                                     "parts": {"type": "array", "items": {"type": "string"}, "description": "only these parts"}}}},
     {"name": "ai_read",
      "description": "Read the datasheets ai_quote priced, after the user agreed to that cost: builds the parts, marks them "
@@ -384,6 +386,8 @@ TOOLS = [
                     "user's own cap the call asks them on the ecadlib page. May come back as a job.",
      "inputSchema": {"type": "object", "required": ["bom", "approved_usd"],
                      "properties": {"bom": {"type": "string"},
+                                    "looks": {"type": "boolean", "description": "also compare KiCad's own footprints with the maker's "
+                                              "drawing (paid; default: the user's setting), as in the quote"},
                                     "approved_usd": {"type": "number", "description": "USD the user approved"},
                                     "over_limit_ok": {"type": "boolean", "description": "the user agreed to go over their limit"},
                                     "price_unknown_ok": {"type": "boolean",
@@ -953,14 +957,15 @@ def call_tool(ws, name, args, progress=None):
             r.pop("log", None)
             return _slim_review(r)
         if name == "ai_quote":
-            q = ws.ai_quote(args["bom"], args.get("parts") or None) or {
+            q = ws.ai_quote(args["bom"], args.get("parts") or None, args["looks"] if isinstance(args.get("looks"), bool) else None) or {
                 "parts": 0, "text": "no part of this plan needs a datasheet read"}
             if q.get("parts"):
                 q["free"] = "assistant_reads: you read these datasheets yourself, nothing billed"
             return q
         if name == "ai_read":
             r = ws.ai_read(args["bom"], args["approved_usd"], args.get("over_limit_ok") is True,
-                           args.get("price_unknown_ok") is True, args.get("parts") or None, progress)
+                           args.get("price_unknown_ok") is True, args.get("parts") or None, progress,
+                           args["looks"] if isinstance(args.get("looks"), bool) else None)
             r.pop("log", None)
             return r
         if name == "assistant_reads":

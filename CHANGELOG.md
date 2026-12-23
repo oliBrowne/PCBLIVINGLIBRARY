@@ -116,8 +116,31 @@ a minor release may change command-line options and file formats.
   - A read whose pads were the only open question is released when the drawing says it is this part's and gives exactly
     those pads.
   - It costs one more AI look for each such part. `pad_drawing_check = "off"` under `[datasheet]` turns it off.
-  - Not covered: footprints from the built-in tables of standard packages, leads that go through the board, and which
-    pin is on which pad.
+  - The look also says whether every pad of the maker's land is a plain rectangle or circle. A land with a cut-out, a notch
+    or a cut corner is not taken as proof for plain pads of the same size.
+  - The look also copies the pad numbers the drawings print. Pads built from a read wait when a printed number sits on
+    another pad, and pads a read listed one by one also wait when the drawing prints too few numbers to check them.
+  - Two rows of pads that stand shifted along each other are no longer proved by the leads alone: each row was only
+    compared about its own middle. Where a row lacks a pin, only the maker's land drawing proves
+    the pads: no printed number says which place is empty.
+  - A thermal pad the maker draws in several pieces of copper is not one solid pad: a part whose footprint has another
+    number of pieces is held, KiCad's footprints too. The nine squares of KiCad's own ESP32 modules count as one pad now.
+  - The looks at KiCad's own footprints can be left out: a box beside the price on the ecadlib page, `looks` over MCP, and
+    `pad_drawing_check = "reads"` as the default for every run. Those parts stay ready with the note that nothing was compared.
+  - When the AI service gives no answer, or the cost cap is used up, a KiCad part stays ready with its warning and the look
+    is offered again. A module's edge terminals may have a longer pad than a lead's, so good KiCad pads are no longer held.
+  - A read you approve in the app, or send with `ecadlib datasheet batch`, needs the drawing as well. Such a part now also
+    gets the checks a normal run ends with (a package only the BOM names, clashes with the BOM line, KiCad's symbol
+    against the pin table); until now it was released without them. A plan made by an older version is held until you
+    run the BOM again; the paid read is kept.
+  - With an AI key set, a part whose footprint comes from KiCad's library is no longer free: one paid look compares it
+    with the maker's drawing. The page, Altium, KiCad and `ecadlib datasheet estimate` show the price of these looks
+    first and buy them only after your yes; `ecadlib librarian` prints it before the first look and keeps to the cost cap.
+    They come after the parts to read, with what the cap has left. Without a key such parts are released as before,
+    with the warning.
+  - `ecadlib eval run` records the look and replays it. A recording made before has none, so its parts built from a read
+    are held in a replay with their PDF on hand; `pad_drawing_check = "off"` scores them as before.
+  - Not covered: footprints from the built-in tables of standard packages, and leads that go through the board.
 
 ### Removed
 
@@ -511,6 +534,11 @@ a minor release may change command-line options and file formats.
   - a two-pin LED, diode or polarized capacitor whose footprint has no polarity mark, or whose mark or land convention
     contradicts the symbol's pins, however the datasheet spells anode and cathode;
   - a listing that says formed or bent leads, long body or flat leads, or more leads beside the tab than the land has;
+  - pads built from a datasheet read when the listing says formed leads and the read did not take that drawing (a TO-92
+    sheet draws the straight leads too), or when the listing counts more leads beside the tab than the read found;
+  - a drilled footprint for a part listed as surface mount only, and the other way round, whatever source it came from;
+  - a board connector whose listing gives another number of positions or another pitch than the footprint built;
+  - a two-lead part whose listed lead spacing is not the distance of its holes;
   - a read that mostly disagrees with its own PDF's dimension table says so, and a second read alone does not release it;
   - a common-mode choke never gets the two-pin inductor symbol;
   - a pin list or paragraphs headed for another package ("PIN FUNCTIONS (SC-70)" for a SOT-23 part), or written about a
@@ -613,6 +641,15 @@ a minor release may change command-line options and file formats.
   drawing then decides, as for any part whose text does not settle it.
 - The pinout drawing check no longer reports a difference between two names that are printed letter for letter the same
   (BCV61), and knows that SOT457 and SC-74 are one package.
+- The pinout drawing check knows KiCad's DIG_0 as the drawing's "DIG 0" and KiCad's VS+ as a line driver's V+
+  (MAX3232), reads "SOIC 208-mil" as a width and not 208 leads (Winbond, ISSI flash), reads DFN2626-10 as a DFN with 10
+  leads, and no longer takes the second read's remark that another drawing on the page is another package for a doubt.
+- A metal tab's row stands for the tab's number only when no line gives a lead that number: "P5 KS", "05 KS" and
+  "5 ks Kelvin source" now count as such a line too.
+- The same check now sees a lead's row whatever letters its name is written in ("5 Ks Kelvin source", "5 n.c. Not
+  connected", "5 Vref Reference"). A date, a heading or a value that begins with the number is still no pin.
+- V+ and VS+ are taken for one pin only when no other pin's name holds either of them ("VS+_OUT", "EN[VS+]", "VSP").
+- "D2PAK and I2PAK pictures are other packages" is no doubt about a TO-220 (STP55NF06L); on a TO-263 it still is.
 - A figure caption that runs over several lines and names two devices ("SN54AHCT125 J or W Package, SN74AHCT125 D ...")
   no longer holds the second one as another device's drawing. Nor does the caption of a neighbouring drawing with
   another number of leads ("32 TQFP" beside ATMEGA328P-PU's 28).
@@ -625,8 +662,22 @@ a minor release may change command-line options and file formats.
 - A datasheet part whose own package name picked the standard table entry it was checked against could never be
   released: no second read was asked. It is asked now, and it decides. With an API key this is one more small read for
   such a part, and for a part with the maker's land ([datasheet] cross_check = "off" makes none).
+- Two reads of a power inductor no longer disagree because one took the body with its metal ends and the other without
+  (Vishay IHLP): when the pads, the pin count and the width agree and the longer body is the one built, by 10 % at most,
+  the difference is set aside.
+- A three-lead part whose sheet prints a pitch up to 0.08 mm off the standard land's (Diodes' SOT-23, 1.83 mm for
+  1.90 mm) is no longer held as another package.
+- A maker's land that prints its outer span and the gap between the pads, and not the pad length, gives the pad length.
+- A crystal's datasheet names its series (ABM8), never one frequency (ABM8-16.000MHZ-B2-T): that no longer reads as a
+  datasheet that doesn't mention the part, when the series heads the sheet's first page. A sheet that names it further on is
+  another crystal's (ABM8G's says "low cost version of ABM8 crystal").
 - With your assistant as the reader, a part that needs only its symbol from the datasheet is released when the pinout
   drawing agrees with it, as a part that needs both already was. The agreement was thrown away before.
+- A single logic gate whose KiCad symbol leaves the gate's pins without names (only VCC and GND named) can be confirmed by the maker's
+  table with one column per package: the pins are called what the gate makes them (output Y, inputs A and B), and every one
+  must stand in this package's own column. Tri-state, inverted-input and larger gates still wait.
+- A distributor's case that lists several packages ("8-TSSOP, 8-MSOP" for a VSSOP part) no longer picks the TSSOP column of
+  a pin table that has no VSSOP column.
 - The second read's copy of the maker's land is compared with every pad built, a power package's tab and the thermal pad
   too, and with the pad numbers the drawing prints. A thermal pad of another size than the one built, or a land that
   fits only a quarter turn round where the body does not bear that out, waits for a person. A land that sizes only the
@@ -635,8 +686,25 @@ a minor release may change command-line options and file formats.
   first member's own sheet, which held the ATtiny1616 and ATtiny1617.
 - Two agreeing reads no longer release a footprint when the BOM, the part search or the maker's ordering code names
   another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
+- A library built before chokes and arrays had their own symbol file: such a released part keeps the shared one and its
+  name, unless another part uses the same file. Those are built again, and a released one changes only once you approve it.
+  A choke with no Value shows its part number on the schematic.
+- "T-1 3/4 T/H" in an LED's description is a lamp size, not four terminals.
 - A part built while the API failed on its second read is asked again on the next runs (five at most, then with
   `--refresh`). It counted as finished before and waited for a person for good.
+- A KiCad connector whose contacts are named, not numbered (a 3.5 mm jack's T, TN, S; a 6-pin USB-C's A5, A9, A12, B5,
+  B9, B12) is no longer held for "no pad numbered 1" when its symbol's pins are the same names, pad for pad; a datasheet
+  read of the 6-pin USB-C power receptacle (A5, A9, A12, B5, B9, B12) likewise. A jack with no symbol, a numbered
+  part missing its pad 1 and a bump grid without A1 still hold.
+- A castellated module on a 1.1 mm pitch (LCC-18, no exposed pad) may have 0.8 mm terminals: the 0.75 mm cap on a lead's
+  width is for fine pitches and keeps its place on a 1.27 mm WSON.
+- A through-hole part whose drawing prints the hole and no pad size (terminal blocks, board-mount headers, test points)
+  is now built and can be released without a person: the maker's hole is kept, 0.5 mm of copper goes round it (less, never
+  under 0.3 mm, where pins stand close), and a note says so. It needs a second read that agrees on the place and size of
+  every hole and on the side the housing stands on. KiCad draws bigger pads on some of these parts. Holes of more than
+  one size, slots, lugs and pegs still wait, and so does a drawing with a recommended land.
+- A plain connector or a one-pin test point whose pins have numbers and no names is no longer held for its pin names when
+  the second read of the datasheet found no names either.
 - Windows: a key or sign-in stored in the same moment the setup page read the key file could fail to be stored, or be
   taken as missing. Both now try again.
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
