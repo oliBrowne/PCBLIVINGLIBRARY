@@ -77,6 +77,7 @@ SETTINGS = {"model": MODEL, "effort": "high", "api_key_env": "ANTHROPIC_API_KEY"
             "zoom_drawings": False,                         # close-ups of the drawing pages: zoom_blocks()
             "cross_check": "auto", "cross_check_model": "",  # second source before a footprint is accepted: ecadlib.crosscheck
             "agreeing_reads": "release",          # your assistant's two agreeing reads: release, flagged | hold (crosscheck)
+            "second_model": "", "second_release": "show",   # a held read, read whole again by another model (two_reads)
             "pin_drawing_check": "auto",          # a pinout drawn as a picture: ecadlib.pin_drawing
             "pad_drawing_check": "auto",          # finished pads against the maker's drawing: ecadlib.drawing_check
             "folder": "",                                   # PDFs a person downloaded, <MPN>.pdf: tried before any link
@@ -8150,9 +8151,9 @@ class Reader:
             self._texts[digest] = DR.page_texts(data)
         return self._texts[digest]
 
-    def _at(self, base, rung, level):
-        """The request for one step of a part's route: model = ladder[rung], pages = levels[level]."""
-        model, lv = self.router.ladder[rung], base["levels"][level]
+    def _at(self, base, rung, level, model=None):
+        """The request for one step of a part's route: model = ladder[rung] (or the one given), pages = levels[level]."""
+        model, lv = model or self.router.ladder[rung], base["levels"][level]
         prov = dict(base["base_prov"])
         cut = None
         if base["data"] is not None and isinstance(lv, list):
@@ -8419,6 +8420,61 @@ class Reader:
             e.read_groups = read_pin_groups(res)      # them (librarian.easyeda_land), the read itself is not built
             raise e
         return res
+
+    def second_opinion(self, job, res, strict=False):
+        """The same pages read whole by [datasheet] second_model, against this read (ecadlib.two_reads) -> its verdict
+        {status, why, model, land: this read's own, package: the standard one both name}, or None when no second model is set. One request a part, cached like any answer and held
+        to max_cost_usd. Never sent by your assistant's reads: nothing shows which model answered."""
+        from . import pin_text as PT, two_reads as TR
+        model = str(self.cfg.get("second_model") or "").strip()
+        if not model or self.assistant is not None or (res.get("sidecar") or {}).get("via") == "assistant":
+            return None
+        out = lambda why: {"status": "unchecked", "why": [why], "model": model}
+        side = res.get("sidecar") or {}
+        first = str(side.get("model_served") or side.get("model") or "")
+        if TR.model_id(first) == TR.model_id(model):
+            return out(f"the first read is by {model} already")
+        if side.get("pinout_file"):
+            return out("the pins came from the maker's pin-out file, which a read of the datasheet does not check")
+        route, j = side.get("route") or {}, {}
+        try:
+            j = self._at(job, route.get("rung", job["rung"]), route.get("level", job["level"]), model)
+            j.pop("rung")                             # one request, no route of its own: no wider pages, no other model
+            rec = self.results.get(j["key"])
+            if rec is None:
+                if self.offline or self.estimate_only or getattr(self, "cached_only", False) or not self._can_send(model):
+                    return out("no second read: nothing is sent in this run, and none is saved")
+                self._guard_cost([dict(j, sync=True)])
+                with logging_to(self.log_file, self.say):
+                    msg = self._ask(j)
+                rec = self._store(j, msg, "sync")
+            got = process(parse_message(rec["message"]), j["part"], j["url"], model, j["offset"], rec["message"],
+                          facts=j.get("facts"), tables=j.get("tables"), package=j.get("bom_package", j.get("package")))
+            active_low_from_pdf(got, j)
+        except (DatasheetError, KeyError) as e:       # KeyError: a job with no route (a PDF sent as a link)
+            if getattr(e, "api_message", None) is None and not getattr(e, "maybe_billed", False):
+                self._release(j.get("key"))
+            return out(f"no second read: {str(e)[:200]}")
+        served = str((rec["message"] or {}).get("model") or model)
+        if TR.model_id(served) == TR.model_id(first):   # (a declined request is answered by a fallback model)
+            return out(f"the second read was answered by {served}, the first read's model")
+        sent = j["offset"] if isinstance(j.get("offset"), list) else None      # the pages both read: another page's numbers prove nothing
+        pages = {n: t for n, t in PT.page_texts(job.get("data") or b"", limit=400).items() if not sent or n in sent}
+        a = TR.of_result(res, first, pages)
+        from . import stdparts as SP
+        known = list(side.get("package_from_pdf") or [])
+        std = {SP.identify(r["spec"], known[0] if len(known) == 1 else None)[0] for r in (res, got)}
+        return dict(TR.judge(a, TR.of_result(got, served, pages), strict), model=served, land=a["land"],
+                    package=std.pop() if len(std) == 1 else None)
+
+    def _can_send(self, model):
+        """A key is there for this model's endpoint (the Claude key for a Claude model), as _send_fn takes it."""
+        from . import llm as LL
+        ep = self.info(model)["ep"]
+        if ep["provider"] == "anthropic" and ep.get("preset") != "bedrock" and self.ep["provider"] == "anthropic" \
+                and self.ep.get("preset") != "bedrock":
+            return bool(self.key)
+        return bool(LL.key_for(ep))
 
     def check_message(self, job, model, headers, body, key, pages_sent=None):
         """The answer to a cross-check's second read (ecadlib.crosscheck): from the result cache, else one request

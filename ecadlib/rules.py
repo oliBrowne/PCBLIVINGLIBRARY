@@ -84,7 +84,7 @@ DEFAULTS = {
                   "pad_drawing_check": "auto",
                   # your assistant's own two reads agree (MCP, no key): release the part, flagged as not checked by a
                   # person (Oliver 2026-12-12), or hold it for your look as before
-                  "agreeing_reads": "release",
+                  "agreeing_reads": "release", "second_model": "", "second_release": "show",
                   # a folder of datasheet PDFs a person downloaded (<MPN>.pdf), tried before any link: for makers' sites
                   # that refuse downloads from scripts
                   "folder": "",
@@ -541,6 +541,12 @@ def validate(raw, where="ecadlib.toml"):
     if "agreeing_reads" in ds and ds["agreeing_reads"] not in ("release", "hold"):
         _err(where, "datasheet.agreeing_reads", f"= {ds['agreeing_reads']!r}: must be release (two agreeing reads by "
                                                 "your assistant release the part, flagged) or hold (wait for your look)")
+    if "second_release" in ds and ds["second_release"] not in ("show", "release"):
+        _err(where, "datasheet.second_release", f"= {ds['second_release']!r}: must be show (say whether the second model "
+                                                "built the same part) or release (release the part when it did)")
+    if ds.get("second_model") and not _LL.MODEL_RE.fullmatch(str(ds["second_model"])):
+        _err(where, "datasheet.second_model", f"= {ds['second_model']!r}: must be a model id (or endpoint:model); "
+                                              "\"\" = no second model")
     if "cross_check" in ds and ds["cross_check"] not in ("auto", "always", "off"):
         _err(where, "datasheet.cross_check", f"= {ds['cross_check']!r}: must be auto (standard table, else a second read), "
                                              "always (a second read for every part) or off")
@@ -1085,6 +1091,8 @@ HELP = {
     "datasheet.web_search_model": "model for the web search (\"\" = claude-haiku-5-5)",
     "datasheet.web_search_max_uses": "most searches per part (default 3; 0 = none)",
     "datasheet.cross_check_model": "model for the second read (\"\" = the model whose answer is checked; endpoint:model works)",
+    "datasheet.second_model": "another model that reads a held part's datasheet again, whole (\"\" = none; one more paid read for each held part)",
+    "datasheet.second_release": "show | release: when both models built the same part and neither guessed, say so (show) or release the part (release)",
     "datasheet.agreeing_reads": "release | hold: a part your assistant read twice with the same answer is released, flagged as not checked by a person (release, the default), or waits for your look (hold)",
     "datasheet.pad_drawing_check": "auto | reads (KiCad's own footprints only when you ask for it, or an assistant does within a cap you set yourself) | off: before a part is released, its finished pads are compared in code with the numbers a separate look copies from the maker's land and package drawings (ecadlib.drawing_check)",
     "datasheet.pin_drawing_check": "auto | off: a symbol whose pinout the PDF only draws is read again from pictures of the drawing and checked in code (ecadlib.pin_drawing)",

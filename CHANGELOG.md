@@ -92,6 +92,12 @@ a minor release may change command-line options and file formats.
 - The commands ecadlib prints for you to copy treat a file or folder name as one word, so a name somebody else gave a
   folder cannot run in your shell.
 
+### Added
+
+- A held part's datasheet can be read again, whole, by another model (`[datasheet] second_model`, off by default). The
+  two reads count as agreeing only when they build the same pads, holes, outline and pins, and neither says it guessed
+  something the page does not print. `second_release` decides whether that only shows next to the part or releases it.
+
 ### Changed
 
 - **The website shows what really happens.** The front page now has the numbers of the 21 December live run (81 of 110
@@ -152,7 +158,10 @@ a minor release may change command-line options and file formats.
   - The look also says whether every pad of the maker's land is a plain rectangle or circle. A land with a cut-out, a notch
     or a cut corner is not taken as proof for plain pads of the same size.
   - The look also copies the pad numbers the drawings print. Pads built from a read wait when a printed number sits on
-    another pad, and pads a read listed one by one also wait when the drawing prints too few numbers to check them.
+    another pad, and pads a read listed one by one also wait when the drawing prints too few numbers to check them. In a
+    ball grid the balls inside are settled by the letters and numbers round them, or by the labels along its sides.
+  - Where a datasheet draws one package in several sizes (a 14-pin and a 20-pin SOIC), the look gets the pages of the
+    size that is built.
   - Two rows of pads that stand shifted along each other are no longer proved by the leads alone: each row was only
     compared about its own middle. Where a row lacks a pin, only the maker's land drawing proves
     the pads: no printed number says which place is empty.
@@ -461,6 +470,13 @@ a minor release may change command-line options and file formats.
   cell, or one that may go on in the next line, uses no land. A read unsure of its own holes, pitch or housing
   confirms no land. A sibling type, another maker (KiCad's kind words such as LED, Relay or Fuse are no maker),
   a mirrored view, another pitch or hole, or two lands that fit: held as before.
+- A last letter T, R or TR counts as "the same part on a reel" only where it is one: after a package code of TI's
+  (TPS62162DSG + R), and TR after a digit or a name's own letters (LIS2MDL + TR). Until now any letter before it would do,
+  so a part went out with another package's or another pin order's drawing, without a word: the regulator AP7361C-12ER as
+  the 12E, whose pins are the other way round; BAT54AT, BAT54ST and MMBT2222AT (SOT-523) on SOT-23; LM35DT (TO-220) on
+  SO-8; TI's PCA9306DCTR on NXP's narrower PCA9306DC. These now wait for a look at the variant. In the part numbers
+  of 589 real lists and of the 1000-part list only two change, both wrong before (AP7361C-12ER, PCA9306DCTR). A number's
+  own package code is read the same way: TI's LM35DT and LM317MDT no longer say SO-8.
 - **Land check: a printed number is the gap, the span or a pad size only where the drawing's lines say so.** The check
   of a read's two-pad land against the numbers its PDF prints gave each number its role by its value, so a wrong land
   could agree (Wurth 74437346100: the 2.95 mm pad length taken for the gap). The role now comes from the drawing: the
@@ -710,7 +726,8 @@ a minor release may change command-line options and file formats.
   another number of leads ("32 TQFP" beside ATMEGA328P-PU's 28).
 - The pinout drawing check reads chips with a numbered pad in the middle (LT3652, LTC4060, LT8610): the leads are
   compared as before, and the pad only passes when the page itself says in words which net it is.
-
+- A through-hole part whose drawing shows only the holes (Würth terminal blocks) is no longer held because the shape of the
+  maker's pads is not known, or because the drawing stands for a series, when the page prints this part's own row length.
 - Pads built from the maker's recommended land are released only when something compared that land: the drawing's
   printed numbers, or the second read, which is now asked to copy the land drawing too. Before, two reads that agreed
   on the package released it, so a pad centre read at twice its value could go out (code audit of 2026-12-21).
@@ -723,6 +740,8 @@ a minor release may change command-line options and file formats.
 - A three-lead part whose sheet prints a pitch up to 0.08 mm off the standard land's (Diodes' SOT-23, 1.83 mm for
   1.90 mm) is no longer held as another package.
 - A maker's land that prints its outer span and the gap between the pads, and not the pad length, gives the pad length.
+- A pin table with a column for each package is read by its ruled lines when one of its rows runs together in the PDF's
+  text (24LC256). The text alone gave the pins no common column, and the part waited for a person.
 - A crystal's datasheet names its series (ABM8), never one frequency (ABM8-16.000MHZ-B2-T): that no longer reads as a
   datasheet that doesn't mention the part, when the series heads the sheet's first page. A sheet that names it further on is
   another crystal's (ABM8G's says "low cost version of ABM8 crystal").

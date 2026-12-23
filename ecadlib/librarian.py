@@ -126,19 +126,41 @@ PACKAGE_REEL = re.compile(r"[A-Z]{0,2}T[13]G")   # onsemi: LT1G = SOT-23 on a 7"
                                                   # case can differ from the KiCad symbol's: held unless it is known
 ONSEMI_CASE = {"LT1G": "SOT-23", "LT3G": "SOT-23", "WT1G": "SOT-323_SC-70"}   # onsemi's case + reel codes (the letter
                                                   # before T: L = SOT-23 case 318, W = SC-70 case 419)
-PACKING = ("TR", "G4", "E4")          # TI / NXP reel and lead-free codes after a package code (LM358DG4, TPS62162DSGR)
+PACKING = ("G4", "E4")                # TI's lead-free codes after a package code (LM358DG4)
+# TI's package codes at the end of KiCad's names that mpn_decode.TI_CODES (what the datasheet reader looks for) lacks
+TI_REELED = ("DCU", "DDF", "DLC", "DPV", "DPY", "DQA", "DQC", "DQX", "DSC", "DUB", "DWV", "DYA", "PAP", "PBS", "PS", "RDA",
+             "RGC", "RGV", "RHD", "RHF", "RHL", "RNN", "RQF", "RSV", "RSW", "RTA", "RTQ", "RTY", "RUA", "RUE", "RUN", "RUT",
+             "RUX", "RVC", "RVZ", "YBG", "YBJ", "YFP", "YMF", "YZD", "YZG", "YZT", "ZQE", "ZQW")
+
+
+def reel_letter(head, rest):
+    """Is `rest` (R, T or TR) written straight after the number `head` its reel, and no letter of the package's? Right
+    after a package code of TI's (TPS62162DSG + R; the lone D of an SO-8 with R only) and, for TR, after a digit or a
+    name's own letters (ST: LIS2MDL + TR, 1N4733A + TR). Elsewhere the same letter is another package or another pin
+    order: AP7361C-12ER is the 12E with its pins the other way round, BAT54AT the SOT-523 of the BAT54A, LM35DT the
+    TO-220 of the LM35D, PCA9306DCTR TI's DCT + R and not NXP's DC (audit 2026-12-23)."""
+    from .mpn_decode import TI_CODES
+    codes = {c for c in (*TI_CODES, *TI_REELED) if len(c) > 1} - {"NE", "NT"}                 # (those two are DIPs)
+    head = head.upper()
+    tail = re.search(r"[A-Z]*$", head).group(0)
+    if rest != "R" and any((tail + "T").endswith(c) for c in codes):
+        return False
+    if rest == "TR":
+        return len(tail) != 1 or tail == "D" or bool(re.fullmatch(r"1N\d{3,4}[A-D]", head))
+    return any(tail.endswith(c) for c in codes) or (rest == "R" and bool(re.search(r"\d[ABCEIMQS]{0,3}D$", head))) \
+        or bool(re.fullmatch(r"CSD\d{5}[A-Z]?\d+[A-Z]?", head))                                # TI's transistors: Q3A, Q5B
 
 
 def packing_suffix(mpn, nm, k, head=""):
     """Is the rest of the MPN after a KiCad name (nm[:k], nm the normalised MPN; head: the MPN as written up to the
-    rest) only a packing code: the same part on a reel or lead-free? R / T after package letters that follow a digit
-    (NE555D + R, TPS62162DSG + R; never LM317 + T: TO-220, never ATmega8A-P + T: -P is PDIP-28, -PT TQFP-32), TR / G4 /
-    E4, and the suffixes the duplicate check strips (-TR, /TR, -REEL7, #PBF ...). Anything else can be another variant."""
+    rest) only a packing code: the same part on a reel or lead-free? R / T / TR where they are the reel's (reel_letter;
+    never LM317 + T: TO-220, never ATmega8A-P + T: -P is PDIP-28, -PT TQFP-32), G4 / E4, and the suffixes the duplicate
+    check strips (-TR, /TR, -REEL7, #PBF ...). Anything else can be another variant."""
     from .dedupe import DEFAULT_SUFFIXES
     rest = nm[k:]
-    pkg = re.search(r"(.?)[A-Za-z]+$", head or str(mpn)[:len(str(mpn)) - len(rest)])
-    if rest in ("R", "T") and pkg and pkg.group(1).isdigit():
-        return True
+    head = head or str(mpn)[:len(str(mpn)) - len(rest)]
+    if rest in ("R", "T", "TR") and head[-1:].isalnum():
+        return reel_letter(head, rest)
     if rest in PACKING:
         return True
     return any(norm_mpn(re.sub(p, "", str(mpn), flags=re.I)) == nm[:k] for p in DEFAULT_SUFFIXES)
@@ -2418,6 +2440,7 @@ class Run:
         """One file per footprint, shared only by parts whose pads are the same (ecadlib/fp_share.py).
         model: a downloaded 3D model already placed on the footprint (easyeda_model), the part's body and height."""
         bom_name = name
+        st["land_text"] = text                            # as built, for second_model_agrees
         share = source                                    # what the footprint is: decides sharing and the KiCad licence
         own_h = model["info"].get("height") if model else height    # the part's own body: shared only with one as high
         name, pcb, same, h = FS.pick(self.written, self.models, name, text, share, st["name"], self.out, self.hashes,
@@ -5351,6 +5374,10 @@ class Run:
                                  plain=two_contacts(res, res.get("cross_check"), self.pad_numbers(st)) or
                                  (self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE or
                                   CC.none_named((res.get("cross_check") or {}).get("checks")) else None), missing=missing)
+        if not checked:                               # held on the read: another model reads the same pages, whole
+            checked = self.second_model_agrees(st, res, job, got,
+                                               lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
+                                               land_against=drawn.get("land", False))
         unmarked = polarity_unmarked(st.get("symbol"), res, got, self.symbol_pins(st))
         if unmarked:                                  # (said for a part held anyway too: the person who looks must see it)
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
@@ -5399,6 +5426,49 @@ class Run:
                 st["verify"].append(ASSISTANT_READ + " (your assistant read it, so its own review is not an "
                                     "independent check)")
 
+    def second_model_agrees(self, st, res, job, got, drawn=None, land_against=False):
+        """Why a held read may be released: [datasheet] second_model built the same part from the same pages and neither
+        read says it guessed (Reader.second_opinion), and second_release = "release". Else None; what the second model
+        said is in the plan's record either way. It stands in for a source that says nothing, never against one: not
+        when the PDF's own text, or its pinout drawing (drawn(), looked at when the text says nothing), names the pins
+        otherwise or is still waiting, nor when the cross-check disagreed, not when the PDF or its drawing
+        may not be this part's, and not for a footprint other than the one the two reads agree on."""
+        ask = getattr(self.reader, "second_opinion", None)
+        if ask is None or not (self.reader.cfg.get("second_model") or "").strip() or \
+                any(unsure_read(r) and not WORD_ONLY.fullmatch(str(r)) for r in res.get("needs_review") or ()):
+            return None
+        if read_doubted(res.get("cross_check"), job):
+            return None
+        if land_against:
+            st["tried"].append("second model: not asked, the maker's pad drawing does not agree with the read")
+            return None
+        against = lambda x: x.get("status") in ("disagreed", "waiting") or x.get("doubt") or x.get("sister")
+        said = pins_in_text(res, job)
+        contrary = "the PDF's text" if against(said) else None
+        if not contrary and "symbol" in got and drawn is not None and said.get("status") != "agreed" and against(drawn() or {}):
+            contrary = "the pinout drawing"
+        if contrary:
+            st["tried"].append(f"second model: not asked, {contrary} does not agree with the read")
+            return None
+        half = "symbol" not in got or not any(g.startswith("footprint") for g in got)
+        try:
+            v = ask(job, res, half)
+        except Exception as e:                        # noqa: BLE001 -- a check that breaks never releases a part
+            v = {"status": "unchecked", "model": "", "why": [f"the check failed ({type(e).__name__}: {str(e)[:120]})"]}
+        if not v:
+            return None
+        why = "; ".join(v["why"])[:300]
+        if v["status"] == "agreed" and any(g.startswith("footprint") for g in got):   # what went out is what was read
+            from . import stdparts as SP, two_reads as TR
+            src, land = str((st.get("footprint") or {}).get("source") or ""), st.get("land_text")
+            named = v.get("package") and src == f"standard:{SP.kicad_ref(v['package'])}"
+            if not named and (not land or TR.same_copper(land, v["land"])):
+                v, why = dict(v, status="unchecked"), "the footprint built is not the one both reads give"
+        st["tried"].append(f"second model ({v['model'] or 'none'}): {v['status']}: {why}")
+        if v["status"] == "agreed" and self.reader.cfg.get("second_release") == "release":
+            return v["why"][0]
+        return None
+
     def land_drawn(self, st, res, job, got, drawn):
         """A read whose own pads are all that waits for a second source: the maker's printed land, copied by a separate
         look that was told nothing of the read, is one (drawing_check: every pad's place and size, and how many). When it
@@ -5410,11 +5480,8 @@ class Run:
         rd = getattr(self, "reader", None)
         st["pads_listed"] = CC.pads_read(res.get("spec"))     # (for kicad_land_drawn too: their numbers are the read's own)
         if "footprint" not in got or not fp.get("kicad_mod") or cc.get("status") not in ("self-checked", "unchecked") or cc.get("agreeing_reads") \
-                or cc.get("package_doubt") or cc.get("pins") == "disagreed" or st.get("verify") or rd is None \
-                or not str(fp.get("source") or "").startswith("datasheet:") or self.drawing_check_off() \
-                or any(c.get("status") == "disagreed" or str(c.get("same_pages") or "").startswith("web search")
-                       for c in cc.get("checks") or ()) \
-                or any(o.get("code") == "web search" for o in (job.get("prov") or {}).get("outline") or ()):
+                or read_doubted(cc, job) or st.get("verify") or rd is None \
+                or not str(fp.get("source") or "").startswith("datasheet:") or self.drawing_check_off():
             return                                    # (a drawing found by web search: the look cannot tell whose it is either)
         first = CC.critical(res["spec"])
         uneven = DC._uneven(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")))   # 6 + 4 pads a side read as 4 + 6 is
@@ -5435,6 +5502,8 @@ class Run:
             st["tried"].append(f"pad drawing: {look['why']}")
             return
         v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), look)
+        if "differs" in (v["status"], v.get("land"), v.get("numbers")) or v["status"] == "maker" and (v.get("turned") or not v["own"]):
+            drawn["land"] = True                      # it speaks against the read: no second model settles that (second_model_agrees)
         if v["status"] == "maker" and not v["own"]:    # the read may have taken the very same wrong drawing, or count
             v = dict(v, status="maker", why=["the pages do not say that this drawing, with this many pads, is this part's alone"])
             st["tried"].append(f"pad drawing: {v['why'][0]}")
@@ -5478,6 +5547,15 @@ class Run:
             return {"status": "waiting", "why": str(e)}
         except Exception as e:                         # a check that breaks never releases a part: it stays held
             return {"status": "unchecked", "why": f"the pinout drawing check failed ({type(e).__name__}: {str(e)[:120]})"}
+
+
+def read_doubted(cc, job=None):
+    """Does something the cross-check knows speak against a read, or against its drawing being this part's? Then nothing read from
+    the same pages again settles it: another package in the BOM, a check that disagreed, a drawing found by web search."""
+    cc = cc or {}
+    return bool(cc.get("status") == "disagreed" or cc.get("package_doubt") or cc.get("pins") == "disagreed"
+                or any(c.get("status") == "disagreed" or str(c.get("same_pages") or "").startswith("web search") for c in cc.get("checks") or ())
+                or any(o.get("code") == "web search" for o in ((job or {}).get("prov") or {}).get("outline") or ()))
 
 
 def two_pad_said(item, ln, row, mpn=""):
@@ -7686,6 +7764,29 @@ def package_texts(land, case, device):
     return tuple(t for t in (land, case, device) if t)
 
 
+def pins_in_text(res, job):
+    """The read's symbol pins against the PDF's own text layer (ecadlib.pin_sources) -> its verdict."""
+    from . import pin_sources as PS, pin_text
+    pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
+    data = job.get("data")
+    # few_named, as variant_agrees and pinout_agrees apply it: a read that names two pins of eight and calls the
+    # rest NC compared too little to release on (review 2026-11-23, 1.10). pin_sources: pin_text's check, then the
+    # same text read in further ways where pypdf's plain text shows no pin table (2026-12-09)
+    # part and package as variant_agrees passes them: the part number picks this part's table or column where a
+    # family's datasheet prints one per device, the package (the part search's and the BOM's words, never the
+    # read's own) where it prints one column per package
+    package = package_texts(job.get("search_package"), job.get("search_case"), job.get("search_device")) \
+        + ((str(job["bom_package"]),) if job.get("bom_package") else ())
+    # the part search's description says whether the part is a crystal: its sheet has a note, not a pin table.
+    # Not when the search listed the part number under several makers (as search_case: it may be another's part)
+    said = None if job.get("search_several") else job.get("search_description")
+    v = few_named(PS.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), part=job.get("part"),
+                               package=package, blank=True, description=said), pins)
+    if v["status"] == "agreed" and pin_text.sister_doubt(pin_text.page_texts(data), v, job.get("part")):
+        v = dict(v, sister=True)                       # the table is headed only for a sister part: it agrees, and proves nothing
+    return v
+
+
 def pads_unproven(cc, spec=None):
     """In plain words, which half of a read's footprint nothing separate confirmed, and why: [(half, why)] for the hold line
     (read_confirmed). cc: its cross-check record, not "agreed" and with no agreeing_reads."""
@@ -7788,29 +7889,13 @@ def read_confirmed(res, job, got, drawn=None, plain=None, missing=None):
     if "symbol" in got:
         if failed:                                    # held already: only the free check of the text, for the hold line
             drawn = None
-        from . import pin_sources as PS, pin_text
-        pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
-        data = job.get("data")
-        # few_named, as variant_agrees and pinout_agrees apply it: a read that names two pins of eight and calls the
-        # rest NC compared too little to release on (review 2026-11-23, 1.10). pin_sources: pin_text's check, then the
-        # same text read in further ways where pypdf's plain text shows no pin table (2026-12-09)
-        # part and package as variant_agrees passes them: the part number picks this part's table or column where a
-        # family's datasheet prints one per device, the package (the part search's and the BOM's words, never the
-        # read's own) where it prints one column per package
-        package = package_texts(job.get("search_package"), job.get("search_case"), job.get("search_device")) \
-            + ((str(job["bom_package"]),) if job.get("bom_package") else ())
-        # the part search's description says whether the part is a crystal: its sheet has a note, not a pin table.
-        # Not when the search listed the part number under several makers (as search_case: it may be another's part)
-        said = None if job.get("search_several") else job.get("search_description")
         try:
-            v = few_named(PS.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), part=job.get("part"),
-                                       package=package, blank=True, description=said), pins)
-            sister = v["status"] == "agreed" and pin_text.sister_doubt(pin_text.page_texts(data), v, job.get("part"))
+            v = pins_in_text(res, job)
         except Exception:                             # (as before where nothing is held yet: the caller says it)
             if not failed:
                 raise
-            v, sister = {"status": "unchecked"}, None
-        if sister:                                    # a sister part's table (its supplies may be the other way round)
+            v = {"status": "unchecked"}
+        if v.get("sister"):                           # a sister part's table (its supplies may be the other way round)
             if missing is not None:
                 missing.append(("pin names", "the pin table that has them may be a sister part's, not this part's"))
             return None

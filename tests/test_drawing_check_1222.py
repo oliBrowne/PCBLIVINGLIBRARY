@@ -271,6 +271,27 @@ def test_pages():
     assert DR.pages(["a", "b"]) == [1, 2] and DR.pages([]) == []
 
 
+def test_pages_of_the_size_that_is_built():
+    """ATTINY1616-SNR (12-23): the 14-pin SOIC and the VQFN of its sheet were sent, the 20-pin SOIC was not."""
+    prose = "This page describes how the device behaves over temperature and supply voltage in words. " * 30
+    tail = "\nFor the most current package drawings, please see the Packaging Specification\nDimension Limits Units MILLIMETERS\n"
+    drawn = "TOP VIEW SIDE VIEW SEATING PLANE" + tail + "Overall Width E 10.30 BSC\nLead Pitch e 1.27 BSC\n"
+    land = "RECOMMENDED LAND PATTERN" + tail + "Contact Pitch E 1.27 BSC\nContact Pad Width X 0.60\nContact Pad Length Y 2.00\n"
+
+    def soics(n, name):
+        return [f"39.{n} {name}\n" + drawn, "Sheet 2 of 2\n" + drawn, land]
+
+    def sheet(*names):
+        return [prose] * 10 + [p for i, x in enumerate(names) for p in soics(i + 2, x)] + [prose] * 10
+
+    texts = sheet("14-Pin SOIC", "20-Pin SOIC", "24-Pin VQFN")
+    got = DR.pages(texts, "ATTINY1616-SNR", "SOIC-20W_7.5x12.8mm_P1.27mm")
+    assert {14, 15, 16} <= set(got) and not {11, 17} & set(got), got
+    got = DR.pages(texts, "ATTINY1614-SSNR", "SOIC-14_3.9x8.7mm_P1.27mm")
+    assert {11, 12, 13} <= set(got) and not {14, 17} & set(got), got
+    assert 11 in DR.pages(sheet("14-Pin SOIC", "16-Pin SOIC"), "X", "SOIC-20W_7.5x12.8mm_P1.27mm")   # own size not drawn: as before
+
+
 def test_the_part_named_as_its_own_package_is_no_package():
     r = FakeReader(answer())
     from ecadlib import pdf_render as PR
@@ -325,7 +346,8 @@ def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", 
     st = {"name": "x", "verify": [], "tried": [], "footprint": {"source": "datasheet:u", "kicad_mod": "land.kicad_mod"}}
     land_drawn.st = st
     res = {"spec": spec or {"package_type": "gullwing", "pin_count": 8}, "cross_check": dict({"mode": "auto", "status": status, "checks": []}, **cc)}
-    run.land_drawn(st, res, {"part": "P", **({"prov": prov} if prov else {})}, ["footprint", "symbol"], {})
+    land_drawn.drawn = {}
+    run.land_drawn(st, res, {"part": "P", **({"prov": prov} if prov else {})}, ["footprint", "symbol"], land_drawn.drawn)
     land_drawn.record = res["cross_check"]
     return res["cross_check"]["status"], run.asked
 
@@ -333,8 +355,10 @@ def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", 
 @lite
 def test_the_makers_printed_land_confirms_a_read(monkeypatch):
     assert land_drawn(monkeypatch, [SOIC_LAND]) == ("agreed", 1)
+    assert not land_drawn.drawn.get("land")
     assert land_drawn(monkeypatch, [SOIC_LAND], status="unchecked") == ("agreed", 1)
     assert land_drawn(monkeypatch, [SOIC_LAND], pads=soic(cx=2.5)) == ("self-checked", 1)
+    assert land_drawn.drawn["land"]                       # (told to the second model: it settles nothing then)
     # the read may have taken the same drawing of another package, or the same series without a count
     assert land_drawn(monkeypatch, [dict(SOIC_LAND, for_part="unclear")]) == ("self-checked", 1)
     assert land_drawn(monkeypatch, [dict(SOIC_LAND, generic=True)]) == ("self-checked", 1)
@@ -396,6 +420,28 @@ def test_a_drawing_of_holes_only_does_not_prove_any_ring():
     two = lambda ring: [dict(pad(x, 0, ring, ring), hole=(1.3, 1.3)) for x in (-2.5, 2.5)]
     assert status(two(2.3), holes) == "agrees"
     assert status(two(4.6), holes) == "unproven" and status(two(1.35), holes) == "unproven"
+
+
+def test_a_drawing_of_holes_only_has_no_pad_shape_to_doubt():
+    """Oliver 2026-12-22: a hole with no pad size is sized and released. The look of a Wuerth hole pattern (691137710002) says no
+    pads drawn and pad shape unclear, and that held the part (2026-12-23)."""
+    look = {"pads_drawn": None, "pad_shape": "unclear", "generic": True, "unit": "mm", "for_part": "yes", "page": 1,
+            "dims": [dim("hole", None, 1.3), dim("pitch", H, 5.0), dim("row_length", H, 5.0)]}
+    two = lambda at=2.5, hole=1.3, ring=2.3: [dict(pad(x, 0, ring, ring), hole=(hole, hole)) for x in (-at, at)]
+    assert status(two(), look) == "agrees"
+    assert status(two(at=2.54), dict(look, dims=look["dims"][:1])) == "unproven"                  # (the places are not printed)
+    assert status(two(at=2.0), look) == "differs" and status(two(hole=1.0, ring=2.0), look) == "differs"
+    assert status(two(ring=4.6), look) == "unproven" and status(two(ring=1.35), look) == "unproven"
+    for seen_copper in ({"pads_drawn": 2}, {"pad_shape": "other"}, {"dims": look["dims"] + [dim("pad_size", "both", 2.3)]}):
+        assert status(two(), dict(look, **seen_copper)) == "unproven", seen_copper
+    own = lambda pads, **new: DC.verdict(pads, {"status": "read", "lands": [dict(look, **new)], "outlines": []}).get("own")
+    assert own(two())                                 # "pl = 5" at a pitch of 5 is two holes, however many the series' row shows
+    assert not own(two(), for_part="unclear") and not own(two(), dims=look["dims"][:2] + [dim("row_length", H, None)])
+    assert not own(two(), dims=look["dims"] + [dim("other", V, 4.05)])                            # (a second row, or a peg)
+    assert not own(two(), pads_drawn=2, pad_shape="plain")
+    assert not own(two(), dims=look["dims"][:2] + [dim("row_length", H, 10.0)])
+    mixed = two() + [pad(0, 6, 2, 2)]                                                             # a pad that is not drilled
+    assert status(mixed, dict(look, dims=look["dims"] + [dim("centres", V, 6.0)])) != "agrees"
 
 
 @lite
@@ -650,6 +696,16 @@ def test_pads_on_three_sides_have_no_opposite_row():
         dim("lead_pitch", None, 1.1)]}
     got = DC.check_leads(_rows(4.75, (1.8, .8), 9, 1.1, end), d)
     assert got["status"] == "unproven" and "two opposite rows of pads" in got["why"], got
+
+
+@lite
+def test_numbers_that_fix_too_little_are_said_in_words():
+    """DWM1000 (chips test 2026-12-23): the note listed "along pad place -6.3; along pad place 6.3; ..." and read like a comparison."""
+    pads = [{"num": str(i + 1), "c": (x, y), "s": (1.0, 0.5), "hole": (0.0, 0.0), "ep": False} for i, (x, y) in
+            enumerate([(-2, -1), (-2, 1), (2, 1), (2, -1)])]
+    v = DC.check(pads, {"pads_drawn": 4, "dims": [{"kind": "pad_size", "axis": "horizontal", "value": 1.0}]})
+    assert v["status"] == "unproven" and len(v["why"]) == 1 and v["why"][0].startswith("the numbers read from the drawing leave "), v
+    assert v["why"][0].endswith(", ...)"), v
 
 
 if __name__ == "__main__":
