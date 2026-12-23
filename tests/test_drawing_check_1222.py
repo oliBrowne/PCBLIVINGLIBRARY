@@ -1,0 +1,505 @@
+"""Finished pads held against the maker's drawing (drawing_check) and the blind look that copies it (drawing_read)."""
+import copy
+import json
+import pathlib
+import tempfile
+
+from ecadlib import drawing_check as DC, drawing_read as DR
+from tests.fixtures_lite import lite
+
+
+def pad(x, y, w, h, num="", ep=False):
+    return {"num": num, "c": (x, y), "s": (w, h), "hole": (0.0, 0.0), "ep": ep}
+
+
+def soic(cx=2.7, w=1.55, h=.6, pitch=1.27, n=4, ep=None):
+    pads = [pad(s * cx, (i - (n - 1) / 2) * pitch, w, h) for s in (-1, 1) for i in range(n)]
+    return pads + ([pad(0, 0, *ep, ep=True)] if ep else [])
+
+
+def qfn(c=1.9, l=.8, w=.3, pitch=.5, n=4, ep=1.7):
+    a = [(i - (n - 1) / 2) * pitch for i in range(n)]
+    return [pad(s * c, y, l, w) for s in (-1, 1) for y in a] + [pad(x, s * c, w, l) for s in (-1, 1) for x in a] + \
+        [pad(0, 0, ep, ep, ep=True)]
+
+
+def dim(kind, axis, value=None, lo=None, hi=None):
+    return {"kind": kind, "axis": axis, "value": value, "min": lo, "max": hi}
+
+
+H, V = "horizontal", "vertical"
+SOIC_LAND = {"pads_drawn": 8, "unit": "mm", "for_part": "yes", "page": 30, "dims": [
+    dim("pad_size", H, 1.55), dim("pad_size", V, .6), dim("pitch", V, 1.27), dim("centres", H, 5.4)]}
+SOIC_LEADS = {"pads_drawn": 8, "unit": "mm", "for_part": "yes", "page": 29, "dims": [
+    dim("lead_span", H, None, 5.8, 6.2), dim("lead_width", V, None, .31, .51), dim("lead_length", H, None, .4, 1.27),
+    dim("lead_pitch", V, 1.27), dim("body", V, None, 4.8, 5.0)]}
+QFN_LAND = {"pads_drawn": 17, "unit": "mm", "dims": [
+    dim("pad_size", H, .8), dim("pad_size", V, .3), dim("pad_size", V, .8), dim("pad_size", H, .3), dim("pitch", V, .5),
+    dim("pitch", H, .5), dim("outer", H, 4.6), dim("outer", V, 4.6), dim("exposed_size", H, 1.7), dim("exposed_size", V, 1.7)]}
+
+
+def turned(pads):
+    return [dict(p, c=(-p["c"][1], p["c"][0]), s=(p["s"][1], p["s"][0])) for p in pads]
+
+
+def status(pads, d, one=DC.check):
+    return one(pads, DC.in_mm(d))["status"]
+
+
+def without(d, i):
+    return dict(d, dims=[x for k, x in enumerate(d["dims"]) if k != i])
+
+
+def test_the_makers_own_copper_agrees_also_turned():
+    assert status(soic(), SOIC_LAND) == "agrees"
+    assert status(turned(soic()), SOIC_LAND) == "agrees"
+    assert status(qfn(), QFN_LAND) == "agrees"
+
+
+def test_a_wrong_land_never_agrees():
+    for bad in (soic(cx=2.6), soic(w=1.7), soic(h=.55), soic(pitch=1.2), soic(n=5), soic(ep=(2, 3)), soic(cx=2.475, w=1.95)):
+        assert status(bad, SOIC_LAND) == "differs", bad[0]
+    assert status(soic(pitch=1.25), SOIC_LAND) == "unproven"      # too near to call another, too far to prove
+    for bad in (qfn(c=1.8), qfn(l=.7), qfn(w=.25), qfn(pitch=.4), qfn(ep=1.5), qfn(c=1.95, l=.7)):
+        assert status(bad, QFN_LAND) == "differs", bad[0]
+
+
+def test_what_no_printed_number_fixes_is_unproven():
+    for i in range(4):
+        got = DC.check(soic(), DC.in_mm(without(SOIC_LAND, i)))
+        assert got["status"] == "unproven" and got["why"], i
+    assert status(soic(), dict(SOIC_LAND, pads_drawn=None)) == "unproven"
+    assert status(soic(), dict(SOIC_LAND, dims=[])) == "unproven"
+    # a pad's length read as the row distance: the number is printed, but it measures something else
+    mixed = copy.deepcopy(SOIC_LAND)
+    mixed["dims"][3] = dim("outer", H, 5.4)
+    assert status(soic(), mixed) == "differs"
+
+
+def test_a_series_drawing_does_not_count_the_pads():
+    d = dict(SOIC_LAND, pads_drawn=10)
+    assert status(soic(), d) == "differs"
+    assert status(soic(), dict(d, generic=True)) == "agrees"
+    assert status(soic(pitch=1.0), dict(d, generic=True)) == "differs"
+
+
+def test_inches_and_mils():
+    d = {"pads_drawn": 8, "unit": "in", "dims": [dim("pad_size", H, .061), dim("pad_size", V, .024), dim("pitch", V, .05),
+                                                 dim("centres", H, .213)]}
+    assert status(soic(cx=2.705), d) == "agrees"
+    assert status(soic(cx=2.8), d) == "differs"
+
+
+def test_every_lead_on_its_pad():
+    kicad = soic(cx=2.475, w=1.95)                    # KiCad's SOIC-8: not TI's copper, and right
+    for pads in (kicad, turned(kicad), soic()):
+        assert status(pads, SOIC_LEADS, DC.check_leads) == "agrees"
+    narrow, wide = soic(cx=2.0, w=1.2), soic(cx=4.65, w=2.05)   # SSOP-like, SOIC wide
+    for bad in (narrow, wide, soic(cx=2.475, w=1.95, pitch=.65), soic(cx=2.475, w=1.95, pitch=2.54), soic(n=3),
+                soic(h=.3), soic(w=4.0, cx=2.4), soic(h=1.6, w=1.95, cx=2.475), soic(cx=2.475, w=1.95, ep=(2, 2))):
+        assert status(bad, SOIC_LEADS, DC.check_leads) == "differs", bad[0]
+
+
+def test_short_pads_are_a_fault_not_an_open_question():
+    """The way round in which no printed span reaches a pad has no fault to report: it must not win (KiCad thread
+    2026-12-22: HC49 lands 0.2 mm short came out unproven)."""
+    can = {"pads_drawn": 2, "unit": "mm", "dims": [dim("lead_span", H, None, 12.9, 13.3), dim("lead_width", V, .8),
+                                                   dim("lead_length", H, None, 3.0, 4.0)]}
+    good, short = [pad(-4.55, 0, 4.5, 1.4), pad(4.55, 0, 4.5, 1.4)], [pad(-4.25, 0, 4.5, 1.4), pad(4.25, 0, 4.5, 1.4)]
+    assert status(good, can, DC.check_leads) == "agrees"
+    assert status(short, can, DC.check_leads) == "differs"
+    assert status(turned(short), can, DC.check_leads) == "differs"
+
+
+def test_a_missing_lead_length_needs_pad_inside_the_tip():
+    d = without(SOIC_LEADS, 2)
+    assert status(soic(cx=2.475, w=1.95), d, DC.check_leads) == "agrees"
+    assert status(soic(cx=3.05, w=.6), d, DC.check_leads) != "agrees"
+    assert status(soic(cx=2.475, w=1.95), dict(d, dims=[*d["dims"], dim("lead_length", H, None, .2, None)]), DC.check_leads) == "agrees"
+    for i in (0, 1, 3):
+        assert status(soic(cx=2.475, w=1.95), without(SOIC_LEADS, i), DC.check_leads) == "unproven", i
+
+
+def seen(**k):
+    return dict({"status": "read", "why": "", "lands": [], "outlines": [], "pages": [29, 30]}, **k)
+
+
+def test_verdict():
+    kicad, off = soic(cx=2.475, w=1.95), soic(cx=2.0, w=1.2)
+    both = seen(lands=[SOIC_LAND], outlines=[SOIC_LEADS])
+    v = DC.verdict(soic(), both)
+    assert (v["status"], v["land"], v["page"]) == ("maker", "agrees", 30)
+    v = DC.verdict(kicad, both)
+    assert (v["status"], v["land"], v["leads"], v["page"]) == ("leads", "differs", "agrees", 29)
+    assert DC.verdict(off, both)["status"] == "differs"
+    v = DC.verdict(kicad, seen(lands=[SOIC_LAND]))
+    assert (v["status"], v["land"]) == ("unproven", "differs")
+    assert DC.verdict(soic(), seen())["status"] == "none"
+    for s, want in (("none", "none"), ("waiting", "waiting")):
+        v = DC.verdict(soic(), {"status": s, "why": "no key"})
+        assert v["status"] == want and v["why"] == ["no key"]
+
+
+def test_another_packages_drawing_is_no_evidence():
+    other, unsaid = dict(SOIC_LAND, for_part="no"), dict(SOIC_LAND, for_part="unclear")
+    assert DC.verdict(soic(), seen(lands=[other]))["status"] == "none"
+    assert DC.verdict(soic(), seen(lands=[unsaid]))["status"] == "maker"            # the only one there is
+    assert DC.verdict(soic(), seen(lands=[unsaid, dict(QFN_LAND, for_part="unclear")]))["status"] == "unproven"
+    v = DC.verdict(soic(cx=2.6), seen(lands=[unsaid]))
+    assert v["status"] == "unproven" and v["land"] == "unproven"
+    # the drawing that says it is this part's settles it, whatever the others would allow
+    assert DC.verdict(soic(), seen(lands=[dict(QFN_LAND, for_part="yes"), unsaid]))["status"] == "differs"
+
+
+def test_the_land_has_another_number_of_pads():
+    """TMP117AIDRVR: the leads and the drawn thermal pad fit KiCad's 7 pads, but TI solders only 6."""
+    kicad = soic(cx=2.475, w=1.95, ep=(2, 3))
+    leads = dict(SOIC_LEADS, pads_drawn=9, dims=[*SOIC_LEADS["dims"], dim("exposed_size", H, 2), dim("exposed_size", V, 3)])
+    assert DC.verdict(kicad, seen(outlines=[leads]))["status"] == "leads"
+    assert DC.verdict(kicad, seen(outlines=[leads], lands=[SOIC_LAND]))["status"] == "differs"
+    assert DC.verdict(kicad, seen(outlines=[leads], lands=[dict(SOIC_LAND, generic=True)]))["status"] == "leads"
+
+
+def test_a_thermal_pad_on_a_sheet_of_its_own():
+    """BQ25601RTWR: TI draws the package on one sheet and its exposed pad on the next, both for this part."""
+    kicad = soic(cx=2.475, w=1.95, ep=(2, 2.9))
+    main = dict(SOIC_LEADS, pads_drawn=9)
+    pad_sheet = {"pads_drawn": 9, "unit": "mm", "for_part": "yes", "page": 31, "dims": [dim("exposed_size", H, 2), dim("exposed_size", V, 2.9)]}
+    assert DC.verdict(kicad, seen(outlines=[main]))["status"] == "differs"
+    assert DC.verdict(kicad, seen(outlines=[main, pad_sheet]))["status"] == "leads"
+
+
+def test_leads_through_the_board_are_not_judged():
+    tht = [dict(p, hole=(1.0, 1.0)) for p in soic(n=2)]
+    assert status(tht, dict(SOIC_LEADS, pads_drawn=5), DC.check_leads) == "unproven"
+
+
+def test_how_far_off_the_printed_land():
+    v = DC.verdict(soic(cx=2.475, w=1.95), seen(lands=[SOIC_LAND]))
+    assert v["land"] == "differs" and abs(v["off"] - .45) < .001
+    assert DC.verdict(soic(), seen(lands=[SOIC_LAND]))["off"] is None
+    assert DC.verdict(soic(n=1), seen(lands=[dict(SOIC_LAND, pads_drawn=2)]))["off"] is None      # it has no pitch at all
+
+
+def test_pads_of_a_built_footprint():
+    text = """(footprint "x" (version 20221018) (generator ecadlib) (layer "F.Cu")
+  (pad "1" smd rect (at 1 2) (size 0.6 1.0) (layers "F.Cu" "F.Mask" "F.Paste"))
+  (pad "2" smd rect (at 3 2) (size 0.6 1.0) (layers "F.Cu" "F.Mask" "F.Paste")))"""
+    got = DC.pads_of(text)
+    assert [(p["num"], round(p["c"][0], 3), round(p["c"][1], 3), p["ep"]) for p in got] == [("1", -1, 0, False), ("2", 1, 0, False)]
+
+
+# ------------------------------------------------------------------------------------------- the look itself
+def answer(**k):
+    dims = [dict(x, text="x", sure=True, **{q: "" if x[q] is None else str(x[q]) for q in ("value", "min", "max")})
+            for x in SOIC_LAND["dims"]]
+    land = {"page": 2, "title": "D0008A", "for_part": "yes", "pads_drawn": 8, "generic": False, "unit": "mm", "dims": dims}
+    return dict({"lands": [land], "outlines": [], "notes": ""}, **k)
+
+
+def message(a, stop="end_turn"):
+    return {"stop_reason": stop, "content": [{"type": "text", "text": a if isinstance(a, str) else json.dumps(a)}]}
+
+
+def test_parse():
+    got = DR.parse(message(answer()), [29, 30])
+    assert got["lands"][0]["page"] == 30 and got["lands"][0]["pads_drawn"] == 8
+    assert DC.verdict(soic(), dict(got, status="read"))["status"] == "maker"
+    a = answer()
+    a["lands"][0]["dims"][0]["sure"] = False          # not sure of a digit: proves nothing
+    assert DC.verdict(soic(), dict(DR.parse(message(a), [29, 30]), status="read"))["status"] == "unproven"
+    a = answer()
+    a["lands"][0]["dims"][0]["value"] = "1,55"
+    assert DR.parse(message(a), [])["lands"][0]["dims"][0]["value"] == 1.55
+    a["lands"][0]["dims"][0]["value"] = "1.55 or 1.65"
+    assert len(DR.parse(message(a), [])["lands"][0]["dims"]) == 3
+
+
+def test_a_broken_answer_is_no_pass():
+    for m in (message("no json"), message([]), message({"lands": 5, "outlines": []}), message(answer(), "max_tokens"),
+              message(answer(lands=[{"unit": "furlong", "dims": []}])), message(answer(lands=[7]))):
+        try:
+            DR.parse(m)
+        except DR.Unavailable:
+            continue
+        raise AssertionError(m)
+
+
+class FakeReader:
+    cfg, model, effort = {}, "claude-sonnet-5-6", "high"
+
+    def __init__(self, say):
+        self.say, self.asked = say, []
+
+    def _page_texts(self, data, digest):
+        return ["cover", "electrical", "text", "more", "Package outline", "EXAMPLE BOARD LAYOUT land pattern example"]
+
+    def pin_drawing_message(self, job, model, headers, body, key, n, purpose):
+        self.asked.append((key, body, purpose))
+        if isinstance(self.say, Exception):
+            raise self.say
+        return message(self.say)
+
+
+def looked(say, **job):
+    from ecadlib import pdf_render as PR
+    old, PR.render_png = PR.render_png, lambda pdf, p, dpi=110, **k: b"png%d" % p
+    try:
+        r = FakeReader(say)
+        return DR.read(r, dict({"data": b"%PDF-x", "part": "NE555DR"}, **job), "Package_SO:SOIC-8"), r
+    finally:
+        PR.render_png = old
+
+
+def test_read_is_blind_and_keyed():
+    a = answer()
+    a["lands"][0]["page"] = 1
+    got, r = looked(a)
+    assert got["status"] == "read" and got["lands"][0]["page"] == got["pages"][0] and 6 in got["pages"]
+    key, body, purpose = r.asked[0]
+    assert key.startswith("pads-") and purpose == "pad_drawing"
+    said = json.dumps(body["messages"][0]["content"][-1])
+    assert "NE555DR" in said and "SOIC-8" in said and "1.55" not in said
+
+
+def test_pages():
+    prose = "This page describes how the device behaves over temperature and supply voltage in words. " * 30
+    texts = [prose] * 10 + ["(9-1) SG2016CAN Recommended Footprint", "(9-2) SG-210STF Units: mm " + prose] + [prose] * 10
+    assert 11 in DR.pages(texts, "SG-210STF") and 12 not in DR.pages(texts, "SG-210STF")
+    assert {11, 12} <= set(DR.pages(texts, "SG-210STF", cited=[12, 99, None]))
+    assert DR.pages(["a", "b"]) == [1, 2] and DR.pages([]) == []
+
+
+def test_the_part_named_as_its_own_package_is_no_package():
+    r = FakeReader(answer())
+    from ecadlib import pdf_render as PR
+    was, PR.render_png = PR.render_png, lambda *a, **k: b"png"
+    try:
+        DR.read(r, {"data": b"%PDF-x", "part": "SG-210STF"}, "SG-210STF")
+    finally:
+        PR.render_png = was
+    assert "Package:" not in json.dumps(r.asked[0][1]["messages"])
+
+
+def test_no_answer_is_said_and_never_a_pass():
+    from ecadlib import datasheet as D
+    got, _ = looked(DR.Unavailable("no key"))
+    assert got["status"] == "none" and got["why"] == "no key"
+    got, _ = looked(D.AssistantPending("waiting for your assistant"))
+    assert got["status"] == "waiting"
+    got, r = looked(answer(), data=None)
+    assert got["status"] == "none" and not r.asked
+    for d in (got,):
+        assert DC.verdict(soic(), d)["status"] == "none"
+
+
+def test_the_assistants_request_folder():
+    from ecadlib import ds_assistant as DA
+    job = {"part": "NE555DR", "key": "pads-0123456789abcdef"}
+    name = DA.folder("nowhere", job).name
+    assert name.startswith("NE555DR-pads-") and DA.kind_of(name) == "pads" and "pads" in DA.KIND_SAYS
+
+
+# ------------------------------------------------------------------------- a read whose pads are all that waits
+def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", via=None, mode="release", prov=None, **cc):
+    from ecadlib import librarian as L
+    text = "".join(f'(pad "{i + 1}" smd rect (at {p["c"][0]} {p["c"][1]}) (size {p["s"][0]} {p["s"][1]}) (layers "F.Cu"))'
+                   for i, p in enumerate(pads or soic()))
+    out = pathlib.Path(tempfile.mkdtemp())
+    (out / "land.kicad_mod").write_text(f'(footprint "x" {text})', encoding="utf-8")
+    monkeypatch.setattr(L, "read_confirmed", lambda res, *a, **k: res["cross_check"]["status"] == "agreed" and "yes")
+
+    class Run(L.Run):
+        def __init__(self):
+            self.out, self.rules, self.asked = out, None, 0
+            self.reader, self.cfg = self, {"agreeing_reads": mode}
+
+        def drawings(self, job, package):
+            self.asked += 1
+            return dict(seen(lands=lands), **({"via": via} if via else {}))
+
+        def plain_symbol(self, *a):
+            return None
+    run = Run()
+    st = {"name": "x", "verify": [], "tried": [], "footprint": {"source": "datasheet:u", "kicad_mod": "land.kicad_mod"}}
+    res = {"spec": spec or {"package_type": "gullwing", "pin_count": 8}, "cross_check": dict({"mode": "auto", "status": status, "checks": []}, **cc)}
+    run.land_drawn(st, res, {"part": "P", **({"prov": prov} if prov else {})}, ["footprint", "symbol"], {})
+    land_drawn.record = res["cross_check"]
+    return res["cross_check"]["status"], run.asked
+
+
+@lite
+def test_the_makers_printed_land_confirms_a_read(monkeypatch):
+    assert land_drawn(monkeypatch, [SOIC_LAND]) == ("agreed", 1)
+    assert land_drawn(monkeypatch, [SOIC_LAND], status="unchecked") == ("agreed", 1)
+    assert land_drawn(monkeypatch, [SOIC_LAND], pads=soic(cx=2.5)) == ("self-checked", 1)
+    # the read may have taken the same drawing of another package, or the same series without a count
+    assert land_drawn(monkeypatch, [dict(SOIC_LAND, for_part="unclear")]) == ("self-checked", 1)
+    assert land_drawn(monkeypatch, [dict(SOIC_LAND, generic=True)]) == ("self-checked", 1)
+
+
+@lite
+def test_what_the_look_cannot_settle_is_not_asked(monkeypatch):
+    for k in ({"status": "disagreed"}, {"package_doubt": "another package"}, {"pins": "disagreed"},
+              {"checks": [{"source": "x", "status": "disagreed"}]}):
+        assert land_drawn(monkeypatch, [SOIC_LAND], **k)[1] == 0, k
+
+
+@lite
+def test_rows_of_unequal_length_need_their_pins_compared(monkeypatch):
+    """4 pads on two sides and 6 on the others, read the other way round: the same copper turned, every number wrong."""
+    a = [(i - 1.5) * .5 for i in range(4)]
+    b = [(i - 2.5) * .5 for i in range(6)]
+    pads = [pad(s * 1.4, y, .8, .3) for s in (-1, 1) for y in a] + [pad(x, s * 1.9, .3, .8) for s in (-1, 1) for x in b]
+    spec = {"package_type": "qfn", "pin_count": 20}
+    assert land_drawn(monkeypatch, [], pads=pads, spec=spec)[1] == 0
+    assert land_drawn(monkeypatch, [], pads=pads, spec=spec, checks=[{"status": "agreed", "agreed": ["pin_positions"]}])[1] == 1
+    assert land_drawn(monkeypatch, [], pads=qfn(), spec=dict(spec, pin_count=16))[1] == 1
+
+
+def test_a_land_page_gives_a_named_footprint_the_pitch_and_thermal_pad_its_outline_leaves_out():
+    land = dict(SOIC_LAND, dims=SOIC_LAND["dims"][:3] + [dim("centres", H, 5.0)])         # (other copper than the footprint's)
+    read = lambda land, out: {"status": "read", "lands": [land], "outlines": [out]}
+    no_pitch = without(SOIC_LEADS, 3)
+    named = DC.verdict(soic(), read(land, no_pitch), named=True)
+    assert (named["status"], named["land"]) == ("leads", "differs")
+    assert DC.verdict(soic(), read(land, no_pitch))["status"] == "unproven"               # never for pads built from a read
+    assert DC.verdict(soic(pitch=1.0), read(land, no_pitch), named=True)["status"] == "differs"
+    for bad in (dict(land, for_part="unclear"), dict(land, generic=True), dict(land, unit="in"),
+                dict(land, dims=land["dims"] + [dim("pitch", H, 2.54)])):                 # not surely this part's one pitch
+        assert DC.verdict(soic(), read(bad, no_pitch), named=True)["leads"] == "unproven", bad
+    ep = dict(land, pads_drawn=9, dims=land["dims"] + [dim("exposed_size", H, 2.0), dim("exposed_size", V, 3.0)])
+    out = dict(SOIC_LEADS, pads_drawn=9)
+    assert DC.verdict(soic(ep=(2, 3)), read(ep, out), named=True)["status"] == "leads"
+    assert DC.verdict(soic(ep=(2, 3)), read(ep, out))["status"] == "differs"
+    assert DC.verdict(soic(ep=(1, 1.5)), read(ep, out), named=True)["status"] == "differs"   # a thermal pad far too small
+    assert DC.verdict(soic(ep=(2, 3)), read(dict(land, pads_drawn=9), out), named=True)["status"] == "differs"
+
+
+def test_two_packages_both_called_this_parts_settle_nothing_for_a_read():
+    """A sheet that draws an SOIC-8 and an MSOP-8, both answered "yes": whichever was read, one of them agrees (review of #488)."""
+    small = dict(SOIC_LAND, dims=[dim("pad_size", H, 1.4), dim("pad_size", V, .42), dim("pitch", V, .65), dim("centres", H, 4.4)])
+    built = soic(cx=2.2, w=1.4, h=.42, pitch=.65)
+    v = DC.verdict(built, seen(lands=[SOIC_LAND, small]))
+    assert v["status"] == "maker" and v["own"] is False
+    assert DC.verdict(built, seen(lands=[small, small]))["own"] is True                 # the same land on two pages
+    leads = dict(SOIC_LEADS, dims=[dim("lead_span", H, 9.0)] + SOIC_LEADS["dims"][1:])
+    v = DC.verdict(soic(), seen(outlines=[SOIC_LEADS, leads]))
+    assert v["status"] == "leads" and v["own"] is False
+    assert DC.verdict(soic(), seen(outlines=[SOIC_LEADS]))["own"] is True
+
+
+def test_a_drawing_of_holes_only_does_not_prove_any_ring():
+    holes = {"pads_drawn": 2, "unit": "mm", "for_part": "yes", "page": 1, "dims": [dim("hole", None, 1.3), dim("centres", H, 5.0)]}
+    two = lambda ring: [dict(pad(x, 0, ring, ring), hole=(1.3, 1.3)) for x in (-2.5, 2.5)]
+    assert status(two(2.3), holes) == "agrees"
+    assert status(two(4.6), holes) == "unproven" and status(two(1.35), holes) == "unproven"
+
+
+@lite
+def test_two_packages_or_a_drawing_found_by_web_search_do_not_free_a_read(monkeypatch):
+    other = dict(SOIC_LAND, dims=[dim("pad_size", H, 1.4), dim("pad_size", V, .42), dim("pitch", V, .65), dim("centres", H, 4.4)])
+    assert land_drawn(monkeypatch, [other, SOIC_LAND]) == ("self-checked", 1)
+    web = [{"source": "second read", "status": "agreed", "same_pages": "web search (http://x)"}]
+    assert land_drawn(monkeypatch, [SOIC_LAND], checks=web) == ("self-checked", 0)
+    assert land_drawn(monkeypatch, [SOIC_LAND], prov={"outline": [{"code": "web search", "from": "x"}]}) == ("self-checked", 0)
+
+
+@lite
+def test_your_assistants_look_is_no_independent_source(monkeypatch):
+    from ecadlib import crosscheck as CC
+    assert land_drawn(monkeypatch, [SOIC_LAND], via="assistant", mode="hold") == ("self-checked", 1)
+    assert "agreeing_reads" not in land_drawn.record
+    assert land_drawn(monkeypatch, [SOIC_LAND], via="assistant") == ("self-checked", 1)
+    assert land_drawn.record["agreeing_reads"] == CC.AGREEING_READS                     # released, flagged as unseen by a person
+    assert land_drawn(monkeypatch, [SOIC_LAND]) == ("agreed", 1) and "agreeing_reads" not in land_drawn.record
+
+
+def test_another_land_that_says_nothing_or_an_outline_that_differs_is_no_agreement():
+    """The same two packages of eight pads, the other one seen but hardly readable (second review of #488)."""
+    small = dict(SOIC_LAND, dims=[dim("pad_size", H, 1.4), dim("pad_size", V, .42), dim("pitch", V, .65), dim("centres", H, 4.4)])
+    built = soic(cx=2.2, w=1.4, h=.42, pitch=.65)
+    empty, one = dict(SOIC_LAND, dims=[]), dict(SOIC_LAND, dims=[dim("pad_size", H, 1.4)])
+    assert DC.verdict(built, seen(lands=[small]))["own"] is True
+    for other in (empty, one):
+        assert DC.verdict(built, seen(lands=[other, small]))["own"] is False, other
+    assert DC.verdict(built, seen(lands=[small], outlines=[SOIC_LEADS]))["own"] is False    # one land, another package's leads
+    assert DC.verdict(soic(), seen(lands=[SOIC_LAND], outlines=[SOIC_LEADS]))["own"] is True
+    msop = dict(SOIC_LEADS, dims=[dim("lead_span", H, None, 4.7, 5.1), dim("lead_width", V, None, .22, .38),
+                                  dim("lead_length", H, None, .4, .8), dim("lead_pitch", V, .65)])
+    assert DC.verdict(built, seen(lands=[small], outlines=[msop]))["own"] is True
+    for both in ([msop, SOIC_LEADS], [SOIC_LEADS, msop]):                               # one outline fits, the other does not
+        assert DC.verdict(built, seen(lands=[small], outlines=both))["own"] is False
+    blank = dict(SOIC_LEADS, dims=[])
+    assert DC.verdict(built, seen(lands=[small], outlines=[msop, without(SOIC_LEADS, 0)]))["own"] is False   # hardly readable
+    assert DC.verdict(built, seen(lands=[small], outlines=[blank]))["own"] is True      # (limit: alone, it settles nothing)
+
+
+def test_leads_do_not_stand_in_for_a_printed_land_that_was_not_read():
+    from ecadlib import kicad_land_check as KL
+    hard = without(SOIC_LAND, 1)                                                         # its pad width was not sure
+    for land in (hard, dict(SOIC_LAND, dims=[])):
+        v = DC.verdict(soic(h=.7), seen(lands=[land], outlines=[SOIC_LEADS]))
+        assert (v["status"], v["land"]) == ("leads", "unproven") and KL.judge_read(v)[0] == KL.HELD
+        assert KL.judge(v, "SOIC-8")[0] == KL.FITS                                       # a KiCad footprint has its own record
+    v = DC.verdict(soic(), seen(outlines=[SOIC_LEADS]))
+    assert v["land"] is None and KL.judge_read(v)[0] == KL.FITS
+
+
+def quad(l, w, c=3.0, pitch=1.27, n=4, m=None):
+    a, b = [[(i - (k - 1) / 2) * pitch for i in range(k)] for k in (n, m or n)]
+    return [pad(s * c, y, l, w) for s in (-1, 1) for y in a] + [pad(x, s * c, w, l) for s in (-1, 1) for x in b]
+
+
+def quad_land(l, w, n=16, pitch=1.27, c=3.0):
+    return {"pads_drawn": n, "unit": "mm", "for_part": "yes", "page": 1, "dims": [
+        dim("pad_size", H, l), dim("pad_size", V, w), dim("pad_size", V, l), dim("pad_size", H, w), dim("pitch", V, pitch),
+        dim("pitch", H, pitch), dim("centres", H, 2 * c), dim("centres", V, 2 * c)]}
+
+
+def test_length_and_width_swapped_is_not_proved_by_a_land_that_fits_both():
+    land = quad_land(1.0, .6)
+    assert status(quad(.6, 1.0), land) == status(quad(1.0, .6), land) == "unproven"
+    outer = dict(land, dims=land["dims"] + [dim("outer", H, 7.0), dim("outer", V, 7.0)])
+    assert status(quad(1.0, .6), outer) == "agrees" and status(quad(.6, 1.0), outer) == "differs"
+    fine = quad_land(.8, .25, pitch=.5)                                                  # swapped, its pads would touch
+    assert status(quad(.8, .25, pitch=.5), fine) == "agrees" and status(quad(.25, .8, pitch=.5), fine) != "agrees"
+    assert status(soic(), SOIC_LAND) == "agrees"
+
+
+def test_uneven_rows_that_fit_only_turned_are_held_for_a_read():
+    from ecadlib import kicad_land_check as KL
+    drawn = quad(.8, .3, pitch=.5, n=6, m=4)
+    land = quad_land(.8, .3, n=20, pitch=.5)
+    land = dict(land, dims=land["dims"] + [dim("row_length", V, 2.5), dim("row_length", H, 1.5)])
+    v = DC.verdict(drawn, seen(lands=[land]))
+    assert v["status"] == "maker" and not v.get("turned") and KL.judge_read(v)[0] == KL.FITS
+    v = DC.verdict(quad(.8, .3, pitch=.5, n=4, m=6), seen(lands=[land]))
+    assert v["status"] == "maker" and v["turned"] is True and KL.judge_read(v)[0] == KL.HELD
+
+
+def cut_look(text="R 1,8", value="1.8", sure=True, unit="mm", kind="other"):
+    d = lambda kind, axis, value, text, sure=True: {"kind": kind, "axis": axis, "value": value, "min": "", "max": "", "text": text,
+                                                    "sure": sure}
+    land = {"page": 1, "title": "land pattern", "unit": unit, "for_part": "yes", "generic": False, "pads_drawn": 2, "dims": [
+        d("pad_size", H, "2.0", "2,0"), d("pad_size", V, "5.3", "5,3"), d("centres", H, "4.0", "4,0"), d(kind, None, value, text, sure)]}
+    msg = {"stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps({"lands": [land], "outlines": []})}]}
+    return dict(DR.parse(msg, [1]), status="read")
+
+
+def test_pads_with_a_round_cut_out_are_not_plain_rectangles():
+    """An inductor's two pads with R 1.8 cut out of their inner sides (review of #488): the size and the place are right,
+    the copper is a quarter too much."""
+    from ecadlib import kicad_land_check as KL
+    two = [pad(x, 0, 2.0, 5.3) for x in (-2, 2)]
+    for look in (cut_look(), cut_look(sure=False), cut_look(value=""), cut_look(text="2x R1.8", value=""), cut_look(sure=False, value="")):
+        v = DC.verdict(two, look)
+        assert v["status"] == "unproven" and "cut-out" in v["why"][0] and KL.judge_read(v)[0] == KL.HELD, look
+    for look in (cut_look("(R0.05) TYP", "0.05"), cut_look("R1.0", "1.0"), cut_look("4 x 1.8 REF", "1.8")):
+        assert DC.verdict(two, look)["status"] == "maker", look                          # rounded corners, round ends, no radius
+
+
+if __name__ == "__main__":
+    import sys
+    from tests import run_all
+    sys.exit(run_all.main(["test_drawing_check_1222"]))

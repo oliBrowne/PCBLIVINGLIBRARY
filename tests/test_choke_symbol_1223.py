@@ -1,5 +1,5 @@
-"""2026-12-23: a common-mode choke named only by its part number took the two-pin inductor symbol, and its own symbol
-then went into the file every plain inductor shares (4 chokes of the 998-part list)."""
+"""2026-12-23: a common-mode choke's own symbol went into the file every plain inductor shares. New ones have a file of
+their own (#479); here: what a library already built with the shared file does on the next run (review of #492)."""
 from pathlib import Path
 
 from ecadlib import librarian as LB, stdparts as SP
@@ -9,6 +9,7 @@ from tests.fixtures_lite import lite
 SO8 = "SOIC-8_3.9x4.9mm_P1.27mm"
 HEAD = "Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,LCSC Part Number,Description,Datasheet\n"
 A, B = "DLW21SN900SQ2L", "744231091"
+NAMES = {A: "IND-SOIC8-90R", B: "IND-SOIC8-90R-744231091"}      # the parts, and so their own symbols
 
 
 def _run(d, bom, monkeypatch=None, said=None):
@@ -63,12 +64,12 @@ def test_two_released_chokes_on_one_file_are_built_again(tmp_path, monkeypatch):
     monkeypatch.setattr(LB, "own_symbol_ref", now)
     two = _run(tmp_path, bom)
     state = LB.json.loads((tmp_path / "out/librarian_state.json").read_text(encoding="utf-8"))
-    assert {n: Path(state[two[n]["name"]]["symbol"]["file"]).stem for n in (A, B)} == {A: A, B: B}
+    assert {n: Path(state[two[n]["name"]]["symbol"]["file"]).stem for n in (A, B)} == NAMES
     assert two[B]["change"]["state"] == "held"           # its pins may change, so a person approves it: the released one stays
     from ecadlib import change_cli
     done = change_cli.approve(tmp_path / "out/plan.json", [two[B]["name"]], who="kim", comment="ok")
     assert {d["result"] for d in done} == {"released"}, done
-    assert {n: i["symbol"]["ref"] for n, i in _run(tmp_path, bom).items()} == {A: A, B: B}
+    assert {n: i["symbol"]["ref"] for n, i in _run(tmp_path, bom).items()} == NAMES
 
 
 @lite
@@ -77,7 +78,7 @@ def test_a_part_search_that_says_nothing_today_renames_no_released_choke(tmp_pat
     for said in ("CMC 330MA 2LN 90 OHM SMD", "", "CMC 330MA 2LN 90 OHM SMD"):
         got = _run(tmp_path, bom, monkeypatch, said)[A]
         refs.append((got["status"], got["symbol"]["ref"], bool(got.get("change"))))
-    assert refs == [("ready", A, False)] * 3, refs
+    assert refs == [("ready", NAMES[A], False)] * 3, refs
 
 
 def _item(folder, mpn, desc="", value="", ref="Inductor", comment="=Value"):
