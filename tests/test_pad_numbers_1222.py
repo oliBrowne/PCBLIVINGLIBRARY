@@ -3,7 +3,7 @@ Plain functions: python3 -m tests.run_all test_pad_numbers_1222"""
 import json
 
 from ecadlib import drawing_check as DC, drawing_read as DR, kicad_land_check as KL
-from tests.test_drawing_check_1222 import H, SOIC_LAND, V, answer, dim, message, pad, seen, soic
+from tests.test_drawing_check_1222 import H, SOIC_LAND, SOIC_LEADS, V, answer, dim, message, pad, seen, soic
 
 ROWS = {"left": ["1", "2", "3", "4"], "right": ["8", "7", "6", "5"], "top": [], "bottom": []}
 
@@ -39,6 +39,22 @@ def test_numbers_on_other_pads_differ():
     for bad in (late, [n % 8 + 1 for n in late], [1, 2, 3, 4, 5, 6, 7, 8], [2, 1, 3, 4, 8, 7, 6, 5], [1, 3, 2, 4, 8, 7, 6, 5],
                 [1, 3, 5, 7, 2, 4, 6, 8], [2, 3, 1, 4, 8, 7, 6, 5], [8, 7, 6, 5, 1, 2, 3, 4]):
         assert say(bad) == "differs", bad
+
+
+def moved(pads, left=0.0, right=0.0):
+    return [dict(p, c=(p["c"][0], p["c"][1] + (left if p["c"][0] < 0 else right))) for p in pads]
+
+
+def test_two_rows_slid_along_each_other_are_not_proved_by_the_leads():
+    dims = SOIC_LEADS["dims"]
+    ok = lambda pads: DC.check_leads(pads, {"unit": "mm", "pads_drawn": len(pads), "dims": dims})["status"]
+    assert ok(soic()) == ok(moved(soic(), .05, -.05)) == "agrees"
+    for s in (.5, .635, .75, 1.0, 1.27):
+        assert ok(moved(soic(), s / 2, -s / 2)) == ok(moved(soic(), s)) == ok(turn(moved(soic(), 0, s), 1)) == "unproven", s
+    for gone in range(8):                                # a pin left out anywhere: its row ends early, or has a gap
+        seven = [p for i, p in enumerate(soic()) if i != gone]
+        assert ok(seven) == "agrees", gone
+        assert ok(moved(seven, .5)) == "unproven", gone
 
 
 def test_what_is_not_printed_proves_nothing():

@@ -92,6 +92,8 @@ a minor release may change command-line options and file formats.
     or a cut corner is not taken as proof for plain pads of the same size.
   - The look also copies the pad numbers the drawings print. Pads built from a read wait when a printed number sits on
     another pad, and pads a read listed one by one also wait when the drawing prints too few numbers to check them.
+  - Two rows of pads that stand shifted along each other are no longer proved by the leads alone: each row was only
+    compared about its own middle. A row with a pin left out still passes.
   - Not covered: footprints from the built-in tables of standard packages, and leads that go through the board.
 
 ### Fixed
