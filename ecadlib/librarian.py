@@ -6469,6 +6469,9 @@ class Run:
             return None
         if read_doubted(res.get("cross_check"), job):
             return None
+        if CC.pads_read(res.get("spec")) and self.drawing_check_off() and CC.critical(res["spec"])["view_open"]:
+            st["tried"].append("second model: not asked, two reads can take the pad numbers from the same view from below")
+            return None
         if land_against:
             st["tried"].append("second model: not asked, the maker's pad drawing does not agree with the read")
             return None
@@ -6504,8 +6507,10 @@ class Run:
         look that was told nothing of the read, is one (drawing_check: every pad's place and size, and how many). When it
         is the copper built, the cross-check record says so and the read is released like any the cross-check agreed with.
         Not asked where it could not settle the part: another difference or doubt stands, the symbol waits anyway, or the
-        read placed its pads one by one (or not as many on every side) and nothing compared which number each pad has (the look does not say)."""
-        from . import drawing_check as DC
+        read placed its pads one by one (or not as many on every side) and nothing compared which number each pad has. Where a
+        second read did, and all that is open is from which side both saw the numbers (crosscheck.mirror_matters), the look's own
+        copy of the printed numbers, with the view they are in, says so."""
+        from . import drawing_check as DC, kicad_land_check as KL
         cc, fp = res.get("cross_check") or {}, st.get("footprint") or {}
         rd = getattr(self, "reader", None)
         st["pads_listed"] = CC.pads_read(res.get("spec"))     # (for kicad_land_drawn too: their numbers are the read's own)
@@ -6516,7 +6521,8 @@ class Run:
         first = CC.critical(res["spec"])
         uneven = DC._uneven(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")))   # 6 + 4 pads a side read as 4 + 6 is
         # the same copper turned, every number on another pad (KiCad thread, 2026-12-22)
-        if (uneven or first.get("rows_given") or first.get("sides") or first.get("pads_read")) and not any(
+        numbers = bool(cc.get("numbers_left"))
+        if not numbers and (uneven or first.get("rows_given") or first.get("sides") or first.get("pads_read")) and not any(
                 "pin_positions" in (c.get("agreed") or ()) for c in cc.get("checks") or ()):
             return
         fine = dict(res, cross_check=dict(cc, status="agreed", checks=[]))
@@ -6535,6 +6541,8 @@ class Run:
         v = DC.verdict(DC.pads_of(text), look, bare=DC.pegs(text))
         if "differs" in (v["status"], v.get("land"), v.get("numbers")) or v["status"] == "maker" and (v.get("turned") or not v["own"]):
             drawn["land"] = True                      # it speaks against the read: no second model settles that (second_model_agrees)
+        if numbers and v["status"] == "leads" and KL.judge_read(v, True)[0] == KL.FITS:
+            v = dict(v, status="maker")               # (the second read copied the land; the outline prints the numbers)
         if v["status"] == "maker" and not v["own"]:    # the read may have taken the very same wrong drawing, or count
             v = dict(v, status="maker", why=["the pages do not say that this drawing, with this many pads, is this part's alone"])
             st["tried"].append(f"pad drawing: {v['why'][0]}")
@@ -6555,6 +6563,7 @@ class Run:
                 st["tried"].append("pad drawing: your assistant's look agrees, and it made the read too: a person looks "
                                    "([datasheet] agreeing_reads = \"hold\")")
         elif v["status"] == "maker":
+            cc = {k: x for k, x in cc.items() if k != "uncompared"} if numbers else cc
             where = f"the maker's printed land on PDF page {v['page']}" if v.get("page") else "the maker's printed land"
             res["cross_check"] = dict(cc, status="agreed", land="drawing", checks=[*(cc.get("checks") or ()), {
                 "source": "land drawing", "against": f"{where} (a separate look at the drawing: every pad's place and size)",
@@ -8950,6 +8959,8 @@ def pads_unproven(cc, spec=None):
         return [("package", "its drawing was found on the web, and only that same drawing was read twice")]
     if cc.get("unresolved"):
         return [("pads", f"the drawing could not be read in full ({label(cc['unresolved'])})")]
+    if cc.get("uncompared") == ["pad_numbers"] or cc.get("numbers_left"):
+        return [("pads", "both reads may have taken the pad numbers from a view from below")]
     if cc.get("uncompared"):
         return [("pads", f"only one read gives the {label(cc['uncompared'])}")]
     if cc.get("pads"):
