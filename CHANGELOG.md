@@ -7,6 +7,23 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Added
+
+- More makers' own datasheet links are tried when a part search gave none or a dead one: Nexperia, Diodes, onsemi, ST,
+  NXP, Molex, Würth, Bourns, Kingbright, Omron, JST, Nichicon and Same Sky, and a distributor copy's file name in the
+  folder of Diodes, Bourns, JST, Schurter, NDK or Abracon. At most two guesses a maker, each asked for once (no browser,
+  no Internet Archive) and never sent to be read unseen. PRIVACY.md and the
+  privacy page (version 1.9) name the makers' sites asked this way. A PDF found by such a guess is read only when it names the part
+  (not only as the one it replaces), or when it has no text to tell by and the file served is named for the whole part
+  number (or the part's JST series). One that prints only the family's number is read last, and held for a person.
+- Those guesses use the makers' own file names more often, after a first run on 2,248 real BOM lines met many dead links:
+  Nexperia's joint sheets (74HC_HCT595) and logic without its package code, Zener series (BZV55_SER), NXP's LPC groups (LPC111x), Diodes' chips without
+  voltage and package (AP2112), onsemi's car versions (SZ, NSV) and bigger reels. NXP's and Nexperia's sites are each asked
+  only for the parts they have. Of the 2,029 datasheet links KiCad's symbols give for these four makers, 1,080 are now
+  among the guesses (674 before) and none is lost. Whether each link is alive today was not checked.
+- `scripts/datasheet_coldstart.py` measures what a new user gets: every part's datasheet downloaded into an empty
+  cache, one line a part (which link, what happened, whether the PDF names the part). No model is asked.
+
 ### Security
 
 - Over MCP, a symbol or footprint your assistant picks (`choose_part`) no longer releases a held part: the part is
@@ -74,6 +91,12 @@ a minor release may change command-line options and file formats.
   goes only to a program that proves it is your own ecadlib. `ecadlib keys` never prints a word that may be the key.
 - The commands ecadlib prints for you to copy treat a file or folder name as one word, so a name somebody else gave a
   folder cannot run in your shell.
+
+### Added
+
+- A held part's datasheet can be read again, whole, by another model (`[datasheet] second_model`, off by default). The
+  two reads count as agreeing only when they build the same pads, holes, outline and pins, and neither says it guessed
+  something the page does not print. `second_release` decides whether that only shows next to the part or releases it.
 
 ### Changed
 
@@ -182,7 +205,10 @@ a minor release may change command-line options and file formats.
   - The look also says whether every pad of the maker's land is a plain rectangle or circle. A land with a cut-out, a notch
     or a cut corner is not taken as proof for plain pads of the same size.
   - The look also copies the pad numbers the drawings print. Pads built from a read wait when a printed number sits on
-    another pad, and pads a read listed one by one also wait when the drawing prints too few numbers to check them.
+    another pad, and pads a read listed one by one also wait when the drawing prints too few numbers to check them. In a
+    ball grid the balls inside are settled by the letters and numbers round them, or by the labels along its sides.
+  - Where a datasheet draws one package in several sizes (a 14-pin and a 20-pin SOIC), the look gets the pages of the
+    size that is built.
   - Two rows of pads that stand shifted along each other are no longer proved by the leads alone: each row was only
     compared about its own middle. Where a row lacks a pin, only the maker's land drawing proves
     the pads: no printed number says which place is empty.
@@ -379,6 +405,16 @@ a minor release may change command-line options and file formats.
 - `parity pair` says which file is the wrong kind when a symbol library is given for a footprint library.
 - A part keeps its name when you type the part number its Value already says. `LM358` typed beside the Value `LM358`
   made it a new part, `LM358-LM358`, and the next run called it `LM358` again.
+- A link to another maker's datasheet (the KiCad symbol's, for a Nexperia BSS138BK drawn from onsemi's) is tried last,
+  after the Internet Archive's copy of the part's own link, and a read of it says so and is held for a person. It is
+  known by its site, so a plan read again (`ecadlib datasheet batch plan.json`) keeps the hold.
+- TI's and Analog Devices' link patterns are no longer tried for another maker's part (ST's NE555D) because a KiCad
+  symbol links their site.
+- C&K is Littelfuse, and Xilinx AMD, when makers are compared.
+- A datasheet is no longer refused as a change notice because its legal text names one (ICM-42688-P) or because a
+  notice is bound in front of it (Abracon's ASTMHT).
+- Toshiba's reel code after a comma (SSM3K15AMFV,L3F) is no part of the number a datasheet must name.
+- Maxim's land pattern documents are also looked for in Analog Devices' own folders.
 - A datasheet page that only pictures a circuit board ("Printed Circuit Board for DFN Device") is no longer taken for
   the drawing of the part's package, so with `[datasheet] web_search_package` on the missing drawing is searched for.
 
@@ -737,6 +773,8 @@ a minor release may change command-line options and file formats.
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
 - A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
   with that place left out: it stays a failed read.
+- **A part built from a datasheet read is no longer held only for a blank Description.** With no part search (no DigiKey/Mouser key), 81 of 169 TI and ST chips read from their datasheets were held with "Description is empty", although the read had written a one-line summary of the part ("Positive high-voltage power-limiting hot swap controller, 9 V to 80 V, VSSOP-10"). That summary now fills an empty Description, marked as the read's and to be checked; a KiCad, EasyEDA or part-search description still wins, and filler text is refused. This changes the rule "a part with no source text is held for its Description" only for parts that have a datasheet read.
+- **A KiCad subscript in a pin name is written plain in the Altium symbol.** `V_{DD}` came out literally as "V_{DD}" (UCC27511ADBVR pin 1); it is now "VDD" (`I^{2}C` is "I2C").
 - More parts are released without a look (replay of a 998-line BOM, 2026-12-22):
   - pin tables drawn with ruled lines are read by their cells: names and number lists that wrap, a column per package,
     a table over several pages, a second function in brackets ("/WP (IO2)"), an exposed pad the text ties to a net;
@@ -892,7 +930,8 @@ a minor release may change command-line options and file formats.
   another number of leads ("32 TQFP" beside ATMEGA328P-PU's 28).
 - The pinout drawing check reads chips with a numbered pad in the middle (LT3652, LTC4060, LT8610): the leads are
   compared as before, and the pad only passes when the page itself says in words which net it is.
-
+- A through-hole part whose drawing shows only the holes (Würth terminal blocks) is no longer held because the shape of the
+  maker's pads is not known, or because the drawing stands for a series, when the page prints this part's own row length.
 - Pads built from the maker's recommended land are released only when something compared that land: the drawing's
   printed numbers, or the second read, which is now asked to copy the land drawing too. Before, two reads that agreed
   on the package released it, so a pad centre read at twice its value could go out (code audit of 2026-12-21).
@@ -905,6 +944,8 @@ a minor release may change command-line options and file formats.
 - A three-lead part whose sheet prints a pitch up to 0.08 mm off the standard land's (Diodes' SOT-23, 1.83 mm for
   1.90 mm) is no longer held as another package.
 - A maker's land that prints its outer span and the gap between the pads, and not the pad length, gives the pad length.
+- A pin table with a column for each package is read by its ruled lines when one of its rows runs together in the PDF's
+  text (24LC256). The text alone gave the pins no common column, and the part waited for a person.
 - A crystal's datasheet names its series (ABM8), never one frequency (ABM8-16.000MHZ-B2-T): that no longer reads as a
   datasheet that doesn't mention the part, when the series heads the sheet's first page. A sheet that names it further on is
   another crystal's (ABM8G's says "low cost version of ABM8 crystal").
@@ -924,6 +965,9 @@ a minor release may change command-line options and file formats.
 - Two agreeing reads no longer release a footprint when the BOM, the part search or the maker's ordering code names
   another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing). The part is
   held with one line, which names both packages.
+- Pin labels of two words that share the first one ("SEG D", "SEG E", "DIG 0" on a MAX7219) are placed by their own pin
+  numbers in the pinout drawing's text. They were cut to "SEG" and "DIG", so the drawing never confirmed such a chip, and
+  two of them exchanged were not seen there.
 - A library built before chokes and arrays had their own symbol file: such a released part keeps the shared one and its
   name, unless another part uses the same file. Those are built again, and a released one changes only once you approve it.
   A choke with no Value shows its part number on the schematic.
@@ -945,8 +989,34 @@ a minor release may change command-line options and file formats.
   the second read of the datasheet found no names either.
 - Windows: a key or sign-in stored in the same moment the setup page read the key file could fail to be stored, or be
   taken as missing. Both now try again.
+- Windows: the file with the key to a running ecadlib page goes when that page ends, also when the Altium menu reads it in
+  the same moment (it stayed behind).
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
   (the file with its key was gone before the old server was). The key now stays in place through the move.
+- A KiCad symbol matched by its name and a suffix no longer brings its sister part's footprint: when the datasheet's
+  ordering table lists the two part numbers with different outline numbers or drawing codes, the part is held and the line
+  names both (NXP PCA9306DP is SOT505-1, PCA9306DP1 is SOT505-2, 0.9 mm narrower; the part search calls both "8-TSSOP", so
+  PCA9306DP1,125 was released on the wrong one). A suffix that the table gives no other package holds nothing.
+- A datasheet read that names a doubt ("not sure this drawing is of this part", "pitch: could be 0.65 or 1.27") now waits
+  for a person whatever second read agrees with it. With another model's second read and a standard footprint it was
+  released, and so was a standard footprint picked by a pitch or lead span that only one read gives. Only a plain blank
+  for a size the standard footprint brings itself (terminal length, hole size) may stay open.
+- Altium symbols: a pin name with the datasheet's minus sign (REFIN1(−), IN−) is written with a plain "-". It came out
+  as "REFIN1(?)".
+- The bar over an active-low pin name is also looked for on a page of the pin table that the reader was not sent (AD7124-4:
+  the rows of CS and SYNC were on it, and the part was held because one read had left the bars out).
+- Two agreeing reads by your assistant now also release a part whose read left a number blank that its footprint does not
+  use, because a checked KiCad land is built in place of the read's pads (GBU4A, KBU4A). That already held for any other
+  second source. Both reads must have given the sizes the land was picked by (body, pitch, pin count, exposed pad), and
+  the release goes when the read's own pads are built after all.
+- A held datasheet read now says what to check: the package, the pads or the pin names, and why nothing separate confirmed
+  them ("the pads: the drawing could not be read in full (lead span)", "the pin names: ... the pinout drawing has not been
+  read yet"). Before, the line only said to compare the read with the PDF. It changes no release and asks no model.
+- A power package whose metal tab one read counts as a pin and the other does not (4 or 3 pins in SOT-223), or that the
+  drawing calls "mb", is built on the land that numbers the tab as the drawing does, and that difference alone no longer
+  asks a person to confirm the datasheet is this part's (LM317DCYR, BUK9Y4R4-40E). The tab's name still has to agree.
+  A pin table that says "TAB" in every column, with the same numbers in each, no longer waits for which column is this
+  part's (LM317 in SOT-223, whose drawing calls the tab 4).
 
 ## [0.4.2] - 2026-12-21
 

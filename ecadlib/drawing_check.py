@@ -409,6 +409,15 @@ def _pieces_differ(pads, drawing):
     return f"the maker draws the thermal pad as {said(drawn)} of copper, the footprint has {said(ep[0].get('pieces', 1))}"
 
 
+def _holes_only(pads, drawing):
+    """The drawing prints the holes and shows no copper round them (a terminal block's 'Recommended Hole Pattern'): it has no
+    pad whose shape could be told, and the ring round each hole is ours (RING; Oliver 2026-12-22: size it and release). Only for
+    a part whose every pad is drilled, and never when the look saw pads: a count, a size or another shape."""
+    kinds = {d.get("kind") for d in drawing.get("dims") or []}
+    return not drawing.get("pads_drawn") and drawing.get("pad_shape") == "unclear" and "hole" in kinds \
+        and not kinds & {"pad_size", "exposed_size"} and all(any(p["hole"]) for p in pads)
+
+
 def check(pads, drawing, swapped=False):
     """pads (pads_of, or a list like it) against one land drawing {"pads_drawn", "dims": [{"kind", "axis", "value" or
     "min" / "max", in mm}]} -> {"status": "agrees" | "differs" | "unproven", "why": [...]}. The drawing may stand turned
@@ -426,13 +435,17 @@ def check(pads, drawing, swapped=False):
         got = (len(differ), len(unsure), turned, differ, unsure)
         best = got if best is None or got[:2] < best[:2] else best
     _, _, turned, differ, unsure = best
+    if unsure and not differ:                         # in words: the bare list read as if something had been compared (2026-12-23)
+        unsure = [f"the numbers read from the drawing leave {len(unsure)} of the pads' places and sizes open ({', '.join(unsure[:2])}"
+                  f"{', ...' if len(unsure) > 2 else ''})"]
     if not differ and not unsure and not swapped and _swap_fits(pads, drawing):
         unsure = ["which way round the pads lie: with length and width swapped they fit the drawing too"]
     if not differ and _cut_out(pads, drawing):
         unsure = ["the maker's pads have a cut-out, these are plain ones"]
     if not differ and not unsure and any(p.get("odd") for p in pads):
         unsure = ["the pads built are not all plain rectangles or circles, and only their size was compared"]
-    if not differ and not unsure and drawing.get("pad_shape", "plain") != "plain":   # (drawing_read.parse always sets it)
+    if not differ and not unsure and drawing.get("pad_shape", "plain") != "plain" \
+            and not _holes_only(pads, drawing):       # (drawing_read.parse always sets pad_shape)
         unsure = ["the maker's pads are not plain rectangles or circles" if drawing["pad_shape"] == "other" else
                   "whether the maker's pads are plain rectangles or circles"]
     if not differ and not unsure and any(p["ep"] for p in pads) and drawing.get("thermal_pieces", 1) is None:
@@ -645,6 +658,17 @@ def _from_lands(outlines, lands):
     return out
 
 
+def _row_said(pads, drawing):
+    """A series' hole pattern that prints this part's own row ("pl = 5" beside a pitch of 5: two holes): the two numbers say how
+    many holes there are, so the break in the drawn row leaves nothing open. One row of drilled pads, one pitch, one length."""
+    kinds = sorted(d.get("kind") for d in drawing.get("dims") or [] if d.get("kind") != "body")
+    if not _holes_only(pads, drawing) or kinds != ["hole", "pitch", "row_length"]:       # (anything else may be a second row or a peg)
+        return False
+    pitch, length = [next(d.get("value") for d in drawing["dims"] if d["kind"] == k) for k in ("pitch", "row_length")]
+    across = min(max(p["c"][ax] for p in pads) - min(p["c"][ax] for p in pads) for ax in (0, 1))
+    return bool(pitch and length and len(pads) > 1 and across < .01 and abs(length - (len(pads) - 1) * pitch) < .01)
+
+
 def _judge(pads, found, one):
     """The best answer the drawings `found` give, its page, and whether it is surely this part's: the drawing says so, shows
     every pad, and every other drawing said to be this part's agrees too (a sheet with two packages of eight pads, both
@@ -653,7 +677,8 @@ def _judge(pads, found, one):
     mine = [d for d in found if d.get("for_part") == "yes"]
     rest = [d for d in found if d.get("for_part") not in ("yes", "no")]
     mine = _whole(mine) if one is check_leads else mine
-    got = [(one(pads, in_mm(d)), d.get("page"), bool(mine) and not d.get("generic")) for d in mine or rest if d.get("dims")]
+    got = [(one(pads, in_mm(d)), d.get("page"), bool(mine) and (not d.get("generic") or _row_said(pads, in_mm(d))))
+           for d in mine or rest if d.get("dims")]
     if not got:                                       # (seen, but none of its numbers could be read)
         if any(d.get("for_part") != "no" for d in found):
             return {"status": "unproven", "why": ["none of the drawing's numbers could be read"]}, None, False
@@ -693,26 +718,82 @@ def _rows_match(have, said):
     return [h for h, s in zip(have, said) if s], sum(h["num"] != s for h, s in zip(have, said) if s)
 
 
+BALL = re.compile(r"([A-Z]{1,2})(\d{1,2})")
+
+
+def _settled(said, pad):
+    """Is a ball inside the grid named by the matched ones round it? Its letter stands in its own row and its number in its own
+    column on them: every matched ball of one letter lies in one row, of one number in one column, no two letters or numbers
+    share theirs, and both this ball's are among them. (A mirrored map has its edge balls elsewhere already.)"""
+    names, own = [(p, BALL.fullmatch(p["num"])) for p in said], BALL.fullmatch(pad["num"])
+    if not own or not all(m for _, m in names):
+        return False
+    for ax in (0, 1):                                # the letters down the side, or along the top
+        lines = []
+        for part, a in ((1, ax), (2, 1 - ax)):
+            at = {}
+            for p, m in names:
+                at.setdefault(m.group(part), []).append(p["c"][a])
+            mid = sorted(sum(v) / len(v) for v in at.values())
+            if len(at) < 2 or any(max(v) - min(v) > TOL for v in at.values()) or min(y - x for x, y in zip(mid, mid[1:])) < 3 * TOL:
+                break
+            lines.append(at.get(own.group(part), [1e9])[0] - pad["c"][a])
+        if len(lines) == 2:
+            return all(abs(d) <= TOL for d in lines)
+    return False
+
+
+def _map_labels(pads, rows):
+    """How many balls carry another name than a ball map's own labels give them (letters down the side, numbers along the top),
+    or None when the drawing labels no whole map: a letter for every row and a number for every column."""
+    side, top = [rows[k] for k in ("left", "right") if rows[k]], [rows[k] for k in ("top", "bottom") if rows[k]]
+    if not side or not top or any(r != side[0] for r in side) or any(r != top[0] for r in top):
+        return None
+    letters, digits = (side[0], top[0]) if re.fullmatch("[A-Z]{1,2}", side[0][0]) else (top[0], side[0])
+    if not all(re.fullmatch("[A-Z]{1,2}", s) for s in letters) or not all(re.fullmatch(r"\d{1,2}", s) for s in digits) \
+            or len(set(letters)) < max(2, len(letters)) or len(set(digits)) < max(2, len(digits)):
+        return None
+    lines = []
+    for a in (0, 1):                                  # the columns' places from the left, the rows' from the top
+        at = []
+        for c in sorted(p["c"][a] for p in pads):
+            if not at or c - at[-1] > 3 * TOL:
+                at.append(c)
+        lines.append(at)
+    if (len(top[0]), len(side[0])) != tuple(map(len, lines)):
+        return None
+    of = lambda a, p: min(range(len(lines[a])), key=lambda i: abs(lines[a][i] - p["c"][a]))
+    name = lambda p: (lambda t, s: s + t if letters is side[0] else t + s)(top[0][of(0, p)], side[0][of(1, p)])
+    return sum(p["num"] != name(p) for p in pads)
+
+
 def _numbers_in(pads, drawing, outline):
     """One drawing's printed numbers against the pads' -> "match", "differs" or "open"."""
     ours = {p["num"] for p in pads}
     rows = {k: [PIN_WORD.sub("", str(n).strip()) for n in (drawing.get("pins") or {}).get(k) or ()] for k in ("left", "right", "top", "bottom")}
+    ball = len(pads) > 3 and all(BALL.fullmatch(n) for n in ours)
+    labels = {k: list(r) for k, r in rows.items()} if ball and not any(n in ours for r in rows.values() for n in r) else None
     rows = {k: [n if n in ours or n == "..." or n.isdigit() else "" for n in r] for k, r in rows.items()}     # ("N": the last pin)
     if outline and drawing.get("view") not in ("top", "bottom"):
         return "open"
     if outline and drawing["view"] == "bottom":       # seen from below: left and right change places
-        rows = {"left": rows["right"], "right": rows["left"], "top": rows["top"][::-1], "bottom": rows["bottom"][::-1]}
+        above = lambda r: {"left": r["right"], "right": r["left"], "top": r["top"][::-1], "bottom": r["bottom"][::-1]}
+        rows, labels = above(rows), labels and above(labels)
     printed = {n for r in rows.values() for n in r if n and n != "..."}
-    if len(printed & ours) < 2 or len(printed & ours) * 2 < len(printed):      # (too few, or another numbering)
+    if not labels and (len(printed & ours) < 2 or len(printed & ours) * 2 < len(printed)):      # (too few, or another numbering)
         return "open"
     dims, got, turned = in_mm(drawing), [], pads
     alike = len({len(_row(pads, s)) for s in rows}) == 1          # as many pads on every side: no row says which way round
     for k in range(4):
         fits = (_long_way(turned, dims["dims"], rows, drawing["view"]) if alike else None) if outline else not _one(turned, dims["dims"], False, dims.get("tol", TOL))[0]
-        each = [_rows_match(_row(turned, s), r) for s, r in rows.items() if r]
+        if labels:                                    # (the balls themselves carry no name: the map's own labels do)
+            off = _map_labels(turned, labels)
+            got += [(off, [], turned)] if fits is not False and off is not None else []
+        each = [None] if labels else [_rows_match(_row(turned, s), r) for s, r in rows.items() if r]
         if fits is not False and None not in each:
             said = {id(p) for e in each for p in e[0]}
-            unsaid = [p["num"] for p in turned if id(p) not in said]
+            named = [p for p in turned if id(p) in said]
+            unsaid = [p["num"] for p in turned if id(p) not in said and not (ball and _settled(named, p))]
             got.append((sum(e[1] for e in each), unsaid, turned))
         turned = [dict(p, c=(-p["c"][1], p["c"][0]), s=(p["s"][1], p["s"][0])) for p in turned]
     if not got:
@@ -723,7 +804,8 @@ def _numbers_in(pads, drawing, outline):
     if any(not _same_copper(g[2], b[2]) for g in good for b in bad):
         return "open"      # turned, other copper gets these numbers, and the drawing does not say which of the two it means
     nums = [p["num"] for p in pads]                          # the last pad left is no question when its number is its own
-    return "match" if any(not u or len(u) == 1 and nums.count(u[0]) == 1 for _, u, _ in good) else "open"
+    # (never a ball: a grid with balls left out has other names free)
+    return "match" if any(not u or not ball and len(u) == 1 and nums.count(u[0]) == 1 for _, u, _ in good) else "open"
 
 
 def _same_copper(a, b):

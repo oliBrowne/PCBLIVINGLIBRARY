@@ -140,6 +140,28 @@ cross_check_model = ""      # "" = the model that made the first read
   waits for a person.
 - With `batch = true`, the first reads go in the batch and the second reads are sent synchronously afterwards.
 - The single-read CLI (`ecadlib datasheet PDF --part`) is not cross-checked; the librarian and the eval are.
+- **A second model for held parts** (`second_model`, off by default). A part held only because nothing independent
+  confirmed its read is read again, whole, by another model from the same pages (`two_reads.py`). It counts as agreed
+  only when both build the same pads, holes and outline and the same pins with the same active-low marks, and neither
+  says in its notes that it chose something the page does not print (pin numbers, which end is positive). The
+  footprint's numbers must also stand in the PDF's text: every pad, hole and spacing on one page that shows a pad layout,
+  or, where ecadlib works the pads out from the package, its dimensions on one page. So a part whose numbers are only in
+  a picture stays held. A pin's name may say nothing the other read does not. Two reads by
+  the same model never count, and the second model is not asked where the PDF's own text or its pinout drawing names the
+  pins otherwise. `second_release = "show"` (the default) only says so next to the part; `"release"` lets
+  the part go out. A PDF that may not be the part's own always waits for a person. It is one more full read for each held
+  part, within `max_cost_usd`; it is not available when your assistant does the reading. On 22 December 2026, 46 of 187
+  parts read by two Claude models passed this check. Checked against the datasheet pages (by a third Claude read) or
+  KiCad's part and the maker's land, none had a wrong pin or a pad in a wrong place. That is too few parts to promise
+  that none ever will: two models can still misread the same number or both leave
+  out the same mounting pad. Leave `second_release` at `"show"` for parts nobody will look at.
+
+```toml
+[datasheet]
+second_model = "claude-sonnet-5-6"   # "" (default) = no second model
+second_release = "show"              # "show" (default) | "release"
+```
+
 - Workspace `cross_checks(bom)` and MCP tool `cross_checks` list agreed / disagreed / unchecked parts of a librarian plan.
 
 **Pads against the maker's drawing.** Two reads can make the same mistake, and a KiCad footprint picked by its name

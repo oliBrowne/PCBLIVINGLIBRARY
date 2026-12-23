@@ -742,6 +742,67 @@ def _continues(token, mpn, line):
                                                     for x in _TI_ROW.finditer(line) for c in x.groups())
 
 
+# ---------------------------------------------------------------- two types of one sheet
+# an outline's number as NXP, Nexperia and Philips print it at the end of a type's row ('SOT505-1', 'SOT1089'); names of an
+# outline that everyone uses (SOT23, SOT-223) are read the same way: 'SOT23-5' is not 'SOT23-6'
+_OUTLINE_NO = re.compile(r"(?<![A-Za-z0-9-])SOT-?(\d{2,4})(?:-(\d{1,2}))?(?![A-Za-z0-9-])")
+_FOOTNOTE = re.compile(r"(?:\s*[\[(]\d{1,2}[\])])+")
+ROW_LINES = 4          # lines a type's row may run over ('body width 3 mm; lead length 0.5 mm' / 'SOT505-2')
+
+
+def _types_row(texts, mine):
+    """What the rows that begin with this type number (mine(flat number)) say of its package:
+    {"SOT" / "code": {what: page}}: outline numbers and the maker's drawing codes ('SOT-23-THIN DDC 6')."""
+    from .ds_route import ADDENDUM_ROW
+    from .pin_text import _part_numbers
+    out = {"SOT": {}, "code": {}}
+
+    def head(line):
+        """The number a line begins with, its footnote marks off, or ''."""
+        m = _TOKEN.match(line.strip())
+        return m.group() if m and re.search(r"\d", m.group()) and re.search(r"[A-Za-z]", m.group()) else ""
+    for page, t in enumerate(texts, 1):
+        lines = t.splitlines()
+        for k, line in enumerate(lines):
+            if len(line) > LINE or not head(line) or not mine(_flat(head(line))):
+                continue
+            rest = _FOOTNOTE.sub(" ", line.strip()[len(head(line)):])
+            if _CROSS.search(rest) or not _OUTLINE_NO.search(rest) and not _read_line(rest, True):
+                continue                               # (a page's heading: 'XYZ1G04 Single inverter' names no package)
+            for rx in ADDENDUM_ROW:
+                if m := rx.search(rest):
+                    out["code"].setdefault(m["code"], page)
+                    break
+            for ln in [rest, *lines[k + 1:k + ROW_LINES]]:
+                if ln is not rest and (re.match(r"\s*(?:\[|\(\d|table|figure|fig\.|note)", ln, re.I) or len(ln) > LINE or
+                                       any(not ln[:a].strip() for a, _, _ in _part_numbers(ln))):
+                    break                              # the next type's row, a footnote, the table's name
+                if got := {(a, b or "") for a, b in _OUTLINE_NO.findall(ln)}:
+                    for a, b in got:
+                        out["SOT"].setdefault(f"SOT{a}" + (f"-{b}" if b else ""), page)
+                    break
+    return out
+
+
+def sister_outlines(texts, name, mpn):
+    """Do the PDF's tables give the part a KiCad symbol is named after (name) and this part (mpn) different packages?
+    -> {"theirs", "ours", "page"} (their outline numbers or the maker's drawing codes) or None: PCA9306DP is SOT505-1,
+    PCA9306DP1 is SOT505-2, though both are called TSSOP8. Both type numbers must begin a row of their own; a number that
+    differs only in a packing code is the same type. Every row of either number counts: one package in common, or one that
+    leaves the outline's version out (SOT96 beside SOT96-1), is no difference. A suffix alone says nothing."""
+    theirs, forms = _flat(name), _forms(mpn) | {_flat(mpn)}
+    if not theirs or theirs in forms or not re.search(r"\d", theirs):
+        return None
+    texts = [norm_line(t) for t in texts or ()]
+    a = _types_row(texts, lambda x: x == theirs)
+    b = _types_row(texts, lambda x: x in forms)
+    same = lambda x, y: x == y or x.startswith(y + "-") or y.startswith(x + "-")
+    for k in ("SOT", "code"):
+        if a[k] and b[k] and not any(same(x, y) for x in a[k] for y in b[k]):
+            return {"theirs": " / ".join(sorted(a[k])), "ours": " / ".join(sorted(b[k])), "page": min(b[k].values())}
+    return None
+
+
 # ---------------------------------------------------------------- the whole PDF
 class Sheet:
     """What a PDF's text says of one part number, read once. rows: (page, line, Mention, doubt, own, more) of the lines that print

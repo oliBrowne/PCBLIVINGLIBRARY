@@ -169,7 +169,8 @@ def _distributor(url):
 def own_links(urls):
     """The part's own links among datasheet_urls' [(url, where)]: not one only the assistant's BOM gives, unless it is a
     distributor's (the maker's own site is judged by where the download ended: unvouched)."""
-    return [u for u, w in urls if BOM_LINK not in str(w) or _distributor(u)]
+    from .datasheet import OTHER_MAKER                # (another maker's sheet is not this part's, whoever saved it)
+    return [u for u, w in urls if (BOM_LINK not in str(w) or _distributor(u)) and not str(w).endswith(OTHER_MAKER)]
 
 
 def bom_link(prov, maker=None, data=None, part=None):
