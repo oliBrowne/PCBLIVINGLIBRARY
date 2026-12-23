@@ -9461,7 +9461,7 @@ def description_fits(text, item, ln, st=None):
     fp = item.get("footprint") or {}
     sfp = (st or {}).get("footprint") or {}          # the land as built: its name is not on the item yet inside a run
     pool = re.sub(r"[^A-Z0-9]", "", " ".join(str(v) for v in (fp.get("kicad"), fp.get("ref"), fp.get("name"), sfp.get("name"),
-                                                           _named_land(sfp.get("source")),
+                                                           _named_land(sfp),
                                                            (ln or {}).get("package"), (ln or {}).get("footprint")) if v).upper())
     for m in _PKG_WORD.finditer(text):
         tok = re.sub(r"[^A-Z0-9]", "", m.group(1).upper())
