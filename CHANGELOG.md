@@ -652,6 +652,8 @@ a minor release may change command-line options and file formats.
   first member's own sheet, which held the ATtiny1616 and ATtiny1617.
 - Two agreeing reads no longer release a footprint when the BOM, the part search or the maker's ordering code names
   another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
+- A pin table with a column for each package is read by its ruled lines when one of its rows runs together in the PDF's
+  text (24LC256). The text alone gave the pins no common column, and the part waited for a person.
 - A library built before chokes and arrays had their own symbol file: such a released part keeps the shared one and its
   name, unless another part uses the same file. Those are built again, and a released one changes only once you approve it.
   A choke with no Value shows its part number on the schematic.
