@@ -109,6 +109,15 @@ a minor release may change command-line options and file formats.
   in several voltages): those are held as before, the last two with a clearer reason. `[bom.columns] mpn = "Value"` reads
   connectors from that column too, and it stays the Value. A part you released before stays as you released it, unless
   another column of its line gives a longer or another number.
+- **The letters a maker puts after a chip's name are read by that maker's own table.** `AP2112K-3.3TRG1`, `W25Q128JVSIQ`,
+  `ATmega328P-AU` and `SN65HVD230DR` waited for a look, because KiCad draws the chip without the letters that order it on a
+  reel, lead-free, for a temperature, with more flash or in one of its packages. Such a part now comes out ready when the
+  letters are on the list for its maker (`ecadlib/order_codes.py`, each row read in the maker's ordering table). Letters on
+  no list still wait (`AP7361C-12ER`, whose pins stand the other way round; `ESP32-S3-WROOM-1-N16R8`), and so does a line
+  that contradicts what is known of the part: another maker, `5 Volt` beside a 3.3 V regulator, "dual" beside a single
+  transistor. The hold says which words do not fit. The part number decides, as it does for a part KiCad has in full: words
+  copied from another row are not always noticed. A TVS whose type names its case (SMAJ, SMBJ, SMCJ) no longer waits
+  because the line names another maker than KiCad's.
 - A line whose other cells name another part than its number is held, whether the number was typed or read: a P-channel
   transistor's symbol on a 2N7002, a DigiKey code of an SS8550 beside an SS8050, `5V` in the description of an
   AMS1117-3.3, a coil described with another value than its number's code, a 2N7002 described as `BSS138` or a CH340G as
@@ -1026,6 +1035,8 @@ a minor release may change command-line options and file formats.
   use, because a checked KiCad land is built in place of the read's pads (GBU4A, KBU4A). That already held for any other
   second source. Both reads must have given the sizes the land was picked by (body, pitch, pin count, exposed pad), and
   the release goes when the read's own pads are built after all.
+- `ecadlib mcp --http`: a refused request (wrong origin, no token, not JSON) gets its answer on Windows too. The connection
+  could close before the request was taken in, and the client then saw "connection aborted" in place of the reason.
 - A held datasheet read now says what to check: the package, the pads or the pin names, and why nothing separate confirmed
   them ("the pads: the drawing could not be read in full (lead span)", "the pin names: ... the pinout drawing has not been
   read yet"). Before, the line only said to compare the read with the PDF. It changes no release and asks no model.
@@ -1036,7 +1047,8 @@ a minor release may change command-line options and file formats.
   part's (LM317 in SOT-223, whose drawing calls the tab 4).
 - When KiCad's library server answers "too many requests" or drops the connection, ecadlib waits and asks again (twice).
   One such answer used to leave the part without the symbol and footprint KiCad has. If the server still does not answer,
-  the held part says so and to run again, not that there is no symbol for it.
+  the held part says so and to run again, not that there is no symbol for it. The next run builds such a part again, also
+  when another source had given its footprint.
 - Pin tables: another package's pad row, a sister device's rows or bar, and "IOx" names no longer hold a right symbol. A
   no-connect pin the maker orders grounded is named GND/N.C. Long datasheets always send the page with the full part number.
 - KiCad symbols matched by name are confirmed from more datasheets (tables in two halves, "nRST", letters a PDF puts on the

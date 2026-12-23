@@ -320,6 +320,15 @@ row("librarian.symbol_match", KICAD, "a suffix that may be another variant", bom
 row("librarian.bom_vs_symbol_footprint", KICAD, "the BOM names another package than KiCad's symbol",
     bom={"Footprint": "TSSOP-8_4.4x3mm_P0.65mm"},
     lands={"Package_SO:TSSOP-8_4.4x3mm_P0.65mm": SP.build("TSSOP-8_4.4x3mm_P0.65mm")[0]})
+ORDERED = good("a number with its maker's package letters after KiCad's name", KICAD,
+    bom={"Value": "TPS1235DR", "MPN": "TPS1235DR", "Manufacturer": "TI", "Footprint": "", "Datasheet": ""},
+    kicad={"Regulator_Test:TPS1235": TL.ksym("TPS1235", EIGHT, footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+                                              datasheet="https://www.ti.com/lit/ds/symlink/tps1235.pdf", desc="Regulator 3.3V")})
+row("librarian.words_clash", ORDERED, "the line says 5 V, and nothing known of the part does", bom={"Description": "Test regulator 5V"})
+row("librarian.maker_clash", ORDERED, "another maker's name beside TI's letters", also=["librarian.other_makers_land"], bom={"Manufacturer": "ACME"})
+row("librarian.whose_part", ORDERED, "the part search knows this number from another maker only", also=["librarian.other_makers_land"], bom={"Manufacturer": ""},
+    search={"src_manufacturer": "ACME", "src_makers": "ACME", "src_mpn": "TPS1235DR"})
+row("librarian.symbol_match", ORDERED, "letters on nobody's list", bom={"MPN": "TPS1235XR", "Value": "TPS1235XR"})
 NO_CASE = {"src_package": "", "src_description": ""}
 row("librarian.line_size_clash|verify.other", KICAD, "the description says 0.65 mm pitch, the land has 1.27", says="0.65 mm pitch",
     bom={"Description": "Test regulator 0.65mm pitch"})
@@ -760,7 +769,7 @@ NOTES = set("""librarian.lcsc_mismatch librarian.lcsc_unread librarian.value_unc
     datasheet.archived datasheet.some_pages parity.model3d
     symbol.unknown_pin_type symbol.ball_placeholders datasheet.bridge_land datasheet.rule_sized_pads datasheet.standard_land
     datasheet.fuse_symbol datasheet.fuse_pads_numbered datasheet.dip_rescue datasheet.maker_land_kept_standard datasheet.joined_land datasheet.tab_joined datasheet.tab_cut_lead
-    datasheet.tab_cut_pin datasheet.dip_holes datasheet.active_low_bar proof.doubt proof.skipped proof.finding
+    datasheet.tab_cut_pin datasheet.dip_holes datasheet.active_low_bar datasheet.cut_pads datasheet.nc_to_ground proof.doubt proof.skipped proof.finding
     librarian.own_land_not_compared librarian.own_land_no_land librarian.own_direction_unchecked librarian.pins_other_maker bom.default_not_written""".split())
 
 # holds with no row, and why. A new hold belongs in a row, not here

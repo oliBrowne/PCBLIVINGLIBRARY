@@ -89,7 +89,10 @@ def test_old_workspaces_open_and_rebuild_the_same_parts():
             new = {i["name"]: i for i in json.loads((lib / "plan.json").read_text())}
             assert set(new) == set(old_plan) == set(fresh), label
             for n, it in new.items():             # the same parts as a fresh build with today's code; a part the old
-                assert it["status"] == fresh[n]["status"], (label, n, it["status"])    # version finished keeps its sources
+                noted = [f"verify: {r}" for r in old_state[n].get("review") or [] if "(check the variant)" in r and n in done_before]
+                want = ("held", noted) if noted else (fresh[n]["status"], it["hold_reasons"])      # version finished keeps its sources
+                assert (it["status"], it["hold_reasons"]) == want, (label, n, it["status"], it["hold_reasons"])      # (and its doubts,
+                #                                   until a later run builds it again: a part held by an older build is)
                 want = old_plan[n]["source"] if n in done_before else fresh[n]["source"]
                 assert it["source"] == want, (label, n, it["source"], want)
             for n, data in done_before.items():   # finished parts were kept, not rebuilt: files untouched
