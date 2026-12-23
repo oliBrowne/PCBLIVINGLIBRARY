@@ -65,7 +65,7 @@ MAKER_DOMAINS = {"st.com": "STMicroelectronics", "ti.com": "Texas Instruments", 
                  "kemet.com": "KEMET", "diotec.com": "Diotec", "cypress.com": "Cypress", "renesas.com": "Renesas", "akm.com": "AKM",
                  "bourns.com": "Bourns", "issi.com": "ISSI", "wch-ic.com": "WCH", "microsemi.com": "Microsemi", "osram-os.com": "ams OSRAM",
                  "espressif.com": "Espressif", "irf.com": "Infineon (IR)", "latticesemi.com": "Lattice", "ftdichip.com": "FTDI",
-                 "ams.com": "ams OSRAM", "sitime.com": "SiTime", "xilinx.com": "AMD Xilinx", "altera.com": "Intel (Altera)",
+                 "ams.com": "ams OSRAM", "sitime.com": "SiTime", "xilinx.com": "AMD (Xilinx)", "altera.com": "Intel (Altera)",
                  "intersil.com": "Renesas (Intersil)", "nordicsemi.com": "Nordic Semiconductor", "linear.com": "Analog Devices",
                  "fairchildsemi.com": "onsemi (Fairchild)", "ixys.com": "IXYS", "mps.com": "Monolithic Power Systems",
                  "monolithicpower.com": "Monolithic Power Systems", "richtek.com": "Richtek", "semtech.com": "Semtech",
@@ -168,7 +168,8 @@ _MAKER_ALIAS.update({"UNIOHM": "UNIROYAL", "ROYALOHM": "UNIROYAL",   # Uni-Royal
                      "YAEGO": "YAGEO",                                   # common misspellings; no company by
                      "TAYOYUDEN": "TAIYOYUDEN",                          # either name
                      "KEMETTOKIN": "YAGEO", "PHYCOMP": "YAGEO",          # KEMET's TOKIN, Yageo's Phycomp brand
-                     "TDKEPC": "TDK"})                                   # TDK Electronics (EPCOS) on Digi-Key
+                     "TDKEPC": "TDK",                                    # TDK Electronics (EPCOS) on Digi-Key
+                     "CK": "LITTELFUSE", "CKSWITCHES": "LITTELFUSE"})    # C&K: Littelfuse's since 2022, its sheets on their site
 # the words of a company name an alias maps to, where it has several: where a shorter name may end in it ("Texas" /
 # "TI"), and where not ("Teco" is no "TE" = TE Connectivity)
 _ALIAS_WORDS = {"TEXASINSTRUMENTS": ["TEXAS", "INSTRUMENTS"], "TECONNECTIVITY": ["TE", "CONNECTIVITY"],
