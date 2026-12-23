@@ -811,17 +811,47 @@ _TAB_ROW = re.compile(r"\s*(?:mb|mounting\s+base|fin|tab)\s+(\S+)", re.I)
 _TAB_ROW_REST = re.compile(_TAB_ROW.pattern + r"(.*)", re.I)
 
 
-_TAB_WORD = re.compile(r"\btabs?\b|\bmounting\s+base\b|^\s*mb\b|\bfin\b|\bheat ?(?:sink|slug)\b", re.I)
+_TAB_WORD = re.compile(r"\btabs?\b|\bmounting\s+base\b|^\s*mb\b|\bfin\b|\bback ?side\b|\bheat ?(?:sink|slug)\b", re.I)
+
+
+# what a number on a datasheet's line is when it is no pin's: a value with its unit, a limit, a date, a revision, a page, a
+# heading's or a figure's number, a part of a longer number
+_UNIT = (r"(?-i:[munpkµμ]?(?:V|A|W|Hz|F|H|C|s|J|m|Ω|Ω)|[MG]Hz|[MG]?Ω|[MG]bps|°\s*C|ºC|K|K/W|mΩ|%|ppm|dB|years?|leads?|pins?|"
+         r"times|x|×)(?![A-Za-z0-9])")
+_NO_PIN = re.compile(r"^\s*\[\d+\]\s+(?=[A-Z][a-z]+\s+[a-z])|[=<>≤≥±]\s*-?\s*\d[\d.,]*|\b(?:Rev(?:ision)?|Ver(?:sion)?|Page|Fig(?:ure)?|Tab(?:le)?|Section|Note|Notes|"
+                     r"Chapter|Step|Class|Type|Issue)\b\.?\s*:?\s*\d+(?:[-.]\d+)*|\b\d+\s+of\s+\d+\b|"
+                     r"\b\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}\b|"
+                     r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}\b|"
+                     r"(?<![\w.])[-+]?\d+(?:[.,]\d+)?\s*" + _UNIT + r"|\d+[.,]\d+(?:[.,]\d+)*", re.I)
+_SPAN = re.compile(r"(?<![\w.])(\d{1,3})\s*(?:-|–|—|~|to|thru|through|\.{2,}|…|/)\s*(\d{1,3})(?!\d)", re.I)
+
+
+def _numbers_a_name(line, number, own):
+    """Does a line give the tab's number (alone, or inside a range: '5-8', '5...8') and beside it a name in capitals that is
+    not the tab's own ('(5) KS Kelvin', '5KS', 'SS (Pin 5)')? Then the number is a lead's, whatever the tab's row says. The
+    line is taken for a lead's unless each such number is seen to be something else (_NO_PIN: a value with its unit, a date)."""
+    spare = _NO_PIN.sub(lambda m: m[0] if re.search(r"(?i)pins?$|leads?$", m[0]) is None and
+                        re.fullmatch(r"\d{1,3}\s*[VAWFHCKJSM]", m[0]) else " ", line)
+    n = int(number) if number.isdigit() else None
+    here = re.search(rf"(?<![\w.,-]){re.escape(number)}(?!\d)(?![.,]\d)", spare) or \
+        re.search(rf"(?<=[A-Za-z(#_-]){re.escape(number)}(?=[)\s,;:]|$)", spare) and \
+        re.search(rf"(?i)(?:pin|lead|terminal|[(#])\s*{re.escape(number)}(?!\d)", spare) or \
+        n is not None and any(min(int(a), int(b)) <= n <= max(int(a), int(b)) for a, b in _SPAN.findall(spare))
+    if not here:
+        return False
+    names = {norm_name(w) for w in re.findall(r"(?<![A-Za-z])[A-Z~][A-Z0-9_/+-]*(?![A-Za-z])", re.sub(r"(?<=\d)(?=[A-Z])", " ", spare))}
+    return bool(names - {own, ""})
 
 
 def _tab_doubted(ep, pins, texts, page):
     """Does the PDF anywhere name the metal tab otherwise than the symbol's `ep`, or say it of one package only ('the metal
-    tab is internally connected to GND', 'TAB VOUT only in the TO-263'), or does the table's page or the next one print a
+    tab is internally connected to GND', 'TAB VOUT only in the TO-263'), or does the table's page or the one before or after print a
     lead with the tab's own number ('5 SS Soft start' after the tab's row)?"""
     from .eval.score import WORDS
     own = norm_name(ep[1])
     others = ({norm_name(nm) for _, nm in pins} | {"GND", "VSS", "VIN", "VCC", "VOUT", "NC"}) - {own, ""}
 
+    odd = {str(n) for n, nm in pins if norm_name(nm) != own}
     def names(ln):                                     # the pin names a line prints, and those it spells out
         got = {norm_name(w) for w in re.findall(r"[A-Za-z~/][\w/+-]*", ln) if w.upper() == w or norm_name(w) in others and len(w) > 2}
         return got | {WORDS.get(w.upper()) for w in re.findall(r"[A-Za-z]{4,}", ln)}
@@ -829,11 +859,12 @@ def _tab_doubted(ep, pins, texts, page):
         for ln in _joined_lines(t):
             if _TAB_WORD.search(ln) and (names(ln) & others or _TAB_ROW.match(ln) and re.search(r"(?i)\b(?:only|except|not)\b", ln)):
                 return True
-            if p not in (page, page + 1):
+            if re.search(r"\btab\b|\bcase\b|\bheat ?(?:sink|slug)\b", ln, re.I) and \
+                    set(re.findall(r"(?i)\bpins?\s*[(#]?\s*(\d{1,2})\b", ln)) & odd:
+                return True                            # ('Tab connected to pin 3': another net's lead)
+            if p not in (page - 1, page, page + 1):
                 continue
-            m = re.match(rf"\s*(?:pin\s*)?{re.escape(str(ep[0]))}(?:\s*[\[(]\d+[\])])?\s+([A-Z~/][A-Z0-9_/+-]*)(?=\s|$)", ln)
-            back = re.match(rf"\s*([A-Z~/][A-Z0-9_/+-]*)\s+{re.escape(str(ep[0]))}\s+[A-Za-z]{{4}}", ln) if p == page else None
-            if m or back:
+            if _numbers_a_name(ln, str(ep[0]), own):
                 return True
     return False
 

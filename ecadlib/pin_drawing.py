@@ -811,7 +811,9 @@ def pad_stated(texts, page_list, number, names=()):
     for d in described:
         if (said(d.partition(":")[2]) or [None])[0] != own:
             return None
-    speaks = re.compile(rf"(?i)\bpins? ?(?:\d+, ?)*{re.escape(str(number))}\b|\b(?:exposed|thermal|e-?) ?pad\b")
+    k = re.escape(str(number))                         # ('SW (Pins 7/9)', 'XY1234 PAD IS SW', a pin table's '9 SW Switch')
+    speaks = re.compile(rf"(?i)\bpins? ?\(?(?:\d+ ?[,/&] ?)*{k}\b|\b(?:e-?)?pad(?:dle)?\b|"
+                        rf"^\W*{k}\W+[A-Z~/]\S*\s+[a-z]{{3}}|^\W*[A-Z~/]\S*\W+{k}\W+[a-z]{{3}}")
     for p in page_list:
         for m in re.finditer(r"[^\n]+", str((texts or {}).get(p) or "")):
             if speaks.search(m.group()) and not re.match(r"(?i)\W*exposed pad \(pin \d+\):", m.group()) and set(said(m.group())) - {own}:
@@ -1848,13 +1850,18 @@ def _running_text(words, labels=()):
     return out
 
 
-RATING = re.compile(r"\d ?(?:[mkµμu]?[VAW]|° ?C)(?![A-Za-z])|(?i:\bindefinite\b)")
+_VALUE = r"[-–+±−]?\s?\d+(?:\.\d+)?\s?(?:[mkµμu]?[VAW]|°\s?C)"
+RATING = re.compile(rf"(?:{_VALUE}|(?P<a>[A-Z][\w/~]*)\s?[-–+]\s?{_VALUE})(?:(?:\s?to\s?|\s?,\s?)(?:{_VALUE}|(?P<b>[A-Z][\w/~]*)"
+                    rf"(?:\s?[-–+]\s?{_VALUE})?))?|(?i:indefinite)")
 
 
-def _leader_rows(words):
+def _leader_rows(words, pins, objects=None):
     """The indexes of the words a dotted leader follows on their line ('VIN, EN/UV, PG ........ 42V': the ratings beside
-    the pinout on the second page of every Linear Technology sheet: a value with its
-    unit has to end it, and a row that says 'Pin 1' or '(1)' is no such row), and of a list of names broken at a comma over such a line. A drawing's label has no leader. Leader: five dots or more in a row, a letter's height apart at most."""
+    the pinout on the second page of every Linear Technology sheet), and of a list of names broken at a comma over such
+    a line. Only when the words before the dots are the names in `pins` and nothing else, and one value with its unit
+    follows them: any other row ('VIN (Pin 1)', 'VIN 1', 'VIN .... 1 42V') may be a list of pins. A row that gives a pin
+    name and a bare number goes to `objects`. A drawing's label has no leader. Leader: five dots or more in a row, a
+    letter's height apart at most."""
     flat = [i for i, w in enumerate(words) if len(w) >= 6 and not (len(w[0]) > 1 and w[5] > 1.3 * (w[4] - w[3]))]
     dots = sorted((i for i in flat if words[i][0] and not words[i][0].strip(".")), key=lambda i: (round(words[i][2]), words[i][3]))
     leaders = []                                       # [left, right, y, dots]
@@ -1865,6 +1872,8 @@ def _leader_rows(words):
         else:
             leaders.append([w[3], w[4], w[2], len(w[0])])
     names = [i for i in flat if words[i][0].strip(".")]
+    from .eval.score import norm_name
+    known = {norm_name(x) for nm in pins for x in [nm, *_alternates(nm)]} - {""}
 
     def line(left, y):                                 # the words that end at `left`, one word space after another
         got, size = [], 7.0                            # (a comma set as a word of its own is small and stands low)
@@ -1876,15 +1885,41 @@ def _leader_rows(words):
             got.append(max(near, key=lambda i: words[i][4]))
             left, size = words[got[-1]][3], max(size, words[got[-1]][5])
 
-    def rating(right, y):                              # a value with its unit ends the leader, never a pin's number
-        after = sorted((words[i][3], words[i][0]) for i in flat if abs(words[i][2] - y) <= 5.5 and -1 <= words[i][3] - right <= 90
-                       or words[i][3] <= right + 1 < words[i][4] and abs(words[i][2] - y) <= 5.5)
-        return RATING.search(" ".join(t for _, t in after))
+    def after_dots(right, y):                          # what stands after the leader, up to the next column
+        after = sorted((words[i][3], words[i][4], words[i][0]) for i in flat if abs(words[i][2] - y) <= 5.5
+                       and (words[i][3] >= right - 1 or words[i][3] <= right + 1 < words[i][4]))
+        said, end = "", right
+        for left, stop, t in after:                    # (up to the next column; a value's '4' and '.5V' stand together)
+            if left - end > 14 and said:
+                break
+            t = t if said else t.lstrip(".")
+            said, end = said + (" " if said and t and left - end > 2 else "") + t, max(end, stop)
+        return said.strip()
+
+    def one_value(said):
+        m = RATING.fullmatch(said)
+        return bool(m) and all(norm_name(x) in known | {"VCC", "VIN"} for x in (m["a"], m["b"]) if x)
+
+    def bare(text):                                    # a number that is no value and no note's: a pin's
+        text = re.sub(r"(?i)\(notes?[\d\s,]*\)|\d*\.\d+", " ", text)
+        return re.search(rf"(?<![\w–+±−-])[1-9]\d{{0,2}}(?![\d.])(?!\s?(?:[mkµμu]?[VAW]|°\s?C|to\b)(?![A-Za-z]))", text)
+
+    def only_names(row):                               # 'VIN, EN/UV' and nothing else: no number, no word of another kind
+        said = " ".join(words[i][0] for i in sorted(row, key=lambda i: words[i][3])).strip(" ,.")
+        return all(norm_name(x) in known or x.lower() in ("voltage", "voltages", "and", "&")
+                   for x in re.split(r"[\s,]+", said))
+
     out = set()
     for left, right, y, n in leaders:
-        row = line(left, y) if n >= 5 and rating(right, y) else []
+        row, value = (line(left, y), after_dots(right, y)) if n >= 5 else ([], "")
+        said = " ".join(words[i][0] for i in sorted(row, key=lambda i: words[i][3]))
+        if objects is not None and any(norm_name(x) in known for x in re.split(r"[\s,()\d]+", said) if x) and \
+                (bare(said) or bare(value)):
+            objects.append(said + " ... " + value)     # ('VIN 1 .... 42V', 'VIN .... 1 42V': a list of pins)
+        if not one_value(value):
+            row = []
         while row and not out >= set(row):
-            if any(re.search(r"(?i)\bpins?\b|^\W*\d{1,3}\W*$", words[i][0]) for i in row):   # ('VIN (Pin 1) .... 42V', 'VIN (1)')
+            if not only_names(row):                    # ('VIN (Pin 1) .... 42V', 'VIN 1', 'VIN, Terminal 1')
                 break
             out |= set(row)
             x0, x1 = min(words[i][3] for i in row), max(words[i][4] for i in row)
@@ -2081,7 +2116,7 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     if bars_of is None:
         from . import pdf_overline as PO
         bars_of = PO.page_bars if words_of is None else (lambda data, page: {})
-    confirmed, conflict, partial, doubt, stray, unread = None, None, None, None, None, None
+    confirmed, conflict, partial, doubt, stray, unread, listed = [None] * 7
     for page in page_list:
         raw = (words_of or page_words)(data, page)
         numw = [w for w in raw if w[0].isdecimal() and int(w[0]) >= 1]
@@ -2098,7 +2133,10 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
         seen = [dict() for _ in every]                 # per drawing: pin -> numbers its name's copies sit by
         against = [dict() for _ in every]              # per drawing: pin -> other pins' numbers its spelled-out name sits by
         prose = None                                   # the words in running text (worked out when first asked)
-        ruled = None                                   # the words of rows with a dotted leader (_leader_rows)
+        lists = []                                     # rows with a dotted leader that number a pin
+        ruled = _leader_rows(raw, list((mapping or {}).values()) + [nm for _, nm in pins or []], lists)
+        if lists:
+            listed = listed or f"page {page} also lists pins on dotted lines ({lists[0][:60]}): not compared"
         reach = [max([pitch[k] for k in where.get(q, ())] or [0.0]) for q in range(len(nums))]
         lone = set()                                   # pins with a copy of their name that no printed number is near
         rows = {q for g in whole if one_line(g, nums) for q in g}      # the numbers of a table's column (or a single row)
@@ -2153,8 +2191,6 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 # (a capitalised word that spells a pin out, 'Input', 'Ground', is a label wherever it stands, also
                 # among ordinary words: ON Semi's note 'Pin 1. Input 2. Ground 3. Output' is the part's own pin
                 # assignment and read as a sentence: second review 2026-12-09, HIGH C)
-                if ruled is None:
-                    ruled = _leader_rows(raw)
                 label = w[-1] not in prose and w[-1] not in ruled or capital
                 if label:
                     # (a wide table's far column is still its row's cell: the name on the line of its OWN pin's
@@ -2257,9 +2293,9 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
         # a mark that cannot be told is never outvoted: a plain-looking table or a second drawing on the pages
         # read confirmed a symbol WITHOUT the bar that the part's own drawing may draw
         return unread
-    if confirmed:
+    if confirmed and not listed:
         return None
-    return stray or partial or doubt or "no page's text layer prints a whole pinout drawing of this package"
+    return listed or stray or partial or doubt or "no page's text layer prints a whole pinout drawing of this package"
 
 
 DOUBT = re.compile(r"\b(can ?not|unsure|unclear|not sure|uncertain|ambiguous|disagree|differ|conflict|mismatch|"

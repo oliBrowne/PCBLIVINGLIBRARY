@@ -124,3 +124,16 @@ def test_two_names_of_one_outline_are_one_package():
     assert PD.same_package("SOT457 (TSOP6)", ["SC-74-6", "", "SC-74-6_1.5x2.9mm_P0.95mm"]) is None
     for title, package in (("SOT457", "SOT-363_SC-70-6"), ("SOT457", "TSSOP-6"), ("SC-88", "SC-74-6"), ("SOT-223", "SOT-23")):
         assert PD.same_package(title, [package]), (title, package)
+
+
+def test_any_line_that_gives_a_name_the_tabs_number_holds_it():
+    """Second review round of #480: the number may stand anywhere on the line, or inside a range."""
+    page = "Pin Name Function\n1 VIN Input\n2 EN Enable\n3 GND Ground\n4 FB Feedback\nTAB VOUT Output\n"
+    pins = [("1", "VIN"), ("2", "EN"), ("3", "GND"), ("4", "FB"), ("5", "VOUT")]
+    ok = lambda pages: PT.check(pages, pins, pin_count=5)["status"] == "agreed"
+    for line in ("SS Soft start, lead 5", "SS (5) Soft start", "Pin No. 5: SS", "SS/TR Soft start 5", "4-6 NC", "4 to 6 NC",
+                 "Tab connected to pin 3", "The backside is connected to GND"):
+        for pages in ({2: page + line + "\n"}, {2: page, 3: line + "\n"}):
+            assert not ok(pages), pages
+    for line in ("Rev. 5", "5.5 V to 40 V VIN range", "Figure 5. Typical application"):
+        assert ok({2: page, 3: line + "\n"}), line

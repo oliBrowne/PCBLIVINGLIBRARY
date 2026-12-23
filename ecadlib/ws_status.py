@@ -131,7 +131,7 @@ def status(root):
             m = str(e)
             problems.append(out["rules"] + m[len(Path(rf).name):] if m.startswith(Path(rf).name) else f"{out['rules']}: {m}")
     up = root / "uploads"
-    out["boms"] = len(_files(up, "*")) + len(_files(up, "*/*")) if up.is_dir() else 0
+    out["boms"] = sum(f.name[0] != "." for g in ("*", "*/*") for f in _files(up, g)) if up.is_dir() else 0
 
     from . import timing as TI
     rv, reasons = out["review"], {}

@@ -4,7 +4,7 @@
   "display_name": "ecadlib component librarian",
   "version": "0.4.2",
   "description": "Builds checked Altium and KiCad parts from your BOM. Claude reads the datasheets itself: no API key, nothing billed.",
-  "long_description": "ecadlib turns a BOM into a checked component library for Altium Designer, Altium 365 and KiCad: symbols, IPC-7351B footprints, 3D models and parameters. Ask Claude to build the parts for your BOM. Parts that need their datasheet read are read by Claude itself through ecadlib's assistant_reads, assistant_read and assistant_answer tools, so no API key is needed and nothing is billed. Every part goes through the same checks and holds as a paid read, and a held part waits for your sign-off on the ecadlib page.\n\nNeeds Python 3.10 or newer with ecadlib's packages: run `pip install ecadlib` once (the bundle carries its own, newer ecadlib).",
+  "long_description": "ecadlib turns a BOM into a checked component library for Altium Designer, Altium 365 and KiCad: symbols, IPC-7351B footprints, 3D models and parameters. Ask Claude to build the parts for your BOM. Parts that need their datasheet read are read by Claude itself through ecadlib's assistant_reads, assistant_read and assistant_answer tools, so no API key is needed and nothing is billed. Every part goes through the same checks and holds as a paid read, and a held part stays out of the library until what holds it is solved or you release it yourself on the ecadlib page.\n\nNeeds Python 3.10 or newer with ecadlib's packages: run `pip install ecadlib` once (the bundle carries its own, newer ecadlib).",
   "author": {
     "name": "oliver browne",
     "url": "https://github.com/oliBrowne"
