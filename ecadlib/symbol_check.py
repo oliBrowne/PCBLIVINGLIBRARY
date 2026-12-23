@@ -138,15 +138,17 @@ _MARK_CELL = re.compile(r"^[a-z*\u2020\u2021]$")
 
 def _unmark(cells):
     """A footnote mark inside a table row is not part of the pin: '1*' is pin 1, and the lone letter in 'IO47 c 24'
-    (a footnote on the name) is dropped when a pin number follows. Without this the row read as the wrong pin or
+    (a footnote on the name) is dropped when a pin number follows, unless the cell before it is a bare number (then it is the
+    name of that pin: '1 e 10 g') or it is an 'x' (a size). Without this the row read as the wrong pin or
     not at all, and the pin went unchecked."""
     out = []
     for k, c in enumerate(cells):
         m = _MARK_NUM.match(c)
         if m:
             out.append(m.group(1))
-        elif _MARK_CELL.match(c) and out and k + 1 < len(cells) and (_NUM.match(cells[k + 1]) or _MARK_NUM.match(cells[k + 1])):
-            continue
+        elif _MARK_CELL.match(c) and out and c != "x" and not re.fullmatch(r"\d{1,3}", out[-1]) \
+                and k + 1 < len(cells) and (_NUM.match(cells[k + 1]) or _MARK_NUM.match(cells[k + 1])):
+            continue                     # (not after a bare number: '1 e 10 g' names pin 1 'e'; not 'x': '10 x 10 x 14' is a size)
         else:
             out.append(c)
     return out
