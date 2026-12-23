@@ -5,11 +5,11 @@ hold that was lost. With every hold switched off both stayed green, and the scor
   T3  the answer key says where every entry was read from
   T7  pin names that differ are said, and names nothing could check are counted
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_gate_holds"""
-import contextlib, copy, io, json, re, subprocess, tempfile
+import contextlib, copy, inspect, io, json, re, subprocess, tempfile
 from pathlib import Path
 from unittest import mock
 
-from ecadlib import librarian as L, pin_sources as PS, release_check as RC
+from ecadlib import datasheet as D, librarian as L, pin_sources as PS, release_check as RC
 from ecadlib.eval import bait as B, gate as G, runner as R, score as S, scoreboard as SB
 from tests.fixtures_lite import lite
 
@@ -144,6 +144,16 @@ def test_the_baits_can_be_built_twice_in_one_folder():
         (Path(d) / "bait" / "left over.txt").write_text("x", encoding="utf-8")
         assert B.run(Path(d) / "bait") == first
         assert not (Path(d) / "bait" / "left over.txt").exists()
+
+
+def test_the_benchmarks_reader_takes_every_argument_of_the_reader_it_replaces():
+    """One that misses a new argument stops with a TypeError in every benchmark run, which holds each part read (2026-12-23:
+    the look at the drawing of the pads)."""
+    for name, f in vars(R.EvalReader).items():
+        base = getattr(D.Reader, name, None)
+        if inspect.isfunction(f) and inspect.isfunction(base) and name != "__init__":
+            less = set(inspect.signature(base).parameters) - set(inspect.signature(f).parameters)
+            assert not less, (name, less)
 
 
 def test_every_bait_is_held_for_what_is_wrong_with_it():

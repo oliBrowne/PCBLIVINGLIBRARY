@@ -20,6 +20,7 @@ from unittest import mock
 
 from ecadlib import altium_lib as AL, datasheet as D, footprint_gen as F, holds as HL, kicad_import as K, librarian as L, \
     messages as M, providers as P, stdparts as SP
+from ecadlib.eval.bait import NO_LOOK, look as drawn_sizes       # what a separate look copies from the maker's drawing
 from tests import land_draw as LD, test_crosscheck as TCC, test_datasheet as TD, test_datasheet_batch as TB, \
     test_ds_route as TR, test_librarian as TL
 from tests.fixtures_lite import lite
@@ -31,7 +32,6 @@ FIELDS = D.output_schema()["properties"]["package"]["properties"]
 BUG = ZeroDivisionError("a part nobody thought of")
 NO_DRAWING = {"pinout_found": False, "package_title": "", "view": "unstated", "numbers_printed": False, "terminals": [],
               "connections": [], "notes": "", "embedded_instructions": []}
-NO_LOOK = {"lands": [], "outlines": [], "notes": ""}
 GOOD, ROWS = [], []
 
 
@@ -140,15 +140,6 @@ def held_for(item, said):
     lines = [*item["librarian"]["tried"], *item["librarian"]["review"], *said]
     why = {c: str(h) for h in lines for c in (HL.code_of(h), M.explain(h)["code"]) if c}
     return holds, why
-
-
-def drawn_sizes(which, pads, **sizes):
-    """What a separate look copies from the maker's drawing of this part (ecadlib.drawing_read), in mm. which: "lands" (the
-    land it recommends) or "outlines" (the package with its leads). pads: how many it draws. sizes: {what is measured: the
-    number, or (along the page, up the page)}."""
-    dims = [dict(kind=kind, axis=axis, value=str(v), text=str(v), min="", max="", sure=True) for kind, size in sizes.items()
-            for axis, v in (zip(("horizontal", "vertical"), size) if isinstance(size, tuple) else [("both", size)]) if v]
-    return dict(NO_LOOK, **{which: [dict(page=1, title="", for_part="yes", pads_drawn=pads, generic=False, unit="mm", dims=dims)]})
 
 
 # ---------------------------------------------------------------- changes to a built file
