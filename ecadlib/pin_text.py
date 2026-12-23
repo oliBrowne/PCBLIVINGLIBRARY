@@ -669,6 +669,24 @@ def _breaks(text, rows=None):
     return out
 
 
+def sister_doubt(page_texts, v, part):
+    """Why an agreeing table or drawing (v: check()'s verdict) may be a sister part's, or None: its heading (a
+    drawing's page: a line of six words or fewer) names a part number of this part's series and none that is this part
+    ('Pin Functions MCP6001R' for an MCP6001T-I/OT, whose supplies are the other way round). A heading that names no
+    part of the series says nothing."""
+    p = re.sub(r"[^A-Z0-9]", "", str(part or "").upper())
+    stem = re.match(r"\d*[A-Z]+\d{2}", p)
+    if not stem or v.get("status") != "agreed":
+        return None
+    text = v.get("above") or "\n".join(ln for ln in str((page_texts or {}).get(v.get("page")) or "").splitlines()
+                                       if len(ln.split()) <= 6)
+    series = {t for ln in text.splitlines() for _, _, t in _part_numbers(ln) if t.startswith(stem.group())}
+    if not series or any(p.startswith(t) or t.startswith(p) for t in series):
+        return None
+    return f"page {v['page']}'s {'table is headed' if v.get('above') else 'drawing is'} for {', '.join(sorted(series)[:4])}, " \
+           "not for this part"
+
+
 def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):
     """The pins the symbol calls NC, or leaves without a name, confirmed too (review 2026-11-23, 1.10: they were
     dropped before comparing, so a read that called EN and FB 'NC' agreed on the six pins left). In the table the
