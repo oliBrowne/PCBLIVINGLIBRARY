@@ -55,7 +55,7 @@ def test_sheet_files_and_cli():
         md, cs = Path(d) / "costs.md", Path(d) / "costs.csv"
         assert C.main(["--all", "--md", str(md), "--csv", str(cs)]) == 0
         text = md.read_text()
-        assert "your own API key" in text and "| Claude Opus 5.5 (default) |" in text and "estimates" in text
+        assert "your own API key" in text and "| Claude Sonnet 5.6 (default) |" in text and "estimates" in text
         assert cs.read_text().splitlines()[0].startswith("Model,Model id,Tier")
         try:
             import openpyxl

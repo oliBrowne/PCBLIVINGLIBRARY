@@ -14,6 +14,7 @@ from tests import test_datasheet as TD, test_datasheet_batch as TB
 
 KEY = TB.KEY
 HAIKU, SONNET, OPUS = "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"
+DEFAULT = D.MODEL
 LADDER = {"datasheet": {"route": "ladder"}}
 
 
@@ -182,7 +183,7 @@ def test_pages_picked_for_this_package_and_widened():
         rd = reader(d, {"https://a/ldo.pdf": data})
         j = rd.job("TESTLDO-H33TRG1", [("https://a/ldo.pdf", "BOM")], "SOT-223-3_TabPin2")
         assert isinstance(j["offset"], list) and 13 in j["offset"] and n_pages(j["body"]) == len(j["offset"]) <= 6
-        assert "picked for this part" in j["prov"]["note"] and j["model"] == OPUS and j["route"]["route"] == "single"
+        assert "picked for this part" in j["prov"]["note"] and j["model"] == DEFAULT and j["route"]["route"] == "single"
         rd0 = reader(d, {"https://a/ldo.pdf": data}, rules={"datasheet": {"page_budget": 0}})   # today's behaviour
         j0 = rd0.job("TESTLDO-H33TRG1", [("https://a/ldo.pdf", "BOM")], "SOT-223-3_TabPin2")
         assert j0["offset"] == 0 and n_pages(j0["body"]) == 30
@@ -194,7 +195,7 @@ def test_incomplete_answer_widens_pages_before_changing_model():
     with tempfile.TemporaryDirectory() as d, TB.patched(api):
         res = reader(d, {"https://a/ldo.pdf": data}).read_now(
             reader(d, {"https://a/ldo.pdf": data}).job("TESTLDO-H33TRG1", [("https://a/ldo.pdf", "BOM")], "SOT-223-3_TabPin2"))
-        assert [m for m, _ in api.sent] == [OPUS] * 2 and api.sent[0][1] <= 6 and api.sent[1][1] == 30, api.sent
+        assert [m for m, _ in api.sent] == [DEFAULT] * 2 and api.sent[0][1] <= 6 and api.sent[1][1] == 30, api.sent
         assert res["needs_review"] == [] and [a["verdict"] for a in res["sidecar"]["route"]["attempts"]] == ["incomplete", "ok"]
         assert [r["verdict"] for r in ledger(d)] == ["incomplete", "ok"] and ledger(d)[0]["next"] == "more pages"
     # ladder + always incomplete: haiku on the picked pages -> all pages, then the next models, stopped by max_attempts
@@ -213,7 +214,7 @@ def test_answers_cached_before_page_picking_are_kept():
     with tempfile.TemporaryDirectory() as d, TB.patched(api):
         rd = reader(d, {"https://a/ldo.pdf": data}, rules={"datasheet": {"page_budget": 0}})        # the old behaviour
         rd.read_now(rd.job("TESTLDO-H33TRG1", [("https://a/ldo.pdf", "BOM")], "SOT-223-3_TabPin2"))
-        assert api.sent == [(OPUS, 30)]
+        assert api.sent == [(DEFAULT, 30)]
         rd = reader(d, {"https://a/ldo.pdf": data})                                               # page_budget = 6
         j = rd.job("TESTLDO-H33TRG1", [("https://a/ldo.pdf", "BOM")], "SOT-223-3_TabPin2")
         assert j["final"] and j["offset"] == 0 and rd.cached(j) is not None and len(api.sent) == 1
@@ -232,7 +233,7 @@ def test_router_picks_model_by_package_pins_and_pages():
     assert two.ladder[two.start("R_0603_1608Metric")[0]] == SONNET and two.ladder[two.start("LQFP-64")[0]] == OPUS
     # default rules: one model for everything (today's behaviour); an explicit model is always one model
     dflt = R.Router(RU.load(None, start=tempfile.gettempdir())["datasheet"])
-    assert dflt.ladder == [OPUS] and dflt.start("R_0603_1608Metric")[0] == 0
+    assert dflt.ladder == [DEFAULT] and dflt.start("R_0603_1608Metric")[0] == 0
     assert R.Router(RU.load(LADDER)["datasheet"], model=SONNET).ladder == [SONNET]
     assert r.next_step(0, 0, 1, "failed", 1) == (1, 0) and r.next_step(2, 0, 1, "failed", 1) is None      # top: stop
     assert r.next_step(0, 0, 3, "incomplete", 1) == (0, 1) and r.next_step(0, 2, 3, "incomplete", 1) == (1, 2)
@@ -391,7 +392,7 @@ def test_pages_cli_shows_pages_and_model():
             assert D.main(["pages", str(f), "--part", "TESTLDO-H33TRG1", "--package", "SOT-223-3_TabPin2", "--json"]) == 0
         out = json.loads(buf.getvalue())
         assert out["pages_total"] == 30 and out["steps"][0]["count"] <= 6 and 13 in out["steps"][0]["pages"]
-        assert out["steps"][-1]["pages"] == "all" and out["model"] == OPUS and out["why"]["_package"] == ["SOT223"]
+        assert out["steps"][-1]["pages"] == "all" and out["model"] == DEFAULT and out["why"]["_package"] == ["SOT223"]
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             D.main(["pages", str(f), "--budget", "0"])
@@ -493,7 +494,7 @@ def test_pages_that_cannot_be_cut_fall_back_to_the_whole_pdf():
         j = rd.job("TESTLDO-H33TRG1", [("https://a/ldo.pdf", "BOM")], "SOT-223-3_TabPin2")
         assert j["offset"] == 0 and n_pages(j["body"]) == 30 and "could not be cut" in j["prov"]["note"], j["prov"]
         res = rd.read_now(j)
-        assert api.sent == [(OPUS, 30)] and res["needs_review"] == []
+        assert api.sent == [(DEFAULT, 30)] and res["needs_review"] == []
 
 
 def test_a_fallback_answer_is_priced_at_the_model_that_served_it():

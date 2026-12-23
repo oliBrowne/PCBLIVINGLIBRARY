@@ -15,8 +15,8 @@ and symbol with the datasheet drawing. Without a key those parts stay free, and 
 |---|---|---|---|---|---|---|---|---|---|---|
 | Claude Fable 5.2 | $8 | $40 | $0.518 | $0.231 | $0.438 | $5.18 | $9.56 | $51.77 | $23.11 | $218.91 |
 | Claude Opus 5.6 | $4 | $20 | $0.259 | $0.116 | $0.219 | $2.59 | $4.78 | $25.89 | $11.55 | $109.46 |
-| Claude Opus 5.5 (default) | $4 | $20 | $0.259 | $0.116 | $0.219 | $2.59 | $4.78 | $25.89 | $11.55 | $109.46 |
-| Claude Sonnet 5.6 | $2 | $10 | $0.129 | $0.058 | $0.109 | $1.29 | $2.39 | $12.94 | $5.78 | $54.73 |
+| Claude Opus 5.5 | $4 | $20 | $0.259 | $0.116 | $0.219 | $2.59 | $4.78 | $25.89 | $11.55 | $109.46 |
+| Claude Sonnet 5.6 (default) | $2 | $10 | $0.129 | $0.058 | $0.109 | $1.29 | $2.39 | $12.94 | $5.78 | $54.73 |
 | Claude Haiku 5.5 | $0.1 | $0.5 | $0.0065 | $0.0029 | $0.0055 | $0.065 | $0.119 | $0.647 | $0.289 | $2.74 |
 | OpenAI GPT-6.3 Astra | $8 | $40 | $0.462 | n/a | $0.438 | $4.62 | $9.00 | $46.22 | n/a | $218.91 |
 | OpenAI GPT-6.2 Sol | $2 | $10 | $0.116 | n/a | $0.109 | $1.16 | $2.25 | $11.55 | n/a | $54.73 |
@@ -35,7 +35,7 @@ are not measured bills.
 
 - **Datasheet read:** about 27,770 tokens in (6 picked datasheet pages, the prompt and the output format)
   and about 6,000 tokens out. On Claude a synchronous read bills its input as a prompt-cache write (1.25x).
-- **Look at the pad drawing:** about $0.086 with Claude Opus 5.5, **not in the BOM and library columns**. One for each part
+- **Look at the pad drawing:** about $0.043 with Claude Sonnet 5.6, **not in the BOM and library columns**. One for each part
   read, and one for each part with a footprint from KiCad's library or the standard packages, except chip sizes such as
   0402. In our test list of 998 parts, 382 parts with such a footprint would get one. `ecadlib datasheet estimate BOM` prices them for your
   BOM; `pad_drawing_check = "off"` under `[datasheet]` turns them off.

@@ -30,8 +30,8 @@ WHOLE_PDF_PAGES = 40     # [datasheet] page_budget = 0 sends the whole PDF: pric
 SHEET = [
     ("Claude Fable 5.2", "claude-fable-5-2", "anthropic"),
     ("Claude Opus 5.6", "claude-opus-5-6", "anthropic"),
-    ("Claude Opus 5.5 (default)", "claude-opus-5-5", "anthropic"),
-    ("Claude Sonnet 5.6", "claude-sonnet-5-6", "anthropic"),
+    ("Claude Opus 5.5", "claude-opus-5-5", "anthropic"),
+    ("Claude Sonnet 5.6 (default)", "claude-sonnet-5-6", "anthropic"),
     ("Claude Haiku 5.5", "claude-haiku-5-5", "anthropic"),
     ("OpenAI GPT-6.3 Astra", "gpt-6.3-astra", "openai"),
     ("OpenAI GPT-6.2 Sol", "gpt-6.2-sol", "openai"),
@@ -208,7 +208,7 @@ are not measured bills.
 
 - **Datasheet read:** about {rin:,} tokens in ({pages} picked datasheet pages, the prompt and the output format)
   and about {rout:,} tokens out. On Claude a synchronous read bills its input as a prompt-cache write (1.25x).
-- **Look at the pad drawing:** about {look} with Claude Opus 5.5, **not in the BOM and library columns**. One for each part
+- **Look at the pad drawing:** about {look} with Claude Sonnet 5.6, **not in the BOM and library columns**. One for each part
   read, and one for each part with a footprint from KiCad's library or the standard packages, except chip sizes such as
   0402. In our test list of 998 parts, 382 parts with such a footprint would get one. `ecadlib datasheet estimate BOM` prices them for your
   BOM; `pad_drawing_check = "off"` under `[datasheet]` turns them off.
@@ -251,7 +251,7 @@ def doc(rows, share=SHARE, rules=None):
     table, (rin, rout, cin, cout, nb, nl) = markdown(rows, share, rules)
     pages, proof_pages = pages_of(rules)
     from . import ai_cost as AC
-    look = AC.money(AC.looks_cost(["one"], "claude-opus-5-5")[0])
+    look = AC.money(AC.looks_cost(["one"], D.MODEL)[0])
     return DOC.format(look=look, table=table, checked=CHECKED, rin=rin, rout=rout, cin=cin, cout=cout, nb=nb, nl=nl, share=share,
                       pages=pages, imgs=proof_pages + 2)
 
