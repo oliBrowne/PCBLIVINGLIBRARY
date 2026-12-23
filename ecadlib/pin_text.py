@@ -1136,7 +1136,7 @@ def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):
     while hi + 1 < len(rows) and len(cells[hi + 1]) == wide and part(hi + 1) == own:
         hi += 1
     first = sum(1 for k in set(hit) if rows[k][1][0][0] == 0) * 2 > len(set(hit))     # the table prints the number first
-    named, blank, unseen, elsewhere, must = [], [], [], [], []
+    named, blank, unseen, elsewhere, must, rows_held = [], [], [], [], [], []
     title = lambda k: " ".join(rows[k][0][:rows[k][1][0][0]] or rows[k][0][rows[k][1][-1][0] + 1:][:1])
     for n, nm in quiet:
         # another pin table on the page (two or more of the named pins agree in it too) that names this number
@@ -1161,6 +1161,8 @@ def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):
             continue                                   # connect it, not as a name (review 2026-12-09, 8)
         if _NC_ROW.match(what.strip(" .,;:()")):       # a no-connect name, and a row that gives the pin a net or a function
             what += f" ('{' '.join(c[nums[-1][0] + 1:][:6])}')"
+        if nm:
+            rows_held += [(n, title(k)) for k in other]
         (named if nm else blank).append(f"pin {n} {what}")
     if must:
         return {"status": "disagreed", "page": page,
@@ -1168,7 +1170,7 @@ def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):
                        f"must be connected ('{must[0][1]}'), and the symbol calls "
                        f"{'it' if len(must) == 1 else 'them'} not connected"}
     if named:
-        return {"status": "disagreed", "page": page,
+        return {"status": "disagreed", "page": page, "rows": rows_held,      # (rows: by_lines)
                 "why": f"page {page}'s table names {', '.join(named[:4])}, and the symbol calls "
                        f"{'it' if len(named) == 1 else 'them'} not connected"}
     if blank:
@@ -2121,12 +2123,14 @@ def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False, pin_count=N
     when the text settled nothing and has no doubt, or doubts only which number column is this part's (check's
     'columns': two columns answer, or none does on every row, MIXED), or found nothing against the read but the exposed pad's own number, its name being a lead's too ('pad':
     'GND 4, connect the exposed pad to pin 4'): there its agreement counts when it stands on that same table's page.
-    Its own doubt is one, whatever the text said."""
-    only = v.get("columns") or v.get("pad")
+    Its own doubt is one, whatever the text said. And when the text's one objection is that rows name the symbol's no-connect
+    pins ('rows'), and in the agreeing ruled table these are another column's rows, the dash of this part's cell lost
+    on the line (pin_grid._rows_of_others)."""
+    only = v.get("columns") or v.get("pad") or v.get("rows")
     if v.get("status") == "agreed" or (v.get("doubt") or v.get("status") == "disagreed") and not only:
         return v
     from . import pin_grid
-    w = pin_grid.check(pdf_bytes, pins, part, package, blank, pin_count)
+    w = pin_grid.check(pdf_bytes, pins, part, package, blank, pin_count, rows=v.get("rows") or ())
     if not w or w["status"] == "agreed" and only and v.get("page") not in w["pages"]:
         return v
     if w["status"] == "agreed" or w.get("doubt") and not only:
