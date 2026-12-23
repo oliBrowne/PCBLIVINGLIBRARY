@@ -384,6 +384,26 @@ def test_a_restart_keeps_the_key_file_for_the_altium_menu_and_a_second_start():
         assert AC.key_for(port) is None
 
 
+def test_the_key_file_goes_although_a_program_reads_it_at_that_moment():
+    """Windows deletes no file that somebody has open: one read in that moment (the Altium menu asking for the key) left the
+    key file of a page that is gone (seen on Windows CI 2026-12-23)."""
+    from ecadlib import fsutil as FS
+    real, tries = Path.unlink, []
+
+    def busy(self, *a, **k):
+        tries.append(self.name)
+        if len(tries) < 3:
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        return real(self, *a, **k)
+    with _home() as d, mock.patch.object(FS, "RETRY", True), mock.patch.object(FS.time, "sleep", lambda s: None):
+        access = AC.Access()
+        AC.publish(8123, access, d)
+        assert AC.key_for(8123) == access.key
+        with mock.patch.object(Path, "unlink", busy):
+            AC.unpublish(8123, access)
+        assert AC.key_for(8123) is None and len(tries) == 3
+
+
 # ------------------------------------------------------------------ doctor on a fresh install
 def test_doctor_on_a_fresh_install_warns_only_about_what_matters():
     d = _tmp()

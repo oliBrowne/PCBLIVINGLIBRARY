@@ -1006,10 +1006,10 @@ def _ti_code(s):
     if not m:
         return None
     run = m.group(1)
-    for tail in ((run[:-1], run) if run[-1] in "RT" else (run,)):
+    for tail in {"R": (run[:-1], run), "T": (run, run[:-1])}.get(run[-1], (run,)):          # (DBT and PT are packages)
         for k in range(0, min(3, len(tail) - 1) + 1):
-            if set(tail[:k]) <= TI_OPTIONS and tail[k:] in TI_CODES:
-                return tail[k:]
+            if set(tail[:k]) <= TI_OPTIONS and tail[k:] in TI_CODES and (len(tail[k:]) > 1 or run != tail + "T"):
+                return tail[k:]                       # (never D + T: LM35DT is a TO-220, LM317MDT a TO-252)
     return None
 
 

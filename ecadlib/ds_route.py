@@ -1978,6 +1978,33 @@ def read_doubts(notes, unresolved, part=None):
     return sorted(dict.fromkeys(said), key=lambda d: d[0] != "part")
 
 
+# spare_blank: the sizes a checked standard land brings itself, and every word an entry may have beside one of them. A list
+# of what is allowed (review 2026-12-23): any other word, number or name may be a doubt about the part, not a blank
+SPARE_FIELDS = ("terminal_length", "terminal_width", "inner_span", "drill", "land_diameter", "land", "pad_table")
+_BLANK_WORDS = frozenset("""a an the of for in on is are was no not only pcb pwb board l b e
+    lead leads terminal terminals foot feet band tip length width span size sizes hole holes diameter drill pad pads copper annular ring
+    land pattern layout recommended suggested value dimension dimensions
+    finished given printed dimensioned stated specified shown provided listed blank missing left out
+    drawing table figure page datasheet sheet""".split())
+
+
+_BLANK_ONLY = re.compile(r"(?i)\bonly\s+(?:the\s+)?(?:lead|pin)s?\s+(?:diameter|width|thickness|size)\s*[\d.,\s\u00b1\u00f8\u2013-]+(?:mm)?\b")
+
+
+def spare_blank(u, more=()):
+    """Is an unresolved entry nothing but a blank for a size that a standard land brings itself (SPARE_FIELDS):
+    'terminal_length', 'terminal_length (lead foot length L is not given in Table 9)', 'drill (no hole size printed)'?
+    Only then may the land be released with the entry open. 'pitch', 'body_width: 3.9 or 5.3', 'which of the two
+    packages', 'not sure this drawing is of this part' are doubts, and so is any size a land is picked by, lead_span too.
+    more: further fields the land about to be built brings itself (KiCad's plain DIP: pitch and lead_span)."""
+    fields = (*SPARE_FIELDS, *more)
+    text = re.sub(r"(?i)\b(?:table|figure|fig\.?|page|p\.?)\s*\d+(?:[-.]\d+)?\b", " ", _BLANK_ONLY.sub(" ", str(u)))
+    if unresolved_field(u).split(".")[-1].lower() not in fields:
+        return False
+    rest = re.sub(r"\b(?:package\.)?(?:" + "|".join(fields) + r")\b", " ", text, flags=re.I)
+    return all(w in _BLANK_WORDS for w in re.findall(r"[^\W_]+", rest.lower()))
+
+
 def assess(res):
     """-> (ok | incomplete | failed, reasons) from datasheet.process()'s spec and review list. The datasheet's own
     instruction-like words, quoted into the review, are never matched: a PDF that writes "implausible" or "no value

@@ -19,6 +19,20 @@ def _soic8():
     return AL.footprint_from_spec(spec)[0]
 
 
+# ------------------------------------------------------------------ 0. the datasheet's minus sign (2026-12-23)
+@lite
+def test_a_minus_sign_in_a_pin_name_is_written_as_a_plain_minus(tmp_path):
+    """AD7124-4's REFIN1(\u2212) came out as 'REFIN1(?)' in the Altium symbol of a part that was ready."""
+    lib = tmp_path / "MINUS.SchLib"
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        AL.write_schlib(lib, [_sym(["REFIN1(+)", "REFIN1(\u2212)", "IN\u2010", "V\u2013"])])
+    assert not [x for x in w if issubclass(x.category, AL.PinNameWarning)]
+    got = [r["name"] for r in AL.read_schlib(lib)[1][0]["records"] if r.get("RECORD") == "2"]
+    assert got == ["REFIN1(+)", "REFIN1(-)", "IN-", "V-"], got
+    assert AL.lib_name("SOT\u221223") == "SOT-23"
+
+
 # ------------------------------------------------------------------ 1. Unicode pin names
 @lite
 def test_pin_name_cp1252_cannot_hold_warns_and_compare_reports_best_fit(tmp_path):

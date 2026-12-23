@@ -78,6 +78,7 @@ SETTINGS = {"model": MODEL, "effort": "high", "api_key_env": "ANTHROPIC_API_KEY"
             "zoom_drawings": False,                         # close-ups of the drawing pages: zoom_blocks()
             "cross_check": "auto", "cross_check_model": "",  # second source before a footprint is accepted: ecadlib.crosscheck
             "agreeing_reads": "release",          # your assistant's two agreeing reads: release, flagged | hold (crosscheck)
+            "second_model": "", "second_release": "show",   # a held read, read whole again by another model (two_reads)
             "pin_drawing_check": "auto",          # a pinout drawn as a picture: ecadlib.pin_drawing
             "pad_drawing_check": "auto",          # finished pads against the maker's drawing: ecadlib.drawing_check
             "folder": "",                                   # PDFs a person downloaded, <MPN>.pdf: tried before any link
@@ -4823,12 +4824,12 @@ def active_low_from_pdf(res, job):
     """The symbol's pins whose names the datasheet prints with a bar over them (pdf_overline: an overbar font or a line
     drawn over the letters, read in code from the PDF) get the active-low mark ~{NAME} the read left out: the model
     copies the letters of SHDN and drops the bar (LT3652, TPS70345, benchmark 2026-11-12). Only the pages the read
-    was sent are looked at; the read as given stays in the sidecar."""
+    was sent, and a page of the same table skipped between two of them, are looked at; the read as given stays in the sidecar."""
     data = job.get("data")
     if data is None or not (res.get("symbol") or {}).get("pins"):
         return
     from . import pdf_overline as PO, pin_text as PT
-    pages = job.get("offset") if isinstance(job.get("offset"), list) else None
+    pages = PO.with_gaps(job.get("offset"), data)
     rows = PT.row_bars(data, [(p.get("num"), p.get("name")) for p in res["symbol"]["pins"]], pages)
     pins, done = PO.mark(res["symbol"]["pins"], PO.overlined(data, pages), rows)
     if done:
@@ -5052,7 +5053,7 @@ def clean_url(u):
 
 
 # Maker URL patterns, tried after every BOM / provider / source link (never instead of one), only for the makers
-# whose pattern holds: (maker name, link host, label, URL). The MPN is lowercased and tried whole first (without a
+# whose pattern holds: (link host, label (a name of the maker), URL). The MPN is lowercased and tried whole first (without a
 # Linear "#PBF" or TI "/NOPB" tail), then as its base part:
 #   TI: the letters after the last digit cut (package, grade, reel; a "-Q1" or "-3.3" tail first): TPS26600PWPR ->
 #       tps26600, SN74LVC1G08DBVR -> sn74lvc1g08, LM1117MPX-3.3/NOPB -> lm1117. TI keeps a symlink per generic part
@@ -5060,27 +5061,40 @@ def clean_url(u):
 #   ADI / Linear: the letters and the first run of digits: LT8610EMSE#PBF -> lt8610, AD7606BSTZ-RL -> ad7606
 #       (Linear package codes carry digits: LT1763CS8 is lt1763, not lt1763cs8).
 MAKER_URLS = [
-    (r"texas instruments|^ti$|burr.?brown|national semi", r"(^|\.)ti\.com$", "TI",
+    (r"(^|\.)ti\.com$", "TI",
      "https://www.ti.com/lit/ds/symlink/{}.pdf", lambda s: re.sub(r"(?<=\d)[A-Z]+$", "", re.sub(r"(-?Q1|-[\d.]+)$", "", s))),
-    (r"analog devices|linear tech|^adi$", r"(^|\.)(analog|linear)\.com$", "Analog Devices",
+    (r"(^|\.)(analog|linear)\.com$", "Analog Devices",
      "https://www.analog.com/media/en/technical-documentation/data-sheets/{}.pdf",
      lambda s: (re.match(r"[A-Z]+\d+", s) or [""])[0]),
     # Alpha & Omega: one PDF per part, named as the part is ordered (AO3407A.pdf; DigiKey links AON7408 to a policy)
-    (r"alpha\s*(?:&|and)?\s*omega|^aos$", r"(^|\.)aosmd\.com$", "AOS", "https://www.aosmd.com/res/datasheets/{}.pdf",
+    (r"(^|\.)aosmd\.com$", "AOS", "https://www.aosmd.com/res/datasheets/{}.pdf",
      lambda s: s, "upper"),
 ]
 
 
+NO_MAKER = re.compile(r"\W*(?:generic|any|various|multiple|unknown|unbranded)\W*", re.I)
+
+
+def known_makers(names):
+    """The makers among names: not a blank, a stand-in for one ("N/A", "-") or a word for any maker ("Generic")."""
+    from . import providers as P
+    from .release_check import _filled
+    return [m for m in names if _filled(m) and not NO_MAKER.fullmatch(str(m)) and P.maker_key(m)]
+
+
 def maker_urls(mpn, maker="", links=()):
-    """[(url, where)] from MAKER_URLS for a part whose maker (or one of whose known links' hosts) is a listed one."""
+    """[(url, where)] from MAKER_URLS for a part whose maker (a name, or a list of them) is a listed one. The hosts of
+    its known links say who makes it only when no maker is known: ST's NE555D has a KiCad symbol that links TI's."""
     from urllib.parse import urlparse
+    from . import providers as P
+    makers = known_makers([maker] if isinstance(maker, str) or maker is None else maker)
     s = re.split(r"[#/]", str(mpn or "").strip().upper())[0]
     if not re.search(r"\d", s):
         return []
     hosts = {urlparse(u).hostname or "" for u in links}
     out = []
-    for name_rx, host_rx, label, pattern, base, *case in MAKER_URLS:
-        if not (re.search(name_rx, str(maker or "").strip(), re.I) or any(re.search(host_rx, h) for h in hosts)):
+    for host_rx, label, pattern, base, *case in MAKER_URLS:
+        if not (any(P.same_maker(m, label) for m in makers) if makers else any(re.search(host_rx, h) for h in hosts)):
             continue
         for b in dict.fromkeys((s, base(s))):
             if b and re.fullmatch(r"[A-Z0-9][A-Z0-9._-]*", b):
@@ -5125,16 +5139,40 @@ OWN_LINK = ("BOM", "visual_check")     # where a link the person gave comes from
 
 def own_link(where):
     """Did the person give the link that comes from `where` (OWN_LINK, a distributor's copy of it too: _copy_label)?"""
-    return str(where or "").split(" (a distributor's copy, ")[0] in OWN_LINK
+    return str(where or "").split(" (a distributor's copy, ")[0].removesuffix(OTHER_MAKER) in OWN_LINK
+
+
+OTHER_MAKER = ", another maker's datasheet"            # ends the label of a link other_makers says is not the part's maker's
+
+
+def other_makers(url, makers):
+    """Is this link on the site of a maker that is none of the part's own (makers: the BOM's, the part search's)?
+    KiCad draws BSS138 from onsemi's sheet, 74HC595 from TI's; a Nexperia BSS138BK or an NXP 74HC595D is another
+    maker's part, with its own packages, though the sheet names the number
+    (13 parts of the 998-line BOM of 2026-11-17 got one because their own link was refused and this one came next).
+    By the site, whatever the label says: a plan keeps the symbol's link as its ComponentLink2URL.
+    Unknown makers, or a site that is no maker's: not said."""
+    from . import providers as P
+    theirs = known_makers(makers)
+    at = P.maker_from_url(url) if theirs else None
+    return bool(at) and not any(P.same_maker(m, at) for m in theirs)
+
+
+def _say_other_maker(prov):
+    """prov with "other_maker" (its link, for a review line) when the link read is another maker's, by whichever way it
+    was reached, and without it when it is not."""
+    prov = {k: v for k, v in prov.items() if k != "other_maker"}
+    return dict(prov, other_maker=prov["url"]) if str(prov.get("where") or "").endswith(OTHER_MAKER) else prov
 
 
 def datasheet_urls(item=None, ln=None, row=None, found=None):
     """Datasheet links to try, best first, each with where it came from: the BOM's datasheet column, the link an official
     part API gave in triage (Nexar / DigiKey / Mouser), the plan's
     ComponentLink2URL / Datasheet, one a source found (KiCad symbol Datasheet property, EasyEDA lcsc.url),
-    LCSC's datasheet URL pattern for the part's LCSC number, then the maker's own URL pattern (MAKER_URLS).
+    LCSC's datasheet URL pattern for the part's LCSC number, then the maker's own URL patterns (MAKER_URLS, maker_links).
+    A link to another maker's site (often the KiCad symbol's) comes after all of them (other_makers).
     A link only a BOM uploaded over MCP gives (item["bom_from"], librarian.run) says so (ds_assistant.BOM_LINK), and
-    comes after the others when it is on neither the maker's nor a distributor's site."""
+    comes after the part's other links when it is on neither the maker's nor a distributor's site."""
     from . import ds_assistant as DA
     par = {p["name"]: p["value"] for p in (item or {}).get("parameters", [])}
     fd = (found or {}).get("datasheet") or ("", "")
@@ -5148,16 +5186,24 @@ def datasheet_urls(item=None, ln=None, row=None, found=None):
         cands.append((f"https://www.lcsc.com/datasheet/{lc}.pdf", f"LCSC datasheet URL pattern ({lc})"))
     mpn = (ln or {}).get("mpn") or par.get("Manufacturer Part Number") or (row or {}).get("mpn") or (row or {}).get("src_mpn")
     maker = (ln or {}).get("manufacturer") or par.get("Manufacturer") or (row or {}).get("manufacturer")
-    cands += maker_urls(mpn, maker, [str(u or "").strip() for u, _ in cands])
-    if (item or {}).get("bom_from") == "assistant":    # (the plan's own two parameters hold the BOM's link as well)
-        same = lambda u: api_url(clean_url(u))
-        bom = ("BOM", DA.BOM_LINK, "BOM (a table ecadlib wrote)", "LCSC datasheet link", "plan Datasheet")
-        known = {same(u): w for u, w in reversed(cands) if u and w not in bom}     # another source gives this link too: its
-        cands = [(u, known.get(same(u), DA.BOM_LINK) if w in bom else w) for u, w in cands]
-        cands.sort(key=lambda c: c[1] == DA.BOM_LINK and not DA.vouched_site(clean_url(c[0]), maker))
+    given = [str(u or "").strip() for u, _ in cands]
+    makers = [maker, (row or {}).get("src_manufacturer")]   # a BOM can name the wrong maker (MC74HC595ADR2G, "Diodes"):
+    if ";" not in str((row or {}).get("src_makers") or ";"):   # the part search's only maker of this MPN counts too
+        makers.append(row["src_makers"])
+    from . import maker_links as ML
+    uploaded = (item or {}).get("bom_from") == "assistant"     # (the plan's own two parameters hold the BOM's link as well)
+    bom = ("BOM", DA.BOM_LINK, "BOM (a table ecadlib wrote)", "LCSC datasheet link", "plan Datasheet")
+    # an uploaded BOM's link gives no file name to look for in a maker's folder: that would be its link by another door
+    seen_by = [str(u or "").strip() for u, w in cands if not (uploaded and w in bom)]
+    cands += maker_urls(mpn, makers, given) + ML.urls(mpn, makers, seen_by)
+    cands = [(clean_url(u), w) for u, w in cands]
+    if uploaded:                # a link another source gives too has that source's label (not a guess's: it vouches for nothing)
+        known = {api_url(u): w for u, w in reversed(cands) if u and w not in bom and not ML.guessed(w)}
+        cands = [(u, known.get(api_url(u), DA.BOM_LINK) if w in bom else w) for u, w in cands]
+    cands = [(u, f"{w}{OTHER_MAKER}" if other_makers(u, makers) else w) for u, w in cands]      # (keeps BOM_LINK in it)
+    cands.sort(key=lambda c: 2 if DA.BOM_LINK in str(c[1]) and not DA.vouched_site(c[0], maker) else str(c[1]).endswith(OTHER_MAKER))
     out, seen = [], set()
     for u, w in cands:
-        u = clean_url(u)
         if re.match(r"https?://", u) and u not in seen:
             seen.add(u)
             out.append((u, _copy_label(u, w)))
@@ -5446,8 +5492,8 @@ def mentions_part(texts, mpn, short=False, whole=False):
     if not short and not whole and only_compared(texts, mpn):
         return False
     main = re.split(r"[#/]", str(mpn or "").strip().upper())[0]                         # #PBF, /NOPB tails off
-    base = re.sub(r",\s*\d{3}$", "", main)         # Nexperia / NXP packing code (74LVC1G04GW,125; BAS16,215): the
-    #   sheet prints 74LVC1G04GW, never the reel; its 3 digits were taken for the part number's numeric core (2026-11-19).
+    base = re.sub(r",\s*(?:\d{3}|[A-Z][A-Z0-9(]{0,5}\)?)$", "", main)   # Nexperia / NXP packing code
+    #   (74LVC1G04GW,125; BAS16,215), Toshiba's (SSM3K15AMFV,L3F): the sheet prints 74LVC1G04GW, never the reel; its 3 digits were taken for the part number's numeric core (2026-11-19).
     #   Only when a part number with digits is left: else "can't tell" (None) would let any PDF through (ABCD,123)
     if base != main and len(re.sub(r"[^A-Z0-9]", "", base)) >= 4 and re.search(r"\d", base):
         main = base
@@ -5660,6 +5706,11 @@ NOTICE = re.compile(r"\b(?:product|process)\s+(?:change|discontinuation)\b|\bcha
 NEVER_DATASHEET = re.compile(NOTICE.pattern + "|" + COMPLIANCE, re.I)
 
 
+BEHIND_NOTICE = 3                                      # pages looked at for the datasheet behind a one or two page notice
+SPEC_HEADS = r"standard specifications?|electrical characteristics|absolute maximum ratings|pin (?:configuration|description)s?"
+SHEET_HEADS = r"features|(?:general |product )?description|applications?|" + SPEC_HEADS
+
+
 def labelled_datasheet(html, link, base):
     """Does a product page label its link to `link` (absolute) "Datasheet" (the anchor's text, title or aria-label)?"""
     import html as H_
@@ -5717,6 +5768,30 @@ def not_a_datasheet(texts, rx=OTHER_DOC):
             return f"the PDF opens as \"{m.group()}\", not a datasheet"
         before, said = line, said or bool(re.search(r"\bdata\s?-?\s?sheet\b", line, re.I))
     return None
+
+
+def other_document(texts, mpn):
+    """not_a_datasheet for a link's PDF, from its first BEHIND_NOTICE pages' texts: the reason a direct link is refused as
+    a notice or a compliance document, else None. A change notice bound in front of a datasheet of the part's series
+    keeps it (Abracon's ASTMHT.pdf for ASTMHTFL-25.000MHZ-AK-E-T: one page of notice, then the 15-page sheet): one of the
+    next pages names the part, or its series as a word (5 letters or more), and has two or more of a datasheet's own
+    headings, one of them over its values (SPEC_HEADS: a notice's list of parts has "Description" and "Applications"
+    too), and no word of a notice. Whether the sheet names the part is still asked (mentions_part), so a series sheet is read flagged."""
+    pages = list(texts or [])
+    other = not_a_datasheet(pages[:1], NEVER_DATASHEET)
+    if not other or not mpn or not not_a_datasheet(pages[:1], NOTICE):
+        return other
+    letters = re.match(r"[A-Z]*", str(mpn).strip().upper()).group()
+    for t in pages[1:BEHIND_NOTICE]:
+        heads = set()
+        for ln in (t or "").lower().splitlines():
+            if re.fullmatch(rf"\W*(?:(?:{SHEET_HEADS})\W*)+", ln):
+                heads.update(re.findall(SHEET_HEADS, ln))
+        series = any(len(w) >= 5 and letters.startswith(w) for w in re.findall(r"\b[A-Z]+\b", t or ""))
+        if len(heads) >= 2 and any(re.fullmatch(SPEC_HEADS, h) for h in heads) and \
+                (series or mentions_part([t], mpn)) and not NEVER_DATASHEET.search(t):
+            return None
+    return other
 
 
 def sibling_sheet(texts, mpn):
@@ -6101,17 +6176,20 @@ class PdfStore:
                 time.sleep(wait)
             h._last[host] = time.time()
 
-    def _download(self, url, part=None, handoff=True, accept=None):
+    def _download(self, url, part=None, handoff=True, accept=None, once=False):
         """ecadlib's own request, then each [datasheet] download way while the site refuses (pdf_fetch.refused): a
         403 / bot-check page / dropped connection moves on; a 404, a proxy refusal or a name that does not resolve
         never does, and a 404 from any way ends it (another way's own network error is a note). A way that worked for a site is tried first for its next link this run (ecadlib's
         own request then only if it fails). The hand-off (handoff=True, or "only": a link refused before) is always
         last and never remembered. accept: what a way's answer must be to be taken (a pin-out file's reader:
         pinout_files.kind), in place of a whole PDF; such a download leaves the ways' order for the site as it was.
+        once: a guessed link (maker_links.guessed): ecadlib's own request, one time; a refusal ends it.
         -> (status, bytes, content-type, final url, error, way, [what each other way got][, response headers])"""
         from urllib.parse import urlparse
         from . import pdf_fetch as PF
         host, notes = urlparse(url).hostname or "", []
+        if once:
+            return (*self._get(url, PF.HEADERS_S)[:5], "plain", notes)
         ways = [] if handoff == "only" or host in PdfStore.ONE_PLAIN_TRY else list(self.ways)
         if handoff and self.handoff is not None and host not in PdfStore.ONE_PLAIN_TRY:
             ways.append("handoff")
@@ -6254,12 +6332,15 @@ class PdfStore:
         if mpn:
             from . import ds_route as DR
             if not meta.get("page_url"):              # a direct link is refused as a notice or certificate, as a
-                other = not_a_datasheet(DR.page_texts(data, 1), NEVER_DATASHEET)   # page's link is (R-FX19-4)
+                other = other_document(DR.page_texts(data, BEHIND_NOTICE), mpn)   # page's link is (R-FX19-4)
                 if other:
                     raise DatasheetError(f"the PDF at {meta.get('url') or url}: {other}")
             said = mentions_part(DR.page_texts(data, MENTION_PAGES), mpn)
             if said is False and (meta.get("pages") or pdf_pages(data) or 0) > MENTION_BIG:
                 said = mentions_part(DR.page_texts(data, MENTION_DEEP), mpn)
+            from . import maker_links as ML
+            if ML.guessed(where):
+                ML.check(data, meta.get("url") or url, meta.get("final_url") or meta.get("url") or url, mpn, said)
             if said is False:
                 beside = only_compared(DR.page_texts(data, MENTION_PAGES), mpn)
                 raise DatasheetError(f"the PDF at {meta.get('url') or url} doesn't mention {mpn}{beside}")
@@ -6383,7 +6464,8 @@ class PdfStore:
         n, was = len(self.refusals), public_only()
         _PUBLIC.on = public                           # every way checks each redirect of a web search's link
         try:
-            status, data, ctype, final, err, way, notes, *more = self._download(url, part, handoff)
+            from . import maker_links as ML
+            status, data, ctype, final, err, way, notes, *more = self._download(url, part, handoff, once=ML.guessed(where))
         finally:
             _PUBLIC.on = was
         if len(self.refusals) > n:                    # for the hand-off later: where the link came from
@@ -6885,7 +6967,12 @@ def _create_in_flight(m):
 # A link that is wrong everywhere: not a PDF, too big, or gone. 401 / 403 / 429 are not in it: a maker's site that
 # refuses this machine (bot rules, a corporate proxy) usually serves the API's fetcher, so such a link goes as a URL.
 # One ecadlib must not ask for (unsafe_download: "not downloaded (...)") is not passed on to be asked for either.
-BROKEN_LINK = r"not a PDF|HTTP 4(?!01|03|29)\d\d|larger than|doesn't mention|the link is gone|: not downloaded \("
+BROKEN_LINK = r"not a PDF|a guessed link|HTTP 4(?!01|03|29)\d\d|larger than|doesn't mention|the link is gone|: not downloaded \("
+
+
+def _same_refused(attempts, url):
+    """Is `url` the https form of the link just refused for where it points (unsafe_download)? Said once is enough."""
+    return bool(attempts) and ": not downloaded (" in attempts[-1]["error"] and api_url(attempts[-1]["url"]) == url
 
 
 HELD_FAILED = "held: the last read still fails its checks, so nothing was built (fix the read or read the datasheet yourself)"
@@ -7367,17 +7454,17 @@ class Reader:
     def _archived(self, part, linked, attempts, mpn=None):
         """[datasheet] archive: the Internet Archive's saved copy of a link that gave no PDF here (ecadlib.ds_archive),
         asked for once none of the part's links gave one: a dead link (404, a maker's site that moved), or one every
-        way of downloading was refused. Only a public link is sent to the Archive (ds_archive.asked), and never one
+        way of downloading was refused. Never a guessed link (maker_links). Only a public link is sent to the Archive (ds_archive.asked), and never one
         whose failure was this machine's network or would repeat (ds_archive.worth). The copy is downloaded as any
         link is and must name the part; http and https of one link are asked for once, at most ds_archive.MAX_LINKS
         links a part. A capture that is not the PDF (a bot-check page the Archive saved) is followed by up to
         ds_archive.OLDER older ones, a year apart; a busy Archive is asked again (ds_archive.lookup).
         -> (data, prov with "archived": {"of", "saved"}) or (None, None), the misses in attempts."""
-        from . import ds_archive as AR
+        from . import ds_archive as AR, maker_links as ML
         seen = []
         for a in linked:
             url, same = a.get("url") or "", api_url(a.get("url") or "")
-            if not url or same in seen or not AR.worth(a.get("error")) or AR.asked(url):
+            if not url or same in seen or ML.guessed(a.get("where")) or not AR.worth(a.get("error")) or AR.asked(url):
                 continue
             if len(seen) >= AR.MAX_LINKS or AR.resting():
                 break
@@ -7407,6 +7494,19 @@ class Reader:
                     before = AR.earlier(saved)
                     continue
                 return data, dict(prov, archived={"of": url, "saved": saved})
+        return None, None
+
+    def _other_makers(self, late, part, mpn, linked, attempts):
+        """A link to another maker's datasheet (other_makers), once neither the part's own links nor their saved copies
+        gave one -> (data, prov) or (None, None)."""
+        for url, where in late:
+            if _same_refused(attempts, url):
+                continue
+            try:
+                return self.store.fetch(url, where, part=part, handoff=False, mpn=mpn)
+            except DatasheetError as e:
+                for tried in (linked, attempts):
+                    tried.append({"url": url, "where": where, "error": str(e)})
         return None, None
 
     def _fetch_found(self, url, part, attempts):
@@ -7467,9 +7567,10 @@ class Reader:
                         f"has no text to tell by that it is {mpn or part}'s (a scan?)")
         note = folder_problem(self.cfg.get("folder")) if data is None else None
         tries = [(v, w) for u, w in urls for v in dict.fromkeys((u, api_url(u)))] if data is None else []
-        for url, where in tries:                      # http, then https
-            if attempts and ": not downloaded (" in attempts[-1]["error"] and api_url(attempts[-1]["url"]) == url:
-                continue                              # (refused for where it points: said once)
+        late = [t for t in tries if t[1].endswith(OTHER_MAKER)]   # after the Archive's copies of the part's own links
+        for url, where in [t for t in tries if t not in late]:   # http, then https
+            if _same_refused(attempts, url):
+                continue
             try:
                 data, prov = self.store.fetch(url, where, part=part, handoff=False, mpn=mpn)
                 break
@@ -7480,6 +7581,8 @@ class Reader:
             data, prov, _ = self._folder_pdf(part, urls, ("family",), attempts)
         if data is None and self.cfg.get("archive") and not self.offline and not os.environ.get("ECADLIB_NO_ARCHIVE"):
             data, prov = self._archived(part, linked, attempts, mpn)   # before a person is asked for it
+        if data is None:
+            data, prov = self._other_makers(late, part, mpn, linked, attempts)
         # the billed search, before a person is asked for anything: nothing a person must do by hand comes before a way
         # that runs by itself (2026-11-14; it ran after the hand-off while it was off by default)
         if data is None and self.cfg.get("web_search") and not self.estimate_only:
@@ -7502,7 +7605,7 @@ class Reader:
                 data, prov = self.store.fetch(unnamed["url"], unnamed["where"], part=part, handoff=False)
                 prov = dict(prov, unnamed=unnamed["error"])
                 from . import ds_route as DR
-                other = not_a_datasheet(DR.page_texts(data, 1), NEVER_DATASHEET)
+                other = other_document(DR.page_texts(data, BEHIND_NOTICE), mpn or part)
                 if other:          # a maker's policy or certificate linked as the datasheet (AOS's green policy for
                     #               AON7408): nothing of the part to read, and a read of it is paid for nothing
                     attempts.append({"url": unnamed["url"], "where": unnamed["where"], "error": f"{unnamed['error']}; {other}"})
@@ -7517,7 +7620,8 @@ class Reader:
                                      "; put the PDF in a folder and set [datasheet] folder"))
             wrong = {a["url"] for a in attempts      # (what the other ways got says nothing of the link itself)
                      if re.search(BROKEN_LINK, re.sub(r" \(also tried .*\)$", "", a["error"], flags=re.S))}
-            usable = [(u, w) for u, w in urls if u not in wrong and api_url(u) not in wrong]
+            from . import maker_links as ML           # (a guess nobody saw a PDF at is not sent for the API to read)
+            usable = [(u, w) for u, w in urls if u not in wrong and api_url(u) not in wrong and not ML.guessed(w)]
             if not usable:
                 raise DatasheetError("no datasheet link gave a PDF: " + "; ".join(a["error"] for a in attempts) + (
                     f"; {note}" if note else "" if self.cfg.get("folder") else   # a typo in the folder's name, no access
@@ -7548,6 +7652,7 @@ class Reader:
                     lv, why = DR.levels(texts, self.page_budget, part, package, n, self._page_marks(data, src_hash))
             sent = sorted({p for L in lv if isinstance(L, list) for p in L}) or (list(range(1, n + 1)) if n and n <= 40 else [])
             tables = DR.dim_tables(data, sent, texts) if texts and sent and not pages else None
+        prov = _say_other_maker(prov)
         from . import ds_assistant as DA
         ask = data is not None and not prov.get("local") and DA.bom_link(prov, maker, data, mpn or part)
         if ask:
@@ -7600,7 +7705,7 @@ class Reader:
             return None
         (url, where), why = rest[0], re.sub(r"^.*?(invalid_request_error: |API request failed: )", "", str(error))[:200]
         self.say(f"  datasheet {job.get('name') or job['part']}: the API could not fetch {job['url']}; trying {url}")
-        prov = dict(job["base_prov"], url=url, where=where,
+        prov = dict(_say_other_maker(dict(job["base_prov"], url=url, where=where)),
                     attempts=list(job["base_prov"].get("attempts") or []) + [
                         {"url": job["url"], "where": job["where"], "error": f"the API could not fetch it: {why}"}])
         base = dict(job, url=url, where=where, src_hash="url" + hashlib.sha256(url.encode()).hexdigest(), base_prov=prov,
@@ -7616,7 +7721,7 @@ class Reader:
         it."""
         from . import ds_route as DR
         try:
-            other = not_a_datasheet(DR.page_texts(data, 1), NEVER_DATASHEET)
+            other = other_document(DR.page_texts(data, BEHIND_NOTICE), mpn)
             if other:
                 return "other", other
             said = mentions_part(DR.page_texts(data, MENTION_PAGES), mpn)
@@ -8041,9 +8146,9 @@ class Reader:
             self._texts[digest] = DR.page_texts(data)
         return self._texts[digest]
 
-    def _at(self, base, rung, level):
-        """The request for one step of a part's route: model = ladder[rung], pages = levels[level]."""
-        model, lv = self.router.ladder[rung], base["levels"][level]
+    def _at(self, base, rung, level, model=None):
+        """The request for one step of a part's route: model = ladder[rung] (or the one given), pages = levels[level]."""
+        model, lv = model or self.router.ladder[rung], base["levels"][level]
         prov = dict(base["base_prov"])
         cut = None
         if base["data"] is not None and isinstance(lv, list):
@@ -8264,6 +8369,10 @@ class Reader:
             res["needs_review"].append(archived)
         if job["prov"].get("found_by") == "web search":
             res["needs_review"].append(SEARCHED)
+        if job["prov"].get("other_maker"):
+            res["needs_review"].append(coded("ds.other_maker", f"the datasheet read is another maker's ({job['prov']['other_maker']}, "
+                                             f"{str(job['prov'].get('where') or '').removesuffix(OTHER_MAKER)}): no link of this part's own maker gave a PDF; its "
+                                             "package can differ, check it against the maker's own datasheet"))
         if job["prov"].get("unnamed"):
             res["needs_review"].append(coded("ds.unnamed", f"{job['prov']['unnamed']} ("
                                              + ("it was taken on its file name" if job["prov"].get("local") else
@@ -8313,6 +8422,61 @@ class Reader:
             e.read_groups = read_pin_groups(res)      # them (librarian.easyeda_land), the read itself is not built
             raise e
         return res
+
+    def second_opinion(self, job, res, strict=False):
+        """The same pages read whole by [datasheet] second_model, against this read (ecadlib.two_reads) -> its verdict
+        {status, why, model, land: this read's own, package: the standard one both name}, or None when no second model is set. One request a part, cached like any answer and held
+        to max_cost_usd. Never sent by your assistant's reads: nothing shows which model answered."""
+        from . import pin_text as PT, two_reads as TR
+        model = str(self.cfg.get("second_model") or "").strip()
+        if not model or self.assistant is not None or (res.get("sidecar") or {}).get("via") == "assistant":
+            return None
+        out = lambda why: {"status": "unchecked", "why": [why], "model": model}
+        side = res.get("sidecar") or {}
+        first = str(side.get("model_served") or side.get("model") or "")
+        if TR.model_id(first) == TR.model_id(model):
+            return out(f"the first read is by {model} already")
+        if side.get("pinout_file"):
+            return out("the pins came from the maker's pin-out file, which a read of the datasheet does not check")
+        route, j = side.get("route") or {}, {}
+        try:
+            j = self._at(job, route.get("rung", job["rung"]), route.get("level", job["level"]), model)
+            j.pop("rung")                             # one request, no route of its own: no wider pages, no other model
+            rec = self.results.get(j["key"])
+            if rec is None:
+                if self.offline or self.estimate_only or getattr(self, "cached_only", False) or not self._can_send(model):
+                    return out("no second read: nothing is sent in this run, and none is saved")
+                self._guard_cost([dict(j, sync=True)])
+                with logging_to(self.log_file, self.say):
+                    msg = self._ask(j)
+                rec = self._store(j, msg, "sync")
+            got = process(parse_message(rec["message"]), j["part"], j["url"], model, j["offset"], rec["message"],
+                          facts=j.get("facts"), tables=j.get("tables"), package=j.get("bom_package", j.get("package")))
+            active_low_from_pdf(got, j)
+        except (DatasheetError, KeyError) as e:       # KeyError: a job with no route (a PDF sent as a link)
+            if getattr(e, "api_message", None) is None and not getattr(e, "maybe_billed", False):
+                self._release(j.get("key"))
+            return out(f"no second read: {str(e)[:200]}")
+        served = str((rec["message"] or {}).get("model") or model)
+        if TR.model_id(served) == TR.model_id(first):   # (a declined request is answered by a fallback model)
+            return out(f"the second read was answered by {served}, the first read's model")
+        sent = j["offset"] if isinstance(j.get("offset"), list) else None      # the pages both read: another page's numbers prove nothing
+        pages = {n: t for n, t in PT.page_texts(job.get("data") or b"", limit=400).items() if not sent or n in sent}
+        a = TR.of_result(res, first, pages)
+        from . import stdparts as SP
+        known = list(side.get("package_from_pdf") or [])
+        std = {SP.identify(r["spec"], known[0] if len(known) == 1 else None)[0] for r in (res, got)}
+        return dict(TR.judge(a, TR.of_result(got, served, pages), strict), model=served, land=a["land"],
+                    package=std.pop() if len(std) == 1 else None)
+
+    def _can_send(self, model):
+        """A key is there for this model's endpoint (the Claude key for a Claude model), as _send_fn takes it."""
+        from . import llm as LL
+        ep = self.info(model)["ep"]
+        if ep["provider"] == "anthropic" and ep.get("preset") != "bedrock" and self.ep["provider"] == "anthropic" \
+                and self.ep.get("preset") != "bedrock":
+            return bool(self.key)
+        return bool(LL.key_for(ep))
 
     def check_message(self, job, model, headers, body, key, pages_sent=None):
         """The answer to a cross-check's second read (ecadlib.crosscheck): from the result cache, else one request

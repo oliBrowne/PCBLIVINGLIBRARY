@@ -891,6 +891,9 @@ def _check_item(item, base=".", rules=None):
         elif k == "Description":
             if not str(item.get("description") or "").strip():
                 add("fields", "Description is empty")
+            elif str((item.get("field_sources") or {}).get("Description", "")).startswith("the datasheet read's one-line"):
+                warns.append(f"Description \"{item['description']}\" is the datasheet read's own one-line summary (no part "
+                             "search, KiCad or EasyEDA text had one): check it against the sheet")
             elif str((item.get("field_sources") or {}).get("Description", "")).startswith("written by ecadlib"):
                 warns.append(f"Description \"{item['description']}\" was written by ecadlib from the category and "
                              "package (no source had one): check it")
