@@ -20,7 +20,7 @@ def test_endpoint_is_claude_with_no_key_or_url():
     ep = LL.endpoint({"ai": {"provider": "bedrock", "region": "eu-west-1"}}, "datasheet")
     assert ep["provider"] == "anthropic" and ep["preset"] == "bedrock"
     assert ep["base_url"] == "" and ep["key_env"] == "" and ep["region"] == "eu-west-1"
-    assert ep["model"] == "claude-opus-5-5"            # the Claude default, as for the Claude API
+    assert ep["model"] == "claude-sonnet-5-6"            # the Claude default, as for the Claude API
     assert LL.key_for(ep, environ={**AWS, "AWS_REGION": ""}) == "aws-bedrock:eu-west-1"
     assert BR.parse_key("aws-bedrock:eu-west-1") == "eu-west-1" and BR.parse_key("sk-ant-x") is None
 

@@ -35,7 +35,10 @@ from .holds import NO_EP, TABLE_OFF, TOO_FAR, coded   # hold words ds_route matc
 API_BASE = "https://api.anthropic.com"
 API_URL = API_BASE + "/v1/messages"
 API_VERSION = "2023-06-01"
-MODEL = "claude-opus-5-5"
+MODEL = "claude-sonnet-5-6"
+# The default models before this one, newest first: what they answered is paid for and still used in a run with no
+# --model (Reader.asked_model), and a settings file that names one is not taken for a choice against [ai] model (ecadlib.llm)
+EARLIER_MODELS = ("claude-opus-5-5",)
 FALLBACK_MODELS = {"claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1",
                    "claude-sonnet-5-6", "claude-sonnet-5-5"}
 FALLBACK_BETA = "server-side-fallback-2026-07-01"     # fallbacks: "default" (re-run a classifier decline)
@@ -73,7 +76,7 @@ DEFAULT_MAX_COST_USD = 10.0                          # per run, so a scripted ru
 SETTINGS = {"model": MODEL, "effort": "high", "api_key_env": "ANTHROPIC_API_KEY", "max_cost_usd": DEFAULT_MAX_COST_USD,
             "ask_above_usd": 1.0,
             "auto_pages": 40,
-            "page_budget": 6, "route": "single", "ladder": ["claude-haiku-5-5", "claude-sonnet-5-5", MODEL],
+            "page_budget": 6, "route": "single", "ladder": ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
             "escalate": True, "max_attempts": 4,            # pages / model per part: ecadlib.ds_route
             "zoom_drawings": False,                         # close-ups of the drawing pages: zoom_blocks()
             "cross_check": "auto", "cross_check_model": "",  # second source before a footprint is accepted: ecadlib.crosscheck
@@ -7169,6 +7172,15 @@ class Reader:
         from . import ds_route as DR                  # pages and model per part, escalation, cost ledger
         self.router, self.ledger, self.page_budget = DR.Router(dict(self.cfg, model=self.model), model), DR.Ledger(self.dir), \
             self.cfg["page_budget"]
+        # no --model for this run and the default one reads (named in ecadlib.toml or not: the setup page writes it there): it
+        # also takes what the defaults before it answered
+        self.before = EARLIER_MODELS if model is None and self.model == MODEL and self.router.route == "single" else ()
+        from . import two_reads as TR
+        second = str(self.cfg.get("second_model") or "").strip()
+        self.second_same = bool(second) and TR.model_id(second) == TR.model_id(self.model)
+        if self.second_same and self.router.route == "single" and self.assistant is None:
+            self.say(f"  datasheet: second_model = {second!r} is the model that reads the datasheets now, so it gives no second "
+                     f"opinion on new parts; set [datasheet] second_model to another model, e.g. {EARLIER_MODELS[0]!r}")
         self._texts = {}
         if self.batch and self.ep.get("preset") == "bedrock":
             self.batch = False                        # Bedrock has no Message Batches (ecadlib.llm.bedrock)
@@ -8172,8 +8184,49 @@ class Reader:
             self._texts[digest] = DR.page_texts(data)
         return self._texts[digest]
 
+    def _asked(self, key, part, name=None):
+        """Was this very request made before: an answer is saved, it is in a batch on its way, or it lies in your
+        assistant's folder?"""
+        if self.results.get_check(key) is not None:
+            return True
+        if self.assistant is not None:
+            from . import ds_assistant as DA
+            job = {"key": key, "part": part, "name": str(name or part)}
+            here = DA.folder(self.assistant, job)     # (it may be the folder of an earlier version of the instructions)
+            return any(DA.same_request(here, dict(job, key=k)) for k in [key, *earlier_keys(key)])
+        if not (self.dir / "batch_state.json").exists():
+            return False
+        try:
+            st = self._state()
+        except (OSError, ValueError, DatasheetError):
+            return False
+        return any(key in (b.get("requests") or {}).values() for b in
+                   [b for b in st.get("batches") or [] if not b.get("collected")] +
+                   list(st.get("pending_creates") or []))   # (one whose answer was lost may be paid for: flush looks)
+
+    def asked_model(self, model, key_of, part, name=None):
+        """The model whose answer a request takes. When the default model changes, a part an earlier default was asked
+        about keeps that answer (it is paid for) instead of being read, and billed, again: only in a run with no --model
+        (`before`) and when the request was not made of the new one yet. With second_model set to the new default, its
+        saved answer is the second opinion on the earlier one's, so the earlier one's is looked for first (else a part
+        both agreed on was held, its second read taken as the first). key_of(model): the request's key."""
+        if model != self.model or not self.before:
+            return model
+        order = (*self.before, model) if self.second_same else (model, *self.before)
+        return next((m for m in order if self._asked(key_of(m), part, name)), model)
+
     def _at(self, base, rung, level, model=None):
-        """The request for one step of a part's route: model = ladder[rung] (or the one given), pages = levels[level]."""
+        """The request for one step of a part's route: model = ladder[rung] (or the one given), pages = levels[level];
+        a step an earlier default model was asked for stays that model's (asked_model)."""
+        job = self._step(base, rung, level, model)
+        if model is None and self.before:
+            was = self.asked_model(job["model"], lambda m: job["key"].replace(f"-{job['model']}-", f"-{m}-", 1),
+                                   base["part"], base["name"])
+            if was != job["model"]:
+                return self._step(base, rung, level, was)
+        return job
+
+    def _step(self, base, rung, level, model=None):
         model, lv = model or self.router.ladder[rung], base["levels"][level]
         prov = dict(base["base_prov"])
         cut = None
@@ -9983,7 +10036,8 @@ def main(argv=None):
         rules = e
     a.effort = a.effort or settings(rules if isinstance(rules, dict) else None)["effort"]   # as the Reader does
     try:
-        if not a.model:                               # [ai] model / [datasheet] model; the default stays Claude Opus 5.5
+        picked = bool(a.model)
+        if not a.model:                               # [ai] model / [datasheet] model, else the default (MODEL)
             try:
                 a.model = LL.endpoint(rules if isinstance(rules, dict) else None, "datasheet")["ref"]
             except LL.AIConfigError as e:
@@ -10025,6 +10079,13 @@ def main(argv=None):
                 return 0
             rec = None if a.no_cache else cache.get(ck)
             if rec and "message" not in rec:          # a failed step of a route: no answer to replay
+                rec = None
+            for m in EARLIER_MODELS if not (rec or picked or a.no_cache) and a.model == MODEL else ():
+                was = ck.replace(f"-{MODEL}-", f"-{m}-", 1)     # read by the default model of before: paid for, not asked again
+                rec = cache.get(was)
+                if rec and "message" in rec:
+                    ck, a.model = was, rec.get("model") or m
+                    break
                 rec = None
             if rec:
                 msg = rec["message"]

@@ -106,7 +106,7 @@ def test_second_read_agrees_is_cached_costed_and_reported():
     api = API(lambda k, m, b: first() if k == "read" else check_answer())
     with tempfile.TemporaryDirectory() as d:
         res = read(d, api)
-        assert api.sent == [("read", "claude-opus-5-5"), ("check", "claude-opus-5-5")]
+        assert api.sent == [("read", "claude-sonnet-5-6"), ("check", "claude-sonnet-5-6")]
         cc = res["sidecar"]["cross_check"]
         assert cc["mode"] == "auto" and cc["status"] == "agreed" and res["cross_check"] is cc
         (c,) = cc["checks"]
@@ -179,7 +179,7 @@ def test_standard_table_agrees_for_free_and_a_mismatch_holds():
     api = API(lambda k, m, b: soic)
     with tempfile.TemporaryDirectory() as d:
         res = read(d, api, package="SOIC-8_3.9x4.9mm_P1.27mm")
-        assert api.sent == [("read", "claude-opus-5-5")]                         # no second request
+        assert api.sent == [("read", "claude-sonnet-5-6")]                         # no second request
         cc = res["sidecar"]["cross_check"]
         assert cc["status"] == "agreed" and [c["against"] for c in cc["checks"]] == ["standard:SOIC-8_3.9x4.9mm_P1.27mm"]
         assert {"pin_count", "pitch", "body_length", "body_width", "lead_span"} <= set(cc["checks"][0]["agreed"])
@@ -235,7 +235,7 @@ def test_modes_off_always_skipped_and_unchecked():
     with tempfile.TemporaryDirectory() as d:
         api = API(lambda k, m, b: first())
         res = read(d, api, rules={"datasheet": {"cross_check": "off"}})
-        assert api.sent == [("read", "claude-opus-5-5")] and "cross_check" not in res["sidecar"]
+        assert api.sent == [("read", "claude-sonnet-5-6")] and "cross_check" not in res["sidecar"]
     with tempfile.TemporaryDirectory() as d:                                       # always: the table AND a second read
         api = API(lambda k, m, b: soic if k == "read" else check_answer(
             name="SOIC-8_3.9x4.9mm_P1.27mm", package_type="gullwing", pin_count=8, pitch={"label": "e", "min": None, "nom": 50, "max": None, "unit": "mil", "page": 1, "figure": "outline"},
@@ -244,19 +244,19 @@ def test_modes_off_always_skipped_and_unchecked():
         res = read(d, api, rules={"datasheet": {"cross_check": "always", "cross_check_model": "claude-sonnet-5-5"}},
                    package="SOIC-8_3.9x4.9mm_P1.27mm")
         cc = res["sidecar"]["cross_check"]
-        assert api.sent == [("read", "claude-opus-5-5"), ("check", "claude-sonnet-5-5")]   # another model for the check
+        assert api.sent == [("read", "claude-sonnet-5-6"), ("check", "claude-sonnet-5-5")]   # another model for the check
         assert [c["source"] for c in cc["checks"]] == ["standard table", "second read"] and cc["status"] == "agreed", cc
     with tempfile.TemporaryDirectory() as d:                                       # auto: footprint from another source
         api = API(lambda k, m, b: first())
         with TB.patched(api):
             rd = reader(d)
             res = rd.read_now(rd.job("TESTPART", [(URL, "BOM")], QFN, fp_needed=False))
-        assert api.sent == [("read", "claude-opus-5-5")] and res["sidecar"]["cross_check"]["status"] == "skipped"
+        assert api.sent == [("read", "claude-sonnet-5-6")] and res["sidecar"]["cross_check"]["status"] == "skipped"
     with tempfile.TemporaryDirectory() as d:                                       # the check read refused: unchecked
         api = API(lambda k, m, b: first() if k == "read" else "refusal")
         res = read(d, api)
         assert res["sidecar"]["cross_check"]["status"] == "unchecked"
-        assert any(r.startswith("cross-check: second read (claude-opus-5-5): not checked (the second read stopped (refusal))")
+        assert any(r.startswith("cross-check: second read (claude-sonnet-5-6): not checked (the second read stopped (refusal))")
                    for r in res["needs_review"]), res["needs_review"]
 
 

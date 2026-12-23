@@ -237,6 +237,13 @@ a minor release may change command-line options and file formats.
   - `ecadlib eval run` records the look and replays it. A recording made before has none, so its parts built from a read
     are held in a replay with their PDF on hand; `pad_drawing_check = "off"` scores them as before.
   - Not covered: chip sizes (0402, 0603), and leads that go through the board.
+- **Claude Sonnet 5.6 is the default model** (Claude Opus 5.5 before), for datasheet reads, second reads, the looks at
+  the maker's drawing, the visual check and as the first choice on the setup page (OpenRouter's list too). It costs half as much, and the price
+  shown before a read is Sonnet's. A model you picked stays picked. Answers Opus gave while it was the default are still
+  used and not paid for again. If you set `second_model = "claude-sonnet-5-6"`, set it to `"claude-opus-5-5"`: the second
+  model has to be another one than the first read's. Sonnet named under `[datasheet]` (as in a saved copy of
+  `ecadlib rules show`) wins over an `[ai]` model of Claude's, and is ignored for any other provider: name that one's
+  model under `[ai]`.
 
 ### Removed
 
@@ -1022,6 +1029,8 @@ a minor release may change command-line options and file formats.
 - When a datasheet has no drawing of the package but names the maker's drawing by its number (now also NXP's outline
   numbers, SOT1969-1, and a package known only from the part's own ordering row), or links to it from its mechanical
   section, that drawing is fetched from the maker and read with it. You are asked to check that it is this part's package.
+- `ecadlib mcp --http`: a refused request (wrong origin, no token, not JSON) gets its answer on Windows too. The connection
+  could close before the request was taken in, and the client then saw "connection aborted" in place of the reason.
 - A held datasheet read now says what to check: the package, the pads or the pin names, and why nothing separate confirmed
   them ("the pads: the drawing could not be read in full (lead span)", "the pin names: ... the pinout drawing has not been
   read yet"). Before, the line only said to compare the read with the PDF. It changes no release and asks no model.

@@ -87,28 +87,28 @@ def _claude_calls(rules):
 
 
 def test_claude_requests_are_byte_identical_to_before():
-    """Frontier Claude with no [ai] table, an empty one, or [ai] spelling out the defaults: the same bytes as before."""
+    """Frontier Claude with Opus 5.5 picked, the default when the golden hashes were taken: the same bytes as before."""
     pdf0 = b"%PDF-1.4\n% fake datasheet for tests\n"   # TD.PDF when the golden hashes were taken (it now ends %%EOF)
-    hd, b = D.build_request(("base64", pdf0), "TESTPART", "RGT", None, D.MODEL, "high", True, True)
+    hd, b = D.build_request(("base64", pdf0), "TESTPART", "RGT", None, "claude-opus-5-5", "high", True, True)
     assert h([hd, b]) == GOLDEN["build_sync"]
-    hd, b = D.build_request(("base64", pdf0), "TESTPART", "RGT", None, D.MODEL, "high", False, False)
+    hd, b = D.build_request(("base64", pdf0), "TESTPART", "RGT", None, "claude-opus-5-5", "high", False, False)
     assert h([hd, b]) == GOLDEN["build_batch"]
     hd, b = D.build_request(("url", "https://example.com/x.pdf"), "TESTPART", None, (3, 4), "claude-haiku-4-5", "high", True, True)
     assert h([hd, b]) == GOLDEN["build_url_haiku"]
-    for rules in (None, {"ai": {}}, {"ai": {"provider": "anthropic", "model": "claude-opus-5-5", "assist": "auto"}},
-                  {"ai": {"assist": "off"}}):
+    for rules in ({"ai": {"model": "claude-opus-5-5"}}, {"ai": {"provider": "anthropic", "model": "claude-opus-5-5", "assist": "auto"}},
+                  {"ai": {"model": "claude-opus-5-5", "assist": "off"}}):
         calls = _claude_calls(rules)
         assert [h(c) for c in calls] == GOLDEN["reader_sync_calls"], rules
     with tempfile.TemporaryDirectory() as d:
         p = Path(d) / "a.png"
         p.write_bytes(PNG)
-        hd, b = V.build_request([("Our footprint:", str(p))], [str(p)], [3], V.task_text("TESTPART"), D.MODEL, "high")
+        hd, b = V.build_request([("Our footprint:", str(p))], [str(p)], [3], V.task_text("TESTPART"), "claude-opus-5-5", "high")
         assert h([hd, b]) == GOLDEN["visual"]
     api = TB.FakeAPI()
     pdf = TR.pdf_lines(TR.ldo_pages())
     with tempfile.TemporaryDirectory() as d, mock.patch.object(D.requests, "post", api.post), \
             mock.patch.object(D.requests, "get", api.get):
-        rd = D.Reader(Path(d) / "out", Path(d) / "cache", key="sk-test", rules=RU.load(None, start=d), http=LdoHTTP(pdf),
+        rd = D.Reader(Path(d) / "out", Path(d) / "cache", key="sk-test", rules=RU.load({"ai": {"model": "claude-opus-5-5"}}, start=d), http=LdoHTTP(pdf),
                       log=None, batch=True, poll=0, sleep=lambda s: None)
         assert rd.batch                               # plain Claude keeps the Message Batch
         rd.submit(rd.job("TESTLDO-H33TRG1", [("https://example.com/ldo.pdf", "BOM")], "SOT-223-3_TabPin2"))
@@ -158,7 +158,7 @@ def test_claude_feedback_turn_is_append_only_and_counted():
 # ---------------------------------------------------------------- config
 def test_endpoint_resolution_and_keys():
     ep = LL.endpoint(None)
-    assert (ep["provider"], ep["model"], ep["key_env"], ep["assist"]) == ("anthropic", "claude-opus-5-5", "ANTHROPIC_API_KEY", "auto")
+    assert (ep["provider"], ep["model"], ep["key_env"], ep["assist"]) == ("anthropic", "claude-sonnet-5-6", "ANTHROPIC_API_KEY", "auto")
     ep = LL.endpoint(RU.load({"datasheet": {"model": "claude-sonnet-5-5", "api_key_env": "MY_KEY"}}))
     assert (ep["model"], ep["key_env"]) == ("claude-sonnet-5-5", "MY_KEY")
     r = RU.load({"ai": {"provider": "ollama", "model": "qwen2.5:7b"}})
@@ -521,7 +521,7 @@ def test_visual_check_needs_a_vision_model_and_doctor_shows_the_setup():
     assert lines[1]["detail"].startswith("none needed")
     lines = DOC.check_ai(RU.load({"ai": {"provider": "openai", "model": "gpt-5"}}), environ={})
     assert lines[1]["level"] == "WARN" and "OPENAI_API_KEY not set" in lines[1]["detail"]
-    assert DOC.check_ai(RU.load({}), environ={})[0]["detail"].startswith("claude-opus-5-5 via anthropic")
+    assert DOC.check_ai(RU.load({}), environ={})[0]["detail"].startswith("claude-sonnet-5-6 via anthropic")
     assert [k for k, *_ in DOC.key_services(RU.load({"ai": {"provider": "ollama", "model": "q:7b"}}))][0] != "anthropic"
     fp = Path(__file__).parent / "fixtures" / "kicad" / "USB_C_Receptacle_HRO_TYPE-C-31-M-12.kicad_mod"
     with tempfile.TemporaryDirectory() as d:
