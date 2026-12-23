@@ -51,7 +51,7 @@ def test_dnp_written_in_the_value_or_mpn_cell():
             "R11,10k,DNP,1\nC1,100nF NP0,CL05C101JB5NNNC,1\n")
     lines, _ = T.read_bom(_write("bom.csv", text))
     assert [bool(l.get("dnp")) for l in lines] == [False, True, True, True, False], lines
-    assert lines[2]["value"] == "10k (DNF)", lines                      # the cell itself is kept as written
+    assert lines[2]["value"] == "10k", lines                            # the mark is the line's dnp, no part of the value
     import contextlib, io
     err = io.StringIO()
     with contextlib.redirect_stderr(err):                                # BOM-31: an empty DNP column (KiCad 8

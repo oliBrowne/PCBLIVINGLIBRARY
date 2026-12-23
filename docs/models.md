@@ -132,8 +132,9 @@ rails are worth).
 python3 -m tests.test_llm
 ```
 
-**Not tested live:** no model of any provider is reachable from this sandbox (no keys; api.anthropic.com and the
-OpenAI/OpenRouter/Google hosts are blocked; no local model server). The OpenAI-compatible client was run against a
+**Tried live:** Claude only, through Anthropic's API ([benchmark](benchmark.md)) and Amazon Bedrock
+([CHANGELOG](../CHANGELOG.md), 0.4.1). **Not tested live:** OpenAI, OpenRouter, Google and local model servers (none
+was reachable from the sandbox this was built in). The OpenAI-compatible client was run against a
 local stdlib server answering in the documented Chat Completions and `/models` shapes, and Claude against fakes in
 the Messages shapes. The built-in tiers are judgement calls, not measurements: measure with `ecadlib eval` and
 override with `[ai.profiles]`. Gemini's OpenAI-compatible endpoint is assumed not to take PDFs (sent as text);

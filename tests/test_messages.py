@@ -101,6 +101,17 @@ EXAMPLES = {
     "fields.other": "fields: something new about a field",
     "fields.no_datasheet": "fields: no datasheet link",
     "fields.no_description": "fields: Description is empty",
+    "bom.value_unclear": "fields: Manufacturer Part Number is empty: the BOM line's Value '10k, 22k' names more than one "
+                         "value ('10k' and '22k'): one part has one value; write the one it has, or give each value its own line",
+    "bom.designators": "verify: BOM line R1: designator R1 is on another line too, with the Value '22k' instead of '10k': one "
+                       "of the two lines is wrong; fix the BOM",
+    "bom.two_columns": "verify: BOM line R1: the BOM line's Value names more than one value: 'Old Value' says '10k' and 'New "
+                       "Value' says '47k': leave the right one, or name its column in [bom.columns]",
+    "bom.part_number_cell": "fields: Manufacturer Part Number: the part number cell says 'Tantalum', which is no part number and "
+                            "more than the name of a plain capacitor; with no part number the part is not released as a generic "
+                            "one; give its part number",
+    "bom.number_in_value": "fields: Manufacturer Part Number is empty: the Value says 'LM358DR': if that is the part's number, "
+                           "put it in the part number column",
     "fields.empty": "fields: Manufacturer is empty",
     "parity.copper": "parity: F.Cu copper extent: KiCad nothing more / Altium (-0.81, -0.105, 0.81, 1.525) (copper on one side only, "
                      "x0, y0, x1, y1 mm; 1.1154 mm2)",
@@ -117,6 +128,8 @@ EXAMPLES = {
     "verify.datasheet_read": "verify: datasheet reader output (footprint, symbol): compare with https://x.example/a.pdf; "
                              "see datasheet/*.review.md (3 items flagged)",
     "verify.sim_pin_map": "verify: sim model BSS138: pin map not verified (by position)",
+    "store.removed": "verify: this part came from the shared store, which ecadlib no longer has (removed on "
+                     "2026-12-15), so nothing can check whether its record was withdrawn: build it again",
     "verify.other": "verify: something a person must look at",
     "crosscheck.disagree": "cross-check disagrees, nothing written: second read: pitch read 0.5, second read 0.65",
     "crosscheck.unchecked": "cross-check unchecked: second read: not checked (refused)",
@@ -162,6 +175,9 @@ EXAMPLES = {
                                  "3 K, second read 1 K, 3 A): check the symbol and the pads against the datasheet",
     "datasheet.not_this_part": "datasheet: a person confirms the PDF read is this part's (the datasheet does not seem to "
                                "name this part)",
+    "datasheet.read_doubted": 'datasheet: the first datasheet read says of itself: "Pad sizes estimated from the body.": check '
+                              "it is this part's package, pins and pads",
+    "datasheet.land_drawing": "datasheet: the land drawing dimensions another land than the read's: pad width 3.0 (the read: 2.1)",
     "datasheet.assistant_read": "datasheet: a person compares this read with the PDF (your assistant read it, so its own "
                                 "review is not an independent check)",
     "datasheet.maker_land_waiting": "maker land: waiting for your assistant's second read: Q1-check-abc (see READ_ME.md "
@@ -245,10 +261,25 @@ EXAMPLES = {
                                  "('CAP CER 0.1UF 50V X7R 0603'): check which size the part is",
     "librarian.size_code_clash": "footprint: the land built is 0402 (R_0402_1005Metric) but the part number NCP18XH103F03RB "
                                  "is an 0603: check which size the part is",
+    "librarian.not_two_pads": "footprint: the land built is R_2512_6332Metric but the part search package names a part that is "
+                              "not the plain two-pad one ('Number of Terminations: 4'): check which package the part has",
     "librarian.source_package_clash": "footprint: the land built is SOT-23-5 but the part search package names SC-70-5 "
                                       "('SC-70-5'): check which package the part has",
+    "bom.default_not_written": "default not written: Voltage Rating '50V' ([parameters.defaults]), because 'CAP CER 0.1UF 16V X7R 0402' names another value",
+    "librarian.own_land_no_land": "footprint: your own footprint MYSO was not compared with a standard package: the BOM description names one "
+                                  "('IC THING 8VSSOP'), but ecadlib has no land of it that yours (9 pads at 0.5 mm pitch, 2.80 x 1.50 mm "
+                                  "between the outer ones) can be compared with",
+    "librarian.own_land_not_compared": "footprint: your own footprint MYCONN was not compared with a standard package: neither the "
+                                       "BOM line, the part search nor the part number names one that ecadlib has a land for",
+    "librarian.pins_other_maker": "pins: KiCad drew 2N7002 after onsemi's part and this one is Nexperia's: nothing compared their pin "
+                                  "order, which makers of one number nearly always share",
+    "librarian.own_direction_unchecked": "footprint: the direction was not checked: your own symbol calls pin 1 A and pin 2 K, and your "
+                                         "own footprint MY_SMA shows no mark of either end that ecadlib can read",
     "librarian.read_land_clash": "footprint: the land built is MSOP-8_3x3mm_P0.65mm but this part's datasheet read gives "
                                  "a 1.27 mm pitch (the land's is 0.65 mm): check which package the part has",
+    "librarian.edit_left_open": "verify: footprint: this read still fails a check the saved footprint edit does not settle: "
+                                "self-check: name VQFN-16 says exposed pad, none was read, and the pin table lists pin 17 for "
+                                "it: the part would be built without its exposed pad: compare the land with the datasheet",
     "librarian.kicad_land_waits": "verify: footprint: KiCad's SOT-23 is not yet compared with the maker's drawing: waiting "
                                   "for your assistant to read the package drawing: pads-x",
     "librarian.kicad_land_differs": "verify: footprint: KiCad's WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm does not fit the maker's "
@@ -275,12 +306,31 @@ EXAMPLES = {
                              "the two is a slip; check which value the part is",
     "librarian.kind_word_clash": "part kind: filed under Resistors but the BOM description 'Capacitor 10k' names a "
                                  "capacitor: check which part the BOM line is",
+    "librarian.symbol_kind_clash": "part kind: the symbol drawn is an inductor's but the part search description 'VARISTOR "
+                                   "25V 120A 0805' names a varistor: check which part the BOM line is",
+    "librarian.words_clash": "part kind: the BOM line says PNP but the part search description 'TRANS NPN 40V 0.2A SOT23-3' says NPN: "
+                             "check the part number",
+    "librarian.chip_other_package": "footprint: the land built is R_0603_1608Metric but the BOM footprint says 'SOT-89': check which "
+                                    "package the part has",
     "librarian.check_failed": "check: the value check could not read this line (TypeError): check the part by hand",
+    "librarian.edit_other_read": "footprint edit: the one saved by hand (rename 1=2 2=1; pat <pat@x.example>, 2026-12-22T09:55:33) "
+        "was made on another read of the datasheet (pad 1 was at 2, 0 mm and is at -2, 0 mm now), so it is not used and the land is "
+        "built as read: compare it with the datasheet, then make the edit again or drop it (ecadlib fp-edit)",
     "datasheet.no_bom_line": "check: this plan does not keep the part's BOM line (an older ecadlib made it, or the part number was changed since), so the checks "
                              "against it were not run: run the BOM again (the read is kept, it costs nothing)",
     "librarian.edits_unreadable": "check: /w/librarian/bom/footprint_edits.json cannot be read (it is not whole JSON), so "
                                   "the footprint edits made by hand are not known and nothing is saved over it. Put "
                                   "back a good copy, or move the file away to start with no edits",
+    "mpn_decode.line_clash": "BOM line Q1: Value SI2318CDS and the part number AO3400A name two different parts: check which "
+                             "of the two the line is, then fix the BOM line",
+    "librarian.value_unchecked": "value not checked against the part number: nothing the tool reads says which value "
+                                 "885012205018 is",
+    "mpn_decode.two_makers": "Value LM7805 and the part number L7805CV are numbers of two makers for a similar part",
+    "librarian.lcsc_unread": "LCSC number C25804 not compared with the BOM line: no part search said which part it is",
+    "librarian.rating_clash": "rating: Value '10uF 50V' asks for 50 V but the part search's part (CAP CER 10UF 6.3V X5R "
+                              "0805) is 6.3 V: the part is worse than the line asks for; fix the BOM line",
+    "librarian.size_power": "rating: Value '10k 5W' asks for 5 W but the best chip resistor of its size 0603 is 0.4 W: the part is "
+                            "worse than the line asks for; fix the BOM line",
     "librarian.maker_clash": "maker: the BOM names Rohm but the part search lists onsemi for this part number: check "
                              "whose part it is",
     "librarian.thermistor_type": "thermistor: NTC or PTC is not said by the line, its part number or the part search; "
@@ -299,6 +349,11 @@ EXAMPLES = {
     "librarian.value_two_ways": "verify: value 4,700pF reads two ways: 4.7pF or 4700pF; write it without the comma",
     "approval.waiting": "awaiting approval: 1 approval from role librarian",
     "approval.changed": "changed since the release check: run release-check again",
+    "change.bom_edited": "verify: change: the BOM line changed (SOT-23 -> SOT-323) and this run could not build the part "
+                         "again (no symbol): read its datasheet, or put the BOM line back; released r1 is the old line's part",
+    "change.line_waits": "change control: the BOM line changed (SOT-23 -> SOT-323) and released r1 is the old line's part: "
+                         "approve the change built from the new line, or reject it to keep r1 for that line; a person approves "
+                         "it (ecadlib part show out/plan.json AO3401A)",
     "change.held": "change control: new part with the MPN of released RES-0603-10k r1 (pad 1 moved 0.2 mm in x); a person "
                    "approves it: ecadlib part show",
     "dedupe.duplicate": "duplicate of R_10k_0603 (dedupe)",
@@ -505,7 +560,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 53, "datasheet.py": 16,
+    "librarian.py": 62, "datasheet.py": 15,
 }
 
 

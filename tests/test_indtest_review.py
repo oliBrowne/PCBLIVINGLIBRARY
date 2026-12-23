@@ -49,7 +49,7 @@ def test_choose_footprint_relinks_a_standard_symbol():
     import tempfile
     from tests.test_indtest_change import _run
     bom = ("Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,LCSC Part Number,Description,Datasheet\n"
-           "D1,1,RED,LED_0603_1608Metric,Hubei KENTO Elec,KT-0603R,C2286,LED red 0603,https://example.com/r.pdf\n"
+           "D1,1,RED,LED_0603_1608Metric,Hubei KENTO Elec,KT-0603R,C2286,LED red,https://example.com/r.pdf\n"
            "D2,1,GREEN,LED_0603_1608Metric,Hubei KENTO Elec,KT-0603G,C2287,LED green 0603,https://example.com/g.pdf\n")
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)

@@ -294,7 +294,8 @@ def test_review_1208_a_saved_fp_edit_takes_the_bridge_rescue_and_its_waiver_away
     from ecadlib import fp_edit as FE
     spec = dict(copy.deepcopy(GUFP), unresolved=["holes: not given (see source drawing)"])
     row = {"src_description": "BRIDGE RECT 3PHASE 2.2KV 40A GUFP", "src_manufacturer": "Acme", "src_package": "5-SIP, GUFP"}
-    monkeypatch.setattr(FE, "load", lambda base: {"XDNA40U": {"hole": 1.4, "by": "someone", "at": "now"}})
+    monkeypatch.setattr(FE, "load", lambda base: {"XDNA40U": {"hole": 1.4, "by": "someone", "at": "now",
+                                                              "read": FE.made_on({"spec": spec})}})
     status, fp, holds = _run(tmp_path, monkeypatch, spec, THREE_PHASE, "", "GUFP", "XDNA40U", row)
     assert status != "ready", (status, fp, holds)
     assert _run.item["cross_check"]["status"] != "agreed", _run.item["cross_check"]

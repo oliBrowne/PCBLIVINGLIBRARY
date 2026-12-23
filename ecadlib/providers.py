@@ -521,6 +521,54 @@ def bom_land(line):
     return m.group(0) if m else ""
 
 
+def names_one(text):
+    """A package name says which package it is ('DIP-8', 'DO-41'), not only 'SMD' or 'Tube'."""
+    from . import librarian as L
+    return any(L._names_package(text, diode, None) for diode in (False, True))
+
+
+def one_package(a, b):
+    """True unless two package names are two packages: 'DIP-8' and 'PDIP-8', 'SOT-23' and 'SOT-23-3', 'TO-252' and 'DPAK',
+    a QFN whose pad only one of them mentions are one, and a name that says none ('SMD', 'Tube') is no second one."""
+    from . import librarian as L
+    from .altium_export import lands_differ
+    from .kicad_index import EP_FAMILY, EP_HINT, EP_NAME
+    if not lands_differ(a, b) or not (names_one(a) and names_one(b)):
+        return True
+    la, lb = (set(L._lands_named(t, False, may=True)) | set(L._lands_named(t, True, may=True)) for t in (a, b))
+    if la or lb:
+        return bool(la & lb)
+    pads = [bool(EP_NAME.search(t) or EP_HINT.search(t) or EP_FAMILY.search(t)) for t in (a, b)]
+    fa, fb = ([(k, n, w or (3.9 if k == "SO" and n <= 16 else None), body) for k, n, w, body in L._families_named(t)] for t in (a, b))
+    return any(ka == kb and na == nb and (pads[0] == pads[1] or ka in ("QFN", "DFN")) and (not wa or not wb or abs(wa - wb) <= 0.2)
+               and (not ba or not bb or all(abs(x - y) <= 0.2 for x, y in zip(ba, bb))) for ka, na, wa, ba in fa for kb, nb, wb, bb in fb)
+
+
+def in_one_case(own, best, land, case_of):
+    """(listing, the packages) for one maker's listings of one part number. A maker can sell one number in two packages
+    (HGSEMI's NE555X in DIP-8 and SOP-8), and the order of an answer says nothing: then the listing in the BOM line's
+    package (land) is taken, and none when the line names no package of theirs; the packages are named for the note.
+    own: that maker's exact listings; best: the one chosen among them; case_of(listing) -> its package as written."""
+    from .altium_export import lands_differ
+    cases = []
+    for i in own:
+        c = str(case_of(i) or "").strip()
+        if c and not any(one_package(c, k) for k in cases):
+            cases.append(c)
+    if len(cases) < 2:
+        return best, []
+    said = [(i, str(case_of(i))) for i in own if land and case_of(i)]
+    return next((i for i, c in said if not lands_differ(land, c)), None) or next(
+        (i for i, c in said if names_one(c) and names_one(land) and one_package(land, c)), None), cases
+
+
+def cases_note(source, mpn, maker, cases, land=""):
+    """Why no listing of a number that one maker sells in several packages is taken."""
+    line = f"the BOM names {clean_text(land, 40)}" if land else "the BOM does not say which one this is"
+    return clean_text(f"{source} lists {mpn}{f' from {maker}' if maker else ''} in {len(cases)} packages "
+                      f"({', '.join(clean_text(c, 40) for c in cases[:4])}) and {line}: write its package in the BOM line", 300)
+
+
 def parse_jlcpcb(r, mpn, res, code="", maker="", package=""):
     """One JLCPCB search answer -> res (exact MPN match only, or with code the part with that LCSC number; the field
     paths easyeda2kicad reads). maker: the BOM's manufacturer; package: the BOM's land (bom_land). Of several exact
@@ -571,6 +619,14 @@ def pick_listing(items, mpn, res, code="", maker="", package=""):
             return res
     best = next((i for i in exact if by_maker(i) and in_land(i)), None) or next((i for i in exact if by_maker(i)), None) \
         or next((i for i in rest if in_land(i)), None) or (rest or [None])[0]
+    if best and not code:
+        theirs = clean_maker(best.get("componentBrandEn", ""))
+        best, cases = in_one_case([i for i in exact if maker_key(clean_maker(i.get("componentBrandEn", ""))) == maker_key(theirs)],
+                                  best, land, lambda i: i.get("componentSpecificationEn"))
+        if not best:
+            res.found, res.extra = False, {**(res.extra or {}), "several_cases": True,
+                                           "note": cases_note("LCSC", mpn, theirs, cases, land)}
+            return res
     code = str((best or {}).get("componentCode") or "").strip().upper()
     if best and not re.fullmatch(r"C\d{1,9}", code):   # untrusted: only a real LCSC number goes on (into EasyEDA's URL)
         res.error = f"unparseable: componentCode {code[:20]!r} is not an LCSC number"
@@ -587,6 +643,8 @@ def pick_listing(items, mpn, res, code="", maker="", package=""):
         res.package = best.get("componentSpecificationEn", "")
         res.extra = {"library_type": best.get("componentLibraryType"), "makers": sorted(makers.values())}
         desc = describe(best.get("describe") or best.get("description"))
+        if not mpn:                        # asked by LCSC number: which part that number is
+            res.extra["mpn"] = clean_text(best.get("componentModelEn"), 80)
         if desc:                           # JLCPCB/LCSC's description of the part (a category + package says too little)
             res.extra["description"] = desc
         sheet = str(best.get("dataManualUrl") or "").strip()
@@ -780,6 +838,8 @@ def from_part_info(info, res):
         res.extra["device_package"] = clean_text(specs["device_package"], 80)
     if isinstance(specs.get("dims"), dict) and specs["dims"]:    # its measurements as written (ecadlib.search_land)
         res.extra["dims"] = {str(k): clean_text(v, 80) for k, v in specs["dims"].items()}
+    rated = " ".join(f"{specs[k]}{u}" for k, u in (("voltage", "V"), ("tolerance", "%"), ("dielectric", "")) if specs.get(k))
+    res.extra.update({"ratings": clean_text(rated, 40)} if rated else {})    # '6.3V 10.0% X5R' (librarian.rating_clash)
     if specs.get("height_text"):           # the body's height as the source writes it ('0.083" (2.11mm)')
         res.extra["height"] = clean_text(specs["height_text"], 60)
     for o in info.offers:
@@ -818,7 +878,11 @@ class _Official(Provider):
             return res
         try:
             info = self._client().part({"mpn": mpn, "manufacturer": (line.get("manufacturer") or "").strip(),
-                                        "lcsc": (line.get("lcsc") or "").strip()})
+                                        "lcsc": (line.get("lcsc") or "").strip(), "package": bom_land(line)})
+            if info.error:
+                from . import fallbacks, lookup_keys
+                if said := lookup_keys.refused(self.name, info.error):
+                    fallbacks.note(said)                   # once, on the terminal and in the run's review
             return from_part_info(info, res)
         except (ValueError, AttributeError, TypeError, KeyError) as e:   # an answer of an unexpected shape (a JSON
             res.error = f"unparseable response: {type(e).__name__}: {e}"[:200]   # list, say) is this source's error,

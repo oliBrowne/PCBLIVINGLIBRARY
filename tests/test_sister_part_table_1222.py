@@ -54,6 +54,29 @@ def test_a_table_headed_for_a_sister_part_confirms_nothing():
     assert d["status"] == "agreed" and PT.sister_doubt({1: "MCP6001R\nSOT-23-5"}, d, "MCP6001T-I/OT")
 
 
+def test_the_sheets_running_header_is_no_tables_heading_when_the_sheet_lists_both_parts():
+    """A family's sheet is often headed by one member on every page (test_mcp_evidence_1222: such a sheet stays ready)."""
+    both, rows = "Device comparison: TPS62130 3 A  TPS62140 2 A", "1 VIN Input\n2 GND Ground\n3 EN Enable\n"
+    pins = [("1", "VIN"), ("2", "GND"), ("3", "EN")]
+
+    def doubt(part, head, first, title="Pin Functions"):
+        texts = {1: f"{head}\n{first}", 2: f"{head}\n{title}\n{rows}", 3: f"{head}\nPackage outline"}
+        v = PT.check(texts, pins)
+        assert v["status"] == "agreed" and v["page"] == 2, v
+        return PT.sister_doubt(texts, v, part)
+    head = "TPS62140 step-down converter"
+    assert doubt("TPS62130RGTR", head, both) is None
+    assert "TPS62140" in doubt("TPS62130RGTR", head, "Features")                       # the sheet never lists this part
+    assert "TPS62140" in doubt("TPS62130RGTR", head, "TPS62130 3 A\nTPS62140 2 A")     # nor says that it is both's
+    assert "TPS62140" in doubt("TPS62130RGTR", head, both, "Pin Functions TPS62140")   # the table's own heading
+    assert "TPS62150" in doubt("TPS62130RGTR", head, both, "Pin Functions TPS62150")
+    # the part's own number with another letter: a turned pinout is named so
+    assert "MCP6001R" in doubt("MCP6001T-I/OT", "MCP6001R op amp", "MCP6001 standard pinout, MCP6001R supplies turned")
+    assert doubt("MCP6001T-I/OT", "MCP6001 op amp", "MCP6001 standard pinout, MCP6001R supplies turned") is None
+    # a number of another length: the pins a benchmark read for 2ED21824S06J from the 2ED2184 sheet were one short
+    assert "2ED2184" in doubt("2ED21824S06J", "2ED2184 (4) S06F (J)", "2ED2184S06F DSO-8  2ED21824S06J DSO-14")
+
+
 @no_scan
 def test_read_confirmed_asks_whose_table_it_is():
     keep = PT.check_pdf, PT.page_texts

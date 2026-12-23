@@ -1612,6 +1612,14 @@ def _bodies(text):
     return {k for k, body in enumerate(_BODIES) if names & body}
 
 
+def _spelled(text):
+    """A text with its body beside each of NXP's and Nexperia's outline numbers: 'SOT402-1' -> 'SOT402-1 (TSSOP-14)'."""
+    from . import package_text as PX
+    kind = {3.0: "MSOP", 3.9: "SOIC", 7.5: "SOIC", 4.4: "TSSOP", 5.3: "SSOP"}
+    body = lambda m: next((f"{m.group()} ({kind[w]}-{n})" for n, w, _ in [PX._DRAWN.get(m.group().replace("-", ""), (0, 0, 0))] if n), m.group())
+    return re.sub(r"\bSOT\d{2,4}-\d(?!\d)", body, str(text or ""))
+
+
 def _own_bodies(package):
     """This part's package bodies: what its land, the listing's case and its device package name; a text that names a
     group ('8-TSSOP, 8-MSOP') counts only when no other names one body."""
@@ -1620,15 +1628,21 @@ def _own_bodies(package):
     return alone or set().union(*each)
 
 
-def _head_blocks(lines, rows_at):
+def _coded(line, package, part=None):
+    """Whose package a heading names by its maker's code ('Pin Functions: DCK Package', 'DCK PACKAGE (TOP VIEW)'), as
+    pin_grid.column_is says it: True (this part's), False (another's), None (no code there)."""
+    return PG.column_is(_chapter_off(line), part, package) if _PIN_TITLE.search(line) or re.search(r"(?i)\bpackages?\b", line) else None
+
+
+def _head_blocks(lines, rows_at, package=(), part=None):
     """The headings of a table's text -> [(line number of its last line, its lines)]: a pin table's title, its row of
-    column names, and a short line right over or under one of them that names a package ('TO-92')."""
+    column names, and a short line right over or under one of them that names a package ('TO-92', 'DCK PACKAGE')."""
     head = {k for k, ln in enumerate(lines) if k not in rows_at and (
         _PIN_TITLE.search(ln) or ln.split() and sum(bool(_HEADED.match(w)) for w in ln.split()) >= 1
         and all(_HEADED.match(w) or PT._family(w) or PT.package_words(w) for w in ln.split()))}
     for k, ln in enumerate(lines):
-        if k not in head and k not in rows_at and {k - 1, k + 1} & head and len(ln.split()) <= 4 and _bodies(ln) \
-                and not re.match(r"(?i)\s*fig", ln):
+        if k not in head and k not in rows_at and {k - 1, k + 1} & head and len(ln.split()) <= 4 \
+                and (_bodies(ln) or _coded(ln, package, part) is not None) and not re.match(r"(?i)\s*fig", ln):
             head = head | {k}
     out = []
     for k in sorted(head):
@@ -1649,6 +1663,16 @@ def _pin_rows(rows, col, pins):
                       if col < len(rows[k][1]) and n in PT._numbers(rows[k][1][col][1])] for n, nm in pins}
 
 
+def _page_of_another(page_text, mine, package, part=None):
+    """The line of a page that names another package ('TO-92 bottom view', 'DCK PACKAGE (TOP VIEW)') when no line of it
+    names this part's, or ''. A figure's or table's caption counts when it speaks of pins, a view or a package."""
+    lines = [" ".join(ln.split()) for ln in str(page_text or "").splitlines() if ln.strip()]
+    if any(_bodies(ln) & mine or _coded(ln, package, part) for ln in lines):
+        return ""
+    return next((ln for ln in lines if ({name for name, _ in PT.package_words(ln)} & set().union(*_BODIES) or _coded(ln, package, part) is False)
+                 and (not re.match(r"(?i)\W*(?:fig|table)", ln) or re.search(r"(?i)\bpin|\bview\b|\bpackages?\b", ln))), "")
+
+
 _LEADS_LAST = re.compile(r"(?:[A-Z]{0,4}(?:DFN|QFN|SON|SOP|SOIC|DIP)-?|SOT-?23-)(\d{1,2})$")          # ('DFN5', 'SOT-23-5')
 _FOOTNOTE = re.compile(r"(?m)^\s*\(?\d{1,2}[.)]\s+\S.*\b(?:in|on|for|of) (?:the )?\(?([A-Z][A-Z0-9-]*)\)? packages?\.\s*$")
 
@@ -1667,33 +1691,39 @@ def _without_footnotes(text, pins):
     return _FOOTNOTE.sub(small, str(text or ""))
 
 
-def _another_package(v, pins, package, page_text=""):
+def _another_package(v, pins, package, page_text="", part=None):
     """Why an agreeing table (or drawing) is another package's than this part's, or None: its own heading, or the
-    header over the column that agreed, names packages and none of them is this part's (_BODIES). A table with no
-    package in its heading, and a part whose package is not known, are not judged here. v: the verdict, with the
-    table's heading and rows as 'above'; page_text: the page's text, for a drawing, which has no heading of its
-    own: every package its page names is then another one."""
+    header over the column that agreed, names packages (by name, _BODIES, or by a maker's code) and none of them is this
+    part's, or says the pins are reversed; or the heading names none, and its page names another package and never this
+    part's (_page_of_another). A part whose package is not known is not judged here. v: the verdict, with the table's
+    heading and rows as 'above'; page_text: the page's text, for a drawing, which has no heading of its own: every
+    package its page names is then another one."""
     mine = _own_bodies(package)
     if not mine or "the header names one package per column" in str(v.get("where") or ""):
         return None
+    v, page_text = {**v, **{k: _spelled(v[k]) for k in ("above", "head") if v.get(k)}}, _spelled(page_text)
+    page_text = _without_footnotes(page_text, pins)
     why = "page {}'s {} agrees, but it is headed for another package ('{}'), not this part's"
     if v.get("where") == "pin drawing":
-        page_text = _without_footnotes(page_text, pins)
         said = _bodies(page_text)
         return why.format(v.get("page"), "pin drawing", next(ln.strip() for ln in str(page_text).splitlines() if _bodies(ln))[:60]) \
             if said and not said & mine else None
-    text, col, at = str(v.get("above") or page_text or ""), v.get("column") or 0, []
+    other = _page_of_another(page_text, mine, package, part)
+    other = f"page {v.get('page')}'s table agrees, but its page names another package ('{other[:60]}') and never this part's" if other else None
     if v.get("via") == PG.VIA:                         # (that reader hands over the table's title alone, and picks its
-        said = _bodies(text)                           # column by the package itself; a column's own heading comes first)
-        said = _bodies(v.get("head")) or said if v.get("head") else said
-        return why.format(v.get("page"), "table", text.strip()[:60]) if said and not said & mine else None
+        text = str(v.get("above") or "")               # column by the package itself; a column's own heading comes first)
+        said = _bodies(v.get("head") or "") or _bodies(text)
+        if not said:
+            return None if True in (PG.column_is(t, part, package) for t in (v.get("head") or "", text)) else other
+        return None if said & mine else why.format(v.get("page"), "table", text.strip()[:60])
+    text, col, at = str(v.get("above") or page_text or ""), v.get("column") or 0, []
     rows, lines = PT._rows(text, at), PT._joined_lines(text)
     hits = [ks for ks in _pin_rows(rows, col, pins).values() if ks]
-    blocks = _head_blocks(lines, {at[k] for ks in hits for k in ks})
+    blocks = _head_blocks(lines, {at[k] for ks in hits for k in ks}, package, part)
     under = lambda k: sum(1 for b, _ in blocks if b < at[k]) - 1                # the heading a row stands under
     whole = set.intersection(*[{under(k) for k in ks} for ks in hits]) if hits else set()   # ... with every pin's row
     if not whole or -1 in whole:
-        return None
+        return other
     bad = ""
     for b in sorted(whole):
         head, cells = "\n".join(blocks[b][1]), [rows[k][1] for ks in hits for k in ks if under(k) == b]
@@ -1702,10 +1732,15 @@ def _another_package(v, pins, package, page_text=""):
         if named:                                      # a column per package: the agreeing one, and those that print the same
             cells = [[set(PT._numbers(c)) for _, c in row] for row in cells if len(row) == width]
             said = set().union(*[_bodies(named[c][1]) for c in range(width) if all(r[c] == r[col] for r in cells)])
-        coded = [ln for ln in blocks[b][1] if _PIN_TITLE.search(ln) and PG.column_is(_chapter_off(ln), None, package) is False] \
-            if not said else []                        # ('Pin Functions: DCK Package': another package by its maker's code)
-        if not coded and (not said or said & mine):
+        turned = next((ln.strip() for ln in blocks[b][1] if re.search(r"(?i)\breversed?\s+(?:pin|lead)", ln)), "")
+        if turned:
+            return f"page {v.get('page')}'s table agrees, but it is headed for a reversed pinout ('{turned[:60]}'): whether this part has it is not known"
+        whose = {ln: _coded(ln, package, part) for ln in blocks[b][1]} if not said else {}      # ('Pin Functions: DCK Package')
+        if said & mine or True in whose.values():
             return None
+        coded = [ln for ln, own in whose.items() if own is False]
+        if not said and not coded:
+            return other
         bad = bad or next(ln.strip() for ln in reversed(blocks[b][1]) if ln in coded or _bodies(ln))
     return why.format(v.get("page"), "table", bad[:60])
 
@@ -1767,9 +1802,9 @@ def _held(pdf_bytes, v, pins, part, plain=False, package=()):
             return {"status": "unchecked", "page": v.get("page"), "doubt": True, "refused": True,
                     "why": f"page {v.get('page')}'s pins agree, but the page's pin table is titled for other devices than {part}"}
     here = "\n".join(str(texts.get(p) or "") for p in _pages(v))
-    why = _another_package(v, pins, package, here)
+    why = _another_package(v, pins, package, here, part)
     if why:
-        return {"status": "unchecked", "page": v.get("page"), "doubt": True, "refused": True, "why": why}
+        return {"status": "unchecked", "page": v.get("page"), "doubt": True, "refused": True, "another": True, "why": why}
     ruled = lambda p: PG.own_column(pdf_bytes, p, _own_rows(texts.get(p), v.get("column") or 0, pins)[0], package, part)
     if plain and str(v.get("where") or "").startswith("pin table"):
         for p in _pages(v):
@@ -1854,8 +1889,10 @@ def _stands(pdf_bytes, v, pins, part, package):
     reader's (pin_grid) compares devices and marks itself: only its table's package is asked here."""
     try:
         if v.get("via") == PG.VIA:
-            why = _another_package(v, [(str(n).strip(), str(nm or "").strip()) for n, nm in pins], package)
-            return {"status": "unchecked", "page": v.get("page"), "doubt": True, "why": why} if why else v
+            texts = PT.page_texts(pdf_bytes)
+            why = _another_package(v, [(str(n).strip(), str(nm or "").strip()) for n, nm in pins], package,
+                                   "\n".join(str(texts.get(p) or "") for p in _pages(v)), part)
+            return {"status": "unchecked", "page": v.get("page"), "doubt": True, "another": True, "why": why} if why else v
         held = _held(pdf_bytes, v, pins, part, plain=True, package=package)
     except Exception:
         held = {"status": "unchecked", "page": v.get("page"), "doubt": True,

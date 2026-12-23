@@ -11,6 +11,8 @@ from ecadlib import crosscheck as CC, land_text as LT
 from tests.land_draw import clf7045, ihlp1616, land_sheet, spec
 
 TITLE = (400.0, 330.0, "Typical Pad Layout", 7.0, False)
+PAD = (1.8545, 2.286, 3.7845)            # IHLP-1616's pad: (5.639 - 1.930) / 2 long, 2.286 wide, centres (5.639 + 1.930) / 2 apart
+GAP = (1.930, 2.286, 3.709)              # the misread: the gap between the pads taken for the pad length
 
 
 def run(x, y, text, vertical=False):
@@ -18,9 +20,10 @@ def run(x, y, text, vertical=False):
 
 
 def vishay(*extra):
-    """IHLP-1616's pad layout as the PDF's text alone gives it: the span 5.639 over the pads, the pad width 2.286
-    beside them and 1.930 under them, each in inches with the mm in brackets below. (1.930 is the gap: the review of
-    2026-12-07 found it taken for the pad length here and in the read.)"""
+    """IHLP-1616's pad layout as the PDF's text alone gives it: the span 5.639 over both pads, the pad width 2.286
+    beside them and the gap between them 1.930 below, each in inches with the mm in brackets below. The pad length is
+    not printed: it is what the span and the gap leave, 1.85 mm. (Until the review of 2026-12-07 this file and the read
+    took 1.930, the gap, for the pad length.)"""
     return {1: [TITLE, run(420, 309, "0.222"), run(418, 302, "[5.639]"), run(380, 287, "0.090"),
                 run(378, 280, "[2.286]"), run(420, 265, "0.076"), run(418, 258, "[1.930]")] + list(extra)}
 
@@ -34,7 +37,7 @@ def test_the_numbers_alone_agree_with_no_read():
     # 2026-11-19 this agreed; 2026-11-23 (review rounds 2 and 3) it did not, for the turned land could not be ruled
     # out. 2026-12-07: the read it agreed with is WRONG (1.930 is the gap, not the pad length), and no place or
     # direction of three numbers says which is which. With no lines to read, nothing agrees
-    for l, w, c in ((1.93, 2.286, 3.709), (1.8545, 2.286, 3.7845)):
+    for l, w, c in (GAP, PAD):
         v = LT.check(vishay(), land(l, w, c), "IHLP1616BZER2R2M11")
         assert v["status"] == "unchecked" and "not drawn in lines" in v["why"], v
         pages = {1: [r if r[2] not in ("0.090", "[2.286]") else r[:4] + (True,) for r in vishay()[1]]}
@@ -42,17 +45,19 @@ def test_the_numbers_alone_agree_with_no_read():
         assert v["status"] == "unchecked", v
     # the drawing with its lines: the land it dimensions agrees, the read of 2026-12-06 does not
     s = ihlp1616()
-    assert s.check(land(1.8545, 2.286, 3.7845), "IHLP1616BZER2R2M11")["status"] == "agreed"
-    assert s.check(land(1.93, 2.286, 3.709), "IHLP1616BZER2R2M11")["status"] == "unchecked"
+    assert s.check(land(*PAD), "IHLP1616BZER2R2M11")["status"] == "agreed"
+    assert s.check(land(*GAP), "IHLP1616BZER2R2M11")["status"] == "unchecked"
 
 
 def test_wrong_reads_of_the_same_drawing_are_never_agreed():
     pages = vishay()
-    for l, w, c in [(2.286, 1.93, 3.709),          # turned
-                    (1.93, 2.286, 7.418),          # pad_center given as the whole centre distance
-                    (1.93, 2.286, 5.639),          # the span taken for the centre distance
-                    (1.93 * 1.1, 2.286 * 1.1, 3.709 * 1.1),
-                    (1.93, 2.0, 3.709),            # a width the drawing does not print
+    for l, w, c in [(2.286, 1.8545, 3.7845),       # turned
+                    (1.8545, 2.286, 7.569),        # pad_center given as the whole centre distance
+                    (1.8545, 2.286, 5.639),        # the span taken for the centre distance
+                    tuple(1.1 * x for x in PAD),
+                    (1.8545, 2.0, 3.7845),         # a width the drawing does not print
+                    GAP, (2.286, 1.93, 3.709), (1.93, 2.286, 7.418), (1.93, 2.286, 5.639), (1.93, 2.0, 3.709),   # and with
+                    tuple(1.1 * x for x in GAP),   # the gap for the pad length
                     (0.076, 0.09, 0.146)]:         # the inch numbers read as mm
         v = LT.check(pages, land(l, w, c), "IHLP1616BZER2R2M11")
         assert v["status"] == "unchecked", ((l, w, c), v)
@@ -65,9 +70,11 @@ def test_a_body_number_near_the_land_is_no_land_size():
     # the pad width finds no width of its own
     s = ihlp1616()
     s.text(455, 270, "[2.0] Max.").text(450, 300, "[3.18 ± 0.3]")
-    assert s.check(land(1.8545, 2.0, 3.7845), "x")["status"] == "unchecked"
-    assert s.check(land(1.8545, 3.18, 3.7845), "x")["status"] == "unchecked"
-    assert s.check(land(1.8545, 2.286, 3.7845), "x")["status"] == "agreed"
+    for l, w, c in (PAD, GAP):
+        assert s.check(land(l, 2.0, c), "x")["status"] == "unchecked"
+        assert s.check(land(l, 3.18, c), "x")["status"] == "unchecked"
+    assert s.check(land(*PAD), "x")["status"] == "agreed"                # the right read still finds its own
+    assert s.check(land(*GAP), "x")["status"] == "unchecked"
     # a number printed with a tolerance is a body's size even on a dimension of the pads: that dimension gives the
     # land no size
     for label in ("2.2 Max.", "2.2 ±0.3", "2.2 +0.2/-0.1"):
@@ -77,8 +84,8 @@ def test_a_body_number_near_the_land_is_no_land_size():
 
 
 def test_the_land_must_fit_the_body_the_read_gives():
-    assert LT.check(vishay(), land(1.93, 2.286, 3.709, body=(9.0, 9.0)), "x")["status"] == "unchecked"
-    v = LT.check(vishay(), {"pin_count": 2, "land": {"pad_length": 1.93, "pad_width": 2.286, "pad_center": 1.8545}}, "x")
+    assert LT.check(vishay(), land(*PAD, body=(9.0, 9.0)), "x")["status"] == "unchecked"
+    v = LT.check(vishay(), {"pin_count": 2, "land": land(*PAD)["land"]}, "x")
     assert v["status"] == "unchecked" and "body size" in v["why"], v
     assert "touch" in LT.fits_body((2.0, 2.0, 1.9), (6.9, 7.2))
     assert "short" in LT.fits_body((2.13, 3.81, 6.37), (3.81, 10.1))      # the gap read as the pad length
@@ -112,9 +119,9 @@ def test_a_width_equal_to_a_size_along_the_line_is_not_trusted():
 
 def test_no_verdict_without_a_land_drawing_or_with_two():
     other = {1: [(400.0, 330.0, "Package Outline", 7.0, False)] + vishay()[1][1:]}
-    assert LT.check(other, land(1.93, 2.286, 3.709), "x")["status"] == "unchecked"
+    assert LT.check(other, land(*PAD), "x")["status"] == "unchecked"
     two = {1: vishay()[1], 2: [TITLE, run(420, 309, "8.255"), run(380, 287, "3.429"), run(420, 265, "2.413")]}
-    v = LT.check(two, land(1.93, 2.286, 3.709), "x")
+    v = LT.check(two, land(*PAD), "x")
     assert v["status"] == "unchecked" and "2 land drawings" in v["why"], v
 
 
@@ -160,7 +167,7 @@ def test_an_agreeing_land_is_the_cross_checks_independent_source():
     LT.check_pdf = lambda data, spec, part=None, values=(): {
         "status": "agreed", "page": 3, "printed": {"gap": "1.930", "span": "5.639", "pad width": "2.286"}}
     try:
-        res = {"spec": dict(land(1.8545, 2.286, 3.7845), name="IHLP-1616BZ-11", package_type="molded"), "symbol": {}}
+        res = {"spec": dict(land(*PAD), name="IHLP-1616BZ-11", package_type="molded"), "symbol": {}}
         rec = CC.run(_Reader(), {"data": b"%PDF", "part": "IHLP1616BZER2R2M11", "fp_needed": True}, res, "m")
     finally:
         LT.check_pdf = real
@@ -171,12 +178,12 @@ def test_an_agreeing_land_is_the_cross_checks_independent_source():
 
 
 def test_a_land_the_text_does_not_confirm_keeps_its_hold():
-    rec = CC.land_printed({"data": None, "part": "x"}, {"spec": land(1.8545, 2.286, 3.7845)})
+    rec = CC.land_printed({"data": None, "part": "x"}, {"spec": land(*PAD)})
     assert rec is None                                 # no PDF: nothing to compare
     real = LT.check_pdf
     LT.check_pdf = lambda data, spec, part=None, values=(): {"status": "unchecked", "why": "pad width not printed"}
     try:
-        rec = CC.land_printed({"data": b"%PDF", "part": "x"}, {"spec": land(1.8545, 2.286, 3.7845)})
+        rec = CC.land_printed({"data": b"%PDF", "part": "x"}, {"spec": land(*PAD)})
     finally:
         LT.check_pdf = real
     assert rec["status"] == "unchecked" and rec["why"] == "pad width not printed", rec
@@ -191,7 +198,7 @@ def test_an_agreeing_land_does_not_vouch_for_which_pad_is_which():
     CC.sides = lambda spec: [("1", "left"), ("2", "right")]
     CC.second_read = lambda *a: {"source": "second read", "status": "unchecked", "why": "no key", "compared": []}
     try:
-        res = {"spec": dict(land(1.8545, 2.286, 3.7845), name="x", package_type="molded"), "symbol": {}}
+        res = {"spec": dict(land(*PAD), name="x", package_type="molded"), "symbol": {}}
         rec = CC.run(_Reader(), {"data": b"%PDF", "part": "x", "fp_needed": True}, res, "m")
     finally:
         LT.check_pdf, CC.sides, CC.second_read = real_lt, real_sides, real_second

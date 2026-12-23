@@ -1296,7 +1296,7 @@ def test_x10_a_damaged_workbook_or_record_is_named_with_what_to_do(tmp_path):
     record = st.read_text()
     for bad in (record[:len(record) // 2], ""):
         st.write_text(bad)
-        text = _raises(lambda: S.sync(plan, lib), S.STATE, "damaged")
+        text = _raises(lambda: S.sync(plan, lib), S.STATE, "cannot be read", "backup")
         assert "plan.json" not in text
 
 

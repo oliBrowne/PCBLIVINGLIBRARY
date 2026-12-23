@@ -20,15 +20,15 @@ EESCHEMA = Path("/usr/lib/kicad/_eeschema.kiface")
 
 # What KiCad 7.0.11 itself lists for board.kicad_sch (kicad-cli sch export netlist / python-bom), grouped
 EXPECTED = [
-    {"designator": "C1", "qty": "1", "value": "100nF", "footprint": "Capacitor_SMD:C_0402_1005Metric",
+    {"designator": "C1", "libref": "Device:C", "qty": "1", "value": "100nF", "footprint": "Capacitor_SMD:C_0402_1005Metric",
      "mpn": "CL05B104KO5NNNC", "manufacturer": "Samsung", "dnp": True},
-    {"designator": "C10, C20", "qty": "2", "value": "1uF", "footprint": "Capacitor_SMD:C_0603_1608Metric",
+    {"designator": "C10, C20", "libref": "Device:C", "qty": "2", "value": "1uF", "footprint": "Capacitor_SMD:C_0603_1608Metric",
      "mpn": "GRM188R71C105KA12D", "manufacturer": "Murata", "dnp": False},
-    {"designator": "R1, R2, R30", "qty": "3", "value": "10k", "footprint": "Resistor_SMD:R_0603_1608Metric",
+    {"designator": "R1, R2, R30", "libref": "Device:R", "qty": "3", "value": "10k", "footprint": "Resistor_SMD:R_0603_1608Metric",
      "mpn": "RC0603FR-0710KL", "manufacturer": "Yageo", "dnp": False},
-    {"designator": "R10, R20", "qty": "2", "value": "4k7", "footprint": "Resistor_SMD:R_0402_1005Metric",
+    {"designator": "R10, R20", "libref": "Device:R", "qty": "2", "value": "4k7", "footprint": "Resistor_SMD:R_0402_1005Metric",
      "mpn": "RC0402FR-074K7L", "manufacturer": "Yageo", "dnp": False},
-    {"designator": "U1", "qty": "1", "value": "LM358", "footprint": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+    {"designator": "U1", "libref": "my:DUAL", "qty": "1", "value": "LM358", "footprint": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
      "datasheet": "https://www.ti.com/lit/ds/symlink/lm358.pdf", "lcsc": "C7950", "mpn": "LM358DR",
      "manufacturer": "Texas Instruments", "dnp": False},
 ]

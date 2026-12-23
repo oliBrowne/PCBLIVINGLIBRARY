@@ -155,6 +155,9 @@ def check_plan(items, plan, names_only=False):
     for k, it in enumerate(items, 1):
         if not (isinstance(it, dict) and isinstance(it.get("name"), (str, int, float)) and not isinstance(it["name"], bool)):
             raise PlanError(f"{plan}: entry #{k} is not a part (a part needs a \"name\")")
+        for f in ("symbol", "footprint"):      # a word there ended part show and export-parts in an internal error
+            if it.get(f) and not isinstance(it[f], dict):
+                raise PlanError(f"{plan}: {str(it['name']).strip() or f'entry #{k}'}: \"{f}\" must be an object")
         held_if_old(it)
     if names_only:
         return
@@ -1774,7 +1777,8 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         ch = it.get("change") or {}
         if ch.get("state") == "held":
             rep["held_changes"].append(it["name"])
-            kept = (f"the released revision r{ch['base']} is exported" if ch.get("base") is not None else
+            kept = (f"the released revision r{ch['base']} is exported" if ch.get("base") is not None and it["name"] in shipped else
+                    "the part is held, so it is not exported" if ch.get("base") is not None else
                     "it has no released revision; --include-held exported the held version anyway"
                     if it["name"] in shipped else "it has no released revision, so it is not exported")
             rep["warnings"].append(f"{it['name']}: a change is held for approval ({ch.get('summary')}); {kept} "

@@ -27,7 +27,7 @@ def test_a_read_approved_in_the_app_or_sent_as_a_batch_needs_the_drawing_too(tmp
         assert (it["librarian"].get("land_check") or {}).get("result") == (KL.HELD if want == "held" else None)
 
 
-ODD = "U1,1,TLV70033,SOT-23-5,ZZ9900XQ,Acme,Regulator\n"         # only the BOM says that ZZ9900XQ is a SOT-23-5
+ODD = "U1,1,LDO,SOT-23-5,ZZ9900XQ,Acme,Regulator\n"              # only the BOM says that ZZ9900XQ is a SOT-23-5
 
 
 def _filled(d, monkeypatch, change=None, line=ODD, listed=False):
@@ -55,15 +55,15 @@ def _filled(d, monkeypatch, change=None, line=ODD, listed=False):
 def test_an_approved_read_does_not_skip_the_checks_a_run_ends_with(tmp_path, monkeypatch):
     it, st = _filled(tmp_path / "a", monkeypatch)
     assert it["status"] == "held" and "only this BOM says" in it["hold_reasons"][0], it["hold_reasons"]
-    assert "bom_line" not in st                                      # (kept only while a read is due)
+    assert st["given"]["line"]["designator"] == "U1" and st["given"]["part"] == "ZZ9900XQ"       # (kept for the next step)
     it, _ = _filled(tmp_path / "b", monkeypatch, listed=True)
     assert it["status"] == "ready", it["hold_reasons"]               # the listing the run found still confirms it
     twice = lambda st: st.update(verify=["package: only this BOM says"], hint_fp="Package_TO_SOT_SMD:SOT-223")
     it, _ = _filled(tmp_path / "c", monkeypatch, twice)
     assert it["status"] == "held"
-    it, _ = _filled(tmp_path / "d", monkeypatch, lambda st: st.pop("bom_line"))
+    it, _ = _filled(tmp_path / "d", monkeypatch, lambda st: st.pop("given"))
     assert it["status"] == "held" and "run the BOM again" in it["hold_reasons"][0], it["hold_reasons"]
-    it, _ = _filled(tmp_path / "e", monkeypatch, lambda st: st.pop("bom_line"), line=RR.LDO)
+    it, _ = _filled(tmp_path / "e", monkeypatch, lambda st: st.pop("given"), line=RR.LDO)
     assert it["status"] == "held"
     it = RR._lib(tmp_path / "e", RR.LDO)                             # and running it again does what the hold says
     assert it["status"] == "ready", it["hold_reasons"]
@@ -260,9 +260,9 @@ def test_a_read_whose_look_got_no_answer_is_held_and_asked_again_with_the_same_p
     r.kicad_land_drawn(st, item, {}, {})                                             # asked again, held once
     assert len(st["verify"]) == 1 and asked == [("X1", True)] * 2, (st, asked)
     st["verify"].append("package: only this BOM says")                               # another hold: not asked, nothing lost
-    st.pop("bom_line")
+    st.pop("given")
     r.kicad_land_drawn(st, item, {}, {})
-    assert len(asked) == 2 and len(st["verify"]) == 2 and st["land_check"]["owed"] and st["bom_line"]
+    assert len(asked) == 2 and len(st["verify"]) == 2 and st["land_check"]["owed"] and st["given"]["part"] == "X1"
     st["verify"].pop()
     there[0] = (b"%PDF another", "u")                                                # not the file the read was made from
     for there[0] in (there[0], (None, None)):                                        # ... or no file at all: nothing is asked,
@@ -338,7 +338,7 @@ def test_an_older_saved_look_buys_no_new_one(tmp_path, monkeypatch):
         f.unlink()
     st = tmp_path / "out" / "librarian_state.json"
     state = json.loads(st.read_text(encoding="utf-8"))
-    state["ACM100"]["land_check"]["owed"], state["ACM100"]["bom_line"] = True, [{}, {}]
+    state["ACM100"]["land_check"]["owed"], state["ACM100"]["given"] = True, {"line": {}, "row": {}, "part": "ACM100"}
     st.write_text(json.dumps(state), encoding="utf-8")
     assert run(ask)["why"] == got["why"] and sent == ["ACM100"]                      # the saved answer, not sent again
 
@@ -364,13 +364,13 @@ def test_an_approved_read_is_asked_with_what_the_part_search_said(tmp_path, monk
     ln, row, kind = got[-1]
     assert row["src_package"] == "SOT-23-5" and ln["designator"] == "U1" and ln["footprint"], (ln, row)
     item = {"name": "X", "parameters": [{"name": "Datasheet", "value": "https://new.example/x.pdf"}, {"name": "Manufacturer Part Number", "value": "X"}]}
-    ln, row, mpn = D._saved_line(item, {"bom_line": [{"datasheet": "https://old.example/x.pdf", "lcsc": "C1", "footprint": "F"}, {"a": 1}]})
+    ln, row, mpn = D._saved_line(item, {"given": {"line": {"datasheet": "https://old.example/x.pdf", "lcsc": "C1", "footprint": "F"},
+                                               "row": {"a": 1}, "part": "X"}})
     assert ln == {"datasheet": "https://new.example/x.pdf", "datasheet_from": "", "lcsc": "C1", "footprint": "F"} and row == {"a": 1} and mpn == "X"
-    other = {"bom_part": "OLD-PART-A", "bom_line": [{"footprint": "F"}, {"src_mpn": "OLD-PART-A"}]}     # the plan's number was changed
-    assert D._saved_line(item, other) == D._saved_line(item, None) and D._saved_line(item, dict(other, bom_part="x"))[1]
-    it, st = _filled(tmp_path / "c", monkeypatch, lambda st: st.update(bom_part="OLD-PART-A"), listed=True)
+    other = {"line": {"footprint": "F"}, "row": {"src_mpn": "OLD-PART-A"}, "part": "OLD-PART-A"}        # the plan's number was changed
+    assert D._saved_line(item, {"given": other}) == D._saved_line(item, None) and D._saved_line(item, {"given": dict(other, part="x")})[1]
+    it, st = _filled(tmp_path / "c", monkeypatch, lambda st: st["given"].update(part="OLD-PART-A"), listed=True)
     assert it["status"] == "held" and "with the right part number" in it["hold_reasons"][0] and got[-1][1] == {}, it["hold_reasons"]
-    assert "bom_part" not in st and "bom_line" not in st
     assert D._saved_line(item, None) == ({"datasheet": "https://new.example/x.pdf", "datasheet_from": "", "lcsc": ""}, {}, "X")      # an older plan
 
 
@@ -436,6 +436,46 @@ def _no_without_a_look(tmp_path, monkeypatch, source):
     can[0] = False
     monkeypatch.setattr(KL, "land_print", lambda *a: "other pads")   # another footprint, or another part number
     assert run(["ACM100"])["status"] == "ready"
+
+
+@lite
+def test_a_pick_meets_what_an_earlier_look_said_of_the_very_same_pads(tmp_path, monkeypatch):
+    """A part held for something else too keeps the look's no only as the earlier one: a symbol picked for it, which has no look
+    to ask with, released the pads the look had found wrong. A person's own footprint settles it, an assistant's (held as its
+    pick) leaves it for the next run."""
+    from ecadlib import drawing_check as DC, resolve as RS
+    symbol, land, other = "kicad:Lib:ACM100", "kicad:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", "kicad:Package_SO:SO-8_3.9x4.9mm_P1.27mm"
+    monkeypatch.setattr(TL, "FOOTS", dict(TL.FOOTS, **{other[6:]: TL.FOOTS[land[6:]].replace("SOIC-8_", "SO-8_").replace("(at -2.4725 ", "(at -2.7 ")}))
+    (tmp_path / "first").mkdir()
+    _, _, http, bom = _chip(tmp_path / "first", monkeypatch, estimate=True)
+    monkeypatch.setattr(L.Run, "maker_drawings", lambda self, *a: {"lands": []})
+    monkeypatch.setattr(DC, "verdict", lambda *a, **k: {"status": "differs", "why": ["the pads are 1 mm wider"]})
+    n = iter(range(9))
+
+    def pick(kind, *refs, approve=True, looked=False, pads=None):
+        """looked: the no stands in the run just made, else it is an earlier one and another hold is settled since."""
+        d = tmp_path / str(next(n))
+        d.mkdir()
+        it = TL.run(d, http=http, bom=bom, sources=["kicad", "standard", "datasheet"], reader=_reader(d, http, "sk-test"))[0]["ACM100"]
+        plan, state = d / "out" / "plan.json", d / "out" / "librarian_state.json"
+        st = json.loads(state.read_text(encoding="utf-8"))["ACM100"]
+        assert it["status"] == "held" and len(it["hold_reasons"]) == 1 and st["land_check"]["why"] in it["hold_reasons"][0], it
+        if not looked:
+            no = st.pop("land_check")
+            st.update(verify=[], land_before={"land": pads or no["land"], "why": no["why"]})
+            state.write_text(json.dumps({"ACM100": st}), encoding="utf-8")
+            items = json.loads(plan.read_text(encoding="utf-8"))
+            items[0]["librarian"].pop("land_check")
+            plan.write_text(json.dumps([dict(items[0], verify=[])]), encoding="utf-8")
+        for ref in refs:
+            got = RS.choose(plan, "ACM100", kind, ref, src=RS.Sources(http=http), approve=approve, user="pat" if approve else None)
+        kept = KL.earlier_no(json.loads(state.read_text(encoding="utf-8"))["ACM100"])
+        return got["status"], any("the pads are 1 mm wider" in h for h in got["hold_reasons"]), bool(kept)
+    for looked in (False, True):
+        assert pick("symbol", symbol, looked=looked) == ("held", True, True), looked
+        assert pick("footprint", land, looked=looked) == ("ready", False, False), looked
+        assert pick("footprint", other, approve=False, looked=looked) == ("held", False, True), looked
+    assert pick("symbol", symbol, pads="other pads") == ("ready", False, True)    # another footprint, or another part number
 
 
 @lite

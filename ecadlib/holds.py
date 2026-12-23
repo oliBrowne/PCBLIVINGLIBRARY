@@ -62,6 +62,10 @@ CODES = {
     "ds.no_drawing": ("unsure", ("this_part",), "the datasheet has no drawing of this package, only its number"),
     "ds.injection": ("unsure", ("this_part",), "the PDF holds instruction-like text (ignored)"),
     "ds.pinout_file": ("unsure", ("this_part", "pinout"), "the pins came from the maker's pin-out file"),
+    # what the first or the second read says against itself, in its notes or its unresolved list (ds_route.read_doubt)
+    "ds.read_doubted": ("unsure", ("this_part",), "a read says itself that the sheet, package or pins may not be this part's"),
+    "ds.pads_doubted": ("unsure", ("this_part",), "a read says itself that it guessed or could not read the pads"),
+    "ds.pins_doubted": ("unsure", ("this_part",), "a read says itself that it took the numbers or places of the pins for granted"),
     # cross-check (crosscheck.run, as the reader and the librarian report it)
     "xcheck.set_aside": ("unsure", ("this_part",), "the cross-check agreed once a difference was set aside"),
     "xcheck.disagreed": ("hold", (), "the cross-check disagreed: nothing was written"),
@@ -70,6 +74,7 @@ HARD = frozenset(c for c, (kind, _, _) in CODES.items() if kind == "hold")
 UNSURE = frozenset(c for c, (kind, _, _) in CODES.items() if kind == "unsure")
 THIS_PART = frozenset(c for c, (_, also, _) in CODES.items() if "this_part" in also)
 PINOUT = frozenset(c for c, (_, also, _) in CODES.items() if "pinout" in also)
+DOUBTED = frozenset(("ds.read_doubted", "ds.pads_doubted", "ds.pins_doubted"))      # (datasheet.doubt_line)
 
 
 class Reason(str):

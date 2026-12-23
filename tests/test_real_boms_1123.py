@@ -43,7 +43,9 @@ def test_traditional_chinese_kicad_headers(tmp_path):
     assert mapping.get("designator") == "指定符" and mapping.get("qty") == "數量", mapping
     assert mapping.get("footprint") == "封裝", mapping
     assert {d["designator"] for d in lines} == {"U1", "C2,C1", "R1,R2"}
-    assert "mpn" not in mapping and "value" not in mapping          # 名稱 (a name) is not guessed to be the value
+    assert "mpn" not in mapping
+    # 名稱 is "a name": the header says nothing, but its cells on the R and C lines are values, as under "Designation"
+    assert mapping.get("value") == "名稱" and {d["designator"]: d["value"] for d in lines}["C2,C1"] == "10µ", mapping
 
 
 # A Mouser project cart: 'Part' holds the board's designators, the part number is in 'Mfr. #'.

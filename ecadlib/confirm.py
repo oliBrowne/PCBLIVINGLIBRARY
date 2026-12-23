@@ -486,16 +486,21 @@ def _n_parts(parts):
     return f"{len(parts)} part{'s' if len(parts) != 1 else ''}"
 
 
-def ask_columns(ws_root, old, new):
+def ask_columns(ws_root, old, new, defaults=None, required=None):
     """save_rules over MCP with another [bom.columns] than the rules in force: which cell is the part number, the
     description or the footprint decides what is held, so the person says yes to the map (a grant, used once, for a
-    day); otherwise the request is written down and NeedsPerson raised. -> None when it may be saved."""
-    key = {"columns": new, "now": old}
+    day); otherwise the request is written down and NeedsPerson raised. -> None when it may be saved.
+    defaults, required: [now, new] when the text also, or only, changes the values written into every new part, or the
+    fields a part must have. One question for all of them: a yes is used once."""
+    key = {"columns": new, "now": old, **({"defaults": defaults} if defaults else {}), **({"required": required} if required else {})}
     if _take_grant(ws_root, _digest("bom_columns", key), "bom_columns"):
         return None
     r = request(ws_root, "bom_columns", key, dict(key))
-    raise NeedsPerson("Not saved: this text changes the BOM column map ([bom.columns]), which decides which cell is the "
-                      "part number, the description and the footprint, so it is the person's decision. Show them the "
+    what = [t for t, on in (("the BOM column map ([bom.columns]), which decides which cell is the part number, the description "
+                             "and the footprint", old != new),
+                            ("the values written into every new part ([parameters.defaults])", defaults),
+                            ("the fields a part must have ([parameters] required)", required)) if on]
+    raise NeedsPerson(f"Not saved: this text changes {', and '.join(what)}, so it is the person's decision. Show them the "
                       f"change and ask them to answer request {r['id']} on the ecadlib page (Waiting for your answer; "
                       f"`{how(ws_root, r)}` shows it). Then call save_rules again with the same text.", r)
 
@@ -506,12 +511,18 @@ def _column_words(v):
     return ", ".join(f'"{x}"' for x in v) if v else "found by ecadlib"
 
 
-def ask_footprint_edit(ws_root, plan, bom, part, cmd, value):
+def _default_words(v):
+    return "nothing" if v is None else f'"{v}"'
+
+
+def ask_footprint_edit(ws_root, plan, bom, part, cmd, value, read_as=None, renamed=None):
     """edit_footprint over MCP: the request for the person, raised as NeedsPerson. The edit (fp_edit.edit) is a
     person's check from the datasheet (Oliver 2026-10-23: a hole is held until a person confirms it), so it is saved
-    only when they allow it on the page, under their name."""
+    only when they allow it on the page, under their name. read_as: the datasheet read it is asked of (fp_edit.made_on);
+    renamed: the rename saved by then, whose numbers a same-net uses."""
     key = {"plan": str(plan), "part": str(part), "edit": str(cmd), "value": value}
-    r = request(ws_root, "footprint_edit", key, dict(key, bom=str(bom)))
+    r = request(ws_root, "footprint_edit", key, dict(key, bom=str(bom), **({"read_as": read_as} if read_as else {}),
+                                                     **({"renamed": renamed} if renamed else {})))
     raise NeedsPerson(f"Not saved: a footprint edit ({_edit_words(cmd, value)} for {part}) is the person's check "
                       "against the datasheet: an assistant cannot make it for them. Show them what you would change "
                       f"and why, and ask them to answer request {r['id']} on the ecadlib page (Waiting for your "
@@ -595,10 +606,12 @@ def _takers(root, name):
             with open(plan.with_name("triage.csv"), encoding="utf-8-sig", newline="") as fh:
                 rows = [r for r in csv.DictReader(fh) if not str(r.get("status") or "").startswith("dnp")]
             for it in items:
-                names = (state.get(it["name"]) or {}).get("names") or ["", "", ""]
+                st = state.get(it["name"]) or {}
+                names = st.get("names") or ["", "", ""]
                 par = {p.get("name"): str(p.get("value") or "") for p in it.get("parameters") or []}
                 mpn, val = par.get("Manufacturer Part Number", ""), par.get("Value", "")
-                row = next((r for r in rows if (r.get("mpn") == mpn if mpn else not r.get("mpn") and r.get("value") == val)), {})
+                row = (st.get("given") or {}).get("row") or next(       # its own line's row; an older ecadlib kept none
+                    (r for r in rows if (r.get("mpn") == mpn if mpn else not r.get("mpn") and r.get("value") == val)), {})
                 ln = {"footprint": str(names[1] or ""), "description": str(names[2] or ""), "value": val,
                       "designator": row.get("designator") or ""}
                 pkg = row.get("package") or package_of(ln["footprint"], ln["description"], val)
@@ -707,6 +720,20 @@ def _pin_lines(pins):
     return out + ([f"    and {len(pins) - PINS_SHOWN} more"] if len(pins) > PINS_SHOWN else [])
 
 
+def _edit_value(s):
+    """What a yes to a waiting footprint edit saves: pads to join under the numbers they have now (a rename asked with
+    it may have been allowed first)."""
+    if s.get("edit") != "same-net":
+        return s.get("value")
+    from . import fp_edit as FE
+    try:
+        got, kept = FE.read(s["plan"], s["part"]), FE.for_part(FE.load(Path(s["plan"]).parent), s["part"]) or {}
+        now = {} if FE.other_read(kept, got) else kept.get("rename")
+        return [",".join(g) for g in FE.joined(s["part"], got, s["value"], s.get("renamed"), now)]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return s.get("value")                  # the yes itself says what is wrong
+
+
 def _edit_words(cmd, value):
     """A footprint edit in plain words, built from the request's own fields."""
     if cmd == "hole":
@@ -783,7 +810,7 @@ def describe(r, root=None):
         lines.append(f"  plan: {s.get('plan')}")
     elif r["kind"] == "footprint_edit":
         lines.append(f"Footprint edit, asked by your assistant ({r.get('tool') or 'MCP'}): "
-                     f"{_edit_words(s.get('edit'), s.get('value'))} for {s.get('part')}")
+                     f"{_edit_words(s.get('edit'), _edit_value(s))} for {s.get('part')}")
         lines.append("  Check it against the datasheet's drawing: the part is built with it and then waits for a "
                      "person's sign-off.")
         lines.append(f"  plan: {s.get('plan')}")
@@ -812,13 +839,23 @@ def describe(r, root=None):
             lines.append("  Left out, nothing is sent for them:")
             lines += [f"    {x['name']}: {x['why']}" for x in s["left_out"]]
     elif r["kind"] == "bom_columns":
-        new, now = s.get("columns") or {}, s.get("now") or {}
-        lines.append(f"Change which BOM columns ecadlib reads ([bom.columns] in ecadlib.toml), asked by your assistant "
-                     f"({r.get('tool') or 'MCP'}):")
-        lines += [f"  {k}: {_column_words(new.get(k))} (now {_column_words(now.get(k))})"
-                  for k in sorted({*new, *now}) if new.get(k) != now.get(k)]
-        lines.append("  A wrong column can release a wrong part: check the headers against your BOM. It holds for every "
-                     "BOM of this workspace.")
+        new, now, by = s.get("columns") or {}, s.get("now") or {}, f"asked by your assistant ({r.get('tool') or 'MCP'}):"
+        if new != now:
+            lines.append(f"Change which BOM columns ecadlib reads ([bom.columns] in ecadlib.toml), {by}")
+            lines += [f"  {k}: {_column_words(new.get(k))} (now {_column_words(now.get(k))})"
+                      for k in sorted({*new, *now}) if new.get(k) != now.get(k)]
+            lines.append("  A wrong column can release a wrong part: check the headers against your BOM. It holds for every "
+                         "BOM of this workspace.")
+        if s.get("defaults"):
+            was, to = s["defaults"]
+            lines.append(f"Write these values into every new part that has none ([parameters.defaults] in ecadlib.toml), {by}")
+            lines += [f"  {k}: {_default_words(to.get(k))} (now {_default_words(was.get(k))})"
+                      for k in sorted({*to, *was}) if to.get(k) != was.get(k)]
+            lines.append("  Only say yes to what is true of every part: a rating or a tolerance is not.")
+        if s.get("required"):
+            was, to = s["required"]
+            lines.append(f"Change the fields a part must have before it is released ([parameters] required in ecadlib.toml), {by}")
+            lines += [f"  {', '.join(str(x) for x in to) or 'none'} (now {', '.join(str(x) for x in was) or 'none'})"]
     elif r["kind"] == "approve_part":
         lines.append(f"Sign-off, asked by your assistant ({r.get('tool') or 'MCP'}): {s.get('decision')} {s.get('part')}"
                      + (f" as {s['role']}" if s.get("role") else "") + (f", comment: {s['comment']}" if s.get("comment") else ""))
@@ -847,9 +884,10 @@ def asks(r, who):
         d = {"approve": "APPROVE", "reject": "REJECT"}.get(d) or f"the decision {plain(d)!r}"
         return f"record {d} of {plain(s.get('part'))}" + (f" (role {plain(s['role'])})" if s.get("role") else "") + f" as {plain(who)}"
     if r["kind"] == "footprint_edit":
-        return f"save the footprint edit ({_edit_words(s.get('edit'), s.get('value'))}) for {plain(s.get('part'))} as {plain(who)}"
+        return f"save the footprint edit ({_edit_words(s.get('edit'), _edit_value(s))}) for {plain(s.get('part'))} as {plain(who)}"
     if r["kind"] == "bom_columns":
-        return f"allow {plain(r.get('tool') or 'save_rules')} to save these BOM columns, once"
+        what = "settings" if s.get("defaults") or s.get("required") else "BOM columns"
+        return f"allow {plain(r.get('tool') or 'save_rules')} to save these {what}, once"
     if r["kind"] == "a365_push":
         return f"allow altium365_push to publish these {_n_parts(s['parts'])} to {plain(s['workspace'])}, once"
     if r["kind"] == "install":
@@ -979,11 +1017,11 @@ def grant(ws_root, rid, user=None, reason="", log=print, seen=None, ws=None):
         result = _save(ws, root, r, AP.identity(user, cwd=ws_root), log)
     elif r["kind"] == "footprint_edit":
         from . import fp_edit as FE
-        v = s.get("value")
+        v, said = s.get("value"), _edit_words(s["edit"], _edit_value(s))
         FE.edit(s["plan"], s["part"], s["edit"], pairs=v if s["edit"] == "rename" else None,
                 groups=v if s["edit"] == "same-net" else None, mm=v if s["edit"] == "hole" else None,
-                by=AP.identity(user, cwd=ws_root))
-        result = {"part": s["part"], "saved": _edit_words(s["edit"], v)}
+                by=AP.identity(user, cwd=ws_root), read_as=s.get("read_as"), renamed=s.get("renamed") or {})
+        result = {"part": s["part"], "saved": said}
         log(f"  saved: ask your assistant to run the librarian on {s['part']} again to build it")
     elif r["kind"] in ("export_held", "install", "bom_columns", "a365_push"):   # a grant the tool checks against its own dry run again
         g = {"id": r["id"], "kind": r["kind"], "digest": r["digest"], "workspace": r["workspace"],

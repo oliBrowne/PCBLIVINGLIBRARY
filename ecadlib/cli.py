@@ -6,60 +6,72 @@ Start here:
     ecadlib demo      [-o DIR]                    a small library from a bundled BOM, offline, no keys (try this first)
     ecadlib init      [--yes] [--tool T] [--lib DIR] [--from DIR ...]   set up: tool, libraries, workspace, sources -> ecadlib.toml, doctor
     ecadlib keys      list|set NAME|remove NAME|check  API keys stored for you (encrypted on Windows), instead of env variables
-    ecadlib nexar     signin|status|signout       Altium 365 sign-in with your own Nexar app; stays signed in
 
-Every other command:
-    ecadlib rules     check|show                  validate the rules file / print the defaults
-    ecadlib style     learn|show|direct|check|apply   learn your house style from your library + your direction
-    ecadlib ui        --lib <kicad libs>          local web UI in your browser
-    ecadlib mcp       --lib <kicad libs>          MCP server for Claude, Codex, Grok and other agents (stdio, or --http)
+From a parts list to a library:
+    ecadlib librarian BOM -o out/lib [--lib ...]    your parts list -> symbols, footprints, 3D, a plan and a review of what is held
     ecadlib triage    BOM --lib ... -o out/x      BOM triage report (.md + .csv)
-    ecadlib sources-check [--save DIR] [--json]   check the unofficial EasyEDA / JLCPCB endpoints against the live sites
-    ecadlib footprint gen|compare ...             IPC-7351B footprint generator (also BGA, pin headers, connectors, pad tables)
-    ecadlib check     x.kicad_mod|DIR.pretty [--summary]   footprints against the rule book (KLC / IPC-7351)
-    ecadlib fp-edit   PLAN --part P show|rename OLD=NEW|same-net A,B|hole [MM]|undo   fix a held part's pad table by hand
-    ecadlib footprint-bench [--offline]           compare generated footprints with KiCad's official ones, pad by pad
-    ecadlib eval      run|compare|sets|show ...   accuracy test set: run the pipeline on known parts, pass rate and cost
-    ecadlib altium-lib pcblib|schlib|dump ...     write/read Altium .PcbLib/.SchLib files
-    ecadlib altium-native write|compare DIR       let Altium build the .PcbLib/.SchLib files itself; compare the result
-    ecadlib altium365 plan|workspaces|push ...    Altium 365 release via Nexar
-    ecadlib dblib-sync plan.json --to DIR [--svn] Altium without 365: sync a plan into a .DbLib/.SVNDbLib folder
-    ecadlib librarian BOM --lib ... -o out/lib    BOM -> missing parts filled -> Altium models + plan + review
-    ecadlib datasheet PDF --part MPN | batch PLAN|BOM | estimate PLAN|BOM   Claude reads datasheets -> symbols + footprints
-    ecadlib release-check plan.json [--allow P]   hold back plan items that fail the pre-release checks
-    ecadlib kicad-export plan.json -o DIR --name LIB   the same library as KiCad files (.kicad_sym, .pretty)
-    ecadlib resolve   plan.json [--part P] list|show|choose ...   fix held parts: ranked candidates, pick one
+    ecadlib project   BOARD.PrjPcb [-o bom.csv] [--variant V]   BOM straight from an Altium project (.PrjPcb/.SchDoc)
+    ecadlib status    [--workspace W] [--json]    one-screen summary of a workspace: parts, held, sign-off, last runs
     ecadlib review    [plan.json] [--part P] [--yes]   go through held parts one by one: why, pick a candidate, release anyway
-    ecadlib upstream  check-kicad|check-a365 ...  upstream change alerts (KiCad sources, Altium 365 drift)
+    ecadlib resolve   plan.json [--part P] list|show|choose ...   fix held parts: ranked candidates, pick one
+    ecadlib fp-edit   PLAN --part P show|rename OLD=NEW|same-net A,B|hole [MM]|undo   fix a held part's pad table by hand
+    ecadlib datasheet PDF --part MPN | batch PLAN|BOM | estimate PLAN|BOM   Claude reads datasheets -> symbols + footprints
     ecadlib approve   plan.json approve|reject|status [--part P]   sign-off before altium365 push
     ecadlib confirm   [ID] [--workspace DIR]      answer what your assistant asked over MCP: release anyway, sign-off, a paid run
-    ecadlib dedupe    plan.json [--lib ...] [--merge]  duplicate parts, footprints and symbols
-    ecadlib project   BOARD.PrjPcb [-o bom.csv] [--variant V]   BOM straight from an Altium project (.PrjPcb/.SchDoc)
-    ecadlib where-used --projects DIR... [--part X] [--plan plan.json]   which projects use which library part
     ecadlib part      status|show|diff|history|approve|reject|revert [LIBRARY]   change control for released parts
-    ecadlib step-gen  SPEC.json|FOOTPRINT -o x.step   package-shaped 3D model (STEP); --check FILE.step validates
-    ecadlib upkeep    PLAN|BOM [--checks ...] [--apply]   weekly checks, only what is new, one report
-    ecadlib symbol    PINS.csv|PART -o x.SchLib [--preview x.svg]   big-chip symbol with pins grouped by function
-    ecadlib visual-check PART|x.kicad_mod --datasheet DS.pdf [--pages 3,7-8]   Claude compares our drawings with the datasheet
-    ecadlib doctor    [--workspace W] [--lib DIR] [--json]   check Python, packages, API keys, ecadlib.toml, folders
-    ecadlib report-bug [--print] [--list] [--clear]  the last error ecadlib saved -> a GitHub issue you check first
-    ecadlib status    [--workspace W] [--json]    one-screen summary of a workspace: parts, held, sign-off, last runs
-    ecadlib completion bash|zsh|fish              shell completion script (e.g. ecadlib completion bash > ~/.ecadlib.bash)
-    ecadlib plugins   list|export NAME PLAN -o DIR   installed part-source / exporter plugins (Python entry points)
-    ecadlib kicad-dblib plan.json -o DIR --name LIB [--export]   KiCad database library (.kicad_dbl + SQLite)
-    ecadlib kicad-install DIR [--name LIB] [--uninstall]   put a kicad-export library into KiCad itself (every project sees it)
-    ecadlib export-parts plan.json --format csv|json|xlsx [-o F]   parts table with stable columns (PLM / ERP)
-    ecadlib stdparts resolve "SOIC-8 3.9x4.9mm" | coverage BOM | bench   standard packages built offline (librarian source)
-    ecadlib kicad-pcm plan.json|KICAD_DIR --out DIR [--kicad 7]   KiCad Plugin and Content Manager zip (--plugin: action plugin)
+
+Into Altium:
+    ecadlib nexar     signin|status|signout       Altium 365 sign-in with your own Nexar app; stays signed in
+    ecadlib altium365 plan|workspaces|push ...    Altium 365 release via Nexar
+    ecadlib dblib-sync plan.json --to DIR [--svn] Altium without 365: sync a plan into a .DbLib/.SVNDbLib folder
     ecadlib altium-pkg plan.json|MODELS_DIR --out DIR   Altium .LibPkg (-> IntLib), install script, relative DbLib
     ecadlib altium-menu build --out DIR [--win-dir W]   an "ecadlib" menu inside Altium (script project): add part, check BOM
+    ecadlib altium-native write|compare DIR       let Altium build the .PcbLib/.SchLib files itself; compare the result
+
+Into KiCad:
+    ecadlib kicad-export plan.json -o DIR --name LIB   the same library as KiCad files (.kicad_sym, .pretty)
+    ecadlib kicad-install DIR [--name LIB] [--uninstall]   put a kicad-export library into KiCad itself (every project sees it)
+    ecadlib kicad-dblib plan.json -o DIR --name LIB [--export]   KiCad database library (.kicad_dbl + SQLite)
+    ecadlib kicad-pcm plan.json|KICAD_DIR --out DIR [--kicad 7]   KiCad Plugin and Content Manager zip (--plugin: action plugin)
     ecadlib kicad-menu check-bom NETLIST|SCH     what the ecadlib window in KiCad runs; Generate BOM hook for the schematic
-    ecadlib costs     [--model M] [--all] [--md F] [--xlsx F]   estimated AI cost per job, for your model or every model
-    ecadlib ai        show [--model M] [--detect] | rails   which model / provider / guide rails the AI features use
-    ecadlib migrate   [PATH] [--check] [--dry-run]   check / upgrade workspace files to this version (backups first)
+
+Your rules and your library later on:
+    ecadlib rules     check|show                  validate the rules file / print the defaults
+    ecadlib style     learn|show|direct|check|apply   learn your house style from your library + your direction
+    ecadlib dedupe    plan.json [--lib ...] [--merge]  duplicate parts, footprints and symbols
+    ecadlib where-used --projects DIR... [--part X] [--plan plan.json]   which projects use which library part
+    ecadlib upkeep    PLAN|BOM [--checks ...] [--apply]   weekly checks, only what is new, one report
+    ecadlib upstream  check-kicad|check-a365 ...  upstream change alerts (KiCad sources, Altium 365 drift)
     ecadlib rebuild   LIB_DIR [--check]           rebuild a library from library.lock.json offline; report drift
-    ecadlib testpack  --out DIR                   small Altium + KiCad test pack (6 parts) + CHECKLIST.md for a person to open
+    ecadlib migrate   [PATH] [--check] [--dry-run]   check / upgrade workspace files to this version (backups first)
+    ecadlib export-parts plan.json --format csv|json|xlsx [-o F]   parts table with stable columns (PLM / ERP)
+    ecadlib plugins   list|export NAME PLAN -o DIR   installed part-source / exporter plugins (Python entry points)
+
+From your browser or your AI assistant, and what the AI costs:
+    ecadlib ui        --lib <kicad libs>          local web UI in your browser
+    ecadlib mcp       --lib <kicad libs>          MCP server for Claude, Codex, Grok and other agents (stdio, or --http)
+    ecadlib ai        show [--model M] [--detect] | rails   which model / provider / guide rails the AI features use
+    ecadlib costs     [--model M] [--all] [--md F] [--xlsx F]   estimated AI cost per job, for your model or every model
+
+One drawing at a time:
+    ecadlib footprint gen|compare ...             IPC-7351B footprint generator (also BGA, pin headers, connectors, pad tables)
+    ecadlib symbol    PINS.csv|PART -o x.SchLib [--preview x.svg]   big-chip symbol with pins grouped by function
+    ecadlib step-gen  SPEC.json|FOOTPRINT -o x.step   package-shaped 3D model (STEP); --check FILE.step validates
+    ecadlib stdparts resolve "SOIC-8 3.9x4.9mm" | coverage BOM | bench   standard packages built offline (librarian source)
+    ecadlib check     x.kicad_mod|DIR.pretty [--summary]   footprints against the rule book (KLC / IPC-7351)
+    ecadlib visual-check PART|x.kicad_mod --datasheet DS.pdf [--pages 3,7-8]   Claude compares our drawings with the datasheet
+    ecadlib altium-lib pcblib|schlib|dump ...     write/read Altium .PcbLib/.SchLib files
+
+When something is wrong, and checks of ecadlib itself:
+    ecadlib doctor    [--workspace W] [--lib DIR] [--json]   check Python, packages, API keys, ecadlib.toml, folders
+    ecadlib report-bug [--print] [--list] [--clear]  the last error ecadlib saved -> a GitHub issue you check first
+    ecadlib completion bash|zsh|fish              shell completion script (e.g. ecadlib completion bash > ~/.ecadlib.bash)
+    ecadlib release-check plan.json [--allow P]   hold back plan items that fail the pre-release checks
     ecadlib parity    plan.json [--kicad DIR] [--altium DIR] | pair A B | survey   KiCad and Altium files of every part match
+    ecadlib testpack  --out DIR                   small Altium + KiCad test pack (6 parts) + CHECKLIST.md for a person to open
+    ecadlib sources-check [--save DIR] [--json]   check the unofficial EasyEDA / JLCPCB endpoints against the live sites
+    ecadlib footprint-bench [--offline]           compare generated footprints with KiCad's official ones, pad by pad
+    ecadlib eval      run|compare|sets|show ...   accuracy test set: run the pipeline on known parts, pass rate and cost
 
 `ecadlib <command> -h` shows that command's options. -q / --quiet prints only the outcome, -v / --verbose every
 detail; colour only on a terminal (NO_COLOR=1 or ECADLIB_COLOR=never turns it off). --debug (or ECADLIB_DEBUG=1) shows tracebacks instead of a

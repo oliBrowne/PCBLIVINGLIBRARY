@@ -367,6 +367,8 @@ class Workspace:
             where = "/".join(map(str, e.absolute_path))
             raise ValueError(f"the package spec isn't valid{' at ' + where if where else ''}: {e.message}") from e
         sexpr.parse(text)
+        if F.land_lacks(spec):
+            rep["warning"] = "; ".join(filter(None, [rep.get("warning"), F.land_lacks(spec)]))
         name = portable_stem(self.safe_name(spec["name"], strict=True))   # CON.kicad_mod is a Windows device
         return {"name": spec["name"], "report": rep, "kicad_mod": text, "svg": footprint_svg(rep, kicad_mod=text),
                 "exists": (self.gen_dir / f"{name}.kicad_mod").exists()}

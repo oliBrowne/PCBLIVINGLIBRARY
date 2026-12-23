@@ -228,7 +228,7 @@ DIODE = good("a diode the part search lists", sources=["standard"], bom={
     "src_manufacturer": "Diodes Incorporated"})
 
 row("librarian.chip_size_clash", RES, "the description says 0805, the land is 0603",
-    bom={"Description": "RES 10K OHM 1% 1/8W 0805"})
+    bom={"Description": "RES 10K OHM 1% 1/10W 0805"})
 row("librarian.size_code_clash", NTC, "the part number is an 0402's, the land is 0603", bom={"MPN": "NCP15XH103F03RC"})
 row("footprint.bom_disagrees|footprint.other", RES, "the part number is an 0805's, the land is 0603", says="chip size",
     also=["librarian.package_unconfirmed"], bom={"MPN": "RC0805FR-0710KL"})
@@ -243,6 +243,7 @@ row("bom.designators", RES, "R1 and L1 on one line with no part number",
     bom={"Designator": "R1 L1", "Qty": "2", "MPN": "", "Description": ""})
 row("librarian.rating_clash", LISTED, "the part search lists 16 V, the BOM line asks for 50 V",
     search={"src_description": "CAP CER 0.1UF 16V X7R 0603"})
+row("librarian.size_power", RES, "no 0603 has 5 W", bom={"Value": "10k 5W", "MPN": "", "Description": ""})
 row("librarian.kind_word_clash", RES, "the description calls it a capacitor", bom={"Description": "CAP 10K 0603"})
 row("librarian.maker_clash", DIODE, "the part search knows this number from another maker only",
     search={"src_manufacturer": "onsemi", "src_makers": "onsemi"})
@@ -250,10 +251,20 @@ row("librarian.maker_clash", RES, "Yageo's part number under another maker's nam
     also=["librarian.package_unconfirmed"], bom={"Manufacturer": "Vishay Dale"})
 row("librarian.thermistor_type", NTC, "nothing says NTC or PTC", also=["files.no_symbol"],
     bom={"MPN": "XYZ103", "Description": "THERMISTOR 10K 0603"})
-row("librarian.sensor_kind", NTC, "the part search calls it another kind", search={"src_description": "THERMISTOR PTC 10KOHM 0603"})
+row("librarian.sensor_kind", NTC, "the part search calls it a PTC", also=["files.no_symbol"], search={"src_description": "THERMISTOR PTC 10KOHM 0603"})
 row("librarian.source_package_clash", DIODE, "the part search lists a SOD-323",
     search={"src_package": "SOD-323", "src_description": "DIODE STANDARD 100V 300MA"})
 row("librarian.source_package_clash", LISTED, "the part search lists an 0402, the land is 0603", search={"src_package": "0402 (1005 Metric)"})
+row("librarian.source_package_clash", RES, "the person's own footprint has the pads of an 0402, the part is an 0603", bom={"Footprint": "MYRES"},
+    files={"mylib/Mine.pretty/MYRES.kicad_mod": SP.build("R_0402_1005Metric")[0].replace("R_0402_1005Metric", "MYRES")})
+row("librarian.not_two_pads", LISTED, "the part search lists a chip with four pads", search={"src_package_said": "0603 (1608 Metric), 4 PC Pad"})
+row("files.no_footprint", LISTED, "the part search lists an array of four", also=["files.no_symbol"], note=["other"],
+    search={"src_description": "CAP ARRAY 0.1UF 50V X7R 0603"})
+row("files.no_symbol", DIODE, "the part search calls it a Zener, the BOM a plain diode", note=["other"],
+    search={"src_description": "DIODE ZENER 5.1V 500MW SOD123"})
+row("librarian.symbol_kind_clash", LISTED, "the part search calls it a fuse, the symbol is a capacitor's",
+    search={"src_description": "FUSE 1A 0603"})
+row("librarian.chip_other_package", RES, "a chip resistor's line says SOT-89", bom={"Footprint": "SOT-89"})
 row("librarian.package_unconfirmed", DIODE, "only the BOM names the package",
     search={"src_package": "", "src_description": "", "src_manufacturer": ""})
 row("librarian.package_unconfirmed_searched", DIODE, "the listing names no such package",
@@ -263,7 +274,10 @@ row("librarian.check_failed", DIODE, "the package check stops on this part", cra
 for check in ("chip_size_clash", "package_clash", "land_kind_clash", "kind_clash", "land_text_clash", "value_clash", "maker_clash"):
     row("librarian.check_failed", DIODE, f"{check} stops on this part", crash=(f"librarian.{check}", BUG))
 row("fields.no_description", DIODE, "no source describes it", bom={"Description": ""}, search={"src_description": ""})
-row("fields.no_part_number|fields.empty", DIODE, "no part number", bom={"MPN": ""})
+row("fields.no_part_number|fields.empty", DIODE, "no part number", bom={"MPN": "", "Value": "5V"})
+row("bom.number_in_value", DIODE, "no part number, and the Value is one", bom={"MPN": ""})
+row("bom.part_number_cell", RES, "the part number cell holds another size than the footprint", bom={"MPN": "0805"},
+    also=["files.no_footprint", "files.no_symbol"])
 row("fields.no_value|fields.empty", RES, "no value anywhere", also=["librarian.package_unconfirmed"],
     bom={"Value": "", "MPN": "ABC123XY", "Description": "RES 0603"})
 row("bom.not_plain_chip|fields.empty", CAP, "a polarized capacitor with no part number", says="+ side",
@@ -422,6 +436,7 @@ row("librarian.package_not_plain", E_B_C, "the part search lists it with formed 
 C_B_E = good("an NPN in TO-92 (C B E)", **leads("BC547B", "TRANS NPN 45V 0.1A TO92-3", "TO-92", TO92, "C", "B", "E"))
 S_G_D = good("a FET in TO-92 (S G D)", **leads("2N7000", "MOSFET N-CH 60V 200MA TO92-3", "TO-92", TO92, "S", "G", "D"))
 D_G_S = good("a FET in TO-92 (D G S)", **leads("BS170", "MOSFET N-CH 60V 500MA TO92-3", "TO-92", TO92, "D", "G", "S"))
+row("librarian.words_clash", NPN, "the Value says PNP, the part search NPN", bom={"Value": "PNP"})
 SOT23_DIODE = [(396, 589, "3"), (396, 579, "CATHODE"), (480, 589, "1"), (480, 579, "ANODE"), (434, 673, "1"), (453, 663, "2"),
                (474, 696, "3")]                                  # the drawing beside the title: pin 1 anode, pin 3 cathode
 BAS16 = good("a diode in SOT-23", leads("BAS16LT1G", "DIODE STANDARD 100V 200MA SOT23-3", "SOT-23", SOT23),
@@ -465,8 +480,7 @@ SOIC = good("an op amp in SOIC-8, pins from its datasheet", sources=["standard",
             search={"src_package": '8-SOIC (0.154", 3.90mm Width)', "src_description": "IC OPAMP GP 2 CIRCUIT 8SOIC", "src_manufacturer": "ACME"})
 PLAIN_QFN = TR.on_page(TD.GOOD)                   # a QFN that a standard land fits
 QFN_LAND = good("a QFN on the standard land the BOM names", QFN, read=PLAIN_QFN, pdf=sheet("XBK4316", PLAIN_QFN, "RGT0016C"),
-                bom={"Footprint": "VQFN-16-1EP_3x3mm_P0.5mm_EP1.45x1.45mm"},
-                search={"src_description": "IC REG BUCK 16-VQFN (3x3)", "src_package": "", "src_package_device": ""})
+                bom={"Footprint": "VQFN-16-1EP_3x3mm_P0.5mm_EP1.45x1.45mm"})
 READ_LAND = good("a QFN on the standard land its read names", QFN_LAND, bom={"Footprint": ""}, rules={"datasheet": {"cross_check": "always"}})
 READ_SOIC = good("an op amp with symbol and land from its read", SOIC, sources=["datasheet"], rules={"datasheet": {"cross_check": "always"}})
 FIVE_THREE = {"left": ["1", "2", "3", "4", "5"], "bottom": ["6", "7", "8"], "right": ["9", "10", "11", "12", "13"], "top": ["14", "15", "16"]}
@@ -476,10 +490,15 @@ row("librarian.source_package_clash", SOIC, "the part search lists a 4.4 mm body
 row("librarian.source_package_clash", SOIC, "the part search lists 14 pins, the land has 8", search={"src_package": '14-SOIC (0.154", 3.90mm Width)'})
 row("librarian.source_package_clash", SOIC, "TI's code in the part number names a TSSOP", bom={"MPN": "XAM8002PWR", "Manufacturer": "Texas Instruments"},
     search={"src_package": "", "src_description": "", "src_manufacturer": "Texas Instruments"}, pdf=sheet("XAM8002PWR", AMP, "D0008A"))
+row("librarian.package_unconfirmed_searched", QFN_LAND, "the listing gives the outline of the land the BOM names, the read another exposed pad",
+    bom={"Footprint": "VQFN-16-1EP_3x3mm_P0.5mm_EP1.1x1.1mm"})
 row("librarian.source_package_clash", QFN_LAND, "the part search lists a 3.5 x 3.5 mm body, the land is 3 x 3",
-    search={"src_description": "IC REG BUCK 16-VQFN (3.5x3.5)"})
+    search={"src_description": "IC REG BUCK 16-VQFN (3.5x3.5)", "src_package": "", "src_package_device": ""})
 row("librarian.read_land_clash", SOIC, "its own datasheet says pitch 1.2 mm, the land has 1.27",
     also=["verify.datasheet_read"], read={"package": {"pitch": TD.dim("e", None, 1.2, None, "mm", 1, "D0008A")}})
+row("datasheet.failed", SOIC, "its read fits SOIC-8 by pins, pitch and body and has another lead span, and nothing is cross-checked",
+    bom={"Footprint": "", "Description": "Op amp dual"}, search={"src_package": "", "src_description": "IC OPAMP GP 2 CIRCUIT"},
+    rules={"datasheet": {"cross_check": "off"}}, read={"package": {"lead_span": TD.dim("E", 0.29, 0.3, 0.31, "in", 1, "D0008A")}})
 row("datasheet.sides_unlike_standard", READ_LAND, "its pins stand 5-3-5-3 on the sides, the land's 4-4-4-4",
     read={"package": {"pin_sides": FIVE_THREE}})
 row("crosscheck.disagree", QFN, "the second read finds another pitch", note=["xcheck.disagreed"],
@@ -565,11 +584,11 @@ NAMED = good("an op amp on the KiCad land with its number, which its datasheet c
              read={"package": {"land": land_read(SO8_PADS)}},
              look=drawn_sizes("lands", 8, pad_size=SO8_PADS[:2], centres=(SO8_PADS[2], None), pitch=(None, 1.27)))
 
-row("verify.datasheet_read", PRINTED, "a pad read 0.02 mm wider than the PDF prints",
+row("verify.datasheet_read", PRINTED, "a pad read 0.02 mm wider than the PDF prints", also=["datasheet.land_drawing"],
     read=two_pins("IHLP-1616BZ-11", (4.45, 4.06), (1.8545, 2.306, 3.7845)))
-row("verify.datasheet_read", PRINTED, "the gap between the pads read as the pad length",
+row("verify.datasheet_read", PRINTED, "the gap between the pads read as the pad length", also=["datasheet.land_drawing"],
     read=two_pins("IHLP-1616BZ-11", (4.45, 4.06), (1.930, 2.286, 3.709)))
-row("verify.datasheet_read", PRINTED, "a pad read 30 % narrower than the PDF prints",
+row("datasheet.land_drawing", PRINTED, "a pad read 30 % narrower than the PDF prints", also=["verify.datasheet_read"],
     read=two_pins("IHLP-1616BZ-11", (4.45, 4.06), (1.8545, 1.6, 3.7845)))
 SHORTER = kicad_land("Inductor_SMD:L_Bourns_SRP7030", (2.1, 3.5, 6.2), **SRP)
 LOOKED = good("the same inductor, KiCad's land for the series has shorter pads: the look at the maker's drawing settles it", SERIES, lands=SHORTER)
@@ -581,13 +600,22 @@ UNLINED = good("an inductor whose PDF prints the numbers of its land without lin
 row("verify.datasheet_read", UNLINED, "the look finds no drawing", look=NO_LOOK)
 row("verify.datasheet_read", UNLINED, "the look copies pads 0.05 mm wider",
     look=drawn_sizes("lands", 2, pad_size=(1.8545, 2.336), centres=(3.7845, None)))
-row("footprint.polarity", POLAR, "the read does not say that the part is polarized", also=["verify.datasheet_read"], read={"package": {"polarized": None}})
-row("footprint.polarity", POLAR, "the read does not say which pad is +", also=["verify.datasheet_read"],
+row("footprint.polarity", POLAR, "the read does not say that the part is polarized", read={"package": {"polarized": None}})
+row("footprint.polarity", POLAR, "the read does not say which pad is +",
     read={"pins": [TD.pin("1", "1", "passive"), TD.pin("2", "2", "passive", "right")]})
-row("footprint.polarity", POLAR, "the datasheet has its + on pad 2, KiCad's symbol on pin 1", also=["verify.datasheet_read"], says="placed backwards",
+row("footprint.polarity", POLAR, "the datasheet has its + on pad 2, KiCad's symbol on pin 1", says="placed backwards",
     read={"pins": [TD.pin("1", "-", "passive"), TD.pin("2", "+", "passive", "right")]})
 row("verify.datasheet_read", QFN, "the read says that the sheet has two outlines",
     read={"package": {"unresolved": ["variant A or B: the sheet has two outlines"]}})
+DOUBTED = dict(also=["verify.datasheet_read"], note=["ds.read_doubted"])
+row("datasheet.read_doubted", QFN, "the read notes that the sheet is another part's", **DOUBTED,
+    read={"notes": ["The attached document is the XBK4317 data sheet; the requested part does not appear in it."]})
+row("datasheet.read_doubted", QFN, "the second read says that the sheet is another part's", **DOUBTED,
+    second={"package": {"unresolved": ["the datasheet is for a different part number"]}})
+row("datasheet.read_doubted", QFN, "the read notes that it estimated the pads", also=["verify.datasheet_read"], note=["ds.pads_doubted"],
+    read={"notes": ["The terminal sizes are not readable in the drawing and were estimated from the body."]})
+row("datasheet.read_doubted", QFN, "the read notes that it took the place of pin 1 for granted", also=["verify.datasheet_read"], note=["ds.pins_doubted"],
+    read={"notes": ["Pin 1 is not marked on the drawing; its position is assumed."]})
 row("librarian.footprint_guess", NAMED, "KiCad's pads stand 0.2 mm further out than the datasheet's",
     lands=kicad_land("Package_SO:SOIC-8_ACME_XAM8002", (1.55, 0.6, 5.8), **SO8))
 SO8_LEADS = dict(lead_width=0.4, lead_length=0.8, lead_pitch=1.27)
@@ -644,7 +672,8 @@ ASSISTED_LAND = good("a QFN your assistant read twice, on the standard land it n
 TWO_OUTLINES = {"package": {"unresolved": ["variant A or B: the sheet has two outlines"]}}
 row("verify.other", ASSISTED, "your assistant has not looked at the drawing of its leads yet", says="are not yet compared", look="not yet")
 for part in (ASSISTED, ASSISTED_LAND):
-    row("datasheet.assistant_read", part, "the read says that the sheet has two outlines", also=["verify.datasheet_read"], read=TWO_OUTLINES)
+    row("datasheet.assistant_read", part, "the read says that the sheet has two outlines", read=TWO_OUTLINES,
+        also=["verify.datasheet_read", "librarian.package_unconfirmed_searched"])
 row("datasheet.assistant_read", DRAWN, "the PDF also prints a pin table with other numbers", also=["verify.datasheet_read"],
     pdf=[*OTHER_NUMBERS, DRAWN["pdf"][1]])
 row("datasheet.assistant_read", DRAWN, "nobody could compare its pin names with the drawing", also=["verify.datasheet_read"], drawing=NO_DRAWING)
@@ -660,6 +689,9 @@ row("datasheet.awaiting_ok", QFN, "the cost of the read is shown first", reader=
 row("datasheet.family_pdf", QFN, "no link, and only a family's datasheet in the folder", also=["verify.datasheet_read"],
     note=["ds.from_folder"], bom={"Datasheet": ""}, folder={"XBK43.pdf": QFN["pdf"]})
 row("librarian.edits_unreadable", QFN, "the file with the hand edits of footprints is damaged", files={"out/footprint_edits.json": "{"})
+row("librarian.edit_other_read", QFN, "a hand edit of its pads was made on another read of the datasheet", files={
+    "out/footprint_edits.json": json.dumps({"XBK4316": {
+        "same_net": [["1", "2"]], "by": "pat", "read": {"pads": [["1", "smd", 0, 0, 1, 1, None]], "pins": {}}}})})
 row("librarian.check_error", QFN, "the release decision stops on this part", crash=("librarian.read_confirmed", BUG))
 
 # ================================================================ holds that the plan itself brings
@@ -718,12 +750,12 @@ def noticed(code, part, why, also, says, note, change):
 UNBUILT = {"files.no_symbol", "files.no_footprint"}      # what a read that built nothing leaves
 
 # codes that never hold a part: a note beside one that is released, or that is held for something else
-NOTES = set("""librarian.lcsc_mismatch librarian.lcsc_unread librarian.value_unchecked crosscheck.agreeing_reads
+NOTES = set("""librarian.lcsc_mismatch librarian.lcsc_unread librarian.value_unchecked mpn_decode.two_makers crosscheck.agreeing_reads
     datasheet.archived datasheet.some_pages parity.model3d
     symbol.unknown_pin_type symbol.ball_placeholders datasheet.bridge_land datasheet.rule_sized_pads datasheet.standard_land
-    datasheet.fuse_symbol datasheet.fuse_pads_numbered
-    datasheet.dip_rescue datasheet.maker_land_kept_standard datasheet.joined_land datasheet.tab_joined datasheet.tab_cut_lead
-    datasheet.tab_cut_pin datasheet.dip_holes datasheet.active_low_bar proof.doubt proof.skipped proof.finding""".split())
+    datasheet.fuse_symbol datasheet.fuse_pads_numbered datasheet.dip_rescue datasheet.maker_land_kept_standard datasheet.joined_land datasheet.tab_joined datasheet.tab_cut_lead
+    datasheet.tab_cut_pin datasheet.dip_holes datasheet.active_low_bar proof.doubt proof.skipped proof.finding
+    librarian.own_land_not_compared librarian.own_land_no_land librarian.own_direction_unchecked librarian.pins_other_maker bom.default_not_written""".split())
 
 # holds with no row, and why. A new hold belongs in a row, not here
 PADS = "a whole run holds such a read earlier, as datasheet.read_held (rows above): tests/test_footprints_advanced.py"
@@ -739,6 +771,7 @@ NO_ROW_YET = {
     "librarian.edit_left_open": "needs a footprint edit saved in the app: tests/test_audit1221_app_route.py",
     "datasheet.no_bom_line": "needs a plan an older ecadlib made, filled by a read afterwards: tests/test_land_looks_1222.py",
     "change.bom_edited": "needs a released version from an earlier run: tests/test_audit1221_app_route.py",
+    "change.line_waits": "needs a released version from an earlier run: tests/test_audit1221_app_route.py",
     "librarian.run_file": LATER, "librarian.run_unknown": LATER,
     "librarian.read_lead_no_pad": "needs EasyEDA's land after a read: tests/test_easyeda_read_pins_1208.py",
     "datasheet.tab_stub_drawn": NEEDS_SHEET + "tests/test_tab_dip_release_1208.py",
@@ -756,8 +789,9 @@ NO_ROW_YET = {
     "datasheet.maker_land_waiting": "needs a second read still owed on a standard land: tests/test_maker_land_1125.py",
     "datasheet.maker_land_pins": "needs a second read of the maker's land: tests/test_review1125_release.py",
     "bom.lines_differ": "needs two lines of a BOM: tests/test_messages.py",
-    "bom.one_of_lines": "needs two lines of a BOM: tests/test_messages.py",
-    "bom.header_one_cell": "needs a BOM file with such a header: tests/test_messages.py",
+    "bom.one_of_lines": "needs two lines of a BOM: tests/test_audit1221_line_match.py",
+    "bom.two_columns": "needs a BOM with two such columns: tests/test_audit1221_bom_columns.py",
+    "bom.header_one_cell": "needs a BOM file with such a header: tests/test_audit1221_bom_columns.py",
     "bom.described_differently": "needs two lines of a BOM: tests/test_messages.py",
     "bom.row_shifted": "needs a BOM file with a broken row: tests/test_fuzz1206_bom.py",
     "bom.unread_column": "needs a BOM with a column that nobody reads: tests/test_review1206_bom.py",
@@ -772,6 +806,7 @@ NO_ROW_YET = {
     "approval.changed": "said by the push to Altium 365: tests/test_approvals.py",
     "dedupe.duplicate": "a status of its own, duplicate: tests/test_dedupe.py",
     "plan.old_status": "read from an old plan, not built: tests/test_fix1026_exports.py",
+    "store.removed": "a part of an old plan, built from the store that is gone: tests/test_audit1221_bloat.py",
     "datasheet.handed_over": ASSISTANT, "ds.assistant_pdf": ASSISTANT, "datasheet.assistant_link": ASSISTANT,
     "ds.assistant_link": ASSISTANT, "datasheet.sibling": ASSISTANT,
     "librarian.assistant_pick": "needs a choice over MCP: tests/test_mcp_choice_1222.py",
@@ -780,10 +815,7 @@ NO_ROW_YET = {
 }
 # codes of changes on their way, which this ecadlib may not have yet: a row for one waits until it has it. Empty this set
 # when they are all in
-COMING = set("""datasheet.other_maker ds.other_maker librarian.symbol_hidden librarian.symbol_pins mpn_decode.line_clash
-    librarian.rating_clash bom.value_unclear bom.designators librarian.value_unchecked librarian.lcsc_unread
-    librarian.edit_left_open change.bom_edited bom.not_plain_chip footprint.bom_disagrees librarian.line_size_clash
-    librarian.other_series_land""".split())
+COMING = {"datasheet.other_maker", "ds.other_maker", "librarian.symbol_hidden", "librarian.symbol_pins"}
 
 
 def failures(check, args):
@@ -800,6 +832,29 @@ def failures(check, args):
 def test_the_good_parts_are_released(monkeypatch):
     monkeypatch.setenv("ECADLIB_NO_ARCHIVE", "1")
     bad = failures(released, [(p,) for p in GOOD])
+    assert not bad, "\n" + "\n".join(bad)
+
+
+def land_named(part):
+    """'' when the good part is still released, on the same land, once its BOM names the KiCad land it is built on."""
+    land = lambda item: str(item["source"]["footprint"]).partition(":")[2]
+    built = land(run(part)[0])
+    if ":" not in built or built.startswith("http") or "ACME" in built:   # (drawn from its datasheet: no name to write; a
+        return ""                                                 # 'Package_SO:SOIC-8_ACME_XAM8002' is no name KiCad gives)
+    out = []
+    for cell in (built, built.split(":")[-1]):
+        item, said = run(merge(part, {"bom": {"Footprint": cell}}))
+        if item["status"] != "ready" or land(item) != built:
+            out.append(f"{part['name']}, its BOM naming {cell}: {item['status']} on {land(item)}, {held_for(item, said)[0]}")
+    return "\n".join(out)
+
+
+@lite
+def test_a_bom_that_names_the_land_built_holds_no_good_part(monkeypatch):
+    """A footprint column that agrees never makes a part worse than one left empty (audit 2026-12-22: 78 of the 749 parts
+    released on a list without one were held once KiCad's name of the very land they are built on was written in)."""
+    monkeypatch.setenv("ECADLIB_NO_ARCHIVE", "1")
+    bad = failures(land_named, [(p,) for p in GOOD])
     assert not bad, "\n" + "\n".join(bad)
 
 

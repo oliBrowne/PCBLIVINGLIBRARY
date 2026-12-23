@@ -71,9 +71,9 @@ def _read_state(statef):
     """ecadlib_sync.json: which rows and files in the DbLib folder are ecadlib's. Whole JSON of another shape (null,
     a list, rows that is not a list) is fsutil.StateError in plain words: read as "nothing is ecadlib's" or half
     read, a sync would treat ecadlib's own rows as someone else's."""
-    from .fsutil import StateError, read_record
+    from .fsutil import StateError, read_state
     what = "ecadlib's record of the rows and files it wrote here"
-    state = read_record(statef, what, keys={"rows": list, "files": list, "writers": dict, "unfinished": dict, "renamed": dict,
+    state = read_state(statef, what, keys={"rows": list, "files": list, "writers": dict, "unfinished": dict, "renamed": dict,
                                             "columns": dict})
     w = state.get("writers") or {}
     if not all(isinstance(x, str) for k in ("rows", "files") for x in state.get(k) or []) or \
@@ -1028,7 +1028,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     for t, (_, rows) in tables.items():                 # the first row of a Part Number is its row (EXP-79: the rest
         for r in rows:                                  # are reported as duplicates below)
             where.setdefault(_pk(r.get("Part Number")), t)
-    results, written, removed, copied, failed, prune_steps = [], [], [], {}, {}, set()
+    results, written, removed, copied, failed, prune_steps, warned = [], [], [], {}, {}, set(), []
     row_changed = set()                                 # parts whose table row this run adds, changes or moves
     for w in forgotten:
         results.append({"name": w, "action": "forgotten", "table": "", "kind": "plan",
@@ -1172,11 +1172,12 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         if missing:                                         # "items without both models are skipped"
             left_out(res, "skipped", ["no " + " / ".join(missing) + " model"])
             continue
-        why = RC.publish_problems(it, base, rules)          # the release check again, on the files copied now
+        why = RC.publish_problems(it, base, rules, warned=(told := []))    # the release check again, on the files copied now
         if why:
             left_out(res, "held", why)
             res["recheck"] = why
             continue
+        warned += told
         if _CTRL.search(it["name"]):
             res["action"], res["detail"] = "error", "the part name has a control character (a line break or tab copied " \
                                                     "from somewhere): rename it"
@@ -1643,6 +1644,9 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         head, lines, how = held_lines(still_in, lib, xlsx, plan if isinstance(plan, (str, Path)) else None)
         out["held_note"] = f"{head}: {' '.join(lines)} {how[0].upper()}{how[1:]}."
         out["warning"] = "; ".join(filter(None, [out.get("warning"), out["held_note"]]))
+    from .parity import paste_note
+    if less := paste_note(warned):
+        out["less_paste"] = less
     if not dry_run:
         done = {r["name"] for r in results if r.get("action") in ("added", "updated", "up_to_date")}
         CG.record_publish(base, items, f"{mode}:{CG.project_key(base, to)}", ok=lambda it: it["name"] in done)
@@ -1775,6 +1779,8 @@ def main(argv=None):
         t.note(M.clean(warning), None)
     if still:
         print_held(t, still, out["dblib"], out["xlsx"], a.plan)
+    if out.get("less_paste"):
+        t.note(*out["less_paste"])
     if a.dry_run and not t.quiet:
         t.wrap("would write " + (", ".join(out["written"]) or "nothing"), 0)
     if a.svn and not a.dry_run:

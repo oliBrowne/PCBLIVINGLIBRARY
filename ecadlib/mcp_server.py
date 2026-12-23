@@ -103,7 +103,7 @@ TOOLS = [
                                     "dry_run": {"type": "boolean", "default": True}}}},
     {"name": "librarian_run",
      "description": "BOM to library in one go: triage, fill every missing symbol and footprint (official KiCad, then "
-                    "EasyEDA, then standard package tables), write the Altium models and release plan, and run the "
+                    "standard package tables, EasyEDA last), write the Altium models and release plan, and run the "
                     "release check. Never pays for a model: parts only a datasheet read can finish are priced in `ai` "
                     "(model, about / at most USD); show that to the user and only if they agree call ai_read, or read "
                     "them yourself for free with assistant_reads. Slow (may come back as a job); finished parts are "
@@ -210,7 +210,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}}}},
     {"name": "datasheet_batch",
      "description": "Every plan part still missing a symbol or footprint is read by Claude from its datasheet in one Message "
-                    "Batch (half price), built, marked verify (held until a person checks it), and the release check re-run. "
+                    "Batch (half price), built, held until a person checks it unless something else agrees with the read, and the release check re-run. "
                     "Costs money: call datasheet_estimate first, show its `ai` quote and pass approved_usd, the amount the user "
                     "said yes to; reads are capped to it and refused if the estimate went up. Needs librarian_run first. wait "
                     "false (default) submits and returns; call again with the same approved_usd to collect (nothing is paid "
@@ -308,10 +308,10 @@ TOOLS = [
                     "the user has agreed to the proposal. If a different file exists nothing is written and the diff "
                     "comes back (needs_confirm): show it and call again with overwrite true only when the user says to "
                     "replace it (the old file is kept as ecadlib.toml.bak). Only these may change over MCP: [naming], "
-                    "[folders], [bom] columns (asks the user on the ecadlib page), [symbols], parameters names / supplier_slots / defaults (not of a "
+                    "[folders], [bom] columns, [symbols], parameters names / supplier_slots / defaults (not of a "
                     "required parameter), the assembly / 3D body / silkscreen / designator layers, footprint density, "
                     "[style] apply; and release gates may be made stricter (parameters required may grow, [release] / "
-                    "[change] warn -> hold). Every other setting (prices and model profiles, the datasheet checks and "
+                    "[change] warn -> hold). [bom] columns, parameters defaults and required ask the user on the ecadlib page. Every other setting (prices and model profiles, the datasheet checks and "
                     "folder, sources, providers, where requests and keys go, spending limits) is refused: "
                     "the user edits those themselves.",
      "inputSchema": {"type": "object", "required": ["toml"],
@@ -379,8 +379,8 @@ TOOLS = [
                                               "drawing (paid; default: the user's setting)"},
                                     "parts": {"type": "array", "items": {"type": "string"}, "description": "only these parts"}}}},
     {"name": "ai_read",
-     "description": "Read the datasheets ai_quote priced, after the user agreed to that cost: builds the parts, marks them "
-                    "verify (held until a person checks them) and re-runs the release check. approved_usd is the amount "
+     "description": "Read the datasheets ai_quote priced, after the user agreed to that cost: builds the parts (each is held until a "
+                    "person checks it unless something else agrees with the read) and re-runs the release check. approved_usd is the amount "
                     "the user said yes to (the quote's at-most figure); the reads are capped to it and refused if the "
                     "estimate has gone up. Costs money: never call it without the user's yes. The amount is not the approval: over the "
                     "user's own cap the call asks them on the ecadlib page. May come back as a job.",
@@ -667,7 +667,8 @@ def _edit_footprint(ws, args):
         got = FE.read(plan_f, part)
     except FileNotFoundError:
         raise ValueError(f"{part} has no datasheet footprint to edit (only parts read from a datasheet can be edited)") from None
-    saved = FE.for_part(FE.load(plan_f.parent), part) or {}
+    kept = FE.for_part(FE.load(plan_f.parent), part) or {}
+    saved = {} if FE.other_read(kept, got) else kept          # (one made on another read is not used, so it is asked again)
     if act != "show":
         if act != "undo" and not (got["spec"] or {}).get("pad_table"):
             raise ValueError(f"{part}: {FE.NO_TABLE}: nothing to edit here, nothing asked (part_candidates and "
@@ -686,14 +687,16 @@ def _edit_footprint(ws, args):
             ren = saved.get("rename") or {}
             done = all(ren.get(o) == n for o, n in pairs)
         elif act == "same-net":
-            groups = FE.net_groups(args.get("groups"))
+            ren = saved.get("rename") or {}              # a pad that is not there is said now, not after the person's yes
+            groups = FE.joined(part, got, args.get("groups"), ren, ren)
             value = [",".join(g) for g in groups]
             have = [sorted(g) for g in saved.get("same_net") or []]
             done = all(sorted(g) in have for g in groups)
         else:
-            done = not saved
+            done = not kept
         if not done:
-            CF.ask_footprint_edit(ws.root, plan_f, args["bom"], part, act, value)
+            CF.ask_footprint_edit(ws.root, plan_f, args["bom"], part, act, value, FE.made_on(got) if act != "undo" else None,
+                                  saved.get("rename") if act == "same-net" else None)
     t = FE.table(plan_f, part)
     t["next"] = ("the pad table passes the check: librarian_run with refresh [part] builds the part (it stays held for "
                  "a person's sign-off)" if t.get("ok") else
@@ -900,22 +903,30 @@ def _preview_symbol(ws, args):
 
 
 def _save_rules(ws, args):
-    """save_rules: a text with another [bom.columns] than the rules in force is saved only on the person's yes to that
-    map (confirm.ask_columns; full audit 2026-12-21, SEC-24). What saves nothing (the diff first, a bad text) asks nothing."""
+    """save_rules: a text with another [bom.columns], other [parameters.defaults] or other required fields than the
+    rules in force is saved only on the person's yes to them (confirm.ask_columns; full audit 2026-12-21, SEC-24: a
+    default Voltage Rating of 50V was written into every part, and nobody was asked). What saves nothing (the diff
+    first, a bad text) asks nothing."""
     from . import rules as RU
     text, overwrite, f = args["toml"], args.get("overwrite") is True, ws.rules_file()
     if isinstance(text, str) and text.strip() and (overwrite or not f.is_file()):
-        columns = lambda t, n: {k: v for k, v in _leaves(t, n).items() if k.startswith("bom.columns.")}
         RU.validate(RU.parse_text(text, f.name), f.name)
+
+        def settings(t, n):
+            leaves = _leaves(t, n)
+            under = lambda head: {k[len(head):]: v for k, v in leaves.items() if k.startswith(head)}
+            need, names = leaves.get("parameters.required", RU.DEFAULTS["parameters"]["required"]), _param_names(t, n)
+            filled = {RU.canonical_param(k, {"parameters": {"names": names}}): v for k, v in under("parameters.defaults.").items()}
+            return under("bom.columns."), filled, sorted(_canon_required(need, names))     # (the field a default fills, not its name)
         used = ws.rules_in_use()
         try:
-            old = columns(_rules_text(used), used.name) if used else {}
+            old = settings(_rules_text(used), used.name) if used else settings("", f.name)
         except (OSError, RU.RulesError):
-            old = {}
-        new = columns(text, f.name)
-        if _canon(old) != _canon(new):
-            bare = lambda d: {k[len("bom.columns."):]: v for k, v in d.items()}
-            CF.ask_columns(ws.root, bare(old), bare(new))
+            old = settings("", f.name)
+        new = settings(text, f.name)
+        if _canon(list(old)) != _canon(list(new)):
+            other = {k: [a, b] for k, a, b in zip(("defaults", "required"), old[1:], new[1:]) if _canon(a) != _canon(b)}
+            CF.ask_columns(ws.root, old[0], new[0], **other)
     return ws.save_rules(text, overwrite)
 
 

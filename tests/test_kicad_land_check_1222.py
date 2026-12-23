@@ -21,7 +21,7 @@ class _Run(L.Run):
     def __init__(self, drawings):
         self.out = pathlib.Path(tempfile.mkdtemp())
         (self.out / "land.kicad_mod").write_text('(footprint "x" (pad "1" smd rect (at 0 0) (size 1 1)))', encoding="utf-8")
-        self.drawings, self.asked, self.rules = drawings, 0, None
+        self.drawings, self.asked, self.rules, self.sources = drawings, 0, None, ["kicad", "datasheet"]
 
     def maker_drawings(self, *a):
         self.asked += 1

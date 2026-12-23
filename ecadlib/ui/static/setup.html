@@ -87,8 +87,10 @@ details.lk summary { cursor: pointer; font-weight: 550; display: flex; gap: 10px
   <section class="card" id="c-ai">
     <h2><span class="n">1</span>AI model</h2>
     <p class="sub">The model reads datasheets for parts no library has, and compares library footprints with the
-      maker's drawing. ecadlib shows the price first. You pay the provider directly; ecadlib is free
-      and sends nothing anywhere else.</p>
+      maker's drawing. ecadlib shows the price first. You pay the provider directly; ecadlib is free.</p>
+    <p class="hint">Checking a BOM sends its part numbers to jlcpcb.com and jlcsearch.tscircuit.com, and its LCSC numbers
+      to JLCPCB, EasyEDA and LCSC. To switch that off, put <span class="mono">unofficial = false</span> under
+      <span class="mono">[providers]</span> in <span class="mono">ecadlib.toml</span> in your workspace folder.</p>
     <div class="opts" id="providers" role="radiogroup" aria-label="AI provider"></div>
     <div id="ai-detail">
       <label class="f" for="model">Model</label>

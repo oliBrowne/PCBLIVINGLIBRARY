@@ -3,7 +3,9 @@
 **No library update can silently change a released part.** A part is released once it passes the release check (or
 comes from your Altium 365 workspace). From then on, every ecadlib command that could rewrite it compares what it is
 about to leave with the released revision. It classifies every difference, and a change to pins, pads or the part's
-identity waits for a person. The released part stays exactly as it was until someone approves the change.
+identity waits for a person. The released part stays exactly as it was until someone approves the change. When the BOM
+line itself was corrected, the released part is the old line's part, so it is also held (not exported) until someone
+decides: see "When the BOM line was corrected" below.
 
 This covers every writer: librarian re-runs, `upstream check-kicad --update`, `upkeep --apply`, `ecadlib resolve` /
 review picks, `dedupe --merge`, datasheet passes, `style apply`, and the publishers (`kicad-export`,
@@ -14,8 +16,33 @@ not settle the library before it reads it. A writer that builds released parts a
 web UI's Redo all, `rebuild LIB` in place) first settles what is on disk, so a hand edit is held (its bytes kept in
 the blob store, a `hold` ledger line) before the rebuild overwrites it. When a librarian run builds no
 symbol or no footprint for a released part (the datasheet read failed this time), it keeps the released files instead of
-holding a change that removes them. When it builds the released revision again, it clears its own held change for that
-part (a `superseded` ledger line), so an old held change does not wait for an approval that would change nothing.
+holding a change that removes them. Files put back always bring their `source` back too. When it builds the released
+revision again, it clears its own held change for that part (a `superseded` ledger line), so an old held change does not
+wait for an approval that would change nothing. A run that skips a finished part leaves its held change as it is.
+
+## When the BOM line was corrected
+
+A revision keeps the BOM line it was built from (`built_from` on the ledger line and the plan item: part number, LCSC
+number, value, footprint and datasheet cells). When a person corrects the line of a released part, say SOT-23 to
+SOT-323, the released part is the wrong one for the new line. So the part is held, and stays held over every later run,
+until one of these happens:
+
+- **The new part cannot be built yet** (its datasheet was not read). The hold says "the BOM line changed (SOT-23 ->
+  SOT-323) and this run could not build the part again". The old files are not put back; the part stays open for the next
+  run or the app's AI read.
+- **The new part was built.** It waits as a held change, and the released files stay on disk. The hold says "the BOM line
+  changed (SOT-23 -> SOT-323) and released r1 is the old line's part". Approve the change to release the new part, or
+  reject it: the released revision then stays this part, for the corrected line too, and is ready again.
+- **The BOM line is put back.** The released revision is ready again and the change is gone (a `superseded` line).
+
+Another spelling is no correction: `SOT23` or `TO-236` for `SOT-23` (one standard land; in your own library they can be
+two lands, so there the cell must read the same), or the same PDF at another page (`#page=2`). An emptied cell is one:
+nothing says what the line means now. A corrected line that builds the same part as before keeps it released too. A change
+that comes from elsewhere, with the BOM line as it was (a new datasheet revision, `--refresh`), leaves the released
+revision ready while the change waits.
+
+A symbol or footprint picked (`ecadlib resolve`) while a corrected line's change waits goes onto the part that change
+built, not onto the released one.
 
 ## What counts as a change
 
@@ -31,14 +58,14 @@ the broken file, not the .PcbLib.
 | Class | What it means | Default |
 |---|---|---|
 | identity | MPN, manufacturer, or the value: its number, its unit, and a rating or tolerance written after it (100nF = 0.1uF = 100n, but 100nF is not 100nH, 3.3V is not 3.9V, 100nF 50V is not 100nF 6.3V; adding a tolerance, a voltage, power or current rating, a temperature coefficient, a dielectric (X7R, C0G) or a package size to `10k` says more and is cosmetic, dropping one is a change unless the MPN stays the same; any other text after the value (`10k DNF`, `10k NC`, `4.7k||1k`, `10k 0R`) is a change; `25 V` and `25V` are the same; a unit added to a value that had none must be the part's own (`100n` -> `100nF` on a capacitor), so `10` -> `10V` on a resistor, or on a part ecadlib cannot tell the kind of, is a change; an ohm sign (`10k` -> `10k Ohm` or `10kΩ`) is cosmetic unless the part is known to be something other than a resistor); a second MPN or manufacturer field that names another part than the first (a house `Part Number` field next to the MPN is the library's own number, so it is cosmetic); a numbered second source (`Manufacturer Part Number 2`, `Manufacturer 2`) added or changed; an MPN or manufacturer parameter edited inside the released `.SchLib` symbol itself | hold |
-| electrical | a pin's signal name or type, the exact name of a hidden or power pin (it is the net the pin joins, so `VCC` -> `Vcc` or `~{CS}` -> `CS#` on a power pin is a change), pins added / removed / renumbered / swapped, two or more pins that changed places in a two-pin symbol or in a drawn one (a diode, a capacitor with a plus sign, a transistor, also its three pins moved round: `pins 1 (K) and 2 (A) changed places`; not two pins nobody can tell apart, such as a resistor's), pin to pad map, hidden pins and their nets, units (split, merge, a pin moved to another unit), alternate pin functions; every copy of a pin number counts (stacked pins, power pins repeated in each unit); pins that now share a pin end (they connect: `pin 3 (D) now shares a pin end with pin 2 (S): they connect`), and pins of different names or types that no longer share one; footprint copper besides the pads on any copper layer, inner layers too (a track, arc, fill, region, text string, via or copper zone: copper there can join two pads) | hold |
+| electrical | the symbol replaced by one of another name from another library, or by one of another kind of part (its own designator prefix says so: a resistor's for a capacitor's), also when its pins are the same; a pin's signal name or type, the exact name of a hidden or power pin (it is the net the pin joins, so `VCC` -> `Vcc` or `~{CS}` -> `CS#` on a power pin is a change), pins added / removed / renumbered / swapped, two or more pins that changed places in a two-pin symbol or in a drawn one (a diode, a capacitor with a plus sign, a transistor, also its three pins moved round: `pins 1 (K) and 2 (A) changed places`; not two pins nobody can tell apart, such as a resistor's), pin to pad map, hidden pins and their nets, units (split, merge, a pin moved to another unit), alternate pin functions; every copy of a pin number counts (stacked pins, power pins repeated in each unit); pins that now share a pin end (they connect: `pin 3 (D) now shares a pin end with pin 2 (S): they connect`), and pins of different names or types that no longer share one; footprint copper besides the pads on any copper layer, inner layers too (a track, arc, fill, region, text string, via or copper zone: copper there can join two pads) | hold |
 | geometry-major | a pad moved, rotated, resized beyond tolerance, changed side, drill, copper offset, copper layers, mask on/off, paste on/off (its own opening and the paste windows over it are one: less than two thirds of the paste left, or half as much again, when one replaces the other), copper round an unplated hole added or gone, custom pad copper shape, zone connection; footprint origin; keep-outs (Altium keep-out objects, KiCad keepout zones); board edge (Edge.Cuts) in the footprint; KiCad assembly flags (exclude from BOM or position files, DNP, board only); 3D origin or rotation | hold |
 | geometry-minor | pad size within tolerance, rect to rounded rect, mask/paste margins (also footprint-wide), courtyard, through-hole copper on the inner layers (`*.Cu` / `F&B.Cu`), footprint type (SMD / through hole), pad fabrication property, pad pin function, 3D model added / removed / height; a pin end moved (where a wire meets the pin: wires in placed schematics may need moving); power pins of one net and type that no longer share a pin end (each now needs its own wire); the number of display modes (body styles, such as a De Morgan view) added or removed; the last two are a warn whatever the policy says | warn |
-| cosmetic | silkscreen, fab drawing, texts, symbol graphics, pin length or position that leaves the pin end where it was, a visible signal pin's name written another way (RESET# = ~{RESET}), the value written another way (only spacing and case when it is not read as a number), other fields; the text a `.SchLib` symbol carries itself (its description, comment, designator prefix, Value and other parameters: they come from the source symbol, and ecadlib changes them itself when you pick another symbol style or refresh a part, so a change there passes and is recorded as a new revision) | pass |
+| cosmetic | silkscreen, fab drawing, texts, symbol graphics, the same symbol under another name, pin length or position that leaves the pin end where it was, a visible signal pin's name written another way (RESET# = ~{RESET}), the value written another way (only spacing and case when it is not read as a number), other fields; the text a `.SchLib` symbol carries itself (its description, comment, designator prefix, Value and other parameters: they come from the source symbol, and ecadlib changes them itself when you pick another symbol style or refresh a part, so a change there passes and is recorded as a new revision) | pass |
 
-Some values ecadlib cannot read as a number, such as `47kR`, `1E4`, `1uFd`, `C 1uF` or a colour. When either side is
+Some values ecadlib cannot read as a number, such as `1E4`, `1uFd`, `C 1uF` or a colour. When either side is
 one of these, the text is all there is to compare. Any other text is then an identity change, even when the MPN stays
-the same: `10k` -> `47kR` is held. Only spacing and case are ignored (`10 k` = `10K`). A comma before exactly three
+the same: `10k` -> `1E4` is held. Only spacing and case are ignored (`10 k` = `10K`). A comma before exactly three
 digits reads two ways: `100,000nF` is 100 nF with a decimal comma and 100 uF with a thousands separator. A change to
 or from such a value is an identity change when the two values differ under either reading.
 
@@ -81,8 +108,11 @@ unlisted = "hold"           # hold | warn | pass: Altium project check, an out-o
 
 `pass` and `warn` record a new revision (`warn` also adds the changes to the part's review notes). `hold` keeps the
 released files and fields, stores the proposed version in `.ecadlib/proposed/<part>.json`, and lists the part in the
-review queue with the diff. A part that shares a file with a held part (two resistors in one `.SchLib`) is held with
-it. A change someone rejected is held again on the next run without asking.
+review queue with the diff. The released revision stays ready and is what gets exported, unless the change comes from a
+corrected BOM line: then the part is held until the change is approved or rejected. A part that shares a file with a held
+part (two resistors in one `.SchLib`) is held with it. Another part shares a released part's footprint file only for the
+land that was released there; with other pads it gets a file of its own (`SOT-23_<part>`), since a held change puts the
+released land back. A change someone rejected is held again on the next run without asking.
 
 A new part that carries the MPN of a released part that left the plan is compared with that part before its first
 release. This happens when a BOM change renames a part: a footprint change from 0603 to 0402 turns `RES-0603-10k` into
@@ -126,10 +156,12 @@ If an approval replaces files someone edited by hand after the change was held, 
 reviewed change. It also warns, keeps the edited bytes in the blob store and writes an `overwritten` ledger line.
 
 The release check never clears a change hold. A part waiting for `part approve` with no released revision to fall
-back on (a renamed part held against its MPN twin, adopted files waiting for approval) stays held through
+back on (a renamed part held against its MPN twin, adopted files waiting for approval, a part whose BOM line was
+corrected) stays held through
 `release-check`, `release-check --allow`, review's "release anyway" and the web UI and MCP release check. Its hold
 reasons say "change control:" and name `ecadlib part show`. Removing the part's change block from plan.json by hand
-does not help either, because the held proposal in the library still decides. Only an approval releases it.
+does not help either, because the held proposal in the library still decides. Only an approval releases it (for a
+corrected BOM line also a reject, which keeps the released revision).
 
 When `release-check --allow`, "release anyway" or the web UI and MCP release check release a part that has no
 revision yet, the release is recorded in the ledger at once as revision 1, with the files as they are at that moment.

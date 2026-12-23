@@ -54,7 +54,8 @@ DEFAULTS = {
     "parameters": {
         "required": ["Manufacturer", "Manufacturer Part Number", "Datasheet", "Description"],
         "names": {},                           # ecadlib name -> your name ("Manufacturer Part Number" = "MPN")
-        "defaults": {},                        # parameter -> value added to every new part when missing
+        "defaults": {},                        # parameter -> value added to every new part when missing, unless its
+                                               # BOM line, listing or part number names another value (denied_default)
         "supplier_slots": 2,
     },
     "folders": {"root": "Components", "map": {}},   # map: category or designator class -> folder
@@ -738,6 +739,12 @@ def canonical_param(house, rules):
     return inv.get(house, house)
 
 
+def asks_part_number(rules):
+    """Whether [parameters] required holds a part with no part number (the release check reads each name this way)."""
+    rules = rules if (rules or {}).get("parameters") else DEFAULTS
+    return canonical_param("Manufacturer Part Number", rules) in {canonical_param(k, rules) for k in rules["parameters"]["required"]}
+
+
 def house_params(params, rules):
     """[{name, value}] in ecadlib names -> house names (order kept)."""
     if not (rules or DEFAULTS)["parameters"]["names"]:
@@ -772,6 +779,44 @@ def house_row(row, rules):
 def default_params(rules):
     """[(canonical name, value)] to add when missing."""
     return [(canonical_param(k, rules), str(v)) for k, v in ((rules or DEFAULTS)["parameters"]["defaults"] or {}).items()]
+
+
+def stated(ln, listing, mpn):
+    """[(header, text)]: what a BOM line, the part search's listing (or None) and the part number's own code say of a part."""
+    from .bom_triage import other_cells
+    from .mpn_decode import decode
+    code, listing = decode(mpn) or {}, listing if listing is not None else {}
+    said = [("", ln.get("description")), ("", ln.get("value")), *other_cells(ln).items(),
+            *(("", listing.get(k)) for k in ("src_description", "src_ratings", "src_lcsc")),
+            ("part number", f"{code['volts']:g}V" if code.get("volts") else ""), ("part number", f"{code['tol']:g}%" if code.get("tol") else ""),
+            ("part number", code.get("diel"))]
+    return [(h, " ".join(str(t).split())) for h, t in said if str(t or "").strip()]
+
+
+def denied_default(name, value, said):
+    """What names another value than the default `value` would write into the field `name`, or None (audit
+    2026-12-21, SEC-24: a default Voltage Rating of 50V stood on 'CAP CER 0.1UF 16V'). said: from `stated`. Compared by
+    unit: any other voltage, percentage, power, dielectric ... in a text, and any other cell under the field's own name."""
+    from .change_diff import electrical_facts
+    from .mpn_decode import ratings_in
+    flat = lambda x: re.sub(r"[^a-z0-9]", "", str(x).lower())
+
+    def facts(header, text):
+        got = {}
+        for v, unit in electrical_facts(text):
+            got.setdefault(unit, set()).add(v)
+        rated = ratings_in(text, header)                    # (6V3, 50v, 16 volts; a bare number under Voltage or Tolerance)
+        for unit, k in (("V", "volts"), ("%", "tol"), ("dielectric", "diel")):
+            if rated[k] is not None:
+                got.setdefault(unit, set()).add(rated[k])
+        return got
+    want = facts(name, value)
+    for header, text in said:
+        have = facts(header, text)
+        if any(have.get(unit, set()) - v for unit, v in want.items()) or \
+                flat(header) == flat(name) and flat(text) != flat(value) and (not want or have != want):
+            return f"{header}: {text}" if header else text
+    return None
 
 
 def bom_columns(rules):
@@ -840,12 +885,13 @@ TOL_RE = re.compile(r"(?<![\d.])±?\s?(\d+(?:\.\d+)?)\s?%")
 VOLT_RE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s?V(?:DC|\d+(?![.\d]))?(?![A-Za-z\d])")   # 6V3: IEC 60062, not 6V
 DIEL_RE = re.compile(r"\b(X[5-8][RSTPV]|C0G|NP0|COG|NPO|Y5V|Z5U)\b", re.I)    # COG / NPO: a letter O for the 0
 POWER_RE = re.compile(r"(?<![\w.])(\d+/\d+|\d+(?:\.\d+)?)\s?W(?:\d+(?![.\d]))?(?![A-Za-z\d])")   # 0W5 is 0.5 W
+COMMA_RE = re.compile(r"(?<![\w.,])(\d{1,2}),(\d|(?<=\b0,)\d{2,3})(?=\s?[VW%](?![A-Za-z\d]))")   # '6,3V', '0,25 W': not '3V'
 
 
 def line_fields(ln, cat, pkg, rules=None, ref=""):
     """Template fields for one BOM line (dict from bom_triage.read_bom)."""
     from .kicad_index import METRIC_TO_IMPERIAL
-    text = " ".join(str(ln.get(k, "")) for k in ("value", "description"))
+    text = COMMA_RE.sub(r"\1.\2", " ".join(str(ln.get(k, "")) for k in ("value", "description")))
     g = lambda rx: (rx.search(text).group(0).replace(" ", "").lstrip("±") if rx.search(text) else "")
     met = {v: k for k, v in METRIC_TO_IMPERIAL.items()}.get(pkg or "", "")
     diel = g(DIEL_RE).upper().replace("COG", "C0G").replace("NPO", "NP0")

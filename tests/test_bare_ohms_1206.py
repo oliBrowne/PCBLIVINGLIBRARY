@@ -96,12 +96,14 @@ def _statuses(tmp_path, text):
 @lite
 def test_a_unit_in_the_header_or_in_another_column_keeps_the_number_unread(tmp_path):
     for k, text in enumerate((f"Designator,Value,Unit,Footprint\nR1,10,k,{FP}\nR3,4.7,M,{FP}\n",
-                              f"Designator,Value (kOhm),Footprint\nR1,10,{FP}\nR2,22,{FP}\n",
                               f"Designator,Comment,Footprint,Tolerance,Power,Resistance\nR3,22,{FP},5%,0.1W,22k\n")):
         sub = tmp_path / str(k)
         sub.mkdir()
         got = _statuses(sub, text)
         assert got and all(st == "held" and "Ω" not in d for _, st, d in got), got
+    # audit 2026-12-21, BOM-6: the unit in the Value header itself is read now, as the k it says (never as ohms)
+    got = _statuses(tmp_path, f"Designator,Value (kOhm),Footprint\nR1,10,{FP}\nR2,22,{FP}\n")
+    assert {(st, d) for _, st, d in got} == {("ready", "RES 10kΩ 0402"), ("ready", "RES 22kΩ 0402")}, got
 
 
 @lite

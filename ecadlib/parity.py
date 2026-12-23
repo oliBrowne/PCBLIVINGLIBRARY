@@ -506,6 +506,21 @@ def _near(a, b, tol):
     return a is not None and b is not None and abs(a - b) <= tol
 
 
+OLD_PASTE = "KiCad's paste on plated holes or by a paste ratio is not in this Altium library"
+
+
+def paste_note(warned):
+    """(what, how to mend it) for the end of dblib-sync, altium-pkg and release-check, or None. warned: [(a ready part's
+    name, the warnings of its release check)]; one line in a report was all that said it (audit 2026-12-21, X16)."""
+    from .messages import plural
+    names = [n for n, ws in warned if any(OLD_PASTE in w for w in ws)]
+    if not names:
+        return None
+    return (f"{plural(len(names), 'ready part')} {'has' if len(names) == 1 else 'have'} less solder paste in Altium than in KiCad (built before "
+            f"ecadlib wrote paste on plated holes and paste ratios to Altium): {', '.join(names[:5])}{' ...' if names[5:] else ''}",
+            "build them again: `ecadlib librarian` on the parts list, into the same folder, with --refresh and their names")
+
+
 def _pair_pads(kp, ap):
     """Match pads by number, then by position within a number. -> ([(k, a)], [k only], [a only])."""
     key = lambda p: (p["num"], round(p["x"], 3), round(p["y"], 3))
@@ -886,7 +901,7 @@ def compare_footprints(k, a, export=False, model_ok=None):
     older = bool(late) and not any(w == x[0] and max(abs(p - q) for p, q in zip(b, x[1])) <= TOL["window"] for w, b in late for x in aw)
     if older:
         _d(out, "warn", "footprint", "paste openings of pads", len(late), 0,
-           "KiCad's paste on plated holes or by a paste ratio is not in this Altium library: build the part again to get it")
+           f"{OLD_PASTE}: build the part again to get it")
         for x in late:
             kw.remove(x)
     for w, b in [x for p in k["pads"] for x in p.get("own", ())]:       # the openings of a pad's own shape that Altium's records
@@ -1481,6 +1496,37 @@ def print_result(rep, stem, plan, t=None, kicad=None, name=None, altium=None, ru
     t.summary(head, written=[(str(report_file(stem, ".md")), "parity report")], next=nxt)
 
 
+class UnreadFile(ValueError):
+    """A file `parity pair` cannot read (empty, cut, another kind): said with its name, no internal error (exit 2)."""
+    plain_error = True
+    hint = "is it the whole file, and the right one? Open it in KiCad, or export it again"
+
+
+def _one_footprint(text):
+    if not re.match(r"\ufeff?\s*\(\s*(?:footprint|module)\b", text):    # (one with no pads, a logo, is one)
+        raise ValueError("it holds no footprint")
+    return kicad_footprint(text)
+
+
+def _read_kicad(f, read):
+    """read(the text of KiCad file f); UnreadFile when that is no such file."""
+    text = Path(f).read_text(encoding="utf-8")
+    try:
+        return read(text)
+    except (ValueError, IndexError, KeyError, TypeError, AttributeError) as e:
+        raise UnreadFile(f"{f}: not a KiCad file that can be read ({'it is empty' if not text.strip() else e})") from e
+
+
+def _read_altium(f, read):
+    """read(the Altium library f); UnreadFile when it is the other kind of library, or holds no part."""
+    try:
+        return read(f)
+    except (ValueError, IndexError) as e:
+        err = UnreadFile(str(e) if isinstance(e, ValueError) else f"{f}: no part in it")
+        err.hint = "a .kicad_mod is compared with a .PcbLib, a .kicad_sym:Name with a .SchLib"
+        raise err from e
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["survey"]:
@@ -1508,15 +1554,17 @@ def main(argv=None):
         ap.add_argument("--json", action="store_true")
         a = ap.parse_args(argv)
         if a.altium.lower().endswith(".pcblib"):
-            diffs = footprint_pair(Path(a.kicad).read_text(encoding="utf-8"), AL.read_pcblib(a.altium)[0])
+            k = _read_kicad(a.kicad, _one_footprint)
+            diffs = compare_footprints(k, altium_footprint(_read_altium(a.altium, lambda f: AL.read_pcblib(f)[0]), _courtyard_layer(None)))
             _second_reader(a.altium, diffs)
         else:
             f, _, nm = a.kicad.rpartition(":") if a.kicad.count(":") and not Path(a.kicad).is_file() else (a.kicad, "", "")
-            syms = {str(s[1]): s for s in sexpr.find(sexpr.parse(Path(f).read_text(encoding="utf-8")), "symbol")}
+            syms = _read_kicad(f, lambda text: {str(s[1]): s for s in sexpr.find(sexpr.parse(text), "symbol")})
             sym = syms.get(nm) if nm else next(iter(syms.values()), None)
             if sym is None:
                 sys.exit(f"{a.kicad}: symbol not found")
-            diffs = compare_symbols(kicad_symbol(sym), altium_symbol(AL.read_schlib(a.altium)[1][0]))
+            k = _read_kicad(f, lambda text: kicad_symbol(sym))
+            diffs = compare_symbols(k, altium_symbol(_read_altium(a.altium, lambda f: AL.read_schlib(f)[1][0])))
         if a.json:
             print(json.dumps(diffs, indent=2, default=str))
         else:

@@ -1,5 +1,5 @@
 """Index a local KiCad library directory (*.kicad_sym, *.pretty/*.kicad_mod) for BOM matching."""
-import re, unicodedata
+import hashlib, json, re, unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,6 +29,7 @@ BODY_RE = re.compile(r"(?<![0-9.])(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)(?:x\d+(?:\.\d+
 
 
 DECIMAL_POINT = re.compile(r"(?<=\d)\.(?=\d)")
+DECIMAL_COMMA = re.compile(r"(?<=\d),(?=\d{1,2}(?!\d))")      # 'SMAJ5,0A'; three digits are a maker's packing code: 'BAV99,215'
 
 
 def same_mpn(a, b):
@@ -47,11 +48,12 @@ def norm_mpn(s, dots=True):
     """An MPN without case and punctuation, for comparing: 'LM358-DR' == 'lm358dr'. The micro sign is U (µA741CN ==
     UA741CN), fullwidth / accented letters fold to ASCII; a letter that has no ASCII form is kept, never dropped
     (µA741CN must not become A741CN, another part). A decimal point between two digits is kept: SMAJ5.0A (a 5 V TVS)
-    is not SMAJ50A (a 50 V one), 1.5KE6.8A is not 1.5KE68A. dots=False drops it too, for reading a file name or a
-    text one character at a time (datasheet file names), never for deciding two MPNs are one part."""
+    is not SMAJ50A (a 50 V one), 1.5KE6.8A is not 1.5KE68A; so is a decimal comma (SMAJ5,0A), read as the point.
+    dots=False drops it too, for reading a file name or a text one character at a time (datasheet file names), never for
+    deciding two MPNs are one part."""
     s = unicodedata.normalize("NFKD", str(s or "")).replace("µ", "U").replace("μ", "U")\
         .replace("Μ", "U")                                      # micro sign / mu ('µ'.upper() is a capital mu)
-    s = "".join(c for c in s if not unicodedata.combining(c)).upper()
+    s = DECIMAL_COMMA.sub(".", "".join(c for c in s if not unicodedata.combining(c)).upper())
     if dots and "." in s:
         return ".".join(norm_mpn(t, False) for t in DECIMAL_POINT.split(s))
     if not s.isascii():
@@ -63,16 +65,42 @@ _UNIT = r"((?i:ohms?|hz|[fhωvwa]))?(?![A-Za-z0-9])"   # optional unit, then the
 UNITS = {"o": "R", "ω": "R", "f": "F", "h": "H", "v": "V", "w": "W", "a": "A", "hz": "Hz"}
 
 
+# a multiplier and a unit written as words, or ohm misspelt: '10 kOm', '5.1 kR', '2.2 Megohm', '10 kilohm', '100
+# nanofarad'. Only words that can mean one thing ('kilo', 'MFD', 'mR' alone are left unread)
+_PREFIX_WORD = {"kilo": "k", "kil": "k", "meg": "M", "mega": "M", "milli": "m", "micro": "u", "nano": "n", "pico": "p"}
+_UNIT_WORDS = re.compile(
+    r"(?<=\d)\s*(?:(?P<word>(?i:kilo?|mega?|milli|micro|nano|pico))[\s-]?|(?P<letter>[kKMGmuµμnp])\s?)?"
+    r"(?:(?P<ohm>(?<![np])(?i:ohms?|oms?|omhs?|ohns?|onms?|ohmms?|ohhms?|ohmns?|ohoms?))|(?P<farad>(?i:farads?))|"
+    r"(?P<henry>(?i:henr(?:y|ys|ies))))(?![A-Za-z0-9])")
+_KILO_R = re.compile(r"(?<![\w.,])((?!0\d)\d{1,3}(?:[.,]\d{1,3})?\s*[kK])R(?![A-Za-z0-9])")   # '5.1 kR' (never 'MR': the
+                                                                  # fuse 0448.400MR; nor a size, '0402KR')
+
+
+def short_units(s):
+    """A text with its unit words in the short form split_value reads: '10 kOm' -> '10kΩ', '1 Meg' -> '1M', '100
+    nanofarad' -> '100nF', '5.1 kR' -> '5.1kΩ'."""
+    s = _UNIT_WORDS.sub(lambda m: (_PREFIX_WORD[m.group("word").lower()] if m.group("word") else m.group("letter") or "")
+                        + ("F" if m.group("farad") else "H" if m.group("henry") else "Ω"), _KILO_R.sub(r"\1Ω", str(s or "")))
+    return re.sub(r"(?i)(?<=\d)\s*mega?(?![A-Za-z])|(?<=\d)meg", "M", s)
+
+
 def split_value(s):
     """'100nF 50V' -> (1e-07, 'F', '50V'): the leading value in base units, its unit ('F', 'H', 'R' ohm, 'V', 'W', 'A',
-    'Hz', or '' when not stated) and the rest of the text; (None, '', text) when it does not start with a value."""
-    s = re.sub(r"(?i)(?<=\d)meg", "M", str(s or "").strip())
+    'Hz', or '' when not stated) and the rest of the text; (None, '', text) when it does not start with a value, or
+    when the word after the number begins with a multiplier that was not read ('10 kFoo' is not 10)."""
+    v, _, u, rest = read_value(s)
+    return v, u, rest
+
+
+def read_value(s):
+    """split_value with the multiplier it used: (value, multiplier letter or '', unit, rest)."""
+    s = short_units(str(s or "").strip())
     s = re.sub(r"^\.(?=\d)", "0.", s)                                # '.1uF'
     s = re.sub(r"^(\d+(?:[.,]\d+)?\s*)([UNP])(?=[FH](?![A-Za-z0-9]))", lambda m: m.group(1) + m.group(2).lower(), s)   # 10UF
     m = re.match(r"^R(\d+)\s*(?:Ω|ω|(?i:ohms?))?(?=\s|$)", s)          # R47 = 0.47 ohm (R005 = 5 milliohm); never
     if m:                                                               # 'R1,R2' (designators) or 'R5F104' (an MPN)
-        return float("0." + m.group(1)), "R", s[m.end():].strip()
-    m = re.match(r"^(\d+)([pnuµμmkKMGR])(\d+)" + _UNIT, s)          # 4k7 / 4R7 notation
+        return float("0." + m.group(1)), "R", "R", s[m.end():].strip()
+    m = re.match(r"^(\d+)([pnuµμmkKMGR])(\d+)" + _UNIT + "(?!%)", s)   # 4k7 / 4R7 notation ('10k1%' is 10k and 1%)
     if m:
         v, pre, u = float(f"{m.group(1)}.{m.group(3)}"), m.group(2), m.group(4)
     elif re.match(r"^(\d+)([VvWwAa])(\d+)(?![A-Za-z0-9])", s):        # 3V3 / 1A5 notation
@@ -82,11 +110,24 @@ def split_value(s):
         m = re.match(r"^(\d+(?:[.,]\d+)?)(?![.,]?\d)\s*([pnuµμmkKMGR]?)" + _UNIT, s)  # '4,7k' / '2,2µF': European
                                               # decimals; the number never stops short of its decimals (3.3V is not 3)
         if not m:
-            return None, "", s
+            return None, "", "", s
         v, pre, u = float(m.group(1).replace(",", ".")), m.group(2), m.group(3)
+        if not pre and not u and unread_multiplier(s):
+            return None, "", "", s
     v *= SI["r" if pre == "R" else pre]
     u = "R" if pre == "R" else UNITS.get((u or "").lower(), UNITS.get((u or "").lower()[:1], ""))
-    return v, u, s[m.end():].strip()
+    return v, pre, u, s[m.end():].strip()
+
+
+def unread_multiplier(s):
+    """The word after a value's number that begins with a multiplier letter and is neither read as one nor a word the
+    tool knows ('10 kFoo' -> 'kFoo', '4.7 k5%' -> 'k5%', '0.1 uF50V' -> 'uF50V'), else ''. '100 metal film', '47 KOA'
+    are 100 and 47."""
+    m = re.match(r"\s*\d+(?:[.,]\d+)?\s+(([pnuµμmkKMG][^\W\d_]*)[^\s,;/|()]*)", str(s or ""))
+    if not m:
+        return ""
+    from .stdparts import ordinary_word
+    return "" if ordinary_word(m.group(2)) else m.group(1)
 
 
 COMMA_3_RE = re.compile(r"\s*([1-9]\d{0,2}),(\d{3})(?![\d,.])")
@@ -168,11 +209,19 @@ def _body(text):
     return tuple(sorted((float(m.group(1)), float(m.group(2))))) if m else None
 
 
+def content_id(x):
+    """A short id of what a library item holds (a footprint file's text, a symbol's parsed tree): the item put right
+    under its old name has another one."""
+    text = x if isinstance(x, str) else json.dumps(x)
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
+
+
 @dataclass
 class Symbol:
     lib: str
     name: str
     props: dict = field(default_factory=dict)
+    content: str = ""                  # content_id of the symbol, with that of the one it extends
 
     @property
     def mpn(self):
@@ -189,7 +238,7 @@ class KiCadIndex:
         and approve_footprint saved), not a library the person gave with --lib; their keys are in self.generated
         (bom_triage.local_footprint: such a footprint, matched only by its package, never replaces a KiCad-library
         or standard-table land the BOM line names exactly)."""
-        self.symbols, self.footprints = [], {}       # footprints: "lib:name" -> {"path", "has_3d"}
+        self.symbols, self.footprints = [], {}       # footprints: "lib:name" -> {"path", "has_3d", "content"}
         self.generated = set()
         own = {str(Path(g).resolve()) for g in generated or ()}
         for root in roots:
@@ -199,7 +248,8 @@ class KiCadIndex:
             for d in root.rglob("*.pretty"):
                 for m in d.glob("*.kicad_mod"):
                     txt = m.read_text(encoding="utf-8", errors="replace")
-                    self.footprints[f"{d.stem}:{m.stem}"] = {"path": str(m), "has_3d": "(model " in txt}
+                    self.footprints[f"{d.stem}:{m.stem}"] = {"path": str(m), "has_3d": "(model " in txt,
+                                                             "content": content_id(txt)}
                     if str(root.resolve()) in own:
                         self.generated.add(f"{d.stem}:{m.stem}")
 
@@ -208,9 +258,23 @@ class KiCadIndex:
             tree = sexpr.parse(f.read_text(encoding="utf-8", errors="replace"))
         except ValueError:
             return
+        ids, base, first = {}, {}, len(self.symbols)
         for s in sexpr.find(tree, "symbol"):
             props = {p[1]: p[2] for p in sexpr.find(s, "property") if len(p) > 2}
-            self.symbols.append(Symbol(f.stem, s[1], props))
+            ids[s[1]], base[s[1]] = content_id(s), str((sexpr.first(s, "extends") or ["", ""])[1])
+            self.symbols.append(Symbol(f.stem, s[1], props, ids[s[1]]))
+        for sym in self.symbols[first:]:
+            up, chain = base.get(sym.name), []
+            while up in ids and up not in chain:               # (KiCad's own chains are one long; a ring ends)
+                chain.append(up)
+                up = base[up]
+            sym.content += "".join(f"+{ids[n]}" for n in chain)
+
+    def content(self, half, ref):
+        """The content id of the symbol or footprint 'Lib:Name' of these libraries, '' when it is not there."""
+        if half == "footprint":
+            return (self.footprints.get(ref) or {}).get("content", "")
+        return next((s.content for s in self.symbols if f"{s.lib}:{s.name}" == ref), "")
 
     def footprint(self, ref):
         """Resolve 'Lib:Name' (or bare name) to an indexed footprint."""

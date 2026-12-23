@@ -23,16 +23,16 @@ python3 -m tests.test_librarian; python3 -m tests.test_release_check
 ```
 
 Triages the BOM, converts parts already in your `--lib` libraries, and for anything still missing tries in order:
-* **kicad**: the official KiCad libraries. A name index is built once from the GitLab tree API and cached. Symbols match the MPN by exact name, KiCad `x` wildcards, or the MPN minus an ordering suffix; the footprint comes from the symbol's Footprint property, the BOM footprint, or a footprint named after the MPN. R/C/L/LED use `Device:*` plus the footprint by package.
+* **kicad**: the official KiCad libraries. A name index is built once from the GitLab tree API and cached. Symbols match the MPN by exact name, KiCad `x` wildcards, or the MPN minus an ordering suffix; the footprint comes from the symbol's Footprint property, the BOM footprint, or a footprint named after the MPN. R/C/L/LED use `Device:*` plus the footprint by package. KiCad's Diode library draws whole series on one SMA, SMB or SMC land (SS34, SS210, SS310), while makers sell those numbers in all three cases: such a land is held unless the part search's listing of this part names it, also when the BOM names it too. A series name in the part number that names the land (SMAJ58A on SMA) is enough. When a search lists such a number under several makers, the maker is left empty.
 * **standard**: `ecadlib.stdparts` ([standard parts](footprints-and-symbols.md#stdpartspy-standard-parts-without-claude)), offline: chip passives and standard packages built from checked dimensions, plus symbols for R/C/L/LED/diodes and listed transistor/LDO families. Never placed ahead of kicad; fills only a missing half.
-* **datasheet**: `ecadlib.datasheet`, when a datasheet URL is known and `ANTHROPIC_API_KEY` is set (never with `--offline`: it is network and it bills, so the part is held with "--offline: datasheet not read"). `--datasheet-batch` reads every part that reaches this step as one Message Batch ([datasheet reader](bom-and-datasheets.md#datasheetpy-datasheet-reader-step-1-of-the-design)).
-* **easyeda**: asked last, whatever `[sources] order` or `--sources` says (Oliver 2026-12-07): every EasyEDA conversion is held until a person has compared it, so it builds only what the sources above could not. At its own place in the order it still gives its facts (its datasheet link, maker, LCSC number, package), so the datasheet read finds LCSC's datasheet link as before. In the live benchmark of 2026-12-07 (`--sources easyeda,standard,datasheet`), EasyEDA answering first kept 10 parts held that the standard table or the datasheet read could have built. By LCSC number, through a native converter (`easyeda_convert.py`). The converted footprint is checked first (`easyeda_check.py`): when the package is a standard one (EasyEDA's own package name or the line's, read by `stdparts`), EasyEDA's pads must be the standard land's pads numbered and placed alike, or neither the footprint nor EasyEDA's symbol is used; pads placed alike but sized otherwise (same pitch and spread) get the standard land instead, with EasyEDA's symbol (a chip R/C/L: the standard source's shared symbol; a diode, LED or polarized capacitor keeps EasyEDA's own land, since which end its symbol calls pin 1 is not known). When another source already built the land, EasyEDA's symbol is used only if EasyEDA's own footprint is that land numbered alike, with the same pitch and spread of pads (BUK7M10-40EX: EasyEDA's SOT-1210 beside the standard LFPAK33). A package with no standard land must have no pad numbers past the pin count its name gives (SOIC-8, TO-252-5, 8-PowerTDFN). EasyEDA's package and the line's naming two different standard lands: not used. (Live benchmark 2026-12-07: all 10 parts built wrong came from EasyEDA footprints.)
+* **datasheet**: `ecadlib.datasheet`, when the part's datasheet is known (a link, or a PDF in your `[datasheet] folder`) and something can read it: a key for the model you picked, a model on your own computer, or your own assistant (`--read-with-assistant`). A model is never asked with `--offline`: that is network and it may bill, so the part is held with "--offline: datasheet not read". `--datasheet-batch` reads every part that reaches this step as one Message Batch ([datasheet reader](bom-and-datasheets.md#datasheetpy-datasheet-reader-step-1-of-the-design)).
+* **easyeda**: asked last, whatever `[sources] order` or `--sources` says (Oliver 2026-12-07): every EasyEDA conversion is held until a person has compared it, so it builds only what the sources above could not. At its own place in the order it still gives its facts (its datasheet link, maker, LCSC number, package), so the datasheet read finds LCSC's datasheet link as before. In the live benchmark of 2026-12-07 (`--sources easyeda,standard,datasheet`), EasyEDA answering first kept 10 parts held that the standard table or the datasheet read could have built. By LCSC number, through a native converter (`easyeda_convert.py`). The converted footprint is checked first (`easyeda_check.py`): when the package is a standard one (EasyEDA's own package name or the line's, read by `stdparts`), EasyEDA's pads must be the standard land's pads numbered and placed alike, or neither the footprint nor EasyEDA's symbol is used; pads placed alike but sized otherwise (same pitch and spread) get the standard land instead, with EasyEDA's symbol (a chip R/C/L: the standard source's shared symbol; a diode, LED or polarized capacitor keeps EasyEDA's own land, since which end its symbol calls pin 1 is not known). When only EasyEDA's own label names the package (nothing on the BOM line, no part search listing, no maker's code in the part number), that standard land waits for a person too. When another source already built the land, EasyEDA's symbol is used only if EasyEDA's own footprint is that land numbered alike, with the same pitch and spread of pads (BUK7M10-40EX: EasyEDA's SOT-1210 beside the standard LFPAK33). A package with no standard land must have no pad numbers past the pin count its name gives (SOIC-8, TO-252-5, 8-PowerTDFN). EasyEDA's package and the line's naming two different standard lands: not used. (Live benchmark 2026-12-07: all 10 parts built wrong came from EasyEDA footprints.)
 
-Outputs in `out/librarian/`: `models/`, a `plan.json` for `altium365 push` recording each part's source, `review.md/.csv` (what came from where and what needs a person), and the release-check report. Re-running skips finished parts unless `--refresh` is given; a skipped part is not built again, but the checks that compare its BOM line (description, value, manufacturer, package) with what was built are asked again, so an edited line that now contradicts the part holds it. Such a hold lasts only as long as the line contradicts the part: put the line right and the next run takes it out again (a hold the part got when it was built stays until it is built again with `--refresh`).
+Outputs in `out/librarian/`: `models/`, a `plan.json` for `altium365 push` recording each part's source, `review.md/.csv` (what came from where and what needs a person), and the release-check report. Re-running skips finished parts unless `--refresh` is given; a skipped part is not built again, but the checks that compare its BOM line (description, value, manufacturer, package) with what was built are asked again, so an edited line that now contradicts the part holds it. That includes a land you picked by hand, whichever library it is from. Such a hold lasts only as long as the line contradicts the part: put the line right and the next run takes it out again (a hold the part got when it was built stays until it is built again with `--refresh`).
 
-The release check runs at the end and works on any plan. A part is **held** (and `altium365 push` skips it) unless: every pin has a pad and every pad a pin (mechanical and mounting pads excepted); a footprint link in the symbol names the part's footprint; the footprint passes `footprint_check` (KiCad-library parts: pad overlap, courtyard and pin 1); a 3D height is present and plausible for the package; Manufacturer, MPN, datasheet link and Description are filled in; the files exist and read back; and nothing from a source that needs a second look is unreviewed (datasheet-reader output, an EasyEDA conversion, a pinout from a family table, a KiCad symbol or footprint picked by a near name). A person releases such a part with `--allow` / Release anyway; picking another symbol or footprint for that half (`ecadlib resolve`, the web UI's Pick) also drops the note once the pick is applied, for an EasyEDA conversion once neither half comes from EasyEDA (datasheet-reader output always needs `--allow`). `--allow PART` overrides the failures present at that moment and is recorded in the plan; missing or unreadable files cannot be overridden. Every publisher that reads a plan (`altium365 push`, `dblib-sync` / `altium-pkg`, `kicad-export`, `kicad-dblib`, `export-parts` and exporter plugins) runs the check again on the files as they are and holds a part that fails it, whatever `status` the plan says; `kicad-export` (and `kicad-dblib --export`, for the part's database row) keeps the version it exported before of a released part it now holds, unless the library file was edited by hand since.
+The release check runs at the end and works on any plan. A part is **held** (and `altium365 push` skips it) unless: every pin has a pad and every pad a pin (mechanical and mounting pads excepted); a footprint link in the symbol names the part's footprint; the footprint passes `footprint_check` (KiCad-library parts: pad overlap, courtyard and pin 1); the MPN and the Description are filled in; the files exist and read back; and nothing from a source that needs a second look is unreviewed (datasheet-reader output, an EasyEDA conversion, a pinout from a family table, a KiCad symbol or footprint picked by a near name) unless something else agrees with it ([below](#parts-released-with-no-persons-look)). A missing or implausible 3D height, an empty Manufacturer, a missing datasheet link and a generic resistor or capacitor with no MPN are notes by default: `height`, `manufacturer`, `datasheet` or `mpn` = `"hold"` under `[release]` holds the part for it. A person releases a held part with `--allow` / Release anyway; picking another symbol or footprint for that half (`ecadlib resolve`, the web UI's Pick) also drops the note once the pick is applied, for an EasyEDA conversion once neither half comes from EasyEDA (a datasheet read that is held always needs `--allow`). `--allow PART` overrides the failures present at that moment and is recorded in the plan; missing or unreadable files cannot be overridden. Every publisher that reads a plan (`altium365 push`, `dblib-sync` / `altium-pkg`, `kicad-export`, `kicad-dblib`, `export-parts` and exporter plugins) runs the check again on the files as they are and holds a part that fails it, whatever `status` the plan says; `kicad-export` (and `kicad-dblib --export`, for the part's database row) keeps the version it exported before of a released part it now holds, unless the library file was edited by hand since.
 
-Live run on the sample BOM (2026-10-14): 11 of 14 ready, 3 held. TYPE-C-31-M-12 has no symbol and KiCad's footprint has intentionally overlapping same-net pads. FTSH-105 has no footprint, LCSC number or datasheet. X322512MSB4SI has no crystal symbol chosen automatically. **Not tested live:** EasyEDA (blocked from this sandbox; the format assumptions are listed in `easyeda_convert.py`) and the datasheet step (no API key).
+Live run on the sample BOM (2026-10-14): 11 of 14 ready, 3 held. TYPE-C-31-M-12 has no symbol and KiCad's footprint has intentionally overlapping same-net pads. FTSH-105 has no footprint, LCSC number or datasheet. X322512MSB4SI has no crystal symbol chosen automatically. That run had no EasyEDA (blocked from the sandbox) and no datasheet step (no API key). Both have run live since: see the [benchmark](benchmark.md).
 
 ### Fixing held parts: `resolve.py`
 
@@ -132,10 +132,12 @@ cross_check_model = ""      # "" = the model that made the first read
 - Comparison is done in code. The tolerance is `max(abs, rel x value)`: pitch 0.01 mm; body and lead span 0.10 mm
   or 3 %; EP 0.10 mm or 5 %. Against a table, a value also agrees when the table nominal lies inside the read's
   printed min..max. Pins are compared by count, numbers and normalised names.
-- **Agree**: the part is accepted, marked `cross_check: agreed`, and the report says which fields were checked.
+- **Agree**: the footprint is confirmed and marked `cross_check: agreed`, and the report says which fields were checked.
+  The part is released once its symbol is confirmed too ([the rule](#parts-released-with-no-persons-look)).
   **Disagree**: the part is **held** and nothing is written. Both values go to the review (`review.md` section "Cross-checks
   of datasheet reads" and the datasheet report). Neither value is picked or averaged.
-  **Unchecked** (the second read refused, was over budget, or had nothing comparable): the part is accepted with a review item.
+  **Unchecked** (the second read refused, was over budget, or had nothing comparable): the part is built, with a review item, and
+  waits for a person.
 - With `batch = true`, the first reads go in the batch and the second reads are sent synchronously afterwards.
 - The single-read CLI (`ecadlib datasheet PDF --part`) is not cross-checked; the librarian and the eval are.
 - **A second model for held parts** (`second_model`, off by default). A part held only because nothing independent
@@ -224,7 +226,8 @@ records for Altium, so the `.PcbLib` header date/time does not count. The summar
 of cases with identical files and cross-check results. `ecadlib eval consistency A B` compares two result files
 (exit 2 on any difference).
 
-Tested offline only, with fake and recorded answers (`tests/test_crosscheck.py`). No live model of any provider was run.
+The tests use fake and recorded answers (`tests/test_crosscheck.py`). What the second read did in live runs is in the
+[benchmark](benchmark.md).
 
 ## Datasheets you downloaded, and standard lands from a read (`[datasheet] folder`, `standard_land`)
 
@@ -274,17 +277,16 @@ exactly one package in the checked standard table, within the family the drawing
 entry the read could be, and every KiCad generic package that is not in the table, counts as a rival; a rival with
 other pads makes it ambiguous, and then nothing changes. The chosen entry must also agree with the whole read, lead span included.
 
-- `off` (the default for now): the read's pads, as before. It stays the default until a live benchmark run with
-  `auto` shows the number moves the right way.
-- `auto`: the table's land is used when the read left a number blank or the datasheet prints no land of its own. A
-  maker's recommended land, when printed, is kept.
+- `auto` (the default since the held-out test of 2026-11-13): the table's land is used when the read left a number blank
+  or the datasheet prints no land of its own. A maker's recommended land, when printed, is kept.
+- `off`: the read's pads.
 - `always`: the table's land whenever the read identifies one.
 - The symbol and the 3D height (`height_max`, when read) still come from the read. The review says which package was identified and asks a person to check
   the package code on the drawing.
 - Fed every table entry as if a datasheet printed exactly its numbers, `identify` names 294 of 618 (itself or an
   entry with the same pads) and never one with other pads (`tests/test_datasheet_folder.py`). The other entries are
-  ambiguous or a package type the table does not cover (chips, SOT, connectors). Its effect on the live benchmark has not been
-  measured yet.
+  ambiguous or a package type the table does not cover (chips, SOT, connectors). Its own effect on the live benchmark has not
+  been measured apart.
 
 ## A web search for a datasheet nobody linked (`[datasheet] web_search`)
 
@@ -337,6 +339,14 @@ gives 0.75 mm). For a flat or square lead, use its diagonal. If the suggestion i
 `ecadlib fp-edit PLAN --part PART hole`, or gives another size with `hole 1.7`. Every through-hole pin then gets that
 hole and KiCad's pad around it, the edit is noted with who made it, and the part builds on the next librarian run.
 When other values are blank too (KTY83 has no bend spacing), the hold says the hole alone does not build it.
+An edit settles only what it changes. When the read still fails another check that can build the part wrong (a body that
+does not match the package's name, an exposed pad left out), the part is built with the edit and held, and the hold names
+that check. An edit that could not be made (a pad the new read does not have) settles nothing: the part is held as if
+there were no edit.
+An edit belongs to the datasheet read it was made on, and is kept with that read's pads and pin names. When the part is
+read again and the pads are others (the BOM's link was put right, the PDF is a new one), the edit is not used: the part
+is built as read and held, and the hold says what moved. Compare the footprint with the datasheet, then make the edit
+again or drop it (`undo`). The next librarian run builds a part whose edit was made, changed or dropped since it was built.
 The edits are kept in `footprint_edits.json` beside the plan. If that file cannot be read (cut off by a sync tool, or
 holding something else), ecadlib says so and names it, saves nothing over it, and holds the parts built from a
 datasheet until a good copy is back (or the file is moved away and the edits made again). Two edits made at the same
@@ -443,9 +453,9 @@ this. When a BGA read names fewer than half its balls, ecadlib looks for the fil
 ## Updates never break a library: `migrate.py`, `library.lock.json` and `ecadlib rebuild`
 
 **Versioned files.** Everything ecadlib writes and reads back later has a schema version, one integer per kind of file
-(`ecadlib/migrate.py`, `KINDS`): `plan` (plan.json), `librarian_state` (now v3), `approvals_audit`, `agent`
-and `queue` (files an older ecadlib's library agent left in `<workspace>/agent/`), `http_cache`, `rules` (ecadlib.toml),
-`approvals_policy` (approvals.json) and `lock`. Files other code iterates (a plan is a JSON list) keep the
+(`ecadlib/migrate.py`, `KINDS`): `plan` (plan.json), `librarian_state` (now v3), `approvals_audit`, `http_cache`, `rules`
+(ecadlib.toml), `approvals_policy` (approvals.json), `lock`, `ledger` (library.ledger.jsonl) and `usage`
+(library.usage.json). Files other code iterates (a plan is a JSON list) keep the
 version in the folder's `ecadlib_schema.json`; files a person edits and the lock carry a top-level `schema_version`
 (absent = 1). A folder without a version is a workspace from before versioning (v1 of everything).
 
@@ -497,12 +507,16 @@ reported; a datasheet part rebuilds from its cached answer while a fake API serv
 ## `lifecycle.py`: lifecycle watcher (keep the library current)
 
 ```
+ecadlib upkeep examples/sample_bom.csv --checks lifecycle     # one BOM or plan.json: this check alone (upkeep, below)
 python3 -m ecadlib.lifecycle examples/sample_bom.csv libs/parts.sqlite out/altium365/plan.json \
         [--a365 https://<ws>.365.altium.com] [--providers nexar,digikey,mouser,jlcpcb_search] \
         [--state out/lifecycle_state.json] [-o out/lifecycle_report] [--strict] [--offline]
 python3 -m ecadlib.lifecycle out/altium365/plan.json --update-a365 --workspace <url> [--apply]
 python3 -m tests.test_lifecycle
 ```
+
+`ecadlib upkeep` is the command for it. The module takes what the command does not: several inputs at once, a DbLib's
+database, a workspace's own components (`--a365`) and `--update-a365`.
 
 Reads parts from BOMs, a DbLib's SQLite database (`parts.sqlite`), a `plan.json` or (with `--a365`) the released components of a workspace, and checks them against Nexar Supply (Octopart), DigiKey v4, Mouser and JLC stock. Statuses are normalised to `active < nrnd < ltb < obsolete` or `unknown`; a part takes the worst status and the highest stock its sources report. Each run is compared with the `--state` snapshot and written to `.md` and `.csv`. Exit codes: 0 nothing got worse, 1 a part got worse, 2 bad input, 3 no source answered (missing secrets or blocked network). `--update-a365` writes a `Lifecycle` parameter to released components (dry run unless `--apply`; it sends the full parameter set with `replaceExisting: true` so nothing is duplicated). `examples/lifecycle-watch.yml` is a sample weekly GitHub Actions job. Credentials: `NEXAR_CLIENT_ID`/`NEXAR_CLIENT_SECRET` (lifecycle needs a Nexar plan with Tech Specs), `DIGIKEY_CLIENT_ID`/`DIGIKEY_CLIENT_SECRET`, `MOUSER_API_KEY`, `NEXAR_TOKEN` for workspace access. Secrets are never written to the HTTP cache. **Not tested live:** every vendor host is blocked from this sandbox; the parsers are tested against the documented response shapes.
 
@@ -548,14 +562,28 @@ A source independent of the guess is, for each kind of guess:
 
 * **Datasheet read:** the footprint must agree with the standard package the BOM or the part search (DigiKey / Mouser
   case text for this exact MPN) names (`crosscheck`), or with a second read of the same pages; a table entry picked by
-  the read's own package name does not count, so the second read is asked for such a part. Pads built from the maker's
-  recommended land need that land compared as well: with the numbers its drawing prints, or by the second read copying
-  the drawing (every pad, the tab and the thermal pad, and the numbers printed at them). Two agreeing reads do not count
-  when the BOM, the part search or the ordering code names another package than they took. The symbol must agree with the pin table printed in the same PDF, read from its text layer with no model
-  (`ecadlib.pin_text`): every named pin on one line with its number, all in one column of one table. A table whose other
-  columns number the same pins differently (SOIC and SOT-23 columns, or a variant with swapped supplies) is not an
-  agreement, because the text does not say which column is this part's; nor is a table or drawing headed only for a
-  sister part (MCP6001R for an MCP6001). A scanned PDF never agrees.
+  the read's own package name does not count, so the second read is asked for such a part. A second read by a paid
+  model that agrees counts with no flag, although by default the same model makes both reads (`cross_check_model`
+  names another). Pads built from the maker's recommended land need that land compared as well: with the numbers its
+  drawing prints, or by the second read copying the drawing (every pad, the tab and the thermal pad, and the numbers
+  printed at them). Two agreeing reads do not count when the BOM, the part search or the ordering code names another
+  package than they took. The symbol must agree with the pin table printed in the same PDF, read from its text layer
+  with no model (`ecadlib.pin_text`): every named pin on one line with its number, all in one column of one table. A
+  table whose other columns number the same pins differently (SOIC and SOT-23 columns, or a variant with swapped
+  supplies) is not an agreement, because the text does not say which column is this part's; nor is a table or drawing
+  headed only for a sister part (MCP6001R for an MCP6001). A scanned PDF never agrees. The package the read gives is
+  also compared with the BOM line's own words, the part search's listing, the maker's order code in the part number
+  (TI's `PW`) and the ordering table in the same PDF: another family, pin count or chip size than any of them holds
+  the part, whichever land was built. Two names of one outline (SOT-25 and SOT-23-5, SC-70 and SOT-323) are no
+  contradiction, and a name ecadlib does not know says nothing.
+* **A land from your own library**, or one you saved in the workspace, is compared with the BOM line and the part search
+  too, as far as its name says what it is: `R0603`, `RESC1608X55N`, `SOT23-3`, `SOIC8`, `SMA`. A chip size, package,
+  kind of part or pin count that contradicts it holds the part, and so does a listing of an array or a four-terminal part
+  on a land of two pads. Its pads are compared as well, whatever it is called: they must sit where the pads of the
+  standard land do that the BOM line, the part search or the part number names (0402 pads on an 0603 line are held).
+  Longer or shorter pads at the same place are your style and stay ready. When none of them names a package ecadlib has
+  a land for, a review line says that the footprint was compared with nothing. This is asked again on every run, also of a
+  footprint you picked by hand and of a library an older version built.
 * **KiCad symbol matched by name + an ordering suffix**, and **a family-table pinout** (SOT-23 regulators, transistors):
   the part search's case for this exact MPN must name the symbol's own land, and the datasheet's pin table must agree as
   above.

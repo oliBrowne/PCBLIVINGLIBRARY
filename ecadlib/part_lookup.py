@@ -65,8 +65,9 @@ DIM_RX = [("size", r"^size\s*/\s*dimension$"), ("land", r"^surface mount land si
           ("mounting", r"^mounting type$"), ("height", r"^height - seated \(max\)$"), ("case", r"^package\s*/\s*case$"),
           ("connector", r"^connector type$"), ("contact", r"^contact type$"), ("positions", r"^number of positions$"),
           ("loaded", r"^number of positions loaded$"), ("rows", r"^number of rows$"), ("pitch", r"^pitch(?: - mating)?$"),
-          ("shrouding", r"^shrouding$"), ("fastening", r"^fastening type$"), ("row_spacing", r"^row spacing(?: - mating)?$"), ("termination", r"^termination$"), ("features", r"^features$"),
-          ("type", r"^type$"),
+          ("shrouding", r"^shrouding$"), ("fastening", r"^fastening type$"),
+          ("row_spacing", r"^row spacing(?: - mating)?$"), ("termination", r"^termination$"), ("features", r"^features$"),
+          ("type", r"^type$"), ("terminations", r"^number of terminations$"),
           # a TVS diode's direction as DigiKey files it ('Unidirectional Channels: 1' / 'Bidirectional Channels: 1')
           ("tvs_uni", r"^unidirectional channels$"), ("tvs_bi", r"^bidirectional channels$")]
 
@@ -84,8 +85,8 @@ def specs_from_pairs(pairs):
         for key, rx, parse in SPEC_RX:
             if not re.search(rx, n):
                 continue
-            if key == "package" and re.search(r"\bmm\b|metric", n):      # Mouser 'Case Code - mm: 0402' is 01005
-                break
+            if key == "package" and re.search(r"\bmm\b|metric|quantity|\bqty\b|multiple", n):   # Mouser 'Case Code - mm:
+                break                                                 # 0402' is 01005; Nexar 'Package Quantity' a count
             if key == "package" and str(val or "").strip():   # the text as the source wrote it ('8-SOIC (0.154", 3.90mm
                 text = str(val).strip()[:80]                  # Width)'): package_of reads chip codes only; DigiKey's
                 if "case" in n:                               # 'Package / Case' says more than 'Supplier Device Package'
@@ -236,6 +237,19 @@ def nexar_info(part, provider, currency):
     return info
 
 
+def _in_one_case(source, best, p, parts, mpn_of, mfr_of, info_of):
+    """(listing, note): of a number that its maker lists in two packages, the listing in the BOM line's package, or none and
+    the note that says so (providers.in_one_case). info_of(listing) -> its PartInfo: its package field, else the package
+    its description names."""
+    def case_of(x):
+        info = info_of(x)
+        return info.specs.get("package_text") or P.bom_land({"description": info.description})
+    own = [x for x in parts if isinstance(x, dict) and same_mpn(mpn_of(x), p["mpn"]) and L.maker_key(mfr_of(x)) == L.maker_key(mfr_of(best))]
+    land = str(p.get("package") or "")
+    got, cases = P.in_one_case(own, best, land, case_of)
+    return got, "" if got else P.cases_note(source, p["mpn"], str(mfr_of(best) or "").strip(), cases, land)
+
+
 def parse_nexar_part(data, p, res, currency="USD"):
     results = ((data or {}).get("supSearchMpn") or {}).get("results") or []
     parts = [x.get("part") for x in results if isinstance(x, dict)]
@@ -245,6 +259,10 @@ def parse_nexar_part(data, p, res, currency="USD"):
         res.found = False
         res.note = _miss_note("Nexar", p, parts, mpn_of, mfr_of)   # only another maker's listing: said, never taken
         return res                                                 # (2026-11-23 review 1.11)
+    best, note = _in_one_case("Nexar", best, p, parts, mpn_of, mfr_of, lambda x: nexar_info(x, res.provider, currency))
+    if not best:
+        res.found, res.note = False, note
+        return res
     info = nexar_info(best, res.provider, currency)
     # known limit: only the results asked for (part(): 5, as Nexar counts every part it returns against the plan's
     # quota); a second maker of the exact MPN ranked lower is missed and the MPN reads as one maker's
@@ -326,7 +344,7 @@ class DigiKeySourcing(L.DigiKeyLifecycle):
     def _shared(self, p, res):
         """productdetails found nothing: the keyword search lists every maker's listing of exactly this number. The
         case comes only from the BOM maker's own listing, or, with no maker on the line, only when every listing's case
-        is the same (onsemi's SS34 is SMC, Vishay's is SMA). A renamed part (another number) is never taken."""
+        is the same (onsemi's SS34 is SMC, MDD's is SMA). A renamed part (another number) is never taken."""
         res.found = False
         body = json.dumps({"Keywords": p["mpn"], "Limit": 10, "Offset": 0})
         r = self._paced(lambda: self.http.post(self.KEYWORD_URL, body, headers=self._headers()))
@@ -432,7 +450,7 @@ class DigiKeySourcing(L.DigiKeyLifecycle):
             theirs = str((m.get("Name") if isinstance(m, dict) else m) or "").strip()
             if P.maker_key(p.get("manufacturer")) and P.maker_key(theirs) and not P.same_maker(p["manufacturer"], theirs):
                 # productdetails answers one product, here another maker's (2026-11-23 review 1.11: the BOM says
-                # Vishay SS34 = SMA, the product is onsemi's SS34 = SMC). The BOM maker's own listing may still be
+                # MDD SS34 = SMA, the product is onsemi's SS34 = SMC). The BOM maker's own listing may still be
                 # there, which the keyword search shows; the other maker's is said, never taken
                 res = self._shared(p, res)
                 if not res.found and not res.error and (not res.note or res.note.startswith(f"DigiKey lists no {p['mpn']}")):
@@ -636,6 +654,11 @@ class MouserSourcing(L.MouserLifecycle):
                 res.note = _miss_note("Mouser", p, parts, lambda x: x.get("ManufacturerPartNumber"),
                                       lambda x: x.get("Manufacturer"))
                 return res
+            best, note = _in_one_case("Mouser", best, p, parts, lambda x: x.get("ManufacturerPartNumber"),
+                                      lambda x: x.get("Manufacturer"), lambda x: mouser_info(x, self.name))
+            if not best:
+                res.found, res.note = False, note
+                return res
             info = mouser_info(best, self.name)
             info.makers = L.exact_makers(parts, p["mpn"], lambda x: x.get("ManufacturerPartNumber"),
                                          lambda x: x.get("Manufacturer"))
@@ -694,9 +717,12 @@ class JLCSourcing(L.JLCLifecycle):
         best = None if err else (next((i for i in items if str(i.get("componentCode", "")).upper() == lcsc), None) if lcsc
                                  else L._pick(items, p, lambda i: i.get("componentModelEn"), lambda i: i.get("componentBrandEn"),
                                               own_only=True))
+        if best and not lcsc:
+            best, res.note = _in_one_case("JLCPCB", best, p, items, lambda i: i.get("componentModelEn"),
+                                          lambda i: i.get("componentBrandEn"), lambda i: jlc_info(i, self.name))
         if best:
             return jlc_info(best, self.name)
-        if not err and not lcsc:       # listed only by another maker (a clone under the same MPN): said, never taken
+        if not err and not lcsc and not res.note:   # listed only by another maker (a clone under the same MPN): said, never taken
             res.note = _miss_note("JLCPCB", p, items, lambda i: i.get("componentModelEn"), lambda i: i.get("componentBrandEn"))
         if lcsc:                       # the search refused or missed: the C-number is asked of LCSC directly instead
             direct = self._lcsc_direct(lcsc)

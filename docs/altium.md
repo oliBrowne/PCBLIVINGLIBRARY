@@ -29,7 +29,7 @@ python3 -m ecadlib.altium365 push out/altium365/plan.json --workspace <url> [--d
 
 Parts without Altium model files are planned as `needs_altium_models` and skipped on release (they still get parameter updates if they already exist in the workspace). `--dry-run` sends nothing and writes the mutation inputs it would send.
 
-**Only checked parts go up.** In a plan `altium365 plan` writes, `ready` only means that your model files were found. Before `push` uploads a part's files (a new part, or a new revision of a changed one), it runs the release check (`ecadlib release-check`) on those files as they are now. A part that fails the check is skipped as held, and its failures are listed in the push report, unless a person signed them off with release anyway (`--allow`). `dblib-sync`, `altium-pkg` and `kicad-export` run the same check. A part from a doubtful source (an EasyEDA conversion, a pinout from a family table, a KiCad symbol or footprint picked by a near name, a datasheet read) is held until someone looks at it and releases it anyway.
+**Only checked parts go up.** In a plan `altium365 plan` writes, `ready` only means that your model files were found. Before `push` uploads a part's files (a new part, or a new revision of a changed one), it runs the release check (`ecadlib release-check`) on those files as they are now. A part that fails the check is skipped as held, and its failures are listed in the push report, unless a person signed them off with release anyway (`--allow`). `dblib-sync`, `altium-pkg` and `kicad-export` run the same check. An EasyEDA conversion is held until someone looks at it and releases it anyway. So is a part from another doubtful source (a pinout from a family table, a KiCad symbol or footprint picked by a near name, a datasheet read), unless something else agrees with it ([the rule](librarian.md#parts-released-with-no-persons-look)).
 
 **`--models` is for your own libraries.** A librarian run keeps its held parts' files in `models/` too, so a file being there says nothing: a run's parts leave only through the run's own `plan.json`, which is already a release plan. `altium365 plan --models` on a run, its `models/` or a package `altium-pkg` made from it stops and names the command that pushes that plan. Other files ecadlib wrote, which no run is known for (a copy of a run's `models/` or of single files in it, a DbLib folder, what `altium_lib.py` or the web page's Build step writes), are planned as `held`. After comparing such a part with its datasheet, release it by name: `ecadlib release-check PLAN --allow PART --reason "why"` (the reason and your name go into the ledger). A plan an older ecadlib wrote on such files is held in the same way by `push`, `dblib-sync`, `kicad-export`, `altium-pkg` and the other exports. Libraries you made in Altium are planned as before.
 
@@ -44,12 +44,13 @@ Parts without Altium model files are planned as `needs_altium_models` and skippe
 * All five GraphQL operations and a release input built by `plan` validate against Nexar's published schema (`tests/nexar/schema.graphql`, MIT, from the demo repo). Run with `pip install graphql-core`.
 * End to end against a local mock of api.nexar.com and files.nexar.com that executes requests against that schema: `workspaces` listed the mock workspace; `push` uploaded two real Altium files (the demo repo's sample `.SchLib`/`.PcbLib`, byte counts intact), released CH340C with them, updated parameters on an existing `RES-0603-10k`, and skipped the 12 parts without models; a wrong token exits with a clear 401 message.
 
-**Not tested live** (this sandbox's proxy blocks api.nexar.com and files.nexar.com, and there is no workspace or token here):
-* Whether `componentReleaseFolder` takes a path like `Components/ICs` or only a single folder name.
+**Tried live** in October 2026, with parts in a test folder of a real workspace (the fixes it led to are in the [CHANGELOG](../CHANGELOG.md), 0.4.0). `componentReleaseFolder` takes a single folder name, not a path like `Components/ICs`, so a nested folder is released under its parent folder's id. No full BOM has been released to a real workspace yet ([ROADMAP](../ROADMAP.md), P10).
+
+**Not known:**
 * Which Nexar or Altium 365 plan is needed for Design API write access.
 * Altium also has a newer native Altium 365 GraphQL API at `https://{workspace}/api/graphql` with its own files service. Its library mutations aren't documented publicly yet; this exporter targets Nexar.
 
-**Getting the `.SchLib`/`.PcbLib` files:** `altium_lib.py` ([Altium library writer](#altium_libpy-altium-pcblib--schlib-writer-pure-python)) now writes them. With `--models out/altium_models` the plan finds files for **4 of 14 parts** (CAP-0402-100nF, TPS62133RGTR, CH340C, RES-0603-10k) and holds them, as no librarian run checked them; the dry-run push sends the ones you release by name. Those files have not been opened in Altium Designer, so the first real release is also their first real test. The fallback is still Altium's KiCad importer on `out/footprints/ecadlib.pretty`.
+**Getting the `.SchLib`/`.PcbLib` files:** `altium_lib.py` ([Altium library writer](#altium_libpy-altium-pcblib--schlib-writer-pure-python)) now writes them. With `--models out/altium_models` the plan finds files for **4 of 14 parts** (CAP-0402-100nF, TPS62133RGTR, CH340C, RES-0603-10k) and holds them, as no librarian run checked them; the dry-run push sends the ones you release by name. Libraries written this way have been opened and rebuilt in Altium Designer 26 ([what was run](altium-native.md#status)). The fallback is still Altium's KiCad importer on `out/footprints/ecadlib.pretty`.
 
 ### Altium without 365: `altium_dblib_sync.py` (`.DbLib` / `.SVNDbLib`)
 
@@ -303,8 +304,9 @@ paths, and the Excel DbLib of `dblib-sync` says `DatabasePathRelative=1`.
   blueintegral/Level), PrjScr as in Altium-Designer-addons/scripts-libraries; every listed document exists and reads
   back; every footprint a symbol links to is in the package's PcbLibs; every DbLib row resolves from the DbLib's folder;
   all of this again after moving the whole output to another folder (and KiCad's library check on the moved project).
-* **Not checked:** nothing was opened in Altium Designer: not that it compiles the LibPkg, runs the script (written
-  from the documented scripting API and public scripts, never executed), or opens the relative DbLib. KiCad's PCM GUI
+* The package's script has run in Altium Designer 26.10.1: its `RebuildWithAltium` rebuilt all 8 test libraries
+  ([altium-native.md](altium-native.md#status)). **Not checked:** that Altium compiles the LibPkg or opens the relative
+  DbLib. KiCad's PCM GUI
   was not run (no display; the install was replayed from its source); in headless pcbnew `register_action` asserts
   `PgmOrNull()`, so the plugin showing in the menu is unverified; KiCad 8/9/10 not run (the optional CI `kicad` job
   now also runs these tests on KiCad 8).
@@ -361,7 +363,7 @@ one, keeps the script running, and Altium then runs no other script: "Another sc
 
 **How the script runs ecadlib.** No user text goes on a command line: each click makes `jobs\<id>\` next to the
 script and writes `request.ini` with `TIniFile` (action, mpn, manufacturer, project, config). It then calls
-`RunApplication('wscript.exe //B //NoLogo "<dir>\ecadlib_run.vbs" "<dir>\ecadlib_run.cmd" "<job>"')`; the .vbs runs
+`RunApplication('C:\Windows\System32\wscript.exe //B //NoLogo "<dir>\ecadlib_run.vbs" "<dir>\ecadlib_run.cmd" "<job>"')`; the .vbs runs
 `%SystemRoot%\System32\cmd.exe /s /c ""<runner>" "<job>""` with window style 0 (no console) and the .cmd, from its own folder and with
 `PYTHONSAFEPATH=1` (Python 3.11 and newer then imports nothing from the current folder), finds ecadlib (`command=` from the
 .ini via `command.txt`, else `ecadlib` on PATH, else `py -3 -m ecadlib`, else `python -m ecadlib`), runs
@@ -420,9 +422,10 @@ capacitor into a DbLib (UTF-16 result.ini, install= the .DbLib), holds NE555DR w
 .PrjPcb (1 line already in the DbLib table, 5 not; HTML report opened; offer to fill; fill: 6 held, offline), routes
 to Altium 365 when the rules say so (and says to set NEXAR_TOKEN when it is missing), and the queue action really
 starts `ecadlib ui` on a free port and opens `#libcard`.
-**Not checked:** nothing was run inside Altium Designer (none here, no Windows): not that Altium loads the script
-project, that `InputBox` / `GetRunningScriptProjectName` / `Sleep` / `Application.ProcessMessages` behave as in the
-public scripts that use them in the Altium version you have, that `RunApplication` starts `wscript.exe` with that
+These tests run nothing inside Altium Designer (none here, no Windows). The menu and its dialog have run there since
+(Altium Designer 26.10, above); what a person checks there by hand before a release is in the
+[checklist](altium-release-checklist.md). **Not checked by a test:** that Altium loads the script project, that
+`InputBox` / `GetRunningScriptProjectName` / `Sleep` / `Application.ProcessMessages` behave as in the public scripts that use them in the Altium version you have, that `RunApplication` starts `wscript.exe` with that
 command line, that the .DXPPrf imports (format copied from an Altium-saved file, never loaded), or that the DbLib
 reinstall shows new rows without restarting. `cmd.exe` and `wscript.exe` were not run; the .cmd and .vbs were checked
 as text and by re-implementing their quoting rules.

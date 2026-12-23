@@ -1046,6 +1046,28 @@ def _pin1_mark(p1, pads, box, c):
     return None
 
 
+def _two_ends(spec, pads):
+    """The pads 1 and 2 of a polarized land whose pins they are (an LED, a diode or a tantalum on the pads of its sheet's
+    table; mounting pads aside), or None. "polarized" is the read's word that pin 1 is the cathode or the +
+    (package_schema.json)."""
+    pins = sorted((p for p in pads if p["role"] in PIN_ROLES), key=lambda p: p["num"])
+    return pins if spec.get("polarized") is True and [p["num"] for p in pins] == ["1", "2"] and all(p["kind"] == "smd" for p in pins) else None
+
+
+def _polar_mark(one, two, box, c):
+    """The mark footprint_gen draws on a polarized two-pad part, for pads of any size on either axis: [(from, to)], a
+    bracket that closes at pad 1's end and is open at pad 2's. box: the body outline on silk, or None."""
+    rects = [(x1 - c, y1 - c, x2 + c, y2 + c) for x1, y1, x2, y2 in (pad_bbox(one), pad_bbox(two))]
+    out = [f(r[k] for r in rects + ([box] if box else [])) for k, f in enumerate((min, min, max, max))]
+    flat = abs(one["x"] - two["x"]) >= abs(one["y"] - two["y"])       # the line through the pads lies along x
+    ax, side = (0, 1) if flat else (1, 0)
+    near = 0 if (one["x"], one["y"])[ax] < (two["x"], two["y"])[ax] else 2
+    end, mid = out[ax + near], (two["x"], two["y"])[ax]
+    far = (max if near == 0 else min)([mid] + ([box[ax + 2 - near]] if box else []))
+    at = lambda a, b: (_r4(a), _r4(b)) if flat else (_r4(b), _r4(a))
+    return [(at(end, out[side]), at(end, out[side + 2])), (at(end, out[side]), at(far, out[side])), (at(end, out[side + 2]), at(far, out[side + 2]))]
+
+
 def _emit(spec, pads, body, rep, excess, extra_rects=(), keepouts=(), corner_mark=None, courtyard_union=True):
     """Common writer: fab (body + pin-1 chamfer), silk (body outline cut back from the pads + pin-1 mark),
     courtyard (union outline or rectangle), pads, keep-out zones. Returns kicad_mod text; fills rep."""
@@ -1078,7 +1100,16 @@ def _emit(spec, pads, body, rep, excess, extra_rects=(), keepouts=(), corner_mar
     attr = "through_hole" if any(p["kind"] == "thru_hole" and p["role"] in PIN_ROLES and not p.get("via") for p in pads) \
         else "smd"                                         # KiCad: THT shield / mounting pads alone don't make it THT
     density = rep["density"]
-    tags = " ".join(filter(None, [spec["package_type"], rep.get("ipc_family", ""), f"IPC-7351B density-{density}"]))
+    c = F.SILK_PAD_CLEAR + F.SILK_W / 2
+    holes = [dict(p, shape="circle", w=p["drill"][0], h=p["drill"][1]) for p in pads if p["kind"] == "np_thru_hole"]
+    o = F.SILK_FAB_OFFSET
+    silk_box = (body[0] - o, body[1] - o, body[2] + o, body[3] + o) if body else None
+    ends = _two_ends(spec, pads)                           # (the tag says that the land is marked: footprint_rules)
+    other = [p for p in copper if p["num"] not in ("1", "2")] + holes
+    mark = [_clip_any(a, b, other, c) for a, b in _polar_mark(*ends, silk_box, c)] if ends else []
+    if ends and len(mark[0]) != 1:                         # (a mounting pad stands where the bracket closes)
+        ends = None
+    tags = " ".join(filter(None, [spec["package_type"], rep.get("ipc_family", ""), "polarized" if ends else "", f"IPC-7351B density-{density}"]))
     top, bot = bb[1], bb[3]
     out = [f'(footprint {_q(spec["name"])} (version 20221018) (generator "ecadlib_footprint_gen")',
            '  (layer "F.Cu")',
@@ -1105,19 +1136,16 @@ def _emit(spec, pads, body, rep, excess, extra_rects=(), keepouts=(), corner_mar
             pts += [(corners[i][0] + d1[0] * ch, corners[i][1] + d1[1] * ch), (corners[i][0] + d2[0] * ch, corners[i][1] + d2[1] * ch)]
         out.append(F.poly([(_r4(x), _r4(y)) for x, y in pts], "F.Fab", F.FAB_W))
     # ---- silk: body outline pushed out 0.11 mm, cut back from every pad (and hole) by 0.2 mm + half the line
-    c = F.SILK_PAD_CLEAR + F.SILK_W / 2
-    silk_box = None
-    if body:
-        o = F.SILK_FAB_OFFSET
-        silk_box = (body[0] - o, body[1] - o, body[2] + o, body[3] + o)
+    if body and not ends:
         sb = silk_box
         box = [((sb[0], sb[1]), (sb[2], sb[1])), ((sb[2], sb[1]), (sb[2], sb[3])), ((sb[2], sb[3]), (sb[0], sb[3])), ((sb[0], sb[3]), (sb[0], sb[1]))]
-        holes = [dict(p, shape="circle", w=p["drill"][0], h=p["drill"][1]) for p in pads if p["kind"] == "np_thru_hole"]
         for a, b in box:
             for s, e in _clip_any(a, b, copper + holes, c):
                 out.append(F.line(s[0], s[1], e[0], e[1], "F.SilkS", F.SILK_W))
     if corner_mark is not None:                             # BGA: KiCad-style triangle outside the A1 corner of the silk
         out.append(F.poly(corner_mark, "F.SilkS", F.SILK_W, fill="solid"))
+    elif ends:
+        out += [F.line(a[0], a[1], b[0], b[1], "F.SilkS", F.SILK_W) for part in mark for a, b in part]
     else:
         tri = _pin1_mark(p1, copper, silk_box, c)
         if tri:

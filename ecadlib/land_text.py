@@ -1131,13 +1131,16 @@ def check(pages, spec, part=None, shapes=None, values=(), pictures=None):
     lands = {tuple(sorted((r, n[0]) for r, n in d["sizes"].items())) for _, _, d in read if d.get("sizes")}
     if len(lands) > 1:                                # (two drawings that differ in a number with no decimal point)
         return {"status": "unchecked", "why": two.format(len(lands))}
-    why, off = None, False
+    said = []
     for pg, title, drawing in read:
         v = check_drawing(in_mm(pages, pg, title, drawing), pads)
         if v["status"] == "agreed":
             return dict(v, page=pg)
-        why, off = why or v["why"], off or v.get("contradicts", False)
-    return {"status": "unchecked", "why": why, **({"contradicts": True} if off else {})}
+        said.append(v)
+    # none agrees. only: every land drawing there is dimensions another land than the read's (librarian.read_confirmed
+    # holds the read's pads); with a drawing among them that is a picture, that one may be the part's (3404.0010.11)
+    off = [v.get("contradicts", False) for v in said]
+    return {"status": "unchecked", "why": said[0]["why"], **({"contradicts": True} if any(off) else {}), **({"only": True} if all(off) else {})}
 
 
 def placed_runs(pdf_bytes, limit=80):

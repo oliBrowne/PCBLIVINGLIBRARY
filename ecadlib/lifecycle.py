@@ -79,7 +79,7 @@ def _pick(items, part, mpn_of, mfr_of, own_only=False):
     MPN from two other makers says nothing about this maker's part (LM358 from TI, onsemi and ST have their own
     lifecycles), so the source reports "not found" rather than another maker's status.
     own_only (the part search, part_lookup): one other maker's listing is not picked either, as its package text
-    becomes the part's land with no person looking (onsemi's SS34 is SMC, Vishay's is SMA; 2026-11-23 review 1.11).
+    becomes the part's land with no person looking (onsemi's SS34 is SMC, MDD's is SMA; 2026-11-23 review 1.11).
     The lifecycle report keeps taking it: combine() marks such a status not firm (_other_maker)."""
     exact = [i for i in items if isinstance(i, dict) and same_mpn(mpn_of(i), part["mpn"])]
     if not exact:

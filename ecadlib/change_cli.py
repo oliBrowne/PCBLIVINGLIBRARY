@@ -35,7 +35,7 @@ from pathlib import Path
 
 from . import change_diff as CD, change_gate as CG, fingerprint as FP, ledger as LG, term as TM
 from .holds import CHANGE_HOLD
-from .cliutil import part_cmd, shell_word as q   # a folder with a space, SM04B-SRSS-TB(LF)(SN): one word each
+from .cliutil import bad_json, part_cmd, shell_word as q   # a folder with a space, SM04B-SRSS-TB(LF)(SN): one word each
 
 
 def _plan_path(p):
@@ -54,6 +54,11 @@ def _load(plan):
     """-> (plan.json path, the plan's items + the kicad_import parts no plan item uses: CG.library_items)"""
     plan = _plan_path(plan)
     if _is_library(plan):
+        if plan.is_file():                     # a cut plan.json is no plan of no parts (audit 2026-12-21, X15)
+            try:
+                json.loads(plan.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as e:
+                raise CG.ChangeError(*bad_json(e, plan)) from e
         items, extra = CG.library_items(plan.parent)
         return plan, items + extra
     raise CG.ChangeError(f"{plan}: no plan.json (give the library's plan.json or its folder, or a kicad_import "
@@ -130,6 +135,8 @@ def _counts(c):
 def cmd_status(a):
     folder = CG.lib_folder(_plan_path(a.plan))
     lg = LG.Ledger(folder)
+    if _plan_path(a.plan).is_file() or not lg.exists():    # a plan that is cut or not there: no "no held changes"
+        _load(a.plan)
     props = lg.proposals()
     pol = CG.policy(None, folder)
     if a.json:
@@ -185,7 +192,7 @@ def cmd_show(a):
         print(json.dumps({"part": a.part, "head": head and {k: head.get(k) for k in ("revision", "at", "by", "decision", "eid",
                                                                                      "gid", "digest")},
                           "proposal": prop and {**{k: prop.get(k) for k in ("base", "writer", "by", "at", "changes", "classes",
-                                                                            "why", "approvals", "used_in", "rejected", "refused",
+                                                                            "why", "approvals", "used_in", "rejected", "refused", "asked",
                                                                             "digest", "twin", "revert_to")},
                                                 "review_digest": _review(lg, prop)},
                           "used_in": [{"project": p, "revision": r} for p, r, _ in LG.used_in(plan.parent, a.part)]},
@@ -218,8 +225,10 @@ def cmd_show(a):
         print(f"rejected before by {prop['rejected'].get('by')}: {prop['rejected'].get('reason') or ''}")
     if prop.get("refused"):
         print(f"approval by {prop['refused'].get('by')} refused: {prop['refused'].get('reason')}")
-    plan = _shown(plan)
     group = _group(lg, a.part)
+    for m in CG.asked_with(group, a.part):
+        print(f"approving it also answers what the release check asks: {m}")
+    plan = _shown(plan)
     if len(group) > 1:
         print(f"decided together with {', '.join(p['part'] for p in group if p['part'] != a.part)} (they share a file)")
     digest = CG.review_digest(lg, a.part, group)
@@ -369,7 +378,7 @@ def _approve(plan, parts, who, comment, role, digests):
         g = _group(lg, p)
         seen |= {x["part"] for x in g}
         groups.append((p, g))
-    out = []
+    out, looks = [], {}
     for asked, g in groups:
         for prop in g:
             head = lg.head(prop["part"])
@@ -425,12 +434,49 @@ def _approve(plan, parts, who, comment, role, digests):
         said = comment or next((a["comment"] for p in g for a in p.get("approvals") or [] if a.get("comment")), "")
         rows = _apply_group(plan, items, g, who, said, lg, people if first is not None else people + [who])
         for r in rows:
-            w = [x for x in warnings if x["part"] == r["part"]]
+            w = [x["text"] for x in warnings if x["part"] == r["part"]]
+            prop = next(p for p in g if p["part"] == r["part"])
+            if CG.asked_of(prop):
+                looks[r["part"]] = dict(prop["asked"], comment=said)
+                w.append(f"{r['part']}: this approval also answers what the release check asked: " + "; ".join(CG.asked_of(prop)))
             if w:
-                r["warning"] = w[0]["text"]
+                r["warning"] = "; ".join(w)
         out += rows
     _save(plan, items)
+    if looks and plan.is_file():
+        _answer_looks(plan, looks, who)
     return out
+
+
+def _answer_looks(plan, looks, who):
+    """A person's own footprint that the BOM line contradicts waits as a held change with what the release check asks of
+    it (change_gate: `asked`), shown with the change. The approval answers that: kept as a release anyway of exactly
+    these looks, by this person, in the plan and in the build record. Without it the next librarian run asked them
+    again and held the part just approved (audit 2026-12-21). looks: {part: asked, with the comment}. Call under the
+    library's lock."""
+    import datetime
+    from . import approvals as AP, release_check as RC
+    from .fsutil import build_record, write_text_atomic
+    from .librarian import _decisions_lock
+    state_f = plan.parent / "librarian_state.json"
+    state = build_record(plan.parent) if state_f.exists() else {}
+    for part, r in looks.items():
+        if isinstance(state.get(part), dict):               # what is asked of the approved land, not of the one before
+            state[part].update(verify=list(r["verify"]), rerun_clashes=list(r["rerun_clashes"]))
+    if state:
+        write_text_atomic(state_f, json.dumps(state, indent=2))
+    with _decisions_lock(plan):                # (a decision is written into the plan as it is now, like the others')
+        items = json.loads(plan.read_text(encoding="utf-8"))
+        for it in items:
+            r = looks.get(it.get("name")) if isinstance(it, dict) else None
+            if r is None:
+                continue
+            it["verify"] = list(r["verify"])
+            it["allow"] = {"by": "part approve", "date": datetime.date.today().isoformat(), "failures": list(r["looks"])}
+            AP.stamp_allow([it], {it["name"]}, who)
+            RC.record_allow([it], plan.parent, {it["name"]}, who, r["comment"] or "approved with the change", via="part approve")
+            RC.apply([it], plan.parent)
+        write_text_atomic(plan, json.dumps(items, indent=2))
 
 
 def _step_backup(file_sets, folder):
@@ -505,7 +551,7 @@ def _put_proposed(plan, items, group, lg, who=""):
     for p in group:
         lg.restore_files(p["files"], folder)
         if p["part"] in byname:
-            LG.apply_content(byname[p["part"]], p["item"])
+            LG.put_back(byname[p["part"]], p)
         if p.get("manifest"):                  # a held upstream reconversion: the manifest now records it
             from . import upstream as U
             mp = folder / p["manifest"]["path"]
@@ -528,7 +574,7 @@ def _put_proposed(plan, items, group, lg, who=""):
                 continue
             lg.restore_files(h.get("files"), folder)
             if p["part"] in byname:
-                LG.apply_content(byname[p["part"]], h.get("item") or {})
+                LG.put_back(byname[p["part"]], h)
         _step_restore(backup, heads.values(), folder)
         RC.apply(checked, folder)
         for p in group:
@@ -592,7 +638,7 @@ def reject(plan, parts, who=None, comment=""):
 
 
 def _reject(plan, parts, who, comment):
-    from . import approvals as AP
+    from . import approvals as AP, release_check as RC
     plan, items = _load(plan)
     lg = LG.Ledger(plan.parent)
     who = who or AP.identity(None, cwd=plan.parent)
@@ -610,7 +656,11 @@ def _reject(plan, parts, who, comment):
             it = next((i for i in items if i["name"] == prop["part"]), None)
             if it is not None:
                 it.pop("change", None)
-            out.append({"part": prop["part"], "result": "rejected"})
+                if prop.get("edited") and not it.get("_manifest"):     # the corrected BOM line held it (RC.change_hold)
+                    RC.apply([it], plan.parent)
+            out.append({"part": prop["part"], "result": "rejected",
+                        **({"kept": f"released r{prop['base']} stays this part, also for the changed BOM line "
+                                    f"({prop['edited']})"} if prop.get("edited") else {})})
     _save(plan, items)
     return out
 
@@ -644,12 +694,12 @@ def _revert(plan, spec, who, comment):
     old_fp = lg.fingerprint(head)
     backup = _step_backup([target.get("files")], folder)
     lg.restore_files(target["files"], folder)
-    LG.apply_content(it, target.get("item") or {})
+    LG.put_back(it, target)
     written = {str((folder / r["path"]).resolve()) for r in (target.get("files") or {}).values()}
     others = [i for i in items if i is not it and {str((folder / p).resolve()) for p in LG.item_files(i).values()} & written]
     group = [it] + others
     checked = [x for x in group if not x.get("_manifest")]
-    RC.apply(checked, folder)
+    RC.apply(checked, folder, revert=part)
     bad = [x for x in checked if x.get("status") == "held"]
 
     def put_back():
@@ -657,16 +707,16 @@ def _revert(plan, spec, who, comment):
             h = lg.head(x["name"])
             if h:
                 lg.restore_files(h.get("files"), folder)
-                LG.apply_content(x, h.get("item") or {})
+                LG.put_back(x, h)
         _step_restore(backup, [lg.head(x["name"]) for x in group], folder)
         RC.apply(checked, folder)
 
     if bad:                                    # like an approval: a version that fails the release check is not released
+        why = "; ".join(f"{x['name']}: {', '.join(x.get('hold_reasons') or [])}" for x in bad)    # (its reasons, not the head's)
         put_back()
         _save(plan, items)
-        raise CG.ChangeError(f"{part}: not reverted: r{target['revision']} fails the release check now ("
-                             + "; ".join(f"{x['name']}: {', '.join(x.get('hold_reasons') or [])}" for x in bad)
-                             + "); the released version stays")
+        raise CG.ChangeError(f"{part}: not reverted: r{target['revision']} fails the release check now ({why}); the released "
+                             "version stays")
     g = CG.Guard(folder, "revert", user=who, chosen_by=who)
     todo = []
     for x in group:
@@ -954,6 +1004,8 @@ def main(argv=None):
             print(f"  warning: {r['warning']}")
         if r.get("dropped"):
             print(f"  note: {r['dropped']} (superseded in the ledger)")
+        if r.get("kept"):
+            print(f"  note: {r['kept']}")
         if r.get("result") == "adopted":
             print(f"    signed as {r['by']}; {r['compared']}" + ("" if r["changes"] else ": no difference"))
         elif r.get("result") == "refused":            # adopt --all: left as it is

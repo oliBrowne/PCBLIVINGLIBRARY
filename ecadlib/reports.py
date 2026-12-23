@@ -126,6 +126,11 @@ def review_doc(items, bom=""):
         lead.append(f"{M.plural(len(changed), 'change')} to released parts {'waits' if len(changed) == 1 else 'wait'} for a person ({', '.join(changed[:5])}"
                     f"{' ...' if len(changed) > 5 else ''}); the released versions are kept. `ecadlib part status plan.json` "
                     "shows them.")
+    from .librarian import LCSC_UNREAD
+    quiet = sum(any(LCSC_UNREAD in n for n in (it.get("librarian") or {}).get("notes") or []) for it in items)
+    if quiet:                                 # (librarian.lcsc_silence)
+        lead.append(f"The BOM's LCSC numbers were not compared with their lines ({M.plural(quiet, 'part')}): no part search "
+                    "answered. Run again when you are online to compare them.")
     lead = [x for x in lead if x]
     nxt = []
     if held:
@@ -321,11 +326,15 @@ def to_html(doc):
 
 def write_review_files(items, out, bom="", details=(), fallbacks=()):
     """<out>/review.md and <out>/review.html from the plan items; details: Markdown lines for the Details section;
-    fallbacks: settings that failed and fell back to a default during the run (ecadlib.fallbacks), said first."""
+    fallbacks: settings that failed and fell back to a default during the run, and distributors that rejected the key
+    (ecadlib.fallbacks), said first."""
     doc = review_doc(items, bom)
+    at = 1 if doc["lead"] else 0
+    doc["lead"][at:at] = [f"**Warning:** {f}." for f in fallbacks if "`ecadlib keys " in f]
+    fallbacks = [f for f in fallbacks if "`ecadlib keys " not in f]
     if fallbacks:
         n = len(fallbacks)
-        doc["lead"].insert(1 if doc["lead"] else 0, f"**Warning: {n} {'setting' if n == 1 else 'settings'} fell back to a "
+        doc["lead"].insert(at, f"**Warning: {n} {'setting' if n == 1 else 'settings'} fell back to a "
                            "default during this run**, so the result may not follow your ecadlib.toml. See \"Settings "
                            "that fell back to a default\" in Details.")
         details = ["### Settings that fell back to a default", ""] + [f"- {f}" for f in fallbacks] + [""] + list(details)

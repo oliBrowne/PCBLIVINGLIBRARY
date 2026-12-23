@@ -109,6 +109,7 @@ def test_sec22_a_bom_the_librarian_never_checked_is_not_pushed(tmp_path, monkeyp
     assert r["isError"] and "the librarian has not run for it" in r["content"][0]["text"], r    # an assistant's too
     assert "exist" not in next(t for t in M.TOOLS if t["name"] == "altium365_plan")["description"]    # (nor promised one)
     assert not _Nexar.made and not list((ws.root / "altium365").glob("*"))
+    assert "exist" not in next(t for t in M.TOOLS if t["name"] == "altium365_plan")["description"]
 
     _quiet(ws.librarian_run, bom, ["standard"])                # checked now: the released part goes, the held one stays
     assert {i["name"]: i["status"] for i in ws.altium365_plan(bom)["items"]} == {RELEASED: "ready", HOLDS: "held"}

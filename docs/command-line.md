@@ -1,6 +1,6 @@
 # Command line, setup and integrations
 
-First run, CLI conveniences, the Windows installer and setup page, notifications and plugins, and the shared voice.
+First run, CLI conveniences, the Windows installer and setup page, plugins, and the shared voice.
 
 On this page:
 
@@ -47,7 +47,10 @@ writes nothing.
   parse (`tests/test_firstrun.py` walks the whole argparse tree and parses every example). Same names for the same
   things: `--lib`, `--workspace`, `-o/--out`, `--json`, `--dry-run`, `--offline`. `librarian` and `kicad-export` gained
   `--json`; `librarian` prints progress lines (BOM read, KiCad index build, `[n/N] part`) and `kicad-export` ends with a
-  line saying what was written where.
+  line saying what was written where. `librarian` and `triage` say in one line which column of the BOM was read as what,
+  which of designator, value, part number and footprint has no column, and which columns with text in them only the checks look at:
+  `BOM: columns read: designator from Ref, value from Comment; no part number column; used for checks only: PartNo (name one in
+  [bom.columns] of ecadlib.toml to have it read)`.
 * **Failure paths** (one line plus `hint:`, exit 2, before anything is written): a `--lib` folder that does not exist
   (also from `ECADLIB_LIB` or `[setup]`), an output that cannot be written (`-o` under a file, or a folder you cannot
   write to), a BOM with no recognised columns (names the columns to use and the `[bom.columns]` fix), an empty BOM or
@@ -141,8 +144,9 @@ For people who are used to installers, not terminals. The guide for them is `doc
   the key (a free request for the provider's model list). It finds Altium Designer and KiCad (`detect.py`) and asks
   for the tool, the workspace and your library folders. Saving writes `<workspace>/ecadlib.toml` through `ecadlib
   init`'s own code, so it learns your naming from your libraries. **Add to Altium** writes the menu script project
-  ([Altium and KiCad plugins](altium.md#plugging-into-the-tools-kicad_pcmpy-and-altium_pkgpy)) and sets it to run this ecadlib. One step inside Altium is left (Install from file...), because Altium
-  keeps its list of script projects to itself. **Add to KiCad** copies the action plugin into each KiCad's
+  ([Altium and KiCad plugins](altium.md#plugging-into-the-tools-kicad_pcmpy-and-altium_pkgpy)), sets it to run this
+  ecadlib and, on Windows with Altium closed, puts the ecadlib menu into Altium's own menu bar (a backup of Altium's
+  menu file is kept beside it). When that does not work, the page says what to do next. **Add to KiCad** copies the action plugin into each KiCad's
   `scripting/plugins` folder, with this ecadlib's command next to it, so no PATH change is needed. Options:
   `--workspace W`, `--port N` (default 8765), `--no-browser` (do not open the browser).
 * **`ecadlib nexar signin|status|signout`** (`nexar_signin.py`): sign in to Altium 365 once with your own free Nexar

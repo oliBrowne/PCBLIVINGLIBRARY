@@ -13,9 +13,9 @@ def _read(tmp_path, text):
 
 @lite
 def test_a_value_in_the_mpn_column_does_not_hide_a_part_number_in_another_column(tmp_path):
-    # review 2026-11-25 F1: 'PART' holds the value, the real part (a tantalum) sits in an unread column. Before #300 the
+    # review 2026-11-25 F1: 'MPN' holds the value, the real part (a tantalum) sits in an unread column. Before #300 the
     # value stayed as the MPN (held); after it the line had no MPN and was released as a plain ceramic chip
-    for head, mpn in [("PART,MAN PART NUMBER", "TAJA106K016RNJ"), ("Part,Vendor Part", "T491A106K016AT"),
+    for head, mpn in [("MPN,MAN PART NUMBER", "TAJA106K016RNJ"), ("Part,Vendor Part", "T491A106K016AT"),
                       ("PART,Order Code", "TAJA106K016RNJ")]:
         lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,{head},Manufacturer\nC1,1,10uF,1206,10uF,{mpn},AVX\n")
         assert len(lines) == 1 and lines[0].get("bom_hold"), (head, lines)
@@ -56,9 +56,13 @@ def test_the_second_mpn_takes_its_own_maker(tmp_path):
 
 @lite
 def test_package_height_and_rating_columns_hold_nothing(tmp_path):
-    lines = _read(tmp_path, "Designator,Qty,Value,Footprint,PART,Package,Height,Rating,Supplier Part Number\n"
-                            "C1,1,4.7uF,0603,4.7uF,C_0603_1608Metric,0.85mm,10uF/16V,490-1234-1-ND\n")
+    head = "Designator,Qty,Value,Footprint,PART,Package,Height,Rating,Supplier Part Number\n"
+    line = "C1,1,4.7uF,0603,4.7uF,C_0603_1608Metric,0.85mm,{},490-1234-1-ND\n"
+    lines = _read(tmp_path, head + line.format("4.7uF/16V"))
     assert not lines[0].get("bom_hold"), lines
     lines = _read(tmp_path, "Designator,Qty,Value,Footprint,PART,Info,Info,Info\n"      # (review 2026-12-06, round 2:)
-                            "C1,1,4.7uF,0603,4.7uF,C_0603_1608Metric,0.85mm,10uF/16V\n")  # the same cells under a
+                            "C1,1,4.7uF,0603,4.7uF,C_0603_1608Metric,0.85mm,4.7uF/16V\n")  # the same cells under a
     assert not lines[0].get("bom_hold"), lines                                           # header that says nothing
+    # (audit 2026-12-22: until then this test had 10uF/16V there and wanted no hold: two values on one line)
+    hold = _read(tmp_path, head + line.format("10uF/16V"))[0].get("bom_hold") or ""
+    assert "'Value' says '4.7uF' and 'Rating' says '10uF/16V'" in hold, hold

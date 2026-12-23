@@ -3,8 +3,8 @@
 Where a setting or helper fails and ecadlib keeps going with a default (a model setting that does not resolve, a
 house-style parameter name that does not load), the handler calls `note()`. The warning goes to stderr at once and
 is kept until the next review: the librarian's review.md / review.html lead with it ("Settings that fell back to a
-default"). Handlers that only affect how something is shown, or that record the failure in the part's own report,
-do not need this."""
+default"). A distributor that rejects the user's key is said the same way. Handlers that only affect how something is
+shown, or that record the failure in the part's own report, do not need this."""
 import sys
 import threading
 

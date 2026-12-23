@@ -78,7 +78,7 @@ def test_easyeda_is_not_asked_to_build_a_part_the_others_built():
 
 def test_a_wrong_lcsc_number_is_still_said_once_when_others_build_the_part():
     # the BOM's LCSC number is another part: said (fix the BOM) even though EasyEDA is never asked to build
-    it, calls = _run("U1,1,OTHERPART,SOIC-8_3.9x4.9mm_P1.27mm,ACME,OTHERPART,C3003,Test regulator,",
+    it, calls = _run("U1,1,OTHERPART1,SOIC-8_3.9x4.9mm_P1.27mm,ACME,OTHERPART1,C3003,Test regulator,",
                      ["easyeda", "standard"])
     said = [r for r in it["librarian"]["review"] if "LCSC C3003 is TPS1234DSGR" in r]
     assert len(said) == 1, it["librarian"]["review"]
