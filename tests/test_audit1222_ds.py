@@ -30,7 +30,7 @@ DOUBTS = {
                 "Terminal functions were guessed.", "Lead functions assumed from the block diagram.", "Terminal names could not be read and were guessed.",
                 "The leads are numbered by assumption.", "The lead numbers were guessed from a similar part.", "The terminals are assumed to be of the QFN-16 variant.",
                 "Exposed pad assumed to be pin 9 (GND).", "Took the thermal pad size from a similar package.", "The wide body land was guessed.", "The terminals were guessed.",
-                "I eyeballed the exposed pad.", "The thermal pad is assumed.", "No land pattern in the sheet; derived pads from lead dimensions."),
+                "I eyeballed the exposed pad.", "I picked the wide one because the part number says nothing.", "The thermal pad is assumed.", "No land pattern in the sheet; derived pads from lead dimensions."),
     "pads": ("The pad sizes are not readable in the drawing and were estimated from the terminal sizes.",
              "The land dimensions could not be read and were estimated from the body size.", "Pad width approximated from the figure's scale.",
              "Lead width assumed 0.4 mm.", "The exposed pad size was scaled from the drawing.", "I eyeballed the pads.",
@@ -39,7 +39,7 @@ DOUBTS = {
              "Pin 1 is not marked on the drawing; its position is assumed.", "Pins 1 to 8 are listed. They are taken counter-clockwise, assumed."),
     "any": ("my best guess", "value from memory", "not readable", "The dimension 5.8 may be 5.6; scan is poor.", "Dimensions are approximate.",
             "The RGE drawing is missing; I used the RHB drawing instead.", "Could be either RGE or RHB, picked RGE.", "The title reads XYZ501; treated as equivalent.",
-            "Used JEDEC MO-153 values in place of the missing outline.", "Table and figure disagree; went with the table.")}
+            "Used JEDEC MO-153 values in place of the missing outline.", "The size may be off.", "Table and figure disagree; went with the table.")}
 FINE = ("3D height not given", "pin 5 is not connected", "the tolerance is estimated by the maker at 5 %", "land pattern taken from page 12",
         "converted from inches", "dimensions for the 8-pin variant on page 14 were not used",
         "The SOIC outline on page 4 is a different package and was not used.", "Pin numbers are left out rather than guessed.",
@@ -53,7 +53,9 @@ FINE = ("3D height not given", "pin 5 is not connected", "the tolerance is estim
         "Dimensions are left empty rather than taken from a generic SOIC-8.", "Pin 2 of the XYZ500 is the active-low RESET output.",
         "One large ground pad should be used in lieu of two separate pads.", "polarity must come from another source.",
         "Only the nominal values are given because no min or max is printed.", "Values are nominal, computed from min and max as printed.",
-        "Through-hole outline (XYZ500, not the XYZ500A surface-mount variant) is on page 13.")
+        "Through-hole outline (XYZ500, not the XYZ500A surface-mount variant) is on page 13.",
+        "VREF may be 2.5 V.", "Pin 4 may be 3.3 V or 5 V.", "Bottom view; I rotated it to top view.", "Supply may be off when the input is high.",
+        "I picked the DBV column because the part number ends in DBV.")
 
 
 def test_a_sentence_that_doubts_the_part_its_package_pins_or_pads_is_told_from_a_harmless_note():
@@ -95,12 +97,27 @@ def test_doubted_pads_hold_only_the_pads_that_are_built(tmp_path):
 
 
 def test_a_notes_part_number_may_leave_out_its_ordering_letters():
-    for part, said in (("TPS70345PWP", "TPS70345"), ("MC74HC595ADR2G", "MC74HC595A"), ("SN65HVD230DR", "SN65HVD230"), ("LM358-N", "LM358")):
-        short = DR._short_forms(part)
-        assert short[0] == part and (said in short or part == "MC74HC595ADR2G" and "MC74HC595" in short), (part, short)
-        assert DR.read_doubt(f"This sheet covers another one, not the {short[-1]}.", part)[0] == "part", (part, short)
-    assert DR._short_forms("STM32F103C8T6") == ["STM32F103C8T6", "STM32F103C8", "STM32F103"] and DR._short_forms("BC847") == ["BC847"]
-    assert DR._short_forms("") == [] and DR._short_forms(None) == []
+    about = lambda note, part: [a for a, _ in DR.read_doubts([note], [], part)]
+    for part, said in (("TPS70345PWP", "TPS70345"), ("TPS70345PWP", "TPS70345PW"), ("MC74HC595ADR2G", "MC74HC595A"), ("SN65HVD230DR", "SN65HVD230"),
+                       ("STM32F103C8T6", "STM32F103"), ("STM32F103C8T6", "STM32F103C8"), ("LM358-N", "LM358"), ("MCP6001RT-E/OT", "MCP6001R")):
+        for note in (f"This sheet covers another one, not the {said}.", f"I could not find {said} in the ordering table.", f"{said} is not mentioned in this sheet."):
+            assert about(note, part) == ["part"], (part, note)
+    assert about("BC84 is not mentioned in this sheet.", "BC847") == [] and about("XYZ500 is not mentioned in this sheet.", None) == []
+
+
+@lite
+def test_a_shorter_number_may_be_another_part_and_clears_no_doubt(tmp_path):
+    # the MCP6001R has its supply pins the other way round than the MCP6001: letters behind the figures can be a version (review 12-23)
+    from tests import test_hold_matrix as HM
+    for part, sister in (("MCP6001RT-E/OT", "MCP6001"), ("TL431A", "TL431"), ("LM2904B", "LM2904"), ("ULN2003V12", "ULN2003"), ("TPS2553DRV-1", "TPS2553")):
+        for note in (f"The pinout is that of the {sister}.", f"This appears to be the datasheet of the {sister}."):
+            assert [a for a, _ in DR.read_doubts([note], [], part)] == ["part"], (part, note)
+        assert "package" in [a for a, _ in DR.read_doubts([f"Pin 1 taken from the {sister}, assumed."], [], part)], part
+        assert DR.read_doubts([f"The pinout is that of the {part}."], [], part) == []
+    own = {"bom": {"MPN": "XAM8002R", "Value": "XAM8002R"}, "pdf": HM.sheet("XAM8002R", HM.AMP, "D0008A")}
+    for note, status in (("", "ready"), ("The pinout is that of the XAM8002.", "held"), ("VREF may be 2.5 V.", "ready"), ("Bottom view; I rotated it to top view.", "ready")):
+        item, _ = HM.run(HM.merge(HM.SOIC, {**own, "read": {"notes": [note] if note else []}}))
+        assert item["status"] == status, (note, item.get("hold_reasons"))
 
 
 def test_a_name_with_two_counts_has_the_leads_of_the_first_and_the_body_of_the_second():
@@ -112,6 +129,11 @@ def test_a_name_with_two_counts_has_the_leads_of_the_first_and_the_body_of_the_s
     assert fits("SOIC-14-16") == [True] and fits("SOIC-14-16", body=[3.9, 8.65]) == [False] and fits("SOIC-14") == [False]
     assert fits("SOIC-14", body=[3.9, 8.65]) == [True] and fits("SOIC-14-16", pins=16) == [False]
     assert fits("SOIC-14-150mil", body=[3.9, 8.65]) == [True] and fits("SOIC-14-1", body=[3.9, 8.65]) == [True]
+    # the same line's Description says "SOIC-16": those are the places, when another of its cells gives both counts
+    clash = lambda *cells, **k: L._read_clash(dict(read, **k), [(f"BOM {i}", c) for i, c in enumerate(cells)], {}, False, "ic")
+    assert clash("SOIC-14-16", "LLC controller, SOIC-16") is None and clash("SOIC-16", "SOIC-14-16") is None
+    assert "names a 16-pin SO outline" in clash("LLC controller, SOIC-16") and "16-pin" in clash("SOIC-14", "SOIC-16", body=[3.9, 8.65])
+    assert "16-pin TSSOP" in clash("SOIC-14-16", "TSSOP-16") and clash("SOIC-14-16", "SOIC-16", body=[3.9, 8.65]) and clash("SOIC-14-16", "SOIC-16", pins=16)
 
 
 def test_every_doubt_of_a_note_is_heard_not_only_the_first():
