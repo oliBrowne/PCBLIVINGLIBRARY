@@ -74,6 +74,7 @@ def witness(cc, contacts=False):
     numbers  KiCad's land named after this part's series has the same number at every pad, or (contacts:
              librarian.two_contacts) joins a switch's nameless pins into the same two contacts
     pegs     that land has the same locating holes at the same places (librarian.pegs_alike)
+             (both only of a land that has the housing where the read has it, too: librarian.housing_same)
     row      the maker's land table, in the row that the ordering line with this whole part number names (land_text.table_row)
 
     Never proof by itself: `judge_read` takes it only for the one thing the look at the drawing left open."""
@@ -81,7 +82,7 @@ def witness(cc, contacts=False):
     for c in (cc or {}).get("checks") or ():
         if c.get("status") != "agreed":
             continue
-        if c.get("source") == "kicad land" and "(named after the MPN's series)" in str(c.get("against")):
+        if c.get("source") == "kicad land" and c.get("housed") and "(named after the MPN's series)" in str(c.get("against")):
             if contacts or not c.get("joins"):
                 out["numbers"] = c["against"]
             if c.get("pegs"):

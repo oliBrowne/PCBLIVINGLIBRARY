@@ -113,14 +113,14 @@ def _arc_extent(s, m, e):
     return pts
 
 
-def courtyard_bbox(mod_tree):
-    """Bounding box of the F.CrtYd graphics: lines, rectangles, polygons (arc segments too), circles and arcs (their
+def courtyard_bbox(mod_tree, layer="F.CrtYd"):
+    """Bounding box of the F.CrtYd graphics (or another layer's): lines, rectangles, polygons (arc segments too), circles and arcs (their
     true extent)."""
     xs, ys = [], []
     add = lambda p: (xs.append(float(p[0])), ys.append(float(p[1])))
     for kind in ("fp_line", "fp_rect", "fp_poly", "fp_circle", "fp_arc"):
         for g in find(mod_tree, kind):
-            if (first(g, "layer") or [None, None])[1] != "F.CrtYd":
+            if (first(g, "layer") or [None, None])[1] != layer:
                 continue
             pt = lambda k: (float(first(g, k)[1]), float(first(g, k)[2])) if first(g, k) else None
             if kind == "fp_circle" and pt("center") and pt("end"):

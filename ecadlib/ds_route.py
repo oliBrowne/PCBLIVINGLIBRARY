@@ -1638,11 +1638,11 @@ def pad_copper_only(u, drill=None):
 
 # the label of a pad given on its own, when it prints that pad's hole: its number or a count, "hole", "drill" or a diameter
 # sign, one value, its tolerance (640456-2 "dia .040 +.010/-.000", UE27AC54100 "PIN #1, hole phi0.92 +/-0.08"). A bare
-# number, a post's or a lead's size and a second size are no such label.
+# number, a post's or a lead's size ("pin 1 dia .040", with no word of a hole) and a second size are no such label.
 _LABEL_NUM = r"(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)"
 _LABEL_DIA = r"(?:\u03c6|\u00d8|\u2300|\u00f8|phi|dia(?:meter|\.)?)"
 HOLE_LABEL = re.compile(
-    r"\s*(?:(?:pin|post|circuit|contact|no\.?)\s*#?\s*[0-9]+\s*[,:;]?\s+)?(?:[0-9]+\s*[x\u00d7]\s*)?"
+    r"\s*(?:(?:pin|post|circuit|contact|no\.?)\s*#?\s*[0-9]+\s*[,:;]?\s+(?=.*(?:hole|drill)))?(?:[0-9]+\s*[x\u00d7]\s*)?"
     r"(?:(?:(?:mounting |mtg\.? |pcb |pc board |board )?(?:hole|drill)s?[ ,:]*)(?:" + _LABEL_DIA + r"\s*)?|" + _LABEL_DIA + r"\s*)"
     r"(?P<v>" + _LABEL_NUM + r")\s*(?:mm|in\.?|\")?\s*(?:(?:\u00b1|\+/-|\+)\s*" + _LABEL_NUM + r"(?:\s*/\s*-?\s*" + _LABEL_NUM + r")?)?"
     r"\s*(?:mm|in\.?|\")?\s*(?:dia\.?|holes?|typ\.?)?\s*", re.I)

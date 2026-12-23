@@ -19,7 +19,8 @@ CASE = re.compile(r"\b(?:SO[DT]-?\s?\d+\w*(?:-\d+\w*)?|SC-?\d{2}\w*|DO-?\s?\d{2,
 CASE_LINE = re.compile(r"^\W*(?:case|package)(?:\s+style|\s+type)?\s*:\s*(?:JEDEC\s+)?([A-Za-z]+-?\d+[A-Za-z]*)\s*\.?(?:\s+molded plastic\.?)?\s*$", re.I | re.M)
 BAND = re.compile(r"cathode band\b|(?:color |colour )?band (?:denotes|indicates|marks|on|at) (?:the )?cathode|cathode (?:is )?(?:marked|indicated|denoted) by (?:a |the )?"
                   r"(?:color |colour |polarity |laser )*band", re.I)
-NOT_BAND = re.compile(r"no cathode band|anode band|band (?:denotes|indicates|marks|on|at) (?:the )?anode|bi-?directional", re.I)
+NOT_BAND = re.compile(r"no cathode band|anode band|band (?:denotes|indicates|marks|on|at) (?:the )?anode|bi-?directional|(?:without|not) (?:a |the )?(?:cathode )?band|"
+                      r"\banode\b[^.;:\u2022]{0,60}\bband\b|\bband\b[^.;\u2022]{0,60}\banode\b", re.I)       # (any sentence with both)
 BODY_TOL = 0.15
 
 

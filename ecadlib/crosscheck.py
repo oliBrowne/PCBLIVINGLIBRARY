@@ -2339,13 +2339,15 @@ def keep_disagreed(reader, job, key, scope):
 
 
 def _two_lead(msg):
-    """What the second read itself says of a two-lead part: its type, body and lead in mm, and what it wrote as unresolved."""
-    from . import datasheet as D
+    """What the second read itself says of a two-lead part: its type, body and lead in mm, the largest its lead may be, a hole
+    it gives, and what it wrote as unresolved."""
+    from . import datasheet as D, round_led as RL
     second = parse(msg)[0]
     pkg = (json.loads(D.message_text(msg)).get("package") or {})
     says = pkg.get("unresolved") if isinstance(pkg.get("unresolved"), list) else []
-    return {"package_type": second.get("package_type"), "says": [str(u)[:400] for u in says[:12]],
-            **{k: second[k][0] for k in ("body_length", "body_width", "terminal_width") if second.get(k)}}
+    return {"package_type": second.get("package_type"), "says": [str(u) for u in says],
+            **{k: second[k][0] for k in ("body_length", "body_width", "terminal_width") if second.get(k)},
+            **RL.second_sizes(pkg)}
 
 
 def second_read(reader, job, first, first_pins, model, own_only=False, scope="read"):

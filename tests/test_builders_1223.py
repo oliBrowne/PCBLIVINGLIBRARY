@@ -1,5 +1,6 @@
 """Reads that were right and could not be built, or were built a little wrong (2026-12-23)."""
 import copy
+import json
 
 from ecadlib import datasheet as D, ds_route as DR, footprint_adv as FA
 
@@ -45,7 +46,7 @@ def test_the_hole_may_be_printed_at_each_pad():
 
 def test_a_label_that_is_not_the_hole_is_no_hole():
     for label in ("", ".040", ".040 SQUARE", "post dia .040", "pin dia .040", "lead \u00d8.040", "dia .025", "pin 1 .040",
-                  "hole .040, land .070", "hole \u00d8.040 pad \u00d8.070", "pilot hole .040", "dia .040 / .070", "pad dia .040"):
+                  "hole .040, land .070", "pin 1 dia .040", "POST 2, \u00d8.040", "circuit 1 dia .040 \u00b1.003", "hole \u00d8.040 pad \u00d8.070", "pilot hole .040", "dia .040 / .070", "pad dia .040"):
         assert DR.table_drill(mta(label)) is None, label
         assert D.tht_copper_unread(mta(label)), label
     assert DR.table_drill(mta(second="dia .050")) is None                      # one pad's label prints another hole
@@ -83,14 +84,14 @@ LTL_NOTES = ["No pin numbers printed; the drawing marks the CATHODE lead (flat/d
 SAYS = ["pin numbers and anode/cathode order not printed (only a CATHODE label beside one lead, dot denotes cathode)"]
 
 
-def lamp(first=None, two=None, pins=(("1", "K"), ("2", "A")), notes=LTL_NOTES, said="LED RED CLEAR T-1 3/4 T/H", text="",
+def lamp(first=None, two=None, pins=(("1", "K"), ("2", "A")), notes=LTL_NOTES, said="LED RED CLEAR T-1 3/4 T/H", text="", dims=None,
          differ=("package_type",), agreed=("pin_count", "pitch"), more=()):
     from ecadlib import round_led as RL
     spec = dict({"package_type": "pin_header", "pin_count": 2, "pitch": {"nom": 2.54}, "body_length": {"nom": 5.0}, "mount": "tht",
                  "body_width": {"nom": 5.85}, "terminal_width": {"nom": 0.5}, "unresolved": ["drill (no hole size printed)"]}, **(first or {}))
     check = {"source": "second read", "status": "disagreed", "agreed": list(agreed), "disagreed": [{"field": f} for f in differ],
              "second_two": dict({"package_type": "custom", "says": SAYS}, **(two or {}))}
-    return RL.land(spec, list(pins), notes, [check, *more], said, text)[0]
+    return RL.land(spec, list(pins), notes, [check, *more], said, text, dims)[0]
 
 
 def test_a_round_two_lead_led_takes_kicads_own_land():
@@ -132,6 +133,58 @@ def test_the_cathode_has_to_be_shown():
         assert lamp(notes=notes, two={"says": says}) is None, (notes, says)
 
 
+def test_the_thickest_lead_printed_has_to_go_into_the_hole():
+    """WP7113SRC/DU and L-7113GD print 0.5 +0.25/-0.1 mm square: 0.75 is 1.06 over its corners and does not go into 0.9 mm."""
+    from ecadlib import crosscheck as CC, round_led as RL
+    from tests.test_cross_1222 import message
+    said = {"terminal_width": {"label": "\u25a10.5(0.02) +0.25/-0.1", "unit": "mm"}}
+    hole = dict(said, drill={"label": "Recommended PCB Layout \u03c60.9x2", "unit": "mm"})
+    thick = {"terminal_width": {"min": 0.4, "nom": 0.5, "max": 0.75}}
+    assert lamp(thick) is None and lamp({"terminal_width": {"min": 0.5, "max": 0.8}}) is None
+    assert lamp(dims=said) is None                                             # read as 0.5 alone, the tolerance only in its label
+    assert lamp(two={"terminal_width": 0.5, "lead_max": 0.75}) is None         # ... or only in the second read
+    assert lamp(notes=[*LTL_NOTES, "Lead section is square 0.5 +0.25/-0.1 mm [0.02 in]."]) is None
+    assert lamp(notes=[*LTL_NOTES, "0.7 max at the lead kink."]) is None
+    assert lamp(dict(thick, drill={"nom": 0.9}), dims=hole) == "LED_D5.0mm"    # the maker prints that very hole for it
+    assert lamp(dict(thick, drill={"nom": 0.9}), dims=dict(said, drill={"label": "default", "unit": "mm"})) is None
+    assert lamp(dict(drill={"nom": 0.9}), dims=hole, two={"drill": 1.1}) is None
+    assert lamp({"terminal_width": {"nom": 0.508}}, dims={"terminal_width": {"label": ".020 (0.5)", "unit": "in"}}) == "LED_D5.0mm"
+    assert RL.largest({"nom": 0.5}, "0.5\u00b10.2") == 0.7 and RL.largest({"nom": 0.5}, "0.5 (0.7 max)") == 0.7
+    msg = message("custom", 2, {"pitch": 2.54, "drill": 1.1, "terminal_width": 0.5})
+    ans = json.loads(msg["content"][0]["text"])
+    ans["package"]["unresolved"] = ["x" * 900]
+    ans["package"]["dims"][2]["label"] = "0.5 +0.25/-0.1"
+    msg["content"][0]["text"] = json.dumps(ans)
+    two = CC._two_lead(msg)
+    assert (two["terminal_width"], two["lead_max"], two["drill"], len(two["says"][0])) == (0.5, 0.75, 1.1, 900)
+
+
+def test_an_open_entry_that_says_more_than_a_blank_holds_the_lamp():
+    for u in ("drill (printed 1.1 mm for leads with solder dip)", "pad_table: the recommended layout has its holes 5.08 mm apart, leads formed",
+              "holes: 1.0 or 1.2, not clear which", "land_diameter (this drawing is of the 3 mm lamp)"):
+        assert lamp({"unresolved": [u]}) is None, u
+        assert lamp({"unresolved": []}, two={"says": [*SAYS, u]}) is None or "3 mm" in u, u
+    assert lamp(notes=[*LTL_NOTES, "PCB layout: 2 holes \u03c61.1x2."]) is None and lamp(notes=[*LTL_NOTES, "2 holes \u03c60.9, spacing 2.54."])
+
+
+def test_the_side_of_the_cathode_is_said_in_words_that_are_known():
+    from ecadlib.round_led import says_cathode_side as side
+    for t in ("The cathode is the shorter lead.", "The cathode lead is at the flat side of the lens", "The dot marks the cathode", "Cathode: short lead",
+              "The shorter lead is the cathode; the anode is the longer lead", "Cathode is marked at the flat side of the \u00f85.9 flange, page 1.",
+              "the only marking is 'Cathode' on the flat side of the flange, so the cathode lead number is not assigned and pin names are left blank"):
+        assert side([t]) is True, t
+    for t in ("Flat side is at the anode; the cathode is the shorter lead", "The anode is next to the flat. Cathode is short lead.",
+              "Anode: flat side. Cathode at the dot.", "The flat side is on the anode lead", "The flat marks the A lead", "The flat side is at '+'",
+              "The flat is at the positive lead", "the marking is at the anode", "The cathode is on the side opposite the flat; cathode at the notch",
+              "The flat side does not mark the cathode; the cathode is the shorter lead", "The cathode is at the flat side for the P suffix only",
+              "Cathode is at the flat side. This is reversed on the P version.", "The lead next to the cathode is the shorter one",
+              "The lead by the cathode is the shorter one", "The lead at the cathode is the shorter one", "The flat side is at pin 2, the cathode is the short lead",
+              "The cathode is the longer lead", "The cathode is at the chamfer", "Neither lead is marked cathode", "The drawing does not mark the cathode",
+              "Cathode is the short lead (KiCad convention)", "Cathode is the short lead of the 3 mm lamp", "cathode at the dot, flat at anode name not printed"):
+        assert side([t]) is False, t
+        assert lamp(notes=[t]) is None and lamp(two={"says": [t]}) is None, t
+
+
 # ---- one plain diode whose case only its datasheet names
 SHEET = """SDM10U45
 SURFACE MOUNT SCHOTTKY BARRIER DIODE
@@ -163,7 +216,8 @@ def test_what_is_not_one_plain_diode_is_not_taken():
                   "BIDIRECTIONAL TRIGGER DIODE", "SCHOTTKY BARRIER DIODES IN SERIES", "SURFACE MOUNT PIN DIODE", "LIGHT EMITTING DIODE",
                   "SDM10U45 / SDM10U45A SCHOTTKY BARRIER DIODE", "HIGH VOLTAGE TRANSISTOR", "SCHOTTKY BRIDGE RECTIFIER"):
         assert diode(SHEET.replace("SURFACE MOUNT SCHOTTKY BARRIER DIODE", title)) == none, title
-    for sheet in (SHEET.replace("Cathode Band", "See Diagram"), SHEET.replace("Cathode Band", "Anode Band"), SHEET.replace("Case: SOD-523", ""),
+    for sheet in (SHEET.replace("Cathode Band", "See Diagram"), SHEET.replace("Cathode Band", "Anode Band"),
+                  SHEET + "Anode indicated by colour band\n", SHEET + "The band is at the anode on the -R\n", SHEET.replace("Case: SOD-523", ""),
                   SHEET + "Bidirectional\n", SHEET.replace("SOD-523", "SOT-23"), SHEET.replace("SOD-523", "SOD-323"), ""):
         assert diode(sheet) == none, sheet
     assert diode(pages=["Ordering: SDM10U45WS-7 SOD-323"]) == none             # the sheet of a sister part in another case

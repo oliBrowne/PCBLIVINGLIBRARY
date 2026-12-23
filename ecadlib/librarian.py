@@ -5945,7 +5945,7 @@ class Run:
         pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
         name, why = RL.land(res.get("spec") or {}, pins, (res.get("sidecar") or {}).get("notes"),
                             (res.get("cross_check") or {}).get("checks"),
-                            job.get("search_description") or job.get("bom_text"), text)
+                            job.get("search_description") or job.get("bom_text"), text, (res.get("sidecar") or {}).get("dimensions"))
         if not name:
             if RL.TYPES >= {(res.get("spec") or {}).get("package_type")} and re.search(r"\bLEDs?\b", str(job.get("search_description") or "")):
                 st["tried"].append(f"kicad: no round LED lamp's land taken: {why}")
@@ -7459,7 +7459,7 @@ def upright_fit(a, b):
                    for n, p in pa.items()) for turn in (1, -1))
 
 
-def grouped_lands_agree(read, kicad, groups, tol=None):
+def grouped_lands_agree(read, kicad, groups, tol=None, turns=None):
     """A KiCad land that numbers several pads alike (a tact switch's 1, 1, 2, 2: the pads one contact joins) against a
     read's land numbered pad by pad (1 to 4) -> (True, how) or (False, why). The same land when the copper is the same
     with the repeated numbers left aside: every pad (holes too) at the other's place and of its size within
@@ -7470,7 +7470,7 @@ def grouped_lands_agree(read, kicad, groups, tol=None):
     read pad in no group standing alone. Each pad's hole is compared as lands_agree(holes=True) does (on both or on
     neither, within LAND_DRILL_TOL). A KiCad land with no number twice, an ambiguous fit (two pads in one place) or a
     turn that pairs other pads: no agreement. tol: a closer limit on the pads, asked last (the turns that fit are
-    looked for within the wide one, as every one of them counts)."""
+    looked for within the wide one, as every one of them counts). turns: a list that gets the quarter turns that fit."""
     try:
         pa, pb = land_holes(read), land_holes(kicad)
     except Exception as e:
@@ -7532,6 +7532,8 @@ def grouped_lands_agree(read, kicad, groups, tol=None):
                        "degrees)")
     if tol and worst > tol:
         return False, f"pads differ by {worst:.2f} mm"
+    if turns is not None:
+        turns += [t for t, _ in fits]
     joined = "; ".join(",".join(sorted(g, key=lambda n: (len(n), n))) for g in sorted(want, key=lambda g: sorted(g))
                        if len(g) > 1)
     return True, (f"{len(A)} pads within {worst:.2f} mm, " + (f"{len(once)} of them by their own numbers, the others' "
@@ -7644,6 +7646,31 @@ def pegs_alike(a, b):
 READ_TOL = CC.PAD_TOL + 1e-6     # mm: how near each pad of KiCad's land must be when it is the only witness of a read
 
 
+def housing_same(built, kicad, groups=None):
+    """KiCad draws the part's housing where the read's land does: at every quarter turn at which the pads are the same (their
+    numbers, or with groups what they join: grouped_lands_agree) the courtyards have one centre (BODY_TOL) and the same two sides
+    (BODY_SIZE_TOL) about the pads, and the bodies drawn inside them one centre. A land that draws no housing: False. Asked before
+    KiCad's land stands in for what the maker's drawing left open (kicad_land_check.witness): pads that look the same
+    from either end agree whichever side the read put the housing on, and joined numbers do not say which end it is
+    (EVQ-PUL02K, attack 2026-12-23), so a housing that sticks out at one end is not settled this way."""
+    turns = []
+    try:
+        (pa, ha), (pb, hb) = _land_parts(built), _land_parts(kicad)
+        fa, fb = ([(b[i] + b[i + 2]) / 2 - (min(p[1 + i] for p in ps) + max(p[1 + i] for p in ps)) / 2 for i in (0, 1)]
+                  for t in (built, kicad) for b, ps in [(sexpr.courtyard_bbox(sexpr.parse(t), "F.Fab"), land_holes(t))])
+    except Exception:                                 # noqa: BLE001 -- not readable, or a body not drawn: not shown
+        return False
+    if not ha or not hb:
+        return False
+    if groups:
+        grouped_lands_agree(built, kicad, groups, turns=turns)
+    else:
+        turns = [t for t in range(4) if _pads_fit(_quarter_turns(pa, ha, t)[0], pb, False) is not None]
+    near = lambda a, b, tol: all(abs(x - y) <= tol for x, y in zip(a, b))
+    same = lambda h, f: near(h[:2], hb[:2], BODY_TOL) and near(h[2:], hb[2:], BODY_SIZE_TOL) and near(f[:2], fb, BODY_TOL)
+    return bool(turns) and all(same(*(_quarter_turns([], x, t)[1] for x in (ha, (*fa, 0, 0)))) for t in turns)
+
+
 def read_land_agrees(built, text, groups=None):
     """lands_agree with the holes compared too (a read's through-hole land is KiCad's only with KiCad's holes), and for
     a KiCad land that numbers the pads one contact joins alike (1, 1, 2, 2) grouped_lands_agree with the read's joined
@@ -7692,7 +7719,8 @@ def series_land_check(cc, built, lands, groups=None):
             rec = {"source": "kicad land", "against": f"KiCad's {ref} ({why[0] if why else 'named after the MPN series'})",
                    "status": "agreed", "compared": ["land"], "agreed": ["pads"], "disagreed": [], "not_compared": [],
                    "how": how, **({"joins": sorted([str(n) for n in g] for g in groups if len(g) > 1)} if joined else {}),
-                   **({"pegs": True} if pegs_alike(built, text) else {})}
+                   **({"pegs": True} if pegs_alike(built, text) else {}),
+                   **({"housed": True} if housing_same(built, text, groups if joined else None) else {})}
             out = {k: v for k, v in cc.items() if k not in ("uncompared", "unresolved", "pads")}
             out.update(status="agreed", checks=list(cc.get("checks") or []) + [rec])
             return out, ref, how

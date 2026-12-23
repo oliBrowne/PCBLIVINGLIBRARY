@@ -72,15 +72,17 @@ def test_two_drawings_that_are_not_surely_of_one_part_are_not_excused():
 CONTACTS = "KiCad's Button_Switch_SMD:SW_SPST_Omron_B3FS-100xP (named after the MPN's series)"
 
 
-def check(**k):
+def _check(**k):
     return dict({"source": "kicad land", "against": CONTACTS, "status": "agreed"}, **k)
 
 
 def test_what_another_source_said_of_the_pads():
+    check = lambda **k: _check(**dict({"housed": True}, **k))
     joins = [["1", "2"], ["3", "4"]]
     assert KL.witness({"checks": [check(joins=joins)]}) == {}                                  # which contact is which pin: not settled
     assert KL.witness({"checks": [check(joins=joins)]}, "two contacts") == {"numbers": CONTACTS}
     assert KL.witness({"checks": [check(pegs=True)]}) == {"numbers": CONTACTS, "pegs": CONTACTS}
+    assert KL.witness({"checks": [check(joins=joins, pegs=True, housed=None)]}, "two contacts") == {}           # its housing sits elsewhere
     for bad in (check(status="disagreed"), check(source="second read"), check(against="KiCad's Package_TO_SOT_SMD:SOT-563 (the part search's device package)")):
         assert KL.witness({"checks": [dict(bad, pegs=True)]}, "two contacts") == {}
     row = {"source": "pdf land text", "against": "x", "status": "agreed"}
@@ -134,6 +136,34 @@ def test_locating_holes_by_kicads_land_of_the_series():
     assert against(a)[0]["checks"][-1].get("pegs")
     near = against(moved(4, y=-1.325))                                                          # the same land by the wider limit
     assert near and "pegs" not in near[0]["checks"][-1]
+
+
+def _housed(rows, x1, y1, x2, y2):
+    box = lambda layer, e: f'(fp_rect (start {x1 - e} {y1 - e}) (end {x2 + e} {y2 + e}) (stroke (width 0.1) (type solid)) (fill none) (layer "{layer}"))'
+    ps = [(r[1] + s * r[3] / 2, r[2] + s * r[4] / 2) for r in rows for s in (-1, 1)]
+    a, b, c, d = min(x1, *(p[0] for p in ps)), min(y1, *(p[1] for p in ps)), max(x2, *(p[0] for p in ps)), max(y2, *(p[1] for p in ps))
+    court = f'(fp_rect (start {a - .25} {b - .25}) (end {c + .25} {d + .25}) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))'
+    return _mod(rows)[:-1] + box("F.Fab", 0) + court + ")"
+
+
+def test_joined_pads_say_nothing_of_a_housing_that_sits_elsewhere():
+    """EVQ-PUL02K: the pads are the same from either end, the read's housing was not where KiCad's is, and it was released."""
+    joins = [["1", "3"], ["2", "4"]]
+    twin = [({"3": "1", "4": "2"}.get(r[0], r[0]), *r[1:]) for r in BOSSED]
+    ref = ("Button_Switch_SMD:Panasonic_EVQPUL_EVQPUC", _housed(twin, -2.35, -2.75, 2.35, 1.75), "named after the MPN's series")
+    level = (ref[0], _housed(twin, -2.35, -1.75, 2.35, 1.75), ref[2])
+
+    def seen_(box, kicad):
+        got = L.series_land_check({"status": "self-checked", "checks": []}, _housed(BOSSED, *box), [kicad], joins)
+        assert got and got[0]["checks"][-1]["joins"]
+        return KL.witness(got[0], "two contacts")
+    assert set(seen_((-2.35, -1.75, 2.35, 1.75), level)) == {"numbers", "pegs"} == set(seen_((-2.4, -1.85, 2.4, 1.85), level))
+    for box in ((-2.35, -1.75, 2.35, 1.75), (-2.35, -1.75, 2.35, 2.75), (-2.35, -2.75, 2.35, 1.75)):       # (which end it is, joined numbers do not say)
+        assert seen_(box, ref) == {}, box
+    for box in ((-1.35, -1.75, 3.35, 1.75), (-2.35, -2.75, 2.35, 2.75), (-1.75, -2.35, 1.75, 2.35)):       # beside the middle, another size, turned
+        assert seen_(box, level) == {}, box
+    bare = _mod(BOSSED)
+    assert KL.witness(L.series_land_check({"status": "self-checked", "checks": []}, bare, [level], joins)[0], "two contacts") == {}
 
 
 def test_a_land_table_row_stands_in_for_letters_only():
