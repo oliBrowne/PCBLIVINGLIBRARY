@@ -1092,6 +1092,14 @@ def _package_name(text):
     return bool(SP.chip_size(text) or any(SP.named_package(text)) or any(SP.ic_package(text, defaults=False)))
 
 
+# the librarian's line on a KiCad file that did not come, for a reason that passes (kicad_import.fetch): without the symbol's
+# file neither half is taken from KiCad, without the footprint's only that one
+_NOT_SENT = r"^kicad: failed \(OSError: kicad-%s/.*: (?:HTTP (?:429|5\d\d)\b|(?:Read|Connect)?Timeout\b|ConnectionError\b|" \
+            r"ChunkedEncodingError\b|ReadTimeoutError\b|ProtocolError\b|IncompleteRead\b)"
+KICAD_FILE = {"files.no_symbol": re.compile(_NOT_SENT % "symbols"),
+              "files.no_footprint": re.compile(_NOT_SENT % "(?:symbols|footprints)")}
+
+
 def _because(e, v, bare, item):
     """An explained reason (v: its values) with the cause that the part's other reasons (bare: it has no part number) or
     its plan item know (BECAUSE, BY_ORDER)."""
@@ -1101,6 +1109,12 @@ def _because(e, v, bare, item):
     if code == "librarian.bom_vs_symbol_footprint":           # which of the two the part has now
         fp = str(((item or {}).get("source") or {}).get("footprint") or "").split(":", 1)[-1]
         return _said(code, {**v, "used": "the symbol's" if fp == v["sym"] else fp}, e["note"], e["raw"])
+    if code in KICAD_FILE and any(KICAD_FILE[code].match(str(t)) for t in ((item or {}).get("librarian") or {}).get("tried") or ()):
+        half = code.rpartition("_")[2]                         # (KiCad's name index knows the part, its file did not come)
+        return dict(e, text=f"There is no {half} yet: KiCad's library has this part, but its server (gitlab.com) did not send "
+                            f"it. It was too busy or could not be reached.",
+                    fix=f"Run again in a few minutes. If it stays like this, check the internet connection, or pick a {half} "
+                        f"yourself.", again=True)
     how = _how_to_read(item, "draw" if code == "files.no_symbol" else "build")
     if code == "files.no_symbol" and not bare:
         return dict(e, fix=how + ", or pick a symbol yourself.")

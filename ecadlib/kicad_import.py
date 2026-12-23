@@ -26,10 +26,10 @@ multi-part, De Morgan body styles as Altium display modes, `extends` chains; Val
 as parameters.
 
 KiCad's libraries are CC-BY-SA 4.0 with a design-use exception: converted files are not committed (.gitignore)."""
-import argparse, copy, json, math, re, sys
+import argparse, copy, json, math, re, sys, time
 from pathlib import Path
 
-from . import altium_lib as AL, sexpr
+from . import altium_lib as AL, httpcache as H, sexpr
 from .httpcache import CachedHTTP
 
 # KiCad's library terms ask for attribution; only parts converted from those libraries carry them (not your own files,
@@ -81,7 +81,22 @@ SIDE = {0:"right", 90: "top", 180: "left", 270: "bottom"}
 
 # ---------------------------------------------------------------- fetching
 def fetch(http, repo, path):
-    r = http.get(GITLAB.format(repo=repo, path=path))
+    """One file of the KiCad libraries -> its text, or None when it is not there. "Too many requests", a server error or a
+    dropped connection is asked again (httpcache.RETRIES times, waiting as long as the server says): one such answer left
+    a part without the symbol KiCad has. Once every try failed, the next files are asked once each until one answers, so a
+    site that is down does not hold up every part."""
+    url = GITLAB.format(repo=repo, path=path)
+    r = http.get(url)
+    for n in range(0 if getattr(http, "kicad_down", False) else H.RETRIES):
+        if not H.worth_another_try(r):
+            break
+        wait = H.retry_after({str(k).lower(): v for k, v in (getattr(r, "headers", None) or {}).items()}.get("retry-after"))
+        time.sleep(H.BACKOFF * 2 ** n if wait is None else wait)
+        r = http.get(url)
+    try:
+        http.kicad_down = H.worth_another_try(r)
+    except AttributeError:                    # a client that takes no attribute: asked again for every file
+        pass
     if r.status == 404:
         return None
     if not r.ok:

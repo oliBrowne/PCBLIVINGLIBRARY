@@ -80,11 +80,17 @@ def api_url(url):
 
 
 # A download that may work on a later try: a timeout, a dropped or reset connection (not a TLS or proxy refusal,
-# which fails the same way every time), 429 or 5xx. Used by datasheet.PdfStore (PDF downloads only): RETRIES more
-# tries, the wait doubling from BACKOFF s, or the server's Retry-After up to RETRY_AFTER_MAX s.
+# which fails the same way every time), 429 or 5xx. Used by datasheet.PdfStore (PDF downloads) and
+# kicad_import.fetch (KiCad's library files): RETRIES more tries, the wait doubling from BACKOFF s, or the server's
+# Retry-After up to RETRY_AFTER_MAX s.
 RETRIES, BACKOFF, RETRY_AFTER_MAX = 2, 2.0, 30.0
 TRANSIENT = re.compile(r"^(ReadTimeout|ConnectTimeout|Timeout|ConnectionError|ChunkedEncodingError|ReadTimeoutError|"
                        r"ProtocolError|IncompleteRead)\b|ConnectionResetError|Connection reset|RemoteDisconnected")
+
+
+def worth_another_try(r):
+    """Whether the same request may get an answer a little later: 429, 5xx, a timeout or a dropped connection."""
+    return r.status == 429 or 500 <= (r.status or 0) < 600 or bool(TRANSIENT.search(r.error or ""))
 
 
 def retry_after(value):
