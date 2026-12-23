@@ -679,6 +679,8 @@ a minor release may change command-line options and file formats.
 - A three-lead part whose sheet prints a pitch up to 0.08 mm off the standard land's (Diodes' SOT-23, 1.83 mm for
   1.90 mm) is no longer held as another package.
 - A maker's land that prints its outer span and the gap between the pads, and not the pad length, gives the pad length.
+- A pin table with a column for each package is read by its ruled lines when one of its rows runs together in the PDF's
+  text (24LC256). The text alone gave the pins no common column, and the part waited for a person.
 - A crystal's datasheet names its series (ABM8), never one frequency (ABM8-16.000MHZ-B2-T): that no longer reads as a
   datasheet that doesn't mention the part, when the series heads the sheet's first page. A sheet that names it further on is
   another crystal's (ABM8G's says "low cost version of ABM8 crystal").
