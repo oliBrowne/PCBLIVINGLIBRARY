@@ -416,9 +416,20 @@ def _no_without_a_look(tmp_path, monkeypatch, source):
         pass
     monkeypatch.setattr(L.Run, "maker_drawings", real)
     assert run(["ACM100"])["status"] == "held"
-    can[0], says[0] = True, "leads"                                  # a new look may free it, in the app too
     out = tmp_path / "out"
-    it = next(i for i in D.fill_plan(out / "plan.json", _reader(tmp_path, http, "sk-test"), rules={}, log=lambda *a: None, looks=True) if i["name"] == "ACM100")
+    fill = lambda: next(i for i in D.fill_plan(out / "plan.json", _reader(tmp_path, http, "sk-test"), rules={}, log=lambda *a: None,
+                                               looks=True) if i["name"] == "ACM100")
+    for e in (D.AssistantPending("not answered yet"), ValueError("a check that breaks")):   # asked again, and still no answer
+        monkeypatch.setattr(L.Run, "maker_drawings", lambda self, *a: (_ for _ in ()).throw(e))
+        assert fill()["status"] == "held"
+        monkeypatch.setattr(L.Run, "maker_drawings", real)
+        assert run(["ACM100"])["status"] == "held", e
+    can[0], says[0] = True, "unproven"                               # a new look that could not read the drawing
+    assert run(["ACM100"])["status"] == "held" and fill()["status"] == "held" and run(["ACM100"])["status"] == "held"
+    can[0] = False
+    assert run(["ACM100"])["status"] == "held"
+    can[0], says[0] = True, "leads"                                  # a new look may free it, in the app too
+    it = fill()
     assert it["status"] == "ready", it["hold_reasons"]
     can[0], says[0] = True, "differs"
     assert run(["ACM100"])["status"] == "held"

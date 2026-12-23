@@ -1090,6 +1090,7 @@ def _placed_line(lines, k):
 LAND_VARIANT_NAME = re.compile(r"HandSolder|ThermalVias|_Pad\d|Mask", re.I)    # a variant of the plain land
 POLARIZED_SYMBOL = "Capacitor_Polarized"   # the Library Ref of every polarized capacitor (pin 1 = +)
 FERRITE_SYMBOL = "Ferrite_Bead"            # the Library Ref of every ferrite bead (not the inductor's shared one)
+SHARED_REFS = {*AX.GENERIC_SYMBOL.values(), POLARIZED_SYMBOL, FERRITE_SYMBOL}
 SHARED_KINDS = ("R", "C", "CP", "L")       # parts whose Library Ref is the generic symbol (altium_export.GENERIC_SYMBOL)
 PART_PARAMS = {"mpn", "lcsc", "manufacturer", "manufacturer part number", "datasheet", "footprint"}
 
@@ -1188,7 +1189,31 @@ def own_symbol_ref(item, ln, search=""):
         ref = item["symbol"]["ref"] = FERRITE_SYMBOL
     elif kind is None and ref in AX.GENERIC_SYMBOL.values() and not item.get("generic_hold"):
         ref = item["symbol"]["ref"] = AL.lib_name(item["name"])   # a common-mode choke, an array: four pins of its own,
-    return ref                                                    # never in the file every two-pin inductor shares
+        if str(item.get("comment") or "").strip() == "=Value" and not str(_par(item).get("Value") or "").strip():
+            item["comment"] = _mpn_of(item) or item["comment"]    # never in the file every two-pin inductor shares. With
+    return ref                                                    # no Value to show, its part number is what is shown
+
+
+def crossed_symbols(items, old, state):
+    """The parts to build again because the symbol file plain parts share (Inductor.SchLib) holds, or is used by, a part
+    with pins of its own (own_symbol_ref) and another part uses it or is about to: before 2026-12-23 the second choke
+    of a list, and any plain inductor after it, had the first one's pins. Such a part alone on its file is kept as it
+    was built."""
+    generic, users = set(AX.GENERIC_SYMBOL.values()), {}
+    for it in items:
+        rec, was = (state.get(it["name"]) or {}).get("symbol") or {}, (old.get(it["name"]) or {}).get("symbol") or {}
+        built = was.get("ref") if rec.get("file") and was.get("file") == rec["file"] else None
+        now = it["symbol"]["ref"]
+        for ref in {built, now} & generic:
+            users.setdefault(ref, []).append((it["name"], built == ref and now not in SHARED_REFS))
+    return {n for u in users.values() if len(u) > 1 and any(own for _, own in u) for n, _ in u}
+
+
+def _mpn_of(item):
+    """The item's part number as written, or "" (none, or a placeholder such as 'N/A')."""
+    from .bom_triage import placeholder_mpn
+    mpn = str(_par(item).get("Manufacturer Part Number", "") or "").strip()
+    return "" if placeholder_mpn(mpn) else mpn
 
 
 def passive_kind(item, ln=None, search=""):
@@ -2679,6 +2704,8 @@ class Run:
         from . import kicad_land_check as KL, drawing_check as DC
         was, job = st.pop("land_check", None) or {}, self.__dict__.get("_read_job", {}).pop(st.get("name"), None)   # (the read's own PDF)
         before = KL.earlier_no(dict(st, land_check=was))
+        if before:                                   # kept until a look answers, whatever happens below
+            st["land_before"] = before
         if was.get("owed") and (was.get("look_job") or was.get("land")) and was["why"] in st["verify"]:    # held only for want of an answer to this
             if [v for v in st["verify"] if v != was["why"]]:                          # very question: asked again, unless
                 st["land_check"], st["bom_line"] = was, [ln, row]                     # something else holds the part too
@@ -2708,10 +2735,10 @@ class Run:
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             v = {"status": "failed", "why": [f"{type(e).__name__}: {str(e)[:120]}"]}
         what, said = KL.judge_read(v, bool(st.get("pads_listed"))) if read else KL.judge(v, land, fp["source"])
-        if mark and before and before["land"] == mark and v.get("status") == "none":     # no answer now, and a no before
+        if mark and before and before["land"] == mark and what == KL.NOTED:     # a no before, and nothing now that settles it
             what, said, v = KL.HELD, before["why"], dict(v, status="differs")
         st["land_check"] = {"result": what, "status": v.get("status"), "why": said, **({"land": mark} if mark and what == KL.HELD else {})}
-        if v.get("status") not in ("waiting", "failed"):
+        if mark and v.get("status") not in ("waiting", "failed"):
             st.pop("land_before", None)              # (answered, or carried on in land_check itself)
         if v.get("owed"):                            # a price comes first (ai_cost.quote): datasheet.fill_plan asks then
             st["land_check"]["owed"], st["bom_line"] = True, [ln, row]
@@ -5185,7 +5212,7 @@ class Run:
                 raise D.DatasheetError(copper)
             st["review"].extend(pad_table_problems(res["spec"]))
             from . import ds_route as DR
-            if DR.rule_sized_copper(res["spec"]) or DR.rule_sized_pads(res["spec"]):   # a header's holes printed, its
+            if DR.rule_sized_pads(res["spec"]) or DR.ring_sized_pads(res["spec"]):   # holes printed, their
                 # pad copper not, whether or not the read said so (review 2026-12-09): KiCad's rule sized
                 st["review"].append("footprint: the datasheet prints the holes but no pad size, so the pads were "   # it,
                                     # released like any read, with this note (Oliver 2026-12-08: "Yes, and release them")
@@ -5263,7 +5290,8 @@ class Run:
         self.land_drawn(st, res, job, got, drawn)     # pads no second source compared, against the maker's drawing
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
                                  plain=two_contacts(res, res.get("cross_check"), self.pad_numbers(st)) or
-                                 (self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None))
+                                 (self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE or
+                                  CC.none_named((res.get("cross_check") or {}).get("checks")) else None))
         unmarked = polarity_unmarked(st.get("symbol"), res, got, self.symbol_pins(st))
         if unmarked:                                  # (said for a part held anyway too: the person who looks must see it)
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
@@ -7108,6 +7136,8 @@ CONTACT_NAME = re.compile(r"(?=.*[A-Za-z])[A-Z0-9+\-_/#~()]+|[A-Za-z]+\d+[A-Za-z
 # word. Run.put_datasheet passes no plain reason while this is False. Turn it on only with a contact-table reader that
 # refuses on every such form (the second review's twenty forms, review2/C/b12_plain_gate.py) and a description test
 # that needs no family word.
+# It does count when the second read, asked for every pin's printed name, found none either (crosscheck.names_none,
+# 2026-12-22): two reads of the pages see the names in any of those forms, which the text pattern does not.
 PLAIN_SYMBOL_RELEASE = False
 
 
@@ -7166,11 +7196,14 @@ def numbered_only(pins, pads, desc, folder, land_src="", texts=None):
     nums = [str(n or "").strip() for n, _ in pins or ()]
     if not nums or len(set(nums)) != len(nums) or not all(nums):
         return None
-    if any(str(nm or "").strip() not in ("", "~", n) for n, (_, nm) in zip(nums, pins)):
+    from .crosscheck import numbered                  # ('1', 'Pin_1', 'P1' for pin 1)
+    if any(str(nm or "").strip() not in ("", "~") and not numbered(n, nm) for n, (_, nm) in zip(nums, pins)):
         return None                                   # a pin named by function: for the pin table to check
     pads = {str(p) for p in pads or ()}
     if {p for p in pads if p != "MP"} != set(nums):
         return None
+    if len(nums) == 1:                                # one terminal: no other pin to take it for (a test point)
+        return "the part has one terminal, and the land has that one pad"
     if not str(folder or "").rstrip("/").endswith("Connectors") or not PLAIN_CONNECTOR.search(str(desc or "")) or \
             NAMED_CONTACTS.search(str(desc or "")):
         return None
@@ -7705,9 +7738,10 @@ def _fingerprint(item, ln, row):
                        ln.get("footprint"), ln.get("datasheet"), row.get("local_symbol"), row.get("local_footprint")])
 
 
-BUILD_REV = 5              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
+BUILD_REV = 6              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
 #                            4: EasyEDA asked last, so a part held on EasyEDA is built again from the other sources;
-#                            5: EasyEDA's land refused for a lead a held read lists, and asked after a batch read)
+#                            5: EasyEDA's land refused for a lead a held read lists, and asked after a batch read;
+#                            6: a choke or array has its own symbol file, not the one plain parts share)
 
 
 def _built_now(st, rules):
@@ -8287,15 +8321,18 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         except D.DatasheetError:                   # no usable key or settings: the read itself says so, if one is needed
             pass
     owed |= second_read_owed(state, old, r.reader)
-    todo = []
+    todo, looked = [], []
     for it in items:
         ln, row = _line_for(it, lines, rows)
         if not it["footprint"]["ref"]:
             it["footprint"]["ref"] = AL.lib_name(it["name"])
-        fpr, st = _fingerprint(it, ln, row), state.get(it["name"])
+        fpr = _fingerprint(it, ln, row)
         own_symbol_ref(it, ln, str(row.get("src_description") or ""))   # before a resumed part is skipped: the same
-        #                                                                 Library Ref as when built
-        redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed
+        looked.append((it, ln, row, fpr))                               # Library Ref as when built
+    crossed = crossed_symbols(items, old, state)
+    for it, ln, row, fpr in looked:
+        st = state.get(it["name"])
+        redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed | crossed
         if st and not theirs and (old.get(it["name"]) or {}).get("status") == "held" and any(
                 DA.LINK_LINE in str(x) for k in ("verify", "review") for x in st.get(k) or ()):
             redo = True                              # held for its link's origin, and a person's BOM now gives the link
@@ -8307,6 +8344,10 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             log(f"  {it['name']}: held, {why}: built again, so its models, fields and release check are this version's")
         if st and st.get("key") == fpr and _done(st, out) and not redo and not stale and not FS.unchecked_share(st.get("footprint")):
             st["skipped"] = True
+            was = old.get(it["name"]) or {}      # kept as built, so under the Library Ref its file holds: not a new one
+            if (was.get("symbol") or {}).get("ref") and was["symbol"].get("file") == st["symbol"]["file"]:   # this run's
+                it["symbol"]["ref"] = was["symbol"]["ref"]          # words would give it (the part search silent today)
+                it["comment"] = was.get("comment", it.get("comment"))
             for k in ("symbol", "footprint"):
                 r.written.setdefault(str(out / st[k]["file"]), st[k])
             # review 2026-12-06 (R3): the fingerprint leaves out the cells only the clash holds read (description,
