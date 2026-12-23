@@ -82,6 +82,12 @@ a minor release may change command-line options and file formats.
   parts it sends and the parts left out. It sends only the parts you saw. It used to push on the assistant's word. The
   ecadlib menu in Altium and the command line work as before.
 
+### Added
+
+- A held part's datasheet can be read again, whole, by another model (`[datasheet] second_model`, off by default). The
+  two reads count as agreeing only when they build the same pads, holes, outline and pins, and neither says it guessed
+  something the page does not print. `second_release` decides whether that only shows next to the part or releases it.
+
 ### Changed
 
 - **The website shows what really happens.** The front page now has the numbers of the 21 December live run (81 of 110
@@ -114,7 +120,10 @@ a minor release may change command-line options and file formats.
   - The look also says whether every pad of the maker's land is a plain rectangle or circle. A land with a cut-out, a notch
     or a cut corner is not taken as proof for plain pads of the same size.
   - The look also copies the pad numbers the drawings print. Pads built from a read wait when a printed number sits on
-    another pad, and pads a read listed one by one also wait when the drawing prints too few numbers to check them.
+    another pad, and pads a read listed one by one also wait when the drawing prints too few numbers to check them. In a
+    ball grid the balls inside are settled by the letters and numbers round them, or by the labels along its sides.
+  - Where a datasheet draws one package in several sizes (a 14-pin and a 20-pin SOIC), the look gets the pages of the
+    size that is built.
   - Two rows of pads that stand shifted along each other are no longer proved by the leads alone: each row was only
     compared about its own middle. Where a row lacks a pin, only the maker's land drawing proves
     the pads: no printed number says which place is empty.
