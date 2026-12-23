@@ -1,51 +1,67 @@
 """A free, model-free second source for a footprint that a datasheet read copied from the maker's own land drawing:
-the numbers that drawing prints in the PDF's text layer.
+the numbers that drawing prints in the PDF's text layer, each with the role the DRAWING gives it.
 
 A maker's land (an inductor, a crystal, an aluminium can, a fuse) is in no standard table, so nothing but the read
-itself vouched for it, and every such part waited for a person. check(runs_by_page, land, part) looks for the land
-drawing's title on a page ("Recommended Land Pattern", "Typical Pad Layout", "PCB Layout", "Footprint" ...), takes the
-numbers printed around it (nearer to it than to any other drawing's title, and no farther than REACH), and asks
-whether the read's land is made of those numbers:
+itself vouched for it, and every such part waited for a person. check(runs_by_page, land, part, shapes) looks for the
+land drawing's title on a page ("Recommended Land Pattern", "Typical Pad Layout", "PCB Layout", "Footprint" ...),
+takes the drawing under it (two pads whose middle is nearer to it than to any other drawing's title, and no farther
+than REACH) and the numbers printed on that drawing's dimension lines, and asks whether the read's land is the one
+they dimension:
 
-    pad length (along the line through both pads)   printed
-    pad width                                        printed
-    the spacing                                      printed as the gap between the pads or the span over both
-                                                     (centre distance -+ pad length), or as the centre distance
-                                                     alone when the pads are square
+    pad length (along the line through both pads)
+    pad width
+    the spacing: the gap between the pads, the span over both, or their centre distance
 
-A read that turned the pads 90 degrees (pad length and width swapped, the centre distance worked out from the printed
-gap or span with its own wrong pad length) is made of the same three printed numbers, so "pad length + gap" and
-"pad length + span" count only when that turned land is ruled out (2026-11-23, review): because the drawing prints
-the pad length on both pads, either side of the gap on the gap's line (_layout), or because the turned land is no
-land of this body by the wide limits of fits_body(sure=True). Where three single numbers stand, and which way their
-text runs, rules nothing out (round 3 of that review: every such rule says the same of the turned read in the mirror
-placement, and two of them were beaten by ordinary drawings). Gap + span, and a centre distance with the gap or the
-span, give the pad length themselves and leave no such question; pad length + centre distance agrees only when the
-same numbers do not agree turned (check). Otherwise: no verdict.
+What each number measures is read from the drawing's own lines (land_drawing.read: the PDF's vector paths), never
+from its value: the two pads are the two equal rectangles drawn side by side, a dimension is two arrowheads on one
+line, its ends are the lines those arrows point at, and its role is which pad edges those ends continue (inner to
+inner: the gap; outer to outer: the span; one pad's two edges: its length or width; centre to centre or like edge to
+like edge: the centre distance). The number printed on that dimension's line is its size. The read agrees when the
+drawing dimensions the pad width and two sizes along the line through the pads, under the land title, and every size
+the drawing dimensions on the pads is the read's.
+
+2026-12-07 (review of 2026-12-06): until then each number got its role by its VALUE alone (any printed number equal
+to the read's gap was the gap), with rules about where numbers stand to rule out a read that turned the pads. Wrong
+lands agreed that way on real sheets: on Wurth's WE-LHMI 74437346100 a land with the 2,95 mm pad length taken for
+the gap, and one with the 8,4 mm span taken for the pad width; on Vishay's IHLP a land with the gap and the pad's
+height swapped. That whole value-led check is gone. A drawing whose lines this cannot read (an image, pads that are
+no plain rectangles, arrowheads of another make, a number that is not on one dimension's line) gives no verdict:
+"unchecked", as before for a number that was not printed. A table of several sizes has no dimension lines either;
+only table_row (below) reads one.
+
+2026-12-09 (review of that work: a wrong land still agreed in five ways, one of them on Nexperia's real SOD882
+sheets). A drawing now agrees only when it is all that the land title shows, and in mm. No verdict: under a land
+title with a picture (the land drawing may be that picture, and the two rectangles in lines beside it the part's
+bottom view); for pads that stand under a view's caption ('Bottom view'); with a caption for flow or wave soldering
+near the title (the page draws a second land); for a size with an inch mark, and where the land's page does not
+state mm unless every size has its inch twin beside it (in_mm); and no drawing's agreement counts while any land title's
+drawing was not read, also on the inductance-caption path (check). What the lines themselves say against a plain
+two-pad land (a rounded land around a rectangular paste opening, a third pad of another size) is land_drawing's.
 
 Only two-pad lands are checked (spec["land"] of a two-pin part, or a two-pad pad_table), the numbers are compared in
-mm as printed (a drawing in inches only is not converted: no verdict), within half the last printed digit.
+mm as printed, within half the last printed digit. A drawing in inches only is not converted (no verdict), and where
+the PDF names inches a size counts as mm only with the same size in inches printed beside it (in_mm).
 
-Only sizes count: a number needs a decimal point (4.04 or 4,04), and these are left out because they are no land
-size: a tolerance, a number printed with its tolerance or followed by Max/Min/Typ (a body size), a radius or
-diameter (R, Ø), the inch twin of an mm number, and a second number printed at the same point. The three numbers
-must be distinct and sit within SPREAD of one another; a size labelled on both pads is the pad length; the pad width
-may not equal a size along the pads' line; the land must fit the body size the read gives (fits_body); and a PDF
-with two different land drawings, or a drawing that agrees just as well with the pads turned, gives no verdict.
-A drawing
-whose numbers sit in a table of several sizes (two or more lines of numbers in columns, five or more numbers in all:
-_lines) agrees only when the read's numbers are all on one line that names the part's series. The result is
+Only sizes count: these are left out because they are no land size: a tolerance, a number printed with its tolerance
+or followed by Max/Min/Typ (a body size), a radius or diameter (R, Ø), the inch twin of an mm number, a second number
+printed at the same point, and text the page's clipping hides (placed_runs). The land must fit the body size the
+read gives (fits_body), and a PDF with two different land drawings gives no verdict, unless each drawing's caption
+says which inductances it is for and exactly one holds this part's (by_value). The result is
 
-    {"status": "agreed", "page": n, "printed": {...}}   every number found in one land drawing
-    {"status": "unchecked", "why": ...}                 no land drawing in the text, a number not printed there, an
-                                                        image drawing, a table row not named, anything unsure
+    {"status": "agreed", "page": n, "printed": {...}}   the drawing's dimensions give the read's land
+    {"status": "unchecked", "why": ...}                 no land drawing in the text, a drawing whose lines are not
+                                                        read, a size the drawing dimensions otherwise, anything unsure
 
-never "disagreed": a number missing from the text is no proof the read is wrong (the drawing may be an image), so
-the part keeps the hold it had. Only "agreed" counts as an independent source (crosscheck.run). The one exception
-(2026-12-06): a family land table's row that the part's own ordering line names, with the gap, pad length and pad
-width told apart by the table's and the drawing's letters (table_row), is this part's land in print, so a read that
-is not that row is "disagreed"."""
+never "disagreed": a drawing this could not read is no proof the read is wrong, so the part keeps the hold it had.
+Only "agreed" counts as an independent source (crosscheck.run). The one exception (2026-12-06): a family land
+table's row that the part's own ordering line names, with the gap, pad length and pad width told apart by the
+table's and the drawing's letters (table_row), is this part's land in print, so a read that is not that row is
+"disagreed". And (2026-12-22) a chip or molded part's land that cannot belong to the body the same read gives (NO_LAND:
+the pads touch, the span is far off the body, the pads lie mostly outside it) is "disagreed" too: no drawing is needed
+to say so."""
 import math, re
+
+from . import land_drawing as LD
 
 LAND_TITLE = re.compile(r"(?i)(?:land(?:ing)?\s*(?:pattern|pad|layout|dimension|size)|"
                         r"pad\s*(?:layout|pattern|dimension|size|design)|foot\s*-?print|"
@@ -54,8 +70,44 @@ LAND_TITLE = re.compile(r"(?i)(?:land(?:ing)?\s*(?:pattern|pad|layout|dimension|
 OTHER_TITLE = re.compile(r"(?i)\b(?:dimensions?|outline|package|marking|tape|reel|schematic|circuit|profile|"
                          r"construction|carrier|packaging|reflow|structure|ordering|characteristics?)\b")
 REACH = 160.0                  # points: a land drawing's numbers are around its title (an A4 page is 595 x 842)
-SPREAD = 90.0                  # points: the numbers the read's land is made of sit within this of one another
 _LEGEND = re.compile(r"(?i)dimensions?\s*(?::|are\s+in\b)|\bunit\s*:")   # 'DIMENSIONS: MM', a units legend
+_NOT_LAND = re.compile(r"(?i)\b(?:not\s+recommended|do\s+not|don'?t|avoid|incorrect|wrong|prohibited|forbidden|"
+                       r"unacceptable|bad|poor|NG)\b")                  # a title that warns against its own drawing
+_INCH = re.compile(r"(?i)\binch(?:es)?\b")
+_MM = re.compile(r"(?i)\bmm\b|millimet")
+# 2026-12-09 (review): inches named without the word: 'Dimensions: in.', 'UNITS: IN', '(in)', 'Dimensions in mils',
+# or a size with an inch mark (.055"). Not 'Dimensions in mm' (that 'in' is no unit), not a 7" reel (no decimals).
+_INCH_ELSE = re.compile(r"(?i)\bmils\b|\b(?:dimensions?|units?)\s*(?:[:=]|are\s+in\b|in\b)\s*(?:in\b|mils?\b|[\"″”])|"
+                        r"[\[(]\s*in\.?\s*[\])]|(?:\d\.\d+|(?<!\d)\.\d+)\s*(?:[\"″”]|'')")
+# what follows a number that is a size in inches: an inch mark, or the unit written out
+_INCH_MARK = re.compile(r"(?i)\s*(?:[\"″”]|''|′′|in\.|inch(?:es)?\b|mils?\b|in\s*(?=$|[\])},;/x×]))")
+# for telling whose pads a pair is (_drawing): 'Reflow soldering' alone may caption a LAND drawing, so it is no other
+# drawing's title there; a view's caption ('Bottom view', 'Terminal layout') titles a drawing that is not the land;
+# a caption that names flow or wave soldering says the page draws a second land (the one for that process)
+_OTHER_DRAWING = re.compile(OTHER_TITLE.pattern.replace("|reflow", ""))
+_VIEW = re.compile(r"(?i)\b(?:views?|bottom|top|side|front|rear|back|terminals?|electrodes?)\b")
+_FLOW = re.compile(r"(?i)\b(?:flow|wave)\b")
+# a caption that names the solder paste or the stencil titles a drawing of THEIR openings, not of the land (second
+# review, 2026-12-09). Not 'solder resist' / 'solder mask': Wurth labels the resist band between the pads of the true
+# land so, nearer to the pads than the land title is
+_PASTE = re.compile(r"(?i)\b(?:paste|stencil)\b")
+# a drawing's legend ('solder lands' beside 'solder paste', 'solder resist', 'occupied area': NXP, Nexperia) is no title
+_KEY = re.compile(r"(?i)\s*solder(?:ing)?\s*(?:lands?|pads?)\s*")
+_KEY_MATE = re.compile(r"(?i)\s*(?:solder(?:ing)?\s*(?:paste|resist|mask)|occupied\s+area)\s*")
+PICTURE = 20.0                 # points: an image or shading at least this wide and high may be a drawing
+# a page that states the unit of its dimensions: 'Dimensions are in inches', 'DIMENSIONS: MM (INCHES)', 'Unit: mm'
+_INCH_UNIT = re.compile(r"(?i)\b(?:dimensions?|units?)\b[^.;]{0,30}?\binch|[\[(]\s*inch(?:es)?\s*[\])]|"
+                        r"\binch(?:es)?\s*[\[(/]\s*(?:mm\b|millimet)|(?:\bmm|millimet\w*)\s*[\[(/]\s*inch")
+# ... and mm: 'Dimensions in mm', 'Unit: mm', 'DIMENSIONS: MM', 'All dimensions are in millimeters', 'Dimension [mm]'.
+# 2026-12-09 (second review): 'mm' anywhere within 30 characters after 'dimension' or 'unit', or any '(mm)' on the
+# page, used to count, read over the page's text as one string. A tape table's 'Tape width (mm)', 'Dimensions of
+# reel: 180 mm' or 'Packing unit: 3000 pcs per reel on 8 mm tape' so made the page of an inch drawing an mm page.
+# Now mm must follow the word directly, within one run of text (states_mm), and a run that names the tape, the reel
+# or the packing states THEIR unit, not the drawing's.
+_MM_UNIT = re.compile(r"(?i)\b(?:dimensions?|units?)\b\s*(?:[:=：]\s*)?(?:(?:are\s+)?(?:(?:shown|given|stated|expressed)\s+)?"
+                      r"in\s+)?[\[(]?\s*(?:mm\b|millimet)")
+_PACKING = re.compile(r"(?i)\b(?:reels?|tapes?|taping|packing|packaging|packed|carrier|cartons?|box(?:es)?|pockets?|"
+                      r"emboss\w*|trays?|tubes?|bags?|labels?|spools?)\b")
 _NUM = re.compile(r"(?<![\w.,±/])(\d+\.\d+|\.\d+|\d{1,2},\d{1,2}(?!\d)|0,\d{3}|\d+)(?![\w.,]|\s*%)")
 # a number followed by MAX / MIN / TYP (after its other unit, if any) or by its own tolerance is a body's size: a
 # maker prints the land's sizes plain ('3.0 Max.', '5.0 TYP.(.197)', '0.8 +0.2/-0.3', '6,36 ±0,2')
@@ -70,10 +122,18 @@ def _tol(tok):
     return min(max(0.5 * 10 ** -d, 0.01), 0.03) + 1e-9
 
 
-def numbers(run):
-    """The numbers one placed text run prints: [(value, token, x, y, vertical)], at the token's own place when the
-    run has its characters' places. A tolerance (the 0.2 of '4.0 ±0.2', '+0.2/-0.3': a signed number) and a
-    percentage are not sizes; a number inside a word (R2, 0402) is not one either."""
+def names_inches(text):
+    """True when the text names inches: the word, or one of the ways a drawing says it without the word (_INCH_ELSE)."""
+    return bool(_INCH.search(text) or _INCH_ELSE.search(text))
+
+
+def numbers(run, marked=False):
+    """The numbers one placed text run prints: [(value, token, x, y, vertical, box)], at the token's own place when
+    the run has its characters' places; box (x0, y0, x1, y1) is the room its glyphs take (from their places and the
+    run's text height). A tolerance (the 0.2 of '4.0 ±0.2', '+0.2/-0.3': a signed number) and a percentage are not
+    sizes; a number inside a word (R2, 0402) is not one either; nor is a number with an inch mark or 'in.' after it
+    (.055", 0.118 in.: a size in inches is no size in mm; marked=True keeps those, for finding an mm size's inch
+    twin)."""
     x, y, text, size, vertical = run[:5]
     places = run[5] if len(run) > 5 else None
     out = []
@@ -83,6 +143,8 @@ def numbers(run):
             continue                                    # a tolerance, or a radius / diameter (R 1,3): no pad size
         if _QUALIFIED.match(text[m.end():]):
             continue                                    # a body's limit or toleranced size, not a land's
+        if not marked and _INCH_MARK.match(text[m.end():]):
+            continue                                    # a size in inches
         tok = m.group(1).replace(",", ".")              # a decimal comma (Coilcraft's mm: 4,04)
         if places and len(places) == len(nonspace):
             mine = [places[nonspace.index(k)] for k in range(m.start(), m.end()) if k in nonspace]
@@ -90,33 +152,74 @@ def numbers(run):
         else:
             off = 0.5 * (size or 1) * (m.start() + len(tok) / 2)
             px, py = (x, y + off) if vertical else (x + off, y)
-        out.append((float(tok), tok, px, py, vertical))
+            half = 0.25 * (size or 1) * max(len(tok) - 1, 0)
+            mine = [(px, py - half), (px, py + half)] if vertical else [(px - half, py), (px + half, py)]
+        out.append((float(tok), tok, px, py, vertical, _glyph_box(mine, size, vertical)))
     return out
 
 
-def titles(runs):
+def _glyph_box(places, size, vertical):
+    """(x0, y0, x1, y1) around glyphs centred at `places` of a run `size` high: a digit is about 0.7 of the size
+    tall and 0.55 wide."""
+    along, across = 0.28 * (size or 1), 0.35 * (size or 1)
+    dx, dy = (across, along) if vertical else (along, across)
+    return (min(p[0] for p in places) - dx, min(p[1] for p in places) - dy,
+            max(p[0] for p in places) + dx, max(p[1] for p in places) + dy)
+
+
+def number_box(n, size=7.0):
+    """The box of a number as numbers() gives it; one made without a box (a test's) gets a 7 pt text's."""
+    if len(n) > 5 and n[5]:
+        return n[5]
+    half = 0.25 * size * max(len(n[1]) - 1, 0)
+    mine = [(n[2], n[3] - half), (n[2], n[3] + half)] if n[4] else [(n[2] - half, n[3]), (n[2] + half, n[3])]
+    return _glyph_box(mine, size, n[4])
+
+
+def legend(runs):
+    """The runs of a page that are the 'solder lands' entry of a drawing's legend: a run that says only that ('solder
+    lands', 'Solder pads') with another of the legend's entries ('solder paste', 'solder resist', 'solder mask',
+    'occupied area') in line with it as a legend prints them: starting at the same left edge (within 1 pt) or on the
+    same line (within 2 pt), and no farther off than 110 pt (NXP and Nexperia print theirs in one column, the
+    farthest 73 pt down it, or on one line 104 pt apart).
+    2026-12-09 (second review): any 'Solder paste' run anywhere on the page used to make 'Solder pads' a legend's
+    entry. A copper land captioned 'Solder pads' so lost its title, and the paste drawing beside it, under the
+    page's other land title, agreed as the land. A PDF with a page that prints both, in line or not, gives no
+    verdict at all (check)."""
+    mates = [r for r in runs if _KEY_MATE.fullmatch(r[2])]
+    return [r for r in runs if mates and _KEY.fullmatch(r[2]) and any(
+        (abs(m[0] - r[0]) <= 1.0 or abs(m[1] - r[1]) <= 2.0) and math.hypot(m[0] - r[0], m[1] - r[1]) <= 110.0
+        for m in mates)]
+
+
+def titles(runs, other=None):
     """[(x, y, is_land)]: the drawing titles on a page, short runs only (a sentence that mentions a land pattern is
-    no title)."""
+    no title). other: what titles another drawing (OTHER_TITLE). A legend's entry 'solder lands' is no title: one
+    that stands in line with the legend's other entries ('solder paste', 'solder resist', 'occupied area': legend)."""
     out = []
+    other = other or OTHER_TITLE
+    key = {(r[0], r[1], r[2]) for r in legend(runs)}
     for x, y, t, size, vertical, *_ in runs:
         if len(t) > 60 or len(t.split()) > 8:
             continue
         cx = x + 0.25 * (size or 1) * len(t)
         if _LEGEND.search(t) and not LAND_TITLE.search(t):
             continue
+        if (x, y, t) in key:
+            continue
         if LAND_TITLE.search(t):
-            out.append((cx, y, True))
-        elif OTHER_TITLE.search(t):
+            out.append((cx, y, not _NOT_LAND.search(t)))   # 'Land pattern to avoid': a drawing, but not the land
+        elif other.search(t):
             out.append((cx, y, False))
     return out
 
 
-def drawn_numbers(runs):
+def drawn_numbers(runs, whole=False):
     """The page's numbers that can be a size in mm: a number with a decimal point (an integer is a count, a pin or a
-    graph's axis as often as a size), not a tolerance (the 0.3 printed after a lone '±'), not an inch value printed
-    beside the same size in mm (0.135 beside 3.429: 25.4 times), and not two numbers the PDF places at one point (their
-    places say nothing)."""
-    nums = [n for r in runs for n in numbers(r) if "." in n[1]]
+    graph's axis as often as a size; whole=True keeps them, for a number that stands on a dimension's line), not a
+    tolerance (the 0.3 printed after a lone '±'), not an inch value printed beside the same size in mm (0.135 beside
+    3.429: 25.4 times), and not two numbers the PDF places at one point (their places say nothing)."""
+    nums = [n for r in runs for n in numbers(r) if whole or "." in n[1]]
     tol = [(x, y, size) for x, y, t, size, v, *_ in runs if not v and t.rstrip().endswith(("±", "+/-"))]
     out = []
     for n in nums:
@@ -131,11 +234,11 @@ def drawn_numbers(runs):
     return out
 
 
-def regions(runs):
+def regions(runs, whole=False):
     """[(title (x, y), [numbers])]: for each land drawing title, the numbers (drawn_numbers) nearer to it than to any
     other title and within REACH."""
     ts = titles(runs)
-    nums = drawn_numbers(runs)
+    nums = drawn_numbers(runs, whole)
     out = []
     for i, (tx, ty, land) in enumerate(ts):
         if not land:
@@ -209,6 +312,10 @@ def body(spec):
     return min(dims), max(dims)
 
 
+# fits_body's reasons that no land of a chip or molded body gives
+NO_LAND = re.compile(r"the pads would touch|a span of .* does not fit|the pads lie mostly outside the body")
+
+
 def fits_body(pads, size, can=False, sure=False):
     """Why the two pads cannot be this body's land, or None. The pads must not touch (a gap of 0.1 mm or more), their
     span must reach at least 0.6 x the body's smaller size and at most 3 mm past its larger one, and the pad width must
@@ -261,173 +368,35 @@ def _fit(pads, length, other, lim, long_word):
     return None
 
 
-def _has(region, value, extra=0.0):
-    return [n for n in region if abs(n[0] - value) <= _tol(n[1]) + extra]
-
-
-def _lines(region):
-    """The rows of a table in the drawing's numbers: printed lines (same y, unrotated) of two or more numbers whose
-    places line up in columns with another such line (two or more numbers at the same x, within 3 pt), when those
-    lines hold five or more numbers between them: more than one land needs in aligned rows. Dimension labels that
-    happen to share a y are no table: their places do not line up with another line's.
-    2026-11-23 (review): a table needed three rows of three numbers, so a family sheet of two sizes was no table,
-    and a row that lost a number (a broken run, a dash) took the whole table rule with it; in both the other
-    size's row agreed. An inch label over the same in mm is no second row: drawn_numbers leaves the inch twin out."""
-    lines = []
-    for n in sorted((n for n in region if not n[4]), key=lambda n: n[3]):
-        if lines and abs(n[3] - lines[-1][-1][3]) <= 1.5:
-            lines[-1].append(n)
-        else:
-            lines.append([n])
-    lines = [ln for ln in lines if len(ln) >= 2]
-    cols = lambda a, b: sum(any(abs(p[2] - q[2]) <= 3 for q in b) for p in a)
-    rows = [a for a in lines if any(b is not a and cols(a, b) >= 2 for b in lines)]
-    return rows if sum(len(r) for r in rows) >= 5 else []
-
-
-def _line_text(line_text, y):
-    """The whole printed text of the line at y (every unrotated run within 1.5 pt of it). A number read with its
-    characters' places sits at their centre, above its run's baseline, so a run counts up to its text height
-    (2026-11-23, review: a real PDF's table row never found its own name, which only held true parts back)."""
-    return " ".join(t for ly, t, size in line_text or () if ly - 1.5 <= y <= ly + 0.75 * (size or 0) + 1.5)
-
-
 def _series(part):
-    """The part number's leading letters and digits ('NRS4018T100MDGJ' -> 'NRS4018'), for naming a table's row."""
+    """The part number's leading letters and digits ('NRS4018T100MDGJ' -> 'NRS4018'), for naming a series."""
     m = re.match(r"[A-Za-z]*\d+", re.sub(r"[^A-Za-z0-9]", "", str(part or "")))
     return m.group(0).upper() if m and len(m.group(0)) >= 4 else None
 
 
-def _symmetry_says_otherwise(region, used):
-    """True when the drawing labels a size on both pads (two equal numbers on one line or one column) with another
-    number between them, and the read takes the one between for the pad length, or the pair for a spacing: the pair
-    is the pads' own size, the one between is the spacing."""
-    for a in region:
-        for b in region:
-            if b is a or a[1] != b[1] or a[4] or b[4]:
-                continue
-            row, col = abs(a[3] - b[3]) <= 2, abs(a[2] - b[2]) <= 2
-            if not (row or col):
-                continue
-            sep = math.hypot(a[2] - b[2], a[3] - b[3])
-            mx, my = (a[2] + b[2]) / 2, (a[3] + b[3]) / 2
-            mid = [m for m in region if m is not a and m is not b and m[1] != a[1]
-                   and math.hypot(m[2] - mx, m[3] - my) <= 0.2 * sep]
-            if not mid:
-                continue
-            pl = used.get("pad length")
-            if pl is not None and any(pl is m for m in mid):
-                return True
-            if any(t is a or t is b for r, t in used.items() if r != "pad length"):
-                return True
-    return False
-
-
-def _on_both_pads(length, gap, region):
-    """True when the drawing prints length's number once more, the two either side of gap's number on one line with
-    it: all three printed in one direction, on one row or one column (within 2 pt), the gap's number between the two
-    and no farther from their middle than a fifth of their distance (a chain 'L | gap | L' has it at the middle).
-    Only a pad's own size is labelled once per pad with the gap between: this is no question of where one label
-    stands. What it rests on: a drawing does not print the pad WIDTH twice, beside either pad at the gap's height
-    with the gap's number between (a size is dimensioned once; it is the chain along the pads that repeats). Such a
-    drawing would read as the turned land's chain."""
-    for other in region:
-        if other is length or other[1] != length[1] or not other[4] == length[4] == gap[4]:
-            continue
-        for k, j in ((3, 2), (2, 3)):               # k: the coordinate a line shares, j: the one running along it
-            sep = abs(other[j] - length[j])
-            if abs(length[k] - gap[k]) <= 2 and abs(other[k] - gap[k]) <= 2 and sep >= 12 and \
-                    abs(gap[j] - (other[j] + length[j]) / 2) <= 0.2 * sep:
-                return True
-    return False
-
-
-def _layout(length, spacing, width, region, role):
-    """What the drawing shows about a read that takes three of its numbers for the pad length, the gap or span (role)
-    and the pad width: "kept" when the pad length is printed on both pads either side of the gap on the gap's line
-    (_on_both_pads) and the width is not; "turned" when it is the other way round; None otherwise. region: the
-    drawing's numbers.
-    2026-11-23 (review): the printed numbers alone agree just as well with the pads turned. Rounds 2 and 3 of that
-    review: rules about where three bare numbers stand ("pad length and gap on one line", "nearer than a number
-    beside the pads would be", "pad length and gap in one text direction, the width in the other") were each beaten
-    by another ordinary layout: the pad-length label pushed outside its pad, or printed turned alone. They must be:
-    a rule that reads three places says of the turned read in the mirror placement what it says of the true one.
-    So one label's place and direction count for nothing; a span has no such line (its dimension line runs over both
-    pads)."""
-    if role != "gap":
-        return None
-    kept, other = _on_both_pads(length, spacing, region), _on_both_pads(width, spacing, region)
-    return None if kept == other else "kept" if kept else "turned"
-
-
-def check_region(region, pads, line_text=None, part=None, size=None, can=False):
-    """The verdict on one land drawing's numbers. pads: two_pads(). line_text: [(y, text, text height or 0)] of the page's
-    unrotated runs, for naming a table row. size, can: the body (body()) and whether it is an electrolytic can, to judge the turned
-    land against (fits_body). The read agrees when its pad width and two of the four sizes along the line through the
-    pads (pad length, gap, span, centre distance: any two give the other two) are printed, each by a number of its own
-    (one number cannot be two sizes)."""
+def check_drawing(drawing, pads):
+    """The verdict on one land drawing. drawing: what its lines show (land_drawing.read: the size the drawing
+    dimensions for each role, or why it shows none); pads: two_pads().
+    The read agrees when every size the drawing dimensions on the pads is the read's own, and the pad width and two
+    of the four sizes along the line through the pads (pad length, gap, span, centre distance: any two give the
+    other two) are among them. One size that differs gives no verdict, but it is marked (contradicts): nothing that
+    agrees only within a tolerance answers it (librarian.series_land_check)."""
+    if drawing.get("why"):
+        return {"status": "unchecked", "why": drawing["why"]}
     along, across, centre = pads
-    w = _has(region, across)
-    roles = [("pad length", _has(region, along)), ("gap", _has(region, centre - along, 0.01)),
-             ("span", _has(region, centre + along, 0.01)), ("centre distance", _has(region, centre, 0.01))]
-    found = [(r, h) for r, h in roles if h]
-    if not w or len(found) < 2:
-        missing = (["pad width"] if not w else []) + ([] if len(found) >= 2 else
-                                                       ["two of pad length, gap, span and centre distance"])
-        return {"status": "unchecked", "why": f"{' and '.join(missing)} not printed in the land drawing"}
-    rows = _lines(region)
-    in_rows = {id(n) for r in rows for n in r}
-    name = _series(part)
-    why = None
-    for i, (r1, h1) in enumerate(found):
-        for r2, h2 in found[i + 1:]:
-            for t1 in h1:
-                for t2 in h2:
-                    for tw in w:
-                        used = (t1, t2, tw)
-                        if len({id(t) for t in used}) < 3:
-                            continue              # one printed number standing for two sizes
-                        if any(abs(tw[0] - v) <= _tol(tw[1]) + 0.01 for v in (along, centre - along, centre + along,
-                                                                               centre)):
-                            # the width is the same number as a size along the line (a square pad, or a gap as wide
-                            # as the pads): the text cannot show the width was printed for the width, and a drawing
-                            # that labels the pad length on both pads gives that number twice
-                            why = why or ("the pad width is the same number as a size along the pads' line, so the "
-                                          "text cannot show which is which")
-                            continue
-                        if max(math.hypot(p[2] - q[2], p[3] - q[3]) for p in used for q in used) > SPREAD:
-                            continue              # numbers of two drawings (or a table far off): not one land
-                        if any(id(t) in in_rows for t in used):
-                            # a number of a table of sizes: all three on one row, and that row names this part
-                            row = next((r for r in rows if all(any(t is n for n in r) for t in used)), None)
-                            if row is None or not name or name not in re.sub(
-                                    r"[^A-Za-z0-9]", "", _line_text(line_text, row[0][3])).upper():
-                                why = why or ("the land drawing's numbers are a table of several sizes, and the "
-                                              "read's numbers are not all on one row that names this part")
-                                continue
-                        if r1 == "pad length" and r2 in ("gap", "span"):
-                            # 2026-11-23 (review): a read that swapped the pad's two sizes and worked the centre
-                            # distance out from this gap / span is made of the same three numbers. It is ruled out
-                            # by the pad length printed on both pads (_layout), or by the turned land not fitting
-                            # the body; never by where three single numbers stand (round 3)
-                            turned = (across, along, centre - along + across if r2 == "gap" else centre + along - across)
-                            lay = _layout(t1, t2, tw, region, r2)
-                            if lay == "turned" or (lay is None and not (size and fits_body(turned, size, can, sure=True))):
-                                why = why or (f"the printed numbers fit the pads turned 90 degrees as well (pad "
-                                              f"{across:g} mm along the pads' line and {along:g} mm across it, "
-                                              f"with the same {r2}), and " +
-                                              ("the drawing prints that turned land's pad length on both pads"
-                                               if lay == "turned" else
-                                               "neither the body size nor a pad length printed on both pads either "
-                                               "side of the gap shows which way the pads lie (where single numbers "
-                                               "stand does not)"))
-                                continue
-                        if _symmetry_says_otherwise(region, {r1: t1, r2: t2}):
-                            why = why or ("the drawing prints one size on both pads and another between them, and "
-                                          "the read gives them the other way round")
-                            continue
-                        return {"status": "agreed", "printed": {r1: t1[1], r2: t2[1], "pad width": tw[1]}}
-    return {"status": "unchecked", "why": why or "the printed numbers do not give the read's land"}
+    read = {"pad length": along, "gap": centre - along, "span": centre + along, "centre distance": centre,
+            "pad width": across}
+    sizes = drawing["sizes"]
+    off = [r for r in LD.ROLES if r in sizes and
+           abs(read[r] - sizes[r][0]) > _tol(sizes[r][1]) + (0.0 if r in ("pad length", "pad width") else 0.01)]
+    if off:
+        said = "; ".join(f"{r} {sizes[r][1]} (the read: {read[r]:.4g})" for r in off)
+        return {"status": "unchecked", "why": f"the land drawing dimensions another land than the read's: {said}",
+                "contradicts": True}
+    if "pad width" not in sizes or sum(r in sizes for r in LD.ALONG) < 2:
+        return {"status": "unchecked", "why": "the land drawing does not dimension the pad width and two sizes along "
+                                              "the line through the pads"}
+    return {"status": "agreed", "printed": {r: sizes[r][1] for r in LD.ROLES if r in sizes}}
 
 
 # ---------------------------------------------------------------- a family land TABLE: the row the part's own line names
@@ -445,7 +414,7 @@ def check_region(region, pads, line_text=None, part=None, size=None, can=False):
 # the case size, the series, and the heading tie with no twin on the line. Which of the three numbers is the gap, the
 # pad length and the pad width is the table
 # header's letters tied to the drawing's: the letter the drawing prints on both pads, with another one between them on
-# one line, is the pad length, the one between the gap, the third the width (as _on_both_pads reads numbers). Never
+# one line, is the pad length, the one between the gap, the third the width (_roles). Never
 # the read's choice. With all of it: "agreed" when the read's land is that row, else "disagreed" (the part's own row
 # says otherwise); anything short of it: "unchecked".
 _LABEL = re.compile(r"\s*([A-Z]{1,2}\d{0,3})(?:\s*[(（][^)）]*[)）])?\s*")
@@ -855,14 +824,250 @@ def table_row(pages, pads, part):
     return {"status": "agreed", "page": row[0], "row": row[3], "printed": printed}
 
 
-def check(pages, spec, part=None):
-    """pages: {page: [(x, y, text, size, vertical)]} (placed_runs). -> the verdict (see the module text). A PDF that
-    prints two or more land drawings with different numbers (a family sheet: one land per size) gives no verdict: the
-    read's numbers may be another size's drawing, which would agree just as well. One way past that (2026-12-06):
-    the land TABLE's row whose size code the part's own ordering line prints (table_row).
-    Removed the same day (review): a wider spread for a lone 2:1 drawing, and the choice of one of two drawings by an
-    inductance caption. Both handed the drawing to check_region, which gives each number its role by value alone, and
-    on the real sheets (Wurth WE-LHMI, Vishay IHLP) wrong lands agreed: those parts stay unchecked."""
+def _to_box(x, y, box):
+    """How far the point (x, y) is from the box (x0, y0, x1, y1); 0 inside it."""
+    return math.hypot(max(box[0] - x, x - box[2], 0.0), max(box[1] - y, y - box[3], 0.0))
+
+
+def _no_bullets(runs, paths):
+    """The paths without the marks of the page's titles: a title's bullet, a square mark no larger than the title's
+    text, on its line and right before it (TDK prints a filled square before 'RECOMMENDED LAND PATTERN', 14 pt over
+    the left pad: it is no pad of the land); and the bar a title is printed on, when that bar is one wide stroke
+    (land_drawing._bands) no higher than 2.5 x the title's text with the title's start on it (Bourns draws the bar
+    behind each heading, 'Recommended Layout' too, as one stroke 12 pt wide, right over the pads). Any other shape
+    a title stands on (a filled rectangle) is a shape like any other, as it was before wide strokes were read."""
+    heads = [(r[0], r[1], r[3] or 1.0) for r in runs
+             if not r[4] and len(r[2]) <= 60 and (LAND_TITLE.search(r[2]) or OTHER_TITLE.search(r[2]))]
+    if not heads:
+        return paths
+    out = []
+    for p in paths:
+        if not any(q is not None for q in p[0]):
+            continue
+        x0, y0, x1, y1 = LD._hull(p[0])
+        w, h = x1 - x0, y1 - y0
+        if max(w, h) >= 2.0 and abs(w - h) <= 0.25 * max(w, h) and \
+                any(max(w, h) <= 1.3 * size and 0.0 <= x - x1 <= 1.5 * size and y0 >= y - 0.35 * size
+                    and y1 <= y + 1.1 * size for x, y, size in heads):
+            continue
+        if len(p) > 4 and p[4] and any(h <= 2.5 * size and x0 - 1.0 <= x <= x1 and y0 - 1.0 <= y <= y1
+                                       for x, y, size in heads):
+            continue
+        out.append(p)
+    return out
+
+
+def _drawing(runs, paths, title, pictures=None):
+    """What the lines around one land title show (land_drawing.read). runs: the page's placed runs; paths: its drawn
+    paths (land_drawing.page_paths) or None; pictures: the boxes of its images and shadings. The pads must stand
+    under this title: their middle no farther from it than REACH and nearer to it than to any other title of the
+    page (as the numbers had to be, while the check went by numbers alone: the body's own drawing, with its two
+    terminals, is under another title). The lines read are those up to REACH + 45 pt around the title; every number
+    of the page that far around is offered as a label.
+    2026-12-09 (review): no drawing is read
+        under a title with a picture of PICTURE or more each way no farther than REACH from it and nearer to it
+        than to any other title: the land drawing may be that picture, and the two rectangles in lines beside it the
+        part's bottom view ("unread": no other drawing's agreement counts either);
+        when a caption near the title, or the title itself, names flow or wave soldering: the page then draws the
+        land for that process too, and which drawing is which is not read;
+        when the two dimensioned pads stand nearer to a view's caption ('Bottom view', 'Terminal layout'), to a
+        caption that says only 'Reflow soldering', or (second review) to one that names the solder paste or the
+        stencil ('Solder paste', 'Stencil aperture': a drawing of the paste openings, alone under the land title,
+        agreed as the land) than to the land title (land_drawing.read's mine).
+    Pads under such a 'Reflow ...' caption still count as a second pair of pads beside the land title's own (they
+    used to be left out, and the flow drawing beside them was then the one land).
+    2026-12-09 (second review): a drawing that reads as a plain two-pad land is still not this title's one land
+    ("unread": no other drawing's agreement counts either)
+        when two or more sizes that are none of the pads' own are dimensioned nearer to the title than the pads
+        (land_drawing.read's title: the land itself may be drawn in lines this does not join);
+        when anywhere else on the page a second pair of equal shapes is dimensioned (land_drawing.dimensioned) and
+        stands nearer to this title than to any other title, however far off: one land title over the drawings of
+        two sizes, the second one beyond REACH, let a read of the first agree for a part of the second. A pair that
+        shares a pad with the land's own two is no second drawing; a view under its own title ('Dimensions',
+        'Outline') is that title's. A view's caption alone ('Bottom view') is no title here, as it is none for a
+        pair within REACH;
+        when the page has more lines than are looked through for that second pair."""
+    tx, ty = title
+    at = lambda r: (r[0] + 0.25 * (r[3] or 1) * len(r[2]), r[1])              # a run's place, as titles() gives it
+    every = [(x, y) for x, y, _ in titles(runs) if (x, y) != (tx, ty)]
+    for box in pictures or ():
+        d = _to_box(tx, ty, box)
+        if min(box[2] - box[0], box[3] - box[1]) >= PICTURE and d <= REACH and \
+                all(d <= _to_box(ox, oy, box) for ox, oy in every):
+            return {"why": "a picture stands under the land title: the land drawing may be that picture, which this "
+                           "cannot read", "unread": True}
+    if not paths:                                     # None: the page's lines were not read, or not whole
+        return {"why": "the land drawing is not drawn in lines this can read (an image, a page with more lines than "
+                       "are read, or a PDF read without pypdfium2)", "unread": paths is None}
+    for r in runs:
+        if len(r[2]) > 60 or not _FLOW.search(r[2]):
+            continue
+        d = math.hypot(at(r)[0] - tx, at(r)[1] - ty)
+        if d < 0.01 or (d <= REACH and not LAND_TITLE.search(r[2])):
+            return {"why": f"the page captions a land for flow or wave soldering near the land title ('{r[2].strip()}'): "
+                           "which drawing is the land for reflow is not read"}
+    others = [(x, y) for x, y, _ in titles(runs, _OTHER_DRAWING) if (x, y) != (tx, ty)]
+    views = every + [at(r) for r in runs if len(r[2]) <= 40 and len(r[2].split()) <= 5
+                     and (_VIEW.search(r[2]) or _PASTE.search(r[2])) and not LAND_TITLE.search(r[2])]
+
+    def under(pair, than, reach=REACH):
+        mx, my = LD.middle(pair)
+        d = math.hypot(mx - tx, my - ty)
+        return d <= reach and all(d <= math.hypot(mx - ox, my - oy) for ox, oy in than)
+    reach = REACH + 45.0
+    every_number = drawn_numbers(runs, whole=True)
+    nums = [n for n in every_number if abs(n[2] - tx) <= reach and abs(n[3] - ty) <= reach]
+    drawing = LD.read(_no_bullets(runs, LD.in_box(paths, (tx, ty, tx, ty), reach)), nums,
+                      lambda pair: under(pair, others), lambda pair: under(pair, views), title=(tx, ty))
+    if not drawing.get("sizes"):
+        return drawing
+    # the drawing reads as a plain two-pad land: is it the only one under this title on the whole page?
+    far = LD.dimensioned(_no_bullets(runs, paths), every_number, lambda pair: under(pair, others, math.inf))
+    if far is None:
+        return {"why": "the page draws more lines than are looked through for a second land drawing under the same "
+                       "land title", "unread": True}
+    mine = _pads(drawing)
+    same = lambda r, s: all(abs(r[k] - s[k]) <= LD.EDGE for k in range(4))
+    if any(not any(same(r, m) for r in pair[3] for m in mine) for pair in far):
+        return {"why": "a second pair of dimensioned pads stands on the page under no title of its own (a second "
+                       "size's land under the same land title, or a view with no caption): which pads are this "
+                       "part's land is not told", "unread": True}
+    return drawing
+
+
+def _pads(drawing):
+    """The two pads of a drawing as read (land_drawing.read), each as its box (x0, y0, x1, y1)."""
+    (a1, b1, a2, b2), (c, d) = drawing["pads"], drawing["across"]
+    return [(a1, c, b1, d), (a2, c, b2, d)] if drawing["axis"] == 0 else [(c, a1, d, b1), (c, a2, d, b2)]
+
+
+def states_mm(runs):
+    """True when one run of the page's text states mm as the unit of its dimensions (_MM_UNIT) and names no tape,
+    reel or packing (_PACKING: that statement is about them)."""
+    return any(_MM_UNIT.search(r[2]) and not _PACKING.search(r[2]) for r in runs)
+
+
+def in_mm(pages, pg, title, drawing):
+    """The drawing as read (_drawing), or {"why": ...} when the PDF leaves open that its sizes are millimetres.
+    The numbers are compared as mm, so a drawing in inches whose read took them for mm (the body too) would agree
+    with every one of them. 2026-12-07: where the land drawing's page names inches, or another page states inches as
+    the unit of its dimensions and this page states no unit of its own, a size counts as mm only with the same size
+    in inches printed beside it (25.4 times smaller, no farther than 30 pt: the sheets that print both do so for
+    every size: Bourns '2.50 (.098)', Vishay '0.135 [3.429]', Coilcraft, Littelfuse), or when the land title itself
+    names mm and no inches ('Recommended Land Pattern: [mm]'). A page that names inches and no mm is not read at
+    all (check).
+    2026-12-09 (review): inches are also named by 'Dimensions: in.', 'UNITS: IN', mils or an inch mark
+    (names_inches), and the same holds wherever the land drawing's own page does not state mm as the unit of its
+    dimensions: an inch drawing with no legend at all, read as mm, agreed with itself. (Every land page read so
+    far states its unit or prints both; a legend on another page only is not taken for this page's.)
+    Second review: what states mm is one run of text that says so of the dimensions (states_mm), not any 'mm'
+    near the word 'unit' or in brackets (a tape table's, a reel's)."""
+    if not drawing.get("sizes"):
+        return drawing
+    runs = pages[pg]
+    text = " ".join(r[2] for r in runs)
+    where = None
+    if names_inches(text):
+        where = "the page names inches"
+    elif not states_mm(runs):
+        texts = {p: " ".join(r[2] for r in pages[p]) for p in sorted(pages) if p != pg}
+        other = next((p for p, t in texts.items() if _INCH_UNIT.search(t)), None)
+        where = (f"page {other} gives dimensions in inches and the land drawing's page states no unit"
+                 if other is not None else "the land drawing's page does not state that its dimensions are in mm")
+    if not where:
+        return drawing
+    own = " ".join(r[2] for r in runs if len(r[2]) <= 60 and LAND_TITLE.search(r[2])
+                   and abs(r[0] + 0.25 * (r[3] or 1) * len(r[2]) - title[0]) < 0.01 and abs(r[1] - title[1]) < 0.01)
+    if _MM.search(own) and not names_inches(own):
+        return drawing
+    nums = [n for r in runs for n in numbers(r, marked=True)]
+    for role, n in drawing["sizes"].items():
+        if not any(o[0] > 0 and abs(n[0] - 25.4 * o[0]) <= 0.02 * n[0] and math.hypot(o[2] - n[2], o[3] - n[3]) <= 30
+                   for o in nums):
+            return {"why": f"{where}, and nothing shows that the drawing's {role} ({n[1]}) is in mm: the same size "
+                           "in inches is not printed beside it"}
+    return drawing
+
+
+# ---------------------------------------------------------------- two drawings told apart by inductance
+# 2026-12-06 (D1, Pattern 3), back on 2026-12-07 now that a drawing's numbers get their roles from its lines. Vishay
+# IHLP sheets print two pad layouts, each captioned "The diagram above applies to values 1.0 μH and above" /
+# "... 0.56 μH and below". The drawing is chosen by the part's inductance from the distributor's description (never
+# the read): every land drawing must carry such a caption, every value given must be the same, and exactly one
+# caption must hold it.
+_CAPTION = re.compile(r"(?i)(\d+(?:[.,]\d+)?)\s*([pnuµμm])H\s+and\s+(above|over|higher|greater|more|below|under|"
+                      r"lower|less)\b")
+_VALUE = re.compile(r"(?i)(?<![\w.])(\d+(?:[.,]\d+)?|\d*R\d+)\s*([pnuµμm])H(?![a-z])")
+_UH = {"p": 1e-6, "n": 1e-3, "u": 1.0, "µ": 1.0, "μ": 1.0, "m": 1e3}
+
+
+def _uh(num, unit):
+    num = num.replace(",", ".")
+    if "r" in num.lower():
+        a, b = num.lower().split("r")
+        num = f"{a or 0}.{b}"
+    return float(num) * _UH[unit.lower() if unit.lower() in _UH else unit]
+
+
+def inductance(values):
+    """The one inductance in µH that the given texts (the distributor's description, a BOM value) name, or why not."""
+    got = [_uh(m.group(1), m.group(2)) for v in values or () for m in _VALUE.finditer(str(v or ""))]
+    if not got:
+        return "no inductance from the distributor to choose the drawing by"
+    if max(got) > min(got) * 1.01:
+        return "the texts about the part give different inductances"
+    return got[0]
+
+
+def by_value(pages, found, values):
+    """The one entry of found [(page, title, region)] whose caption's inductance range holds the part's value
+    (inductance(values)); else why not (a string), or None when no land drawing is captioned so. A caption belongs to
+    the title nearest to it, a land title no farther than REACH."""
+    caps = {}
+    for pg in {f[0] for f in found}:
+        runs = pages[pg]
+        ts = titles(runs)
+        for r in runs:
+            m = _CAPTION.search(r[2]) if not r[4] else None
+            if not m:
+                continue
+            cx, cy = _centre(r)
+            d = [math.hypot(cx - tx, cy - ty) for tx, ty, _ in ts]
+            k = min(range(len(ts)), key=lambda i: d[i]) if ts else None
+            if k is None or not ts[k][2] or d[k] > REACH:
+                continue
+            caps.setdefault((pg, ts[k][0], ts[k][1]), []).append((_uh(m.group(1), m.group(2)), m.group(3).lower()))
+    if not caps:
+        return None
+    want = inductance(values)
+    if isinstance(want, str):
+        return want
+    hold = []
+    count = {(pg, t[0], t[1]): len(r) for pg in {f[0] for f in found} for t, r in regions(pages[pg], whole=True)}
+    for f in found:
+        if count.get((f[0], f[1][0], f[1][1]), 0) < 3:
+            continue                                  # a land title with no numbers of its own: no drawing to choose
+        mine = caps.get((f[0], f[1][0], f[1][1])) or []
+        if len(mine) != 1:
+            return "a land drawing has no caption of the values it applies to, or two"
+        at, way = mine[0]
+        up = way in ("above", "over", "higher", "greater", "more")
+        if (want >= at * (1 - 1e-6)) if up else (want <= at * (1 + 1e-6)):
+            hold.append(f)
+    if len(hold) != 1:
+        return f"{len(hold)} of the drawings' captions hold {want:g} µH"
+    return hold[0]
+
+
+def check(pages, spec, part=None, shapes=None, values=(), pictures=None):
+    """pages: {page: [(x, y, text, size, vertical, places)]} (placed_runs); shapes: {page: paths} of the pages with a
+    land title (land_drawing.page_paths), without which no drawing can be read; pictures: {page: boxes} of their
+    images (page_paths fills it). -> the verdict (see the module text).
+    A PDF that prints two or more land drawings with different numbers (a family sheet: one land per size) gives no
+    verdict: the read's numbers may be another size's drawing, which would agree just as well. Two ways past that
+    (2026-12-06): the land TABLE's row whose size code the part's own ordering line prints (table_row), and the one
+    drawing whose caption's inductance range holds the part's value (by_value; values: texts about the part that are
+    not the read, the distributor's description)."""
     pads = two_pads(spec)
     if not pads:
         return {"status": "unchecked", "why": "not a two-pad land"}
@@ -873,60 +1078,109 @@ def check(pages, spec, part=None):
     can = _electrolytic_can(spec)
     bad = fits_body(pads, size, can=can)
     if bad:
+        # 2026-12-22 (audit DS1): checked and it does not fit is no "could not check". On a part whose terminals are the
+        # body's two ends (chip, molded), pads that touch, a span far off the body or pads mostly outside it are no land
+        # of this body: the centre-to-centre distance taken for half of it, or a land in inches marked mm. The other
+        # reasons (a long or short pad) are met by real lands and stay a doubt; so do all of them on leads
+        if spec.get("package_type") in ("chip", "molded") and NO_LAND.match(bad):
+            return {"status": "disagreed", "body": True, "why": f"{bad}: the read's land or its body is misread"}
         return {"status": "unchecked", "why": bad}
     row = table_row(pages, pads, part)
     if row is not None:                               # the part's own ordering line names a land-table row: that row
         return row                                    # alone is its land (another drawing's agreement is no answer)
-    found = []
-    for pg in sorted(pages):
-        runs = pages[pg]
-        line_text = [(y, t, size if len(rest) > 1 and rest[1] else 0) for x, y, t, size, *rest in runs if not rest[0]]
-        for title, region in regions(runs):
-            found.append((pg, region, line_text))
+    found = [(pg, title, region) for pg in sorted(pages) for title, region in regions(pages[pg])]
     if not found:
         return {"status": "unchecked", "why": "no land drawing title in the PDF's text"}
-    drawn = {tuple(sorted(n[1] for n in r)) for _, r, *_ in found if len(r) >= 3}
-    if len(drawn) > 1:
-        return {"status": "unchecked", "why": f"the PDF prints {len(drawn)} land drawings with different numbers, so "
-                                              "the text cannot show which one is this part's"}
-    why = None
-    for pg, region, line_text in found:
-        v = check_region(region, pads, line_text, part, size, can)
+    # 2026-12-09 (second review): a page that prints 'solder lands' and 'solder paste' (or 'solder resist', 'solder
+    # mask', 'occupied area'), each as a run of its own, shows the land together with its paste and resist openings
+    # (a legend's entries) or the land beside a drawing of those (two captions). Which outline or drawing a
+    # dimension measures there is not read: no drawing of such a PDF agrees, wherever the two runs stand (none of
+    # the real sheets that print both, NXP's and Nexperia's legends, ever did)
+    for pg in sorted(pages):
+        if any(_KEY.fullmatch(r[2]) for r in pages[pg]) and any(_KEY_MATE.fullmatch(r[2]) for r in pages[pg]):
+            return {"status": "unchecked",
+                    "why": f"page {pg} prints solder lands beside solder paste or solder resist, as a legend's entries "
+                           "or as the captions of two drawings: which outline or drawing the dimensions measure is "
+                           "not read"}
+    two = "the PDF prints {} land drawings with different numbers, so the text cannot show which one is this part's"
+    drawn = {tuple(sorted(n[1] for n in r)) for _, _, r in found if len(r) >= 3}
+    one = by_value(pages, found, values) if len(found) > 1 else None
+    if not isinstance(one, tuple) and len(drawn) > 1:
+        return {"status": "unchecked", "why": two.format(len(drawn)) + (f" ({one})" if one else "")}
+    read = []
+    for pg, title, _ in found:
+        runs = pages[pg]
+        text = " ".join(r[2] for r in runs)
+        if names_inches(text) and not _MM.search(text):
+            d = {"why": "the page gives its dimensions in inches and prints no mm (they are not converted)"}
+        else:
+            try:
+                d = _drawing(runs, (shapes or {}).get(pg), title, (pictures or {}).get(pg))
+            except Exception as e:                    # a drawing whose reading breaks is a drawing not read
+                d = {"why": f"the land drawing's lines could not be read ({type(e).__name__})", "unread": True}
+        read.append((pg, title, d))
+    # a drawing that is there in lines and was not read (its page not read whole, too many lines, a reading that
+    # broke, a picture under its title) may be another land than the one that was: no verdict, whatever another
+    # drawing says. 2026-12-09 (review): asked of EVERY land title, also when a caption chose one drawing for the
+    # part's inductance (the others were dropped before this was asked)
+    why = next((d["why"] for _, _, d in read if d.get("unread")), None)
+    if why:
+        return {"status": "unchecked", "why": why}
+    if isinstance(one, tuple):                        # the drawing its caption gives to this part's inductance
+        read = [r for r in read if r[0] == one[0] and r[1] == one[1]]
+    lands = {tuple(sorted((r, n[0]) for r, n in d["sizes"].items())) for _, _, d in read if d.get("sizes")}
+    if len(lands) > 1:                                # (two drawings that differ in a number with no decimal point)
+        return {"status": "unchecked", "why": two.format(len(lands))}
+    why, off = None, False
+    for pg, title, drawing in read:
+        v = check_drawing(in_mm(pages, pg, title, drawing), pads)
         if v["status"] == "agreed":
-            along, across, centre = pads
-            if abs(along - across) > 0.011 and \
-                    check_region(region, (across, along, centre), line_text, part, size, can)["status"] == "agreed":
-                # the same numbers give the pads turned 90 degrees too (a centre distance and both pad sizes): the
-                # text does not show which way they lie
-                why = why or ("the printed numbers fit the pads turned 90 degrees as well, so the text does not show "
-                              "which size runs along the line through the pads")
-                continue
             return dict(v, page=pg)
-        why = why or v["why"]
-    return {"status": "unchecked", "why": why}
+        why, off = why or v["why"], off or v.get("contradicts", False)
+    return {"status": "unchecked", "why": why, **({"contradicts": True} if off else {})}
 
 
 def placed_runs(pdf_bytes, limit=80):
     """{page: [(x, y, text, size, vertical, places)]}: the PDF's text as placed, one run per stretch of text with no
     wide gap, places = the (x, y) centre of each character (pdfium places every glyph where it is drawn, also in a
-    line the PDF writes as one string with wide gaps: '2.0     2.0'). Turned text is marked vertical. pypdf, when
-    pdfium cannot read the file: runs as the PDF writes them, no places."""
+    line the PDF writes as one string with wide gaps: '2.0     2.0'). Turned text is marked vertical. Text of the
+    page's own content that its clipping hides is left out (2026-12-07: Bourns SRR0604 keeps an older drawing's
+    numbers in the file, clipped away; they are not on the page a person sees). pypdf, when pdfium cannot read the
+    file: runs as the PDF writes them, no places."""
     try:
+        import ctypes
         import pypdfium2 as pdfium
         import pypdfium2.raw as raw
         doc = pdfium.PdfDocument(pdf_bytes)
     except Exception:
         return _pypdf_runs(pdf_bytes, limit)
     out = {}
+    own = getattr(raw, "FPDFText_GetTextObject", None)
+    fx, fy = ctypes.c_float(), ctypes.c_float()
     try:
         for i in range(min(len(doc), limit)):
             try:
-                tp = doc[i].get_textpage()
+                page = doc[i]
+                tp = page.get_textpage()
                 n = tp.count_chars()
+                clips = {}                              # the page's own text objects that carry a clip: address -> boxes
+                if own:
+                    try:
+                        for o in page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT], max_depth=1):
+                            boxes = LD.clip_boxes(raw, o.raw, fx, fy)
+                            if boxes:
+                                clips[ctypes.addressof(o.raw.contents)] = boxes
+                    except Exception:
+                        clips = {}
                 chars = []
                 for k in range(n):
                     c = tp.get_text_range(k, 1)
                     l, b, r, t = tp.get_charbox(k)
+                    if clips and not c.isspace():
+                        obj = own(tp.raw, k)
+                        boxes = clips.get(ctypes.addressof(obj.contents)) if obj else None
+                        if boxes and LD.clipped_away((l, b, r, t), boxes):
+                            continue
                     chars.append((c, l, b, r, t, raw.FPDFText_GetCharAngle(tp.raw, k)))
             except Exception:
                 continue
@@ -1002,7 +1256,12 @@ def _pypdf_runs(pdf_bytes, limit=80):
     return out
 
 
-def check_pdf(pdf_bytes, spec, part=None):
+def check_pdf(pdf_bytes, spec, part=None, values=()):
+    """check() on a PDF's bytes: its placed text, and the drawn lines of the pages that print a land title."""
     if not pdf_bytes:
         return {"status": "unchecked", "why": "no PDF to check the land against"}
-    return check(placed_runs(pdf_bytes), spec, part)
+    pages = placed_runs(pdf_bytes)
+    land = [pg for pg in sorted(pages) if any(t[2] for t in titles(pages[pg]))]
+    pictures = {}
+    shapes = LD.page_paths(pdf_bytes, land, pictures=pictures) if land and two_pads(spec) else {}
+    return check(pages, spec, part, shapes, values, pictures)
