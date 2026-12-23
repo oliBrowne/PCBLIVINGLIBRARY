@@ -629,7 +629,8 @@ a minor release may change command-line options and file formats.
   PCA9306DP1,125 was released on the wrong one). A suffix that the table gives no other package holds nothing.
 - A datasheet read that names a doubt ("not sure this drawing is of this part", "pitch: could be 0.65 or 1.27") now waits
   for a person whatever second read agrees with it. With another model's second read and a standard footprint it was
-  released. Only a plain blank for a size the standard footprint brings itself (terminal length, hole size) may stay open.
+  released, and so was a standard footprint picked by a pitch or lead span that only one read gives. Only a plain blank
+  for a size the standard footprint brings itself (terminal length, hole size) may stay open.
 - Altium symbols: a pin name with the datasheet's minus sign (REFIN1(−), IN−) is written with a plain "-". It came out
   as "REFIN1(?)".
 - The bar over an active-low pin name is also looked for on a page of the pin table that the reader was not sent (AD7124-4:

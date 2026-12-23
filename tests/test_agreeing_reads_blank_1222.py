@@ -131,3 +131,18 @@ def test_a_second_read_that_gives_what_the_first_left_blank_must_fit_the_dip_lan
         assert not fits(**{**right, **wrong}), wrong
     bridge = lambda p: CC.second_fits([{"source": "second read", "status": "agreed", "only_second": {"pitch": [p, p, p]}}], {}, bridge=5.08)
     assert bridge(5.08) and not bridge(3.8)
+
+
+def test_another_models_read_that_lacks_a_size_the_land_is_picked_by_holds_too():
+    """Review 2026-12-23: with another model as the second reader the land was released although only one read gave its span."""
+    old = CC._assistant
+    CC._assistant = lambda c: False
+    try:
+        for lacks in (None, "lead_span", "pitch"):
+            second = _soic_check()
+            second["package"]["dims"] = [q for q in second["package"]["dims"] if q["name"] != lacks]
+            with tempfile.TemporaryDirectory() as d:
+                cc = TC.read(d, TC.API(lambda k, m, body: _soic() if k == "read" else second), package=None)["sidecar"]["cross_check"]
+            assert _released(cc) == (lacks is None), (lacks, cc)
+    finally:
+        CC._assistant = old

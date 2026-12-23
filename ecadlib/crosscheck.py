@@ -2388,6 +2388,7 @@ def run(reader, job, res, model):
         if [u for u in unsure if not DR.spare_blank(u, ("pitch", "lead_span") if dip else ())] or \
                 (missing or unsure) and not possible or \
                 (dip or bridge) and not second_fits(checks, first, dip, bridge) or \
+                (missing or unsure) and not (dip or bridge or land_picked_alike(first, checks)) or \
                 possible and not dip and first.get("package_type") in SPANNED and first.get("lead_span") is None:
             out["status"] = status = "self-checked"
         if doubt and status in ("agreed", "self-checked"):   # (none when a table entry the BOM names agreed)
