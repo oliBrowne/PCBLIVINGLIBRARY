@@ -6007,7 +6007,7 @@ def read_confirmed(res, job, got, drawn=None, plain=None, missing=None):
     if "symbol" in got:
         if failed:                                    # held already: only the free check of the text, for the hold line
             drawn = None
-        from . import pin_sources as PS
+        from . import pin_sources as PS, pin_text
         pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
         data = job.get("data")
         # few_named, as variant_agrees and pinout_agrees apply it: a read that names two pins of eight and calls the
@@ -6024,10 +6024,15 @@ def read_confirmed(res, job, got, drawn=None, plain=None, missing=None):
         try:
             v = few_named(PS.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), part=job.get("part"),
                                        package=package, blank=True, description=said), pins)
+            sister = v["status"] == "agreed" and pin_text.sister_doubt(pin_text.page_texts(data), v, job.get("part"))
         except Exception:                             # (as before where nothing is held yet: the caller says it)
             if not failed:
                 raise
-            v = {"status": "unchecked"}
+            v, sister = {"status": "unchecked"}, None
+        if sister:                                    # a sister part's table (its supplies may be the other way round)
+            if missing is not None:
+                missing.append(("pin names", "the pin table that has them may be a sister part's, not this part's"))
+            return None
         if v["status"] == "agreed":
             why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer"
                        + (f", read from {v['via']}" if v.get("via") else "") + ")")
