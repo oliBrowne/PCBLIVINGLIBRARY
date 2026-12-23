@@ -64,7 +64,8 @@ LABEL = {"pin_count": "pin count", "pitch": "pitch", "body_length": "body length
          "pin_positions": "pins on each side", "terminal_length": "terminal length", "terminal_width": "terminal width",
          "inner_span": "inner span", "pads": "each pad's place and size",
          "body_axes": "which way round the body lies on its pads", "drill": "hole size",
-         "ep_land": "which way round the thermal land lies under the exposed pad"}
+         "ep_land": "which way round the thermal land lies under the exposed pad",
+         "pad_numbers": "which pad has which number, seen from above"}
 
 
 class Held(Exception):
@@ -135,11 +136,15 @@ def critical(spec):
     out["table_fits"] = table_fits(spec)
     out["sides"] = sides(spec)
     out["pads_read"] = pads_read(spec)
-    out["pad_layout"] = pad_layout(spec)
+    out["pad_cuts"] = []
+    out["pad_layout"] = pad_layout(spec, cuts=out["pad_cuts"])
     out["blank_pads"] = None if out["pad_layout"] else pad_layout(spec, blank=True)    # pads the drawing gives no number
     out["land_seen"] = pad_layout(spec, blank=True)
     out["holes_built"], out["holes_seen"] = hole_layout(spec, first=True), hole_layout(spec)
     out["holes_body"] = body_on_pads(spec) if out["holes_seen"] else None
+    out["view_open"] = out["pads_read"] and mirror_matters(out["pad_layout"] or out["holes_built"])
+    out["body_drawn"] = body_drawn(spec)
+    out["land_covers"] = land_covers(spec)
     out["own_land"] = out["lead_land"] and out["package_type"] in LAND_BUILT
     if out["own_land"]:
         out["land_ep"], out["land_pads"] = land_ep(spec), land_pads(spec)
@@ -352,6 +357,45 @@ def land_turn(first, second):
     return None if as_read and not never else as_read
 
 
+def body_way(texts, spec):
+    """Which way round a no-lead read's body lies on its pins, by the outline's own dimension table where the sheet draws
+    no land: True as read, False a quarter turned, None when the table does not tell. Only for pads on four sides with
+    unlike counts on the two pairs, and one page that prints D, E, D1, E1 and the pitch e each exactly once as a single
+    number (BSC): D and E are the read's two body sizes, e its pitch, and D1 and E1, the distances between the first and
+    the last terminal along D and along E, are (pins on that side - 1) x e one way round and not the other (ICM-42688-P:
+    2.5 x 3, 4 and 3 pins a side at 0.5, D1 1.5, E1 1). A sheet without them (LSM6DSOXTR) tells nothing, nor does a
+    table two packages share, nor an oblong exposed pad, whose way D1 does not give."""
+    from . import footprint_gen as FG
+    body, pitch = [_val(spec.get(k)) for k in ("body_length", "body_width")], _val(spec.get("pitch"))
+    if spec.get("package_type") != "qfn" or spec.get("exposed_pad") or None in body or not pitch or abs(body[0][0] - body[1][0]) <= 0.2:
+        return None
+    try:
+        lr, tb = FG.rows(spec)
+    except (KeyError, TypeError, ValueError):
+        return None
+    if lr == tb or min(lr, tb) < 2:
+        return None
+    near, said = (lambda a, b: abs(a - b) <= 0.005), set()
+    for text in (texts or {}).values():
+        rows = {}
+        for line in str(text or "").splitlines():
+            if DIM_ROW.search(line):
+                m = BSC_ROW.search(line)              # (a row with a range, or a letter twice, spoils the page: ambiguous)
+                rows.setdefault(DIM_ROW.search(line).group(1), []).append(float(m.group(2)) if m else None)
+        if set(rows) != {"D", "E", "D1", "E1", "e"} or any(len(v) != 1 or v[0] is None for v in rows.values()):
+            continue
+        D_, E_, D1, E1, e = (rows[k][0] for k in ("D", "E", "D1", "E1", "e"))
+        if not near(e, pitch[0]):
+            continue
+        for along, across, n1, n2 in ((D_, E_, D1, E1), (E_, D_, E1, D1)):        # along: the left and right pins' way
+            if near(n1, (lr - 1) * e) and near(n2, (tb - 1) * e):
+                said.add(True if near(along, body[1][0]) and near(across, body[0][0]) else
+                         False if near(along, body[0][0]) and near(across, body[1][0]) else None)
+    return said.pop() if len(said) == 1 else None
+
+
+DIM_ROW = re.compile(r"(?:^|\s)(D1|E1|D|E|e)\s+(?=\d)")
+BSC_ROW = re.compile(r"(?:^|\s)(D1|E1|D|E|e)\s+(\d+(?:\.\d+)?)\s*(?:BSC\.?)\s*$")
 LAND_PAST = 1.2     # mm: how far, both ends together, a no-lead land reaches past the body
 LAND_SHORT = 0.3    # mm: ... and how far it never ends inside it, both ends together
 
@@ -404,37 +448,123 @@ def _table_size(t):
     return len(pads) + sum(counts)
 
 
-def pad_layout(spec, blank=False):
+def mirror_matters(pads):
+    """Is the land seen from below (its mirror image, every pad with its number) another land than this one, however it
+    is turned? Two pads, or a switch's 1 1 2 2, are the same part either way; four corners 1 2 3 4 are not. Two reads
+    that take the numbers from the one view that prints them, and miss that it is the underside, agree on the mirrored
+    numbers (744232601, whose land drawing prints none), so where it matters their agreement says nothing about which
+    pad has which number. Pads that could not be laid out: True."""
+    return not pads or not pads_alike(pads, [(n, -x, y, w, h) for n, x, y, w, h in pads])[0]
+
+
+def _cut_box(p):
+    """The corners cut off a polygon pad that is its own w x h box with corners cut straight (a thermal pad's pin 1
+    corner) -> [(corner, cut along x, cut along y)], corner as (-1 | 1, -1 | 1), or None for any other shape. Every
+    side of the box must keep a part of its edge, and no cut takes half a side."""
+    pts = [q for i, q in enumerate(p["poly"]) if q != p["poly"][i - 1]]
+    x0, x1, y0, y1 = (f(q[i] for q in pts) for i in (0, 1) for f in (min, max))
+    on = lambda a, b: abs(a - b) < 1e-3
+    edges = [(a, b) for a, b in zip(pts, pts[1:] + pts[:1])]
+    slant = [(a, b) for a, b in edges if not on(a[0], b[0]) and not on(a[1], b[1])]
+    if not all(any(on(a[i], v) and on(b[i], v) for a, b in edges) for i, v in ((0, x0), (0, x1), (1, y0), (1, y1))) or \
+            len(edges) != 4 + len(slant):             # (four sides and the cuts, nothing else: no notch, no L)
+        return None
+    out = []
+    for a, b in slant:
+        u, v = (a, b) if on(a[0], x0) or on(a[0], x1) else (b, a)       # u ends on a side, v on the top or bottom
+        if not (on(u[0], x0) or on(u[0], x1)) or not (on(v[1], y0) or on(v[1], y1)):
+            return None
+        cx, cy = abs(u[0] - v[0]), abs(u[1] - v[1])
+        c = (-1 if on(u[0], x0) else 1, -1 if on(v[1], y0) else 1)
+        # the cut runs from the side to the top / bottom next to the same corner
+        if cx >= (x1 - x0) / 2 or cy >= (y1 - y0) / 2 or abs(v[0] - (x0 if c[0] < 0 else x1)) >= (x1 - x0) / 2 \
+                or abs(u[1] - (y0 if c[1] < 0 else y1)) >= (y1 - y0) / 2:
+            return None
+        out.append((c, cx, cy))
+    return out if len({c for c, _, _ in out}) == len(out) else None
+
+
+def cuts_alike(first, second, turns):
+    """Whether the corners cut off the pads (pad_layout's cuts) are alike, for two layouts whose boxes agree -> True, or
+    None: not compared. A cut both reads give is the same corner and size, turned as the pads are. One only the first
+    gives (the second read is asked for rectangles) passes on a pad whose number other pads have too (a thermal pad in
+    pieces): a corner less there leaves no pin without copper. Any other cut stays open."""
+    a, b = first.get("pad_cuts") or [], second.get("pad_cuts") or []
+    if not a and not b:
+        return True
+    many = [p[0] for p in first["pad_layout"]]
+
+    def turned(c, q):
+        n, x, y, (sx, sy), cx, cy = c
+        for _ in range(q):
+            x, y, sx, sy, cx, cy = -y, x, -sy, sx, cy, cx
+        return n, x, y, (sx, sy), cx, cy
+    same = lambda c, d: c[0] == d[0] and c[3] == d[3] and all(abs(c[i] - d[i]) <= PAD_TOL + 1e-9 for i in (1, 2, 4, 5))
+    for q in turns:
+        if not pads_alike(first["pad_layout"], second["pad_layout"], (q,))[0]:
+            continue
+        tb = [turned(c, q) for c in b]
+        if all(any(same(c, d) for c in a) for d in tb) and \
+                all(any(same(c, d) for d in tb) or not b and many.count(c[0]) > 1 for c in a):
+            return True
+    return None
+
+
+def pad_layout(spec, blank=False, cuts=None):
     """A pad table's pads as built (footprint_adv.table_layout: mm, KiCad frame, the view and axes applied, each pad's
     quarter-turn rotation applied to its size), centred on the pads' extent so two reads with other origins compare:
     [(number, x, y, w, h)], or None, and then no pad is checked (the part stays held, #279) for: no table, one that
     does not build, one too big, or one whose pads say more than a place and a rectangle: a hole (THT or NPTH: no
     drill is compared), a polygon (only its extent would be), a pad turned other than by quarter turns, a pad with no
     number (which pin goes where is not said: VEML7700, hand check 2026-11-23). blank: pads with no number are kept,
-    under "" (pads_by_place compares them)."""
+    under "" (pads_by_place compares them). cuts: a list that gets the corners cut off a pad whose polygon is otherwise its
+    box ([(number, x, y, corner, cut along x, cut along y)]: _cut_box); that pad is then laid out as its box."""
     t = spec.get("pad_table") if isinstance(spec, dict) else None
     if not isinstance(t, dict) or not (_table_size(t) or 0) or _table_size(t) > MAX_TABLE_PADS:
         return None
     from . import footprint_adv as FA
-    try:
-        pads = FA.table_layout(spec)[0]
+    try:                                              # (the body draws no pad, and one given as a maximum only has no
+        pads = FA.table_layout({"pad_table": dict(t, body=None)})[0]         # size here: MAL215099906E3)
     except (KeyError, TypeError, ValueError, AttributeError, ZeroDivisionError, RecursionError):
         return None
-    out = []
+    out, cut = [], []
     for p in pads:
         rot = p.get("rot") or 0
-        if p.get("kind") != "smd" or p.get("poly") or not _num(rot) or float(rot) % 90:
+        corners = _cut_box(p) if p.get("poly") and cuts is not None and p.get("kind") == "smd" else None
+        if p.get("kind") != "smd" or p.get("poly") and corners is None or not _num(rot) or float(rot) % 90:
             return None
         if not (blank or str(p.get("num") or "").strip()) or not all(_num(p.get(k)) for k in ("x", "y", "w", "h")):
             return None
         w, h = (p["h"], p["w"]) if round(float(rot) / 90) % 2 else (p["w"], p["h"])
-        out.append((str(p.get("num") or "").strip(), p["x"], p["y"], w, h))
+        x, y = p["x"], p["y"]
+        if corners is not None:                       # (its box is its points', wherever the row says its middle is)
+            x, y = ((min(q[i] for q in p["poly"]) + max(q[i] for q in p["poly"])) / 2 for i in (0, 1))
+            cut += [(str(p.get("num") or "").strip(), x, y, *c) for c in corners]
+        out.append((str(p.get("num") or "").strip(), x, y, w, h))
     pads = [{"x": x, "y": y, "w": w, "h": h} for _, x, y, w, h in out]
     if not pads:
         return None
     x0 = (min(p["x"] - p["w"] / 2 for p in pads) + max(p["x"] + p["w"] / 2 for p in pads)) / 2
     y0 = (min(p["y"] - p["h"] / 2 for p in pads) + max(p["y"] + p["h"] / 2 for p in pads)) / 2
+    if cuts is not None:
+        cuts += [(n, x - x0, y - y0, *c) for n, x, y, *c in cut]
     return [(n, x - x0, y - y0, w, h) for n, x, y, w, h in out]
+
+
+def body_drawn(spec):
+    """The body's outline as drawn beside the read's pads -> (size along x, along y, how far its middle is
+    off the pads' middle along x, y) in the frame of pad_layout / land_pads, or None. A pad table's outline, or a two-terminal part's length across its two pads."""
+    from . import footprint_adv as FA
+    try:
+        if pads_read(spec):
+            pads, b = FA.table_layout(spec)[:2]
+            at = pad_layout(spec, cuts=[])[0]
+            return b and (b[2] - b[0], b[3] - b[1], (b[0] + b[2]) / 2 - pads[0]["x"] + at[1], (b[1] + b[3]) / 2 - pads[0]["y"] + at[2])
+        if spec.get("package_type") in ("chip", "molded"):
+            return (*(_val(spec[k])[0] for k in ("body_length", "body_width")), 0.0, 0.0)
+    except Exception:                                 # noqa: BLE001 -- does not build: no outline
+        return None
+    return None
 
 
 def hole_layout(spec, first=False):
@@ -894,6 +1024,24 @@ def land_axes(spec):
     return bool(facts) and all(facts)
 
 
+def land_covers(spec):
+    """Does the maker's thermal land say which way a two-row no-lead package's exposed pad runs, where land_axes does not:
+    a land drawn at the pad's largest size (ST: 1.75 x 2.50 for 1.50..1.75 x 2.23..2.50) is not its middle? Each size of
+    the land lies in the printed range of the read's pad on that axis, and neither in the other's."""
+    from . import footprint_gen as FG
+    land, ep = spec.get("land"), spec.get("exposed_pad")
+    if spec.get("package_type") != "qfn" or not isinstance(land, dict) or not isinstance(ep, dict) or spec.get("pad_table"):
+        return False
+    size, pad = [land.get(k) for k in ("ep_across", "ep_along")], [_val(ep.get(k)) for k in ("length", "width")]
+    try:
+        if FG.rows(spec)[1] != 0 or not FG.lead_land(spec) or None in pad or not all(_num(v) for v in size):
+            return False
+    except (KeyError, TypeError, ValueError):
+        return False
+    fits = lambda v, r: r[1] - 0.05 <= v <= r[2] + 0.05
+    return all(fits(v, r) and not fits(v, o) for v, r, o in zip(size, pad, pad[::-1]))
+
+
 LETTER = {"A": "ANODE", "K": "CATHODE", "C": "COLLECTOR", "E": "EMITTER", "B": "BASE", "G": "GATE", "D": "DRAIN",
           "S": "SOURCE"}      # the one-letter names discretes print beside the full ones
 EP_NAMES = {"EP", "EPAD", "PAD", "POWERPAD", "THERMALPAD", "EXPOSEDPAD", "DAP", "TAB", "SLUG", "PADDLE"}
@@ -1018,7 +1166,8 @@ def _turn(first, second, table):
         # unless the read's own land (the maker's pattern) fixes its axes: the second read printed D x E the other way
         # or unless the read's numbers build only its own way round (other_way_unbuildable: AT24CS01-MAHM)
         ok = first.get("package_type") in TURN_FREE and body == {1} or bool(first.get("land_axes")) or \
-            bool(first.get("turn_unbuildable")) and body == {1} and ep is not None and 1 in ep
+            bool(first.get("turn_unbuildable")) and body == {1} and ep is not None and 1 in ep or \
+            first.get("body_way") is True and body == {1} and ep is None
     return [w for w, t in (("body", body), ("exposed pad", ep)) if t == {1}] if ok else []
 
 
@@ -1149,6 +1298,55 @@ def _body_ends(rec, first, second):
         "from the maker's land")
 
 
+OUTLINE_LESS, OUTLINE_PAST = 0.8, 1.1
+
+
+def _outline_only(rec, first, second):
+    """One body size that is all two reads differ in, when the second gave every pad the read builds the same place, size
+    and number: the maker prints the size over the housing and over the terminals too, and each read took another
+    (10051922's 3.15 and 3.75 mm, a can's 10.3 mm base and 12.0 mm over its leads: EEE-FC1V101P). Nothing copper stands
+    on it, so it is a note, but only when the outline drawn is the longer one, no more than a fifth longer, and ends at
+    the pads (a tenth past them at most): then it is that of the whole part on these pads, not another part's."""
+    d = rec["disagreed"]
+    pads, box = first.get("land_pads") or first.get("pad_layout"), first.get("body_drawn")
+    if len(d) != 1 or d[0]["field"] not in ("body_length", "body_width") or not {"pads", "pin_count"} <= set(rec["agreed"]) or \
+            rec.get("turned") or not pads or not box:
+        return
+    k = d[0]["field"]
+    other = "body_width" if k == "body_length" else "body_length"
+    longer, shorter = first[k][0], second[k][0]
+    if other not in rec["agreed"] or not OUTLINE_LESS * longer <= shorter < longer:
+        return
+    if first.get("land_pads") and abs(shorter - first[other][0]) > TOL[k][0]:     # two pads: only a square base with leads
+        return                                        # that stand out of it (an inductor 1 mm shorter is another one: _body_ends)
+    near = lambda i, v: v[1] - 0.1 <= box[i] <= v[2] + 0.1
+    axes = [i for i in (0, 1) if near(i, first[k]) and near(1 - i, first[other])]
+    if len(axes) != 1:                                # which way the outline is drawn is not said
+        return
+    i = axes[0]
+    ends = [f(p[1 + i] + side * p[3 + i] / 2 for p in pads) for f, side in ((min, -1), (max, 1))]
+    if box[i] > OUTLINE_PAST * (ends[1] - ends[0]):
+        return
+    d.pop()
+    rec["agreed"].append(k)
+    rec.setdefault("notes", []).append(
+        f"{LABEL[k]} read {longer:g} mm, second read {shorter:g} mm: only the outline drawn, every pad agrees")
+
+
+def _pad_lettered(rec, first):
+    """An exposed pad whose two sizes the second read gives the other way round (as lettered, D2 x E2), when it copied the
+    whole land the same, the thermal land included, and the maker's thermal land can lie under the pad only the read's
+    way (land_covers: LD39050PU33R, a DFN of 3 x 3 mm). The copper is the one both reads copied, so it is a note."""
+    d = rec["disagreed"]
+    if sorted(x["field"] for x in d) != ["ep_length", "ep_width"] or not all(SWAPPED in (x.get("note") or "") for x in d) or \
+            not {"pads", "pin_count"} <= set(rec["agreed"]) or not first.get("land_covers") or rec.get("turned"):
+        return
+    rec["agreed"] += [x["field"] for x in d]
+    d.clear()
+    rec.setdefault("notes", []).append("exposed pad given with length and width the other way round by the second read, whose "
+                                       "copy of the maker's land has every pad, the thermal one too, as built")
+
+
 def shown(d):
     """The other source's value of a disagreement, with its note."""
     return d["second"] + (f" - {d['note']}" if d.get("note") else "")
@@ -1211,6 +1409,10 @@ def compare(first, second, kind="read", tab_left_out=False):
             rec.setdefault("tie_breaks", []).append(
                 f"{' and '.join(turned)} given with length and width the other way round by the second read; the "
                 "read's own land pattern (rows and exposed pad) runs the read's way, so the pads are built as read")
+        elif not table and first.get("body_way") is True:
+            rec.setdefault("notes", []).append(
+                "body given with length and width the other way round by the second read; the dimension table's D1 and E1 "
+                "(first to last pin) fit the pins only the read's way")
         elif not table and first.get("turn_unbuildable") and "body" in turned:
             rec.setdefault("tie_breaks", []).append(
                 f"{' and '.join(turned)} given with length and width the other way round by the second read; that "
@@ -1252,10 +1454,18 @@ def compare(first, second, kind="read", tab_left_out=False):
             rec["not_compared"].append("pads")
     elif kind == "read" and first.get("pad_layout"):   # pads the read placed one by one, against the second read's
         if second.get("pad_layout"):
-            put("pads", *pads_alike(first["pad_layout"], second["pad_layout"], quarter_turns(first, second, turned)))
-        elif second.get("blank_pads"):
+            turns = quarter_turns(first, second, turned)
+            alike = pads_alike(first["pad_layout"], second["pad_layout"], turns)
+            if alike[0] and not cuts_alike(first, second, turns):
+                rec["not_compared"].append("pads")
+                rec["land_open"] = "the corners cut off its pads; the second read's copy has others"
+            else:
+                put("pads", *alike)
+        elif second.get("blank_pads") and not first.get("pad_cuts"):
             ok, a, b, how = pads_by_place(first["pad_layout"], second["blank_pads"], quarter_turns(first, second, turned),
                                           numbers_free(first, second))
+            if ok is None and first.get("half_turn"):
+                ok, how = True, f"half a turn of the land swaps pads {' and '.join(first['half_turn'])}, so either numbering is the same land"
             if ok is None:                # the same copper, but which pad is which pin was not compared: not confirmed
                 rec["not_compared"].append("pads")
                 rec["pads_unnumbered"] = True
@@ -1279,7 +1489,11 @@ def compare(first, second, kind="read", tab_left_out=False):
             rec["not_compared"].append("pads")
     if kind == "read" and "body_axes" in (first.get("build") or ()):
         way = land_turn(first, second)
-        if way is None:
+        table_way = first.get("body_way") if way is None else None
+        if table_way is not None:                     # (no numbered land: the outline's own dimension table)
+            put("body_axes", table_way, f"{_show(first['body_length'])} x {_show(first['body_width'])} across and along the "
+                "left and right pins", "the dimension table's D1 and E1 lie " + ("the same way" if table_way else "the other way round"))
+        elif way is None:
             rec["not_compared"].append("body_axes")
         else:
             show = lambda r, way: f"{_show(r.get('body_length'))} x {_show(r.get('body_width'))}" if way else ""
@@ -1291,6 +1505,8 @@ def compare(first, second, kind="read", tab_left_out=False):
     _type_only(rec, first, second if kind == "read" else None)
     if kind == "read":
         _body_ends(rec, first, second)
+        _outline_only(rec, first, second)
+        _pad_lettered(rec, first)
     if kind == "read":                                 # what only the second read says of the leads: no comparison, but
         said = {k: list(second[k]) for k in ("pitch", "lead_span")      # a land that brings these sizes itself must fit it
                 if first.get(k) is None and second.get(k) is not None}
@@ -1847,6 +2063,8 @@ def _parse(msg):
     if isinstance(ep, dict):
         spec["exposed_pad"] = {d: mm(ep.get(d)) for d in ("length", "width")}
     pins = [(str(p.get("num")), str(p.get("name") or "")) for p in ext.get("pins") or [] if isinstance(p, dict) and p.get("num") is not None]
+    if spec.get("pad_table"):
+        spec["pad_table"] = _one_number_each(spec["pad_table"], pins)
     return critical(spec), pins, [str(x) for x in ext.get("embedded_instructions") or []]
 
 
@@ -1872,6 +2090,77 @@ def _source(job):
         if cut is not None:
             return ("base64", cut), order, f"{len(order)} pages in reverse order ({', '.join(map(str, order))})"
     return ("base64", data), None, "page order unchanged (the PDF could not be re-ordered here)"
+
+
+JOINED = re.compile(r"\s*\w{1,4}(?:\s*[,/&]\s*\w{1,4})+\s*")
+
+
+def _one_number_each(table, pins):
+    """A second read's pad table with a pad numbered "3,8" as one pad per number at that place, as the first read lists a
+    pad two pins share (RCLAMP0524P: one large ground pad for pins 3 and 8). Only the numbers of pins this read lists,
+    each once and all under one name: pads of two nets are never one. No range ("1-4") is filled in."""
+    names = {n.strip(): norm_pin_name(s) for n, s in pins}
+    out = []
+    for p in table.get("pads") or []:
+        num = p.get("number") if isinstance(p, dict) else None
+        parts = [x.strip() for x in re.split("[,/&]", num)] if isinstance(num, str) and JOINED.fullmatch(num) else []
+        if parts and len(set(parts)) == len(parts) and all(names.get(x) for x in parts) and len({names[x] for x in parts}) == 1:
+            out += [dict(p, number=x) for x in parts]
+        else:
+            out.append(p)
+    return dict(table, pads=out) if out else table
+
+
+def _by_marks(first_pins, second, pins):
+    """(the second read, its pins) with the marks + and - it used for pin numbers (a can's land prints no others:
+    EEE-FC1V101P) as the numbers the first read gives the two pins it names just + and -. Pads and pins then compare by
+    number, so a + on the first read's - pad still differs."""
+    mark = lambda x: str(x or "").translate(MINUS).strip()
+    ours = {mark(s): str(n) for n, s in first_pins or ()}
+    if len(first_pins or ()) != 2 or set(ours) != {"+", "-"} or sorted(mark(n) for n, _ in pins or ()) != ["+", "-"] \
+            or any(mark(s) not in ("", mark(n)) for n, s in pins):
+        return second, pins
+    new = lambda ps: ps and [(ours.get(mark(p[0]), p[0]), *p[1:]) for p in ps]
+    return dict(second, **{k: new(second.get(k)) for k in ("pad_layout", "blank_pads", "land_seen")}), \
+        [(ours[mark(n)], mark(n)) for n, _ in pins]
+
+
+CENTRE_PAD = re.compile(r"\bcent(?:er|re)\s*pad\b", re.I)
+
+
+def half_turn_pair(first, second):
+    """((p, q), centre) when the second read copied the first's pads with no number at any of them and the numbers p and q
+    cannot be told apart by copper or by the way the part sits: half a turn of the whole land lays each of the two on the
+    other, and the only other pad (centre: its number, or None) is another size in the middle. Then either numbering is
+    the same footprint, turned. None for anything else: a mounting or dummy pad (which pair are the pins?), pads of
+    unlike size, a housing off the middle."""
+    from . import footprint_adv as FA
+    a, b, body = first.get("pad_layout"), second.get("blank_pads"), first.get("body_drawn")
+    if not a or not b or first.get("pad_cuts") or any(p[0] for p in b) or not body or max(abs(v) for v in body[2:]) > PAD_TOL \
+            or len(a) not in (2, 3) or len({p[0] for p in a}) != len(a) or any(FA.MOUNT.fullmatch(p[0]) for p in a):
+        return None
+    mid = [p for p in a if max(abs(p[1]), abs(p[2])) <= PAD_TOL]
+    pair = [p for p in a if p not in mid]
+    if len(pair) != 2 or any(max(abs(m[i] - p[i]) for i in (3, 4)) <= 2 * PAD_TOL for m in mid for p in pair):
+        return None
+    u, v = pair
+    if not pads_alike(a, [(v[0], *u[1:]), (u[0], *v[1:]), *mid], (2,))[0]:
+        return None
+    return (u[0], v[0]), mid[0][0] if mid else None
+
+
+def _by_name(first_pins, pins, pair, centre):
+    """The second read's pins with the numbers of the two whose place changes nothing (half_turn_pair), where the pages
+    print no pin numbers and it gave none: by their names, each fitting one of the first read's two and not the other."""
+    na = {str(n): s for n, s in first_pins or ()}
+    bare = [s for n, s in pins or () if not n.strip()]
+    if len(bare) != 2 or not set(pair) <= set(na) or {n for n, _ in pins if n.strip()} - {centre}:
+        return pins
+    fits = [[names_agree(na[n], s) for n in pair] for s in bare]
+    if fits not in ([[True, False], [False, True]], [[False, True], [True, False]]):
+        return pins
+    left = [pair[f.index(True)] for f in fits]
+    return [(left.pop(0) if not n.strip() else n, s) for n, s in pins]
 
 
 def _tab_left_out(first, second, first_pins, pins, extra):
@@ -1927,9 +2216,18 @@ def none_named(checks):
 def against_read(first, second, first_pins, pins):
     """compare() with the second read's numbers, then its pin list -> the check record (no source fields)."""
     pins = _tab_by_number(first, first_pins, pins)
+    second, pins = _by_marks(first_pins, second, pins)
     ep = ep_numbers(first, second, first_pins, pins) if first_pins and pins else None
     tab = first.get("own_tab")
+    pair, centre = half_turn_pair(first, second) or (None, None)
+    if pair and first_pins and pins:
+        pins = _by_name(first_pins, pins, pair, centre)
+        called = [[s for n, s in ps if str(n) == centre] for ps in (first_pins, pins)]
+        if centre and all(len(c) == 1 and (ep_named(c[0]) or CENTRE_PAD.search(c[0])) for c in called):
+            ep = {*ep, centre}                        # both call the middle pad the thermal / centre pad
     extra = compare_pins(first_pins, pins, ep, tab) if first_pins and pins else []
+    if pair and first_pins and pins and not extra and names_compared(first_pins, pins, ep, tab):
+        first = dict(first, half_turn=pair)
     if any(str(s or "").strip() and not numbered(n, s) for n, s in [*(first_pins or ()), *(pins or ())]):
         first = dict(first, polar=True)               # its pins have names: which pad is which matters
     c = compare(first, second, "read", _tab_left_out(first, second, first_pins, pins, extra))
@@ -2291,6 +2589,7 @@ def run(reader, job, res, model):
     first["polar"] = polar_part(job, res)
     # a terminal block's positions have no function: where the pages print no numbers, any order along the row is right
     first["unmarked"] = not job.get("search_several") and bool(TERMINAL_BLOCK.search(str(job.get("search_description") or "")))
+    first["view_open"] = first["view_open"] and not first["unmarked"]
     checks = [against_table(first, n, where) for where, n in
               standard_matches(job.get("bom_package", job.get("package")), res["spec"].get("name"),
                                                job.get("search_package"))
@@ -2324,6 +2623,9 @@ def run(reader, job, res, model):
         and not (strong and doubt)
     if unread_land:
         first["ask_pads"] = True
+    if "body_axes" in first["build"] and job.get("data"):
+        from . import pin_text as PT
+        first["body_way"] = body_way(PT.page_texts(job["data"]), res["spec"])
     # a table has the package's common numbering, not the maker's: a read that placed its pins is always read again
     if mode == "always" or not settled and not (land and land["status"] == "agreed") or first.get("sides") or unread_land:
         from . import datasheet as D
@@ -2392,6 +2694,8 @@ def run(reader, job, res, model):
         #                                               is KiCad's rule round the printed hole: Oliver 2026-12-22)
         if missing:
             out["uncompared"] = missing
+        if missing == ["pad_numbers"] and not unsure:
+            out["numbers_left"] = True                # all that is open: a look at the drawing can say (librarian.land_drawn)
         if unsure:
             out["unresolved"] = unsure
         # a standard land needs no blank of the read's pads filled, but it is picked for the part and the package the read
@@ -2434,6 +2738,8 @@ def run(reader, job, res, model):
         finally:
             for c in mine:
                 c["same_pages"] = ASSISTANT_SAME
+        if alt.get("numbers_left") and not alt.get("package_doubt"):
+            out["numbers_left"] = True
         if alt.get("but_for_package") and not alt.get("uncompared") and not alt.get("unresolved"):
             out["but_for_package"] = {"agreeing_reads": AGREEING_READS}
         # a number left open (blank in the read, or given by one read only) is one of the read's own pads': "agreed" says
@@ -2484,16 +2790,17 @@ def uncompared(first, checks):
     does a second read that gave every pad of that land. A standard table's rows run the package's own way round, so a
     table that agreed on the body settles the body's axes."""
     good = [c for c in checks if c["status"] == "agreed" and not c.get("same_pages") and not _self(c)]
+    view = ["pad_numbers"] if first.get("view_open") else []      # (no second read says which side it saw them from)
     if any(c.get("source") == "pdf land text" for c in good):
-        return []                                     # (every pad as built, against the land drawing's own)
+        return view                                     # (every pad as built, against the land drawing's own)
     pads = any("pads" in (c.get("agreed") or ()) for c in good)
     if pads and not first.get("land_pads") or pads and (first.get("land_ep") or (None, False))[1]:
-        return []
+        return view
     seen = {f for c in good for f in c.get("compared") or ()} | {"pin_positions" for c in good if c.get("rows_agree")}
     if any(c.get("rows_agree") and {"body_length", "body_width"} <= set(c["agreed"]) and not c.get("turned") for c in good):
         seen.add("body_axes")
     return [f for f in first.get("build") or () if f not in seen
-            and not (pads and f not in ("ep_length", "ep_width"))]     # (the land leaves the thermal pad to the package's)
+            and not (pads and f not in ("ep_length", "ep_width"))] + view     # (the land leaves the thermal pad to the package's)
 
 
 SPANNED = ("gullwing", "qfp")        # the lands that also stand on the span over the leads' tips
@@ -2590,7 +2897,11 @@ def built_from_read(rec):
 
 def uncompared_line(rec):
     """What a record's uncompared numbers and the read's own unresolved entries mean, for the review."""
-    what = ", ".join(LABEL.get(f, f) for f in rec.get("uncompared") or ())
+    fields = list(rec.get("uncompared") or ())
+    if fields == ["pad_numbers"] and not rec.get("unresolved"):
+        return ("the reads agree on every pad's number, but both may have taken the numbers from a view from below: compare "
+                "pad 1's place with the drawing's top view")
+    what = ", ".join(LABEL.get(f, f) for f in fields)
     unsure = "; ".join(str(u)[:80] for u in (rec.get("unresolved") or ())[:4])
     opened = next((c["land_open"] for c in rec.get("checks") or () if c.get("land_open")), None)
     said = "; ".join(x for x in (what and f"no second source gave the read's own {what}" + (f" ({opened})" if opened else ""),
