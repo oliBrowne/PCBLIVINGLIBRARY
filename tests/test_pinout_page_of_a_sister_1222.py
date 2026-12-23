@@ -91,3 +91,35 @@ def test_a_page_that_says_it_draws_this_parts_pinout():
             assert bool(PD.not_alone(look, [1])) is held, (extra, share, strokes)
     finally:
         PD._strokes = old
+
+
+def test_a_caption_over_several_lines_names_every_device_it_prints():
+    """TI's newer sheets print one caption for both grades ('Figure 4-1. SN54XY125 J or W Package, / SN74XY125 D or PW
+    Package / (Top View)'): it is the second one's drawing too (SN74AHCT125PWR, held for the first name)."""
+    two = ["Figure 4-1. XY1235 J or W Package,", "XY1234 D, N, or PW Package", "(Top View)"]
+    mine = lambda lines, y, dy: [(t, 260, y - dy * i) for i, t in enumerate(lines)]
+    for y, dy in ((650, 12), (536, 12)):               # over the outline, and under it as those sheets print it
+        page = lambda lines: pdf([drawn(NAMES, title="") + mine(lines, y, dy), plain("Notes")])
+        assert ask(page(two), NAMES)["status"] == "agreed", y
+        assert ask(page([two[0].rstrip(","), two[2]]), NAMES)["status"] == "unchecked", y
+    lines = ["Pins", *two, "1", "Figure 4-2. XY1235 FK Package, (Top View)"]
+    assert PD._captions(lines) == {3: " ".join(two)}
+
+
+def test_a_section_title_excuses_no_nearer_heading():
+    page = [("XY1234 PIN CONFIGURATIONS", 260, 662), ("XY1235 D Package (TOP VIEW)", 260, 650)]
+    v = ask(pdf([drawn(NAMES, title="") + page, plain("Notes")]), NAMES)
+    assert v["status"] == "unchecked" and "XY1235" in v["why"], v
+
+
+def test_a_caption_of_another_number_of_leads_is_a_neighbours():
+    """Several packages drawn on one page (ATMEGA328P: 28 PDIP beside 32 TQFP): the 32-lead caption that stands nearest
+    to the 28 leads found is not theirs, where the page draws 32 leads too. It never takes a device's name with it."""
+    big = [f"IO{i}" for i in range(14)]
+    page = lambda title, *more: pdf([drawn(NAMES, title="") + [(title, 260, 650)] + [w for m in more for w in m], plain("Notes")])
+    beside = drawn(big, title="", x=300, y=420)
+    assert ask(page("14 TSSOP Top View", beside), NAMES)["status"] == "agreed"
+    assert ask(page("14 TSSOP Top View"), NAMES)["status"] == "unchecked"
+    assert ask(page("8 TSSOP Top View", beside), NAMES)["status"] == "unchecked"
+    for title in ("XY1235 14 TSSOP Top View", "XY1235 3 x 3 DFN Pin Configuration", "3 x 3 DFN Top View", "XY1235 Rev 2 SOIC Pinout"):
+        assert ask(page(title, beside), NAMES)["status"] == "unchecked", title

@@ -848,7 +848,14 @@ a minor release may change command-line options and file formats.
   numbers, a header or socket named by its pins ("HDR26", "RJ45"), and connectors with no part number when your rules do
   not ask for one.
 - `parity pair` says which file is the wrong kind when a symbol library is given for a footprint library.
+- A figure caption that runs over several lines and names two devices ("SN54AHCT125 J or W Package, SN74AHCT125 D ...")
+  no longer holds the second one as another device's drawing. Nor does the caption of a neighbouring drawing with
+  another number of leads ("32 TQFP" beside ATMEGA328P-PU's 28).
+- The pinout drawing check reads chips with a numbered pad in the middle (LT3652, LTC4060, LT8610): the leads are
+  compared as before, and the pad only passes when the page itself says in words which net it is.
 
+- Windows: a key or sign-in stored in the same moment the setup page read the key file could fail to be stored, or be
+  taken as missing. Both now try again.
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
   (the file with its key was gone before the old server was). The key now stays in place through the move.
 - A part keeps its name when you type the part number its Value already says. `LM358` typed beside the Value `LM358`
