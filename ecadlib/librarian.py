@@ -8037,6 +8037,14 @@ def second_read_owed(state, old, reader):
             and 0 < ((st.get("second_read") or {}).get("no_answer") or 0) < SECOND_READ_RUNS}
 
 
+def kicad_cut_short(st):
+    """KiCad's server did not send a file of this part (too busy, a dropped connection), so the checks of its KiCad half
+    never ran. Another source may have given the other half: the part looks finished, and would stay held for good."""
+    from . import messages as M
+    return any(re.match(r".* from kicad: an error stopped its checks \(OSError\)", str(x)) for x in st.get("verify") or ()) \
+        and bool(M.kicad_not_sent("librarian.check_error", st.get("tried")))
+
+
 def _done(st, out):
     return all(st.get(k) and (Path(out) / st[k]["file"]).exists() for k in ("symbol", "footprint"))
 
@@ -8639,6 +8647,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         if st and not theirs and (old.get(it["name"]) or {}).get("status") == "held" and any(
                 DA.LINK_LINE in str(x) for k in ("verify", "review") for x in st.get(k) or ()):
             redo = True                              # held for its link's origin, and a person's BOM now gives the link
+        if st and (old.get(it["name"]) or {}).get("status") == "held" and kicad_cut_short(st):
+            redo = True                              # KiCad's server did not send its footprint: asked for again
         stale = bool(st) and (old.get(it["name"]) or {}).get("status") == "held" and not _built_now(st, rules)
         if stale and st.get("key") == fpr and _done(st, out) and not redo:
             bw = st.get("built_with") or {}

@@ -109,7 +109,8 @@ def test_the_held_part_says_that_the_server_did_not_send_it():
         assert e["text"].startswith(f"There is no {half} yet: a KiCad library file for this part did not come.") and \
             e["fix"].startswith("Run again in a few minutes."), e
     assert "server" in said(FOOTPRINT, NO_FP)["text"] and "server" not in said(SYMBOL, NO_FP)["text"]
-    assert "server" in said(SYMBOL, "kicad: library index unavailable (kicad-symbols tree page 1: HTTP 429)")["text"]
+    e = said(SYMBOL, "kicad: library index unavailable (kicad-symbols tree page 1: HTTP 429)")
+    assert "the list of KiCad library parts did not come" in e["text"] and e["fix"].startswith("Run again in an hour."), e
     for other in ("kicad: failed (OSError: kicad-symbols/A.kicad_symdir/B.kicad_sym: HTTP 403)",
                   "kicad: failed (OSError: kicad-symbols/A.kicad_symdir/B.kicad_sym: offline: not in cache)",
                   "kicad: failed (ValueError: HTTP 429)", "kicad: no symbol of that name"):
@@ -143,3 +144,50 @@ def test_a_run_whose_kicad_file_does_not_come_says_so(tmp_path, monkeypatch):
     e = M.explain_all([SYMBOL], item)[0]
     assert "KiCad's server (gitlab.com) was too busy" in e["text"] and e["fix"].startswith("Run again"), (e, item["librarian"]["tried"])
     assert "a KiCad library file for this part did not come" in (tmp_path / "out" / "review.md").read_text(encoding="utf-8")
+
+
+BOM = ("Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,Description\n"
+       "U1,1,TPS1234DSGR,SOIC-8_3.9x4.9mm_P1.27mm,ACME,TPS1234DSGR,Test regulator\n")
+
+
+def _librarian(d, refused=None):
+    """The one part of BOM after a run in folder d; the footprint files of KiCad get the answer `refused`."""
+    from tests import test_librarian as TL
+
+    class Http(TL.FakeHTTP):
+        def get(self, url, headers=None, **kw):
+            if refused and "/raw/" in url and "kicad-footprints" in url:
+                self.calls.append(url)
+                return refused
+            return super().get(url, headers=headers, **kw)
+    items, http = TL.run(d, http=Http(), bom=BOM, sources=["kicad", "standard"])
+    item, = items.values()
+    return item, http
+
+
+@lite
+def test_a_part_with_another_sources_footprint_is_built_again_when_the_server_is_back(tmp_path, monkeypatch):
+    """KiCad's symbol came, its footprint file did not, the standard table gave one: both halves are there, and the part
+    was held for good (review of #510)."""
+    waits(monkeypatch)
+    item, _ = _librarian(tmp_path, busy())
+    assert item["status"] == "held" and item["source"]["footprint"].startswith("standard:"), item["source"]
+    e = next(e for e in M.explain_all(item["hold_reasons"], item) if e["code"] == "librarian.check_error")
+    assert e["text"].startswith("The symbol from KiCad could not be checked: a KiCad library file") and \
+        e["fix"].startswith("Run again in a few minutes"), e
+    item, _ = _librarian(tmp_path, busy())                                         # still busy: still held
+    assert item["status"] == "held"
+    item, _ = _librarian(tmp_path)
+    assert item["status"] == "ready" and item["source"]["footprint"].startswith("kicad:"), (item["source"], item.get("hold_reasons"))
+    _, http = _librarian(tmp_path)
+    assert not any("/raw/" in u for u in http.calls), http.calls                   # finished: not built again
+
+
+@lite
+def test_an_error_that_stays_is_not_built_again(tmp_path, monkeypatch):
+    waits(monkeypatch)
+    item, _ = _librarian(tmp_path, Response(403, "", error="HTTP 403"))
+    e = next(e for e in M.explain_all(item["hold_reasons"], item) if e["code"] == "librarian.check_error")
+    assert item["status"] == "held" and "an error stopped its checks" in e["text"], e
+    _, http = _librarian(tmp_path, Response(403, "", error="HTTP 403"))
+    assert not any("/raw/" in u for u in http.calls), http.calls
