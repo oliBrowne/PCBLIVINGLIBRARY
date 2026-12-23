@@ -2474,6 +2474,8 @@ def land_printed(job, res):
            + (f" (land table row {v['row']})" if v.get("row") else "")
            + (f" (PDF page {v['page']})" if v.get("page") else ""), "status": v["status"],
            "compared": ["land"], "agreed": [], "disagreed": [], "not_compared": []}
+    if v.get("row"):                                  # (the part's own row of a land table, bound by its whole number: kicad_land_check)
+        rec["land_row"] = {"row": v["row"], "page": v.get("page")}
     if v.get("body"):                                 # the read's land does not fit the read's own body: no PDF needed
         rec["against"] = "the read's own body size"
     if v["status"] == "agreed":

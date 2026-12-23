@@ -3697,7 +3697,9 @@ class Run:
             v = self.maker_drawings(st, item, ln, row, mpn, land, *([job] if read else []))
             if "lands" in v:
                 owed = v.get("owed")
-                v = DC.verdict(DC.pads_of(text), v, named=not read, bare=DC.pegs(text))
+                looked, v = v, DC.verdict(DC.pads_of(text), v, named=not read, bare=DC.pegs(text))
+                if v.get("pegs") and DC.pegs_drawn(text, looked):
+                    v["pegs_drawn"] = True
                 if owed:
                     v["owed"] = True
         except D.AssistantPending as e:
@@ -3706,7 +3708,9 @@ class Run:
             v = {"status": "none", "why": [f"the AI service gave no answer ({str(e)[:120]})"], "owed": True}
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             v = {"status": "failed", "why": [f"{type(e).__name__}: {str(e)[:120]}"]}
-        what, said = KL.judge_read(v, bool(st.get("pads_listed"))) if read else KL.judge(v, land, fp["source"])
+        seen = st.get("land_witness") or {}
+        seen = seen if read and seen and v.get("status") != "failed" and seen.get("land") == KL.land_print(text, "") else {}
+        what, said = KL.judge_read(v, bool(st.get("pads_listed")), seen) if read else KL.judge(v, land, fp["source"])
         if mark and before and before["land"] == mark and what == KL.NOTED:     # a no before, and nothing now that settles it
             what, said, v = KL.HELD, before["why"], dict(v, status="differs")
         st["land_check"] = {"result": what, "status": v.get("status"), "why": said, **({"land": mark} if mark and what == KL.HELD else {})}
@@ -6559,6 +6563,12 @@ class Run:
         cc, fp = res.get("cross_check") or {}, st.get("footprint") or {}
         rd = getattr(self, "reader", None)
         st["pads_listed"] = CC.pads_read(res.get("spec"))     # (for kicad_land_drawn too: their numbers are the read's own)
+        st.pop("land_witness", None)
+        if fp.get("kicad_mod"):                       # (and what a source that is no read said of these very pads)
+            from . import kicad_land_check as KL
+            seen = KL.witness(cc, two_contacts(res, cc, self.pad_numbers(st)))
+            if seen:
+                st["land_witness"] = dict(seen, land=KL.land_print((self.out / fp["kicad_mod"]).read_text(encoding="utf-8"), ""))
         if "footprint" not in got or not fp.get("kicad_mod") or cc.get("status") not in ("self-checked", "unchecked") or cc.get("agreeing_reads") \
                 or read_doubted(cc, job) or st.get("verify") or rd is None \
                 or not str(fp.get("source") or "").startswith("datasheet:") or self.drawing_check_off():
@@ -7394,6 +7404,34 @@ def printed_series(text, word):
     return bool(word) and bool(re.search(r"(?<![A-Za-z0-9])" + re.escape(word) + r"\s+[Ss]eries\b", str(text or "")))
 
 
+PEG_TOL = 0.02 + 1e-6            # mm: a locating hole's place, and its drill, by KiCad's land for the series (pegs_alike)
+
+
+def pegs_alike(a, b):
+    """Two .kicad_mod texts have the same locating holes at the same places beside the same copper: turned by one of the
+    quarter turns, every pad and every bare hole of the one is one of the other, within PEG_TOL (numbers aside: they are compared elsewhere)."""
+    from . import drawing_check as DC
+    try:
+        both = [[(DC._peg(p), *p[1:5], p[6], p[7]) for p in land_holes(t)] for t in (a, b)]
+    except Exception:                                 # noqa: BLE001 -- not readable: not shown
+        return False
+    if len(both[0]) != len(both[1]) or not any(p[0] for p in both[0]):
+        return False
+    mid = lambda ps, k: (min(p[k] for p in ps) + max(p[k] for p in ps)) / 2
+    A, B = [[(p[0], p[1] - mid(ps, 1), p[2] - mid(ps, 2), *p[3:]) for p in ps] for ps in both]
+    for _ in range(4):
+        left = list(B)
+        for p in A:
+            q = next((q for q in left if q[0] == p[0] and all(abs(x - y) <= PEG_TOL for x, y in zip(p[1:], q[1:]))), None)
+            if q is None:
+                break
+            left.remove(q)
+        else:
+            return True
+        A = [(peg, -y, x, h, w, hh, hw) for peg, x, y, w, h, hw, hh in A]
+    return False
+
+
 READ_TOL = CC.PAD_TOL + 1e-6     # mm: how near each pad of KiCad's land must be when it is the only witness of a read
 
 
@@ -7444,7 +7482,8 @@ def series_land_check(cc, built, lands, groups=None):
         if same:
             rec = {"source": "kicad land", "against": f"KiCad's {ref} ({why[0] if why else 'named after the MPN series'})",
                    "status": "agreed", "compared": ["land"], "agreed": ["pads"], "disagreed": [], "not_compared": [],
-                   "how": how, **({"joins": sorted([str(n) for n in g] for g in groups if len(g) > 1)} if joined else {})}
+                   "how": how, **({"joins": sorted([str(n) for n in g] for g in groups if len(g) > 1)} if joined else {}),
+                   **({"pegs": True} if pegs_alike(built, text) else {})}
             out = {k: v for k, v in cc.items() if k not in ("uncompared", "unresolved", "pads")}
             out.update(status="agreed", checks=list(cc.get("checks") or []) + [rec])
             return out, ref, how

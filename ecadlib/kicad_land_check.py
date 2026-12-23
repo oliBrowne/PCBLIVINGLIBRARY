@@ -67,10 +67,35 @@ def earlier_no(st):
     return st.get("land_before")
 
 
-def judge_read(verdict, listed=False):
+def witness(cc, contacts=False):
+    """What a source that is no read of the drawing said of the pads built from a read (cc: its cross-check record) ->
+    {"numbers", "pegs": KiCad's land, "row": {"row", "page"}}, each only when it was settled whole:
+
+    numbers  KiCad's land named after this part's series has the same number at every pad, or (contacts:
+             librarian.two_contacts) joins a switch's nameless pins into the same two contacts
+    pegs     that land has the same locating holes at the same places (librarian.pegs_alike)
+    row      the maker's land table, in the row that the ordering line with this whole part number names (land_text.table_row)
+
+    Never proof by itself: `judge_read` takes it only for the one thing the look at the drawing left open."""
+    out = {}
+    for c in (cc or {}).get("checks") or ():
+        if c.get("status") != "agreed":
+            continue
+        if c.get("source") == "kicad land" and "(named after the MPN's series)" in str(c.get("against")):
+            if contacts or not c.get("joins"):
+                out["numbers"] = c["against"]
+            if c.get("pegs"):
+                out["pegs"] = c["against"]
+        if c.get("source") == "pdf land text" and c.get("land_row"):
+            out["row"] = c["land_row"]
+    return out
+
+
+def judge_read(verdict, listed=False, seen=None):
     """drawing_check.verdict's answer for pads built from a read -> (HELD | FITS, what to say). listed: the read gave its pads one
-    by one with their numbers (crosscheck.pads_read), so nothing else says which number belongs where: the drawing has to."""
-    v = verdict or {}
+    by one with their numbers (crosscheck.pads_read), so nothing else says which number belongs where: the drawing has to, or
+    seen (`witness`, of these very pads)."""
+    v, seen = verdict or {}, seen or {}
     s, why = v.get("status"), "; ".join(str(w) for w in v.get("why") or ())[:300]
     page = f" (datasheet page {v['page']})" if v.get("page") else ""
     if s == "leads" and v.get("land") == "unproven":  # a number too hard to read for one look is so for every look
@@ -78,7 +103,8 @@ def judge_read(verdict, listed=False):
                       + (why or "not every number of it could be read"))
     if s in ("maker", "leads") and v.get("numbers") == "differs":
         return HELD, f"footprint: the pads built from the read carry other numbers than the maker's drawing{page} prints at them"
-    if s in ("maker", "leads") and listed and v.get("numbers") != "match" and v.get("pads") != 2:
+    if s in ("maker", "leads") and listed and v.get("numbers") != "match" and v.get("pads") != 2 \
+            and not (s == "maker" and seen.get("numbers")):
         return HELD, (f"footprint: the read listed its pads one by one, and the drawing{page} prints too few pad numbers to check "
                       "which number belongs to which pad")
     if s == "maker" and v.get("turned"):
@@ -86,7 +112,8 @@ def judge_read(verdict, listed=False):
     if s in ("maker", "leads") and v.get("land") != "differs" and not v.get("own"):   # the read may have taken the same one
         return HELD, (f"footprint: the pads built from the read fit a drawing{page} that is not surely this part's: the pages "
                       "draw more than one package, or do not say whose the drawing is or how many pads it has")
-    if s in ("maker", "leads") and v.get("land") != "differs" and v.get("pegs"):
+    if s in ("maker", "leads") and v.get("land") != "differs" and v.get("pegs") \
+            and not (s == "maker" and v.get("pegs_drawn") and seen.get("pegs")):
         return HELD, (f"footprint: the pads built from the read fit the maker's drawing{page}, but where its "
                       f"{v['pegs']} locating hole{'s' if v['pegs'] > 1 else ''} go was not compared")
     if s == "maker":
@@ -97,6 +124,10 @@ def judge_read(verdict, listed=False):
         return HELD, f"footprint: the pads built from the read are not yet compared with the maker's drawing: {why}"
     if s == "differs" or v.get("land") == "differs":
         return HELD, f"footprint: the pads built from the read do not fit the maker's drawing{page}: {why or 'its pads differ'}"
+    row = seen.get("row")
+    if s == "unproven" and row and v.get("pads") == 2 and row.get("page") in (v.get("unread") or ()):
+        return FITS, (f"the pads built from the read are row {row['row']} of the maker's land table (datasheet page {row['page']}), which "
+                      "the ordering line with this part number names; a separate look saw that land drawn with letters only")
     return HELD, f"footprint: the pads built from the read could not be shown to be the maker's: {why or 'no drawing'}"
 
 
