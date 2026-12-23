@@ -174,10 +174,11 @@ def publish(port, access, workspace=None):
 
 def unpublish(port, access):
     """Remove the run file when it is still this run's."""
+    from ..fsutil import unlink
     with contextlib.suppress(OSError, ValueError):
         f = run_file(port)
         if _same(json.loads(f.read_text(encoding="utf-8")).get("key") or "", access.key):
-            f.unlink()
+            unlink(f)                              # (Windows deletes nothing that the Altium menu reads at that moment)
 
 
 def key_for(port):

@@ -707,6 +707,8 @@ a minor release may change command-line options and file formats.
   the second read of the datasheet found no names either.
 - Windows: a key or sign-in stored in the same moment the setup page read the key file could fail to be stored, or be
   taken as missing. Both now try again.
+- Windows: the file with the key to a running ecadlib page goes when that page ends, also when the Altium menu reads it in
+  the same moment (it stayed behind).
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
   (the file with its key was gone before the old server was). The key now stays in place through the move.
 
