@@ -2846,9 +2846,12 @@ def confirm(reader, job, res, kind, packages):
         return {"status": "unchecked", "why": f"the pinout pages could not be drawn here ({str(e)[:120]})"}
     model = (reader.cfg.get("cross_check_model") or "").strip() or getattr(reader, "model", "") or ""
     package = next((p for p in packages if p and p != job.get("part") and p != job.get("name")), "")
+    key_of = lambda m: "pins-" + hashlib.sha256(json.dumps([hashlib.sha256(data).hexdigest(), m, job["part"], package,
+                                                            page_list, DPI, version()]).encode()).hexdigest()[:24]
+    if hasattr(reader, "asked_model") and not reader.cfg.get("cross_check_model"):    # a read the default model of before was asked for counts
+        model = reader.asked_model(model, key_of, job["part"], job.get("name"))
     headers, body = build_request(images, job["part"], package, model, getattr(reader, "effort", None), page_list)
-    key = "pins-" + hashlib.sha256(json.dumps([hashlib.sha256(data).hexdigest(), model, job["part"], package, page_list,
-                                               DPI, version()]).encode()).hexdigest()[:24]
+    key = key_of(model)
     from . import crosscheck as CC
     logic = (res.get("symbol") or {}).get("logic")
     verdict = lambda m: judge(parse(m), pins, kind, packages, data, page_list, part=job.get("part"),

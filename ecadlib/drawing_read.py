@@ -250,7 +250,10 @@ def read(reader, job, package=None):
     if not page_list:
         return none("no page of the datasheet looks like a land or package drawing")
     model = (reader.cfg.get("cross_check_model") or "").strip() or getattr(reader, "model", "") or ""
-    key = "pads-" + hashlib.sha256(json.dumps([digest, model, part, package, page_list, DPI, version()]).encode()).hexdigest()[:24]
+    key_of = lambda m: "pads-" + hashlib.sha256(json.dumps([digest, m, part, package, page_list, DPI, version()]).encode()).hexdigest()[:24]
+    if hasattr(reader, "asked_model") and not reader.cfg.get("cross_check_model"):    # a look the default model of before was asked for counts
+        model = reader.asked_model(model, key_of, part, job.get("name"))
+    key = key_of(model)
     saved = getattr(getattr(reader, "results", None), "get_check", None)
     if job.get("only_saved") and "message" not in (callable(saved) and saved(key) or {}):     # never sent: the reason why
         return dict(none(job["only_saved"]), owed=True)

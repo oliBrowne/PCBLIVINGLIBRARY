@@ -697,21 +697,17 @@ def search_down(items, out, offline=False):
 
 def number_in_value(items, bom, rules=None):
     """[(message, fix)], at most one: three or more parts are held for a missing part number while their Value reads like
-    one (STM32F405RGT6): the BOM keeps its part numbers in the column that is read as the Value (audit 2026-12-21, U6: 269
-    of 586 real BOMs). A column with nothing but part numbers can be named in ecadlib.toml: the lines to paste. One that
-    also holds plain values (10k, 100nF: all but two of the 269) cannot, those lines would lose their value, so there
-    the part numbers need a column of their own."""
+    one (audit 2026-12-21, U6). A chip's is read already (bom_triage._name_in_value); these are the ones that may say
+    something else, a connector's most of all ('J5 | BMP280' is a header for that module). The BOM's column can be named
+    for the part numbers too, and stays the Value (10k, 100nF): the lines to paste."""
     import contextlib, io
     from . import bom_triage as T, messages as M, rules as RU
-    number = lambda v: (bool(v) and "_" not in v               # (USB_C_Receptacle_USB2.0_14P: a KiCad symbol's name)
-                        and not re.match(r"[\d.,]+ ?[pnuµμm][FH]", v)        # (10uFx10)
-                        and T._part_number_shape(v) and not T._spec_token(v, units=True))
     found = []
     for it in items:
         if it.get("status") == "held" and any(r.startswith(M.NO_NUMBER_RAW) or M.explain(r)["code"] in M.NO_NUMBER
                                               for r in map(str, it.get("hold_reasons") or [])):
             v = next((str(p.get("value") or "").strip() for p in it.get("parameters") or [] if p.get("name") == "Value"), "")
-            if number(v):
+            if T.value_number(v)[0]:
                 found.append(v)
     if len(found) < 3:
         return []
@@ -726,12 +722,9 @@ def number_in_value(items, bom, rules=None):
     if Path(bom).suffix.lower() in SCHEMATIC_SUFFIXES:
         return [(message, "add a field named MPN with the part number to those symbols in the schematic, then run again")]
     if own:
-        return [(message, f"copy the part numbers into the BOM's {own} column, then run again")]
-    if all(number(str(ln.get("value") or "").strip()) for ln in lines if str(ln.get("value") or "").strip()):
-        return [(message, f"the {head} column holds the part numbers: put these two lines in ecadlib.toml, then run again\n"
-                          f"    [bom.columns]\n    mpn = {json.dumps(head, ensure_ascii=False)}")]
-    return [(message, f"add a column named MPN to the BOM and copy the part numbers from the {head} column into it, then "
-                      "run again")]
+        return [] if own == head else [(message, f"copy the part numbers into the BOM's {own} column, then run again")]
+    return [(message, f"if they are these parts' own numbers, put these two lines in ecadlib.toml, then run again (the {head} "
+                      f"column stays the Value too)\n    [bom.columns]\n    mpn = {json.dumps(head, ensure_ascii=False)}")]
 
 
 # ------------------------------------------------------------------ ecadlib demo

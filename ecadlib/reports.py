@@ -126,7 +126,13 @@ def review_doc(items, bom=""):
         lead.append(f"{M.plural(len(changed), 'change')} to released parts {'waits' if len(changed) == 1 else 'wait'} for a person ({', '.join(changed[:5])}"
                     f"{' ...' if len(changed) > 5 else ''}); the released versions are kept. `ecadlib part status plan.json` "
                     "shows them.")
-    from .librarian import LCSC_UNREAD
+    from .librarian import LCSC_UNREAD, NUMBER_FROM
+    named = [it.get("name", "?") for it in items             # (a part released before keeps its empty number: the change waits)
+             if str((it.get("field_sources") or {}).get("Manufacturer Part Number", "")).startswith(NUMBER_FROM)
+             and any(p.get("name") == "Manufacturer Part Number" and p.get("value") for p in it.get("parameters") or [])]
+    if named:                                 # (bom_triage._name_in_value)
+        lead.append(f"The BOM gives no part number for {M.plural(len(named), 'part')}: ecadlib took the name under Value or Comment as "
+                    f"the number ({', '.join(named[:5])}{' ...' if len(named) > 5 else ''}).")
     quiet = sum(any(LCSC_UNREAD in n for n in (it.get("librarian") or {}).get("notes") or []) for it in items)
     if quiet:                                 # (librarian.lcsc_silence)
         lead.append(f"The BOM's LCSC numbers were not compared with their lines ({M.plural(quiet, 'part')}): no part search "

@@ -234,13 +234,20 @@ def _bare(part, rules=NO_NUMBER, **cells):
 
 @lite
 def test_a_part_known_by_its_value_alone_is_asked_for_its_package(tmp_path, monkeypatch):
+    loose = {"Value": "1N4148W or similar"}                       # (no part number; '1N4148W' alone is one: bom_triage.value_number)
     for land in ("D_SOD-123", "SOD-123"):
+        item = _bare(HM.DIODE, Footprint=land, **loose)
+        said = " ".join(item["hold_reasons"])
+        assert item["status"] == "held" and "only this BOM says which package 1N4148W or similar has" in said and \
+            "no part number to look it up" in said, said
         item = _bare(HM.DIODE, Footprint=land)
         said = " ".join(item["hold_reasons"])
-        assert item["status"] == "held" and "only this BOM says which package 1N4148W has" in said and "no part number to look it up" in said, said
+        assert item["status"] == "held" and "only this BOM says which package 1N4148W has" in said and \
+            "no part search has confirmed it" in said, said
     for names, required in (({}, []), ({"Manufacturer Part Number": "MPN"}, ["Datasheet"])):         # nothing required; house names
-        assert _bare(HM.DIODE, rules={"parameters": {"required": required, "names": names}})["status"] == "held"
-    named = _bare(HM.DIODE, rules={"parameters": {"required": ["MPN"], "names": {"Manufacturer Part Number": "MPN"}}})
+        for value in (loose, {}):
+            assert _bare(HM.DIODE, rules={"parameters": {"required": required, "names": names}}, **value)["status"] == "held"
+    named = _bare(HM.DIODE, rules={"parameters": {"required": ["MPN"], "names": {"Manufacturer Part Number": "MPN"}}}, **loose)
     assert [h for h in named["hold_reasons"] if "package" in h] == [] and named["status"] == "held"      # (its empty field holds it, once)
 
 

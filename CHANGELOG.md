@@ -101,6 +101,24 @@ a minor release may change command-line options and file formats.
 
 ### Changed
 
+- **A list without part numbers gives chips now.** Most KiCad and JLCPCB lists have no part number column: the chip's name
+  stands under Value or Comment, and every chip, diode and transistor of them was held (402 of 585 real lists). A Value
+  that is a part number written in full (`STM32F103C8T6`, `2N7002`, `AMS1117-3.3`) is now that line's part number, with
+  every check a typed one gets, and the review says so. Not a connector's (`J5 | BMP280` is a header for that module), nor
+  a number with an x for what is not said (`STM32G474RBTx`) or a name that more than one part has (`AMS1117`, which comes
+  in several voltages): those are held as before, the last two with a clearer reason. `[bom.columns] mpn = "Value"` reads
+  connectors from that column too, and it stays the Value. A part you released before stays as you released it, unless
+  another column of its line gives a longer or another number.
+- A line whose other cells name another part than its number is held, whether the number was typed or read: a P-channel
+  transistor's symbol on a 2N7002, a DigiKey code of an SS8550 beside an SS8050, `5V` in the description of an
+  AMS1117-3.3, a coil described with another value than its number's code, a 2N7002 described as `BSS138` or a CH340G as
+  `FT232RL USB UART`. A Zener's voltage is read from every way its number says it (ZMM18, BZX84C12, 1N4742A, MMSZ5242B), and
+  `5.0` with no unit counts too. A part of another kind in the description (`3.3 V LDO for ESP32-S3`) or one this part replaces is
+  no contradiction: none of 5,876 described lines of the 589 real lists is held for it.
+- More resistors whose Value is a plain number are read as ohms. A price or stock column (`Unit Price (USD)`) no longer
+  stops it, a part number that says the same resistance settles it, `220R`, `49.9` and `22` on other lines count as much
+  as `10k` does, and an odd value (`400`) no longer makes the whole list one of chip codes; `472` still does. Where
+  `220` stays open, the reason now says so: 220 ohm, or 22 ohm by the code printed on the part; write 220R or 22R.
 - **A line of the parts list is checked against its part number, field by field.** Value, chip size, voltage, tolerance and
   dielectric are read from the maker's own order code and from the part search, and a part that is worse than its line (a
   6.3 V capacitor for "50V") or is another part is held with both sides named. So is a line whose words say the opposite of
@@ -219,6 +237,13 @@ a minor release may change command-line options and file formats.
   - `ecadlib eval run` records the look and replays it. A recording made before has none, so its parts built from a read
     are held in a replay with their PDF on hand; `pad_drawing_check = "off"` scores them as before.
   - Not covered: chip sizes (0402, 0603), and leads that go through the board.
+- **Claude Sonnet 5.6 is the default model** (Claude Opus 5.5 before), for datasheet reads, second reads, the looks at
+  the maker's drawing, the visual check and as the first choice on the setup page (OpenRouter's list too). It costs half as much, and the price
+  shown before a read is Sonnet's. A model you picked stays picked. Answers Opus gave while it was the default are still
+  used and not paid for again. If you set `second_model = "claude-sonnet-5-6"`, set it to `"claude-opus-5-5"`: the second
+  model has to be another one than the first read's. Sonnet named under `[datasheet]` (as in a saved copy of
+  `ecadlib rules show`) wins over an `[ai]` model of Claude's, and is ignored for any other provider: name that one's
+  model under `[ai]`.
 
 ### Removed
 

@@ -408,7 +408,7 @@ class EvalReader(D.Reader):
         self.record, self.replay = (Path(record) if record else None), (Path(replay) if replay else None)
         self.cached_only = cached_only
         self.results = D.ResultCache(self.out / "cache")          # per eval run: no answer leaks in from elsewhere
-        self.used = {}
+        self.used, self.before = {}, ()           # (no answer of an earlier default model is scored as this one's: R-LE-4)
         if self.replay:
             self.key, self.estimate_only = "replay (never sent)", False
             self.offline = False                                      # recorded answers: nothing goes to a model
