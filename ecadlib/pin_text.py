@@ -2130,6 +2130,7 @@ _ORDERED = re.compile(r"(?i)([A-Z][A-Z0-9]*)/(N\.?C\.?|DNC|RESERVED|RSVD)")
 
 
 def _grounds(pins):
+    """{name: as the symbol writes it} of the ground and VSS pins. A VSS is no ground: it may be a negative supply."""
     return {norm_name(nm): nm for _, nm in pins if re.fullmatch(r"[APDS]?GND\d?|VSS[AD]?", norm_name(nm))}
 
 
@@ -2137,7 +2138,7 @@ def nc_orders(pdf_bytes, pins):
     """{pin number: 'GND/N.C.'} for the no-connect pins the maker orders grounded ('5-12 | N.C. | No Connection. Must be
     connected to ground.', DS3231): a symbol that says N.C. alone lets its user leave them open. Read from a ruled pin table
     with one number column that holds this symbol's numbers and no others; the row's whole text is that order (_ORDER), and
-    the symbol has one ground name only."""
+    the symbol has one ground name only. 'Ground' is never a VSS, which may be a negative supply: only 'to VSS' names that."""
     pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()]
     idle, ground = {n: nm for n, nm in pins if NC.match(nm)}, _grounds(pins)
     if not pdf_bytes or not idle or len(ground) != 1:
@@ -2151,9 +2152,13 @@ def nc_orders(pdf_bytes, pins):
         rows = pin_grid._column(t, 0)[0] if len(t["heads"]) == 1 and not t["unclear"] else {}
         if set(rows) != {n for n, _ in pins}:
             continue
+        # another pin whose row says it is a ground ('6 | AG | Analog ground'): which one 'ground' means is not told
+        more = any(re.match(r"(?i)\W*(?:\w+[\s-]+){0,2}ground\b", str(r["say"])) for n, nm in pins if n not in idle
+                   and norm_name(nm) not in ground for r in rows[n])
         for n, nm in idle.items():
             said = [_ORDER.fullmatch(r["say"].strip()) for r in rows[n] if _NC_ROW.match(pin_grid._name_text(r).strip(" .,;:"))]
-            if len(rows[n]) == len(said) == 1 and said[0] and (said[0].group(1).lower() == "ground" or norm_name(said[0].group(1)) in ground):
+            if len(rows[n]) == len(said) == 1 and said[0] and \
+                    ("GND" in next(iter(ground)) and not more if said[0].group(1).lower() == "ground" else norm_name(said[0].group(1)) in ground):
                 out[n] = f"{next(iter(ground.values()))}/{nm}"
     return out
 

@@ -158,8 +158,10 @@ def can(t=UP, length=10.3, width=10.3, names=(("+", "+"), ("-", "-")), spec=CAN,
 
 
 def test_a_can_measured_over_its_leads_or_over_its_base():
+    """The outline drawn at 12 mm where the maker's base is 10.3 mm is a wrong one, though every pad agrees: held."""
+    assert can(length=12.2)["status"] == "agreed"                             # (within the body's own tolerance)
     c = can()
-    assert c["status"] == "agreed" and {"pads", "pins", "pin_names", "body_length"} <= set(c["agreed"]) and not c.get("tie_breaks"), c
+    assert c["status"] == "disagreed" and fields(c) == ["body_length"] and {"pads", "pins", "pin_names"} <= set(c["agreed"]), c
     assert can(length=9.0)["status"] == "disagreed"                           # a fourth less: another size of can
     assert can(length=10.0)["status"] == "disagreed"                          # not the square base: _body_ends' own case
     assert can(length=13.0)["status"] == "disagreed"                          # the outline built is the shorter one
@@ -186,7 +188,7 @@ def test_a_connectors_depth_with_or_without_its_solder_tails():
     said = lambda dims, t=con["pad_table"]: judge(con, pins, message("connector", 10, dims, [{"num": n, "name": ""} for n, _ in pins],
                                                                     num(t, nMP="")))
     c = said({"pitch": .5, "body_length": 7.5, "body_width": 3.15})
-    assert c["status"] == "agreed" and any("only the outline" in n for n in c["notes"]), c
+    assert c["status"] == "disagreed" and fields(c) == ["body_width"] and "pads" in c["agreed"], c
     assert said({"pitch": .5, "body_length": 7.5, "body_width": 5.72})["status"] == "disagreed"
     assert said({"pitch": .5, "body_length": 7.0, "body_width": 3.15})["status"] == "disagreed"
     assert said({"pitch": .5, "body_length": 7.5, "body_width": 3.15}, table(*row, *[(n, x, y - .2, w, h) for n, x, y, w, h in nails]))["status"] == "disagreed"

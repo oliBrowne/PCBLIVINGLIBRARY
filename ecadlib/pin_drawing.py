@@ -2818,6 +2818,10 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
                                      bars_of=PO.page_bars)
                         if not miss and not any(q[0] == captioned.page for q in found):
                             miss = "the names were not placed in the drawing captioned as this part's"
+                        if not miss:
+                            from . import pin_sources as PS
+                            low = PS.low_unmarked(data, pins, texts.values() if isinstance(texts, dict) else ())
+                            miss = low and f"the PDF calls {', '.join(low[:4])} active low, and the symbol does not mark it"
         except Exception as e:                         # a page check that breaks confirms nothing
             miss = f"the page's own text could not be checked ({type(e).__name__}: {str(e)[:120]})"
         if miss:

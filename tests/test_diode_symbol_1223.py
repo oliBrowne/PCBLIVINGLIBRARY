@@ -52,6 +52,11 @@ def test_anything_else_drawn_in_the_outline_says_nothing():
 def test_whose_drawing_it_is():
     for name in ("XY54C", "XY5", "XY54 XY54A", "Top view"):
         assert ask(*PLAIN, name=name) is None, name
+    for part in ("XY54-04", "XY54-05-E3-08", "XY54-06-HE3-08", "XY54\u201104", "XY54_04", "XY54/04", "XY54 04", "XY54W-E3-08"):       # (two diodes: BAS40-04)
+        assert ask(*PLAIN, part=part) is None, part
+    assert ask(*PLAIN, part="XY54") == ask(*PLAIN, part="XY54-HE3_A-08") == {"1": "A", "2": "NC", "3": "K"}
+    assert DS._sister(["XY54, XY54-E3 and XY54C"], "XY54-E3-08") and DS._sister(["XY54 \u2013 E3"], "XY54-E3-08")
+    assert not DS._sister(["XY54-E3-08 XY54-HE3_A-08"], "XY54-E3-08")
     assert ask(*PLAIN, part="XY54C-E3-08") is None and ask(*PLAIN, part="XY54C") is None
 
 
