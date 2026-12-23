@@ -130,3 +130,51 @@ def test_the_cathode_has_to_be_shown():
                         (["Cathode is the shorter lead (assumed from the usual convention)."], ["cathode lead not marked"]),
                         (["Cathode at the flat side?"], ["cathode not marked"])):
         assert lamp(notes=notes, two={"says": says}) is None, (notes, says)
+
+
+# ---- one plain diode whose case only its datasheet names
+SHEET = """SDM10U45
+SURFACE MOUNT SCHOTTKY BARRIER DIODE
+Features
+\u2022 Guard Ring Construction for Transient Protection
+Mechanical Data
+\u2022 Case: SOD-523
+\u2022 Terminal Connections: Cathode Band
+"""
+
+
+def diode(sheet=SHEET, spec=None, said="Schottky Diodes & Rectifiers 45V 150mW", agreed=("pin_count", "body_length", "body_width", "lead_span"),
+          status="agreed", more=(), pages=()):
+    from ecadlib import plain_diode as PD
+    s = dict({"package_type": "gullwing", "pin_count": 2, "body_length": {"min": 0.7, "max": 0.9}, "body_width": {"min": 1.1, "max": 1.3},
+              "lead_span": {"min": 1.5, "max": 1.7}}, **(spec or {}))
+    texts = {i + 1: t for i, t in enumerate([sheet, *pages])}
+    return PD.land(s, [{"source": "second read", "status": status, "agreed": list(agreed)}, *more], texts, "SDM10U45-7-F", said)[:2]
+
+
+def test_a_plain_diode_takes_the_checked_land_of_the_case_its_datasheet_names():
+    assert diode() == ("D_SOD-523", "D_Schottky")
+    assert diode(SHEET.replace("SCHOTTKY BARRIER", "SWITCHING"), said="DIODE GEN PURP 75V 150MA") == ("D_SOD-523", "D")
+
+
+def test_what_is_not_one_plain_diode_is_not_taken():
+    none = (None, None)
+    for title in ("DUAL SURFACE MOUNT SCHOTTKY BARRIER DIODE", "SURFACE MOUNT SCHOTTKY BARRIER DIODE ARRAY", "SURFACE MOUNT TVS DIODE",
+                  "BIDIRECTIONAL TRIGGER DIODE", "SCHOTTKY BARRIER DIODES IN SERIES", "SURFACE MOUNT PIN DIODE", "LIGHT EMITTING DIODE",
+                  "SDM10U45 / SDM10U45A SCHOTTKY BARRIER DIODE", "HIGH VOLTAGE TRANSISTOR", "SCHOTTKY BRIDGE RECTIFIER"):
+        assert diode(SHEET.replace("SURFACE MOUNT SCHOTTKY BARRIER DIODE", title)) == none, title
+    for sheet in (SHEET.replace("Cathode Band", "See Diagram"), SHEET.replace("Cathode Band", "Anode Band"), SHEET.replace("Case: SOD-523", ""),
+                  SHEET + "Bidirectional\n", SHEET.replace("SOD-523", "SOT-23"), SHEET.replace("SOD-523", "SOD-323"), ""):
+        assert diode(sheet) == none, sheet
+    assert diode(pages=["Ordering: SDM10U45WS-7 SOD-323"]) == none             # the sheet of a sister part in another case
+    for said in ("Schottky Diodes & Rectifiers DUAL 45V", "DIODE ZENER 5.1V", "", "TVS DIODE 5V", "DIODE ARRAY SCHOTTKY 45V"):
+        assert diode(said=said) == none, said
+
+
+def test_the_outline_has_to_be_that_cases():
+    none = (None, None)
+    for spec in ({"body_width": {"min": 1.6, "max": 1.8}}, {"lead_span": {"min": 2.3, "max": 2.7}}, {"lead_span": None}, {"pin_count": 3},
+                 {"body_length": None}, {"unresolved": ["lead_span"]}, {"exposed_pad": {"length": 1}}, {"lead_span": {"min": 0.7, "max": 0.8}}):
+        assert diode(spec=spec) == none, spec
+    assert diode(status="unchecked") == none and diode(agreed=("pin_count",)) == none
+    assert diode(more=[{"source": "BOM package", "status": "disagreed"}]) == none

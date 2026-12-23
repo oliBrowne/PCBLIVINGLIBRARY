@@ -5797,10 +5797,44 @@ class Run:
         if not mine:
             self.put_kicad_sym(st, chain, sym_name, fp_name, "kicad:Device:LED", kicad_params(job.get("mpn") or "", False))
         st["tried"].append(f"kicad: footprint {ref} and symbol Device:LED: {why}")
-        whose = [str(r) for r in res.get("needs_review") or () if UNSURE_READ.search(str(r))]
-        if whose:                                     # the land is KiCad's, but that the part is this lamp the PDF says
-            st["verify"].append(f"datasheet: a person confirms the PDF read is this part's ({whose[0][:300]})")
+        self.whose_pdf(st, res)
         return True
+
+    def plain_diode(self, st, res, job, fp_name, sym_name):
+        """One plain two-lead diode whose datasheet, not the parts list, names the case (plain_diode.land): the checked D_*
+        land and the diode symbol, as the standard source gives for a named case -> True when both were put."""
+        from . import pin_text as PT, plain_diode as PD, stdparts as SP
+        pins = [q for q in (res.get("symbol") or {}).get("pins") or () if str(q.get("name") or "").strip()]
+        if st["footprint"] or st["symbol"] or st.get("hint_fp") or st.get("alternate") or job.get("search_several") or pins or \
+                (res.get("spec") or {}).get("pin_count") != 2 or not job.get("data") or \
+                str(D.settings(getattr(self, "rules", None)).get("standard_land") or "auto") == "off":
+            return False
+        try:
+            name, kind, why = PD.land(res["spec"], (res.get("cross_check") or {}).get("checks"), PT.page_texts(job["data"]),
+                                      job.get("mpn") or job.get("part"), job.get("search_description") or job.get("bom_text"))
+        except Exception as e:                        # noqa: BLE001 -- no text layer or an odd read: held as before
+            name, why = None, f"the check could not run ({type(e).__name__})"
+        if not name:
+            if re.search(r"(?i)\bdiodes?\b", str(job.get("search_description") or "")):
+                st["tried"].append(f"standard: no plain diode's land taken: {why}")
+            return False
+        sp, mpn = SP.spec(name), job.get("mpn") or ""
+        height = F.dim(res["spec"]["height_max"])[2] if res["spec"].get("height_max") else None
+        self.put_fp(st, SP.build(name, RU.density_for(sp, self.rules))[0], fp_name, f"standard:{SP.kicad_ref(name)}", None, height,
+                    "datasheet height_max" if height else "", sp)
+        text, sym = SP.symbol_text(kind, mpn)
+        self.put_kicad_sym(st, [K._find_symbol(sexpr.parse(text), sym)], sym_name, fp_name, f"standard:{sym}", [("MPN", mpn)] if mpn else [])
+        st["tried"].append(f"standard: footprint {SP.kicad_ref(name)} and symbol {sym}: {why}")
+        self.whose_pdf(st, res)
+        return True
+
+    @staticmethod
+    def whose_pdf(st, res):
+        """The library's own land and symbol are used, but that the part is that one its PDF says: where the PDF may be another
+        part's, a person confirms it."""
+        whose = [str(r) for r in res.get("needs_review") or () if UNSURE_READ.search(str(r))]
+        if whose:
+            st["verify"].append(f"datasheet: a person confirms the PDF read is this part's ({whose[0][:300]})")
 
     def cross_check_held(self, st, e, job=None, *names):
         """A datasheet read whose cross-check disagreed: nothing is written; both values go to the review."""
@@ -6156,7 +6190,8 @@ class Run:
         other = [r for r in res["needs_review"] if r.startswith("datasheet from your folder:")]   # another file's PDF
         st["review"].extend(other)
         st["verify"].extend(other)                    # its own hold reason: a person confirms this PDF is this part's
-        if not edited and self.round_lamp(st, res, job, fp_name, sym_name):   # (never a strip's outline for a round lamp)
+        if not edited and (self.round_lamp(st, res, job, fp_name, sym_name) or    # (never a strip's outline for a round lamp)
+                           self.plain_diode(st, res, job, fp_name, sym_name)):
             return
         got = []
         own = self.maker_land(st, res, job, fp_name, url)   # the maker's own land in place of a standard table's
