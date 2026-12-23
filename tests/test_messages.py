@@ -222,6 +222,8 @@ EXAMPLES = {
     "librarian.kind_word_clash": "part kind: filed under Resistors but the BOM description 'Capacitor 10k' names a "
                                  "capacitor: check which part the BOM line is",
     "librarian.check_failed": "check: the value check could not read this line (TypeError): check the part by hand",
+    "datasheet.no_bom_line": "check: this plan does not keep the part's BOM line (an older ecadlib made it, or the part number was changed since), so the checks "
+                             "against it were not run: run the BOM again (the read is kept, it costs nothing)",
     "librarian.edits_unreadable": "check: /w/librarian/bom/footprint_edits.json cannot be read (it is not whole JSON), so "
                                   "the footprint edits made by hand are not known and nothing is saved over it. Put "
                                   "back a good copy, or move the file away to start with no edits",
@@ -449,7 +451,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 52, "datasheet.py": 13,
+    "librarian.py": 52, "datasheet.py": 15,
 }
 
 
