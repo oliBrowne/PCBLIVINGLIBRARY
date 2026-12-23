@@ -111,7 +111,8 @@ a minor release may change command-line options and file formats.
 - A line whose other cells name another part than its number is held, whether the number was typed or read: a P-channel
   transistor's symbol on a 2N7002, a DigiKey code of an SS8550 beside an SS8050, `5V` in the description of an
   AMS1117-3.3, a coil described with another value than its number's code, a 2N7002 described as `BSS138` or a CH340G as
-  `FT232RL USB UART`. A part of another kind in the description (`3.3 V LDO for ESP32-S3`) or one this part replaces is
+  `FT232RL USB UART`. A Zener's voltage is read from every way its number says it (ZMM18, BZX84C12, 1N4742A, MMSZ5242B), and
+  `5.0` with no unit counts too. A part of another kind in the description (`3.3 V LDO for ESP32-S3`) or one this part replaces is
   no contradiction: none of 5,876 described lines of the 589 real lists is held for it.
 - More resistors whose Value is a plain number are read as ohms. A price or stock column (`Unit Price (USD)`) no longer
   stops it, a part number that says the same resistance settles it, `220R`, `49.9` and `22` on other lines count as much
