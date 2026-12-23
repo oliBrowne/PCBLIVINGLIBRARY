@@ -580,6 +580,9 @@ def _check_item(item, base=".", rules=None):
     sym_f, fp_f = _path(base, item["symbol"].get("file")), _path(base, item["footprint"].get("file"))
     syms = fps = None
     pin_names = {}
+    lc = (item.get("librarian") or {}).get("land_check") or {}
+    if isinstance(lc, dict) and lc.get("result") == "not compared":   # kicad_land_check: said, not a hold
+        warns.append(str(lc.get("why")))
     for kind, f, reader in (("symbol", sym_f, AL.read_schlib), ("footprint", fp_f, AL.read_pcblib)):
         lib_review = [str(r) for r in (item.get("librarian") or {}).get("review") or []]
         pads_why = [r for r in lib_review if r.startswith("datasheet pad table: ")]

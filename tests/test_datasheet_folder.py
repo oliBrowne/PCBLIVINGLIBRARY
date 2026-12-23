@@ -268,7 +268,7 @@ def test_a_bom_line_with_no_link_is_read_from_the_folder():
     api = TC.API(lambda k, m, b: TR.on_page(TD.INCH))
     with tempfile.TemporaryDirectory() as d:
         f = folder(d, "DSPART1.pdf")
-        rules = {"datasheet": {"folder": str(f)}}
+        rules = {"datasheet": {"folder": str(f), "pad_drawing_check": "off"}}   # (the KiCad parts' links are not opened)
         bom = TB.BOM2.replace("Datasheet-only part,https://example.com/ds.pdf", "Datasheet-only part,")
         assert bom != TB.BOM2
         http = TB.PdfHTTP({"https://www.lcsc.com/datasheet/C9999.pdf": TB.PDF})

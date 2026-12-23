@@ -2140,6 +2140,7 @@ class Run:
         if doubt and doubt not in st["verify"]:
             st["verify"].append(doubt)
         self.library_symbol_check(st, item, ln, row)
+        self.kicad_land_drawn(st, item, ln, row)              # (last: only a part nothing else holds is asked about)
         self._finish_found(st, row)
         if kind in ("NTC", "PTC", "VAR") and st["footprint"] and st["symbol"]:   # nothing else describes it (a BOM
             from . import stdparts as SP                    # line with only the MPN, no part search): what it is and
@@ -2192,6 +2193,61 @@ class Run:
             st["tried"].append(f"kicad: {ref}: " + (
                 f"nothing in the maker's pin table contradicts it ({got['agree']} of {got['named']} named pins read and "
                 f"alike, {link})" if got["status"] == "agreed" else f"not compared with the datasheet: {got['why']}"))
+
+    def kicad_land_drawn(self, st, item, ln, row):
+        """A KiCad footprint picked by its name, held against the maker's own package drawing (kicad_land_check says
+        which ones and what an answer means; drawing_check compares). The drawing is copied from pictures of the
+        datasheet by a read told nothing of the footprint, with the datasheet source's reader, cost cap and cache."""
+        from . import kicad_land_check as KL, drawing_check as DC
+        st.pop("land_check", None)
+        read, job = KL.from_read(st), self.__dict__.get("_read_job", {}).pop(st.get("name"), None)   # (the read's own PDF)
+        if not read and not KL.applies(st) or self.drawing_check_off():
+            return
+        fp = st["footprint"]
+        land = str(fp["source"]).rpartition(":")[2]
+        mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()
+        try:
+            v = self.maker_drawings(st, item, ln, row, mpn, land, *([job or {}] if read else []))
+            if "lands" in v:
+                v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), v, named=not read)
+        except D.AssistantPending as e:
+            v = {"status": "waiting", "why": [str(e)]}
+        except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
+            v = {"status": "failed", "why": [f"{type(e).__name__}: {str(e)[:120]}"]}
+        what, said = KL.judge_read(v) if read else KL.judge(v, land)
+        st["land_check"] = {"result": what, "status": v.get("status"), "why": said}
+        st["tried"].append(f"{'datasheet' if read else 'kicad'}: {said}")
+        if what == KL.HELD:
+            st["verify"].append(said)
+
+    def drawing_check_off(self):
+        return str(D.settings(self.rules).get("pad_drawing_check") or "auto") == "off"
+
+    def maker_drawings(self, st, item, ln, row, mpn, land, job=None):
+        """The maker's drawings of this part's package, as copied from its datasheet -> [drawing], or a verdict dict
+        when there is nothing to compare with (which releases as before, with a warning)."""
+        none = lambda why: {"status": "none", "why": [why]}
+        if job is None and (not mpn or _no_part_number(mpn, item, ln)):
+            return none("the line has no maker part number")
+        if "datasheet" not in (self.sources or ()):
+            return none("the datasheet source is off")
+        if self.reader is None:
+            try:
+                self.reader = D.Reader(self.out, Path(self._kicad_args[0] or self.out / "cache").parent, self.api_key,
+                                       self.rules, self.http)
+            except D.DatasheetError as e:
+                return none(str(e)[:120])
+        rd = self.reader
+        from . import drawing_read as DRD
+        if job is None and getattr(rd, "assistant", None) is None and (getattr(rd, "estimate_only", False) or not
+                getattr(rd, "key", None)) and not DRD.saved_look(rd, mpn):      # (a read's PDF is here: the look says itself)
+            return none("no AI key to read the drawing with")
+        if job is not None:                           # never the name the read took: a wrong one would pick the same drawing
+            return rd.drawings(job, job.get("package"))
+        data, _ = self.datasheet_pdf(item, ln, row, st, mpn)
+        if not data:
+            return none("no datasheet PDF could be had")
+        return rd.drawings({"data": data, "part": mpn, "name": item["name"]}, land)
 
     @staticmethod
     def _finish_found(st, row):
@@ -4159,6 +4215,10 @@ class Run:
     def put_datasheet(self, st, res, job, fp_name, sym_name, how=""):
         pdf = res["sidecar"].get("pdf") or {}        # the link read (the next one when the API could not fetch the first)
         url, where = pdf.get("url") or job["url"], pdf.get("where") or job["where"]
+        # what the look at the drawing is asked with: this very PDF, and the package the BOM or the part search gave
+        self.__dict__.setdefault("_read_job", {})[st["name"]] = {"data": job.get("data"), "part": job.get("part"), "name": st["name"],
+                                                                 "url": url, "package": job.get("package") or job.get("search_package"),
+                                                                 "cited_pages": cited_pages(res)}
         self.reading(st)                              # read: no refused-download advice left
         from . import fp_edit as FE                   # hand edits of this part's pad table (ecadlib fp-edit)
         try:
@@ -4416,6 +4476,7 @@ class Run:
         res = self.series_land_agrees(st, res, job)   # the read's land, checked against KiCad's land for its series
         self.kicad_land_confirmed(st, res)            # a KiCad land picked by name, checked against the read's land
         drawn = {}
+        self.land_drawn(st, res, job, got, drawn)     # pads no second source compared, against the maker's drawing
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
                                  plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None)
         unmarked = checked and polarity_unmarked(st.get("symbol"), res, got)
@@ -4454,6 +4515,62 @@ class Run:
                 # its own second look, is not its to pass a third time (decision 2026-12-01: not independent of itself)
                 st["verify"].append(ASSISTANT_READ + " (your assistant read it, so its own review is not an "
                                     "independent check)")
+
+    def land_drawn(self, st, res, job, got, drawn):
+        """A read whose own pads are all that waits for a second source: the maker's printed land, copied by a separate
+        look that was told nothing of the read, is one (drawing_check: every pad's place and size, and how many). When it
+        is the copper built, the cross-check record says so and the read is released like any the cross-check agreed with.
+        Not asked where it could not settle the part: another difference or doubt stands, the symbol waits anyway, or the
+        read placed its pads one by one (or not as many on every side) and nothing compared which number each pad has (the look does not say)."""
+        from . import drawing_check as DC
+        cc, fp = res.get("cross_check") or {}, st.get("footprint") or {}
+        rd = getattr(self, "reader", None)
+        if "footprint" not in got or not fp.get("kicad_mod") or cc.get("status") not in ("self-checked", "unchecked") or cc.get("agreeing_reads") \
+                or cc.get("package_doubt") or cc.get("pins") == "disagreed" or st.get("verify") or rd is None \
+                or not str(fp.get("source") or "").startswith("datasheet:") or self.drawing_check_off() \
+                or any(c.get("status") == "disagreed" or str(c.get("same_pages") or "").startswith("web search")
+                       for c in cc.get("checks") or ()) \
+                or any(o.get("code") == "web search" for o in (job.get("prov") or {}).get("outline") or ()):
+            return                                    # (a drawing found by web search: the look cannot tell whose it is either)
+        first = CC.critical(res["spec"])
+        uneven = DC._uneven(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")))   # 6 + 4 pads a side read as 4 + 6 is
+        # the same copper turned, every number on another pad (KiCad thread, 2026-12-22)
+        if (uneven or first.get("rows_given") or first.get("sides") or first.get("pads_read")) and not any(
+                "pin_positions" in (c.get("agreed") or ()) for c in cc.get("checks") or ()):
+            return
+        fine = dict(res, cross_check=dict(cc, status="agreed", checks=[]))
+        if not read_confirmed(fine, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
+                              plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None):
+            return
+        try:
+            look = rd.drawings(dict(job, cited_pages=cited_pages(res)), job.get("package") or job.get("search_package"))
+        except D.DatasheetError as e:                 # no answer: the part waits as it did
+            st["tried"].append(f"pad drawing: {str(e)[:200]}")
+            return
+        if look["status"] != "read":                  # (a request to your assistant is named: its answer builds the part again)
+            st["tried"].append(f"pad drawing: {look['why']}")
+            return
+        v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), look)
+        if v["status"] == "maker" and not v["own"]:    # the read may have taken the very same wrong drawing, or count
+            v = dict(v, status="maker", why=["the pages do not say that this drawing, with this many pads, is this part's alone"])
+            st["tried"].append(f"pad drawing: {v['why'][0]}")
+        elif v["status"] == "maker" and v.get("turned"):
+            st["tried"].append("pad drawing: the pads fit only with the drawing turned, and its sides are not alike")
+        elif v["status"] == "maker" and (look.get("via") == "assistant" or getattr(rd, "assistant", None) is not None):    # the same assistant twice is no second source: as
+            if CC.reads_mode(getattr(rd, "cfg", None)) == "release":       # its second read, released flagged or not at all
+                res["cross_check"] = dict(cc, land="drawing", agreeing_reads=CC.AGREEING_READS, reads_release=True)
+                st["cross_check"] = cross_check_state(res["cross_check"])
+            else:
+                st["tried"].append("pad drawing: your assistant's look agrees, and it made the read too: a person looks "
+                                   "([datasheet] agreeing_reads = \"hold\")")
+        elif v["status"] == "maker":
+            where = f"the maker's printed land on PDF page {v['page']}" if v.get("page") else "the maker's printed land"
+            res["cross_check"] = dict(cc, status="agreed", land="drawing", checks=[*(cc.get("checks") or ()), {
+                "source": "land drawing", "against": f"{where} (a separate look at the drawing: every pad's place and size)",
+                "status": "agreed", "compared": ["pads"], "agreed": ["pads"], "disagreed": [], "not_compared": []}])
+            st["cross_check"] = cross_check_state(res["cross_check"])
+        else:
+            st["tried"].append(f"pad drawing: {v['status']}: {'; '.join(v['why'])[:200]}")
 
     def drawn_pins(self, st, res, job):
         """The pinout drawing's verdict on the read's symbol (ecadlib.pin_drawing), for a PDF whose text layer has no pin
@@ -5943,6 +6060,13 @@ def read_confirmed(res, job, got, drawn=None, plain=None):
     return "; ".join(why) or None
 
 
+def cited_pages(res):
+    """The datasheet pages a read took its package dimensions from, the most cited first."""
+    dims = ((res or {}).get("sidecar") or {}).get("dimensions") or {}
+    got = [d["page"] for d in dims.values() if isinstance(d, dict) and isinstance(d.get("page"), int)]
+    return sorted(set(got), key=lambda p: (-got.count(p), p))
+
+
 def cross_check_state(cc):
     """The part's cross-check record in the plan: status and summary, and pins: unchecked when no second source
     compared the symbol's pin names (crosscheck.pins_status, review R-RT-2)."""
@@ -6393,6 +6517,8 @@ def apply_state(item, st, ln):
                          "review": list(dict.fromkeys(st.get("review", []) + item.get("bom_notes", []) +
                                                       ([alt_note] if alt_note else []))),
                          "notes": [n for k in ("symbol", "footprint") for n in (st.get(k) or {}).get("notes", [])]}
+    if st.get("land_check"):                      # a KiCad footprint against the maker's drawing (kicad_land_check)
+        item["librarian"]["land_check"] = dict(st["land_check"])
     if st.get("kicad_pair"):
         item["librarian"]["kicad_pair"] = st["kicad_pair"]
 
