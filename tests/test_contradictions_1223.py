@@ -262,3 +262,18 @@ def test_a_number_that_only_another_maker_has():
         maker, _, number = line.strip().rpartition(" ")
         assert L.maker_clash({"manufacturer": maker, "mpn": number}, {}) is None, line             # (bought makers, copies, a shop's name, numbers that look alike)
     assert L.maker_clash({"manufacturer": "Texas Instruments", "mpn": "STM32F103C8T6"}, {"src_makers": "Texas Instruments"}) is None     # a part search that knows it decides
+
+
+# ------------------------------------------------------------------ more volts or amperes than the part has
+def test_a_line_that_asks_for_more_than_its_part_has():
+    """'N-MOSFET 60V' beside an AO3400A (30 V) went out. Two real lists have such a line: a 1N4002W called 1000 V, a TPS62160 (1 A) called '3A Buck'."""
+    from ecadlib import librarian as L, part_kinds as PK
+    fet, diode, reg = "MOSFET N-CH 30V 5.7A SOT23-3L", "Diode ; 40V 1A Schottky Barrier Rectifier Diode, SMA", "Regulator Switching ; 1A Step-Down Converter, 3-17V input voltage"
+    assert PK.asks_more("N-MOSFET 60V", fet) == ("60 V", "30 V") and PK.asks_more("P-FET -60V", "Transistor FET ; -30V Vds, P-Channel MOSFET") == ("60 V", "30 V")
+    assert PK.asks_more("Schottky 100V 1A", diode) and PK.asks_more("TPS62160 3A Buck", reg) == ("3 A", "1 A") and PK.asks_more("LDO 3.3V 1A", "IC REG LINEAR 3.3V 600MA SOT25")
+    for line, text in (("MOSFET 30V 5.8A", fet), ("NMOS 30V 20A", fet), ("24V fan switch N-MOSFET", fet), ("MOSFET for the 48V bus", fet), ("60V 320mA N-channel", "MOSFET N-CH 50V 220MA SOT323"),    # (what it is for; a variant's)
+                       ("Schottky 40V 1A", diode), ("Zener 12V", "DIODE ZENER 5.1V 500MW SOD123"), ("TVS 24V", "TVS DIODE 12VWM 19.9VC SMA"), ("Buck 5A", "3A and 5A versions, buck converter"),
+                       ("driver 600V", "IC GATE DRVR HALF-BRIDGE 200V 8SOIC"), ("relay 250V", "RELAY GEN PURPOSE SPDT 5A 120V"), ("op amp 36V", "IC OPAMP GP 2 CIRCUIT 5V")):
+        assert PK.asks_more(line, text) is None, (line, text)
+    held = L.words_clash({}, {}, {"designator": "Q1", "mpn": "AO3400A", "description": "N-MOSFET 60V"}, {"src_description": fet})
+    assert held.startswith("rating: the BOM line asks for 60 V but the part search description") and "says 30 V: the part is worse" in held

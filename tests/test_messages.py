@@ -344,6 +344,8 @@ EXAMPLES = {
                               "0805) is 6.3 V: the part is worse than the line asks for; fix the BOM line",
     "librarian.size_power": "rating: Value '10k 5W' asks for 5 W but the best chip resistor of its size 0603 is 0.4 W: the part is "
                             "worse than the line asks for; fix the BOM line",
+    "librarian.asks_more": "rating: the BOM line asks for 60 V but the part search description 'MOSFET N-CH 30V 5.7A SOT23-3L' says 30 V: the "
+                           "part is worse than the line asks for; fix the BOM line",
     "librarian.maker_clash": "maker: the BOM names Rohm but the part search lists onsemi for this part number: check "
                              "whose part it is",
     "librarian.whose_part": "maker: the part search lists UMW for SN65HVD230DR but its letters 'DR' are Texas Instruments's: check "

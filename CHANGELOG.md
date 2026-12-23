@@ -145,8 +145,9 @@ a minor release may change command-line options and file formats.
   capacitor's on a resistor; `use BSS84`, `P-channel`, `5V version` or `TSSOP` under any other column; a comparator on `R7`; a
   description that is nothing but another part's number. What a part works with (`LED driver`, `for ESP32`), a second choice
   (`or BSS138`), a symbol with the same pins and a name KiCad does not know hold nothing. An LM393 on `R7` used to be filed as
-  `RES-SOIC8-LM393DR`. Also held: a chip whose datasheet reading and whose part search print different body sizes (3x3 mm and
-  `16-QFN (4x4)`), and, with no part search, a maker's name beside a number that only another maker has (TI and STM32F103C8T6).
+  `RES-SOIC8-LM393DR`. Also held: `N-MOSFET 60V` beside a 30 V transistor, `3A Buck` beside a 1 A converter; a chip whose datasheet
+  reading and whose part search print different body sizes (3x3 mm and `16-QFN (4x4)`); and, with no part search, a maker's name
+  beside a number that only another maker has (TI and STM32F103C8T6).
 - `Désignation` beside a column of values is read as the description, and a German `Bauteil` column of `R1, R2` as the designators.
 - A resistor, capacitor or coil without a part number is filed with the ratings its list gives in columns of their own: `4u7` beside
   Dielectric X7R, Tolerance 10% and Voltage 16V was `CAP 4.7uF 0603`, and nobody could tell from the library which one to buy. Two

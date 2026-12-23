@@ -425,6 +425,9 @@ CODES = {
                                "Pick a part that is rated as the line asks, or fix the BOM line.",
                                [r"^(?:verify: )?rating: .+? asks for (?P<ask>.+?) but the part search's part \(.*\) is "
                                 r"(?P<have>.+?): the part is worse than the line asks for"]),
+    "librarian.asks_more": ("The BOM line asks for {ask}, but its part number is a part for {have}.",
+                            "Pick a part that is rated as the line asks, or fix the BOM line.",
+                            [r"^(?:verify: )?rating: the BOM line asks for (?P<ask>\S+ [VA]) but the .+ says (?P<have>\S+ [VA]): the part is worse than the line asks for"]),
     "librarian.size_power": ("The BOM line asks for {ask}, but the best chip resistor of size {size} is {have}.",
                              "Check the size and the power of the resistor, then fix the BOM line or give its part number.",
                              [r"^(?:verify: )?rating: .+? asks for (?P<ask>.+?) but the best chip resistor of its size (?P<size>\d+) is "

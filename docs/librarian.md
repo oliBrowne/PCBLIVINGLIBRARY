@@ -610,6 +610,8 @@ one that says what the part is for, holds nothing.
 * **Description, Type, Category:** another kind of part (`Zener` beside a 1N4148W, `op amp` beside a timer; the kinds are in
   `ecadlib/part_kinds.py`), another voltage, memory size or number of parts in the package, or nothing but another part's
   number (`BAT54C` beside a BAT54S). `LED driver` and `for ESP32` say what it works with, not what it is.
+* **Ratings:** more volts than the transistor or diode stands, more amperes than the regulator gives (`N-MOSFET 60V` beside an
+  AO3400A of 30 V), by the text of the part search or of KiCad's symbol. A resistor's and a capacitor's are compared too.
 * **Schematic symbol** (`LibRef`, `Symbol`): one of another kind (a capacitor's on a resistor), or KiCad's symbol of another
   part when its kind, voltage, memory size or pins differ from the one built (an LM339 beside an LM393). One with the same
   pins is a stand-in and holds nothing (a 1N4007 drawn for a 1N4002), and so does a name KiCad does not know.

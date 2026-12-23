@@ -157,6 +157,22 @@ def apart(said, known, groups=ONE_OF):
     return (a, b) if a and b and a != b and {a, b} != {"TVS", "Zener"} and (a != "switching diode" or b != "Schottky") else None
 
 
+def asks_more(line, facts):
+    """('60 V', '30 V') when a line asks for more than the part stands by its own text: the volts of a transistor or a diode, the amperes of a
+    regulator; None else. Not a small transistor's amperes (its peak, or another maker's way to measure) and not the volts of a Zener diode or a
+    TVS, which are no limit. 149 lines of 589 real lists have both figures: two ask for more, a 1N4002W called 1000 V and a 3 A TPS62160 (1 A)."""
+    from .mpn_decode import _AMPS_ASKED, _VOLTS_ASKED
+    said, known = before_use(line), plain(facts)
+    own = {kind for kind, says, _ in KINDS if says.search(known)}
+    for kinds, figure, small, unit in (({"MOSFET", "transistor", "diode"}, _VOLTS_ASKED, 1e3, "V"), ({"LDO", "regulator", "DC-DC converter"}, _AMPS_ASKED, 1e-3, "A")):
+        if not own or not own <= kinds or diode_kind(known) in ("Zener", "TVS"):
+            continue
+        asked, has = ([float(n.replace(",", ".")) * (small if prefix else 1) for n, prefix in figure.findall(re.sub(r"(?<!\w)-(?=\d)", "", text))] for text in (said, known))
+        if asked and has and 1.4 * max(has) < max(asked) <= 20 * max(has) and not any(abs(v - max(has)) <= 0.1 * max(has) for v in asked):
+            return f"{max(asked):g} {unit}", f"{max(has):g} {unit}"
+    return None
+
+
 # a column that says what the part is, by its title; any other says what it is for as often ('Subsystem: GPS', 'Populate FPGA spin', 'Role')
 _WHAT_IT_IS = re.compile(r"(?<![a-z])(?:desc\w*|types?|categor\w*|class\w*|kinds?|famil(?:y|ies)|components?|parts?|devices?|details?|items?|products?|articles?|what it is|"
                          r"beschr\w*|bezeichn\w*|design\w+|descri\w+|opis|omschr\w*|beskr\w*|описание|наименование|тип|说明|描述|类型|名称|品名|规格)(?![a-z])")

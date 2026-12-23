@@ -3119,6 +3119,8 @@ def words_clash(st, item, ln, row):
         known = by["facts"] if by and where.startswith("text of KiCad symbol") else text                    # (with KiCad's keywords)
         for pair in filter(None, (PK.apart(said, known) for said in cells)):
             return f"part kind: the BOM line says {pair[0]} but the {where} {text[:60]!r} says {pair[1]}: check the part number"
+        for more in filter(None, (PK.asks_more(said, known) for said in cells)):
+            return f"rating: the BOM line asks for {more[0]} but the {where} {text[:60]!r} says {more[1]}: the part is worse than the line asks for; fix the BOM line"
         for said in cells if LISTED_KIND["LED"].search(text) else ():
             a, b = ({{"amber": "yellow", "orange": "yellow", "ir": "infrared"}.get(c.lower(), c.lower()) for c in _LED_COLOUR.findall(t)} for t in (said, text))
             if a and b and not a & b:

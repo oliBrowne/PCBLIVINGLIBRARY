@@ -462,6 +462,7 @@ row("librarian.other_part", NPN, "the description names another transistor", bom
 row("librarian.other_part", NPN, "a remark orders another transistor", line={"other_cells": "Remark: use BC817-25 instead"})
 row("librarian.drawn_other", NPN, "the schematic symbol is a voltage regulator's", line={"libref": "AMS1117-3.3"})
 row("librarian.drawn_kind", RES, "the schematic symbol is a capacitor's", line={"libref": "C_Small"})
+row("librarian.asks_more", NPN, "the line asks for 100 V, the transistor stands 40 V", bom={"Description": "TRANS NPN 100V 0.2A SOT23"})
 row("librarian.designator_clash", NPN, "the designator is a diode's", bom={"Designator": "D1"})
 SOT23_DIODE = [(396, 589, "3"), (396, 579, "CATHODE"), (480, 589, "1"), (480, 579, "ANODE"), (434, 673, "1"), (453, 663, "2"),
                (474, 696, "3")]                                  # the drawing beside the title: pin 1 anode, pin 3 cathode
