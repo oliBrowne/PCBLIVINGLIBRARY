@@ -598,6 +598,11 @@ a minor release may change command-line options and file formats.
   such a part, and for a part with the maker's land ([datasheet] cross_check = "off" makes none).
 - With your assistant as the reader, a part that needs only its symbol from the datasheet is released when the pinout
   drawing agrees with it, as a part that needs both already was. The agreement was thrown away before.
+- A single logic gate whose KiCad symbol leaves the gate's pins without names (74LVC1G04GW) can be confirmed by the maker's
+  table with one column per package: the pins are called what the gate makes them (output Y, inputs A and B), and every one
+  must stand in this package's own column. Tri-state, inverted-input and larger gates still wait.
+- A distributor's case that lists several packages ("8-TSSOP, 8-MSOP" for a VSSOP part) no longer picks the TSSOP column of
+  a pin table that has no VSSOP column.
 - The second read's copy of the maker's land is compared with every pad built, a power package's tab and the thermal pad
   too, and with the pad numbers the drawing prints. A thermal pad of another size than the one built, or a land that
   fits only a quarter turn round where the body does not bear that out, waits for a person. A land that sizes only the

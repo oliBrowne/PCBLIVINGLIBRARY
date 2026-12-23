@@ -3466,6 +3466,8 @@ class Run:
                     if sym_lib in LOGIC_LIBS else ""
                 if not gates and v["status"] == "unchecked" and not v.get("doubt") and data:
                     gates = self.eliminated_pin(st, sym_ref, mpn, once, chain, data, package_texts(land, case, device), v)
+                if not gates and v["status"] == "unchecked" and sym_lib in LOGIC_LIBS and data:
+                    gates = self.single_gate_pins(mpn, once, chain, data, package_texts(land, case, device))
         except Exception as e:
             gates = ""
             st["tried"].append(f"kicad: {sym_ref} for {mpn}: the text table's gate pin / elimination check failed "
@@ -3546,6 +3548,22 @@ class Run:
         return (f"its {named} named pins agree with the pin table on page {got['page']}, and its "
                 f"{len(filled)} unnamed gate pins take that table's own rows in the same column ({', '.join(filled)}): "
                 f"each output its gate's Y, each input an A / B of the same gate, page {got['page']}")
+
+    def single_gate_pins(self, mpn, pins, chain, data, packages):
+        """A logic part with ONE gate (74LVC1G04, 74LVC1G08), its gate pins drawn without names: what they are called
+        follows from the gate alone: the output Y, the one input A, two inputs A and B (either way round: the same
+        gate). The maker's own table must then agree with every pin of the symbol so named, in this package's column,
+        as for any symbol with names (pin_sources.check_library). For the tables whose columns are packages ('TSSOP5, SC-74A,
+        XSON5 and X2SON5 | XSON6 | X2SON4', Nexperia), where VCC and GND alone do not tell the columns apart. Only plain
+        gates (single_gate_names). -> the confirming words, or ''."""
+        from . import pin_sources as PS
+        for names in single_gate_names(pins, logic_pins(chain)):
+            w = PS.check_library(data, names, part=mpn, package=packages)
+            if w.get("status") == "agreed":
+                gate = ", ".join(f"{nm}={n}" for (n, nm), (_, old) in zip(names, pins) if not old)
+                return (f"its pins, the unnamed ones called as the gate has them ({gate}), all agree with the "
+                        f"{w.get('where', 'pin table')} on page {w['page']}")
+        return ""
 
     def eliminated_pin(self, st, sym_ref, mpn, pins, chain, data, packages, v):
         """K1 ELIMINATION: the pin check found a table that names all of the symbol's pins but one ('names 15 of 16
@@ -6020,6 +6038,25 @@ def logic_pins(chain):
     except (IndexError, TypeError, ValueError):
         return {}
     return out
+
+
+def single_gate_names(pins, logic):
+    """The ways a one-gate logic symbol's unnamed pins can be called (single_gate_pins): [pins with every name], [] when
+    the symbol is not one plain gate: exactly one unnamed output, one or two unnamed inputs, none inverted at the input,
+    all of one unit; a tri-state output has an enable among its inputs and is none, nor is a symbol that names a pin
+    other than its supplies and no-connects."""
+    from . import pin_text as PT
+    blank = [n for n, nm in pins if not nm]
+    if not blank or any(n not in logic for n in blank) or len({n for n, _ in pins}) != len(pins) or \
+            len({logic[n][0] for n in blank}) != 1 or \
+            any(nm and not PT.NC.match(nm) and logic.get(n, ("", ""))[1] != "power_in" for n, nm in pins):
+        return []
+    outs = [n for n in blank if logic[n][1] in ("output", "open_collector")]
+    ins = [n for n in blank if logic[n][1] == "input" and not logic[n][2]]
+    if len(outs) != 1 or len(ins) not in (1, 2) or len(outs) + len(ins) != len(blank):
+        return []
+    ways = [("A",)] if len(ins) == 1 else [("A", "B"), ("B", "A")]
+    return [[(n, nm or {outs[0]: "Y", **dict(zip(ins, way))}[n]) for n, nm in pins] for way in ways]
 
 
 LAND_DRILL_TOL = 0.2        # mm: a hole read from the datasheet against KiCad's hole for the same pad (2026-12-09)
