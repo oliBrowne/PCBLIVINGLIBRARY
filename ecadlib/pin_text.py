@@ -1209,6 +1209,34 @@ _SPAN = re.compile(r"(?<![\w.])(\d{1,3})\s*(?:-|–|—|~|to|thru|through|\.{2,}
 
 
 _LEAD_WORD = r"(?:kelvin|sense|source|gate|drain|emitter|collector|base|anode|cathode)"      # a lead named in words
+# a short word after a number at the start of a line is a pin's name however it is written ('5 Ks', '5 n.c.', '5 Vref'), unless
+# it is one of these: a unit, a small word, or what a heading or a list says ('5 Pin configuration', '5 Test circuit')
+_NO_NAME = frozenset("""mm cm um nm ms us ns mv kv ma ua na mw kw mhz khz hz pf nf uf nh uh kg mg mils mil deg pcs pc
+    a an the to of in on or and per for by at as is it no not if be x vs via from with see all any this that each when than
+    pin pins lead leads tab tape reel test type typ min max top side body case data date line list load loop low high
+    step rev page fig note mode part pcb time unit year day days hour week key main new old open one two six ten out
+    land soft cold hot dual quad full half fast slow long wide thin size code mark pack smd tray tube bulk box bag use set
+    over rise fall turn duty area view logo rohs reach esd emc lcd led usb adc dac spi i2c
+    jan feb mar apr may jun june jul july aug sep sept oct nov dec""".split())
+
+
+# 'out', 'on' and 'in' are pin names where the row ends with them or goes on to say what the pin does ('5 out', '5 Out
+# Output voltage', '5 On On/off control'), and small words anywhere else ('5 on page 7', '5 out of 10', '5 in')
+_SWITCH_ROW = re.compile(r"(?i:out|on)\s*$|(?:Out|OUT)\s+[A-Z]|"
+                         r"(?i:on\s+(?:on\b|(?:\w+\s+)?(?:enable|control|input)\b)|in\s+(?:\w+\s+)?input\b)")
+
+
+def _lead_row(line, number, own):
+    """Is the line a pin table's row for the lead `number`, whose name is no word in capitals: a lead named in words ('5 Kelvin
+    source', 'Kelvin source 5'), or a short name in any letters ('5 ks', '5 Ks Kelvin source', '5 n.c. Not connected')?"""
+    n = rf"(?:[PT#(\[]|pin\s*)?0*{re.escape(number)}[)\].:]?"
+    row = re.match(rf"\s*{n}\s+(?:([A-Za-z][A-Za-z.]{{0,6}}\d{{0,2}}[+-]?)(?=\s|$))", line, re.I)
+    if row:
+        name = row[1].replace(".", "")
+        if (name.lower() not in _NO_NAME or _SWITCH_ROW.match(line[row.start(1):])) and norm_name(name) != own and (len(name) <= 4 or re.match(r"V[a-z]", name)):
+            return True
+    word = re.match(rf"\s*{n}\s+(?:\S{{1,4}}\s+)?({_LEAD_WORD})\b|\s*({_LEAD_WORD})\b[^\d]*\s{n}\s*$", line, re.I)
+    return bool(word) and (word[1] or word[2])[0].upper() != own        # (the tab's own word: '5 Drain' where it is D)
 
 
 def _numbers_a_name(line, number, own):
@@ -1227,12 +1255,7 @@ def _numbers_a_name(line, number, own):
         re.search(rf"(?<=[A-Za-z(#_-]){re.escape(number)}(?=[)\s,;:]|$)", spare) and \
         re.search(rf"(?i)(?:pin|lead|terminal|[(#])\s*{re.escape(number)}(?!\d)", spare) or \
         n is not None and any(min(int(a), int(b)) <= n <= max(int(a), int(b)) for a, b in _SPAN.findall(spare))
-    low = re.match(rf"\s*P?0*{re.escape(number)}\s+([a-z]{{1,3}}\d?)(?:\s+[A-Z][a-z]{{2}}|\s*$)", line)    # ('5 ks Kelvin source')
-    if low and low[1] not in ("mm", "cm", "ms", "ns", "to", "of", "in", "or", "x") and norm_name(low[1]) != own:
-        return True
-    word = re.match(rf"\s*[PT]?0*{re.escape(number)}\s+({_LEAD_WORD})\b|\s*({_LEAD_WORD})\b[^\d]*\s0*{re.escape(number)}\s*$",
-                    line, re.I)                        # ('5 Kelvin source', 'Kelvin source 5')
-    if word and (word[1] or word[2])[0].upper() != own:                # (the tab's own word: '5 Drain' where it is D)
+    if _lead_row(line, number, own):
         return True
     if not here:
         return False
