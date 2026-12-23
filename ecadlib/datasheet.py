@@ -8092,7 +8092,8 @@ class Reader:
         (ecadlib.outline_docs): each document from the [datasheet] folder (<number>.pdf) or the maker's link, appended
         to the PDF -> (bytes, prov) or None. What could not be got is said in prov["outline_missing"] (the bytes
         then unchanged)."""
-        from . import outline_docs as OD
+        from urllib.parse import unquote, urlparse
+        from . import ds_route as DR, outline_docs as OD
         found, got, missing = OD.refs(texts, part, package), [], []
         for code, maker, page in found:
             f, _ = local_datasheet(self.cfg.get("folder"), code, ("exact",))
@@ -8100,7 +8101,7 @@ class Reader:
                 try:
                     b = f.read_bytes()
                     if is_pdf(b):
-                        got.append((code, b, f"{f.name} in your [datasheet] folder"))
+                        got.append((code, b, f"{f.name} in your [datasheet] folder", None))
                         continue
                 except OSError:
                     pass
@@ -8108,20 +8109,35 @@ class Reader:
             for url in OD.links(code, maker, texts):
                 try:
                     b, meta = self.store.fetch(url, f"package outline {code}", part=part, handoff=False, mpn=code)
-                    got.append((code, b, meta.get("url") or url))
+                    drawn, own = DR.page_texts(b) or [], DR.page_scores(texts, part, package)[1]
+                    sure = OD.designated(code, maker, texts, part, package) and OD.prints(drawn, code) and \
+                        not OD.body_mismatch(OD.printed_body(drawn, part, own), OD.printed_body([*texts, str(package or "")], part, own))
+                    got.append((code, b, meta.get("url") or url, "names" if sure else None))
                     break
                 except DatasheetError as e:
                     errs.append(str(e))
             else:
                 missing.append(f"{code} (named on page {page}" + (f"; {errs[-1][:160]}" if errs else
                                f"; save it as {code}.pdf in your datasheet folder") + ")")
-        merged = OD.append(data, [b for _, b, _ in got]) if got else None
+        for url, page in OD.linked_drawings(data, texts, prov.get("final_url") or prov.get("url")) if not found and \
+                OD.drawing_missing(texts, part, package) else ():
+            try:                                      # (a miss is written down, not held against the part)
+                b, meta = self.store.fetch(url, "package drawing the datasheet links to", part=part, handoff=False,
+                                           public=True)
+            except DatasheetError as e:
+                prov = dict(prov, drawing_tried=[{"url": url, "page": page, "error": str(e)}])
+                continue
+            pages = DR.page_texts(b) or []
+            if (pdf_pages(b) or 0) <= PAGE_DRAWING_PAGES and not a_notice(pages):
+                got.append((unquote(urlparse(url).path.rstrip("/").rsplit("/", 1)[-1])[:60], b, meta.get("url") or url,
+                            "links" if OD.same_body(texts, pages) else None))
+        merged = OD.append(data, [g[1] for g in got]) if got else None
         if merged is None:
-            return (data, dict(prov, outline_missing=missing)) if missing else None
+            return (data, dict(prov, outline_missing=missing)) if missing else (data, prov) if prov.get("drawing_tried") else None
         out = dict(prov, sha256=hashlib.sha256(merged).hexdigest(), pages=pdf_pages(merged),
-                   outline=[{"code": c, "from": w, "first_page": None} for c, _, w in got])
+                   outline=[{"code": c, "from": w, "first_page": None, **({"own": own} if own else {})} for c, _, w, own in got])
         k = (pdf_pages(data) or 0) + 1
-        for o, (_, b, _) in zip(out["outline"], got):
+        for o, (_, b, _, _) in zip(out["outline"], got):
             o["first_page"] = k
             k += pdf_pages(b) or 0
         if missing:
@@ -8391,6 +8407,10 @@ class Reader:
             res["needs_review"].append(coded("ds.from_folder", f"datasheet from your folder: {job['prov']['where']}; "
                                              "check it covers this part"))
         for o in job["prov"].get("outline") or ():
+            if o.get("own"):                          # the maker's drawing the datasheet itself points to for this
+                res["needs_review"].append(f"the datasheet {o['own']} the maker's drawing {o['code']} ({o['from']}) for "
+                                           f"this part's package; it was added from page {o['first_page']}")
+                continue
             res["needs_review"].append(coded("ds.drawing_elsewhere", f"the package drawing came from {o['code']} "
                                              f"({o['from']}), appended from page {o['first_page']}: check it is this "
                                              "part's package"))

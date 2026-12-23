@@ -46,7 +46,7 @@ def test_the_reader_appends_the_outline_document():
     with tempfile.TemporaryDirectory() as d:
         rd = reader(d, {"https://a/kl24.pdf": data, url: OUTLINE80})
         j = rd.job("MKL24Z32VLK4", [("https://a/kl24.pdf", "BOM")], "LQFP-80_12x12mm_P0.5mm")
-        assert j["prov"]["outline"] == [{"code": "98ASS23174W", "from": url, "first_page": 31}], j["prov"]
+        assert j["prov"]["outline"] == [{"code": "98ASS23174W", "from": url, "first_page": 31, "own": "names"}], j["prov"]
         assert isinstance(j["offset"], list) and {31, 32} & set(j["offset"]), j["offset"]
         assert n_pages(j["body"]) == len(j["offset"])
 
@@ -78,4 +78,4 @@ def test_the_review_names_the_document():
     with tempfile.TemporaryDirectory() as d, TB.patched(ModelAPI(lambda m, n: GOOD)):
         rd = reader(d, {"https://a/kl24.pdf": data, url: OUTLINE80})
         res = rd.read_now(rd.job("MKL24Z32VLK4", [("https://a/kl24.pdf", "BOM")], "LQFP-80_12x12mm_P0.5mm"))
-        assert any("the package drawing came from 98ASS23174W" in r for r in res["needs_review"]), res["needs_review"]
+        assert any("the datasheet names the maker's drawing 98ASS23174W" in r for r in res["needs_review"]), res["needs_review"]
