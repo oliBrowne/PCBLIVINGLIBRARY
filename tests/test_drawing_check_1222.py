@@ -652,6 +652,16 @@ def test_pads_on_three_sides_have_no_opposite_row():
     assert got["status"] == "unproven" and "two opposite rows of pads" in got["why"], got
 
 
+@lite
+def test_numbers_that_fix_too_little_are_said_in_words():
+    """DWM1000 (chips test 2026-12-23): the note listed "along pad place -6.3; along pad place 6.3; ..." and read like a comparison."""
+    pads = [{"num": str(i + 1), "c": (x, y), "s": (1.0, 0.5), "hole": (0.0, 0.0), "ep": False} for i, (x, y) in
+            enumerate([(-2, -1), (-2, 1), (2, 1), (2, -1)])]
+    v = DC.check(pads, {"pads_drawn": 4, "dims": [{"kind": "pad_size", "axis": "horizontal", "value": 1.0}]})
+    assert v["status"] == "unproven" and len(v["why"]) == 1 and v["why"][0].startswith("the numbers read from the drawing leave "), v
+    assert v["why"][0].endswith(", ...)"), v
+
+
 if __name__ == "__main__":
     import sys
     from tests import run_all

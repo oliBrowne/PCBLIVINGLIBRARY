@@ -427,6 +427,9 @@ def check(pads, drawing, swapped=False):
         got = (len(differ), len(unsure), turned, differ, unsure)
         best = got if best is None or got[:2] < best[:2] else best
     _, _, turned, differ, unsure = best
+    if unsure and not differ:                         # in words: the bare list read as if something had been compared (2026-12-23)
+        unsure = [f"the numbers read from the drawing leave {len(unsure)} of the pads' places and sizes open ({', '.join(unsure[:2])}"
+                  f"{', ...' if len(unsure) > 2 else ''})"]
     if not differ and not unsure and not swapped and _swap_fits(pads, drawing):
         unsure = ["which way round the pads lie: with length and width swapped they fit the drawing too"]
     if not differ and _cut_out(pads, drawing):
