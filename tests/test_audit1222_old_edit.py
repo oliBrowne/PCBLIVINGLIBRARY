@@ -4,7 +4,8 @@ next, right one, and the cross-check, which had seen the unedited read, released
 files was skipped by the next run, so the edit was never built. The reads are given by the test, no network."""
 import copy, json
 
-from ecadlib import crosscheck as CC, fp_edit as FE, librarian as L
+from ecadlib import crosscheck as CC, drawing_read as DR, fp_edit as FE, librarian as L
+from ecadlib.eval.bait import look
 from tests.fixtures_lite import lite
 
 PIN = '(pin passive line (at {x} 0 {a}) (length 2.54) (name "{n}" (effects (font (size 1.27 1.27)))) (number "{i}" (effects (font (size 1.27 1.27)))))'
@@ -42,6 +43,11 @@ class _Reader:
 
     def _page_texts(self, data, digest):
         return [""]
+
+    def drawings(self, job, package=None):
+        """A separate look at the maker's land (drawing_read): both pads, and nothing of their numbers."""
+        sizes = look("lands", 2, pad_size=[(2.0, 2.4), (0.9, 1.2)], centres=(4.0, None))
+        return dict(DR.parse({"content": [{"type": "text", "text": json.dumps(sizes)}]}, [1]), status="read", why="", pages=[1])
 
 
 class Lib:

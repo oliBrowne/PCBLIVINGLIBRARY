@@ -428,7 +428,7 @@ def _read_run(tmp_path, line, addendum=""):
                 "RGT0016C VQFN - 1 mm max height package outline\n16 pins 0.5 pitch 3.0 x 3.0 exposed pad 1.68 x 1.68"] +
                ([addendum] if addendum else []))
     http = TB.PdfHTTP({url: pdf})
-    api = TC.API(lambda k, m, b: TC.first() if k == "read" else TC.check_answer())
+    api = TC.API(lambda k, m, b: TC.first() if k == "read" else TC.check_answer(), TC.LEADS)
     rules = {"datasheet": {"reader": "api"}}
     rd = D.Reader(tmp_path / "out", tmp_path / "cache", key=TB.KEY, http=http, batch=False, poll=0, sleep=lambda s: None,
                   log=lambda *a: None, rules=rules)

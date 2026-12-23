@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from ecadlib import crosscheck as CC, datasheet as D, ds_route as DR, rules as RU
+from ecadlib.eval.bait import NO_LOOK, look
 from ecadlib.llm import profiles as PR, run as LR, sampling as SM
 from tests import test_datasheet as TD, test_datasheet_batch as TB, test_ds_route as TR, test_eval as TE, test_llm as TLL
 
@@ -58,19 +59,25 @@ def check_answer(pitch=0.5, pins=None, unit="mm", **pkg):
             "embedded_instructions": []}
 
 
-class API(TB.FakeAPI):
-    """answer(kind, model, body) -> extraction / check answer; kind is 'check' for the second read. Records (kind, model)."""
+# what a separate look (drawing_read) copies from the package drawing of first(): its leads
+LEADS = look("outlines", 17, lead_span=3.0, lead_width=0.24, lead_length=0.4, lead_pitch=0.5, exposed_size=1.68)
 
-    def __init__(self, by, **kw):
+
+class API(TB.FakeAPI):
+    """answer(kind, model, body) -> extraction / check answer; kind is 'check' for the second read. Records (kind, model).
+    look: the answer to a separate look at the maker's drawing of the pads (none: `answer` is asked for a 'read')."""
+
+    def __init__(self, by, look=None, **kw):
         super().__init__(**kw)
-        self.by, self.sent = by, []
+        self.by, self.look, self.sent = by, look, []
 
     def post(self, url, headers=None, json=None, timeout=None):
         if url.endswith("/v1/messages") and not self.script:
             kind = "check" if json["system"][0]["text"].startswith("You check the package") else "read"
+            kind = "look" if self.look and "RECOMMENDED LAND" in json["system"][0]["text"] else kind
             self.calls.append(("POST", url, headers, json))
             self.sent.append((kind, json["model"]))
-            a = self.by(kind, json["model"], json)
+            a = self.look if kind == "look" else self.by(kind, json["model"], json)
             if a == "refusal":
                 return TB.R(200, dict(TD.message(TD.GOOD, model=json["model"]), stop_reason="refusal", content=[]))
             return TB.R(200, TD.message(a, model=json["model"]))
