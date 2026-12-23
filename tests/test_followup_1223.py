@@ -167,3 +167,26 @@ def test_a_parts_number_says_its_ratings_not_the_column():
         assert L._with_ratings(item, line) == want
     for title, cell in (("Supply voltage", "3.3V"), ("Net", "12V"), ("Alternative", "50V X7R"), ("Notes", "24V input, keep short"), ("Voltage", "TBD"), ("Tolerance", "")):
         assert not any(MD.ratings_beside(dict(line, other_cells=f"{title}: {cell}"), "C").values()), (title, cell)
+
+
+# ------------------------------------------------------------------ plugs and headers without a part number
+def test_what_stands_on_the_board_for_a_cable_has_pins_and_a_flat_cable_goes_into_its_connector():
+    """'Conn_01x02_Pin' (KiCad's own symbol) on a JST land was a word its name does not say, as 'Conn_01x22_Female' was on a flat cable's
+    connector: 37 lines of the 589 real lists."""
+    pins, takes = ("Pin", "Male"), ("Socket", "Female")
+    for lib, name, rows, yes, no in (
+            ("JST", "JST_PH_S2B-PH-K_1x02_P2.00mm_Horizontal", "01x02", pins, takes), ("JST", "JST_GH_SM04B-GHS-TB_1x04-1MP_P1.25mm_Horizontal", "01x04", pins, takes),
+            ("Molex", "Molex_PicoBlade_53048-0410_1x04_P1.25mm_Horizontal", "01x04", pins, takes), ("Molex", "Molex_KK-254_AE-6410-06A_1x06_P2.54mm_Vertical", "01x06", pins, takes),
+            ("Molex", "Molex_Micro-Fit_3.0_43650-0200_1x02_P3.00mm_Horizontal", "01x02", pins, takes), ("Phoenix_MC", "PhoenixContact_MC_1,5_2-G-3.81_1x02_P3.81mm_Horizontal", "01x02", pins, takes),
+            ("FFC-FPC", "Hirose_FH12-22S-0.5SH_1x22-1MP_P0.50mm_Horizontal", "01x22", takes, pins), ("PinHeader_2.54mm", "PinHeader_1x02_P2.54mm_Vertical", "01x02", pins, takes),
+            ("PinSocket_2.54mm", "PinSocket_1x02_P2.54mm_Vertical", "01x02", takes, pins)):
+        f = CN.pair(f"kicad:Connector_Generic:Conn_{rows}", f"kicad:Connector_{lib}:{name}")
+        for sex in yes:
+            assert CN.strangers(f"Conn_{rows}_{sex}", f) == [] and CN.pair(f"kicad:Connector:Conn_{rows}_{sex}", f"kicad:Connector_{lib}:{name}"), (name, sex)
+        for sex in no:
+            assert CN.strangers(f"Conn_{rows}_{sex}", f) == [sex] and not CN.pair(f"kicad:Connector:Conn_{rows}_{sex}", f"kicad:Connector_{lib}:{name}"), (name, sex)
+    jst = CN.pair("kicad:Connector_Generic:Conn_01x02", "kicad:Connector_JST:JST_PH_S2B-PH-K_1x02_P2.00mm_Horizontal")
+    assert CN.strangers("pin header 1x02", jst) and CN.strangers("Pin header", jst) and CN.strangers("pin socket", jst)       # that is another part
+    for name in ("Molex_SlimStack_54722-0164_2x08_P0.50mm_Vertical", "Molex_Picoflex_90325-0004_2x02_P1.27mm_Vertical"):           # not known which side it is
+        f = CN.pair("kicad:Connector_Generic:Conn_02x%02d_Odd_Even" % int(name.split("_2x")[1][:2]), f"kicad:Connector_Molex:{name}")
+        assert CN.strangers("Pin", f) and CN.strangers("Socket", f), name
