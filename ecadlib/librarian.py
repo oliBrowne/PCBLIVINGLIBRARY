@@ -128,19 +128,41 @@ PACKAGE_REEL = re.compile(r"[A-Z]{0,2}T[13]G")   # onsemi: LT1G = SOT-23 on a 7"
                                                   # case can differ from the KiCad symbol's: held unless it is known
 ONSEMI_CASE = {"LT1G": "SOT-23", "LT3G": "SOT-23", "WT1G": "SOT-323_SC-70"}   # onsemi's case + reel codes (the letter
                                                   # before T: L = SOT-23 case 318, W = SC-70 case 419)
-PACKING = ("TR", "G4", "E4")          # TI / NXP reel and lead-free codes after a package code (LM358DG4, TPS62162DSGR)
+PACKING = ("G4", "E4")                # TI's lead-free codes after a package code (LM358DG4)
+# TI's package codes at the end of KiCad's names that mpn_decode.TI_CODES (what the datasheet reader looks for) lacks
+TI_REELED = ("DCU", "DDF", "DLC", "DPV", "DPY", "DQA", "DQC", "DQX", "DSC", "DUB", "DWV", "DYA", "PAP", "PBS", "PS", "RDA",
+             "RGC", "RGV", "RHD", "RHF", "RHL", "RNN", "RQF", "RSV", "RSW", "RTA", "RTQ", "RTY", "RUA", "RUE", "RUN", "RUT",
+             "RUX", "RVC", "RVZ", "YBG", "YBJ", "YFP", "YMF", "YZD", "YZG", "YZT", "ZQE", "ZQW")
+
+
+def reel_letter(head, rest):
+    """Is `rest` (R, T or TR) written straight after the number `head` its reel, and no letter of the package's? Right
+    after a package code of TI's (TPS62162DSG + R; the lone D of an SO-8 with R only) and, for TR, after a digit or a
+    name's own letters (ST: LIS2MDL + TR, 1N4733A + TR). Elsewhere the same letter is another package or another pin
+    order: AP7361C-12ER is the 12E with its pins the other way round, BAT54AT the SOT-523 of the BAT54A, LM35DT the
+    TO-220 of the LM35D, PCA9306DCTR TI's DCT + R and not NXP's DC (audit 2026-12-23)."""
+    from .mpn_decode import TI_CODES
+    codes = {c for c in (*TI_CODES, *TI_REELED) if len(c) > 1} - {"NE", "NT"}                 # (those two are DIPs)
+    head = head.upper()
+    tail = re.search(r"[A-Z]*$", head).group(0)
+    if rest != "R" and any((tail + "T").endswith(c) for c in codes):
+        return False
+    if rest == "TR":
+        return len(tail) != 1 or tail == "D" or bool(re.fullmatch(r"1N\d{3,4}[A-D]", head))
+    return any(tail.endswith(c) for c in codes) or (rest == "R" and bool(re.search(r"\d[ABCEIMQS]{0,3}D$", head))) \
+        or bool(re.fullmatch(r"CSD\d{5}[A-Z]?\d+[A-Z]?", head))                                # TI's transistors: Q3A, Q5B
 
 
 def packing_suffix(mpn, nm, k, head=""):
     """Is the rest of the MPN after a KiCad name (nm[:k], nm the normalised MPN; head: the MPN as written up to the
-    rest) only a packing code: the same part on a reel or lead-free? R / T after package letters that follow a digit
-    (NE555D + R, TPS62162DSG + R; never LM317 + T: TO-220, never ATmega8A-P + T: -P is PDIP-28, -PT TQFP-32), TR / G4 /
-    E4, and the suffixes the duplicate check strips (-TR, /TR, -REEL7, #PBF ...). Anything else can be another variant."""
+    rest) only a packing code: the same part on a reel or lead-free? R / T / TR where they are the reel's (reel_letter;
+    never LM317 + T: TO-220, never ATmega8A-P + T: -P is PDIP-28, -PT TQFP-32), G4 / E4, and the suffixes the duplicate
+    check strips (-TR, /TR, -REEL7, #PBF ...). Anything else can be another variant."""
     from .dedupe import DEFAULT_SUFFIXES
     rest = nm[k:]
-    pkg = re.search(r"(.?)[A-Za-z]+$", head or str(mpn)[:len(str(mpn)) - len(rest)])
-    if rest in ("R", "T") and pkg and pkg.group(1).isdigit():
-        return True
+    head = head or str(mpn)[:len(str(mpn)) - len(rest)]
+    if rest in ("R", "T", "TR") and head[-1:].isalnum():
+        return reel_letter(head, rest)
     if rest in PACKING:
         return True
     return any(norm_mpn(re.sub(p, "", str(mpn), flags=re.I)) == nm[:k] for p in DEFAULT_SUFFIXES)
