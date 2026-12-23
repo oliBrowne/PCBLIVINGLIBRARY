@@ -579,6 +579,11 @@ a minor release may change command-line options and file formats.
   drawing then decides, as for any part whose text does not settle it.
 - The pinout drawing check no longer reports a difference between two names that are printed letter for letter the same
   (BCV61), and knows that SOT457 and SC-74 are one package.
+- The pinout drawing check knows KiCad's DIG_0 as the drawing's "DIG 0" and KiCad's VS+ as a line driver's V+
+  (MAX3232), reads "SOIC 208-mil" as a width and not 208 leads (Winbond, ISSI flash), reads DFN2626-10 as a DFN with 10
+  leads, and no longer takes the second read's remark that another drawing on the page is another package for a doubt.
+- A metal tab's row stands for the tab's number only when no line gives a lead that number: "P5 KS", "05 KS" and
+  "5 ks Kelvin source" now count as such a line too.
 - A figure caption that runs over several lines and names two devices ("SN54AHCT125 J or W Package, SN74AHCT125 D ...")
   no longer holds the second one as another device's drawing. Nor does the caption of a neighbouring drawing with
   another number of leads ("32 TQFP" beside ATMEGA328P-PU's 28).
