@@ -19,8 +19,8 @@ a minor release may change command-line options and file formats.
 - Those guesses use the makers' own file names more often, after a first run on 2,248 real BOM lines met many dead links:
   Nexperia's joint sheets (74HC_HCT595) and logic without its package code, Zener series (BZV55_SER), NXP's LPC groups (LPC111x), Diodes' chips without
   voltage and package (AP2112), onsemi's car versions (SZ, NSV) and bigger reels. NXP's and Nexperia's sites are each asked
-  only for the parts they have. Of 1,622 links KiCad's library and distributors give, 940 are now guessed right (530 before);
-  on that run's own parts no good link is lost and the known dead ones fall from 322 to 152.
+  only for the parts they have. Of the 2,029 datasheet links KiCad's symbols give for these four makers, 1,080 are now
+  among the guesses (674 before) and none is lost. Whether each link is alive today was not checked.
 - `scripts/datasheet_coldstart.py` measures what a new user gets: every part's datasheet downloaded into an empty
   cache, one line a part (which link, what happened, whether the PDF names the part). No model is asked.
 
