@@ -1978,8 +1978,10 @@ class Run:
         whose read waited for the batch (and EasyEDA after it), so these see the land as built. -> st"""
         bom_fp = str(ln.get("footprint") or "").strip()
         if st.get("hint_fp") and bom_fp and AX.lands_differ(st["hint_fp"], bom_fp):    # R-BF-5: the BOM's land is
-            st["verify"].append(f"footprint: the BOM names {bom_fp} but the symbol's Footprint property is "   # built;
-                                f"{st['hint_fp']}: check which package the part has")    # the symbol says another
+            clash = (f"footprint: the BOM names {bom_fp} but the symbol's Footprint property is "   # built;
+                     f"{st['hint_fp']}: check which package the part has")    # the symbol says another
+            if clash not in st["verify"]:                    # (asked a second time once a read filled the other half)
+                st["verify"].append(clash)
         # review 2026-11-25 (r1 F1): a maker land read in this pass (maker_land) replaced a standard land; the clash
         # checks read only a land whose source names its outline, so they are asked about the land it replaced (the
         # maker land was confirmed to be that package's): a clash the standard land had still holds the part
@@ -6606,6 +6608,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             with rec.part(it["name"]):
                 st = r.resolve(it, ln, row, keeps[it["name"]])
             st["key"], st["skipped"] = fpr, False
+            if not (st["symbol"] and st["footprint"]):   # its read may come later, approved in the app or as a batch
+                st["bom_line"] = [ln, row]               # (datasheet.fill_plan): the checks at the end need both
             LK.stamp_state(st, rec.take(it["name"]), rules)
             st["build_rev"] = BUILD_REV
             state[it["name"]] = st

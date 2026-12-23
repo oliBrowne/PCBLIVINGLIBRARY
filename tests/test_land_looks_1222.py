@@ -25,6 +25,52 @@ def test_a_read_approved_in_the_app_or_sent_as_a_batch_needs_the_drawing_too(tmp
         assert (it["librarian"].get("land_check") or {}).get("result") == (KL.HELD if want == "held" else None)
 
 
+ODD = "U1,1,TLV70033,SOT-23-5,ZZ9900XQ,Acme,Regulator\n"         # only the BOM says that ZZ9900XQ is a SOT-23-5
+
+
+def _filled(d, monkeypatch, change=None, line=ODD, listed=False):
+    """A run with no read, then the read approved later. listed: the part search has the part, in that package."""
+    monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: {"status": "agreed", "pins": 5, "page": 3, "where": "pin table"})
+    monkeypatch.setattr(L.Run, "src_datasheet", RR._now)
+    triage = L.T.triage
+    if listed:
+        monkeypatch.setattr(L.T, "triage", lambda lines, *a, **k: [dict(r, src="digikey", src_mpn="ZZ9900XQ", src_package="SOT-23-5",
+                                                                         src_package_from="digikey") for r in triage(lines, *a, **k)])
+    d.mkdir()
+    RR._lib(d, line, sources=("standard",))
+    monkeypatch.setattr(L.T, "triage", triage)
+    f = d / "out" / "librarian_state.json"
+    state = json.loads(f.read_text(encoding="utf-8"))
+    (change or (lambda st: None))(next(iter(state.values())))
+    f.write_text(json.dumps(state), encoding="utf-8")
+    it = D.fill_plan(d / "out" / "plan.json", RR._Reader(), rules={}, log=RR.QUIET)[0]
+    assert len(set(it["hold_reasons"])) == len(it["hold_reasons"]), it["hold_reasons"]
+    return it, next(iter(json.loads(f.read_text(encoding="utf-8")).values()))
+
+
+@lite
+def test_an_approved_read_does_not_skip_the_checks_a_run_ends_with(tmp_path, monkeypatch):
+    it, st = _filled(tmp_path / "a", monkeypatch)
+    assert it["status"] == "held" and "only this BOM says" in it["hold_reasons"][0], it["hold_reasons"]
+    assert "bom_line" not in st                                      # (kept only while a read is due)
+    it, _ = _filled(tmp_path / "b", monkeypatch, listed=True)
+    assert it["status"] == "ready", it["hold_reasons"]               # the listing the run found still confirms it
+    twice = lambda st: st.update(verify=["package: only this BOM says"], hint_fp="Package_TO_SOT_SMD:SOT-223")
+    it, _ = _filled(tmp_path / "c", monkeypatch, twice)
+    assert it["status"] == "held"
+    it, _ = _filled(tmp_path / "d", monkeypatch, lambda st: st.pop("bom_line"))
+    assert it["status"] == "held" and "run the BOM again" in it["hold_reasons"][0], it["hold_reasons"]
+
+
+@lite
+def test_a_kicad_footprint_whose_symbol_an_approved_read_gives_is_looked_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(L.Run, "maker_drawings", lambda self, *a: dict(NOTHING))
+    monkeypatch.setattr(KL, "judge", lambda v, land: (KL.HELD, "footprint: a lead stands off its pad"))
+    kicad = lambda st: st["footprint"].update(source="kicad:Package_TO_SOT_SMD:SOT-23-5")
+    it, _ = _filled(tmp_path / "a", monkeypatch, kicad, line=RR.LDO)
+    assert it["status"] == "held" and it["librarian"]["land_check"]["result"] == KL.HELD, it["hold_reasons"]
+
+
 CHIPS = "Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,LCSC Part Number,Description,Datasheet\n" \
         "U1,1,ACM100,SOIC-8_3.9x4.9mm_P1.27mm,ACME,ACM100,,Op amp SOIC-8,\n" \
         "U3,1,DSPART1,,ACME,DSPART1,,Datasheet-only part,https://example.com/ds.pdf\n"

@@ -8759,6 +8759,23 @@ def estimate_plan(plan, reader, parts=None):
     return est
 
 
+def finish_filled(r, st, it):
+    """Run.finish_part for a part a read has just filled, with the BOM line and part search row its run saved."""
+    from . import librarian as L
+    if not (st.get("symbol") and st.get("footprint")):
+        return                                        # still open
+    ln, row = st.pop("bom_line", None) or (None, None)
+    if ln is None:
+        st["verify"].append("check: this plan was made by an older ecadlib and does not keep the part's BOM line, so the "
+                            "checks against it were not run: run the BOM again (the read is kept, it costs nothing)")
+        return
+    try:
+        r.finish_part(st, it, ln, row, L.passive_kind(it, ln, str(row.get("src_description") or "")))
+        st["verify"] = list(dict.fromkeys(st["verify"]))
+    except Exception as e:                            # noqa: BLE001 -- one part's checks must not stop the others
+        st["verify"].append(f"check: the line check could not read this line ({type(e).__name__}): check the part by hand")
+
+
 def fill_plan(plan, reader, rules=None, log=print, parts=None):
     """For a librarian plan.json: every part (or the named ones) that still has no symbol or footprint file goes to
     the datasheet reader (one batch), the results are built into .SchLib/.PcbLib through the librarian's writers,
@@ -8797,10 +8814,10 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
             L.checks_cut_short(st, had, "datasheet", e)       # review 2026-12-06 (R1): as Run.resolve does
         todo.append((it, st, ln))
     r.flush_datasheets(log)
-    from . import kicad_land_check as KL
+    for it, st, _ in todo:                            # what a run checks once a part has both halves (review 2026-12-23: a
+        finish_filled(r, st, it)                      # part read here was released with none of it asked)
+    r.land_looks()
     for it, st, ln in todo:
-        if KL.from_read(st):                          # as Run.finish_part does: pads built here need the maker's drawing too
-            r.kicad_land_drawn(st, it, ln, {})
         L.apply_state(it, st, ln)
         state[it["name"]] = st
         log(f"  {'done ' if L._done(st, out) else 'open '}{it['name']:<28} sym={it['source']['symbol'] or '-'}  fp={it['source']['footprint'] or '-'}")
