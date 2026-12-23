@@ -24,7 +24,8 @@ OLDER = 2                                              # older captures tried wh
 STEP_DAYS = 365                                        # how far back each older capture is asked for
 # names only a private network answers: never sent to the Archive (a name that does not resolve here says nothing:
 # a maker's old domain no longer resolves either, and that is the link an archived copy is for)
-_INTRANET = re.compile(r"\.(local|localdomain|lan|internal|intranet|corp|home|private|test|invalid|localhost)\.?$", re.I)
+# (nor is a link to one followed when the person did not choose it: datasheet.unsafe_download)
+_INTRANET = re.compile(r"\.(local|localdomain|lan|internal|intranet|corp|home(\.arpa)?|private|test|invalid|localhost)\.?$", re.I)
 _SECRET_Q = re.compile(r"(key|token|secret|password|passwd|signature|sig|auth|credential|expires|policy)$|^x-amz-|^x-goog-",
                        re.I)
 _SNAPSHOT = re.compile(r"https?://web\.archive\.org/web/(\d{14})/(\S+)$")

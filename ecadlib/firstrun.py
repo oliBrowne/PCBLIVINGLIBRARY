@@ -16,6 +16,8 @@ from pathlib import Path
 
 from . import rules as RU
 from . import userconfig as UC
+from .cliutil import shell_word
+from .migrate import guard_links
 
 TOOLS = ("altium", "kicad", "both")
 DEMO_BOM = Path(__file__).with_name("assets") / "demo_bom.csv"
@@ -58,6 +60,20 @@ def reader_key(rules=None, environ=None, keys=None):
     return f"needs {ep['key_env']}, which is {'set' if k else 'not set yet'}", bool(k)
 
 
+def reads_off(rules, paid=True):
+    """Why no datasheet is read in this workspace and where to switch that on, or "": said wherever a read is asked for.
+    [sources] order without datasheet switches off the free reads too; the setup's "no AI" wrote that until 2026-12
+    (audit 2026-12-21, U4), and the file is never changed unasked. paid: [ai] paid_reads = false counts as well."""
+    if not isinstance(rules, dict):
+        return ""
+    if "datasheet" not in ((rules.get("sources") or {}).get("order") or ["datasheet"]):
+        return (f"datasheet reads are switched off, the free ones too: [sources] order in {rules.get('_file') or 'ecadlib.toml'} "
+                "has no \"datasheet\" (an older ecadlib wrote that for \"no AI\"). To switch them on, add \"datasheet\" to that "
+                "list, or pick an AI model on the setup page (`ecadlib setup`)")
+    from . import llm as LL
+    return LL.PAID_OFF if paid and LL.paid_off(rules) else ""
+
+
 def _split(text):
     return [p.strip() for p in re.split(r"[,;]", text or "") if p.strip()]
 
@@ -80,7 +96,7 @@ def ask_setup(existing=None, given=None, inp=input, out=print, interactive=True,
            "libs": list(given.get("libs") or st.get("libs") or []),
            "workspace": given.get("workspace") or st.get("workspace") or "ecadlib_workspace",
            "sources": list(given["sources"]) if given.get("sources") else None,
-           "unofficial": given.get("unofficial")}
+           "unofficial": given.get("unofficial"), "paid_reads": None}
     keys = key_status(rules, environ)
     ds_need, ds_key = reader_key(rules, environ, keys)
     if interactive:
@@ -111,18 +127,25 @@ def ask_setup(existing=None, given=None, inp=input, out=print, interactive=True,
                 was = bool((existing.get("providers") or {}).get("unofficial", RU.DEFAULTS["providers"]["unofficial"]))
                 ans["unofficial"] = _yes(inp("  Also use EasyEDA/LCSC parts? They come from undocumented endpoints, not an "
                                              f"official API; review them before use [{'Y/n' if was else 'y/N'}]: "), default=was)
+            was_off = (existing.get("ai") or {}).get("paid_reads") is False or not existing.get("ai") and RU.page_says_no_ai()
+            ds_key = ds_key and not was_off
             ds = _yes(inp(f"  Let a model read datasheets: for parts no library has, and to compare KiCad's "
                           f"footprints with the maker's drawing? ({ds_need}) "
                           f"[{'Y/n' if ds_key else 'y/N'}]: "), default=ds_key)
-            want = lambda s: (online or s not in ("kicad", "easyeda")) and (ds or s != "datasheet")
-            order = [s for s in cur_sources if want(s)]
+            ans["paid_reads"] = ds if was_off or not ds else None    # a "no" is a setting of its own: datasheet stays in
+            want = lambda s: online or s not in ("kicad", "easyeda") + (() if ds else ("datasheet",))   # the order, for
+            order = [s for s in cur_sources if want(s)]                                              # the free reads
             for i, s in enumerate(RU.DEFAULTS["sources"]["order"]):   # a yes brings back a source an earlier no dropped,
-                if s not in order and want(s) and (s != "easyeda" or ans["unofficial"]):   # at its default place
+                if s not in order and want(s) and (s != "easyeda" or ans["unofficial"]) and (s != "datasheet" or ds):   # at its place
                     before = RU.DEFAULTS["sources"]["order"][:i]
                     order.insert(max([order.index(x) + 1 for x in before if x in order], default=0), s)
             if "standard" not in order:
                 order.append("standard")
             ans["sources"] = order if order != cur_sources else None
+            if not ds:
+                out("    nothing paid will be started ([ai] paid_reads = false). " + (
+                    "Free: `ecadlib librarian BOM --read-with-assistant` hands each datasheet to an AI assistant you "
+                    "already use" if "datasheet" in order else "Note: " + reads_off({"sources": {"order": order}})))
     return ans
 
 
@@ -133,6 +156,8 @@ def setup_raw(ans):
         raw["sources"] = {"order": list(ans["sources"])}
     if ans.get("unofficial") is not None:
         raw["providers"] = {"unofficial": bool(ans["unofficial"])}
+    if ans.get("paid_reads") is not None:
+        raw["ai"] = {"paid_reads": bool(ans["paid_reads"])}
     return raw
 
 
@@ -250,30 +275,38 @@ def mcp_workspace(start=".", environ=None):
 
 def bom_stem(bom):
     """A BOM's name as a folder / report name: punctuation -> '_', no trailing dot (Windows drops it, so 'rev2.' and
-    'rev2' would be one folder there) and no Windows device name (aux.csv, the auxiliary board's BOM -> 'aux_')."""
-    from .fsutil import portable_stem
-    return portable_stem(re.sub(r"[^\w.-]+", "_", Path(str(bom)).stem).rstrip(".") or "bom")
+    'rev2' would be one folder there), no Windows device name (aux.csv, the auxiliary board's BOM -> 'aux_') and short
+    enough to put words around."""
+    from .fsutil import portable_stem, short_stem
+    return portable_stem(short_stem(re.sub(r"[^\w.-]+", "_", Path(str(bom)).stem).rstrip(".") or "bom"))
 
 
 def default_out(kind, bom, start=".", note=None):
     """Default -o of `librarian` / `triage` for this BOM: <workspace>/librarian/<BOM name> or
     <workspace>/reports/triage_<BOM name> in the workspace `ecadlib status` looks at (out_workspace), else
-    out/librarian / out/triage. note(text) is told when another BOM's plan has the folder and this BOM gets its own."""
+    out/librarian (out/librarian-<BOM name> once that holds another BOM's library: audit 2026-12-21, U10) / out/triage.
+    note(text) is told when another BOM's plan has the folder and this BOM gets its own."""
     ws = out_workspace(start)
+    guard_links(ws or Path(start) / "out")
     stem = bom_stem(bom)
     if kind == "librarian":
-        if not ws:
-            return "out/librarian"
-        d = ws / "librarian" / stem
-        other, mine = _plan_bom_path(d), _resolved(bom)
-        if other and mine and not _same_bom(other, mine):   # another BOM with this file name (projA/bom.csv,
-            import hashlib                        # projB/bom.csv) has this folder: its own one, never a silent replace
-            first = d
-            d = d.with_name(f"{stem}_{hashlib.sha1(os.fsencode(str(mine))).hexdigest()[:8]}")
-            if note:
-                note(f"note: {first} holds the plan for {other}; this BOM's plan is in {d} "
-                     f"(to continue the other one instead: -o {first})")
-        return str(d)
+        places = [ws / "librarian" / stem] if ws else [Path("out/librarian"), Path(f"out/librarian-{stem}")]
+        mine = _resolved(bom)
+        if mine:                                  # another BOM with this file name (projA/bom.csv, projB/bom.csv)
+            import hashlib
+            places.append(places[-1].with_name(f"{places[-1].name}_{hashlib.sha1(os.fsencode(str(mine))).hexdigest()[:8]}"))
+        held = [_plan_bom_path(d) for d in places]
+        k = next((k for k, other in enumerate(held) if other and other == mine),      # this BOM's own, wherever it is;
+                 next((k for k, other in enumerate(held) if not other or not mine or _same_bom(other, mine)),   # else the
+                      len(places) - 1))                                               # first folder that is free
+        if k and held[0] and note:                # never a silent replace
+            from .approvals import policy_file
+            rules = None if policy_file(places[k]) else policy_file(places[0])
+            note(f"note: {places[0]} holds the plan for {held[0]}; this BOM's plan is in {places[k]}. Sign-offs and "
+                 "releases anyway given there do not count here" + (f", and its sign-off rules do not apply here (copy "
+                 f"{rules} to {places[k]} for the same rules)" if rules else "") + ". Is this the next revision of that "
+                 f"board? Run again with -o {places[0]} to go on with its library.")
+        return str(places[k]) if ws or k else "out/librarian"
     return str(ws / "reports" / f"triage_{stem}") if ws else "out/triage"
 
 
@@ -430,6 +463,7 @@ OUT_CHECKED = {"init", "demo", "triage", "librarian", "kicad-export", "kicad-dbl
 PLAN_ONLY = {"kicad-export", "altium-pkg", "review", "release-check", "resolve", "dblib-sync", "kicad-dblib",
              "approve", "parity", "export-parts", "dedupe", "fp-edit", "kicad-pcm"}
 BOM_SUFFIXES = {".csv", ".tsv", ".xlsx", ".xlsm", ".xls", ".txt"}
+SCHEMATIC_SUFFIXES = {".kicad_sch", ".sch", ".net", ".xml", ".prjpcb", ".schdoc"}       # (a BOM read from the drawing)
 _VALUE_FLAGS = {"-o", "--out", "--to", "--lib", "--name", "--part", "--format", "--workspace", "--kicad", "--altium",
                 "--bom", "--plan", "--allow", "--unallow", "--author", "--base-url", "--cache", "--comment", "--config",
                 "--description", "--driver", "--dsn", "--homepage", "--identifier", "--keep", "--kinds", "--license",
@@ -499,7 +533,7 @@ def preflight(cmd, argv, environ=None):
         bom = _bom_given(argv)
         if bom:
             return (f"{bom} is a BOM, but `ecadlib {cmd}` takes the plan.json that `ecadlib librarian` writes",
-                    f"run `ecadlib librarian {bom} -o out/lib` first, then `ecadlib {cmd} out/lib/plan.json ...` "
+                    f"run `ecadlib librarian {shell_word(bom)} -o out/lib` first, then `ecadlib {cmd} out/lib/plan.json ...` "
                     "(`ecadlib status` lists the plans in your workspace)")
     return None
 
@@ -531,7 +565,7 @@ def bom_hint(err):
                 "ecadlib.toml, e.g. [bom.columns] mpn = \"Part No\" (`ecadlib triage BOM` shows what was recognised)")
     if "the BOM file is empty" in t or "no part rows" in t or "no BOM lines found" in t:
         return "\n  hint: export the BOM again with its part rows (one row per part or per group of designators)"
-    return ""
+    return f"\n  hint: {err.hint}" if getattr(err, "hint", "") else ""        # the reader's own (a PDF, a plan.json)
 
 
 NET_RE = re.compile(r"(ProxyError|ConnectionError|ConnectTimeout|ReadTimeout|timed out|Name or service not known|"
@@ -574,8 +608,10 @@ def blockers(rows, rules=None, offline=False):
             col = " and ".join(cols)
             out.append((f"{len(parts)} parts are held only because of '{what}' ({', '.join(parts[:3])}"
                         f"{' ...' if len(parts) > 3 else ''})",
-                        f"add {f'{col} columns' if len(cols) > 1 else f'a {col} column'} to the BOM, or take {col} out of "
-                        f"[parameters] required in ecadlib.toml"))
+                        f"add {f'{col} columns' if len(cols) > 1 else f'a {col} column'} to the BOM" +
+                        # never for the part number: without it nothing says which part the line is (audit U8)
+                        (f", or take {col} out of [parameters] required in ecadlib.toml"
+                         if set(cols) <= {"Datasheet", "Description"} else "")))
     for src, (parts, why) in sorted(net.items()):
         if offline:
             out.append((f"{src}: not in the download cache for {len(parts)} part(s) (--offline)",
@@ -595,11 +631,20 @@ def blockers(rows, rules=None, offline=False):
                                                               "a folder and set folder under [datasheet] in ecadlib.toml")
                     + ", add a Datasheet column to the BOM, or add a free DigiKey or Mouser key so ecadlib can find "
                     "the links (docs/part-lookup-keys.md); then run the same command again"))
-    if nokey:
+    from . import llm as LL
+    held = sum(r.get("status") == "held" for r in rows)
+    if held and reads_off(rules, paid=False):          # said when a read is asked for: an assistant's, or a key is there
+        from .datasheet import settings
+        if settings(rules).get("reader") == "assistant" or reader_key(rules)[1]:
+            why, _, fix = reads_off(rules, paid=False).partition(". To switch them on, ")
+            out.append((f"no datasheet was read for the {held} held part(s): {why}", fix))
+    if nokey and LL.paid_off(rules):
+        out.append((f"{len(set(nokey))} part(s) need the datasheet reader, and {LL.PAID_OFF.partition(': pick')[0]}",
+                    "pick" + LL.PAID_OFF.partition(": pick")[2]))
+    elif nokey:
         from .doctor import _ai_key_env
         env = _ai_key_env(rules)
         try:
-            from . import llm as LL
             ep = LL.endpoint(rules if isinstance(rules, dict) else None, "datasheet")
             env = ep["key_env"] if ep["provider"] != "anthropic" and ep["key_env"] else env
             bedrock = ep.get("preset") == "bedrock"
@@ -619,10 +664,79 @@ def blockers(rows, rules=None, offline=False):
     return out
 
 
+SEARCH_FAILED = re.compile(r"[\w' ]+ refused the request \(\d+[^)]*\)|HTTP \d+|" + NET_RE.pattern, re.I)
+
+
+def search_down(items, out, offline=False):
+    """[(message, fix)], at most one: the JLCPCB / LCSC part search (it needs no key) gave no answer for some BOM lines of
+    the run in `out`, read from its triage.csv. EasyEDA said so on the terminal, this search only in triage.md (audit
+    2026-12-21, U15: 44 of 44 lines). Nothing is said when nothing is held."""
+    import csv
+    if not any(i.get("status") == "held" for i in items):
+        return []
+    try:
+        with open(Path(out) / "triage.csv", encoding="utf-8-sig", newline="") as f:
+            notes = [str(r.get("notes") or "") for r in csv.DictReader(f)]
+    except (OSError, ValueError, csv.Error):
+        return []
+    lines, why = 0, ""
+    for note in notes:
+        said = [m.group(1) for n in note.split("; ") if (m := re.match(r"(?:jlcpcb|lcsc)_search: (.+)", n))]
+        failed = [m.group(0) for x in said if (m := SEARCH_FAILED.search(x))]
+        if failed and len(failed) == len(said):            # (one of the two answered: the line was looked up)
+            lines, why = lines + 1, why or failed[0]
+    if not lines:
+        return []
+    what = f"the JLCPCB / LCSC part search for {lines} of {len(notes)} BOM lines"
+    if offline:
+        return [(f"{what}: not in the download cache (--offline)", "run once without --offline to fill the cache")]
+    return [(f"network: {what} was refused or could not be reached ({why})",
+             "check your internet connection or proxy and run again online; or add a free DigiKey or Mouser key, which looks "
+             "the same part numbers up (docs/part-lookup-keys.md)")]
+
+
+def number_in_value(items, bom, rules=None):
+    """[(message, fix)], at most one: three or more parts are held for a missing part number while their Value reads like
+    one (STM32F405RGT6): the BOM keeps its part numbers in the column that is read as the Value (audit 2026-12-21, U6: 269
+    of 586 real BOMs). A column with nothing but part numbers can be named in ecadlib.toml: the lines to paste. One that
+    also holds plain values (10k, 100nF: all but two of the 269) cannot, those lines would lose their value, so there
+    the part numbers need a column of their own."""
+    import contextlib, io
+    from . import bom_triage as T, messages as M, rules as RU
+    number = lambda v: (bool(v) and "_" not in v               # (USB_C_Receptacle_USB2.0_14P: a KiCad symbol's name)
+                        and not re.match(r"[\d.,]+ ?[pnuµμm][FH]", v)        # (10uFx10)
+                        and T._part_number_shape(v) and not T._spec_token(v, units=True))
+    found = []
+    for it in items:
+        if it.get("status") == "held" and any(r.startswith(M.NO_NUMBER_RAW) or M.explain(r)["code"] in M.NO_NUMBER
+                                              for r in map(str, it.get("hold_reasons") or [])):
+            v = next((str(p.get("value") or "").strip() for p in it.get("parameters") or [] if p.get("name") == "Value"), "")
+            if number(v):
+                found.append(v)
+    if len(found) < 3:
+        return []
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):          # (the run already printed what the reader warns of)
+            lines, cols = T.read_bom(bom, RU.bom_columns(rules), rules)
+    except (OSError, ValueError):
+        return []
+    head, own = str((cols or {}).get("value") or "Value"), str((cols or {}).get("mpn") or "")
+    message = (f"{len(found)} held parts have no part number, but their Value looks like one "
+               f"({', '.join(found[:3])}{' ...' if len(found) > 3 else ''})")
+    if Path(bom).suffix.lower() in SCHEMATIC_SUFFIXES:
+        return [(message, "add a field named MPN with the part number to those symbols in the schematic, then run again")]
+    if own:
+        return [(message, f"copy the part numbers into the BOM's {own} column, then run again")]
+    if all(number(str(ln.get("value") or "").strip()) for ln in lines if str(ln.get("value") or "").strip()):
+        return [(message, f"the {head} column holds the part numbers: put these two lines in ecadlib.toml, then run again\n"
+                          f"    [bom.columns]\n    mpn = {json.dumps(head, ensure_ascii=False)}")]
+    return [(message, f"add a column named MPN to the BOM and copy the part numbers from the {head} column into it, then "
+                      "run again")]
+
+
 # ------------------------------------------------------------------ ecadlib demo
 def build_demo(ws, tool="both", bom=None, log=print):
     """Build the demo library in Workspace `ws`, offline, from the bundled BOM (or `bom`). Returns a summary dict."""
-    from .app import Workspace
     t0 = time.time()
     root = Path(ws.root)
     if root.resolve() == Path(root.resolve().anchor):
@@ -651,7 +765,6 @@ def build_demo(ws, tool="both", bom=None, log=print):
     log(f"[1/3] BOM: {rel} ({len(ws._read_bom(dest)[0])} lines)")    # the librarian's reader: XLSX, cp1252, ...
     log("[2/3] finding symbols and footprints (built-in standard parts; no network, no API key) ...")
     res = ws.librarian_run(rel, sources=["standard"])
-    files = {"plan": res["reports"]}
     kicad = None
     if tool in ("kicad", "both"):
         log("[3/3] writing KiCad files (.kicad_sym, .pretty, lib tables, database library) ...")
@@ -728,7 +841,6 @@ def demo_main(argv=None):
         print(json.dumps(res, indent=1))
         return 0
     from . import term as TM
-    from .cliutil import shell_word
     t = TM.Term()
     written = [(f"{a.out}/{res['plan']}", "the library plan"), (", ".join(f"{a.out}/{r}" for r in res["review"]), "review: what to check, part by part")]
     if res["altium"] and tool != "kicad":      # the librarian always writes them; --tool kicad does not point at them

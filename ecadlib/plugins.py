@@ -30,7 +30,6 @@ from pathlib import Path
 
 from . import providers as P
 
-GROUPS = ("ecadlib.providers", "ecadlib.exporters")
 _cache = {}
 
 
@@ -155,10 +154,6 @@ def select(names=None, rules=None, default=None, eps=None):
             print(f"ecadlib: [providers] unofficial = false: skipping {', '.join(dropped)}", file=sys.stderr)
         out = [c for c in out if getattr(c, "official", True)]
     return out
-
-
-def order_set(rules):
-    return bool(((rules or {}).get("providers") or {}).get("order"))
 
 
 def exporters(eps=None):

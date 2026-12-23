@@ -369,7 +369,7 @@ def merged_number(spec):
 
 def _qfn(spec, fil):
     """Quad (or dual) rows: QFN/DFN toes sit at the body edge; QFP toes at the lead span."""
-    npins, e = spec["pin_count"], spec["pitch"]
+    e = spec["pitch"]
     body_x, body_y, T, bw = dim(spec["body_length"]), dim(spec["body_width"]), dim(spec["terminal_length"]), dim(spec["terminal_width"])
     nlr, ntb = rows(spec)
     span_x = dim(spec["lead_span"]) if spec.get("lead_span") else body_x
@@ -1372,10 +1372,10 @@ def main(argv=None):
     if a.cmd == "gen":
         from jsonschema import ValidationError
         from . import rules as RU
+        from .cliutil import plain, shell_word
         outdir = Path(a.out); outdir.mkdir(parents=True, exist_ok=True)
         rules = RU.load(a.rules, start=outdir)
         bad, written = 0, set()
-        import jsonschema
         for sp in a.specs:
             spec = None
             try:
@@ -1386,7 +1386,15 @@ def main(argv=None):
                 if isinstance(e, ValidationError):                # (and go on with the next spec)
                     where = "/".join(map(str, e.absolute_path))
                     e = f"the package spec isn't valid{' at ' + where if where else ''}: {e.message}"
-                print(f"{spec.get('name', sp) if isinstance(spec, dict) else sp}: not written: {e}", file=sys.stderr)
+                junk = isinstance(e, json.JSONDecodeError)
+                print(f"{spec.get('name', sp) if isinstance(spec, dict) else sp}: not written: "
+                      + ("not a package file" if junk else plain(e)), file=sys.stderr)
+                if junk or isinstance(e, FileNotFoundError):      # `footprint gen SOIC-8`: a package's name, not a file
+                    own = Path(__file__).with_name("package_specs")
+                    near = sorted(f for f in own.glob("**/*.json") if f.name.lower().startswith(Path(sp).stem.lower()))
+                    print("  hint: it takes a package file (the package's dimensions, as JSON); " + (
+                          f"ecadlib has this one: ecadlib footprint gen {shell_word(near[0])}" if near else
+                          f"ecadlib's own are in {own}: copy the nearest one and change its dimensions"), file=sys.stderr)
                 bad += 1
                 continue
             if shorts(rep):

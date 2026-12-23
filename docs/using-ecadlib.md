@@ -24,7 +24,7 @@ That gives you a single `ecadlib` command (`python -m ecadlib` works too). There
    * **Fill the library:** one button runs the librarian on the BOM. It finds each missing symbol and footprint (your `--lib` libraries, the official KiCad libraries, ecadlib's standard packages, the datasheet reader, then EasyEDA, always last because its parts are held for a look; `[sources] order` in `ecadlib.toml` changes the order of the others), writes the Altium files, and runs the release check. Each part shows where its symbol and footprint came from and what still needs a person. Parts that fail the check are held back from Altium 365; **Release anyway…** overrides that after you have looked (it is recorded in the plan), and **Hold again** takes it back.
 
      ![Fill the library](ui-librarian.png)
-     * **Pick…** on a held part lists ranked symbol or footprint candidates (official KiCad library, your `--lib` libraries, ecadlib's package specs) with why each ranked, its pin/pad count, whether it matches the part's other half and a suggested pin map for a near miss. **Choose** converts it, records the choice in the plan (a librarian re-run keeps it) and re-runs the release check.
+     * **Pick…** on a held part lists the symbols or footprints that have evidence to be this part's (its part number or maker's series in the name, or the package the BOM names; from the official KiCad library, your `--lib` libraries and ecadlib's package specs), with that evidence, the pin/pad count, whether the part's other half has the same pin count and a suggested pin map for a near miss. The same pin count alone does not make it the right part. When nothing has evidence it says so: give the part number or the datasheet. **Choose** converts it, records the choice in the plan (a librarian re-run keeps it) and re-runs the release check.
 
        ![Pick a candidate](ui-resolve.png)
      * **Sign-off:** type your name, then **Approve** or **Reject…** a part; **Approval status** shows the policy and who has signed. There is no login (it is a local tool), so the name you type is recorded as given, in the plan and in `approvals_audit.jsonl`. With an `approvals.json` next to the plan ([sign-off](librarian.md#approvalspy-and-dedupepy-sign-off-and-duplicates)), parts wait as *awaiting approval* and are not pushed until signed off. A rejected part waits the same way with or without one.
@@ -64,6 +64,8 @@ The UI and MCP server write everything to one workspace folder (default `./ecadl
 * `http_cache/`
 
 Both servers use only the standard library on top of the package requirements. The web UI binds to 127.0.0.1. It refuses requests with an unexpected Host header (DNS rebinding), cross-origin POSTs, and any file path outside the workspace.
+
+A workspace in which one of these folders or files is a link that leads out of it is not opened, and the message names the link: it may have come with a project somebody sent you, and ecadlib would read or write over whatever it leads to.
 
 ### Using the web UI
 

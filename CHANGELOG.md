@@ -81,6 +81,16 @@ a minor release may change command-line options and file formats.
 - MCP `altium365_push` asks you on the ecadlib page before each real push to Altium 365, showing the workspace, the
   parts it sends and the parts left out. It sends only the parts you saw. It used to push on the assistant's word. The
   ecadlib menu in Altium and the command line work as before.
+- Links and file names hidden in a project, plan or library somebody sent you no longer make ecadlib read, copy or
+  overwrite your own files: the export or the workspace stops and names the file.
+- Python files lying in a project's folder are not run when the Altium or KiCad menu or your assistant starts ecadlib,
+  and Claude Code, Codex and Windows' own `cmd.exe` are never looked up in the current folder.
+- A datasheet link you did not write into a BOM yourself (from a part search, an assistant, a table ecadlib wrote) is
+  refused when it points into your own network, also in the spellings that got past the check before.
+- Your Mouser key, your sign-ins and the page's own key are not sent on to another server by a redirect, and the page's key
+  goes only to a program that proves it is your own ecadlib. `ecadlib keys` never prints a word that may be the key.
+- The commands ecadlib prints for you to copy treat a file or folder name as one word, so a name somebody else gave a
+  folder cannot run in your shell.
 
 ### Added
 
@@ -106,6 +116,18 @@ a minor release may change command-line options and file formats.
   package's name that ecadlib does not know ("SMA, flat leads", "SOIC-8 EIAJ").
 - **The website's opening animation is 30 % shorter**: 6 screens of scrolling on a laptop, not 8.5. The first and last
   screen and the moves between the beats lost the most, the six steps about a fifth.
+- **The advice on a held part works, and is the same everywhere.** The page, the release check, `ecadlib review`, your
+  assistant and the Altium and KiCad windows now give one cause and one next step for a hold, in the same words. A
+  column of values read as part numbers, an order number, a cell that holds the whole line and a package KiCad has under
+  a near name each get their own sentence. "Release it anyway" is offered only where that is a right answer: not for a
+  part without a symbol or footprint, nor where pins and pads do not match.
+- With "No AI" set in ecadlib's settings no folder and no assistant's tool asks for paid reads any more; a folder whose
+  `ecadlib.toml` had no `[ai]` section did.
+- The last traces of the shared store of checked parts are gone. `[store]` in `ecadlib.toml`, or `"store"` in
+  `[sources] order`, is refused like any unknown name (0.4.2 still let it pass with a note). No release ever had the store.
+- The accuracy gate fails when a part that was held is now released, not only when a right part goes wrong, and the
+  scoreboard builds 22 made-up wrong parts and fails when one is released. Every reason that can hold a part has a test
+  with a good part that has just that wrong, or says which other test covers it.
 - **Finished pads are compared with the maker's own drawing before a part is released.** This covers pads built from a
   datasheet read and KiCad footprints that were picked by their name. A separate look at the datasheet's drawing pages,
   which is not told what was built, copies the printed dimensions, and ecadlib compares them with the pads in code. Two
@@ -489,11 +511,9 @@ a minor release may change command-line options and file formats.
   refused (ICM-42688-P). A line that continues a running sentence is no heading. Real change and end-of-life notices
   stay refused.
 
-
 - A gull-wing part with a square body and an exposed pad (TI's 3 x 3 mm PowerPAD HVSSOP) is no longer held because the
   second datasheet read gives the pad's length and width the other way round, when the maker's land can lie only one
   way: its thermal copper fits between the lead pads as read and would reach them turned. Any other difference holds.
-
 
 - **The privacy page and PRIVACY.md (version 1.8) say how datasheets are really fetched and what a connected assistant
   gets.** Every install, not only one with the old `browser` extra, asks a site that refused it again the way a browser
@@ -523,7 +543,6 @@ a minor release may change command-line options and file formats.
   XLR jacks: 2.6 mm pads where KiCad has 3.4) is held as an unresolved pad size instead of passing its checks; the
   note must name pad or copper size and the admission in one clause. 1.3 and 4.58 mm are no longer sent back as "not a
   standard pitch".
-
 
 - **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
   page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
@@ -638,6 +657,21 @@ a minor release may change command-line options and file formats.
   when nothing could be compared, the part's record says why.
 - CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
   macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
+- Claude Opus 5.6 and Fable 5.2 have a price, so a dollar limit works on them instead of refusing every read. When one
+  of the 5.6 models returns an answer that does not fit the form ("schema_enforcement_failed"), the answer is thrown
+  away and the read is asked once more, not patched up. Such an answer never counts as the second read that agrees.
+- A read whose second request failed with a server error still counts against the dollar limit: its first answer was
+  billed. Before, the limit forgot it (twelve such reads cost $3.49 and counted $0).
+- Prices of the other AI services brought up to date: Google doubled Gemini 4 Argon on 1 December, so a dollar limit
+  let twice as much through. The setup page no longer offers GPT-5 or Gemini 2.5, which Google is retiring; it offers
+  today's models of each service.
+- `ecadlib project check BOARD.PrjPcb` works. It stopped with an internal error since the first day.
+- Makers' datasheets download again on a company network, a VPN or behind a proxy that gives internet sites private
+  addresses. To tell such a network from your own, ecadlib also looks up the address of `www.iana.org`.
+- A second board's datasheet batch no longer replaces the first board's library: it gets a folder of its own.
+- A BOM with a very long file name gets its folder and report instead of an error, and a PDF page of any size is drawn
+  within about 1 GB of memory.
+- A run says when the JLCPCB / LCSC search did not answer, and when part numbers stand in the Value column.
 - A pin table or pinout drawing headed only for a sister part ("Pin Functions MCP6001R" in the datasheet of an
   MCP6001T-I/OT, the two supply pins the other way round) no longer confirms a datasheet symbol: the part waits for a
   person. A read that took the sister's pins agreed with the sister's table and was released.
@@ -726,6 +760,8 @@ a minor release may change command-line options and file formats.
   the second read of the datasheet found no names either.
 - Windows: a key or sign-in stored in the same moment the setup page read the key file could fail to be stored, or be
   taken as missing. Both now try again.
+- Windows: the file with the key to a running ecadlib page goes when that page ends, also when the Altium menu reads it in
+  the same moment (it stayed behind).
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
   (the file with its key was gone before the old server was). The key now stays in place through the move.
 - A KiCad symbol matched by its name and a suffix no longer brings its sister part's footprint: when the datasheet's

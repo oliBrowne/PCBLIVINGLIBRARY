@@ -508,7 +508,8 @@ sys.exit(subprocess.call(saved["command"] + ["kicad-menu", action] + args, env=e
 def command_record(command, environ=None):
     """ecadlib_cmd.json: the command that runs this ecadlib, and the PYTHONPATH it was started with (a source
     checkout needs it; KiCad's own is dropped when KiCad starts ecadlib)."""
-    pp = (os.environ if environ is None else environ).get("PYTHONPATH")
+    from .userconfig import child_pythonpath
+    pp = child_pythonpath(environ)
     return {"command": list(command), **({"pythonpath": pp} if pp else {})}
 
 
@@ -548,7 +549,7 @@ def schematic_hooks(command, kicad=None, remove=False, environ=None, home=None, 
             ver = f" --kicad {_major(series)}" if _major(series) < 8 else ""
             # the command runs the helper with ecadlib's own Python (isolated, -I), which starts ecadlib without
             # KiCad's PYTHONPATH; a packaged ecadlib.exe is started as it is. "%I" quoted, as KiCad's own entries.
-            py = list(command[:1]) if list(command[1:3]) == ["-m", "ecadlib"] else None
+            py = list(command[:1]) if len(command) > 1 else None        # (the .exe is a command of one word)
             plugins += [{"name": name, "path": helper.as_posix(),
                          "command": (command_line(py + ["-I", helper.as_posix(), short], nt) if py else
                                      command_line(list(command) + ["kicad-menu", action], nt)) + ' "%I"' + ver}

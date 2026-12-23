@@ -34,7 +34,7 @@ POSIX, msvcrt on Windows), so the OS frees it when the holder dies: a crashed ru
 import contextlib, copy, datetime, hashlib, json, os, re, tempfile, threading, time
 from pathlib import Path
 
-from .fsutil import portable_stem, write_text_atomic
+from .fsutil import portable_stem, write_bytes_atomic, write_text_atomic
 
 LEDGER = "library.ledger.jsonl"
 USAGE = "library.usage.json"
@@ -230,12 +230,39 @@ def item_files(item):
     return out
 
 
+def own_file(f, folder):
+    """f lies in `folder` and is a library file, a recipe or a 3D model in ecadlib_3d/, by its real name (links followed).
+    A plan, a ledger and a recipe come with any library someone shares, and what they name may be any file of this
+    computer: no other file is copied into the store or written."""
+    f, folder = Path(os.path.realpath(f)), os.path.realpath(folder)
+    return f.is_relative_to(folder) and (f.suffix.lower() in (".schlib", ".pcblib", ".kicad_mod", ".ecadbuild")
+                                         or "ecadlib_3d" in f.relative_to(folder).parts[:-1])
+
+
+def write_back(files, folder):
+    """{path: bytes}: the files of the library in `folder` that are not so on disk are written, all of them or none
+    (LedgerError: one is no own_file). -> [paths written]"""
+    todo = {f: data for f, data in files.items() if not Path(f).is_file() or Path(f).read_bytes() != data}
+    for f in todo:
+        if not own_file(f, folder):
+            raise LedgerError(
+                f"{os.path.realpath(f)}: the released version of this file is to be put back, but ecadlib writes only library "
+                f"files inside {folder}: nothing was written",
+                "if you keep your own models outside the plan's folder and changed this one, approve the change (`ecadlib "
+                "part approve`) or put the old file back yourself; if somebody gave you this library, do not use it")
+    for f, data in todo.items():
+        Path(f).parent.mkdir(parents=True, exist_ok=True)
+        write_bytes_atomic(f, data)
+    return [str(f) for f in todo]
+
+
 def step_files(lib_path):
     """The STEP files the .ecadbuild recipe beside a PcbLib names (ecadlib_3d/<footprint>_<n>/<model>, relative to the
     library's folder); [] without a recipe."""
     from .altium_native import recipe_steps
+    here = Path(lib_path).parent
     try:
-        return [s for s in recipe_steps(lib_path) if ".." not in s.replace("\\", "/").split("/") and not Path(s).is_absolute()]
+        return [s for s in recipe_steps(lib_path) if own_file(here / s, here)]
     except (OSError, UnicodeDecodeError):
         return []
 
@@ -253,10 +280,8 @@ def side_drift(rec, path):
         if not side.is_file() or rec["ecadbuild"] not in eol_shas(side.read_bytes()):   # CRLF alone: no edit
             out[str(side)] = rec["ecadbuild"]
     for s, h in ((rec or {}).get("steps") or {}).items():
-        if ".." in s.replace("\\", "/").split("/") or Path(s).is_absolute():
-            continue
         f = p.parent / s
-        if not f.is_file() or h not in eol_shas(f.read_bytes()):
+        if own_file(f, p.parent) and (not f.is_file() or h not in eol_shas(f.read_bytes())):
             out[str(f)] = h
     return out
 
@@ -550,6 +575,8 @@ f"{self.path}:{n}: a broken ledger line ({ex}); nothing was changed",
 
     # ------------------------------------------------------------ blobs
     def _blob(self, sha):
+        if not re.fullmatch(r"[0-9a-f]{64}", str(sha)):     # (a ledger's "../../x" would be another file of this computer)
+            raise LedgerError(f"{self.path} names a stored file {str(sha)[:80]!r}, which is no SHA-256: nothing was read")
         return self.store / "blobs" / sha[:2] / sha
 
     def put_bytes(self, data):
@@ -575,16 +602,17 @@ f"{self.path}:{n}: a broken ledger line ({ex}); nothing was changed",
         return json.loads(self.get_bytes(sha).decode())
 
     def snapshot_files(self, item, base=None):
-        """Copy a plan item's model files (and their .ecadbuild recipes) into the blob store -> files dict."""
+        """Copy a plan item's model files (and their .ecadbuild recipes) into the blob store -> files dict. A file that is
+        no library file (own_file) is left out."""
         base = Path(base or self.folder)
         out = {}
         for kind, rel in item_files(item).items():
-            p = Path(rel) if Path(rel).is_absolute() else base / rel
-            if not p.is_file():
+            p = base / rel
+            if not (p.is_file() and own_file(p, Path(os.path.realpath(p)).parent)):
                 continue
             rec = {"path": rel, "sha256": self.put_bytes(p.read_bytes())}
             side = p.with_name(p.name + ".ecadbuild")
-            if side.is_file():
+            if side.is_file() and own_file(side, p.parent):
                 rec["ecadbuild"] = self.put_bytes(side.read_bytes())
                 steps = {s: self.put_bytes((p.parent / s).read_bytes()) for s in step_files(p) if (p.parent / s).is_file()}
                 if steps:                      # the 3D models the recipe names: a hold puts them back too
@@ -593,33 +621,15 @@ f"{self.path}:{n}: a broken ledger line ({ex}); nothing was changed",
         return out
 
     def restore_files(self, files, base=None):
-        """Write the files of a snapshot back where they were. -> [paths written]"""
-        base = Path(base or self.folder)
-        done = []
+        """Write the files of a snapshot back where they were (write_back). -> [paths written]"""
+        base, todo = Path(base or self.folder), {}
         for rec in (files or {}).values():
-            p = Path(rec["path"]) if Path(rec["path"]).is_absolute() else base / rec["path"]
-            data = self.get_bytes(rec["sha256"])
-            if not p.is_file() or p.read_bytes() != data:
-                p.parent.mkdir(parents=True, exist_ok=True)
-                tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
-                tmp.write_bytes(data)
-                os.replace(tmp, p)
-                done.append(str(p))
+            p = base / rec["path"]
+            todo[p] = rec["sha256"]
             if rec.get("ecadbuild"):
-                side = p.with_name(p.name + ".ecadbuild")
-                sb = self.get_bytes(rec["ecadbuild"])
-                if not side.is_file() or side.read_bytes() != sb:
-                    side.write_bytes(sb)
-            for s, sha in (rec.get("steps") or {}).items():
-                f = p.parent / s
-                data = self.get_bytes(sha)
-                if not f.is_file() or f.read_bytes() != data:
-                    f.parent.mkdir(parents=True, exist_ok=True)
-                    tmp = f.with_name(f.name + f".{os.getpid()}.tmp")
-                    tmp.write_bytes(data)
-                    os.replace(tmp, f)
-                    done.append(str(f))
-        return done
+                todo[p.with_name(p.name + ".ecadbuild")] = rec["ecadbuild"]
+            todo.update({p.parent / s: sha for s, sha in (rec.get("steps") or {}).items()})
+        return write_back({f: self.get_bytes(sha) for f, sha in todo.items()}, base)
 
     def fingerprint(self, entry):
         """The entry's fingerprint. One stored by an older ecadlib (another fingerprint schema) is read again from the

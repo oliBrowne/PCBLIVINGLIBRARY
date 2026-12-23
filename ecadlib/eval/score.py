@@ -18,7 +18,9 @@ use the body centre). Fields, each {ok, error, ...}:
   symbol_pins   (when the reference knows the pins) the same pin numbers
   symbol_names  (when the reference names its pins) at least TOL["names"] of the names agree after normalising
                 (case, overbars ~{X} / X\\ / a combining bar, spaces, '/', '#', leading 'n')
-A case passes when every field present passes (origin is information only)."""
+A case passes when every field present passes (origin is information only). What "right" leaves open about the pin names
+is said beside it (names_open, names_words): the names that differ, within the 20 % allowed, and the names on pins the
+reference leaves unnamed, which nothing checks."""
 import math, re
 from collections import Counter
 
@@ -395,7 +397,10 @@ def score_symbol(mine_pins, ref_pins, tol=None):
                              + (f"; pin number used twice {twice[:8]}" if twice else ""),
                              ours=len(a), ref=len(b), **({"nc_not_in_kicad": nc} if nc else {}),
                              **({"ep_not_in_kicad": ep} if ep else {}))}
-    named = {n: norm_name(s) for n, s in b.items() if norm_name(s) and not re.fullmatch(r"PIN\d+", norm_name(s))}
+    named = {n: norm_name(s) for n, s in b.items() if _is_name(n, s)}
+    unchecked = sorted((n for n in b if n not in named and _is_name(n, a.get(n))), key=_natural)
+    if unchecked:
+        out["symbol_pins"]["names_not_checked"] = unchecked
     if named:
         groups = unswapped([(norm_name(a.get(n)), s) for n, s in named.items()])
         same = [n for n, s in named.items() if same_name(norm_name(a.get(n)), s, groups) or short_form(a.get(n), b[n])
@@ -422,8 +427,29 @@ def score_symbol(mine_pins, ref_pins, tol=None):
                                  + (f" ({len(inverted)} active low on one side only: "
                                     + ", ".join(f"{n}: {a.get(n)!r} vs {b[n]!r}" for n in inverted[:4]) + ")" if inverted else "")
                                  + "; " + "; ".join(diff[:4]),
-                                 matched=len(same), named=len(named), moved=len(moved), inverted=len(inverted))
+                                 matched=len(same), named=len(named), moved=len(moved), inverted=len(inverted), differ=diff)
     return out
+
+
+def _is_name(num, name):
+    """A pin name, not a blank, PIN7 or the pin's own number again."""
+    k = norm_name(name)
+    return bool(k) and not re.fullmatch(r"PIN\d+", k) and k != norm_name(num)
+
+
+def names_open(fields):
+    """What a part's verdict leaves open about its pin names -> ([names that differ from the reference's], [pins whose
+    name the reference does not give, so that nothing checked ours])."""
+    f = fields.get("symbol_names") or {}
+    said = {str(n) for k in ("printed", "joined") for n in f.get(k) or ()}        # the datasheet itself gives these names
+    return [d for d in f.get("differ") or () if d.split(":")[0] not in said], \
+        list((fields.get("symbol_pins") or {}).get("names_not_checked") or ())
+
+
+def names_words(differ, unchecked):
+    """", 2 names differ, 3 names not checked" to put behind "right" (counts), or nothing."""
+    return "".join(f", {n} name{'' if n == 1 else 's'} {what}" for n, what in ((differ, "differ" if differ != 1 else "differs"),
+                                                                               (unchecked, "not checked")) if n)
 
 
 def ep_numbers(num):

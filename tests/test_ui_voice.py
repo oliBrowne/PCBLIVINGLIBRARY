@@ -194,8 +194,9 @@ def test_kicad_plugin_shows_the_plain_reason():
                          offline=True)
         got = mod.read_ini(str(Path(d) / "ecadlib-work" / "jobs" / "j" / "result.ini"), "result")
     assert res["status"] == "held" and got["big"] == "Held", res
-    text, fix = M.held("files.no_symbol")
+    text, fix = M.held("files.no_symbol")[0], "Add a link to its datasheet in a BOM column named Datasheet and run again"
     assert text in got["message"] and got["fix"].startswith(fix) and "the Open review queue button" in got["fix"], got
+    assert "release it anyway" not in got["fix"], got             # (it has no symbol: no release anyway passes that)
     assert "Traceback" not in got["message"], got
 
 

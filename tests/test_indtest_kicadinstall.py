@@ -333,8 +333,8 @@ def test_demo_over_a_damaged_plan_gives_the_hint_and_the_debug_traceback(tmp_pat
     try:                                         # --debug: the error itself goes up (Python prints the traceback)
         _run(["demo", "-o", "ws", "--debug"], cwd=tmp_path, env=env)
         raise AssertionError("--debug kept the traceback back")
-    except json.JSONDecodeError:
-        pass
+    except ValueError as e:                      # (the plan reader's own error, which names the file, from the JSON one)
+        assert "plan.json: not valid JSON" in str(e) and isinstance(e.__cause__, json.JSONDecodeError), repr(e)
 
 
 # T069

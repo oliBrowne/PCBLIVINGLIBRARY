@@ -12,7 +12,6 @@ separate look at the drawing, told nothing of what was read or built, copies eac
 What is taken from the footprint itself, not from the drawing: that it is drawn symmetrically about its middle where its
 own pads are, that evenly spaced pads in a row have one pitch, and that pads of one size have one size in the drawing.
 Which number sits on which pad is a question of its own: `numbers`."""
-import math
 import re
 
 TOL, TOL_IN = 0.015, 0.02   # mm between a printed pad size and the pads: roundings, of a drawing in mm / in inches

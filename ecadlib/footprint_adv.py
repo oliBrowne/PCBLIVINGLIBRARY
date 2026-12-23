@@ -226,11 +226,6 @@ def ipc_bga_land(ball, ball_type="collapsing"):
 
 
 # ---------------------------------------------------------------- geometry helpers
-def _rot(x, y, deg):
-    a = math.radians(deg)
-    return x * math.cos(a) + y * math.sin(a), -x * math.sin(a) + y * math.cos(a)     # KiCad: CCW on screen, y down
-
-
 def pad_bbox(p):
     """(x1, y1, x2, y2) of a pad's copper (rotation and polygons included)."""
     if p.get("poly"):

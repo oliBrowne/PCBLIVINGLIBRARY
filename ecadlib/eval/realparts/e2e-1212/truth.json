@@ -4094,67 +4094,78 @@
    "mpn": "DF13-6P-1.25H(75)",
    "footprint": {
     "truth": "unverified",
-    "ref": "Connector_Hirose:Hirose_DF13-06P-1.25DSA_1x06_P1.25mm_Vertical",
+    "ref": null,
     "pads": [
      [
       "1",
+      -3.125,
       0.0,
-      0.0,
-      0.9,
-      1.4,
-      0.6
+      0.7,
+      1.8,
+      0.0
      ],
      [
       "2",
-      1.25,
+      -1.875,
       0.0,
-      0.9,
-      1.4,
-      0.6
+      0.7,
+      1.8,
+      0.0
      ],
      [
       "3",
-      2.5,
+      -0.625,
       0.0,
-      0.9,
-      1.4,
-      0.6
+      0.7,
+      1.8,
+      0.0
      ],
      [
       "4",
-      3.75,
+      0.625,
       0.0,
-      0.9,
-      1.4,
-      0.6
+      0.7,
+      1.8,
+      0.0
      ],
      [
       "5",
-      5.0,
+      1.875,
       0.0,
-      0.9,
-      1.4,
-      0.6
+      0.7,
+      1.8,
+      0.0
      ],
      [
       "6",
-      6.25,
+      3.125,
       0.0,
-      0.9,
-      1.4,
-      0.6
+      0.7,
+      1.8,
+      0.0
+     ],
+     [
+      "MP",
+      -5.475,
+      -3.3,
+      1.6,
+      2.2,
+      0.0
+     ],
+     [
+      "MP",
+      5.475,
+      -3.3,
+      1.6,
+      2.2,
+      0.0
      ]
     ],
-    "courtyard": [
-     -1.95,
-     -2.7,
-     8.2,
-     1.7
-    ]
+    "courtyard": []
    },
    "symbol": {
     "truth": "kicad",
-    "ref": "Connector_Generic:Conn_01x06 (pin numbers only)",
+    "ref": "Connector_Generic:Conn_01x06_MountingPin (pin numbers only)",
     "pins": [
      [
       "1",
@@ -4179,10 +4190,14 @@
      [
       "6",
       ""
+     ],
+     [
+      "MP",
+      ""
      ]
     ]
    },
-   "note": "KiCad has the DF13-06P-1.25DSA (through-hole, vertical); the -1.25H is taken to have the same land (not checked)"
+   "note": "truth: unverified, from datasheet by assistant: no KiCad footprint of the DF13's right-angle SMT header. Hirose's DF13 catalogue (Sep. 2025, 12 pages; the BOM's link is only the specification sheet) says \"H : Right angle SMT\" on page 2 and prints its PCB mounting pattern on page 6, row DF13A-6P-1.25H: pads 0.7 x 1.8 at 1.25; two fitting pads 1.6 x 2.2 with B + 0.2 = 9.35 between them, their centres 2.4 from the pads' near edge (3.3 from the pads' centres). Contact 1 is at the left with the fitting pads above (page 6 draws No. 1 at the right of the mating face); fitting pads numbered MP as KiCad's do"
   },
   "J3": {
    "mpn": "USB4105-GF-A",
@@ -4581,7 +4596,7 @@
      ]
     ]
    },
-   "note": "truth: unverified, from datasheet by assistant: no KiCad footprint of the FH34SRJ; pads from the maker's recommended PCB pattern (contact 1 assumed at the right end of the top view; mounting pads numbered MP as KiCad's FH34 footprints do)"
+   "note": "truth: unverified, from datasheet by assistant: no KiCad footprint of the FH34SRJ; pads from the maker's recommended PCB pattern on page 8 and its table for 8 contacts on page 9 (contact 1 assumed at the right end of the top view; mounting pads numbered MP as KiCad's FH34 footprints do)"
   },
   "J5": {
    "mpn": "TF PUSH",
@@ -4715,7 +4730,7 @@
    "symbol": {
     "truth": "none"
    },
-   "note": "truth: unverified, from datasheet by assistant: no KiCad footprint of this socket; the pad table the reads give, checked against the drawing's spans only (card-detect numbered 9 here, Cd in one read: numbering not settled, so the symbol is not scored)"
+   "note": "truth: unverified, from datasheet by assistant: no KiCad footprint of this socket; the pad table the reads give, checked against the spans of the drawing on page 1 only (card-detect numbered 9 here, Cd in one read: numbering not settled, so the symbol is not scored)"
   },
   "J6": {
    "mpn": "U.FL-R-SMT-1(01)",
@@ -4923,7 +4938,7 @@
      ]
     ]
    },
-   "note": "truth: unverified, from datasheet by assistant: no KiCad footprint of the SRP1265A; the datasheet's recommended layout (14.2 mm outside, 8.0 mm gap, pads 5.0 mm tall) is the same as KiCad's SRP1245A pads, used here"
+   "note": "truth: unverified, from datasheet by assistant: no KiCad footprint of the SRP1265A; the datasheet's recommended layout on page 1 (14.2 mm outside, 8.0 mm gap, pads 5.0 mm tall) is the same as KiCad's SRP1245A pads, used here"
   },
   "FB1": {
    "mpn": "BLM18KG221SN1D",

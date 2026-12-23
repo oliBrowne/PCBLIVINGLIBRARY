@@ -170,7 +170,7 @@ def test_status_words_and_glyphs():
 
 
 def test_table_fits_the_width_and_wraps_the_last_column():
-    rows = [["held", "CH340C", "There is no symbol for this part yet. Pick a symbol from the candidates, or let the datasheet reader draw one."],
+    rows = [["held", "CH340C", "There is no symbol for this part yet. Have ecadlib read its datasheet and draw one, or pick a symbol yourself."],
             ["ready", "AMS1117-3.3", ""]]
     t = TM.Term(io.StringIO(), styled=False, width=60)
     lines = t.table_lines(rows)
@@ -296,7 +296,7 @@ def test_review_non_interactive_never_prompts_and_prints_the_fix():
             rc = RV.main(["--workspace", "ws", "--yes", "--offline"], inp=lambda p: asked.append(p) or "a")
         text = out.getvalue()
         assert rc == 2 and not asked
-        assert "CH340C" in text and "There is no symbol for this part yet." in text and "fix: Pick a symbol" in text
+        assert "CH340C" in text and "There is no symbol for this part yet." in text and "fix: Have ecadlib read its datasheet and draw one, or pick a symbol yourself." in text
         assert "datasheet: https://www.lcsc.com/datasheet/C84681.pdf" in text and "4 parts held" in text
         # 2026-12-06: the LED's package is only the BOM's word: the reason and the way out, in plain words
         assert "Only the BOM says which package KT-0603R has" in text and "fix: Add a free DigiKey or Mouser key" in text

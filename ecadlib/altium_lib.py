@@ -865,7 +865,7 @@ def _sch_component(sym):
     per primitive) describe multi-part symbols; sym['modes'] (default 1) and sym['prim_modes'] (display mode per
     primitive, 0 = normal, 1 = first alternate/De Morgan) describe alternate views; sym['params'] = [(name, value)]
     become hidden parameters."""
-    nm, recs, idx_sheet = sym["name"], [], 0
+    nm, recs = sym["name"], []
     uid = lambda k: unique_id(f"{nm}/{k}")
     parts = sym.get("prim_parts") or [1] * len(sym["prims"])
     modes = sym.get("prim_modes") or [0] * len(sym["prims"])

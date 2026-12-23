@@ -51,12 +51,12 @@ You don't need to edit `plan.json` by hand. `list --part` ranks candidates for t
 * ecadlib's package specs (`spec:Name`, built by `footprint_gen`)
 * any `alternatives` recorded on the item
 
-Ranking uses shared name tokens (rare ones weigh more), MPN prefix, package, body size, pitch and pin grid, and the usual libraries for the designator class. For connectors it also adds `Conn_` symbols for the pad count. The best names are then opened, and their pins or pads are compared with the item's other half using the release-check rule. A full match ranks first. A near miss gets a suggested `--map`.
+A name is listed only with evidence, and the list says which: the part number or its maker's series is in the name, it is the package the BOM line names (a footprint), or, for a generic part, the line says every word of the name (`D_TVS`, `TestPoint`, a `Conn_` symbol for the pad count). A library of another class of part is never offered (no LED or fuse holder for a TVS diode). Pitch, pin grid, body size and other shared words only rank the list. With no evidence there is no candidate; the answer is then to give the full part number or the datasheet in the BOM and fill the library again. The best names are opened, and their pins or pads are compared with the item's other half using the release-check rule. A full match ranks first and is marked "same pin count": that is true of many wrong parts too, so look at the part before you choose. A near miss gets a suggested `--map`.
 
 `choose` converts the part into `models/` the same way the librarian does. A footprint file another part uses is shared only when the pads are the same; otherwise the chosen footprint gets its own name (`LED_0603_1608Metric_LED_0805_2012Metric`), so the other part keeps its released pads. The part's symbol then links that name (its `.SchLib` is relinked in place, whatever source drew it); parts sharing that symbol file are re-checked with it. A KiCad symbol `choose` writes carries the KiCad libraries' CC-BY-SA credit, as the librarian's do. It then updates the item, recording "chosen by user" in `librarian.tried`, and `librarian_state.json`, so a librarian re-run keeps the choice. Finally it re-runs the release check on that item (and on the parts sharing a file it rewrote). The Python API (`held`, `show`, `candidates`, `choose`) returns plain dicts and lists.
 
 Live run on a copy of the 14-part plan (2026-10-14):
-* TYPE-C-31-M-12: top candidate `Connector:USB_C_Receptacle_USB2.0_16P` (pins match), now **ready**. With a symbol present, the stacked A1/B12 pads are warnings.
+* TYPE-C-31-M-12: top candidate `Connector:USB_C_Receptacle_USB2.0_16P` (same pins), now **ready**. With a symbol present, the stacked A1/B12 pads are warnings.
 * X322512MSB4SI: the four 4-pin `Crystal_GND23/24` symbols match. `Crystal_GND24` was chosen, and it is now **ready**. Which pins are ground still has to be checked against the datasheet.
 * FTSH-105-01-L-DV-K: the top candidates are the `PinHeader_2x05_P1.27mm` footprints (10 pads, match). With `_Vertical_SMD` chosen, the only hold left is the missing datasheet link.
 
@@ -214,7 +214,7 @@ pad_drawing_check = "auto"  # "auto" (default) | "reads": KiCad's own footprints
 
 **Repeatable runs.** `[ai] temperature = "auto"` (default) sends `temperature 0` (plus a fixed `seed` on
 OpenAI-compatible endpoints) only to models known to accept it. Recent Claude models (Opus 5.x / 4.7+, Sonnet 5.x)
-and reasoning models (gpt-5, o-series, `*reasoner*`) get no sampling parameters, so **a default Claude request is
+and reasoning models (gpt-5 and later, o-series, `*reasoner*`) get no sampling parameters, so **a default Claude request is
 byte-identical to before** (the golden hashes in `tests/test_llm.py` are unchanged). A provider profile can set `sampling =
 true|false`. A number forces that temperature, and `"off"` never sends one. Sampling is not part of the cache key,
 so answers already paid for are kept. Cached answers, sorted output and content-derived GUIDs make repeat runs give the same files.

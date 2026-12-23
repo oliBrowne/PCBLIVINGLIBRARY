@@ -76,8 +76,7 @@ def norm_sha(path):
 
 def rules_hash(rules):
     from . import rules as RU
-    eff = {k: v for k, v in RU.effective(rules).items() if k != "store"}   # an older [store] section (the shared
-    return sha(json.dumps(eff, sort_keys=True, default=str))               # store, removed 2026-12-15) changes nothing
+    return sha(json.dumps(RU.effective(rules), sort_keys=True, default=str))
 
 
 # ------------------------------------------------------------------ recording what each part fetched

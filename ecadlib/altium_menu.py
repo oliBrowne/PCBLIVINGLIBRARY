@@ -73,6 +73,7 @@ import argparse, configparser, csv, datetime, hashlib, html, io, json, os, re, s
 from pathlib import Path, PureWindowsPath
 
 from . import __version__, altium_native as AN
+from .cliutil import shell_word
 
 PROJECT, UNIT, INI = "ecadlib_menu.PrjScr", "ecadlib_menu.pas", "ecadlib_menu.ini"
 RUN_CMD, RUN_VBS, PREFS, README = "ecadlib_run.cmd", "ecadlib_run.vbs", "ecadlib_menu.DXPPrf", "ALTIUM_MENU_README.txt"
@@ -167,8 +168,10 @@ setlocal
 set "JOB=%~1"
 rem Altium's current folder can be the folder of a project someone sent you. Nothing is run or imported from it
 rem (review 2026-11-23): programs are looked for on PATH only, and the work starts in this script's own folder, so
-rem an ecadlib.bat, python.bat or ecadlib.py lying in that project is never picked up.
+rem an ecadlib.bat, python.bat or ecadlib.py lying in that project is never picked up. PYTHONSAFEPATH: Python 3.11 and
+rem newer imports nothing from the folder it is started in.
 set "NoDefaultCurrentDirectoryInExePath=1"
+set "PYTHONSAFEPATH=1"
 cd /d "%~dp0" 2>nul || cd /d "%SystemRoot%"
 set "ECADLIB="
 if exist "%JOB%\command.txt" set /p ECADLIB=<"%JOB%\command.txt"
@@ -197,7 +200,8 @@ def run_vbs_text():
     return """' ecadlib menu: runs ecadlib_run.cmd without a console window and waits (written by `ecadlib altium-menu build`).
 ' Usage: wscript.exe //B //NoLogo ecadlib_run.vbs RUNNER.cmd JOBFOLDER
 q = Chr(34)
-line = "cmd.exe /s /c " & q & q & WScript.Arguments(0) & q & " " & q & WScript.Arguments(1) & q & q
+' (cmd.exe with its folder, which Run fills in: a bare name is looked for in the current folder first, the project's)
+line = "%SystemRoot%\\System32\\cmd.exe /s /c " & q & q & WScript.Arguments(0) & q & " " & q & WScript.Arguments(1) & q & q
 CreateObject("WScript.Shell").Run line, 0, True
 """.replace("\n", "\r\n")
 
@@ -205,7 +209,7 @@ CreateObject("WScript.Shell").Run line, 0, True
 def vbs_line(runner, job):
     """The command line ecadlib_run.vbs hands to WScript.Shell.Run (Python mirror of its one expression, for tests)."""
     q = '"'
-    return "cmd.exe /s /c " + q + q + runner + q + " " + q + job + q + q
+    return "%SystemRoot%\\System32\\cmd.exe /s /c " + q + q + runner + q + " " + q + job + q + q
 
 
 def script_command_line(here, job, hidden=True):
@@ -391,7 +395,7 @@ def install_menu_bar(menu_dir, folders=None, remove=False, running=altium_runnin
             win = check_win_dir(rec or str(menu_dir))
         except ValueError:
             raise ValueError(f"{menu_dir}: not a Windows folder, and no Windows folder recorded for this menu: run "
-                             f"`ecadlib altium-menu build --out {menu_dir} --win-dir D:\\ecadlib-menu` first (the "
+                             f"`ecadlib altium-menu build --out {shell_word(menu_dir)} --win-dir D:\\ecadlib-menu` first (the "
                              "folder Altium will read it from), or give --out as that Windows folder") from None
         win = rcs_folder(win, short=lambda p: p)       # no 8.3 name to ask Windows for from here
     folders = [Path(f) for f in folders] if folders else altium_user_folders()
@@ -1214,7 +1218,7 @@ def _part_result(cfg, ws, bom, rel, mpn, progress, ai=None, ai_cost=None):
     res = {"status": st, "part": nm, "mpn": mpn, "install": ";".join(pub.get("install") or []),
            "build": pub.get("build") or "", "refresh": pub.get("target", ""), "review": str(ws._librarian_dir(bom) / "review.md")}
     from . import messages as M
-    whys = M.explain_all(it.get("hold_reasons") or [])
+    whys = M.explain_all(it.get("hold_reasons") or [], it)
     if st == "ready":
         res["message"] = f"{mpn} is ready as {nm}: {_where(cfg, pub)}."
         notes = [M.explain(w)["text"] for w in (it.get("release_check") or {}).get("warnings") or [] if str(w).startswith("height:")]
@@ -1254,9 +1258,10 @@ def _part_result(cfg, ws, bom, rel, mpn, progress, ai=None, ai_cost=None):
                            "on lcsc.com), then add it again.")
         lcsc_off(res, ws, mpn)
     else:
+        from .review_cli import cannot_release
         res.update(status="held", message=f"{mpn} is held ({nm}): " + (" ".join(w["text"] for w in whys[:3]) or "see the review."),
                    fix=(whys[0]["fix"] + " " if whys else "") + f"Open the review queue ({_queue_hint(cfg)}) "
-                       "to pick a symbol or footprint, or release it anyway.")
+                       f"to pick a symbol or footprint{'' if cannot_release(whys) else ', or release it anyway'}.")
     res.update(rows_result(cost_rows(ai_cost) + part_rows(it), {"ready": "Ready", "duplicate": "Already in your library",
                                                                 "awaiting_approval": "Waiting for sign-off"}.get(st, "Held")))
     if res["status"] == "error":
@@ -1295,14 +1300,11 @@ def releasable(it):
     """The hold reasons a person may release anyway, explained ([] = none): not a missing or broken file (nothing to
     release) and not a held change (that waits for `ecadlib part approve`), as in `ecadlib review`."""
     from . import messages as M, release_check as RC
-    out = []
-    for r in it.get("hold_reasons") or []:
-        e = M.explain(r)
-        if e["code"].startswith("files.") or str(r).startswith(RC.CHANGE_HOLD) or str(r).endswith("(cannot be overridden)"):
-            return []
-        if e["text"] not in out:
-            out.append(e["text"])
-    return out
+    why = M.explain_all(it.get("hold_reasons") or [], it)
+    if any(e["code"].startswith("files.") or e["raw"].startswith(RC.CHANGE_HOLD) or e["raw"].endswith("(cannot be overridden)")
+           for e in why):
+        return []
+    return list(dict.fromkeys(e["text"] for e in why))
 
 
 RELEASE_SHOWN = 8           # hold reasons the dialog's Release anyway lists (ecadlib_dialog.pas AskRelease)
@@ -1699,14 +1701,21 @@ def open_file(cfg, path, opener=None):
 
 def probe_ui(port, host="127.0.0.1", timeout=1.5):
     """What answers on the port: ("ecadlib", workspace) | ("ecadlib-team", None) | ("other", None) | (None, None).
-    "ecadlib-team": an ecadlib this user has no key for (ecadlib.ui.access): another account's, on a shared computer."""
+    "ecadlib-team": an ecadlib this user has no key for (ecadlib.ui.access): another account's, on a shared computer.
+    ecadlib never answers without a key, so what does is another program, whatever it says (audit 2026-12-21, SEC-20),
+    and the key on file is sent only to the page that proves it has it (access.proof)."""
     import urllib.request, urllib.error
     from .ui import access as AC
-    head = AC.header_for(port)                              # this user's own running ecadlib: its key is on file
+    head, ask, url = AC.header_for(port), os.urandom(16).hex(), f"http://{host}:{port}/api/info"
     try:
         direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # never through a system proxy
-        req = urllib.request.Request(f"http://{host}:{port}/api/info", headers=head)
-        with direct.open(req, timeout=timeout) as r:
+        try:
+            with direct.open(urllib.request.Request(url, headers={AC.ASK: ask}), timeout=timeout):
+                return ("other", None)
+        except urllib.error.HTTPError as e:
+            if not head or e.headers.get(AC.PROOF) != AC.proof(head[AC.HEADER], ask):
+                raise
+        with direct.open(urllib.request.Request(url, headers=head), timeout=timeout) as r:
             data = json.loads(r.read().decode("utf-8"))
         return ("ecadlib", data.get("workspace")) if isinstance(data, dict) and "workspace" in data else ("other", None)
     except urllib.error.HTTPError as e:
@@ -1717,21 +1726,33 @@ def probe_ui(port, host="127.0.0.1", timeout=1.5):
         return (None, None)
 
 
+def system_folder():
+    """Where a program is started that must not find a project's files: a folder only an administrator can put one in."""
+    return (os.environ.get("SystemRoot") or "C:\\Windows") if os.name == "nt" else "/"
+
+
 def start_ui(ws_root, port):
-    """`ecadlib ui --workspace W --port P --no-browser`, detached, no window; output in altium_menu_ui.log."""
-    from .userconfig import self_command                  # this Python, or the Windows app's bundled ecadlib.exe
-    cmd = self_command() + ["ui", "--workspace", str(ws_root), "--port", str(port), "--no-browser"]
-    log = open(Path(ws_root) / "altium_menu_ui.log", "ab")
+    """`ecadlib ui --workspace W --port P --no-browser`, detached, no window; output in altium_menu_ui.log. For KiCad the
+    workspace is in the project, which somebody else may have sent, so the page is not started there: Python would import
+    its json.py, and Windows looks for programs and DLLs in the current folder (audit 2026-12-21, SEC-14). What
+    `ecadlib ui` looks up in its current folder (the library folders of ecadlib.toml, a relative $ECADLIB_LIB) is
+    looked up here, from the workspace, and passed on; the workspace's rules are found from --workspace."""
+    from . import cliutil, firstrun
+    from .userconfig import child_pythonpath, self_command   # this Python, or the Windows app's bundled ecadlib.exe
+    ws = Path(os.path.abspath(ws_root))
+    args = cliutil.env_defaults("ui", ["--workspace", str(ws), "--port", str(port), "--no-browser"])[0]
+    args = firstrun.config_defaults("ui", args, start=ws)[0]
+    args = [str(ws / a) if i and args[i - 1] == "--lib" else a for i, a in enumerate(args)]
+    log = open(ws / "altium_menu_ui.log", "ab")
     env = dict(os.environ)                        # this ecadlib, also when it runs from a checkout (not installed)
-    env["PYTHONPATH"] = os.pathsep.join([str(Path(__file__).resolve().parent.parent)] +
-                                        ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
-    kw = {"env": env, "cwd": str(ws_root), "stdin": subprocess.DEVNULL, "stdout": log, "stderr": subprocess.STDOUT, "close_fds": True}
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (str(Path(__file__).resolve().parent.parent), child_pythonpath()) if p)
+    kw = {"env": env, "cwd": system_folder(), "stdin": subprocess.DEVNULL, "stdout": log, "stderr": subprocess.STDOUT, "close_fds": True}
     if os.name == "nt":
         kw["creationflags"] = (getattr(subprocess, "DETACHED_PROCESS", 0x8) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
                                | getattr(subprocess, "CREATE_NO_WINDOW", 0x8000000))
     else:
         kw["start_new_session"] = True
-    return subprocess.Popen(cmd, **kw)
+    return subprocess.Popen(self_command() + ["ui"] + args, **kw)
 
 
 def queue_anchor(ws):
@@ -1759,9 +1780,10 @@ def open_queue(cfg, opener=None, probe=probe_ui, launcher=start_ui, wait_s=30.0,
     url = f"http://127.0.0.1:{port}/{queue_anchor(ws)}"
     kind, served = probe(port)
     started = False
-    if kind == "other":
+    if kind == "other":                         # (0.4.1's page asks for no key, so it is not known from any other)
         return {"status": "error", "message": f"port {port} is used by another program",
-                "fix": "close the program on that port" if kicad else f"set port= to a free port in {INI}"}
+                "fix": "if an ecadlib older than 0.4.2 still runs there, end it (or restart the computer); else "
+                       + ("close the program on that port" if kicad else f"set port= to a free port in {INI}")}
     if kind == "ecadlib" and served and Path(served).resolve() != ws.resolve():
         return {"status": "error", "message": f"port {port} already serves another ecadlib workspace ({served})",
                 "fix": "stop that `ecadlib ui`" + ("" if kicad else f", or set port= to another port in {INI}")}
@@ -1809,7 +1831,9 @@ def run_action(cfg, action, req, opener=None, progress=None):
 def _error(e):
     msg = str(e) or type(e).__name__
     fix = ""
-    if isinstance(e, FileNotFoundError) or "no such file" in msg:
+    if getattr(type(e), "plain_error", False) and getattr(e, "hint", ""):
+        fix = e.hint                                    # its own words, as on the command line (cliutil.friendly)
+    elif isinstance(e, FileNotFoundError) or "no such file" in msg:
         fix = "save the project, then try again"
     elif "NEXAR_TOKEN" in msg:
         fix = "sign in to Altium 365 once with `ecadlib nexar signin` (ecadlib then stays signed in), or store a Nexar token (NEXAR_TOKEN) on the setup page, then try again"

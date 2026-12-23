@@ -3,6 +3,7 @@ a call on a busy BOM waits its turn, a long answer is always valid JSON and says
 instructions fit in 2 KB, and errors say what to do. Run: python3 -m tests.run_all test_mcp_ease_1222"""
 import io, json, os, subprocess, sys, threading, time
 from pathlib import Path
+from unittest import mock
 
 from ecadlib import mcp_server as M
 from ecadlib.app import Workspace
@@ -90,7 +91,17 @@ def test_stdio_batches_cancels_and_the_bound_on_calls_at_once(tmp_path):
     ran.clear()
     msgs = [_msg(i, "doctor") for i in range(M.CALLS_AT_ONCE)] + [_msg("late", "doctor"), {
         "jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "late"}}]
-    got = _serve(ws, msgs)
+    # (the calls before it end only once the cancel was read: on a busy machine a 50 ms call was over before that)
+    cancelled, real = threading.Event(), M.respond
+
+    def respond(ws_, msg, send=None):
+        r = real(ws_, msg, send)
+        if isinstance(msg, dict) and msg.get("method") == "notifications/cancelled":
+            cancelled.set()
+        return r
+    ws.doctor = lambda: (cancelled.wait(60), doctor())[1]
+    with mock.patch.object(M, "respond", respond):
+        got = _serve(ws, msgs)
     assert "late" not in {r["id"] for r in got} and len(ran) == M.CALLS_AT_ONCE == len(got), (len(ran), got)
     assert not ws._mcp_pending
 
@@ -378,18 +389,19 @@ def test_edit_footprint_says_which_way_y_goes():
     assert "y goes down" in t["axes"] and "from the top" in t["axes"], t
 
 
-def test_a_heatsink_is_no_candidate_for_a_part_that_is_not_one():
-    from ecadlib import resolve as R
-    rows = [("kicad:Heatsink:Heatsink_38x38mm", "Heatsink", "Heatsink_38x38mm", {"heatsink", "38x38mm", "acme"}),
-            ("kicad:Package_SO:SOIC-8_acme", "Package_SO", "SOIC-8_acme", {"soic", "acme"})]
+def _footprints_offered(tmp_path, name, description, mpn="", folder="Misc"):
+    from tests import test_audit1221_usability_app as UA
+    with mock.patch.dict(UA.FOOTPRINTS, {"Heatsink": ["Heatsink_38x38mm", "Heatsink_38x38mm_SpringFixation"], "TestPoint": ["TestPoint_Pad_D1.5mm"],
+                                         "MountingHole": ["MountingHole_3.2mm_M3"], "Connector_TE": ["TE_282834-2_1x02_P2.54mm_Horizontal"],
+                                         "MountingEquipment": ["DINRailAdapter_3xM3_PhoenixContact_1201578"]}):
+        return UA._offered(UA._sources(tmp_path), UA._held(name, folder, description, mpn), "footprint")
 
-    class Src:
-        def pool(self, kind):
-            return rows, {}
-    item = lambda text: {"name": "XQ1", "folder": "IC", "description": text, "symbol": {"ref": "XQ1"},
-                         "footprint": {"ref": "XQ1"}, "source": {}, "parameters": []}
-    assert set(R._name_scores(item("Acme 38x38mm regulator"), "footprint", Src())) == {rows[1][0]}
-    assert rows[0][0] in R._name_scores(item("Acme heatsink 38x38mm"), "footprint", Src())
+
+@lite
+def test_a_heatsink_is_no_candidate_for_a_part_that_is_not_one(tmp_path):
+    assert _footprints_offered(tmp_path, "XQ1", "Acme 38x38mm regulator in SOT-23", folder="ICs") == ["Package_TO_SOT_SMD:SOT-23"]
+    assert _footprints_offered(tmp_path, "XQ1", "Acme heatsink 38x38mm") == ["Heatsink:Heatsink_38x38mm"]
+    assert _footprints_offered(tmp_path, "H1", "Mounting hole, 3.2mm, M3") == ["MountingHole:MountingHole_3.2mm_M3"]
 
 
 # ---------------------------------------------------------------- the independent review of this file's fixes (2026-12-22)
@@ -480,17 +492,12 @@ def test_an_answer_saved_while_the_run_went_on_is_not_called_refused(tmp_path=No
         assert DA.late(base, state) == {"A", "B"}
 
 
-def test_a_mounting_or_heatsink_footprint_with_the_parts_own_number_is_offered():
-    from ecadlib import resolve as R
-    rows = [("kicad:MountingEquipment:DINRailAdapter_3xM3_PhoenixContact_1201578", "MountingEquipment",
-             "DINRailAdapter_3xM3_PhoenixContact_1201578", {"dinrailadapter", "3xm3", "phoenixcontact", "1201578"})]
-
-    class Src:
-        def pool(self, kind):
-            return rows, {}
-    item = {"name": "1201578", "folder": "IC", "description": "DIN rail adapter", "symbol": {"ref": "X"}, "footprint": {"ref": "X"},
-            "source": {}, "parameters": [{"name": "Manufacturer Part Number", "value": "1201578"}]}
-    assert rows[0][0] in R._name_scores(item, "footprint", Src())
+@lite
+def test_a_footprint_with_the_parts_own_number_is_offered_also_when_that_has_no_letter(tmp_path):
+    assert _footprints_offered(tmp_path, "1201578", "DIN rail adapter", "1201578") == \
+        ["MountingEquipment:DINRailAdapter_3xM3_PhoenixContact_1201578"]
+    assert _footprints_offered(tmp_path, "282834-2", "TERM BLK 2P SIDE ENT", "282834-2") == ["Connector_TE:TE_282834-2_1x02_P2.54mm_Horizontal"]
+    assert not _footprints_offered(tmp_path, "1201579", "DIN rail adapter", "1201579")
 
 
 if __name__ == "__main__":

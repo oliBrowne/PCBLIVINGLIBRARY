@@ -342,7 +342,7 @@ def test_ds55_cache_key_keeps_pagination_tokens(tmp_path):
     class S:
         headers = {}
 
-        def request(self, method, url, data=None, headers=None, timeout=None):
+        def request(self, method, url, data=None, headers=None, timeout=None, **kw):
             served.append(url)
             return mock.Mock(status_code=200, text=json.dumps({"page": [p for p in ("page1", "page2") if p in url]}),
                              ok=True, headers={})

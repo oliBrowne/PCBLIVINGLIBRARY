@@ -355,13 +355,13 @@ def test_an_approved_read_is_asked_with_what_the_part_search_said(tmp_path, monk
     assert row["src_package"] == "SOT-23-5" and ln["designator"] == "U1" and ln["footprint"], (ln, row)
     item = {"name": "X", "parameters": [{"name": "Datasheet", "value": "https://new.example/x.pdf"}, {"name": "Manufacturer Part Number", "value": "X"}]}
     ln, row, mpn = D._saved_line(item, {"bom_line": [{"datasheet": "https://old.example/x.pdf", "lcsc": "C1", "footprint": "F"}, {"a": 1}]})
-    assert ln == {"datasheet": "https://new.example/x.pdf", "lcsc": "C1", "footprint": "F"} and row == {"a": 1} and mpn == "X"
+    assert ln == {"datasheet": "https://new.example/x.pdf", "datasheet_from": "", "lcsc": "C1", "footprint": "F"} and row == {"a": 1} and mpn == "X"
     other = {"bom_part": "OLD-PART-A", "bom_line": [{"footprint": "F"}, {"src_mpn": "OLD-PART-A"}]}     # the plan's number was changed
     assert D._saved_line(item, other) == D._saved_line(item, None) and D._saved_line(item, dict(other, bom_part="x"))[1]
     it, st = _filled(tmp_path / "c", monkeypatch, lambda st: st.update(bom_part="OLD-PART-A"), listed=True)
     assert it["status"] == "held" and "with the right part number" in it["hold_reasons"][0] and got[-1][1] == {}, it["hold_reasons"]
     assert "bom_part" not in st and "bom_line" not in st
-    assert D._saved_line(item, None) == ({"datasheet": "https://new.example/x.pdf", "lcsc": ""}, {}, "X")      # an older plan
+    assert D._saved_line(item, None) == ({"datasheet": "https://new.example/x.pdf", "datasheet_from": "", "lcsc": ""}, {}, "X")      # an older plan
 
 
 @lite

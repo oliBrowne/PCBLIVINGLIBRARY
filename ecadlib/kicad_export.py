@@ -11,8 +11,6 @@ Writes into DIR:
   <lib>.3dshapes/    the STEP models the footprints point at (${KIPRJMOD}/<lib>.3dshapes/X.step; with --project, or
                      a project given before for DIR, the path from that KiCad project's folder: the KiCad window's
                      <project>/ecadlib/ -> ${KIPRJMOD}/ecadlib/<lib>.3dshapes/X.step)
-  <lib>.sim/         SPICE model files of parts with an attached simulation model (`ecadlib sim-models --attach`);
-                     their symbols carry Sim.Device / Sim.Library "<lib>.sim/<file>" / Sim.Name / Sim.Pins / Sim.Params
   sym-lib-table, fp-lib-table   the library's row (uri ${KIPRJMOD}/...; with --project from the same folder as the
                      model paths: ${KIPRJMOD}/ecadlib/<lib>.pretty) added or replaced; other rows are kept, so
                      -o can be the KiCad project folder itself (or copy DIR's contents / the `lib` lines there)
@@ -45,7 +43,7 @@ and must not be committed here (out/kicad/ is in .gitignore)."""
 import argparse, copy, hashlib, json, math, os, re, struct, sys, time
 from pathlib import Path
 
-from . import altium_lib as AL, easyeda_convert as EC, footprint_check as FC, fsutil, kicad_import as K, providers as P, \
+from . import altium_lib as AL, easyeda_convert as EC, fsutil, kicad_import as K, providers as P, \
     release_check as RC, sexpr
 from .httpcache import CachedHTTP
 from .sexpr import Q
@@ -92,7 +90,17 @@ def load_plan(plan):
     where-used, the librarian's own re-run): a JSON list of parts, each with a name. Any other JSON (another of
     ecadlib's files picked by mistake, null, {}) is PlanError, said in plain words (exit 2), before anything is
     done. The publishers check every field as well (check_plan without names_only)."""
-    items = json.loads(Path(plan).read_text(encoding="utf-8"))
+    fsutil.require_file(plan)                  # a folder: said as such (Windows: "permission denied")
+    try:
+        items = json.loads(Path(plan).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        from .cliutil import bad_json
+        msg, hint = bad_json(e, plan)
+        err = PlanError(msg)
+        err.hint = hint
+        raise err from e
+    except ValueError as e:                    # not even text
+        raise PlanError(f"{plan}: not a librarian plan ({e})") from e
     check_plan(items, plan, names_only=True)
     return items
 
@@ -1075,12 +1083,13 @@ def _local_model(src3d, fn, libs):
     .STEP (any case: the (model ...) path's own spelling, which fn has as .step), else None."""
     if not src3d:
         return None
-    d, stem = Path(src3d).parent.name, Path(fn).stem.casefold()
-    exact = next((p for r in libs for p in sorted(Path(r).rglob(fn)) if p.parent.name == d and p.is_file()), None)
+    d, stem, ext = Path(src3d).parent.name, Path(fn).stem.casefold(), (".step", ".stp")
+    is_step = lambda p: p.is_file() and Path(os.path.realpath(p)).suffix.lower() in ext     # (a link to any other file is no model)
+    exact = next((p for r in libs for p in sorted(Path(r).rglob(fn)) if p.parent.name == d and is_step(p)), None)
     if exact is not None:
         return exact
     return next((p for r in libs for q in sorted(Path(r).rglob(d)) if q.is_dir() for p in sorted(q.iterdir())
-                 if p.is_file() and p.stem.casefold() == stem and p.suffix.lower() in (".step", ".stp")), None)
+                 if is_step(p) and p.stem.casefold() == stem and p.suffix.lower() in ext), None)
 
 
 def altium_model(pcblib, fpn, lib, shapes, taken, notes, pick=None, write=None, at=None):
@@ -1233,10 +1242,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
     plan_dir, lib = plan.parent, libname(name)
     from .rules import resolve
     rules = resolve(rules, plan_dir)
-    try:
-        items = json.loads(plan.read_text(encoding="utf-8"))
-    except ValueError as e:
-        raise PlanError(f"{plan}: not a librarian plan ({e})") from e
+    items = load_plan(plan)
     check_plan(items, plan)                   # a wrong file ({}) or a broken entry: refused before anything is touched
     if not items and ((out / f"{lib}.kicad_sym").is_file() or any((out / f"{lib}.pretty").glob("*.kicad_mod"))):
         raise PlanError(f"{plan} has no parts: exporting it would empty the library {lib} in {out}; nothing written "
@@ -1314,7 +1320,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
             path.parent.mkdir(parents=True, exist_ok=True)
             fsutil.write_bytes_atomic(path, data)
         rep["written"][rel] = hashlib.sha256(data).hexdigest()
-    symbols, fps, written, fp_refs, fp_src, model_src = {}, {}, set(), {}, {}, {}
+    symbols, fps, fp_refs, fp_src, model_src = {}, {}, {}, {}, {}
     # a held part exported here before keeps what was exported (dblib-sync leaves a held part's row and files alone and
     # push sends nothing for it): only a part that passes the check is written anew, none is taken out for a hold
     before = {r["part"]: r for r in (mine.get("parts") or []) + (mine.get("kept") or [])
@@ -1356,9 +1362,8 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
                             "footprint": fpn if fpn in fps else None})
         # what stays may be KiCad library content (CC-BY-SA 4.0): its credit stays with it. The last export says
         # whether the library held any (the part's source may be another one by now), as does the part itself.
-        from .legacy_store import item_origin
         rep["kicad_content"] |= bool(mine.get("kicad_content")) or any(
-            item_origin(it, k).startswith("kicad:") for k in ("symbol", "footprint"))
+            str((it.get("source") or {}).get(k) or "").startswith("kicad:") for k in ("symbol", "footprint"))
         rep["warnings"].append(f"{it['name']}: held ({'; '.join(why)}); the version exported before stays in {lib} "
                                f"until it passes the check again{note}")
         return True
@@ -1409,7 +1414,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         held like one the release check held. Nothing of it is written, and a version exported before stays."""
         from . import messages as M
         rep["skipped"].append({"part": it["name"], "why": "held: " + "; ".join(why), "recheck": why,
-                               "says": [{k: e[k] for k in ("code", "text", "fix")} for e in M.explain_all(why)]})
+                               "says": [{k: e[k] for k in ("code", "text", "fix")} for e in M.explain_all(why, it)]})
         held.append((it, why))
 
     fp_undo = {}                               # footprint name -> (file, bytes before | None, written-hash before | None)
@@ -1432,20 +1437,20 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         if status == "held" and not include_held:
             from . import messages as M        # "says": the same reasons in plain words, for dialogs (KiCad plugin)
             rep["skipped"].append({"part": it["name"], "why": "held: " + "; ".join(it.get("hold_reasons", [])),
-                                   "says": [{k: e[k] for k in ("code", "text", "fix")} for e in M.explain_all(it.get("hold_reasons"))]})
+                                   "says": [{k: e[k] for k in ("code", "text", "fix")} for e in M.explain_all(it.get("hold_reasons"), it)]})
             held.append((it, it.get("hold_reasons") or ["release check"]))
             continue
         if status == "awaiting_approval":      # never released (no ledger revision): nothing to publish yet (#105)
             rep["skipped"].append({"part": it["name"], "why": "awaiting_approval: waiting for sign-off, not released yet",
                                    "says": [{"code": "awaiting_approval", "text": "Waiting for sign-off: not released yet.",
-                                             "fix": f"ecadlib approve {plan} status"}]})
+                                             "fix": f"ecadlib approve {_shell_quote(plan)} status"}]})
             held.append((it, ["waiting for sign-off"]))
             continue
         why = [] if status == "held" else RC.publish_problems(it, plan_dir, rules)   # checked again: `ready` is not
         if why and not include_held:                                                  # taken on trust
             from . import messages as M
             rep["skipped"].append({"part": it["name"], "why": "held: " + "; ".join(why), "recheck": why,
-                                   "says": [{k: e[k] for k in ("code", "text", "fix")} for e in M.explain_all(why)]})
+                                   "says": [{k: e[k] for k in ("code", "text", "fix")} for e in M.explain_all(why, it)]})
             held.append((it, why))
             continue
         sname, notes = ksym(it["name"]), []
@@ -1457,9 +1462,8 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         fp_failed = None
         if sname in symbols:
             rep["errors"].append(f"{it['name']}: symbol name {sname} already used by another part"); continue
-        src = it.get("source") or {}
-        from .legacy_store import item_origin            # (an older shared-store record made from the KiCad libraries too)
-        rep["kicad_content"] |= any(item_origin(it, k).startswith("kicad:") for k in ("symbol", "footprint"))
+        rep["kicad_content"] |= any(str((it.get("source") or {}).get(k) or "").startswith("kicad:")
+                                    for k in ("symbol", "footprint"))
         # footprint first: the symbol's Footprint field names it
         fref = it["footprint"].get("ref")
         fpn = kname(fref) if fref and (it["footprint"].get("file") or it["footprint"].get("kicad_mod")) else None
@@ -1812,7 +1816,7 @@ def main(argv=None):
                      rules=a.rules, log=(lambda *x, **k: None) if a.json else print, project=a.project,
                      take_over=a.take_over, models_var=a.models_var)
     except PlanError as e:
-        print(f"ecadlib kicad-export: {e}", file=sys.stderr)
+        print(f"ecadlib kicad-export: {e}\n  hint: {e.hint}", file=sys.stderr)
         return 2
     # exit 1 also while a change is held: the library on disk is not what was exported, a person has to look
     bad = bool(rep["errors"] or rep.get("held_changes") or rep.get("refused"))

@@ -3,6 +3,7 @@
 A Workspace is one folder on the user's machine:
 
     <root>/uploads/<stamp>-<rand>/<name>  BOMs dropped into the UI, one folder per upload (never overwritten)
+                                          (<stamp>-<rand>-assistant when an assistant sent it over MCP)
     <root>/footprints/ecadlib.pretty/     footprints the user approved (indexed like any other library)
     <root>/altium_models/PcbLib|SchLib/   Altium binaries of the footprints the user approved and of saved symbols
     <root>/reports/                       triage .md/.csv, plus .json (the full result, for triage_history)
@@ -18,16 +19,13 @@ from pathlib import Path
 import pandas as pd
 
 from . import bom_triage as T, footprint_gen as F, providers as P, rules as RU, sexpr
-from .fsutil import portable_stem, report_file, write_text_atomic
+from .fsutil import portable_stem, report_file, short_stem, write_text_atomic
 from .httpcache import CachedHTTP
 from .kicad_index import KiCadIndex
 from . import userconfig as UC
 
-STATUS_ORDER = ["needs_footprint_generation", "unverified (source unreachable)", "easyeda_footprint_only",
-                "available_easyeda", "in_library (generated footprint)", "in_library"]
 
-
-UPLOAD_DIR = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")      # the folder save_upload makes for each upload
+UPLOAD_DIR = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}(?:-assistant)?")      # the folder save_upload makes for each upload
 WIN_DEVICE = re.compile(r"(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?")   # Windows device names, any suffix
 STYLE_OFFLINE = "--offline: the model is not asked to write the house style guide; run without --offline to have it write it"
 WAITING = "waiting for the librarian run to finish"
@@ -45,9 +43,9 @@ class LibraryBusy(ValueError):
 class Workspace:
     def __init__(self, root="ecadlib_workspace", libs=(), providers=None, offline=False):
         self.root = Path(root).resolve()
-        self.ensure_folders()
         from . import migrate as MG                      # files from a newer ecadlib: one clear error, nothing misread
         MG.guard_tree(self.root)
+        self.ensure_folders()
         self.gen_dir = self.root / "footprints" / "ecadlib.pretty"
         self.models = self.root / "altium_models"
         self.libs = [str(Path(l).resolve()) for l in libs]
@@ -147,7 +145,7 @@ class Workspace:
                     or (self.root / "reports" / f"triage_{old}.csv").is_file()):
                 return old
             return f"{bom_path.stem}@{bom_path.suffix.lstrip('.').lower()}"
-        return f"{bom_path.stem}_{h}"
+        return f"{short_stem(bom_path.stem)}_{h}"
 
     def _triage_csv(self, bom_path):
         return self.root / "reports" / f"triage_{self._key(bom_path)}.csv"
@@ -218,8 +216,9 @@ class Workspace:
         upload gets its own new folder, so the earlier upload's file is never overwritten. Its triage report and
         librarian plan are keyed by the file name (_key): BOM.csv uploaded again continues the same plan, so change
         control holds what changed since the parts were released and the sign-offs stay. The file keeps its
-        (sanitised) name. by = "assistant": it came over MCP, which is kept beside it (ds_assistant.mark_bom), so its
-        datasheet links are not taken for the person's own."""
+        (sanitised) name. by = "assistant": it came over MCP, which is kept beside it (ds_assistant.mark_bom): nobody
+        chose its links, so none is taken for the person's own, nor may one point into their own network
+        (bom_triage.not_the_persons). Its folder ends in -assistant, which is how the page's list tells."""
         if not data:
             raise ValueError(f"{filename} is empty")
         name = self.safe_name(filename)
@@ -231,7 +230,7 @@ class Workspace:
             raise ValueError(f"{filename}: a program or script is not a BOM (upload a .csv, .xlsx or .txt file)")
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
         for _ in range(20):
-            d = self.root / "uploads" / f"{stamp}-{secrets.token_hex(3)}"
+            d = self.root / "uploads" / f"{stamp}-{secrets.token_hex(3)}{'-assistant' if by == 'assistant' else ''}"
             try:
                 d.mkdir()                             # atomic: a folder another upload made is never reused
                 break
@@ -728,6 +727,10 @@ class Workspace:
                           f"{', ...' if len(nolink) > 8 else ''}): if you find a part's datasheet, save it as "
                           "datasheet/assistant/pdfs/<part number>.pdf or pass it to put_datasheet (part, and url or "
                           "content_base64), then call assistant_reads again; otherwise tell the user which PDFs to find.")
+        from .firstrun import reads_off
+        if reads_off(rules, paid=False):               # nothing was handed over: not "nothing waits" (audit U4)
+            r["next"] = (f"No datasheet was handed to you: {reads_off(rules, paid=False)}. Tell the user; change their "
+                         "settings only when they ask you to.")
         return r
 
     def _assistant_base(self, bom, rid=None):
@@ -897,12 +900,13 @@ class Workspace:
             # that never comes (MCP test 2026-12-15/16: MMPC0402-1R0MT, a 0402 chip inductor built from the BOM's
             # "0402", was told "it reads ... and lists the read it needs" and no read ever appeared)
             src = ((item.get("source") or {}).get("footprint") or "").strip()
-            why = [str(h) for h in item.get("hold_reasons") or () if str(h).strip()]
+            from . import messages as M
+            why = [e["text"] for e in M.explain_all(item.get("hold_reasons") or [], item)]
             r["read"] = False
             r["next"] = (f"{mpn} was found without a datasheet read{f' (its footprint is {src})' if src else ''}, so "
                          "no read is asked for it and assistant_reads will not list one: the PDF is saved for the user "
                          "to compare with. "
-                         + (f"It is held for: {why[0].rstrip('. ')}. " if item.get("status") == "held" and why else "")
+                         + (f"It is held: {why[0]} " if item.get("status") == "held" and why else "")
                          + "Tell the user to compare the part's footprint with this datasheet on ecadlib's page; "
                          "releasing it is theirs")
         ask = DA.unvouched(base, f.name, data, None, DA.own_links([(job.get("url"), job.get("where"))]) if rid else [], mpn)
@@ -928,7 +932,9 @@ class Workspace:
         """ai_cost.approve for every paid step. Review 2026-11-23 (2.3): when the step was asked for over MCP, the
         approval is the person's, not the call's arguments: their grant of this quote (on the ecadlib page) or the cap
         they set themselves on their setup page (confirm.spend, own_cap); without either nothing starts (confirm.NeedsPerson)."""
-        from . import ai_cost as AC, confirm as CF
+        from . import ai_cost as AC, confirm as CF, llm as LL
+        if LL.paid_off(self.rules()):                 # "No AI": nobody is asked to approve money that cannot be spent
+            raise ValueError(LL.PAID_OFF)
         if CF.caller():
             approved_usd, over_limit_ok, price_unknown_ok = CF.spend(self.root, q, approved_usd, what)
         return AC.approve(q, approved_usd, over_limit_ok, price_unknown_ok)
@@ -1162,10 +1168,11 @@ class Workspace:
     def held_parts(self, bom):
         """Held plan items: name, folder, missing halves, hold reasons and where each half came from. No network."""
         from . import resolve as R
-        bom_path, plan_f, _ = self._plan(bom)
+        bom_path, plan_f, items = self._plan(bom)
         from . import messages as M            # each reason also as a plain sentence + next step (code kept)
-        held = [dict(h, reasons=[{k: e[k] for k in ("code", "text", "fix", "note")} for e in M.explain_all(h["hold_reasons"])])
-                for h in R.held(plan_f)]
+        held, by = R.held(plan_f), {i["name"]: i for i in items}
+        held = [dict(h, reasons=[{k: e[k] for k in ("code", "text", "fix", "note")}
+                                 for e in M.explain_all(h["hold_reasons"], by.get(h["name"]))]) for h in held]
         return {"bom": self._bom_label(bom_path), "plan": self.rel(plan_f), "held": held}
 
     def part_candidates(self, bom, part, kind=None, limit=10, progress=None):
@@ -1186,7 +1193,8 @@ class Workspace:
             out[k] = R.candidates(it, k, plan_f.parent, src, limit)
         if progress:
             progress(len(kinds), len(kinds), "done")
-        return {"part": part, "item": R.show(plan_f, part), "candidates": out}
+        return {"part": part, "item": R.show(plan_f, part), "candidates": out,
+                "no_candidate": {k: R.no_candidate(it, k) for k, cs in out.items() if not cs}}
 
     _CID = re.compile(r"(kicad|local):[^:/\\\0]+:[^:/\\\0]+|spec:[^:/\\\0]+")
 
@@ -1392,12 +1400,15 @@ class Workspace:
         check. wait=False submits and returns; call again to collect (the batch id is kept, nothing is paid twice).
         Costs money, so like ai_read it needs approved_usd, the amount the person approved of datasheet_quote()
         (datasheet_estimate's "ai"); the reads are held to it. Needs the librarian's plan first."""
-        from . import ai_cost as AC, datasheet as D
+        from . import datasheet as D
         if self.offline:
             raise ValueError(D.OFFLINE)
         bom_path = self._bom_path(bom)
         out = self._librarian_dir(bom_path)
         rd = self._datasheet_reader(out, batch=not sync, wait=wait, yes=yes)
+        if not rd.key and rd.ep["paid_off"]:
+            from .llm import PAID_OFF
+            raise ValueError(PAID_OFF)
         if not rd.key:
             raise ValueError(f"{D.settings(self.rules())['api_key_env']} is not set: the datasheet reader needs a Claude API key "
                              "(datasheet_estimate works without one)")
@@ -1857,9 +1868,10 @@ class Workspace:
         rejected = []
         quote = None
         if ai:
-            from . import ai_cost as AC
-            if self.offline:
-                raise ValueError("--offline: the model is not asked; run without --offline to reword with it")
+            from . import llm as LL
+            if self.offline or LL.paid_off(self.rules()):
+                raise ValueError("--offline: the model is not asked; run without --offline to reword with it" if self.offline
+                                 else LL.PAID_OFF)
             quote = self.restyle_quote(items, prof, model, only)
             if approved_usd is None and not (price_unknown_ok and not quote["price_known"]):
                 return {"changes": done, "rejected": [], "written": False, "plan": self.rel(plan_f), "ai": quote,
@@ -1916,7 +1928,9 @@ class Workspace:
         The Claude call costs money: it is made only with approved_usd, the amount the person approved of the quote
         a render_only run returns as "ai" (held to it as [agent.proof] max_cost_usd); without it ValueError."""
         from . import visual_check as VC
-        item = {"datasheet": datasheet, "pages": pages, "symbol": None}
+        from .confirm import caller                    # whose link it is: only the person's may point into their network
+        item = {"datasheet": datasheet, "pages": pages, "symbol": None,
+                "datasheet_from": datasheet and ("visual_check (an assistant's link)" if caller() else "visual_check")}
         try:
             p = self.inside(target)
         except ValueError:
@@ -1938,7 +1952,7 @@ class Workspace:
             if isinstance(ds, str) and ds.startswith("http"):
                 from . import datasheet as D
                 try:
-                    D.PdfStore(self.root / "http_cache", offline=True).fetch(ds, "visual_check")
+                    D.PdfStore(self.root / "http_cache", offline=True).fetch(ds, item["datasheet_from"])
                 except D.DatasheetError:
                     raise ValueError(f"offline: the datasheet {ds[:120]} was not downloaded before; run without "
                                      "--offline or pass a datasheet PDF in the workspace")
@@ -1949,7 +1963,10 @@ class Workspace:
         pr = VC.prove(item, self.root, rules, client=client, out_dir=out, render_only=True)
         est = pr.get("estimate")
         q = None
-        if est:
+        from . import llm as LL
+        if est and LL.paid_off(rules):                 # "No AI": the pictures, no price to approve
+            pr["reason"] = f"{LL.PAID_OFF}; no visual proof was run (the pictures are written for a person to compare)"
+        elif est:
             from . import ai_cost as AC
             cfg = VC._settings(rules)
             q = AC.request_quote("visual", pr.get("model") or cfg["model"], est.get("usd"), est.get("usd_max"), rules,

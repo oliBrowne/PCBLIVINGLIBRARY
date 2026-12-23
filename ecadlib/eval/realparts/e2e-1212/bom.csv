@@ -17,7 +17,7 @@ D2,1,TPD2E2U06DCKR,,Texas Instruments,TPD2E2U06DCKR,,"2-channel ESD/TVS protecti
 U12,1,MC78M05CTG,,onsemi,MC78M05CTG,,"5 V 500 mA linear regulator, TO-220 through-hole",https://media.githubusercontent.com/media/dfnr2/terra-eda-library/HEAD/datasheets/onsemi/mc78m00-d.pdf
 C1,1,ECA-1EM101,,Panasonic,ECA-1EM101,,"aluminum electrolytic 100 uF 25 V, radial 6.3x11.2 mm through-hole",https://media.githubusercontent.com/media/dfnr2/terra-eda-library/HEAD/datasheets/panasonic/panasonic-m-a-series-radial-aluminum-electrolytic.pdf
 J1,1,26-60-5040,,Molex,26-60-5040,,"KK 396 3.96 mm right-angle header, 4-pos through-hole",https://media.githubusercontent.com/media/dfnr2/terra-eda-library/HEAD/datasheets/molex/kk-396-41792-right-angle-header-sd.pdf
-J2,1,DF13-6P-1.25H(75),,Hirose Electric,DF13-6P-1.25H(75),,"DF13 1.25 mm vertical header, 6-pos through-hole",https://gitlab.com/mosimpa/mosimpa-datasheets/-/raw/master/N/DF13-6P-1.25H(75).pdf
+J2,1,DF13-6P-1.25H(75),,Hirose Electric,DF13-6P-1.25H(75),,"DF13 1.25 mm right-angle header, 6-pos SMT",https://gitlab.com/mosimpa/mosimpa-datasheets/-/raw/master/N/DF13-6P-1.25H(75).pdf
 J3,1,USB4105-GF-A,,GCT (Global Connector Technology),USB4105-GF-A,,"USB Type-C receptacle, USB 2.0, SMT",https://media.githubusercontent.com/media/burbschat/hmkb65alps/HEAD/lib/datasheets/usb4105.pdf
 J4,1,FH34SRJ-8S-0.5SH(50),,Hirose Electric,FH34SRJ-8S-0.5SH(50),,"FPC/FFC connector 0.5 mm, 8-pos, back-flip SMT",https://media.githubusercontent.com/media/jazari-akuna/kicad-shared-libs/HEAD/datasheets/FH34SRJ-8S-0.5SH_50.pdf
 J5,1,TF PUSH,,Shenzhen SHOU HAN Technology,TF PUSH,,"microSD (TF) push-push card socket, SMT",https://media.githubusercontent.com/media/jazari-akuna/kicad-shared-libs/HEAD/datasheets/TF_PUSH.pdf

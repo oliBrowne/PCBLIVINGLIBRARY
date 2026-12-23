@@ -15,7 +15,7 @@ Retries 408/409/429/5xx and network errors with backoff (retry-after honoured), 
 rejects response_format with HTTP 400 is asked once more without it (json_object, then none), and the answer goes
 through the JSON-repair rail. Every request is logged as one JSON line without the key or the image/PDF bytes.
 The key is only ever sent to the configured base_url."""
-import datetime, json, random, re, time
+import datetime, json, re, time
 from pathlib import Path
 
 import requests

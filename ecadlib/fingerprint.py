@@ -46,7 +46,7 @@ one canonical name; the spelling is cosmetic on a visible signal pin. A hidden o
 joins, so its exact spelling is kept and a change to it is electrical (change_diff). Pin types: Altium's eight
 electrical types; KiCad's finer ones (power_in / power_out, tri_state, free ...) are kept as `ktype` and compared
 KiCad to KiCad."""
-import copy, hashlib, json, math, re
+import copy, hashlib, json, re
 from pathlib import Path
 
 from . import altium_lib as AL, parity as PA, sexpr
@@ -1178,7 +1178,3 @@ def of_files(*paths, part=None, params=None):
                 props.pop(k, None)
     return build(part or (sym or {}).get("name") or (land or {}).get("name") or "", sym, land, art, model,
                  props if params is None else params, "+".join(sorted(tool)))
-
-
-def short(h, n=10):
-    return (h or "")[:n]

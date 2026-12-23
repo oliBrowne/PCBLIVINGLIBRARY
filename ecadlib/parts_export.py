@@ -97,9 +97,9 @@ def rows(plan, lib="ecadlib", include_held=False, rules=None, previous=None, war
     previous: {Part ID: row} of the table written before (previous_rows): a released part held again (or whose change
     waits for sign-off) keeps the row exported before until it passes the check again (R-FL-3), as kicad-export,
     kicad-dblib, dblib-sync and the A365 push keep it; warn: where that is said (default stderr)."""
-    from .kicad_export import libname
+    from .kicad_export import libname, load_plan
     base = Path(plan).parent if not isinstance(plan, list) else Path(".")
-    items = json.loads(Path(plan).read_text(encoding="utf-8")) if not isinstance(plan, list) else plan
+    items = load_plan(plan) if not isinstance(plan, list) else plan
     if not isinstance(items, list):
         raise ValueError(f"{plan}: not a librarian plan (expected a list of parts)")
     if not isinstance(plan, list):             # change control (#105): a hand edit of a released part's fields is

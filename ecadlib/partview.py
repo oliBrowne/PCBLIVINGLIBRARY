@@ -21,19 +21,14 @@ SVG_MAX = 60_000                                  # a footprint picture bigger t
 
 
 # ------------------------------------------------------------------ held reasons in plain words
-def reason(raw):
-    """One hold reason -> {code, text, fix, detail} in the shared voice (ecadlib.messages); detail is the machine
+def reasons_of(raws, item=None):
+    """Hold reasons -> [{code, text, fix, detail}] in the shared voice (ecadlib.messages); detail is the machine
     wording, kept for reports and JSON."""
-    e = M.explain(raw)
-    return {"code": e["code"], "text": e["text"] + (f" ({e['note']})" if e.get("note") else ""), "fix": e["fix"], "detail": raw}
+    return [{"code": e["code"], "text": e["text"] + (f" ({e['note']})" if e.get("note") else ""), "fix": e["fix"],
+             "detail": e["raw"]} for e in M.explain_all(raws, item)]
 
 
 # ------------------------------------------------------------------ cross-check, parity, datasheet, cost
-def _num(s):
-    m = re.match(r"\s*(-?\d+(?:\.\d+)?)", str(s))
-    return m and m.group(1)
-
-
 def cross_check(rec, sidecar=None):
     """Plan item cross_check {status, summary} (+ the read's sidecar, when written) -> what the panel shows:
     {status, label, rows: [{field, label, first, second, against, page}], summary}."""
@@ -189,15 +184,12 @@ def cards(out, items, pictures=True):
                     if isinstance(p, dict) and p.get("name") == "Manufacturer Part Number"), "")
         sc = _sidecar(out, name, mpn) if it.get("cross_check") else None
         cc = cross_check(it.get("cross_check"), sc)
-        reasons = []
-        for h in it.get("hold_reasons") or []:
-            if cc and cc.get("reason") and h.startswith("cross-check"):     # said once, with both values
-                continue
-            reasons.append(reason(h))
+        reasons = reasons_of([h for h in it.get("hold_reasons") or [] if not (cc and cc.get("reason") and
+                              h.startswith("cross-check"))], it)            # (that one is said once, with both values)
         if cc and cc["status"] == "disagreed" and cc.get("reason"):
             reasons.insert(0, cc["reason"])
         elif st == "held" and not reasons:
-            reasons = [reason(x) for x in (review.get(name, {}).get("why") or "").split("; ") if x][:3]
+            reasons = reasons_of([x for x in (review.get(name, {}).get("why") or "").split("; ") if x], it)[:3]
         chg = it.get("change") if (it.get("change") or {}).get("state") == "held" else None
         if chg:                                # change control: an update to the released part waits for a person
             reasons.insert(0, {"code": "change.held", "detail": f"change to released r{chg.get('base')} held",
@@ -206,8 +198,7 @@ def cards(out, items, pictures=True):
                                "fix": "Look at the change list and approve it, or reject it with a reason."})
         appr = it.get("approval") or None
         if st == "awaiting_approval" and appr:
-            for m in appr.get("missing") or []:
-                reasons.append(reason(f"awaiting approval: {m}"))
+            reasons += reasons_of([f"awaiting approval: {m}" for m in appr.get("missing") or []])
         pc = cost["by_part"].get(name) or {}
         svg = _picture(out, it) if pictures else None
         url = datasheet_url(it)

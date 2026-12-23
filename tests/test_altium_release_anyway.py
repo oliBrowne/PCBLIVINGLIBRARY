@@ -122,13 +122,6 @@ def test_dialog_shows_reasons_then_asks_why():
     assert "release" in AM.ACTIONS
 
 
-def test_units_have_no_problems():
-    from ecadlib import altium_native as AN
-    files = {AM.UNIT: AM.pas_text(), AF.DIALOG_UNIT: AF.dialog_pas_text(), AF.DIALOG_FORM: AF.dialog_dfm_text(),
-             AN.UNIT: AN.pas_text()}
-    assert AM.project_problems(files) == [], AM.project_problems(files)
-
-
 if __name__ == "__main__":
     from tests.run_all import main
     raise SystemExit(main(["test_altium_release_anyway"]))

@@ -256,11 +256,12 @@ def _str(v, what, optional=False):
 _LOCAL_WHO = []
 
 
-def local_who():
-    """This computer's user, as approvals records it (ECADLIB_USER, git config, login name); looked up once."""
+def local_who(root=None):
+    """This computer's user, as approvals records it (ECADLIB_USER, git config, login name); looked up once. root: the
+    workspace, whose project can have a git name of its own (the page itself runs in any folder)."""
     if not _LOCAL_WHO:
         from ..approvals import identity
-        _LOCAL_WHO.append(identity())
+        _LOCAL_WHO.append(identity(cwd=root))
     return _LOCAL_WHO[0]
 
 
@@ -439,7 +440,8 @@ def make_handler(ws: Workspace, access=None):
                 return False
             if (method == "GET" and (u.path in PAGES or u.path == "/hairline.js")) or access.allowed(self._key()):
                 return True
-            self._send(401, {"error": NO_KEY})
+            ask = self.headers.get(AC.ASK)                 # this user's own program: is it this ecadlib that answers?
+            self._send(401, {"error": NO_KEY}, headers={AC.PROOF: AC.proof(access.key, ask)} if ask else None)
             return False
 
         def _inside(self, path):
@@ -767,7 +769,7 @@ def make_handler(ws: Workspace, access=None):
         def _who(self, b):
             """Who did it: the name typed in the page, else this computer's user (git config / login name)."""
             typed = b.get("user") if isinstance(b.get("user"), str) else ""
-            return typed.strip()[:120] or local_who()
+            return typed.strip()[:120] or local_who(ws.root)
 
         def _change_decide(self, b):
             return ws.decide_change(self._bom(b), _str(b.get("part"), "part"), b.get("decision"),

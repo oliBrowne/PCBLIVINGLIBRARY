@@ -44,7 +44,7 @@ def counts(statuses, order=ORDER):
     return ", ".join(f"{n[w]} {w}" for w in keys) or "nothing yet"
 
 
-SOURCES = {"store": "shared store (removed)", "kicad": "KiCad library", "local": "your library", "easyeda": "EasyEDA", "standard": "standard parts",
+SOURCES = {"kicad": "KiCad library", "local": "your library", "easyeda": "EasyEDA", "standard": "standard parts",
            "datasheet": "datasheet reader", "resolve": "picked by a person", "spec": "package spec",
            "generated": "footprint generator"}
 
@@ -71,6 +71,12 @@ def plural(n, one, many=None):
 # code -> (text, fix, patterns). patterns: regexes matched (re.search) against a raw reason (release-check
 # "rule: message", librarian review lines, cross-check summaries); their named groups are the values.
 _PART = r"(?:.*?--part (?P<part>'[^']*'(?:\"'\"'[^']*')*|\"[^\"]+\"|[^`\s]+))?"   # a --part value, quoted as part_arg quotes it
+_CELL = r"(?:'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"      # a BOM cell as repr() quotes it
+_LINE = r"^verify: BOM lines? (?P<refs>.+?)"
+# a line with no part number the tool does not take for a plain chip: the release check's field reason, or the same said
+# of one of several lines that are one part (altium_export)
+_NO_NUMBER = (r"^(?:fields: .+? is empty: |verify: BOM line (?P<refs>.+?) is one of \d+ lines with no part number built "
+              r"as one part .+?, and )")
 
 
 def unquote_part(v):
@@ -87,10 +93,10 @@ def unquote_part(v):
 CODES = {
     # files (release check rule `files`; cannot be released anyway)
     "files.no_symbol": ("There is no symbol for this part yet.",
-                        "Pick a symbol from the candidates, or let the datasheet reader draw one.",
+                        "Have ecadlib read its datasheet and draw one, or pick a symbol yourself.",
                         [r"^files: no symbol model", r"^no symbol found"]),
     "files.no_footprint": ("There is no footprint for this part yet.",
-                           "Pick a footprint from the candidates, or let the datasheet reader build one.",
+                           "Have ecadlib read its datasheet and build one, or pick a footprint yourself.",
                            [r"^files: no footprint model", r"^no footprint found"]),
     # the maker's site refused the PDF here (403 web page, reset connection, timeouts) and the API's fetcher failed too
     # (datasheet.refused_line); first: the part's own file in the datasheet folder is a web page saved as .pdf
@@ -125,13 +131,18 @@ CODES = {
                          "Fill the library again; if it happens again, report it with the file attached.",
                          [r"^files: (?P<kind>symbol|footprint) file does not read back"]),
     # pins (rule `pins`)
+    "pins.linked_footprint": ("The symbol is linked to the footprint {linked}, but this part's footprint is {own}. Altium would place "
+                              "the linked one.",
+                              "Pick the footprint {linked} for this part too, or another symbol; or change the link in Altium.",
+                              [r"^pins: the symbol links footprint (?P<linked>.+), not the part's (?P<own>.+)"]),
     "pins.no_pins": ("The symbol has no pins.", "Pick another symbol.", [r"^pins: symbol has no pins"]),
     "pins.no_pads": ("The footprint has no pads.", "Pick another footprint.", [r"^pins: footprint has no pads"]),
     "pins.pin_without_pad": ("Symbol {pins_have} no pad on the footprint.",
                              "Pick a footprint that matches the symbol's pin numbers, or release anyway if those pins are not connected.",
                              [r"^pins: symbol pins without a pad: (?P<pins>.+)"]),
     "pins.pad_without_pin": ("Footprint {pads_have} no pin on the symbol.",
-                             "Pick a symbol that has those pins, or a footprint that matches; mounting pads are fine.",
+                             "Pick a symbol that has those pins, or a footprint that matches; release it anyway only if they are "
+                             "mounting pads that need no net.",
                              [r"^pins: pads without a symbol pin: (?P<pads>.+)"]),
     "pins.shared_number": ("Symbol pin number {n} carries {k} different signals ({names}), so they would be joined "
                            "on one pad.",
@@ -187,9 +198,19 @@ CODES = {
     "footprint.custom_no_outline": ("Pad {pad} is a custom shape with no outline, so it has almost no copper.",
                                     "Draw the pad's copper, give it a plain shape, or pick another footprint.",
                                     [r"pad (?P<pad>\S+) is a custom shape with no outline"]),
+    "footprint.not_in_altium": ("The Altium footprint is not complete: KiCad's {fp} also has {lost}, which ecadlib does not write "
+                                "for Altium.",
+                                "If you only use KiCad, release it anyway. For Altium, pick another footprint, or release it anyway "
+                                "and draw what is missing there.",
+                                [r"^(?:verify: )?footprint (?P<fp>.+?): copper not written to the \.PcbLib \((?P<lost>.+?)\)"]),
     "footprint.no_pin1": ("No pad is numbered 1, so pin 1 cannot be found.",
-                          "Number the pads as the datasheet does, or pick another footprint.",
+                          "If the datasheet numbers the pads that way (a jack's T, R, S; USB-C's A1, B1), release it anyway. "
+                          "If not, pick a footprint numbered as in the datasheet.",
                           [r"no pad numbered 1", r"^footprint: no pin 1 pad"]),
+    "footprint.bom_disagrees": ("The BOM's footprint and part number do not fit together: {what}.",
+                                "Check which of the two is right and correct the BOM line, then run again.",
+                                [r"^footprint: (?:chip size|mount): (?:MPN )?(?P<what>.+?): the BOM's footprint and its part "
+                                 r"number (?:name two sizes|disagree)"]),
     "footprint.clockwise": ("The pads are numbered clockwise; KiCad and IPC number them counter-clockwise.",
                             "Number the pads counter-clockwise from pin 1 (seen from the top), or pick another footprint.",
                             [r"numbered clockwise"]),
@@ -203,7 +224,8 @@ CODES = {
                              "Move the silkscreen away from the pads (0.2 mm is usual), or release anyway.",
                              [r"silkscreen is (?P<mm>[\d.]+) mm from pad (?P<pad>\S+)"]),
     "footprint.no_courtyard": ("The footprint has no courtyard.",
-                               "Add a courtyard around the pads and body, or pick another footprint.",
+                               "Add a courtyard around the pads and body, or pick another footprint; release it anyway if it "
+                               "needs none (a logo, a net tie).",
                                [r"no courtyard"]),
     "footprint.courtyard_small": ("The courtyard does not cover every pad and the body.",
                                   "Make the courtyard bigger, or pick another footprint.",
@@ -226,10 +248,16 @@ CODES = {
                                    "the part anyway if it is right.",
                                    [r"^(?:verify: )?footprint: the land built has no pads? (?P<lead>.+?), (?:a lead|leads) "
                                     r"the datasheet's read lists"]),
-    "librarian.bom_vs_symbol_footprint": ("The BOM names the footprint {bom}, but the symbol's Footprint property says {sym}.",
-                                          "Check which package the part comes in, and fix the BOM or pick the right footprint.",
-                                          [r"^(?:verify: )?footprint: the BOM names (?P<bom>\S+) but the symbol's Footprint "
+    "librarian.bom_vs_symbol_footprint": ("The BOM names the footprint {bom}, but the library's symbol names {sym}.[ ecadlib used "
+                                          "{used}.]",
+                                          "Check in the datasheet which package the part comes in. If the footprint used is that one, "
+                                          "release it anyway. If not, correct the BOM line, or pick another footprint or symbol.",
+                                          [r"^(?:verify: )?footprint: the BOM names (?P<bom>.+?) but the symbol's Footprint "
                                            r"property is (?P<sym>\S+): check which package"]),
+    "librarian.line_size_clash": ("The footprint built is {have}, but the BOM line says {said}.",
+                                  "Check which of the two is right, then correct the BOM line or pick the right footprint.",
+                                  [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the BOM line says "
+                                   r"(?:the part is )?(?P<said>.+? mm(?: pitch)?) \("]),
     "librarian.chip_size_clash": ("The footprint built is a {have} chip, but the BOM's {where} says {said}.",
                                   "Check which size the part is, then fix the BOM's footprint or its {where}.",
                                   [r"^(?:verify: )?footprint: the land built is (?P<have>\S+) \(\S+\) but the BOM "
@@ -281,30 +309,30 @@ CODES = {
                                      [r"^(?:verify: )?footprint: KiCad's (?P<land>\S+) (?:does not fit the maker's drawing"
                                       r"(?: \(datasheet page \d+\))?|could not be compared with the maker's drawing): "
                                       r"(?P<why>.+)$"]),
-    "librarian.land_kind_clash": ("The part is filed under {cat}, but its footprint {land} is another kind's land.",
+    "librarian.land_kind_clash": ("The part is filed under {cat}, but its footprint {land} is for another kind of part.",
                                   "Check which part the BOM line is, then fix its value, description or footprint.",
                                   [r"^(?:verify: )?footprint: the part is filed under (?P<cat>\w+) but the land built "
                                    r"is (?P<land>\S+), another kind's land"]),
     "datasheet.tab_stub_drawn": ("The datasheet's drawing places lead {lead}, but the BOM's package and the datasheet's "
-                                 "two-lead name say it is the middle lead cut short under the tab, so the land "
-                                 "{package} has no pad for it.",
+                                 "two-lead name say it is the middle lead cut short under the tab, so the "
+                                 "footprint {package} has no pad for it.",
                                  "Check on the datasheet's drawing that lead {lead} is cut short under the tab. If it "
-                                 "is a full lead, pick a land with a pad for it.",
+                                 "is a full lead, pick a footprint with a pad for it.",
                                  [r"^(?:verify: )?footprint: the drawing places lead (?P<lead>\S+), which "
                                   r"(?P<package>\S+) has no pad for: "]),
     "datasheet.tab_stub_unnamed": ("Lead {lead}, on the tab's net, was taken as the middle lead cut short under the tab "
                                    "from the BOM's package {bom} alone; the datasheet's own words do not name that "
                                    "package.",
                                    "Check on the datasheet's drawing that lead {lead} is cut short under the tab. If it "
-                                   "is a full lead, pick a land with a pad for it.",
+                                   "is a full lead, pick a footprint with a pad for it.",
                                    [r"^(?:verify: )?footprint: lead (?P<lead>\S+), on the tab's net, was taken as the "
                                     r"middle lead cut short under the tab on the BOM's '?(?P<bom>[^' ]+)'? and "]),
-    "datasheet.land_in_notes": ("The datasheet read gives the maker's recommended land only in its notes ({land}), so it "
+    "datasheet.land_in_notes": ("The datasheet read gives the maker's recommended footprint only in its notes ({land}), so it "
                                 "could not be built from.",
-                                "Compare any footprint used here with that land, on the datasheet's land pattern page.",
+                                "Compare any footprint used here with those sizes, on the datasheet's land pattern page.",
                                 [r"^(?:verify: )?footprint: the datasheet read gives the maker's recommended land in its notes only "
                                  r"\(\"(?P<land>.+)\"\); compare"]),
-    "datasheet.bridge_land": ("The datasheet prints no hole or pad size for this {case} case, so KiCad's land {package} "
+    "datasheet.bridge_land": ("The datasheet prints no hole or pad size for this {case} case, so KiCad's footprint {package} "
                               "was used ({drill} mm holes, {pad} mm pads), with the pins numbered as KiCad numbers "
                               "that case: + first, - last.",
                               "If the maker recommends other holes or pads for this case, change them with "
@@ -351,8 +379,10 @@ CODES = {
                               "Check whose part it is, then fix the BOM's maker or part number.",
                               [r"^(?:verify: )?maker: the BOM names (?P<bom>.+?) but (?P<said>the part (?:number|search) "
                                r".+?): check whose part it is"]),
-    "librarian.thermistor_type": ("Nothing says whether this thermistor is NTC or PTC, so no symbol was chosen.",
-                                  "Write NTC or PTC in the BOM line's description (or add the part number), then run again.",
+    "librarian.thermistor_type": ("ecadlib takes this part for a thermistor, from its designator or a word on the BOM line, but "
+                                  "nothing says whether it is NTC or PTC, so no symbol was chosen.",
+                                  "Write NTC or PTC in the BOM line's description (or add the part number), then run again. If it "
+                                  "is no thermistor, change that designator or word instead.",
                                   [r"^(?:verify: )?thermistor: NTC or PTC is not said"]),
     "librarian.sensor_kind": ("It is not clear whether this is a thermistor or a varistor: {detail}.",
                               "Check which part it is in the datasheet, then fix the BOM line's description or part number.",
@@ -373,15 +403,69 @@ CODES = {
     "height.out_of_range": ("The 3D height is {h} mm, outside the usual {lo}-{hi} mm for this package.",
                             "Check the height in the datasheet; fix the 3D model, or release anyway if it is right.",
                             [r"^height: 3D height (?P<h>[\d.]+) mm outside (?P<lo>[\d.]+)-(?P<hi>[\d.]+) mm"]),
+    # a BOM line to correct: the part is right only once the line is, so the next step is never "release it anyway"
+    # (audit 2026-12-21, U9: 2,335 held parts of real BOMs were told so). bom_triage and altium_export write them as
+    # `verify: BOM line REFS: ...`, the release check as `fields: ...`; bom.fix_line, further down, takes the rest
+    "bom.unread_column": ("{line} no part number, but {its} column {col} holds {cell}, which looks like one. ecadlib does not "
+                          "read that column.",
+                          "If it is the part number, copy it into the MPN column; if the BOM has none, rename that column to "
+                          "MPN. If it is not, give the line its part number or empty the cell. Then run again.",
+                          [_LINE + r": the line has no part number, and the column (?P<col>" + _CELL + r") holds (?P<cell>"
+                           + _CELL + r")"]),
+    "bom.header_one_cell": ("The header of the BOM is one cell, but its rows have {n}: the header is not separated like the rows.",
+                            "Put the same separator (a tab, comma or semicolon) between the names in the header, then run "
+                            "again.",
+                            [_LINE + r": row \d+ has (?P<n>\d+) cells but the header has 1\b"]),
+    "bom.row_shifted": ("Row {row} of the BOM[ ({refs})] has {n} cells but the header has {h}, so its cells are in the wrong "
+                        "columns.",
+                        "Correct that row (a comma inside a cell needs quotes around the cell), then run again.",
+                        [_LINE + r": row (?P<row>\d+) has (?P<n>\d+) cells but the header has (?P<h>\d+)"]),
+    "bom.described_differently": ("The BOM lines[ {refs}] have no part number and the same value and footprint, so they "
+                                  "became one part, but the lines say different things: {differ}.",
+                                  "If they are two parts, give each its part number. If they are one, write the same on "
+                                  "both lines. Then run again.",
+                                  [_LINE + r" have no part number and are built as one part .*?, but are described "
+                                   r"differently(?: in other columns)? \((?P<differ>.+?)(?:\): give them.*)?$"]),
+    "bom.lines_differ": ("The BOM lines[ {refs}] are the same part, {mpn}, but {differ}.",
+                         "Make the lines agree, or give each its own part number. Then run again.",
+                         [_LINE + r" are one part (?P<mpn>.+?) (?:but differ \((?P<cells>.+)\): fix the BOM|on two "
+                          r"footprints \((?P<lands>.+)\): give the lines)"]),
+    "bom.word_unread": ("{line} no part number, and {its} {where} says {word}, so it may not be a plain chip {kind}.",
+                        "Add the part number to the BOM line[, or take {out} out if it is a plain chip][, or write its value "
+                        "({value}) if it is a plain chip]. Then run again.",
+                        [_NO_NUMBER + r"the BOM line's (?P<where>[^'\"]+?) (?P<cell>" + _CELL + r") says (?P<word>" + _CELL
+                         + r"), which is not read as part of a plain two-pad chip (?P<kind>\w+).*?"
+                         r"(?P<out>, or take the word out|$)"]),
+    "bom.not_plain_chip": ("{line} no part number. Only a plain chip resistor or capacitor can do "
+                           "without one, and {why}.",
+                           "Add the part number to the BOM line, then run again.",
+                           [_NO_NUMBER + r"(?P<why>.+?)(?:: not a plain two-pad chip \w+)?[:;] (?:with no part number|give "
+                            r"its part number)"]),
     # fields (rule `fields`)
+    "fields.no_part_number": ("There is no manufacturer part number, so nothing says which part this is.",
+                              "Add it to the BOM line, in a column named MPN, then run again.",
+                              [r"^fields: (?:Manufacturer Part Number|MPN) is empty(?:$|;)"]),
+    "fields.no_value": ("{field} is empty, so the placed part would show no value.",
+                        "Fill in the {field} on the BOM line (add a {field} column if there is none), then run again.",
+                        [r"^fields: (?P<field>.+?) is empty: the part's Comment shows it"]),
+    "fields.fix_value": ("{what}.", "{do}, then run again[ ({chip})].",
+                         [r"^fields: (?P<what>(?:Value|Manufacturer Part Number) .+?): (?:.*; )?(?P<do>write the value in "
+                          r"the BOM.*|fix the BOM (?:line|cell))$"]),
+    "fields.bad_name": ("Altium cannot store the name {name}: it has {chars}.",
+                        "Change it on the BOM line, then run again.",
+                        [r"^fields: name (?P<name>" + _CELL + r") has (?:characters Altium libraries can't store \((?P<bad>"
+                         + _CELL + r")\)|a line break or control character)"]),
     "fields.no_datasheet": ("There is no datasheet link.", "Add the datasheet link to the BOM line or the part.",
                             [r"^fields: no datasheet link"]),
-    "fields.no_description": ("The description is empty: no part source had one (ecadlib does not make one up).",
-                              "Type the maker's or distributor's description, e.g. \"MOSFET N-CH 30 V 5 A SOT-23\" "
-                              "or \"16MHz 20pF ±10ppm SMD3225-4P crystal\".",
+    "fields.no_description": ("The description is empty: the BOM line has none and no part source had one.",
+                              "Type the maker's or distributor's description on the BOM line, e.g. \"MOSFET N-CH 30 V 5 A SOT-23\", "
+                              "then run again.",
                               [r"^fields: Description is empty"]),
     "fields.empty": ("{field} is empty.", "Fill in {field} on the BOM line or the part.",
-                     [r"^fields: (?P<field>.+?) is empty"]),
+                     [r"^fields: (?P<field>.+?) is empty(?!:)"]),
+    "fields.empty_why": ("{field} is empty: {why}.", "Fill in {field} on the BOM line, then run again.",
+                         [r"^fields: (?P<field>.+?) is empty: (?P<why>.+?)\.?$"]),
+    "fields.other": ("{detail}.", "Correct it on the BOM line, then run again.", [r"^fields: (?P<detail>.+?)\.?$"]),
     # parity (rule `parity`: the KiCad and Altium files of the part read back differently)
     "parity.pad_count": ("The KiCad footprint has {kicad} pads and the Altium one {altium}.",
                          "Fill the library again so both are written from the same footprint; report it if they still differ.",
@@ -501,26 +585,26 @@ CODES = {
     "datasheet.outline_missing": ("The datasheet has no drawing of this package, only its document number: {doc}.",
                                   "Download that document, save it under its number (.pdf) in your datasheet folder and run again.",
                                   [r"the datasheet has no drawing of this package, only its document number: (?P<doc>\S+)"]),
-    "datasheet.standard_land": ("The datasheet read named the standard package {package} ({why}), so its checked land was used "
+    "datasheet.standard_land": ("The datasheet read named the standard package {package} ({why}), so its checked footprint was used "
                                 "instead of the pads read from the drawing.",
                                 "Check the package code on the datasheet's drawing is {package}.",
                                 [r"standard land: the datasheet read identified (?P<package>\S+) \(.*\); (?P<why>.+?), so the checked standard land"]),
-    "datasheet.dip_rescue": ("The datasheet prints no hole or land for this DIP, so KiCad's plain DIP land "
+    "datasheet.dip_rescue": ("The datasheet prints no hole or footprint for this DIP, so KiCad's plain DIP footprint "
                              "{package} was used for the BOM's DIP.",
                              "Check the part's rows (300 or 600 mil) on the datasheet and that it has no lead-form "
                              "option such as gull-wing leads.",
                              [r"standard land: KiCad's (?P<package>\S+) \(.*\); .*\. Check the part's rows"]),
-    "datasheet.maker_land_kept_standard": ("The datasheet prints the maker's own land, but {why}, so the checked standard land "
+    "datasheet.maker_land_kept_standard": ("The datasheet prints the maker's own land pattern, but {why}, so the checked standard footprint "
                                            "{package} was used.",
                                            "Nothing to do unless you want the maker's pads: compare the footprint with the "
-                                           "datasheet's land drawing.",
+                                           "datasheet's land pattern.",
                                            [r"maker land: the datasheet prints its own land, but (?P<why>.+); the standard land (?P<package>\S+) is used"]),
-    "datasheet.maker_land_waiting": ("The datasheet prints the maker's own land. It replaces the standard land {package} once "
-                                     "a second read of the land drawing agrees with it pad by pad; that read is still owed.",
+    "datasheet.maker_land_waiting": ("The datasheet prints the maker's own land pattern. It replaces the standard footprint {package} "
+                                     "once a second read of it agrees pad by pad; that read is still owed.",
                                      "Have your assistant answer the request named here, then run again: {why}.",
                                      [r"maker land: (?P<why>.+); the maker's land replaces the standard land (?P<package>\S+) when that read agrees"]),
     "datasheet.maker_land_pins": ("A second read of the datasheet disagrees with the symbol's pins ({said}), so the part is "
-                                  "held and the standard land stays.",
+                                  "held and the standard footprint stays.",
                                   "Check the symbol's pins against the datasheet's pin table, then release it anyway if "
                                   "they match.",
                                   [r"maker land: a second read of the datasheet disagrees on the pins \((?P<said>.+)\): check the symbol"]),
@@ -534,23 +618,23 @@ CODES = {
                                  "they match. A read through an API key is checked independently.",
                                  [r"datasheet: a person compares this read with the PDF \(your assistant read it, so its own "
                                   r"review is not an independent check\)"]),
-    "datasheet.joined_land": ("The maker's land joins pins {pins} into one pad, so that pad was built instead of the standard "
+    "datasheet.joined_land": ("The maker's land pattern joins pins {pins} into one pad, so that pad was built instead of the standard "
                               "package's separate pads, and the symbol has one pin for it.",
-                              "Check on the datasheet's land drawing that those pins share the pad.",
+                              "Check on the datasheet's land pattern that those pins share the pad.",
                               [r"joined_pins: pins (?P<pins>[\w.+-]+(?:,[\w.+-]+)*) and the exposed pad are one pad"]),
     "datasheet.sides_unlike_standard": ("The datasheet's pin figure puts the pins on the sides differently from the standard "
-                                        "package {package}, so its land would put pads where the part has none.",
+                                        "package {package}, so that footprint would have pads where the part has none.",
                                         "Check the pins on each side against the datasheet's pin figure.",
                                         [r"pin sides: the read's pins per side differ from the standard package (?P<package>\S+?)'s rows"]),
-    "datasheet.tab_joined": ("The datasheet numbers the tab {tab}, on pin {lead}'s net. The checked land numbers the tab {lead}, so "
+    "datasheet.tab_joined": ("The datasheet numbers the tab {tab}, on pin {lead}'s net. The checked footprint numbers the tab {lead}, so "
                              "the symbol has no pin {tab}.",
                              "Check in the datasheet's pin table that the tab and pin {lead} are the same connection.",
                              [r"tab: the datasheet numbers the tab (?P<tab>\S+), on pin (?P<lead>\S+)'s net"]),
-    "datasheet.tab_cut_lead": ("The datasheet numbers the tab {tab} and lead {lead} is cut (N.C.). The checked land numbers the "
+    "datasheet.tab_cut_lead": ("The datasheet numbers the tab {tab} and lead {lead} is cut (N.C.). The checked footprint numbers the "
                                "tab {lead}, so the tab pad was numbered {tab}, as the datasheet does.",
                                "Check in the datasheet's pin table that pin {lead} is N.C. and the tab is pin {tab}.",
                                [r"tab: the datasheet numbers the tab (?P<tab>\S+), and lead (?P<lead>\S+) is cut"]),
-    "datasheet.tab_cut_pin": ("Pin {pin} of the datasheet's pin table is N.C. on a cut lead, which has no pad on the land, so "
+    "datasheet.tab_cut_pin": ("Pin {pin} of the datasheet's pin table is N.C. on a cut lead, which has no pad on the footprint, so "
                               "it was left out of the symbol, as KiCad's symbol does.",
                               "Check in the datasheet that pin {pin} is a cut lead and not connected.",
                               [r"symbol: pin (?P<pin>\S+) \(N\.C\., the cut lead\) left out"]),
@@ -595,7 +679,7 @@ CODES = {
     "librarian.lcsc_mismatch": ("The BOM's LCSC number {lcsc} is the {got}, not the {mpn}.",
                                 "Fix the LCSC number on the BOM line.",
                                 [r"LCSC (?P<lcsc>\S+) is (?P<got>\S+), not (?P<mpn>[^\s:;,]+)"]),
-    "librarian.footprint_guess": ("The footprint {fp} was chosen by {how}, not taken from the datasheet.",
+    "librarian.footprint_guess": ("The footprint {fp} was chosen by its name, not from the datasheet: {how}.",
                                   "Compare it with the land pattern in the datasheet, then release it anyway if it matches.",
                                   [r"^(?:verify: )?footprint (?P<fp>\S+) chosen by (?P<how>.+?): compare"]),
     "librarian.assistant_pick": ("Your assistant picked the {kind} {source}; no person has looked at it yet.",
@@ -603,7 +687,7 @@ CODES = {
                                  "{kind}.",
                                  [r"^(?:verify: )?your assistant picked the (?P<kind>symbol|footprint) (?P<source>.+), "
                                   r"no person has: compare"]),
-    "librarian.other_makers_land": ("The footprint {fp} is the one KiCad drew for {theirs}'s part of this number; {rest}",
+    "librarian.other_makers_land": ("The footprint {fp} is the one KiCad drew for {theirs}'s part of this number; {rest}.",
                                     "Check the package in this maker's datasheet is {fp}, then release it anyway if it is.",
                                     [r"^(?:verify: )?footprint (?P<fp>\S+): KiCad's symbol is (?P<theirs>.+?)'s part[;,] "
                                      r"(?P<rest>.+?): compare with the datasheet"]),
@@ -613,7 +697,13 @@ CODES = {
                                     [r"^(?:verify: )?footprint (?P<fp>\S+): KiCad draws (?P<sym>\S+) and its whole series "
                                      r"on this one land; makers put such diodes in SMA, SMB or SMC packages, and "
                                      r"(?P<rest>.+?): compare with the datasheet"]),
-    "librarian.symbol_match": ("The symbol {sym} was matched by {how}.",
+    "librarian.other_series_land": ("The footprint {fp} is made for the {series} series, and {mpn} is not of that "
+                                    "series.",
+                                    "Compare it with the land pattern in the datasheet, then release it anyway if it "
+                                    "matches.",
+                                    [r"^(?:verify: )?footprint: the land built is (?P<fp>\S+), made for the (?P<series>.+?) "
+                                     r"series, but the part number (?P<mpn>.+?) is not of that series"]),
+    "librarian.symbol_match": ("The symbol {sym} {how}.",
                                "Check its pin names and numbers against the datasheet, then release it anyway if they match.",
                                [r"^(?:verify: )?symbol (?P<sym>\S+) matched by (?P<how>.+)"]),
     "librarian.symbol_pins": ("KiCad's symbol {sym} does not match the maker's pin table on page {page} of the datasheet: "
@@ -640,20 +730,17 @@ CODES = {
                                r"error stopped its checks \((?P<error>[^)]+)\)"]),
     "librarian.family_pinout": ("The pinout of {sym} comes from the {mpn} family table, not from this part's datasheet.",
                                 "Check pins 1-3 against the datasheet, then release it anyway if they match.",
-                                [r"symbol pinout (?P<sym>\S+) from the (?P<mpn>\S+) family table"]),
+                                [r"symbol pinout (?P<sym>\S+) from the (?P<mpn>.+?) family table"]),
     "librarian.value_two_ways": ("The value {value} reads two ways: {first} with a decimal comma, {second} with a thousands comma.",
                                  "Write the value without the comma on the BOM line, or release it anyway if the part is right.",
                                  [r"^(?:verify: )?value (?P<value>.+?) reads two ways: (?P<first>.+?) or (?P<second>.+?)"
                                   r"(?:; write it without the comma| \(a decimal or a thousands comma\))"]),
-    # the shared store, removed on 2026-12-15 (legacy_store.holds; and any note an older ecadlib wrote about it)
-    "store.removed": ("This part came from the shared store of checked parts, or was released because a store record "
-                      "agreed with it, and ecadlib no longer has the store, so nobody can tell whether that record was "
-                      "withdrawn.",
-                      "Build the part again (`ecadlib librarian BOM --refresh PART`), or check it against the datasheet "
-                      "and release it yourself.",
-                      [r"^(?:verify: )?(?:this part (?:came from the shared store|was released because a shared store "
-                       r"record agreed with it)|shared store\b|footprint: the BOM names \S+(?: \(\d+ pins\))? but the "
-                       r"shared store's record)"]),
+    "bom.one_of_lines": ("{line} no part number, and {detail}.", "Correct the BOM line, then run again.",
+                         [r"^verify: BOM line (?P<refs>.+?) is one of \d+ lines with no part number built as one part .+?, "
+                          r"and (?P<detail>.+?)\.?$"]),
+    "bom.fix_line": ("{line} to be corrected: {detail}.", "Correct the BOM line, then run again.",
+                     [_LINE + r": (?P<detail>.+?)\.?$", r"^verify: (?P<detail>BOM lines? .+?|.+; (?:fix the BOM|write it "
+                      r"in the description).*?)\.?$"]),
     # any other `verify` note, after the specific ones above (some of them come as verify notes too)
     "verify.other": ("A person has to check this part first: {detail}.", "Check it, then release it anyway if it is right.",
                      [r"^verify: (?P<detail>.+)"]),
@@ -723,6 +810,61 @@ TRIED = {"files.no_symbol": ("There is no symbol for this part yet: the datashee
                                 "Fix what held the datasheet read (above), or pick a footprint from the candidates.")}
 
 
+# files.no_symbol / files.no_footprint / fields.no_description with their cause, when the part's other reasons or its plan
+# item know it (explain_all): most parts without a symbol have no part number to look one up with (audit 2026-12-21, U9)
+NO_NUMBER = ("fields.no_part_number", "bom.unread_column", "bom.word_unread", "bom.not_plain_chip")
+NO_NUMBER_RAW = ("fields: Manufacturer Part Number is empty", "fields: MPN is empty")
+_NAME_IT = "write a standard package (SOT-23, SOIC-8, 0603) or KiCad's name of the footprint on the BOM line"
+ROOT = ("bom.header_one_cell", "bom.row_shifted", "bom.unread_column")     # said first: the others may follow from them
+CHIP_ROOT = ("fields.no_value", "fields.fix_value")     # and these of a resistor, capacitor or inductor: with its value it
+#                                                         needs neither a part number nor a description
+ONE_LINE = ("bom.unread_column", "bom.word_unread", "bom.not_plain_chip", "bom.one_of_lines", "bom.fix_line")   # each is
+#                                                                                 written once per BOM line (explain_all)
+BECAUSE = {"files.no_symbol": ("There is no symbol yet: without a part number there is nothing to look one up with.",
+                               "Add the part number to the BOM line, then run again; or pick a symbol yourself."),
+           "fields.no_description": ("The description is empty: without a part number none can be looked up.",
+                                     "Add the part number to the BOM line, then run again; or type a description there."),
+           "bom.unread_column": ("{line} no part number and no value, but {its} column {col} holds {cell}. ecadlib does not read "
+                                 "that column.",
+                                 "If that column holds your values, rename it to Value[ (or put value = {named} under "
+                                 "bom.columns in ecadlib.toml)]. If it holds part numbers, rename it to MPN. Then run again."),
+           "files.no_footprint": ("There is no footprint yet: the BOM line names none that ecadlib knows.",
+                                  f"W{_NAME_IT[1:]}, then run again; or pick a footprint yourself."),
+           "footprint named": ("There is no footprint yet: ecadlib does not know {fp}, the one the BOM line names.",
+                               f"W{_NAME_IT[1:]}, then run again; or pick a footprint yourself."),
+           "footprint of a library": ("There is no footprint yet: {fp}, the one the BOM line names, is in no library "
+                                      "ecadlib searched.",
+                                      "If the library is your own, name its folder on the setup page (`ecadlib setup`) or with "
+                                      f"--lib. If not, {_NAME_IT}. Then run again; or pick a footprint yourself."),
+           "footprint of a package": ("There is no footprint yet: the BOM line says {fp}, but that alone does not tell "
+                                      "ecadlib which footprint this part needs.",
+                                      "Say on the BOM line what the part is (its value or its part number), then run again; "
+                                      "or pick a footprint yourself."),
+           "fields.no_value": ("The Value on the BOM line is {value}, which says no value.",
+                               "Write the value there, then run again.")}
+# a missing symbol or footprint of a part that has a number: how its datasheet gets read, by what the run noted on it
+# (librarian.tried); the first that fits
+HOW_TO_READ = (("datasheet: no datasheet URL known", "Add a link to its datasheet in a BOM column named Datasheet and run again, "
+                "so that ecadlib can {make} one from it"),
+               ("needs datasheet reader (no API key)", "Set up datasheet reading (`ecadlib setup`: with an AI key, or free with an "
+                "AI assistant you already use) and run again, so that ecadlib can {make} one"),
+               ("--offline: datasheet not read", "Run again without --offline, so that ecadlib can read its datasheet and {make} one"),
+               ("waiting for your OK to read it with AI", "Press Read with AI (it shows the cost first), so that ecadlib can "
+                "{make} one from its datasheet"),
+               ("", "Have ecadlib read its datasheet and {make} one"))
+# the same three when the BOM line has a distributor's order number: the part search is asked by it, so it gave nothing
+BY_ORDER = {"fields.no_part_number": ("There is no manufacturer part number, and none was found by the order number (LCSC, "
+                                      "DigiKey, Mouser) on the BOM line.",
+                                      "Check the order number and run again (the part search may not have answered), or add the "
+                                      "maker's part number to the BOM line in a column named MPN."),
+            "files.no_symbol": ("There is no symbol yet: nothing was found by the order number on the BOM line.",
+                                "Check the order number and run again, or add the part number to the BOM line; or pick a "
+                                "symbol yourself."),
+            "fields.no_description": ("The description is empty: nothing was found by the order number on the BOM line.",
+                                      "Check the order number and run again, or add the part number to the BOM line; or type a "
+                                      "description there.")}
+
+
 def held(code, **values):
     """Reason code + values -> (text, fix). Unknown code: KeyError (every code needs a table entry)."""
     text, fix, _ = CODES[code]
@@ -730,7 +872,74 @@ def held(code, **values):
     return fill(text, values), fill(fix, values)
 
 
+def _one_by_one(text):
+    """The designators of a BOM line one by one ("C1,C4" -> C1, C4); words that are no list of them stay whole."""
+    refs = [r for r in re.split(r"[\s,;]+", str(text or "")) if r]
+    return refs if all(re.fullmatch(r"[A-Za-z_]+\d\S*", r) for r in refs) else [str(text).strip()]
+
+
+def _refs(text):
+    """The designators of a BOM line (or of two, "C1 C2 and C7"), short enough to find it by: "C1, C2, C3 (and 43 more)";
+    '' for a line that has none ("?")."""
+    out = []
+    for line in str(text or "").split(" and "):
+        refs = _one_by_one(line)
+        line = f"{', '.join(refs[:3])} (and {len(refs) - 3} more)" if len(refs) > 4 else ", ".join(refs)
+        out.append(line if len(line) <= 60 else line[:57].rstrip() + "...")
+    return "" if set(out) <= {"", "?"} else " and ".join(out)
+
+
+def _bom_line(code, v):
+    """The words of a BOM line's hold (bom.*): short designators, the first two differences, whole phrases for the cases.
+    lines: how many BOM lines are held for it (explain_all says it once for all of them)."""
+    v["refs"] = _refs(v.get("refs"))
+    many = v.get("lines", 1) > 1
+    v["line"] = f"The BOM line{'s' if many else ''}{' ' * bool(v['refs'])}{v['refs']} {'have' if many else 'has'}"
+    v["its"] = "their" if many else "its"
+    if code in ("bom.described_differently", "bom.lines_differ"):
+        said = str(v.get("differ") or v.get("cells") or v.get("lands") or "?").replace("Supplier Part Number 1 '", "order number '")
+        two = re.findall(r"([^;'\"]*)(" + _CELL + r") vs (" + _CELL + r")", said)
+        if two:
+            said = " and ".join(f"{k.strip()} {a} vs {b}".strip() for k, a, b in two[:2]) + (" and more" if len(two) > 2 else "")
+        v["differ"] = said if code == "bom.described_differently" else (
+            f"they name two footprints, {said}" if v.get("lands") else f"the lines differ in {said}")
+    elif code == "bom.word_unread":
+        whole = v.get("where") == "Value" and v.get("word") == v.get("cell")      # (an empty Value is held too)
+        v["out"] = v.get("word") if v.get("out") and not whole else None
+        v["value"] = {"resistor": "10k", "capacitor": "100nF", "inductor": "10uH"}.get(v.get("kind")) if whole else None
+    elif code == "bom.unread_column":
+        v["named"], v["col"] = ("", "without a name") if v.get("col") == "''" else (v.get("col"),) * 2
+    elif code == "bom.not_plain_chip":
+        why = re.sub(r" \(another symbol, such as [^)]*\)", "", str(v.get("why") or "?"))
+        why = re.sub(r"^(the BOM line says " + _CELL + r") \(.*\): a capacitor with a \+ side.*", r"\1, so it has a + side", why)
+        v["why"] = re.sub(r"^the BOM line's ", "its ", re.sub(r"^the BOM line says ", "it says ", why))
+
+
+def _match_words(code, how):
+    """How a KiCad symbol or footprint was found, as librarian writes it -> the same in plain words."""
+    also = re.search(r"but the MPN also fits (?P<other>\S+), whose pinout differs", how)
+    end = re.search(r"suffix (?P<end>'[^']*')", how)
+    if code == "librarian.symbol_match":
+        return (f"fits this part number, but so does {also['other']}, which has other pins" if also else
+                f"was found by the start of the part number. The ending {end['end']} is not in its name and can mean "
+                "other pins" if end else "covers several versions of this part" if "x wildcards" in how else f"was matched by {how}")
+    short = re.match(r"shortest KiCad name starting with '(?:[^':]*:)?(?P<said>[^']*)'", how)      # (not the BOM's library)
+    named = re.match(r"footprint named after (?P<what>.+)", how)
+    return (f"it is the shortest KiCad name that starts with '{short['said']}'" if short else
+            f"KiCad named it after {named['what'].replace('the MPN', 'the part number')}" if named else f"it was found by {how}")
+
+
 def _derive(code, v):
+    if code.startswith("bom."):
+        _bom_line(code, v)
+    elif code in ("librarian.symbol_match", "librarian.footprint_guess"):
+        v["how"] = _match_words(code, str(v.get("how") or "name"))
+    elif code == "fields.fix_value":
+        v["do"] = str(v.get("do") or "?")[:1].upper() + str(v.get("do") or "?")[1:]
+        v["chip"] = "a plain chip with a value needs no part number" if v["do"].startswith("Write the value") else ""
+    elif code == "fields.bad_name":
+        v["chars"] = f"the character{'s' if len(str(v['bad'])) > 3 else ''} {v['bad']} in it" if v.get("bad") else \
+            "a line break or a tab in it"
     if code == "crosscheck.disagree":
         if v.get("detail") and not v.get("field"):
             v.update(_crosscheck_detail(v["detail"]))
@@ -753,6 +962,15 @@ def _derive(code, v):
         v["folder_note"] = v["folder_note"].replace("[datasheet] ", "datasheet ")
     elif code in ("files.datasheet_refused", "files.datasheet_not_pdf"):
         _refused_advice(code, v)
+    elif code == "footprint.bom_disagrees":      # "X is a 1206 F but the footprint is 0603 (0603)"
+        what = re.sub(r" is a (\d+) \w+ but ", r" is a \1 part, but ", str(v.get("what") or "?"))
+        v["what"] = re.sub(r"(\S+) \(\1\)$", r"\1", what).replace(" chip land", " chip footprint")
+    elif code == "footprint.not_in_altium":      # "B.Cu x2, Edge.Cuts x11"
+        v["lost"] = re.sub(r"(?:(\w+) on )?([\w.]+) x(\d+)", lambda m: f"{m[3]} {m[1] or 'shape'}{'s' * (m[3] != '1')} on "
+                           f"{m[2]}{ {'B.Cu': ' (the bottom copper)', 'Edge.Cuts': ' (the board outline)'}.get(m[2], '')}",
+                           str(v.get("lost") or "?"))
+    elif code == "librarian.other_makers_land":
+        v["rest"] = str(v.get("rest") or "?").removesuffix(" (no case text confirms it)")
     elif code == "other":
         v["detail"] = str(v.get("detail") or "").rstrip(".") + "."
     return v
@@ -799,9 +1017,8 @@ def _crosscheck_detail(detail):
     return v
 
 
-def explain(reason):
-    """A raw reason string (plan.json hold_reasons, librarian review lines, verify notes) -> {code, text, fix, note,
-    raw}. Never raises; unmatched text gets code "other" and is shown as written (cleaned)."""
+def _read(reason):
+    """A raw reason string -> its code, the values its pattern finds, the note, the raw string."""
     raw = str(reason or "").strip()
     note = ""
     m = OVERRIDE.search(raw)
@@ -811,22 +1028,103 @@ def explain(reason):
     for code, rx in _COMPILED:
         hit = rx.search(body)
         if hit:
-            values = {k: v for k, v in hit.groupdict().items() if v is not None}
-            text, fix = held(code, **values)
-            return {"code": code, "text": clean(text), "fix": fix, "note": note, "raw": raw}
-    detail = re.sub(r"^[a-z0-9_]+: ", "", body)
-    text, fix = held("other", detail=clean(detail))
-    return {"code": "other", "text": text, "fix": fix, "note": note, "raw": raw}
+            return code, {k: v for k, v in hit.groupdict().items() if v is not None}, note, raw
+    return "other", {"detail": clean(re.sub(r"^[a-z0-9_]+: ", "", body))}, note, raw
 
 
-def explain_all(reasons):
-    """Several raw reasons -> explained, one per distinct sentence (same text + fix only once)."""
+def _said(code, values, note, raw):
+    text, fix = held(code, **values)
+    return {"code": code, "text": clean(text), "fix": fix, "note": note, "raw": raw}
+
+
+def explain(reason):
+    """A raw reason string (plan.json hold_reasons, librarian review lines, verify notes) -> {code, text, fix, note,
+    raw}. Never raises; unmatched text gets code "other" and is shown as written (cleaned)."""
+    return _said(*_read(reason))
+
+
+def _bom_footprint(item):
+    """The footprint name the item's BOM line gives and no source knows ('' when it gives none), as the librarian noted
+    it; None when the item does not say."""
+    for t in ((item or {}).get("librarian") or {}).get("tried") or []:
+        m = re.match(r"kicad: no footprint for (?P<fp>" + _CELL + r")", str(t))
+        if m:
+            fp = m["fp"][1:-1].strip()
+            return "" if fp == str(item.get("name") or "").strip() else fp
+    return None
+
+
+def _field(item, name):
+    """A plan item's parameter, '' when it has none."""
+    return next((str(p.get("value") or "").strip() for p in (item or {}).get("parameters") or []
+                 if isinstance(p, dict) and p.get("name") == name), "")
+
+
+def _how_to_read(item, make):
+    tried = " ".join(str(t) for t in ((item or {}).get("librarian") or {}).get("tried") or [])
+    return next(how for said, how in HOW_TO_READ if said in tried).replace("{make}", make)
+
+
+def _package_name(text):
+    """Is this footprint text a package's name ecadlib reads (0603, SOT223, SO8)?"""
+    from . import stdparts as SP
+    return bool(SP.chip_size(text) or any(SP.named_package(text)) or any(SP.ic_package(text, defaults=False)))
+
+
+def _because(e, v, bare, item):
+    """An explained reason (v: its values) with the cause that the part's other reasons (bare: it has no part number) or
+    its plan item know (BECAUSE, BY_ORDER)."""
+    code, values = e["code"], {}
+    if code in BY_ORDER and bare and _field(item, "Supplier Part Number 1"):                      # (LCSC C129366)
+        return dict(e, text=BY_ORDER[code][0], fix=BY_ORDER[code][1])
+    if code == "librarian.bom_vs_symbol_footprint":           # which of the two the part has now
+        fp = str(((item or {}).get("source") or {}).get("footprint") or "").split(":", 1)[-1]
+        return _said(code, {**v, "used": "the symbol's" if fp == v["sym"] else fp}, e["note"], e["raw"])
+    how = _how_to_read(item, "draw" if code == "files.no_symbol" else "build")
+    if code == "files.no_symbol" and not bare:
+        return dict(e, fix=how + ", or pick a symbol yourself.")
+    if code == "files.no_footprint":
+        fp = _bom_footprint(item)
+        if fp is None:
+            return e if bare else dict(e, fix=how + ", or pick a footprint yourself.")
+        if fp:
+            code, values = ("footprint of a library" if ":" in fp else "footprint of a package" if _package_name(fp) else
+                            "footprint named"), {"fp": repr(fp)}
+    elif code == "bom.unread_column" and "Value" in ((item or {}).get("cleared") or ()):       # (the line has no Value)
+        values = _derive(code, dict(v))
+    elif code == "fields.no_value" and _field(item, "Value"):       # (TBD: the placed part does not show it)
+        values = {"value": repr(_field(item, "Value"))}
+    elif code not in ("files.no_symbol", "fields.no_description") or not bare:
+        return e
+    text, fix = BECAUSE[code]
+    if e["code"] == "files.no_footprint" and not bare:      # it has a part number
+        fix = f"{how}, or pick a footprint yourself." if code == "footprint of a package" else f"{fix} Or {how[0].lower()}{how[1:]}."
+    return dict(e, text=clean(fill(text, values)), fix=fill(fix, values))
+
+
+def explain_all(reasons, item=None):
+    """Several raw reasons -> explained, one per distinct sentence: the same said of several BOM lines is one, with all
+    their designators. item: the plan item they are of, for a cause it knows (_because)."""
+    got, lines = {}, {}
+    for code, v, note, raw in map(_read, reasons or []):
+        key = (note, *held(code, **{**v, "refs": ""})) if code in ONE_LINE else raw         # (the sentence without its line)
+        got.setdefault(key, (code, v, note, raw))
+        lines.setdefault(key, {})[v.get("refs", "")] = _one_by_one(v.get("refs", "").strip("?"))
+    for key, refs in lines.items():
+        if len(refs) > 1:
+            got[key][1].update(lines=len(refs) - ("" in refs), refs=", ".join(dict.fromkeys(sum(refs.values(), []))))
     out, seen = [], set()
-    for r in reasons or []:
-        e = explain(r)
+    bare = any(code in NO_NUMBER or raw.startswith(NO_NUMBER_RAW) for code, _, _, raw in got.values())
+    for code, v, note, raw in got.values():
+        e = _because(_said(code, v, note, raw), v, bare, item)
         if (e["text"], e["fix"]) not in seen:
             seen.add((e["text"], e["fix"]))
             out.append(e)
+    chip = str((item or {}).get("folder") or "").rsplit("/", 1)[-1] in ("Resistors", "Capacitors", "Inductors")
+    root = ROOT + CHIP_ROOT * chip
+    out.sort(key=lambda e: e["code"] not in root)
+    if len(out) > 1 and out[0]["code"] in root:
+        out[0]["fix"] += " Do this first: it may settle the other reasons too."
     return out
 
 

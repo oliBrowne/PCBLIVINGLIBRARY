@@ -23,7 +23,7 @@ Altium menu use it without change; a pasted NEXAR_TOKEN still works when there i
 import argparse, base64, getpass, hashlib, json, secrets, socket, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import userconfig as UC
+from . import keyhosts as KH, userconfig as UC
 
 AUTH_URL = "https://identity.nexar.com/connect/authorize"
 TOKEN_URL = "https://identity.nexar.com/connect/token"
@@ -72,7 +72,7 @@ def authorize_url(client_id, redirect, state, challenge):
 
 def _post(url, data, timeout=15):
     import requests
-    return requests.post(url, data=data, timeout=timeout)
+    return KH.send(requests.post, url, data=data, timeout=timeout)
 
 
 def _token_request(form, post=None):
@@ -86,7 +86,7 @@ def _token_request(form, post=None):
     except ValueError:
         body = {}
     if not r.ok or not body.get("access_token"):
-        why = body.get("error") or f"HTTP {r.status_code}"
+        why = body.get("error") or KH.redirected(r) or f"HTTP {r.status_code}"
         if body.get("error_description"):
             why += f": {body['error_description']}"
         raise SigninError(f"Nexar refused the token request ({why})")

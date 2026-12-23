@@ -99,7 +99,7 @@ def argv_w(cmdline):
 
 def cmd_s_c(cmdline):
     """What `cmd.exe /s /c <rest>` executes: the rest with its first and last quote removed (cmd /? rule with /s)."""
-    m = re.match(r'(?i)^cmd\.exe /s /c (.*)$', cmdline)
+    m = re.match(r'(?i)^(?:%SystemRoot%\\System32\\)?cmd\.exe /s /c (.*)$', cmdline)
     assert m, cmdline
     rest = m.group(1)
     assert rest.startswith('"') and rest.endswith('"'), rest
@@ -404,7 +404,7 @@ def test_command_lines_survive_spaces_and_windows_separators():
         assert argv_w(cmd_s_c(line)) == [here + AM.RUN_CMD, job]
     # ecadlib_run.vbs builds exactly vbs_line(): q = Chr(34), the same concatenation
     vbs = AM.run_vbs_text()
-    assert 'line = "cmd.exe /s /c " & q & q & WScript.Arguments(0) & q & " " & q & WScript.Arguments(1) & q & q' in vbs
+    assert 'line = "%SystemRoot%\\System32\\cmd.exe /s /c " & q & q & WScript.Arguments(0) & q & " " & q & WScript.Arguments(1) & q & q' in vbs
     assert 'CreateObject("WScript.Shell").Run line, 0, True' in vbs        # window style 0 (hidden), wait = True
     # why the job folder must not end with a backslash: \" escapes the closing quote
     assert argv_w(f'x "{job}\\" y') != ["x", job + "\\", "y"]
@@ -486,7 +486,8 @@ def test_add_part_held_says_why_and_publishes_nothing():
     r = AM.run_job(_job(menu, {"action": "add-part", "mpn": "NE555DR", "manufacturer": "Texas Instruments"}))
     assert r["status"] == "held" and r["install"] == "" and r["build"] == "", r
     assert r["message"].startswith("NE555DR is held") and "There is no symbol for this part yet." in r["message"], r
-    assert "review queue" in r["fix"] and "release it anyway" in r["fix"] and "plan.json" not in r["message"] + r["fix"]
+    assert "review queue" in r["fix"] and "plan.json" not in r["message"] + r["fix"]
+    assert "pick a symbol or footprint." in r["fix"] and "release it" not in r["fix"], r     # (without a symbol it cannot be)
     assert not cfg["library"].exists() or not list(cfg["library"].glob("*.DbLib"))
     for bad in ("", "  ", "x;del *", "A" * 90):
         r = AM.run_job(_job(menu, {"action": "add-part", "mpn": bad}))

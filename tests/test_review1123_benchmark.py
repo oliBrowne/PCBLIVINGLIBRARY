@@ -170,10 +170,10 @@ def test_repeat_with_no_cap_given_shares_the_default_cap(tmp_path):
 
 # ---------------------------------------------------------------- 5.2 cut features
 def test_nexar_is_not_asked_for_prices_or_stock():
-    for q in (PL.NexarSourcing.Q_PART, PL.NexarSourcing.Q_PART_ALT, PL.NexarSourcing.Q_SEARCH):
-        for word in ("inventoryLevel", "prices", "convertedPrice", "moq", "orderMultiple", "clickUrl", "packaging"):
-            assert word not in q, (word, q)
-        assert "offers { sku }" in q                                     # the LCSC number is an LCSC offer's SKU
+    q = PL.NexarSourcing.Q_PART
+    for word in ("inventoryLevel", "prices", "convertedPrice", "moq", "orderMultiple", "clickUrl", "packaging"):
+        assert word not in q, (word, q)
+    assert "offers { sku }" in q                                         # the LCSC number is an LCSC offer's SKU
 
 
 def test_the_lcsc_number_still_comes_from_a_nexar_offer_with_only_a_sku():

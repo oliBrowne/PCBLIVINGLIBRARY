@@ -18,7 +18,7 @@ On Linux a connection from another account's program is refused before any key i
 link the launcher hands the browser can be seen in the process list for a moment). Nothing here is ever printed or
 logged, except the link `ecadlib ui --no-browser` prints on a terminal for the person to open (there is no other
 way to hand it over, e.g. through an SSH port forward)."""
-import contextlib, json, os, secrets, socket, struct, sys, threading, time
+import contextlib, hmac, json, os, secrets, socket, sys, threading, time
 from pathlib import Path
 
 from .. import userconfig as UC
@@ -174,10 +174,11 @@ def publish(port, access, workspace=None):
 
 def unpublish(port, access):
     """Remove the run file when it is still this run's."""
+    from ..fsutil import unlink
     with contextlib.suppress(OSError, ValueError):
         f = run_file(port)
         if _same(json.loads(f.read_text(encoding="utf-8")).get("key") or "", access.key):
-            f.unlink()
+            unlink(f)                              # (Windows deletes nothing that the Altium menu reads at that moment)
 
 
 def key_for(port):
@@ -190,6 +191,7 @@ def key_for(port):
 
 
 HEADER = "X-Ecadlib-Key"                       # carries a session key (the page) or the run's key (this user's programs)
+ASK, PROOF = "X-Ecadlib-Ask", "X-Ecadlib-Proof"   # who holds the port, asked before the key is sent there (proof)
 STORE = "ecadlib_key"                          # the name the page keeps its session key under (sessionStorage)
 
 
@@ -198,6 +200,12 @@ def header_for(port):
     this user runs no ecadlib on the port."""
     key = key_for(port)
     return {HEADER: key} if key else {}
+
+
+def proof(key, ask):
+    """What only the run that has `key` can answer to `ask`, a random text: the key file of a page that ended with the
+    session stays behind, and another program may hold its port by now."""
+    return hmac.new(str(key).encode(), str(ask).encode("utf-8", "replace"), "sha256").hexdigest()
 
 
 def _proc_addr(ip, port):

@@ -9,7 +9,7 @@ Held parts stay out of the library until they are fixed or released anyway.
 ### B
 
 - There is no symbol for this part yet.  
-  **Next:** Pick a symbol from the candidates, or let the datasheet reader draw one.
+  **Next:** Have ecadlib read its datasheet and draw one, or pick a symbol yourself.
 - The pads are numbered clockwise; KiCad and IPC number them counter-clockwise.  
   **Next:** Number the pads counter-clockwise from pin 1 (seen from the top), or pick another footprint.
 - There is no 3D height (no 3D model and no height value).  

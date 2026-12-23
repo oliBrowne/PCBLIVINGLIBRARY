@@ -6,7 +6,7 @@
 auto: temperature 0 (and a fixed seed on OpenAI-compatible servers, which most of them honour) for models that accept
 a temperature; nothing for models that reject it. Rejected (claude-api skill, Thinking & Effort table, 2026-10): every
 Claude model from Opus 4.7 / Sonnet 5 / Haiku 5.5 on (temperature removed or only the default accepted: a 400
-otherwise), OpenAI's reasoning models (gpt-5*, o1/o3/o4) and DeepSeek's reasoner. So a request to the default model
+otherwise), OpenAI's reasoning models (gpt-5* and later, o1/o3/o4) and DeepSeek's reasoner. So a request to the default model
 (Claude Opus 5.5) is byte-identical with and without this setting; older Claude models (Opus/Sonnet 4.5-4.6,
 Haiku 4.5) get temperature 0. [ai.profiles."<model>"] sampling = true | false overrides the table for one model.
 off: never send a sampling parameter. A number: that temperature, where the model takes one.
@@ -18,7 +18,7 @@ import re
 
 SEED = 7351
 # a dated snapshot id (claude-haiku-4-5-20251001) is its alias
-REJECTS = re.compile(r"claude-(?!((opus|sonnet)-4-[56]|haiku-4-5)(-\d{8})?$).*|gpt-5.*|o[134](-.*)?|.*reasoner.*")
+REJECTS = re.compile(r"claude-(?!((opus|sonnet)-4-[56]|haiku-4-5)(-\d{8})?$).*|gpt-[5-9].*|o[134](-.*)?|.*reasoner.*")
 
 
 def takes_sampling(model, prof=None):

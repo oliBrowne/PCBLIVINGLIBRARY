@@ -104,7 +104,6 @@ NOT_LIBRARY_WRITERS = {
     "ecadlib.altium_native": "Altium's own rebuild of files ecadlib already wrote (same content, Altium's bytes)",
     "ecadlib.easy_setup": "setup copies",
     "ecadlib.firstrun": "the demo folder",
-    "ecadlib.agent": "copies of pictures for the review queue",
     "ecadlib.migrate": "backups of files it upgrades",
     "ecadlib.parity": "survey work folder",
     "ecadlib.rebuild": "rebuild --check copies the library to a temporary folder (in-place rebuild runs the librarian)",
@@ -834,16 +833,12 @@ class Guard:
         kept = {}
         for p in sorted(drift):
             f = Path(p)
-            if f.is_file():
+            if f.is_file() and LG.own_file(f, self.base):
                 rel = os.path.relpath(f, self.base).replace(os.sep, "/")
                 kept[rel] = {"path": rel, "sha256": self.ledger.put_bytes(f.read_bytes())}
         names = ", ".join(sorted({Path(p).name for p in drift}))
-        for p, sha in drift.items():           # only the side files: the library files may carry a change that settles
-            f = Path(p)
-            f.parent.mkdir(parents=True, exist_ok=True)
-            tmp = f.with_name(f.name + f".{os.getpid()}.tmp")
-            tmp.write_bytes(self.ledger.get_bytes(sha))
-            os.replace(tmp, f)
+        # only the side files: the library files may carry a change that settles
+        LG.write_back({p: self.ledger.get_bytes(sha) for p, sha in drift.items()}, self.base)
         self.ledger.append({"event": "overwritten", "part": it["name"], "by": self.who(), "writer": self.writer,
                             "base": head.get("revision"), "digest": head.get("digest"), "files": kept,
                             "reason": f"{names} differed from released revision r{head.get('revision')} (edited outside "

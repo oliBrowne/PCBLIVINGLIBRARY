@@ -32,7 +32,7 @@ off): the --win-dir folder, else the fixed C:\\ecadlib\\library placeholder, nev
 SVN (--svn): <to> is meant to be an SVN working copy; the .SVNDbLib gets SVNRepositoryURL and a LibrarySearchPath
 of <url>/SchLib;<url>/PcbLib. With --commit, and `svn` on PATH and <to> a working copy, it runs svn add / delete /
 commit for exactly the files it touched; otherwise it prints those commands."""
-import argparse, csv, io, json, os, re, shutil, subprocess, sys
+import argparse, io, json, os, re, shutil, subprocess, sys
 from pathlib import Path, PureWindowsPath
 
 from . import altium_lib as AL
@@ -172,9 +172,8 @@ def table_key(name):
 def _steps(to, rel):
     """The STEP files (paths relative to the library folder) the recipe of library <to>/<rel> names: the
     ecadlib_3d/<stem>_<k>/ files altium_native writes beside a PcbLib."""
-    d = rel.split("/")[0]
-    return {f"{d}/{s}" for s in AN.recipe_steps(Path(to) / rel)
-            if s.startswith("ecadlib_3d/") and ".." not in s.split("/")}
+    from .ledger import step_files
+    return {f"{rel.split('/')[0]}/{s}" for s in step_files(Path(to) / rel)}
 
 
 def plan_row(item, rules=None):
