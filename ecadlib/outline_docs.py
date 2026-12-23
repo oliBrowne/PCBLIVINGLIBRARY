@@ -404,8 +404,10 @@ def refs(texts, part=None, package=None, most=MAX_DOCS):
     drawn = {c for c, m, _ in out if m == "sot" and any("PACKAGE OUTLINE" in t.upper() and c in t.upper() and not r["toc"]
                                                        for t, r in zip(texts, rows))}
     out = [x for x in out if x[0] not in drawn]
-    if sum(maker == "sot" for _, maker, _ in out) > 1 or any("NEXPERIA" in (t or "").upper() for t in texts):  # one NXP outline, or it is not said which (PCA9306DP: SOT505-1
-        out = [x for x in out if x[1] != "sot"]           # is the DP's, SOT505-2 the DP1's)
+    # two NXP outlines, and it is not said which (PCA9306DP: SOT505-1 is the DP's, SOT505-2 the DP1's); Nexperia's
+    # numbers look the same and NXP's site does not have them
+    if sum(maker == "sot" for _, maker, _ in out) > 1 or any("NEXPERIA" in (t or "").upper() for t in texts):
+        out = [x for x in out if x[1] != "sot"]
     return out[:most]
 
 
