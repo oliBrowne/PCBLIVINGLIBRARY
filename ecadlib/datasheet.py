@@ -9432,7 +9432,7 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None, looks=None):
     items = json.loads(plan_f.read_text(encoding="utf-8"))
     state_f = out / "librarian_state.json"
     state = json.loads(state_f.read_text(encoding="utf-8")) if state_f.exists() else {}
-    r = L.Run(out, reader.http, None, [], ["datasheet"], reader.key, rules=rules, reader=reader)
+    r = L.Run(out, reader.http, None, [], ["datasheet"], reader.key, Path(reader.cache_dir) / "kicad_library_index.json", rules=rules, reader=reader)
     r.looks = looks
     for st in state.values():                         # files other parts own are shared, never overwritten
         for k in ("symbol", "footprint"):
