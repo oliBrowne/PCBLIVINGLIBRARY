@@ -1,6 +1,6 @@
 """What a finished land may still take from elsewhere when the look at the maker's drawing leaves one thing open (pilot of
 2026-12-23), and the planted wrong lands that must stay held. The numbers are the ones printed on the makers' sheets."""
-from ecadlib import drawing_check as DC, kicad_land_check as KL, librarian as L
+from ecadlib import drawing_check as DC, drawing_read as DR, kicad_land_check as KL, librarian as L
 from tests.fixtures_lite import lite
 from tests.test_drawing_check_1222 import H, SOIC_LAND, SOIC_LEADS, V, dim, pad, seen, soic, without
 from tests.test_kicad_land_check_1222 import SEEN, _Run, _st
@@ -159,3 +159,31 @@ def test_a_witness_of_other_pads_is_no_witness(monkeypatch):
         (run.out / "land.kicad_mod").write_text(text, encoding="utf-8")
         run.kicad_land_drawn(st, {"name": "x", "parameters": []}, {}, {})
         assert bool(st["verify"]) is held, mark
+
+
+PROSE = "This page describes how the device behaves over temperature and supply voltage in words. " * 30
+SHEET = "\nFor the most current package drawings, please see the Packaging Specification\nDimension Limits Units MILLIMETERS\n"
+
+
+def test_pages_by_the_lead_count_an_outline_name_carries():
+    """24AA02E48T-I/OT, a SOT-23-5: the 8-lead SOIC and the 6-lead SOT-23 were sent, its own first sheet with the lead span was not."""
+    def package(name):
+        return ["TOP VIEW SEATING PLANE SEE SHEET 2\n" + name + SHEET, name + SHEET + "Overall Width E 2.80 BSC\nLead Pitch e 0.95 BSC\n",
+                "RECOMMENDED LAND PATTERN\n" + name + SHEET + "Contact Pitch E 0.95 BSC\nContact Pad Width X 0.60\n"]
+    texts = [PROSE] * 10 + package("8-Lead Plastic Small Outline (SN) [SOIC]") + package("5-Lead Plastic Small Outline Transistor (OT) [SOT-23]") + \
+        package("6-Lead Plastic Small Outline Transistor (OT, OTY) [SOT-23]") + [PROSE] * 5
+    assert set(DR.pages(texts, "X", "SOT-23-5")) == {14, 15, 16} and set(DR.pages(texts, "X", "SOT-23-6")) == {17, 18, 19}
+    both = DR.pages(texts, "X", "SOT-23-8")                                                      # that size is not drawn: none is dropped
+    assert {14, 15, 16} & set(both) and {17, 18, 19} & set(both)
+
+
+def test_pages_that_say_what_the_number_orders():
+    """PTS645SM43SMTR92 LFS: the G type's and the J type's lands were sent, the page that says which one SMTR92 is was not."""
+    lands = ["SMT G Type PCB LAYOUT 9.5 6.4 " + PROSE, "SMT J Type PCB LAYOUT 6 4.5 " + PROSE]
+    key = "Ordering Number\nHow to order\nOrdering Information\nSMTR92: Surface mount G-type\nJSMTR92: Surface mount J-type"
+    texts = [PROSE] * 3 + lands + [PROSE, key, "PTS645SM43SMTR92 LFS Gull Wing 4.3 mm"] + [PROSE] * 3
+    assert DR.pages(texts, "PTS645SM43SMTR92 LFS") == [4, 5, 7, 8]
+    assert not {7, 8} & set(DR.pages(texts, "PTS645SM43SMTR92 LFS", "SOIC-8"))                    # (its package has a name to choose by)
+    one = [PROSE if t is lands[1] else t for t in texts]
+    assert not {7, 8} & set(DR.pages(one, "PTS645SM43SMTR92 LFS"))                                # (one land: nothing to choose)
+    assert len(DR.pages([lands[0]] * 9 + texts, "PTS645SM43SMTR92 LFS")) == DR.MAX_PAGES
