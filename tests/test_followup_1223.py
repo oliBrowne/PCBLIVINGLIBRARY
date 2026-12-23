@@ -122,13 +122,16 @@ def test_a_passive_described_only_as_another_part_is_held():
     """'5.1k, 0603' described as 'LDO', 'USB' or 'I2C EEPROM' came out as a plain resistor once those words said nothing (stress test 2026-12-23):
     they are left out only where the text also says what the resistor or capacitor is or does there."""
     for said, word in (("LDO", "LDO"), ("LDO regulator", "LDO"), ("USB", "USB"), ("USB-C", "USB-C"), ("I2C EEPROM", "I2C"), ("MCU", "MCU"), ("SPI flash", "SPI"), ("ADC", "ADC"),
-                       ("USB current limit switch", "USB"), ("LDO regulator, 5V output", "LDO"), ("DAC, 16 bit", "DAC"), ("CAN bus transceiver", "CAN"), ("USB ESD protection", "USB")):
+                       ("USB current limit switch", "USB"), ("LDO regulator, 5V output", "LDO"), ("DAC, 16 bit", "DAC"), ("CAN bus transceiver", "CAN"), ("USB ESD protection", "USB"),
+                       # what a chip has or is, not what a resistor does
+                       ("LDO with reset", "LDO"), ("LDO with enable", "LDO"), ("LDO with soft start", "LDO"), ("LDO with output discharge", "LDO"), ("LDO reset supervisor", "LDO"),
+                       ("MCU with reset", "MCU"), ("USB load switch", "USB"), ("USB filter", "USB"), ("I2C address expander", "I2C"), ("USB condenser microphone", "USB"), ("USB series A connector", "USB")):
         for kind in ("R", "C"):
             assert any(w.lower().startswith(word.lower()[:3]) for w in SP.unread_words(said, kind)), (kind, said, SP.unread_words(said, kind))
     for kind, said in (("C", "LDO input"), ("C", "LDO output"), ("C", "Buck input / LDO input / LDO output"), ("C", "LDO input local"), ("C", "Wejscie LDO"), ("C", "Wyj\u015bcie LDO"),
                        ("C", "MCU & Support"), ("C", "ADC settling filter"), ("C", "MCU analog/reference bulk"), ("C", "LDO caps"), ("C", "USB-C input high-frequency bypass"),
                        ("R", "Termination, ADC filter, or transceiver idle pull-up"), ("R", "MODE strap: fitted = fixed-frequency PWM (lowest noise)"), ("R", "PWM input damping"),
-                       ("R", "USB VBUS discharge"), ("R", "I2C Pullups"), ("R", "USB series termination"), ("R", "LDO feedback, top"), ("R", "I2C address"), ("R", "ADC divider"),
+                       ("R", "USB VBUS discharge"), ("R", "I2C Pullups"), ("R", "USB series termination"), ("R", "LDO feedback, top"), ("R", "I2C address"), ("R", "ADC divider"), ("R", "LDO enable"), ("R", "MCU reset"), ("R", "CAN bus terminator (optional)"),
                        ("C", "U9 VDD"), ("C", "/VCC_3V3"), ("C", "flash VCC"), ("R", "2=GND"), ("R", "1=ADC_VREF"), ("R", "2=GPIO10_R"), ("R", "USB_DP"), ("R", "USB D+"), ("R", "I2C_SDA"),
                        ("R", "150 V rating comfortably exceeds USB VBUS.")):
         assert SP.unread_words(said, kind) == [], (kind, said, SP.unread_words(said, kind))
@@ -210,6 +213,20 @@ def test_words_and_column_that_say_two_ratings_hold_a_part_without_a_number(tmp_
         assert got and got[0] == "held" and a in got[1] and b in got[1] and "part number" in got[1], (name, got, sorted(said))
     for name in ("CAP-0603-4n7", "CAP-0603-10n", "CAP-0603-22n", "CAP-0603-33n", "CAP-0603-47n", "CAP-0603-68n", "CAP-0603-1n50V", "RES-0603-22k", "CAP-0603-15n"):
         assert said[name][0] == "ready", (name, said[name])
+
+
+def test_one_rating_in_two_spellings_and_a_column_of_another_voltage_are_no_contradiction():
+    """'10uF 6V3' beside 6.3V was held: read as 6 V in one place. A test voltage, the voltage applied and the watts a resistor turns to heat are not its ratings."""
+    line = lambda value, desc="", **cells: {"value": value, "description": desc, "other_cells": " | ".join(f"{k.replace('_', ' ')}: {v}" for k, v in cells.items())}
+    for kind, x in (("C", line("10uF 6V3", Voltage="6.3V")), ("C", line("10uF/6V3", "cap 6.3V X5R")), ("C", line("10uF", "ceramic 6.3V X5R", Voltage="6V3")), ("C", line("10uF_6V3", "ceramic 6V3")),
+                    ("C", line("1nF", "1kV", Voltage="1000")), ("C", line("10uF", "16 volts", Voltage="16")), ("C", line("10uF", Voltage="16V", Test_voltage="40V")),
+                    ("C", line("10uF", Voltage="16V", Working_voltage="5V")), ("C", line("10uF", "25V", Applied="12V")), ("C", line("10uF", Voltage="25V", **{"Voltage_(applied)": "12V"})),
+                    ("R", line("10k", Power="0.1W", Dissipation="12mW")), ("R", line("10k", "1/16W", Power="0.063W")),
+                    ("R", line("10k", Voltage="3.3V", Max_Voltage="75V")), ("C", line("10uF", "16V", Voltage="5V"))):
+        assert not MD.two_ratings(x, kind), (x, MD.two_ratings(x, kind))
+    for kind, x in (("C", line("10uF 6V3", Voltage="16V")), ("C", line("10uF/6V3", "ceramic capacitor 10V")), ("C", line("1kV 1nF", "2kV ceramic")), ("C", line("10uF", "16V", Voltage_Rating="25 VDC")),
+                    ("C", line("10uF", "condensateur 16 V", Tension="25V")), ("C", line("10uF", "16V X7R", Notes="must be 25V")), ("R", line("10k", "1/10W", Max_Power="1/4W"))):
+        assert MD.two_ratings(x, kind), x
 
 
 def test_a_part_without_a_number_whose_rating_changes_is_another_part():

@@ -353,10 +353,22 @@ _NET = re.compile(r"(?i)(?<![a-z0-9])(?:vdda?|vcc|gnd|n?rst|gpio\d{0,2}|boot\d?|
 # A lone 'can' is an electrolytic's, and an LED is named beside the resistor that limits its current
 _CIRCUIT = re.compile(r"(?i)(?<![a-z0-9])(?:usb(?:[ -]?(?:type[ -]?)?c)?|i2[cs]|spi|uart|ldo|mcu|cpu|adc|dac|pwm|"
                       r"can[ -]?(?:bus|fd)|can(?= (?:term|transceiver)))(?![a-z0-9])")
-_JOB = re.compile(r"(?i)resist|r[\u00e9e]sist|widerst|ohm|[\u03a9\u2126]|capac|condens|kondens|mlcc|(?<![a-z])(?:res|caps?)(?![a-z])|\u7535[\u963b\u5bb9]|\u96fb[\u963b\u5bb9]|"
-                  r"pull|strap|terminat|divid|bias|discharg|bleed|snubb|damp|settling|bypass|de-?coupl|coupling|abblock|entkoppl|bulk|reservoir|smooth|filter|"
-                  r"(?<![a-z])(?:series|load|feedback|support|addr(?:ess)?|config\w*|reset|enable|en)(?![a-z])|soft.?start|compensat|stabil|"
+_JOB = re.compile(r"(?i)resist|r[\u00e9e]sist|widerst|ohm|[\u03a9\u2126]|capac|condensa|kondens|mlcc|(?<![a-z])(?:res|caps?)(?![a-z])|\u7535[\u963b\u5bb9]|\u96fb[\u963b\u5bb9]|"
+                  r"pull|strap|terminat|divid|bias|discharg|bleed|snubb|damp|settling|bypass|de-?coupl|coupling|abblock|entkoppl|bulk|reservoir|smooth|compensati|"
                   r"(?<![a-z])ldo[ /-]+(?:in|out)put|w[ey]j[s\u015b]cie ldo")
+# .. or names nothing but the pin it is at ('LDO enable', 'MCU reset'). A chip has these too ('LDO with reset', 'I2C address expander', 'USB load
+# switch'), so they count only when they are all that is left, and what stands behind 'with' is the chip's
+_AT_A_PIN = re.compile(r"(?i)\W*(?:(?:reset|enable|en|addr(?:ess)?|config(?:uration)?|feedback|support|series|load|input|output|in|out|top|bottom|upper|lower)(?![a-z])\W*)+")
+_ITS_FEATURES = re.compile(r"(?i)(?<![a-z])(?:with|w/|mit|avec|con|incl\w*)(?![a-z])")
+
+
+def _where_it_sits(text):
+    """The text without the nets, the bus and the chip that say where a resistor or capacitor sits; a chip that stands there by itself is left."""
+    text = _NET.sub(" ", text)
+    bare = _CIRCUIT.sub(" ", text)
+    return bare if _JOB.search(_ITS_FEATURES.split(text)[0]) or _AT_A_PIN.fullmatch(bare) else text
+
+
 # a resistor of a divider ('feedback divider top') is a plain one; a divider in one body says two values or a ratio
 _DIVIDER = re.compile(r"(?i)(?<![a-z])(?:(?:voltage |pot(?:ential)? )?sens(?:e|ing) )?(?:(?:voltage|pot(?:ential)?)[ -])?dividers?(?![a-z])")
 _TWO_IN_ONE = re.compile(r"(?i)\d\s*(?:[kmgr\u03a9\u2126]|k?ohms?)?\s*[/:+&x\u00d7]\s*\d")
@@ -467,7 +479,7 @@ def unread_words(text, kind=None, footprint=False, strict=False):
         t = _STANDARD.sub(" ", _URL.sub(" ", t))
         t = embedded_parts(t, kind)[1]
         if not footprint:
-            t = _CIRCUIT.sub(" ", _NET.sub(" ", t)) if _JOB.search(t) else _NET.sub(" ", t)
+            t = _where_it_sits(t)
         if kind == "R":
             t = _LED_RESISTOR.sub(" ", _no_divider(t))
         t = re.sub(r"(?<=\d)(mm)?\s+[xX×]\s+(?=\d+\.\d|\d+\s?mm)", r"\1x", t)   # a body '0.6 x 0.3', '2 x 1.25mm'

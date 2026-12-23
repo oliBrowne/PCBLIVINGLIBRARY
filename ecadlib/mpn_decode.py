@@ -293,12 +293,19 @@ def _only_a_rating(cell, kind):
         not x or SP._UNDERSTOOD.fullmatch(x) or x.lower() in _ASKING or re.fullmatch(r"(?i)\d+(?:[.,]\d+)?WV(?:DC)?", x) for x in toks)
 
 
+def _volts_in_clear(text):
+    """The text with its voltages written as '6.3V': 6V3 (not '50V10%' or '50V0603'), 50v, 16 volts, 50WV."""
+    from .change_diff import unpack
+    text = re.sub(r"(?i)(?<![a-z\d.,])(\d+)v(\d{1,3})(?![a-z\d%])", r"\1.\2V", unpack(text))
+    return re.sub(r"(?i)(\d\s*k?)(?:v(?:olts?)?|w\.?v)(?=(?:dc|ac)?(?![a-z\d]))", r"\1V", text)
+
+
 def ratings_in(text, header="", kind="C"):
     """{"volts": the lowest voltage, "tol": the widest tolerance in percent, "diel": the lowest ceramic class} a text
     names, each only when it names one ('10uF 6V3 X5R +-10%'), and for a resistor "watts", the lowest power; a bare number or
     letter under a Voltage / Tolerance / Power header is one."""
     from .bom_triage import _camel_header, _fold
-    from .change_diff import electrical_facts, unpack
+    from .change_diff import electrical_facts
     text, head = re.sub("[\u00bc-\u00be\u2150-\u215e]", lambda m: " " + unicodedata.normalize("NFKC", m.group()), str(text or "")).strip(), str(header or "").lower()     # \u00bdW
     title = _fold(_camel_header(header))
     if kind == "R" and re.search(rf"(?<![a-z])(?:{_WATT_HEADER})(?![a-z])", title) and re.fullmatch(r"\d+(?:[.,]\d+)?(?: ?/ ?\d+)?", text):
@@ -310,8 +317,7 @@ def ratings_in(text, header="", kind="C"):
             text += "V"
         elif re.search(r"(?<![a-z])tol", head):       # Excel stores 5% as 0.05; a resistor's 0.1, 0.25 and 0.5 are percents
             text = f"{n * 100 if 0 < n < 1 and '%' not in head and not (kind == 'R' and n in (0.1, 0.25, 0.5)) else n:g}%"
-    text = re.sub(r"(?i)(?<![a-z\d.,])(\d+)v(\d{1,3})(?![a-z\d%])", r"\1.\2V", unpack(text))      # 6V3, not '50V10%' or '50V0603'
-    text = re.sub(r"(?i)(\d\s*k?)(?:v(?:olts?)?|w\.?v)(?=(?:dc|ac)?(?![a-z\d]))", r"\1V", text)    # 50v, 16 volts, 50WV
+    text = _volts_in_clear(text)
     facts = electrical_facts(text)
     volts, tols = [v for v, u in facts if u == "V" and v > 0], [v for v, u in facts if u == "%" and v > 0]
     if re.search(r"\+\s*80\s*%?\s*[/,~]?\s*[-\u2212]\s*20", text):
@@ -369,26 +375,32 @@ def _own_volts(text, kind):
     """The voltages a description states as the ratings of a capacitor or resistor itself: ones such parts are sold for, beside nothing but words and
     figures of a plain part ('Ceramic 16V X7R', '10uF, 25V'), not the circuit's ('24V input bulk', '10V rail')."""
     from . import stdparts as SP
-    from .change_diff import unpack
     plain = SP._PLAIN | SP._PLAIN_KIND.get(kind, set()) | _ASKING
-    toks = [x for x in (t.strip(".,<>=\u2265\u2264!+") for t in SP._SPLIT.split(SP._GLUE_UNIT.sub("", unpack(text)))) if x]
-    known = [bool(x.lower() in plain or SP._UNDERSTOOD.fullmatch(x) or SP._SIZE_TOKEN.fullmatch(x)) for x in toks]
-    volts = [re.fullmatch(r"(?i)(\d+(?:[.,]\d+)?)v(?:dc)?|(\d+)v(\d)", x) for x in toks]
-    said = [(i, float(m.group(1).replace(",", ".") if m.group(1) else f"{m.group(2)}.{m.group(3)}")) for i, m in enumerate(volts) if m]
+    toks = [x for x in (t.strip(".,<>=\u2265\u2264!+") for t in SP._SPLIT.split(SP._GLUE_UNIT.sub("", _volts_in_clear(text)))) if x]
+    volts = [re.fullmatch(r"(?i)(\d+(?:[.,]\d+)?)(k?)v(?:dc)?", x) for x in toks]
+    known = [bool(m or x.lower() in plain or SP._UNDERSTOOD.fullmatch(x) or SP._SIZE_TOKEN.fullmatch(x)) for x, m in zip(toks, volts)]
+    said = [(i, float(m.group(1).replace(",", ".")) * (1e3 if m.group(2) else 1)) for i, m in enumerate(volts) if m]
     return {v for i, v in said if v in SP._VOLTS and all(known[max(i - 1, 0):i + 2])}
+
+
+# a title that says nothing but that the column is a rating of the part ('Rated Voltage', 'Power (W)'): not 'Test voltage', 'Voltage (applied)', 'Dissipation'
+_OWN_TITLE = re.compile(r"(?:(?:volt(?:age|s)?|v|vdc|dc|(?:nenn)?spannung|tension\w*|tensao|pwr|power|wattage|watts?|m?w|(?:nenn)?leistung|puissance|potencia|potenza|tol|toll?er\w*|"
+                        r"dielectric\w*|temp\w*|char\w*|coeff?\w*|tempco|tcc?|rat(?:ed|ing|ings)|nom(?:inal)?|max(?:imum)?|part|component|capacitor|resistor|of|the)(?: |$))+")
 
 
 def two_ratings(line, kind):
     """The line of a resistor or capacitor without a part number states a rating twice and not the same one ("the BOM line says 16V in its description
     and 25V in the column 'Voltage' ..."): it is built from these words alone, and no one can tell which is meant (stress test 2026-12-23). A lowest
     or highest rating that the other one meets, a list of allowed ones and a voltage of the circuit are no contradiction. -> the sentence, or ''."""
+    from . import stdparts as SP
     from .change_diff import electrical_facts
     said = {"V": [], "%": [], "W": [], "dielectric": []}
-    beside = [c for c in _rating_cells(line, kind, supply=False) if _RATING_HEADER.search(_title(c[1])) or _only_a_rating(c[2], kind)]
+    beside = [c for c in _rating_cells(line, kind, supply=False)
+              if _OWN_TITLE.fullmatch(_title(c[1])) or (SP._NOTE_HEADER.search(_title(c[1])) or _SPEC_HEADER.search(_title(c[1]))) and _only_a_rating(c[2], kind)]
     for where, head, cell in (("its Value", "", line.get("value")), ("its description", "", line.get("description")), *beside):
-        text = str(cell or "")
+        text = _volts_in_clear(str(cell or ""))
         one, facts = ratings_in(text, head, kind), electrical_facts(text)
-        got = {"V": _own_volts(text, kind) if where == "its description" else {v for v, u in facts if u == "V"} or {one["volts"]} - {None},
+        got = {"V": _own_volts(text, kind) if where == "its description" else ({v for v, u in facts if u == "V"} or {one["volts"]}) & SP._VOLTS,     # (no 3.3V)
                "%": {v for v, u in facts if u == "%" and v <= 20} or {one["tol"]} - {None}, "W": {one.get("watts")} - {None},
                "dielectric": {SAME_DIELECTRIC.get(v, v) for v, u in facts if u == "dielectric"}}
         for unit, values in got.items():
