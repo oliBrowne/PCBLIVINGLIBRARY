@@ -241,11 +241,19 @@ def _with_pdf_case(mpn, ref, pins, land, case, device):
 
 def test_a_crystals_frequency_is_not_its_part_number():
     from ecadlib import datasheet as D
-    pad = " Ultra miniature ceramic SMD crystal, frequency range 12.000 - 54.000 MHz, options and ordering codes"
+    pad = "\nUltra miniature ceramic SMD crystal, frequency range 12.000 - 54.000 MHz, options and ordering codes"
     M = lambda text, mpn="ABM10-24.000MHZ-E20-T": D.mentions_part([text + pad], mpn)
-    assert M("ABM10") is True and M("Series ABM10, ABM10W") is True
-    for other in ("ABM10W", "ABM11", "ABM1", "ABM100", "XABM10"):
+    assert M("ABM10") is True and M("ABM10 series") is True
+    # another crystal's sheet may name it too ("Low cost version of ABM10"): only a title that names no other series counts
+    for other in ("ABM10W", "ABM11", "ABM1", "ABM100", "XABM10", "Series ABM10, ABM10W", "ABM11\nLow cost version of ABM10 crystal"):
         assert M(other) is False, other
+    # a sister's sheet whose own title is only a picture (stress test of #479): the text begins with what it says of ABM10
+    for other in ("Larger version of\nABM10\ncrystal", "Replaces\nABM10", "ABM10\nG", "Compared to:\nABM10", "See also\nABM10",
+                  "ABM10\nis smaller"):
+        assert M(other) is False, other
+    body = "ABM10\nFEATURES:\n- low profile\n- wide range\n- reflow\n- lead free\n"
+    assert M(body + "The ABM10W is wider. ABM10W is made in Texas") is False                # it names the sister as often
+    assert M(body + "The ABM10W is wider than the ABM10") is True
     assert D.mentions_part(["ABM10" + pad], "ABM10-24.000MHZ-E20-T", whole=True) is not True
 
 

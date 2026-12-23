@@ -384,6 +384,11 @@ class _NoKeyReader:
         res["cross_check"] = copy.deepcopy(LAND_TEXT)
         return res
 
+    def drawings(self, job, package=None):
+        """The separate look at the maker's drawing, saved with the read (drawing_read)."""
+        from tests.test_two_pad_fuse_1207 import _land_look
+        return _land_look(self.ext)
+
 
 @lite
 def test_a_no_key_run_builds_a_fuse_from_its_saved_read_as_a_keyed_run_does(tmp_path, monkeypatch):

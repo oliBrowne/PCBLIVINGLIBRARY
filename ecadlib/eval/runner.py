@@ -510,19 +510,23 @@ class EvalReader(D.Reader):
                 f.write_text(json.dumps(r, indent=1, default=str), encoding="utf-8")
         return msg, via
 
-    def pin_drawing_message(self, job, model, headers, body, key, pages_sent=None):
-        """A pin drawing read (ecadlib.pin_drawing) in a replay: the recording's own ("pins"), never sent. A recording
-        of your assistant's reads marks it as your assistant's, as reader = "assistant" does."""
+    def pin_drawing_message(self, job, model, headers, body, key, pages_sent=None, purpose="pin_drawing"):
+        """A pin drawing read (ecadlib.pin_drawing), or a look at the drawing of the pads (ecadlib.drawing_read), in a
+        replay: the recording's own ("pins", "pads"), never sent. A recording of your assistant's reads marks it as your
+        assistant's, as reader = "assistant" does."""
         if not self.replay:
-            return super().pin_drawing_message(job, model, headers, body, key, pages_sent)
+            return super().pin_drawing_message(job, model, headers, body, key, pages_sent, purpose)
         from .. import crosscheck as CC
-        rec = job.get("recording") or {}
-        got = rec.get("pins")
+        rec, pads = job.get("recording") or {}, purpose == "pad_drawing"
+        f = self.replay / f"{_safe(job['part'])}.json"
+        if not rec and f.exists():                    # (a look at the pads is asked for with the PDF and the part's name alone)
+            rec = json.loads(f.read_text(encoding="utf-8"))
+        got = rec.get("pads" if pads else "pins")
         if not got:
-            raise CC.Unavailable("no recorded pin drawing read")
+            raise CC.Unavailable("no recorded look at the drawing of the pads" if pads else "no recorded pin drawing read")
         self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": got.get("model"),
                                "via": "assistant" if rec.get("reader") == "assistant" else "replay",
-                               "purpose": "pin_drawing", "message": got["message"]})
+                               "purpose": purpose, "message": got["message"]})
         return got["message"]
 
     def recollect(self, jobs=()):

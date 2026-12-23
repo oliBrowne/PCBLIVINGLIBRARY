@@ -79,6 +79,7 @@ SETTINGS = {"model": MODEL, "effort": "high", "api_key_env": "ANTHROPIC_API_KEY"
             "cross_check": "auto", "cross_check_model": "",  # second source before a footprint is accepted: ecadlib.crosscheck
             "agreeing_reads": "release",          # your assistant's two agreeing reads: release, flagged | hold (crosscheck)
             "pin_drawing_check": "auto",          # a pinout drawn as a picture: ecadlib.pin_drawing
+            "pad_drawing_check": "auto",          # finished pads against the maker's drawing: ecadlib.drawing_check
             "folder": "",                                   # PDFs a person downloaded, <MPN>.pdf: tried before any link
             "archive": True,                                # no link gave a PDF: the Internet Archive's copy (ecadlib.ds_archive)
             "standard_land": "auto",                        # a read that identifies a standard package: off | auto | always
@@ -5386,6 +5387,34 @@ def _printed_as_token(sub, raw, flat, end=False, digits=False):
     return re.search(head + r"[^A-Z0-9]*".join(map(re.escape, sub)) + tail, raw) is not None
 
 
+def _crystal_titled(main, texts):
+    """Is this the crystal's own sheet? A crystal's number is its series and its frequency (ABM8-16.000MHZ-B2-T): the sheet
+    prints the series and a range of frequencies, never this number. Only the first page's opening lines count, where the
+    series stands on a line of its own ('ABM8', 'ABM3B series') with no other series of that maker beside it, on a page
+    that says crystal. A series named further on is another crystal's sheet: ABM8G's says 'Low cost version of ABM8 crystal'."""
+    xtal = re.match(r"([A-Z]{2,})(\d+[A-Z]?)-\d{1,3}\.\d{1,6}(?:[KM](?:HZ)?)(?![A-Z])", main)
+    if not xtal or len("".join(xtal.groups())) < 4:
+        return False
+    page = str((texts or [""])[0] or "").upper()
+    title = [w for w in (" ".join(x.split()) for x in page.splitlines()) if re.search(r"[A-Z0-9]", w)][:5]
+    series = "".join(xtal.groups())
+    named = set(re.findall(r"(?<![A-Z0-9])" + xtal.group(1) + r"[ -]?\d+[A-Z0-9]*", " \n ".join(title)))
+    if named != {series} or re.search(r"\bCRYSTALS?\b", page) is None:
+        return False
+    # a sister's sheet whose own title is a picture opens in the middle of its text ("Larger version of / ABM8 / crystal"):
+    # before the series only a heading that ends in crystal, or no word at all, and no sentence running on after it
+    # (stress test of #479, 2026-12-22)
+    heads = lambda i: i == 0 or not re.search(r"[A-Z]{2}", title[i - 1]) or re.search(r"\bCRYSTALS?$", title[i - 1])
+    ends = lambda i: i + 1 == len(title) or not re.match(r"[A-Z0-9]{1,2}$|[-/,(]|(?:IS|ARE|HAS|HAVE|AND|OR|BUT|WITH|TO|FROM|IN|BY)\b",
+                                                         title[i + 1])
+    if not any(re.fullmatch(series + r"(?: SERIES)?", w) and heads(i) and ends(i) for i, w in enumerate(title)):
+        return False
+    # ... and it is the series the pages name most
+    said = re.findall(r"(?<![A-Z0-9])" + xtal.group(1) + r"[ -]?\d+[A-Z]*(?![A-Z0-9])", " ".join(t or "" for t in texts).upper())
+    said = [re.sub(r"[ -]", "", x) for x in said]
+    return all(said.count(x) < said.count(series) for x in set(said) - {series})
+
+
 def mentions_part(texts, mpn, short=False, whole=False):
     """Does the text of a PDF's first pages name the part? True: the MPN, or a prefix of it that keeps its whole
     numeric core (AD5274BRM -> AD5274 in "AD5272/AD5274"; LTC4060EDHC -> LTC4060, never LTC40, which LTC4054 has;
@@ -5414,10 +5443,6 @@ def mentions_part(texts, mpn, short=False, whole=False):
     if sum(ord(c) < 32 and c not in "\t\n\r" for c in raw) > 0.05 * len(raw):
         return None                                   # a text layer that does not read (JST: every character 31 low)
     n = max(4, core)
-    freq = re.match(r"([A-Z]+\d+[A-Z]*)-\d{1,3}\.\d{3,6}(?:MHZ|KHZ|M|K)", main)   # a crystal's frequency is an ordering value:
-    if freq and not whole and len(freq.group(1)) >= 4 and \
-            re.search(r"(?<![A-Z0-9])" + freq.group(1) + r"(?![A-Z0-9])", raw):   # ABM10-24.000MHZ-E20-T is on the sheet
-        return True                                   # headed ABM10, as a whole word (never ABM10W's or ABM11's)
     digits = key.isdigit()
     if any(_printed_as_token(key[:i], raw, flat, end=i == len(key), digits=digits)
            for i in range(len(key), len(key) - 1 if whole else n - 1, -1)):
@@ -5439,6 +5464,8 @@ def mentions_part(texts, mpn, short=False, whole=False):
         if "X" in t[1:] and re.search(r"\d", t) and n <= len(t) <= len(key) and \
                 re.match(re.escape(t[0]) + "".join("." if c == "X" else c for c in t[1:]), key):
             return True
+    if _crystal_titled(main, texts):
+        return True
     lead = re.match(r"([A-Z]+)(\d+)", key)
     for m in re.finditer(r"\b([A-Z]+)\d+[A-Z]*((?:/[A-Z]*\d*[A-Z]*)+)", raw) if lead else ():
         for w in m.group(2).split("/")[1:]:            # ATMEGA48A/PA/88A/PA/168A/PA/328/P: 328 is ATMEGA328
@@ -8333,12 +8360,14 @@ class Reader:
                                "message": msg})
         return msg, "sync"
 
-    def pin_drawing_message(self, job, model, headers, body, key, pages_sent=None):
-        """The answer to a pin drawing read (ecadlib.pin_drawing): from the result cache; in reader = "assistant" mode
+    def pin_drawing_message(self, job, model, headers, body, key, pages_sent=None, purpose="pin_drawing"):
+        """The answer to a pin drawing read (ecadlib.pin_drawing), or to a look at the land and package drawings
+        (purpose = "pad_drawing": ecadlib.drawing_read, folder pads-<part>-<key>): from the result cache; in reader = "assistant" mode
         from its folder (pins-<part>-<key>; the request is written there and AssistantPending raised until
         answer.json is there); else one request like a cross-check's second read. -> message. Raises
         crosscheck.Unavailable."""
         from . import crosscheck as CC, ds_route as DR
+        what = {"pad_drawing": "look at the pad drawing"}.get(purpose, "pin drawing read")
         rec = self.results.get_check(key)
         if rec and "message" in rec:
             return rec["message"]
@@ -8349,13 +8378,15 @@ class Reader:
             self.assistant_asked.add(DA.folder(self.assistant, ajob).name)
             if msg is None:
                 d = DA.request(self.assistant, ajob)
-                raise AssistantPending(f"waiting for your assistant to read the pinout drawing: {d}")
+                raise AssistantPending("waiting for your assistant to " + (
+                    f"look at the pad drawing: {d.name} (in datasheet/assistant/)" if purpose == "pad_drawing" else
+                    f"read the pinout drawing: {d}"))
             self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": "assistant",
-                                   "via": "assistant", "purpose": "pin_drawing", "message": msg,
+                                   "via": "assistant", "purpose": purpose, "message": msg,
                                    "at": datetime.datetime.now().isoformat(timespec="seconds")})
             return msg
         if self.estimate_only or not self.key:
-            raise CC.Unavailable("no answer: no key for the pin drawing read")
+            raise CC.Unavailable(f"no answer: no key for the {what}")
         try:
             self._guard_cost([{"key": key, "name": job.get("name") or job["part"], "model": model, "body": body, "sync": True,
                                "url": job.get("url", ""), "prov": {"pages": pages_sent, "sent_as": "base64"}}])
@@ -8367,7 +8398,7 @@ class Reader:
         p = inf["plan"]
         if p["guided"]:                               # its rails turn the PDF into text or add the main read's worked
             self._release(key)                        # example: no page pictures as this read needs them, so not made
-            raise CC.Unavailable(f"{model} is read with guide rails here (no page pictures): the pin drawing read needs "
+            raise CC.Unavailable(f"{model} is read with guide rails here (no page pictures): the {what} needs "
                                  "a model that reads images; set [datasheet] cross_check_model to one")
         send, _ = self._send_fn(dict(job, model=model, headers=headers))
         try:
@@ -8377,18 +8408,24 @@ class Reader:
             if not getattr(e, "maybe_billed", False):
                 self._release(key)
             else:
-                self._maybe_billed(job, key, model, e, "pin_drawing")
+                self._maybe_billed(job, key, model, e, purpose)
             if isinstance(e, APIError):
                 raise
             raise CC.Unavailable(str(e)[:200])
         self._settle(key, model, msg, "sync")
-        r = DR.attempt_record(job["part"], job.get("name"), model, msg, "sync", pages_sent, job.get("n_pages"), "pin drawing")
-        r["purpose"] = "pin_drawing"
+        r = DR.attempt_record(job["part"], job.get("name"), model, msg, "sync", pages_sent, job.get("n_pages"), "pad drawing" if purpose == "pad_drawing" else "pin drawing")
+        r["purpose"] = purpose
         self.ledger.add(r)
         self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": model, "via": "sync",
-                               "purpose": "pin_drawing", "at": datetime.datetime.now().isoformat(timespec="seconds"),
+                               "purpose": purpose, "at": datetime.datetime.now().isoformat(timespec="seconds"),
                                "message": msg})
         return msg
+
+    def drawings(self, job, package=None):
+        """The dimensions the maker's own land and package drawings print, copied by a separate look at the pages that is
+        told nothing of any read or footprint: what drawing_check.verdict compares finished pads with (ecadlib.drawing_read)."""
+        from . import drawing_read
+        return drawing_read.read(self, job, package)
 
     def _ai_record(self, job, rec, res):
         """Provenance of the model and rails (sidecar "ai"); a guided model's answer that still fails the checks at

@@ -703,18 +703,10 @@ THREE_LEAD = re.compile(r"(?:SOT-?23|SOT-?323|SOT-?416|SOT-?523|SOT-?346|SC-?59|
 FRONT_ROW = re.compile(r"TO-?220|TO-?247|TO-?262|TO-?3P|I2PAK|TO-?251|IPAK", re.I)
 
 
-BALL = re.compile(r"([A-HJ-NPRT-WY]|A[A-HJ-NPRT-WY])([1-9]\d?)")     # a ball's number: JEDEC's row letters, the column
-BALL_ROWS = list("ABCDEFGHJKLMNPRTUVWY") + ["A" + c for c in "ABCDEFGHJKLMNPRTUVWY"]
-
-
 def numbers(rd, packages=()):
     """{pin number: label} from the reading, or (None, why). Printed numbers are taken only when they run round the
     outline as the stated view numbers them; unprinted ones only where the outline alone settles them."""
     terms = rd["terminals"]
-    if len(terms) >= 4 and all(BALL.fullmatch(t["number"]) for t in terms) and len({t["number"] for t in terms}) == len(terms):
-        # a ball grid: every ball by its own number (A1, B3). A ball inside the grid has no side and no place along
-        # one, so those say nothing; ball_grid() then looks for the same grid in the page's own text
-        return {t["number"]: t["label"] or rd["connections"].get(t["number"], "") for t in terms}, "ball grid"
     if len({(t["side"], t["position"]) for t in terms}) != len(terms):
         return None, "two terminals in one place on the drawing"
     named = lambda t: t["label"] or rd["connections"].get(t["number"], "")
@@ -2268,97 +2260,6 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     return stray or partial or doubt or "no page's text layer prints a whole pinout drawing of this package"
 
 
-def _header(words, want, axis):
-    """The printed lines of a ball grid's own headers: `want` (['1', '2', '3'] or ['A', 'B', 'C']) as words of one row
-    (axis 0) or one column (axis 1), in order either way, evenly spaced -> [({header: its place along the line}, the
-    line's place across, the spacing)]. Not a stretch of a longer header (a 5 after 1 to 4: a bigger grid's)."""
-    after = BALL_ROWS[BALL_ROWS.index(want[-1]) + 1] if want[-1] in BALL_ROWS else str(int(want[-1]) + 1)
-    known, out = set(want) | {after}, []
-    put = sorted({(round(w[1 + axis], 1), round(w[2 - axis], 1), w[0]) for w in words if w[0] in known})
-    for first in {p for p in put if p[2] == want[0]}:
-        for p in put:
-            step = (p[0] - first[0]) / (len(want) - 1) if p[2] == want[-1] and abs(p[1] - first[1]) <= 3 else 0
-            if abs(step) < 5:
-                continue
-            at = lambda k: [q for q in put if abs(q[0] - first[0] - k * step) <= 0.15 * abs(step) and abs(q[1] - first[1]) <= 3]
-            line = [[q for q in at(k) if q[2] == name] for k, name in enumerate(want)]
-            if all(line) and not any(q[2] == after for q in at(len(want))):
-                out.append(({name: q[0][0] for name, q in zip(want, line)}, first[1], abs(step)))
-    return out
-
-
-def ball_grid(data, page_list, pins, words_of=None, bars_of=None, part=None, texts=None):
-    """None when the PDF's own text layer prints the symbol's ball grid, else why not. A page draws it as column
-    numbers in a row, row letters in a column and each ball's name where the two cross; the crossing is the ball's
-    number whatever view is drawn (a view from below prints its headers the other way round). One such grid of exactly
-    this size must have, in every one of the symbol's balls and in no other place, that ball's own name with the
-    symbol's active-low mark; and every grid of this size in the PDF whose places carry names must be such a one (a
-    second device's or a second package's grid: which is this part's is not in the text). A grid on a page whose short
-    lines name a sister of `part` and never the part confirms nothing (its own grid may be a picture)."""
-    from .eval.score import norm_name
-    from .pin_text import sister_doubt
-    pins = {str(n): str(s or "").strip() for n, s in pins}
-    at = {n: m.groups() for n in pins for m in [BALL.fullmatch(n)] if m}
-    if len(at) != len(pins):
-        return "the symbol's pins are not all balls"
-    cols = [str(c) for c in range(1, max(int(c) for _, c in at.values()) + 1)]
-    rows = BALL_ROWS[:max(BALL_ROWS.index(r) for r, _ in at.values()) + 1]
-    if len(cols) < 2 or len(rows) < 2:
-        return "a single row of balls"
-    want, names, kept = _wanted(pins, list(pins.items()), list(pins))
-    if bars_of is None:
-        from . import pdf_overline as PO
-        bars_of = PO.page_bars if words_of is None else (lambda data, page: {})
-    good = None
-    for page in page_list:
-        raw = (words_of or page_words)(data, page)
-        grids = [(xs, x0, dx, ys, y0, dy) for xs, y0, dx in _header(raw, cols, 0) for ys, x0, dy in _header(raw, rows, 1)
-                 if 0.4 <= dx / dy <= 2.5 and 0.3 * dy <= max(y0 - max(ys.values()), min(ys.values()) - y0) <= 2.5 * dy
-                 and 0.3 * dx <= max(x0 - max(xs.values()), min(xs.values()) - x0) <= 2.5 * dx]
-        spans = _spans(raw) if grids else ()
-        for xs, _, dx, ys, _, dy in grids:
-            cell, astray = {}, []
-            for w in raw:
-                c, r = min(cols, key=lambda k: abs(xs[k] - w[1])), min(rows, key=lambda k: abs(ys[k] - w[2]))
-                if abs(xs[c] - w[1]) <= 0.5 * dx and abs(ys[r] - w[2]) <= 0.5 * dy and re.search(r"[A-Za-z0-9]", w[0]):
-                    cell.setdefault(r + c, []).append(w)
-                    if abs(ys[r] - w[2]) > 0.3 * dy:
-                        astray.append(r + c)
-            if 2 * sum(any(re.search(r"[A-Za-z]", w[0]) for w in ws) for ws in cell.values()) < len(pins) \
-                    or not {norm_name(w[0]) for ws in cell.values() for w in ws if len(w[0]) > 1} & \
-                    {norm_name(x) for x in pins.values()}:
-                continue                               # an outline drawing's grid: dimensions and notes, no names in it
-            bad = next((f"ball {n} is no pin of the symbol" for n in cell if n not in pins), None) or \
-                next((f"no name at ball {n}" for n in pins if n not in cell), None) or \
-                next((f"the text at ball {n} is not on its row" for n in astray), None)
-            for n, name in pins.items() if not bad else ():
-                words = sorted({(round(w[3 if len(w) > 5 else 1]), w[0]) for w in cell[n]})
-                label = "".join(t for _, t in words)
-                quiet = role(name) == "NC" and role(label) == "NC"
-                if not name or not quiet and norm_name(label) != norm_name(name):
-                    bad = f"ball {n} is {label}, not {name or 'unnamed'}"
-                    break
-                if quiet:
-                    continue
-                copies = [w for w in spans if norm_name(w[0]) == norm_name(name) and abs(w[2] - ys[at[n][0]]) <= 0.5 * dy
-                          and w[3] >= xs[at[n][1]] - 0.75 * dx and w[4] <= xs[at[n][1]] + 0.75 * dx]
-                try:
-                    marks = [m for w in copies for m in _printed_marks(w, bars_of(data, page), names, kept[n])]
-                except Exception:                      # a reader that breaks is no evidence of 'no bar'
-                    marks = []
-                odd = "~{" in name and not any(want[n].values())      # '~{V-}': a bar the mark reader does not count
-                if odd or not marks or any(low is None or f not in want[n] or low != want[n][f] for f, low in marks):
-                    bad = f"the active-low mark of ball {n} {name} is not the symbol's, or cannot be told"
-                    break
-            if bad:
-                return f"page {page}'s ball grid: {bad}"
-            doubt = sister_doubt(texts, {"status": "agreed", "page": page}, part)
-            if doubt:
-                return doubt
-            good = good or page
-    return None if good else "no page's text layer prints this package's ball grid with its names"
-
-
 DOUBT = re.compile(r"\b(can ?not|unsure|unclear|not sure|uncertain|ambiguous|disagree|differ|conflict|mismatch|"
                    r"another package|other package|which package|which drawing|variant|two drawings|several drawings|"
                    r"assum|infer|guess|estimat|illegible|unreadable|hard to read|partly|partially|not legible|"
@@ -2494,7 +2395,7 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
     # a drawing that prints no pin numbers confirms no symbol of any kind: its numbers would rest on the outline and on
     # the view the reader took it for (a bottom view taken for a top view mirrors every pin). Where each name stands by
     # its own printed number the view changes nothing: the pair is the same from either side
-    if how != "printed" and not (how == "ball grid" and kind in ("other", "dual")):      # (ball_grid() below checks those)
+    if how != "printed":
         return {"status": "unchecked", "why": f"the drawing prints no pin numbers ({how})", "drawing": mapping}
     bad = standard_ok(kind, mapping, [rd["title"], *packages])
     if bad:
@@ -2512,10 +2413,7 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
         try:
             miss = text_names(texts, page_list, spelt, None if placed else data) if data is not None else \
                 "no PDF to check the names in"
-            if not miss and how == "ball grid":
-                every = range(1, len(texts) + 1) if placed is None else ()
-                miss = ball_grid(data, every, pins, part=part, texts=texts) if placed is None else placed(mapping)
-            elif not miss:
+            if not miss:
                 miss = placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0,
                                     quad=quad_row(packages), pins=pins, packages=packages, found=found) if placed is None \
                     else placed(mapping)

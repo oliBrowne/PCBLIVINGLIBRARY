@@ -158,6 +158,19 @@ a minor release may change command-line options and file formats.
   stops it, a part number that says the same resistance settles it, `220R`, `49.9` and `22` on other lines count as much
   as `10k` does, and an odd value (`400`) no longer makes the whole list one of chip codes; `472` still does. Where
   `220` stays open, the reason now says so: 220 ohm, or 22 ohm by the code printed on the part; write 220R or 22R.
+- **Finished pads are compared with the maker's own drawing before a part is released.** This covers pads built from a
+  datasheet read and KiCad footprints that were picked by their name. A separate look at the datasheet's drawing pages,
+  which is not told what was built, copies the printed dimensions, and ecadlib compares them with the pads in code. Two
+  reads that made the same mistake used to agree with each other and release the part.
+  - Pads built from a read are released only when they are the maker's printed copper, or when every lead of the maker's
+    drawing lies on its pad and no printed land says otherwise. Otherwise the part waits.
+  - A KiCad footprint waits when a lead misses its pad, or when the number of pads or the thermal pad is not the maker's.
+    When there is nothing to compare, it is released as before with a warning that says so.
+  - A read whose pads were the only open question is released when the drawing says it is this part's and gives exactly
+    those pads.
+  - It costs one more AI look for each such part. `pad_drawing_check = "off"` under `[datasheet]` turns it off.
+  - Not covered: footprints from the built-in tables of standard packages, leads that go through the board, and which
+    pin is on which pad.
 
 ### Removed
 
@@ -571,6 +584,11 @@ a minor release may change command-line options and file formats.
   - a read with a large dimension more than 0.25 mm off the PDF's own table, and a land from a PDF with no readable text.
 - A second read refused for its form is read again once its answer is corrected.
 - The paste opening of a pad is compared in the Altium and KiCad parity check.
+- "Only this BOM says which package" now also holds a land built from the datasheet read (the reader is told the BOM's
+  package), do-not-populate lines included, unless the datasheet's text, the part number's own code or a distributor
+  listing ties the part number to that package. Maker part numbers of 4, 5, 8 or 9 digits (Würth, Molex, Keystone) are no
+  longer taken for a chip size and let through. A package code no longer confirms a land with another lead count than
+  the listing's. A listing confirms by its measurements too (SMD cans, crystals), and either KiCad land of SOT-223.
 - The second look at a pinout drawing is sent the page with the drawing more often: rows of dots in a ratings table are
   no longer taken for a table of contents, and a page is found by its pinout heading or caption and by the package's pin
   numbers standing round an outline. The names in the symbol under check are never used to find it. When the choice of
@@ -595,9 +613,6 @@ a minor release may change command-line options and file formats.
 - A pinout whose table lists the exposed pad under a ground lead's name (UCC25800, ADM7170) is no longer called a
   contradiction when every lead agrees and the page itself ties the pad to that ground: the second read of the pinout
   drawing then decides, as for any part whose text does not settle it.
-- The pinout drawing check compares a ball grid ball by ball, and finds the grid in the page's own text by its printed
-  row letters and column numbers, so a chip-scale part (BQ51051B, CY14U256LA) can be confirmed. A mirrored, turned or
-  shifted grid is still refused.
 - The pinout drawing check no longer reports a difference between two names that are printed letter for letter the same
   (BCV61), and knows that SOT457 and SC-74 are one package.
 - Pads built from the maker's recommended land are released only when something compared that land: the drawing's
@@ -659,11 +674,6 @@ a minor release may change command-line options and file formats.
 - Prices of the other AI services brought up to date: Google doubled Gemini 4 Argon on 1 December, so a dollar limit
   let twice as much through. The setup page no longer offers GPT-5 or Gemini 2.5, which Google is retiring; it offers
   today's models of each service.
-- "Only this BOM says which package" now also holds a land built from the datasheet read (the reader is told the BOM's
-  package), do-not-populate lines included, unless the datasheet's text, the part number's own code or a distributor
-  listing ties the part number to that package. Maker part numbers of 4, 5, 8 or 9 digits (Würth, Molex, Keystone) are no
-  longer taken for a chip size and let through. A package code no longer confirms a land with another lead count than
-  the listing's. A listing confirms by its measurements too (SMD cans, crystals), and either KiCad land of SOT-223.
 - `ecadlib project check BOARD.PrjPcb` works. It stopped with an internal error since the first day.
 - Makers' datasheets download again on a company network, a VPN or behind a proxy that gives internet sites private
   addresses. To tell such a network from your own, ecadlib also looks up the address of `www.iana.org`.

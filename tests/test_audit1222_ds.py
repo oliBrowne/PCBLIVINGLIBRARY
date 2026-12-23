@@ -308,6 +308,7 @@ def test_a_right_led_on_a_pad_table_land_is_ready_and_a_reversed_one_held(tmp_pa
                                   "Description": "LED white 2835 SMD"}, "sources": ["datasheet"], "read": read,
                           "second": {"package": {"pad_table": None, "pad_table_json": json.dumps(table)}},
                           "search": {"src_package": "2-SMD, No Lead", "src_description": "LED WHITE 2835", "src_manufacturer": "ACME"},
+                          "look": HM.drawn_sizes("lands", 2, pad_size=[p[3:] for p in UNEQUAL], centres=(1.9, None)),
                           "pdf": [["LX2835W white LED data sheet"], ["Pin Functions", "PIN NAME", f"1 {one}", f"2 {two}"]]})
         return item["status"], " | ".join(item.get("hold_reasons") or [])
     status, holds = led("Cathode", "Anode")

@@ -82,64 +82,6 @@ def test_a_wrong_lead_beside_a_tied_pad_is_still_a_difference():
     assert PT.check({4: PAD_TABLE.replace("SW 7 O", "SW 7, 9 O")}, DRV, pin_count=8)["status"] == "disagreed"
 
 
-GRID = {"A1": "GND", "A2": "VOS", "B1": "VIN", "B2": "SW", "C1": "VSET", "C2": "EN"}
-
-
-def _grid_words(names, cols="12", rows="ABC", x=100, y=500, step=40):
-    """The words of a drawn ball grid as page_words gives them: column numbers above, row letters to the left."""
-    def word(t, cx, cy):
-        w = 5.0 * len(t)
-        box = [(cx - w / 2 + 5 * i, cy - 4, cx - w / 2 + 5 * i + 5, cy + 4) for i in range(len(t))]
-        return (t, cx, cy, cx - w / 2, cx + w / 2, 8.0, tuple(box))
-    out = [word(c, x + step * i, y + step) for i, c in enumerate(cols)]
-    out += [word(r, x - step, y - step * j) for j, r in enumerate(rows)]
-    return out + [word(names[r + c], x + step * i, y - step * j) for j, r in enumerate(rows) for i, c in enumerate(cols)
-                  if names.get(r + c)]
-
-
-def _grid(pins, *pages):
-    return PD.ball_grid(b"", range(1, len(pages) + 1), list(pins.items()), words_of=lambda d, p: pages[p - 1])
-
-
-def test_a_ball_grid_is_confirmed_by_its_printed_headers_in_either_view():
-    assert _grid(GRID, _grid_words(GRID)) is None
-    assert _grid(GRID, _grid_words(GRID, cols="21")) is None            # seen from below: the headers run the other way
-    assert _grid(GRID, _grid_words(GRID, rows="CBA")) is None
-    assert _grid(GRID, _grid_words({}), _grid_words(GRID)) is None      # an outline drawing with no names says nothing
-
-
-def test_a_wrong_ball_grid_is_not():
-    page, at = _grid_words(GRID), list(GRID)
-    turned = {"mirrored": {k: GRID[k[0] + "21"[int(k[1]) - 1]] for k in at},
-              "upside down": {k: GRID["CBA"["ABC".index(k[0])] + k[1]] for k in at},
-              "half a turn": dict(zip(at, [GRID[k] for k in at[::-1]])),
-              "shifted": dict(zip(at, [GRID[k] for k in at[1:] + at[:1]])),
-              "two swapped": dict(GRID, A1="VOS", A2="GND"), "a bar added": dict(GRID, C2="~{EN}"),
-              "a ball short": {k: v for k, v in GRID.items() if k != "C2"}, "a ball too many": dict(GRID, D1="NC"),
-              "a name made up": dict(GRID, B2="LX")}
-    for what, pins in turned.items():
-        assert _grid(pins, page) is not None, what
-    # another grid of the same size elsewhere in the PDF with these names on other balls: which is this part's?
-    assert _grid(GRID, page, _grid_words(turned["two swapped"])) is not None
-    assert _grid(GRID, _grid_words(GRID, cols="123")) is not None        # a bigger grid's corner
-    assert _grid(GRID, _grid_words({})) is not None
-
-
-def test_the_drawing_read_compares_a_ball_grid_ball_by_ball():
-    # two balls of one row share a side and a place along it: that is no contradiction (BQ51051B, CY14U256LA)
-    terms = [{"number": n, "label": s, "side": "left", "position": "ABC".index(n[0]) + 1} for n, s in GRID.items()]
-    rd = {"found": True, "title": "6-Ball BGA", "view": "top", "printed": False, "terminals": terms, "connections": {},
-          "notes": "", "instructions": []}
-    text = {1: " ".join(GRID.values())}
-    ask = lambda pins, rd=rd: PD.judge(rd, list(pins.items()), "other", ["TFBGA-6"], b"%PDF", (1,), text,
-                                       placed=lambda m: _grid(pins, _grid_words(GRID)))["status"]
-    assert ask(GRID) == "agreed"
-    assert ask(dict(GRID, A1="VOS", A2="GND")) == "disagreed"
-    assert ask(GRID, dict(rd, title="6-Ball WLCSP TSSOP-6")) == "unchecked"
-    twice = dict(rd, terminals=terms[:5] + [dict(terms[5], number="A1")])
-    assert ask(GRID, twice) == "unchecked"
-
-
 def test_the_same_words_on_both_sides_are_no_difference():
     # BCV61: pin 2 'collector TR1' and the drawing's 'collector TR1', beside pin 1's 'collector TR2; base TR1 and TR2'
     pins = [("1", "collector TR2; base TR1 and TR2"), ("2", "collector TR1"), ("3", "emitter TR1"), ("4", "emitter TR2")]
@@ -165,12 +107,3 @@ def test_a_lead_row_anywhere_in_the_tabs_table_is_seen():
             assert PT.check({2: head + body}, read, pin_count=count)["status"] != "agreed", (body, count)
     for body in ("TAB GND Ground\n" + lead, lead + "TAB GND Ground\n"):
         assert PT.check({2: head + body}, read, pin_count=5)["status"] == "agreed", body
-
-
-def test_a_ball_grid_on_a_sister_parts_page_confirms_nothing():
-    """The sister's grid is text and this part's own is a picture: the page names the sister only."""
-    page = _grid_words(GRID)
-    ask = lambda text: PD.ball_grid(b"", (1,), list(GRID.items()), words_of=lambda d, p: page, part="XYZ6001YZR", texts={1: text})
-    assert "XYZ6001R" in ask("XYZ6001R 6-Ball DSBGA (Top View)\nGND\nVOS")
-    assert ask("XYZ6001 6-Ball DSBGA (Top View)\nGND\nVOS") is None
-    assert ask("6-Ball DSBGA (Top View)\nGND\nVOS") is None

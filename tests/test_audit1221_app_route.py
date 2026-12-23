@@ -125,7 +125,8 @@ def app(line, pdf, first, listings=None, second=None):
     with tempfile.TemporaryDirectory() as d:
         env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
         env["ECADLIB_HOME"] = str(Path(d) / "home")
-        api = TC.API(lambda kind, m, b: said["read"] if kind == "read" else (said["check"] or _second(said["read"])))
+        api = TC.API(lambda kind, m, b: said["read"] if kind == "read" else (said["check"] or _second(said["read"])),
+                     TC.LEADS if line.startswith("U") else TC.NO_LOOK)            # (the transistor's sheet draws no package)
         with mock.patch.dict(os.environ, env, clear=True), TB.patched(api), \
                 mock.patch.object(requests.Session, "request", side_effect=requests.exceptions.ProxyError("no network")), \
                 mock.patch.object(PL, "select", lambda *a, **k: [_search(listings)]):

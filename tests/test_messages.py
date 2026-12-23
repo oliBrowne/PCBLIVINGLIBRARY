@@ -279,6 +279,10 @@ EXAMPLES = {
     "librarian.edit_left_open": "verify: footprint: this read still fails a check the saved footprint edit does not settle: "
                                 "self-check: name VQFN-16 says exposed pad, none was read, and the pin table lists pin 17 for "
                                 "it: the part would be built without its exposed pad: compare the land with the datasheet",
+    "librarian.kicad_land_waits": "verify: footprint: KiCad's SOT-23 is not yet compared with the maker's drawing: waiting "
+                                  "for your assistant to read the package drawing: pads-x",
+    "librarian.kicad_land_differs": "verify: footprint: KiCad's WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm does not fit the maker's "
+                                    "drawing (datasheet page 31): the drawing shows 6 pads, the footprint has 7",
     "librarian.package_unconfirmed_searched": "verify: package: only this BOM says which package SS34FA has (its footprint "
                                               "'SMC'; land built: standard:Diode_SMD:D_SMC) and the part search's "
                                               "listing does not name this package ('DO-221AC, SMA Flat Leads'): compare "
@@ -553,7 +557,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 60, "datasheet.py": 13,
+    "librarian.py": 62, "datasheet.py": 13,
 }
 
 
