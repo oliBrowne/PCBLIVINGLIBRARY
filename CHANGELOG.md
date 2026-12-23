@@ -445,11 +445,9 @@ a minor release may change command-line options and file formats.
   refused (ICM-42688-P). A line that continues a running sentence is no heading. Real change and end-of-life notices
   stay refused.
 
-
 - A gull-wing part with a square body and an exposed pad (TI's 3 x 3 mm PowerPAD HVSSOP) is no longer held because the
   second datasheet read gives the pad's length and width the other way round, when the maker's land can lie only one
   way: its thermal copper fits between the lead pads as read and would reach them turned. Any other difference holds.
-
 
 - **The privacy page and PRIVACY.md (version 1.8) say how datasheets are really fetched and what a connected assistant
   gets.** Every install, not only one with the old `browser` extra, asks a site that refused it again the way a browser
@@ -479,7 +477,6 @@ a minor release may change command-line options and file formats.
   XLR jacks: 2.6 mm pads where KiCad has 3.4) is held as an unresolved pad size instead of passing its checks; the
   note must name pad or copper size and the admission in one clause. 1.3 and 4.58 mm are no longer sent back as "not a
   standard pitch".
-
 
 - **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
   page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
