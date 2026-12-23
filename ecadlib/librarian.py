@@ -2979,17 +2979,9 @@ def symbol_clash(st, row, ln=None):
     return None
 
 
-# words that cannot both be true of one part, and the voltages a text gives ('3V3', '5.1V', '5VWM')
-_ONE_OF = tuple(tuple((w, re.compile(rf"(?i)(?<![A-Za-z])(?:{rx})(?![A-Za-z])")) for w, rx in group) for group in (
-    [(f"{c}-channel", rf"{c}(?: ?(?:[/+&,]|and) ?\d?[NP])?[- ]?(?:ch(?:an(?:n?els?)?)?|mos(?:fets?)?|fets?)|"          # 'N/P-CH'
-                      rf"mos(?:fets?)?[-_ ]{c}") for c in "NP"],                                                        # 'MOSFET-P'
-    [("NPN", "NPN"), ("PNP", "PNP")], [("Zener", "zener"), ("Schottky", "schottky")],
-    [("bipolar", "NPN|PNP|BJT"), ("field-effect", r"[NP]?[- ]?mos(?:fets?)?|[NP][- ]?ch(?:an(?:n?els?)?)?|j?fets?")],
-    [("unidirectional", r"uni-?dir(?:ectional)?"), ("bidirectional", r"bi-?dir(?:ectional)?")],
-    [(f"common {w}", rf"common[- ]?{w}s?") for w in ("anode", "cathode")],
-    [(f"normally {w}", rf"normally[- ]?{w}") for w in ("open", "closed")]))
 _LED_COLOUR = re.compile(r"(?i)(?<![A-Za-z])(?<!rohs )(?<!rohs/)(?<!free )(red|green|blue|white|yellow|amber|orange|infrared|IR)(?![A-Za-z])"
                          r"(?! (?:compound|product|partner|package))")
+# the voltages a text gives ('3V3', '5.1V', '5VWM')
 _VOLT = re.compile(r"(?<![A-Za-z0-9.,])(\d+(?:[.,]\d+)?) ?[Vv](?:(\d{1,2})(?!\d))?")
 _OUT_VOLT = re.compile(rf"(?i)\bREG(?:ULATOR)? (?:[A-Z]+ ){{0,3}}(?P<a>{_VOLT.pattern})|(?P<b>{_VOLT.pattern})[ ,]{{0,2}}(?:fixed|out(?:put)?)\b|"
                        rf"\b(?:fixed|output)(?: (?:output|voltage|positive|negative|of))*,? (?P<c>{_VOLT.pattern})")
@@ -3079,22 +3071,22 @@ def words_clash(st, item, ln, row):
     """'part kind: ...' when the BOM line and the part its number names say opposite things: a PNP beside an MMBT3904, a
     P-channel beside an AO3400A, a GREEN beside a red LED, a Value of 3V3 beside a 1.8 V regulator (second reader,
     2026-12-22). What the part is: the part search's text, the text of the line's own LCSC number, the KiCad symbol of
-    this very number. A cell or a text that names both of a pair settles nothing. The symbol the line names (Q_NPN_BEC) is read
-    for the transistor's polarity only: it is often one drawn for another part of the same pins."""
-    value, cells = str(ln.get("value") or "").strip(), [str(ln.get(k) or "") for k in ("value", "description")]
+    this very number. A cell or a text that names both of a pair settles nothing (part_kinds.apart). The name of the symbol the
+    line was drawn with is read as well: Q_NPN_BEC beside a 2N7002, D_Zener beside a 1N4148W."""
+    from . import part_kinds as PK
+    value, cells = str(ln.get("value") or "").strip(), PK.what_cells(ln)
     alone = re.sub(r"[_+/;±]|,(?!\d)", " ", _BY_VOLT.sub(" ", value)).strip()      # ('5,1V': a decimal comma)
     asked = _volts_of(alone) if re.fullmatch(rf"{_VOLT.pattern}(?: ?DC)?", alone) else set()
     if asked & {float(f"{a}.{b or 0}") for a, b in re.findall(r"(\d+)V(\d?)", str(ln.get("mpn") or "").upper())}:
         asked = set()                              # the part number itself says it: MMBZ12VAL is a 12 V TVS of 8.5 V standoff
-    drawn = [cell for role, _, cell in T.line_cells(ln) if role == "symbol"]
-    texts = [("part search description", (row or {}).get("src_description")), (_lcsc_words(ln), (row or {}).get("src_lcsc"))]
-    texts += [(f"text of {src}", t) for t, src in ((st.get("found") or {}).get(k) or ("", "") for k in ("description", "kicad_description"))
+    texts, by = [("part search description", (row or {}).get("src_description")), (_lcsc_words(ln), (row or {}).get("src_lcsc"))], _kicad_facts(st)
+    kicads = [(f"text of {src}", t) for t, src in ((st.get("found") or {}).get(k) or ("", "") for k in ("description", "kicad_description"))
               if str(src).startswith("KiCad symbol ")]
+    texts += kicads or ([(f"text of KiCad symbol {by['symbol']}", by["facts"].split(" ; ")[1])] if by else [])     # (a finished part, asked again)
     for where, text in ((w, str(t)) for w, t in texts if t):
-        for said, group in ((c, g) for own, gs in ((cells, _ONE_OF), (drawn, _ONE_OF[:2])) for c in own for g in gs):
-            a, b = ([w for w, rx in group if rx.search(t)] for t in (said, text))
-            if len(a) == len(b) == 1 and a != b:
-                return f"part kind: the BOM line says {a[0]} but the {where} {text[:60]!r} says {b[0]}: check the part number"
+        known = by["facts"] if by and where.startswith("text of KiCad symbol") else text                    # (with KiCad's keywords)
+        for pair in filter(None, (PK.apart(said, known) for said in cells)):
+            return f"part kind: the BOM line says {pair[0]} but the {where} {text[:60]!r} says {pair[1]}: check the part number"
         for said in cells if LISTED_KIND["LED"].search(text) else ():
             a, b = ({{"amber": "yellow", "orange": "yellow", "ir": "infrared"}.get(c.lower(), c.lower()) for c in _LED_COLOUR.findall(t)} for t in (said, text))
             if a and b and not a & b:
@@ -3201,15 +3193,21 @@ def _symbol_facts(sym_ref, props, mpn, row, *more):
     return " ; ".join(filter(None, (sym_ref.split(":")[0].replace("_", " "), props.get("Description"), props.get("ki_keywords"), mpn, *more, listed)))
 
 
+def _kicad_facts(st):
+    """st["order_code"], what is known of a part by its KiCad symbol, while that is the symbol it has; {} otherwise."""
+    by = st.get("order_code") or {}
+    return by if by and str((st.get("symbol") or {}).get("source") or "") == f"kicad:{by['symbol']}" else {}
+
+
 def order_code_clash(st, ln, row):
     """'maker: ...' or 'part kind: ...' when its maker's letters after KiCad's name said what the part is (Run.order_code_agrees)
     and a line contradicts that: another maker, '5 Volt', 'dual' (order_codes.unknown_words). Nobody has looked at such a part,
     so each of its lines is asked, and asked again of a finished one. A part KiCad has by its whole name (code '') is held only by the
-    words for another kind of part (order_codes.other_kind)."""
-    from . import order_codes as OC
+    words for another kind of part (order_codes.other_kind), its symbol's name among them (LED, Crystal)."""
+    from . import order_codes as OC, part_kinds as PK
     from .bom_triage import admin_header, other_cells
-    by, row = st.get("order_code") or {}, row or {}
-    if not by or str((st.get("symbol") or {}).get("source") or "") != f"kicad:{by['symbol']}":
+    by, row = _kicad_facts(st), row or {}
+    if not by:
         return None
     bom, listed = str(ln.get("manufacturer") or "").strip(), str(row.get("src_manufacturer") or "").strip()
     if by["code"] and _names_maker(bom) and not OC.made_by(by["maker"], bom):
@@ -3220,13 +3218,10 @@ def order_code_clash(st, ln, row):
     if by["code"] and _names_maker(listed) and not OC.made_by(by["maker"], listed):
         return (f"maker: the part search lists {listed} for {by['mpn']} but its letters '{by['code']}' are {by['maker']}'s: "
                 "check whose part it is")
-    for cell in (str(ln.get("value") or "").replace("_", " "), ln.get("description"),
-                 *(f"{h}: {v}" for h, v in other_cells(ln).items() if not admin_header(h))):
-        said = by["code"] and OC.unknown_words(cell, by["facts"]) or OC.other_kind(cell, by["facts"])
-        if said:
-            whole = f" ({by['mpn']} without '{by['code']}')" if by["code"] else ""
-            return f"part kind: the BOM line says {said} but the text of KiCad symbol {by['symbol']}{whole} says nothing of it: check the part number"
-    return None
+    every = (str(ln.get("value") or "").replace("_", " "), ln.get("description"), *(f"{h}: {v}" for h, v in other_cells(ln).items() if not admin_header(h)))
+    said = next(filter(None, (*(OC.unknown_words(cell, by["facts"]) for cell in every if by["code"]), *(OC.other_kind(cell, by["facts"]) for cell in PK.what_cells(ln)))), "")
+    whole = f" ({by['mpn']} without '{by['code']}')" if by["code"] else ""
+    return f"part kind: the BOM line says {said} but the text of KiCad symbol {by['symbol']}{whole} says nothing of it: check the part number" if said else None
 
 
 def _par_safe(makers):

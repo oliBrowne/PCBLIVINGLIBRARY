@@ -43,3 +43,68 @@ def test_a_german_bauteil_column_of_references_is_the_designator(tmp_path):
         assert [x["designator"] for x in lines] == list(cells), head
     lines = _lines(tmp_path, "Bauteil;Menge;Wert;Gehäuse", "Spannungsregler;1;AMS1117-3.3;SOT-223", "Widerstand;2;10k;0603")          # (the part's name)
     assert not any(x.get("designator") for x in lines)
+
+
+# ------------------------------------------------------------------ the words of another kind of part
+AMS = "Regulator Linear ; 1A Low Dropout regulator, positive, 3.3V fixed output, SOT-223 ; linear regulator ldo fixed positive ; AMS1117-3.3"
+CAN = "Interface CAN LIN ; CAN Bus Transceivers, 3.3V, 1Mbps, Low-Power capabilities, SOIC-8 ; can transeiver ti low-power ; SN65HVD230"
+FTDI = "Interface USB ; USB to Serial Interface, SSOP-28 ; FTDI USB Serial ; FT232RL"
+NE555 = "Timer ; Precision Timers, 555 compatible, SOIC-8 ; single timer 555 ; NE555D"
+DIODE = "Diode ; 75V 0.15A Fast Switching Diode, SOD-123 ; diode ; 1N4148W"
+SERIES = "Diode ; dual schottky barrier diode, in series ; schottky diode ; BAT54S"
+CLAMP = "Power Protection ; Bidirectional ESD Protection Diode, SOT-23-6 ; usb esd protection suppression transient ; USBLC6-2SC6"
+SCHMITT = "74xx ; Hex inverter schmitt trigger ; HCMOS not inverter ; SN74HC14DR"
+OPAMP = "Amplifier Operational ; Quad Low-Voltage Rail-to-Rail Output Operational Amplifier, SOIC-14 ; quad opamp ; LMV324"
+FLASH = "Memory Flash ; 128Mbit / 16MiB Serial Flash Memory, Standard/Dual/Quad SPI, 2.7-3.6V, SOIC-8 ; flash memory SPI ; W25Q128JVS"
+
+
+def test_words_that_cannot_be_true_of_the_part_are_heard():
+    """What a line says beside a number KiCad knows: another kind of part, or as many, as wide or as large as it is not."""
+    from ecadlib import order_codes as OC
+    for facts, texts in ((CAN, ("op amp", "Operationsverstärker", "ampli opérationnel", "IC OPAMP GP 2 CIRCUIT 8SOIC", "RS485 transceiver", "LDO 3.3V", "MOSFET N-CH 60V", "运放")),
+                         (FTDI, ("LDO", "op amp", "Ethernet PHY", "IC REG LINEAR 3.3V 1A")), (NE555, ("op amp", "Dual comparator", "LDO 5V", "NPN transistor", "MCU 32-bit ARM")),
+                         (AMS, ("op amp", "DC-DC converter", "USB hub controller", "Schottky diode 40V", "Dual N-channel MOSFET", "microcontroller")),
+                         (CLAMP, ("USB hub controller", "LDO 3.3V", "USB to UART bridge", "op amp")), (SCHMITT, ("shift register 8 bit", "D flip-flop", "op amp", "8:1 multiplexer")),
+                         (OPAMP, ("Dual op amp", "LDO", "single op-amp")), (FLASH, ("32Mbit SPI flash", "EEPROM 256Kbit", "SDRAM"))):
+        for text in texts:
+            assert OC.other_kind(text, facts), (facts[:40], text)
+
+
+def test_words_that_are_true_of_the_part_or_only_of_its_use_hold_nothing():
+    """All of them from real lists: what a transistor, a diode, a sensor is there for, and what another catalogue calls it."""
+    from ecadlib import order_codes as OC
+    rows = (("Transistor BJT ; 0.6A Ic, 40V Vce, General Purpose NPN Transistor, SOT-23 ; NPN Transistor ; MMBT2222A", ("K1 relay driver", "TRANS NPN 40V 0.6A SOT23", "LED driver Q2")),
+            ("Diode ; 30V 0.2A dual Schottky Barrier Diode, in series, SOT-323 ; schottky diode ; BAT54SW", ("Hall sensor ESD clamp", "DIODE ARRAY SCHOTTKY 30V")),
+            ("Diode ; 40V 1A Schottky Barrier Diode, SOD-323 ; diode Schottky ; 1N5819WS", ("5V buck to LDO OR diode (SOD-323)", "24V aux fan freewheeling Schottky")),
+            ("Power Protection ; HDMI/DVI ESD, level shifter ; HDMI ; TPD3S014", ("LOAD-SWITCH, ESD", "Place at AV connector")),
+            ("Sensor Energy ; Zero-Drift, Bidirectional Current/Power Monitor (0-26V) With I2C Interface, SOIC-8 ; ADC I2C 16-Bit ; INA219AxD", ("Current Monitor Regulator High/Low-Side",)),
+            ("Amplifier Current ; Bidirectional Current Sense Amplifier, 1 Circuit ; current monitor ; INA181", ("IC OP AMP 1CH", "current sense amp")),
+            ("Interface Optical ; IR Receiver Modules for Remote Control Systems ; opto IR receiver ; TSOP382xx", ("SENSOR REMOTE REC 38.0KHZ",)),
+            ("Transistor FET ; 5.8A Id, 30V Vds, N-Channel MOSFET, SOT-23 ; N-Channel MOSFET ; AO3400A", ("N-MOS gate driver for Pi5 P-MOS pair", "3.3V->5V level shifter", "MOSFET N-CH 30V 5.8A")),
+            ("Converter DCDC ; White LED Step-Up Converter ; boost led ; AP3019A", ("White LED Step-UP Converter", "LED backlight driver")),
+            (CAN, ("CAN transceiver for the RS485 board", "3.3V CAN bus transceiver with MCU standby")), (OPAMP, ("Quad op amp", "IC OPAMP GP 4 CIRCUIT 14SOIC", "buffer for the ADC")),
+            (FLASH, ("16MB flash", "128Mbit SPI NOR", "IC FLASH 128MBIT SPI/QUAD 8SOIC")), (SCHMITT, ("Hex Schmitt-trigger inverter", "IC INVERTER SCHMITT 6CH 6-INP 14SOIC", "logic gate")))
+    for facts, texts in rows:
+        for text in texts:
+            assert not OC.other_kind(text, facts), (facts[:40], text, OC.other_kind(text, facts))
+
+
+def test_two_words_of_which_only_one_can_be_true():
+    """Zener beside a switching diode, adjustable beside a fixed regulator, common anode beside a pair in series; a text with both settles nothing."""
+    from ecadlib import part_kinds as PK
+    for said, known in (("Zener 3.3V", DIODE), ("TVS", DIODE), ("Schottky diode 40V", DIODE), ("LED red", DIODE), ("TVS diode", SERIES), ("Zener", SERIES), ("LDO adjustable", AMS), ("negative regulator", AMS),
+                        ("NPN", "PNP Transistor, SOT-23"), ("P-channel MOSFET", "60V Vds, N-Channel MOSFET, SOT-23"), ("NPN transistor", "N-Channel MOSFET"), ("MOSFET N", "NPN Transistor"),
+                        ("quad NAND", "Quad 2-input NOR gate"), ("USB hub", "USB to Serial Interface, SSOP-28"), ("boost converter", "3A Step-Down Voltage Regulator")):
+        assert PK.apart(said, known), (said, known)
+    for said, known in (("diode", DIODE), ("rectifier", SERIES), ("Zener TVS", "TVS diode"), ("Zener", "TVS suppressor 5V"), ("N-MOS gate driver for the P-MOS pair", "N-Channel MOSFET"), ("MOSFET N/P-CH", "N-Channel MOSFET"),
+                        ("buck-boost", "Step-Down Voltage Regulator"), ("LDO adjustable", "Adjustable 1.2-37V, or fixed output"), ("USB to UART", FTDI), ("NPN", "NPN Transistor"), ("LDO 3.3V", AMS)):
+        assert not PK.apart(said, known), (said, known, PK.apart(said, known))
+
+
+def test_which_cells_say_what_the_part_is():
+    """The Value, the description, a generic symbol's name and columns titled Type, Category or Detail; not what the part is for, nor an alternative."""
+    from ecadlib import part_kinds as PK
+    line = {"value": "1N4148W", "mpn": "1N4148W", "description": "", "libref": "Device:D_Zener",
+            "other_cells": "Type: TVS | Subsystem: MCU | Populate FPGA spin: Yes | Alternative part: LM358 op amp | Role: op amp stage | Supplier: LCSC"}
+    assert PK.what_cells(line) == ["1N4148W", "D Zener", "TVS"]
+    assert PK.symbol_words("Q_NPN_BEC") == "Q NPN BEC" and PK.symbol_words("Amplifier_Operational:LM358") == "" and PK.symbol_words("MOTO_GPS_LIS2MDL", "LIS2MDLTR") == ""
