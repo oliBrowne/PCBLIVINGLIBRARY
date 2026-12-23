@@ -300,6 +300,14 @@ def _edit(lib, fn, name="ecadlib"):
     wb.save(lib / f"{name}.xlsx")
 
 
+def _as_lxml(x):
+    """The workbook as openpyxl writes it where lxml is installed: a formula nobody has worked out is <v></v>, not <v />."""
+    parts = _parts(x)
+    with zipfile.ZipFile(x, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, b in parts.items():
+            z.writestr(n, re.sub(rb"<v ?/>", b"<v></v>", b) if "/worksheets/" in n else b)
+
+
 def _book(lib):
     import openpyxl
     return openpyxl.load_workbook(lib / "ecadlib.xlsx")
@@ -710,22 +718,26 @@ def test_r3_a_text_of_any_kind_reads_back_as_it_was_written(tmp_path):
 @lite
 def test_r3_a_cell_of_ecadlibs_typed_anew_in_excel_is_text_again(tmp_path):
     """Entering =Value or 0402 again makes a formula or a number of it, and Altium's Excel connection then gives nothing for it."""
-    d, lib = tmp_path, tmp_path / "lib"
-    _models(d)
-    S.sync(_plan(d, [R1(Tolerance="5"), R1("R2", "Special", Tolerance="5")]), lib)
-    _edit(lib, _add_column("Resistors", "Stock", [1200]))
-
     def again(wb):
         for ws in wb.worksheets:
             head = {c.value: c.column_letter for c in ws[1]}
             ws[f"{head['Comment']}2"], ws[f"{head['Tolerance']}2"] = "=Value", 5
-    for moved in (False, True):                          # (and once R2 changes its category as well)
-        _edit(lib, again)
-        out = S.sync(_plan(d, [R1(Tolerance="5"), R1("R2", "Resistors" if moved else "Special", Tolerance="5")]), lib)
-        assert _actions(out) == {"R1": "updated", "R2": "updated"} and "warning" not in out, out
-        cells = [{h.value: (c.value, c.data_type) for h, c in zip(ws[1], r)} for ws in _book(lib).worksheets for r in ws.iter_rows(min_row=2)]
-        assert len(cells) == 2 and all((c["Comment"][0], c["Tolerance"]) == ("=Value", ("5", "s")) for c in cells) and cells[0]["Stock"] == (1200, "n")
-        assert not any(b"<f>" in b for p, b in _parts(lib / "ecadlib.xlsx").items() if "/sheet" in p) and S.sync(d / "plan.json", lib)["written"] == []
+    for lxml in (False, True):
+        d = tmp_path / f"lxml_{lxml}"
+        d.mkdir()
+        lib = d / "lib"
+        _models(d)
+        S.sync(_plan(d, [R1(Tolerance="5"), R1("R2", "Special", Tolerance="5")]), lib)
+        _edit(lib, _add_column("Resistors", "Stock", [1200]))
+        for moved in (False, True):                      # (and once R2 changes its category as well)
+            _edit(lib, again)
+            if lxml:
+                _as_lxml(lib / "ecadlib.xlsx")
+            out = S.sync(_plan(d, [R1(Tolerance="5"), R1("R2", "Resistors" if moved else "Special", Tolerance="5")]), lib)
+            assert _actions(out) == {"R1": "updated", "R2": "updated"} and "warning" not in out, (lxml, out)
+            cells = [{h.value: (c.value, c.data_type) for h, c in zip(ws[1], r)} for ws in _book(lib).worksheets for r in ws.iter_rows(min_row=2)]
+            assert len(cells) == 2 and all((c["Comment"][0], c["Tolerance"]) == ("=Value", ("5", "s")) for c in cells) and cells[0]["Stock"] == (1200, "n")
+            assert not any(b"<f>" in b for p, b in _parts(lib / "ecadlib.xlsx").items() if "/sheet" in p) and S.sync(d / "plan.json", lib)["written"] == []
 
 
 @lite
