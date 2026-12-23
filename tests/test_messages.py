@@ -133,6 +133,8 @@ EXAMPLES = {
     "datasheet.tab_stub_drawn": "verify: footprint: the drawing places lead 2, which TO-263-2 has no pad for: the BOM's "
                                 "'TO-263-2' and the datasheet's two-lead name say it is the middle lead cut short under "
                                 "the tab; check the part has no full middle lead (else its land needs a pad for lead 2)",
+    "datasheet.other_maker": "the datasheet read is another maker's (https://x/a.pdf, the KiCad symbol's link): no link of "
+                             "this part's own maker gave a PDF; its package can differ, check it against the maker's own datasheet",
     "datasheet.tab_stub_unnamed": "verify: footprint: lead 2, on the tab's net, was taken as the middle lead cut short "
                                   "under the tab on the BOM's 'TO-252-2' and the drawing's 2 leads alone (the datasheet's "
                                   "own words do not name that package, as TO-263AB or \"2 Leads + Tab\" would); check "
@@ -451,7 +453,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 52, "datasheet.py": 15,
+    "librarian.py": 52, "datasheet.py": 16,
 }
 
 

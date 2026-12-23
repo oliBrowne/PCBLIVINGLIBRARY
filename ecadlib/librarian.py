@@ -4166,8 +4166,9 @@ class Run:
             return None, None
         if getattr(self, "_pdfs", None) is None:
             self._pdfs = D.PdfStore(Path(self._kicad_args[0] or self.out / "cache").parent, self.http, download="auto")
-        linked, data = [], None
-        for url, where in urls[:self.PDF_LINKS]:
+        linked, data, prov = [], None, {}
+        late = [u for u in urls if u[1].endswith(D.OTHER_MAKER)]   # another maker's sheet: after the Archive's copies too
+        for url, where in [u for u in urls if u not in late][:self.PDF_LINKS]:
             try:
                 data, prov = self._pdfs.fetch(url, where, part=mpn, handoff=False, mpn=mpn)
                 prov = dict(prov, where=where)
@@ -4177,6 +4178,13 @@ class Run:
         if data is None:
             data, url = self.archived_pdf(mpn, linked)
             prov = {"where": dict(urls).get(url), "archived": {"of": url}}
+        for link, where in late if data is None else ():
+            try:
+                data, prov = self._pdfs.fetch(link, where, part=mpn, handoff=False, mpn=mpn)
+                url, prov = link, dict(prov, where=where)
+                break
+            except Exception:
+                continue
         from . import ds_assistant as DA
         ask = data is not None and DA.bom_link(prov, st.get("maker") or (ln or {}).get("manufacturer"), data, mpn)
         if ask and ask not in st.setdefault("verify", []):
@@ -4268,7 +4276,7 @@ class Run:
                 said = D.mentions_part(texts, mpn)
                 if said is False and (D.pdf_pages(data) or 0) > D.MENTION_BIG:   # a family manual: deeper, as fetch does
                     said = D.mentions_part(DR.page_texts(data, D.MENTION_DEEP), mpn)
-                if D.not_a_datasheet(texts[:1], D.NEVER_DATASHEET) or said is False:
+                if D.other_document(texts, mpn) or said is False:
                     continue
             except Exception:                         # a PDF that does not read: not this part's, for a free check
                 continue
