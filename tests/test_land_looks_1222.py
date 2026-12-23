@@ -60,6 +60,10 @@ def test_an_approved_read_does_not_skip_the_checks_a_run_ends_with(tmp_path, mon
     assert it["status"] == "held"
     it, _ = _filled(tmp_path / "d", monkeypatch, lambda st: st.pop("bom_line"))
     assert it["status"] == "held" and "run the BOM again" in it["hold_reasons"][0], it["hold_reasons"]
+    it, _ = _filled(tmp_path / "e", monkeypatch, lambda st: st.pop("bom_line"), line=RR.LDO)
+    assert it["status"] == "held"
+    it = RR._lib(tmp_path / "e", RR.LDO)                             # and running it again does what the hold says
+    assert it["status"] == "ready", it["hold_reasons"]
 
 
 @lite

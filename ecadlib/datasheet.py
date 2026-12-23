@@ -8766,6 +8766,7 @@ def finish_filled(r, st, it):
         return                                        # still open
     ln, row = st.pop("bom_line", None) or (None, None)
     if ln is None:
+        st["build_rev"] = None                        # not built by this ecadlib's rules: the next run builds it again
         st["verify"].append("check: this plan was made by an older ecadlib and does not keep the part's BOM line, so the "
                             "checks against it were not run: run the BOM again (the read is kept, it costs nothing)")
         return
