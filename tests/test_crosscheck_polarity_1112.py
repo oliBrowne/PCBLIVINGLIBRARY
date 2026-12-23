@@ -27,3 +27,24 @@ def test_the_first_reads_pin_table_gets_the_pdfs_bar_too():
         assert CC.pdf_bars({}, [("1", "SHDN")]) == [("1", "SHDN")]          # no PDF here: as read
     finally:
         PO.overlined = was
+
+
+def test_the_bar_is_looked_for_on_a_page_skipped_inside_the_pin_table():
+    """AD7124-4 (998 replay 2026-12-23): pages 15 and 17 were sent, the CS and SYNC rows with their bars are on 16, and
+    the part was held because one read left the bars out."""
+    from ecadlib import pdf_overline as PO, pin_text as PT
+    was, seen = (PO.overlined, PT.page_texts), []
+    PO.overlined = lambda data, pages=None: seen.append(pages) or ({"CS": [4, 0]} if 16 in (pages or ()) else {})
+    table = {15: "Table 7. Pin Function Descriptions\n1 DIN", 16: "Table 7. Pin Function Descriptions (Continued)\n4 CS"}
+    job, pins = {"data": b"%PDF", "offset": [1, 4, 15, 17]}, [("4", "CS"), ("2", "SCLK")]
+    try:
+        PT.page_texts = lambda data: table
+        assert CC.pdf_bars(job, pins) == [("4", "~{CS}"), ("2", "SCLK")]
+        assert seen == [[1, 4, 15, 16, 17]]           # one skipped page only: 2, 3 and 5 to 14 are other matter
+        # a sister part's page between, another table's, or one whose text cannot be read: not looked at
+        for mid in ("ABC824 Pin Functions\n4 CS", "Table 8. Pin Function Descriptions (Continued)\n4 CS", "Table 7. ABC824 pins", ""):
+            PT.page_texts = lambda data: {**table, 16: mid}
+            assert CC.pdf_bars(job, pins) == pins, mid
+    finally:
+        PO.overlined, PT.page_texts = was
+    assert PO.with_gaps(None, b"") is None and PO.with_gaps(0, b"") is None and PO.with_gaps([7], b"") == [7]
