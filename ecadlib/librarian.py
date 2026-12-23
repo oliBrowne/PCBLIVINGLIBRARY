@@ -7871,7 +7871,7 @@ def read_confirmed(res, job, got, drawn=None, plain=None, missing=None):
             if not failed:
                 raise
             v = {"status": "unchecked"}
-        if v.get("sister"):                                    # a sister part's table (its supplies may be the other way round)
+        if v.get("sister"):                           # a sister part's table (its supplies may be the other way round)
             if missing is not None:
                 missing.append(("pin names", "the pin table that has them may be a sister part's, not this part's"))
             return None
