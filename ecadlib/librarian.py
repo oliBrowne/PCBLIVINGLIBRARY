@@ -2137,7 +2137,7 @@ def land_text_clash(st, item, ln):
     return None
 
 
-def mounting_clash(st, item, ln, row):
+def side_looking_clash(st, item, ln, row):
     """'footprint: ...' when a part got the plain chip land of its size (from any source: KiCad's library reads no
     description) and the BOM or the part search calls it side-looking or reverse-mount ('LED GREEN CLEAR 0603 R/A SMD'):
     such a part has a land of its own."""
@@ -2164,7 +2164,7 @@ def _clashes(st, item, ln, row, kind):
                           ("symbol kind", symbol_clash, (st, row, ln)),
                           ("part words", words_clash, (st, item, ln, row)),
                           ("land size", land_text_clash, (st, item, ln)),
-                          ("mounting", mounting_clash, (st, item, ln, row)),
+                          ("mounting", side_looking_clash, (st, item, ln, row)),
                           ("value", value_clash, (item, ln, row)), ("rating", rating_clash, (item, ln, row, st)),
                           ("maker", maker_clash, (ln, row)), ("LCSC number", lcsc_clash, (item, ln, row))):
         try:

@@ -98,7 +98,7 @@ def test_a_part_the_part_search_calls_another_kind_is_not_released(tmp_path, mon
 def test_a_side_looking_led_is_held_whichever_source_drew_the_land():
     """KiCad's library, asked before the standard parts, reads no description: it gave the plain 0603 land."""
     def held(land, words, key="src_description"):
-        return L.mounting_clash({"footprint": {"source": land}}, {}, {key: words}, {key: words})
+        return L.side_looking_clash({"footprint": {"source": land}}, {}, {key: words}, {key: words})
     for land in ("kicad:LED_SMD:LED_0603_1608Metric", "standard:LED_SMD:LED_1206_3216Metric"):
         for words in ("LED GREEN CLEAR 0603 R/A SMD", "LED RED CLEAR 1206 REVERSE MOUNT", "LED RED CLEAR 0603 REV MNT"):
             assert held(land, words) and held(land, words, "description"), (land, words)
