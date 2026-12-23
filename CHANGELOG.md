@@ -649,6 +649,12 @@ a minor release may change command-line options and file formats.
 - "T-1 3/4 T/H" in an LED's description is a lamp size, not four terminals.
 - A part built while the API failed on its second read is asked again on the next runs (five at most, then with
   `--refresh`). It counted as finished before and waited for a person for good.
+- A KiCad connector whose contacts are named, not numbered (a 3.5 mm jack's T, TN, S; a 6-pin USB-C's A5, A9, A12, B5,
+  B9, B12) is no longer held for "no pad numbered 1" when its symbol's pins are the same names, pad for pad; a datasheet
+  read of the 6-pin USB-C power receptacle (A5, A9, A12, B5, B9, B12) likewise. A jack with no symbol, a numbered
+  part missing its pad 1 and a bump grid without A1 still hold.
+- A castellated module on a 1.1 mm pitch (LCC-18, no exposed pad) may have 0.8 mm terminals: the 0.75 mm cap on a lead's
+  width is for fine pitches and keeps its place on a 1.27 mm WSON.
 - A through-hole part whose drawing prints the hole and no pad size (terminal blocks, board-mount headers, test points)
   is now built and can be released without a person: the maker's hole is kept, 0.5 mm of copper goes round it (less, never
   under 0.3 mm, where pins stand close), and a note says so. It needs a second read that agrees on the place and size of
