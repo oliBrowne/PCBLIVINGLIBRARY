@@ -804,3 +804,16 @@ def test_a_decimal_comma_in_a_part_number_is_no_other_part():
     assert same_mpn("SMAJ5,0A", "SMAJ5.0A") and same_mpn("1,5KE6,8A", "1.5KE6.8A") and not same_mpn("SMAJ5,0A", "SMAJ50A")
     for code in ("BAV99,215", "PCA9306DP1,125", "TJA1051TK/3,118"):                       # Nexperia's and NXP's packing codes
         assert "." not in norm_mpn(code) and same_mpn(code, code.replace(",", "")), code
+
+
+def test_a_decimal_comma_or_a_ligature_does_not_stop_the_kicad_search():
+    """'BZV55C-5,6V' and 'MKDS-1,5-2-5.08' of real lists: norm_mpn keeps the comma, and the search counted without it (IndexError)."""
+    from ecadlib import librarian as L
+    k = L.KiCadLibrary.__new__(L.KiCadLibrary)
+    k.symbols, k.footprints, k.error = {"SMAJ5.0A": ["Diode"], "BZV55C5V6": ["Diode"], "LM358": ["Amplifier_Operational"]}, {}, None
+    k._build_norm()
+    assert k.find_symbol("SMAJ5,0A")[0] == "Diode:SMAJ5.0A"
+    assert k.find_symbol("SMAJ5,0A-TR")[0] == k.find_symbol("SMAJ5.0A-TR")[0] == "Diode:SMAJ5.0A"
+    for text in ("BZV55C-5,6V", "MKDS-1,5-2-5.08", "Pin 1,2,38,39", "RES-0402-4.7kohm,0402,5%", "LM358\ufb01DR", "BC847\u00df,215"):
+        k.find_symbol(text)                                               # (no crash)
+    assert L.rest_after_name("SMAJ5,0A-13-F", "SMAJ5.0A") == L.rest_after_name("SMAJ5.0A-13-F", "SMAJ5.0A") and L.rest_after_name("SMAJ5,0AB", "SMAJ5.0A") == "B"

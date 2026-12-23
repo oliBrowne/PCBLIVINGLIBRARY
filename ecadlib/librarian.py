@@ -44,7 +44,7 @@ from .fsutil import write_text_atomic
 from .httpcache import CachedHTTP
 from . import crosscheck as CC, holds as HL, messages as M, sheetsafe as SS
 from . import fp_tidy as FT, symbol_layout as SL
-from .kicad_index import KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, plain_land, two_readings
+from .kicad_index import DECIMAL_COMMA, DECIMAL_POINT, KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, plain_land, two_readings
 
 TREE = "https://gitlab.com/api/v4/projects/kicad%2Flibraries%2F{repo}/repository/tree?ref=master&recursive=true&per_page=100&page={page}"
 SOURCES = RU.SOURCES                             # kicad, standard, datasheet, easyeda
@@ -184,6 +184,14 @@ def no_listing(row, mpn):
 
 # a KiCad symbol named '<Maker>_<part number>' (Inolux_IN-PI554FCH): one word of letters, then the part number
 MAKER_NAMED = re.compile(r"([A-Z][A-Za-z]{2,})_([A-Za-z0-9][A-Za-z0-9.\-/]*)")
+
+def _positions(mpn, nm):
+    """(the part number, where each character of its normalised form nm stands in it): letters, digits, a decimal point or
+    comma (norm_mpn keeps both). The normalised form itself where the two do not line up: one sign that becomes two letters."""
+    s = str(mpn)
+    raw = [i for i, c in enumerate(s) if c.isalnum() or DECIMAL_POINT.match(s, i) or DECIMAL_COMMA.match(s, i)]
+    return (s, raw) if len(raw) == len(nm) else (nm, range(len(nm)))
+
 
 class KiCadLibrary:
     """Name index of the official KiCad libraries (see the module docstring). Building it reads ~400 GitLab tree pages;
@@ -371,8 +379,7 @@ class KiCadLibrary:
             best = max(lit for lit, _ in fits)
             ref, more = self._pick([r for lit, refs in fits if lit == best for r in refs])
             return ref, "name with KiCad x wildcards" + more
-        raw = [i for i, c in enumerate(str(mpn)) if c.isalnum() or     # positions of the normalised characters (a
-               (c == "." and str(mpn)[i - 1:i].isdigit() and str(mpn)[i + 1:i + 2].isdigit())]   # kept decimal point)
+        mpn, raw = _positions(mpn, nm)
         for k in range(len(nm) - 1, max(5, int(len(nm) * 0.6)) - 1, -1):
             sep = raw[k] > raw[k - 1] + 1                             # a '-', '/', '(' ... right before the suffix
             if nm[:k] not in self._norm:
@@ -478,9 +485,8 @@ class KiCadLibrary:
         """nm with '|' where the MPN had a '-' or '/' between two of its characters, and at its end: the places an
         x of a KiCad name may stand for nothing (an ordering letter left out). Without a raw MPN (or when the
         characters do not line up) only the end is marked."""
-        s = str(mpn or "")
-        raw = [i for i, c in enumerate(s) if c.isalnum() or (c == "." and s[i - 1:i].isdigit() and s[i + 1:i + 2].isdigit())]
-        if mpn is None or len(raw) != len(nm):
+        s, raw = _positions(mpn or "", nm)
+        if mpn is None:
             return nm + "|"
         return "".join(("|" if k and set(s[raw[k - 1] + 1:raw[k]]) & set("-/") else "") + c
                        for k, c in enumerate(nm)) + "|"
@@ -7754,10 +7760,9 @@ def rest_after_name(mpn, name):
         t = re.sub(p, "", s, flags=re.I)
         if t != s and norm_mpn(t).startswith(nm):
             s = t
-    raw = [i for i, c in enumerate(s) if c.isalnum() or
-           (c == "." and s[i - 1:i].isdigit() and s[i + 1:i + 2].isdigit())]
     if not nm or norm_mpn(s)[:len(nm)] != nm:
         return None
+    s, raw = _positions(s, norm_mpn(s))
     return s[raw[len(nm) - 1] + 1:]
 
 
