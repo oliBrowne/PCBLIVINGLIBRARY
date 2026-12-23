@@ -247,7 +247,7 @@ def test_mcp_paid_run_does_not_start_on_the_models_amount(tmp_path, monkeypatch)
     from ecadlib import confirm as CF
     from ecadlib.app import Workspace
     ws = Workspace(tmp_path / "ws")
-    monkeypatch.setattr(ws, "ai_quote", lambda bom, parts=None: _quote())
+    monkeypatch.setattr(ws, "ai_quote", lambda bom, parts=None, looks=None: _quote())
     (ws.root / "uploads" / "b.csv").write_text("Designator,MPN\nR1,X\n")
     err, text = _call(ws, "ai_read", bom="uploads/b.csv", approved_usd=0.9, over_limit_ok=True, price_unknown_ok=True)
     assert err and "ecadlib confirm" in text and "$0.90" in text, text

@@ -163,7 +163,8 @@ MULTI_WORD = re.compile(
     r"(?:bi|tri|dual|two|three|multi|full|[2-9])[ _-]?colou?rs?(?:ed)?)(?![a-z])"
     r"|(?<![\d.A-Za-z])(?:[3-9]|three|four|five|six|eight)[ _-]?"
     r"(?:terminals?|term|pins?|pads?|leads?|elements?|res(?:istors?)?|caps?|ch(?:annels?)?|wires?)(?![a-z0-9])"
-    r"|(?<![\d.A-Za-z])4[ _-]?T(?![a-z0-9])"            # a 4-terminal sense resistor ('5T' is an air coil's turns)
+    r"|(?<![\d.A-Za-z])(?<![ -]3/)4[ _-]?T(?![a-z0-9])"   # a 4-terminal sense resistor ('5T' is an air coil's turns),
+    #                                                      not the lamp size 'T-1 3/4 T/H' ('4T/SMD', '1206/4T' are)
     r"|(?<![\d.A-Za-z])[2-9][ _-]?(?:lines?|LN|circuits?|windings?|in[ _-]?1)(?![a-z0-9])"
     # 8P4R / 4R8P (pins and resistors of an array), 'x4', '4x10k', '4x100nF', '4x0603': a count of elements, where a
     # body size ('2x1.25mm') is two lengths
