@@ -63,3 +63,20 @@ def test_only_labels_that_share_their_first_word_are_joined():
     assert PD.two_word_labels({"1": "VDD A", "2": "GND", "3": "OUT"}) == set()       # one alone: the word itself tells it apart
     assert PD.two_word_labels({"1": "IN A", "2": "IN A", "3": "OUT B", "4": "OUT C"}) == {("OUT", "B"), ("OUT", "C")}
     assert PD.two_word_labels({"1": "VDD (1)", "2": "VDD (2)"}) == set()
+
+
+def test_two_labels_that_end_up_as_one_name_place_nothing():
+    base = {"1": "CLK", "2": "DIN", "3": "GND", "4": "CS", "5": "SW", "6": "VCC", "7": "LX", "8": "FB"}
+    for three in ({"5": "OUTPUT A", "6": "OUTPUT B", "7": "OUTPUT C"}, {"5": "D A", "6": "D B", "7": "D C"},
+                  {"5": "OUT A", "6": "OUT B", "7": "OUTA"}, {"5": "EN AB", "6": "EN C", "7": "ENA B", "8": "ENA C"}):
+        labels = {**base, **three}
+        wrong = {**labels, "5": labels["7"], "7": labels["5"]}
+        read = lambda m, drawn=labels: PD.placed_names(b"", [1], m, words_of=lambda data, page: _page(drawn), dual=True)   # noqa: E731
+        assert read(wrong), three
+        assert "cannot be told apart" in read(labels), three
+
+
+def test_one_name_on_several_pins_is_still_placed():
+    drawn = {"1": "CLK", "2": "GND", "3": "GND", "4": "CS", "5": "IN_A", "6": "GND", "7": "IN_B", "8": "FB"}
+    labels = {**drawn, "4": "CS (input)"}
+    assert PD.placed_names(b"", [1], labels, words_of=lambda data, page: _page(drawn), dual=True) is None

@@ -2316,6 +2316,7 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     pad: (number, net) of a numbered pad in the middle, left out of the mapping (judge): its label is no lead's."""
     from .eval.score import norm_name, WORDS
     n = len(mapping)
+    label = {num: " ".join(re.split(r"[\[(]", str(s))[0].upper().split()) or str(s) for num, s in mapping.items()}   # (its remark aside)
     pairs = two_word_labels(mapping)
     if pairs:                                          # one word each, in the drawing's labels as on the page
         one = lambda s: "".join(m.groups()) if (m := TWO_WORDS.fullmatch(str(s or "").strip())) and m.groups() in pairs else s   # noqa: E731
@@ -2342,6 +2343,12 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     spelt = {num: {plain(x) for x in re.split(r"[\s/()\[\],;]+", str(mapping[num]))} for num in named}
     # a name several pins carry (GND on 3, 5 and 21): its copies sit by every one of those pins, and by no other
     same = {num: {m for m in named if named[m] == named[num]} for num in named}
+    # ... but 'OUTPUT A' and 'OUTPUT B' cut to OUTPUT, or 'OUT A' joined beside a pin called OUTA, are two pins' labels
+    # that this search cannot tell apart: exchanged, they would be placed all the same
+    for num, name in whole_names.items():
+        other = next((m for m, nm in whole_names.items() if nm == name != "" and label[m] != label[num]), None)
+        if other is not None:
+            return f"the labels {mapping[num]} and {mapping[other]} cannot be told apart in the drawing's text"
     want, sym_names, kept = _wanted(mapping, pins, named)
     if bars_of is None:
         from . import pdf_overline as PO
