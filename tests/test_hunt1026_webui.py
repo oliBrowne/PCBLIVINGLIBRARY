@@ -221,7 +221,7 @@ def test_webui_10_a_reject_recorded_during_the_datasheet_reads_is_not_undone(tmp
     def log(msg):                                      # while the reads come back, part by part
         if not said:
             said.append(ui.approve_part(bom, rejected, "reject", "Ann Lee", comment="wrong pinout")["decision"])
-    reader = SimpleNamespace(http=None, key=None, cache_dir="http_cache")      # no model here: every read fails, which is fine for this
+    reader = SimpleNamespace(http=None, key=None)      # no model here: every read fails, which is fine for this
     D.fill_plan(plan, reader, ws.rules(), log=log)
     assert said, "fill_plan never got to a part"
     it = next(i for i in json.loads(plan.read_text(encoding="utf-8")) if i["name"] == rejected)

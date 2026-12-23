@@ -396,7 +396,7 @@ def test_planlock_09b_librarian_and_datasheet_runs_keep_the_library_lock_into_ba
     monkeypatch.setattr(CG.Guard, "baseline", baseline)
     with contextlib.redirect_stdout(io.StringIO()):
         ws.librarian_run(bom, ai=False)
-        D.fill_plan(plan, SimpleNamespace(http=None, key=None, cache_dir="http_cache"), ws.rules(), log=lambda *a: None)
+        D.fill_plan(plan, SimpleNamespace(http=None, key=None), ws.rules(), log=lambda *a: None)
     writers = {w: g for w, g in seen}
     assert set(writers) >= {"librarian", "datasheet"}, seen
     for w, got in seen:
