@@ -237,3 +237,90 @@ def test_a_jack_is_not_joined_unless_both_agree():
     assert jack([(n, x + (0.2 if n == "2" else 0), y, w, h) for n, x, y, w, h in JACK]) is None
     even = [("1", -3, 0, 2, 2), ("2", 3, 0, 2, 2)]                             # fits either way round: names must not choose
     assert jack(even, [("S", -3, 0, 2, 2), ("T", 3, 0, 2, 2)], NAMES[:2]) is None
+
+
+# ---------------------------------------------------------------- two pads with a round cut-out (Wuerth WE-TPC, 744043100)
+def tpc(**land):
+    return {"name": "TPC", "package_type": "molded", "pin_count": 2, "body_length": 4.8, "body_width": 4.8, "height_max": 2.8,
+            "lead_span": 4.8, "lead_length": 1.6, "lead_width": 4.8,
+            "land": dict({"pad_length": 2.0, "pad_width": 5.3, "pad_center": 1.75}, **land)}
+
+
+def _drawn(r=1.8, about=(0.0, 0.0), k=14.17, at=(411.0, 465.0), hatch=True, one=False, plain=False):
+    """The page's lines as Wuerth plots them: each outline in single lines, the arc in chords, a hatch that starts on it."""
+    import math
+    out = []
+    P = lambda u, v: (at[0] + k * v, at[1] + k * u)              # the pads one above the other
+    for side in (1, -1):
+        end = math.acos(0.75 / r)
+        arc = [(r * math.cos(t) + about[0], r * math.sin(t) + about[1]) for t in (-end + 2 * end * i / 16 for i in range(17))]
+        if plain or one and side < 0:
+            arc = []
+        pts = [P(side * u, v) for u, v in [(2.75, 2.65), (2.75, -2.65), (0.75, -2.65), *arc, (0.75, 2.65)]]
+        out += [([a, b], False, False, True) for a, b in zip(pts, pts[1:] + pts[:1])]
+        if hatch and arc:
+            out.append(([P(side * arc[3][0], arc[3][1]), P(side * 2.3, -2.4)], False, False, True))
+    return out
+
+
+RUN = (405.7, 465.1, "R 1,8", 9, False, [])
+
+
+def test_the_cut_is_the_one_the_maker_draws():
+    from ecadlib import cut_land as CU
+    size = (2.0, 5.3)
+    assert CU.drawn(_drawn(), [RUN], size, 1.75) == 1.8
+    assert CU.drawn(_drawn()[::-1], [RUN, (456, 460, "1,5", 9, False, [])], size, 1.75) == 1.8
+    wrong = {"no radius printed": (_drawn(), []), "another radius printed": (_drawn(), [(405, 465, "R 1,5", 9, False, [])]),
+             "two radii printed": (_drawn(), [RUN, (430, 480, "R 0,2", 9, False, [])]),
+             "a radius elsewhere": (_drawn(), [(100, 465, "R 1,8", 9, False, [])]),
+             "circle off the centre": (_drawn(about=(0.1, 0.0)), [RUN]), "circle to one side": (_drawn(about=(0.0, 0.1)), [RUN]),
+             "one pad only": (_drawn(one=True), [RUN]), "plain pads": (_drawn(plain=True), [RUN]),
+             "a second drawing": (_drawn() + _drawn(at=(700.0, 465.0), plain=True), [RUN]),
+             "another scale": (_drawn(k=20.0)[:20] + _drawn()[20:], [RUN])}
+    import math                                       # the core's outline drawn over two plain pads is no cut-out
+    ring = [(411 + 25.5 * math.cos(t / 10), 465 + 25.5 * math.sin(t / 10)) for t in range(63)]
+    wrong["a circle over plain pads"] = (_drawn(plain=True) + [(ring, True, False, True)], [RUN])
+    for why, (paths, runs) in wrong.items():
+        assert CU.drawn(paths, runs, size, 1.75) is None, why
+    for size, at in (((2.1, 5.3), 1.75), ((2.0, 5.2), 1.75), ((2.0, 5.3), 1.85), ((5.3, 2.0), 1.75)):      # not the land read
+        assert CU.drawn(_drawn(), [RUN], size, at) is None, (size, at)
+    for bad in (dict(tpc(), exposed_pad={"length": 1, "width": 1}), dict(tpc(), pin_count=3), tpc(pin1_length=1.0)):
+        assert CU.printed(b"%PDF", bad, [1]) is None
+
+
+def test_the_cut_pads_and_the_look():
+    from ecadlib import cut_land as CU, drawing_check as DC, footprint_check as FC, footprint_gen as F
+    plain, _ = F.build(tpc())
+    text = CU.cut(plain, 1.8)
+    assert CU.cut_of(text) == 1.8 and CU.cut_of(plain) is None and not FC.check(text)
+    assert [(p["num"], p["c"], p["s"]) for p in DC.pads_of(text)] == [(p["num"], p["c"], p["s"]) for p in DC.pads_of(plain)]
+    assert CU.cut(plain, 0.7) is None and CU.cut(plain, 2.8) is None and CU.cut(text, 1.8) is None
+    dim = lambda v, kind, axis: {"kind": kind, "axis": axis, "value": v, "min": None, "max": None, "text": f"{v}"}
+    R = lambda v: dict(dim(v, "other", "both"), radius=True)
+    land = [dim(2.0, "pad_size", "vertical"), dim(5.3, "pad_size", "horizontal"), dim(1.5, "inner", "vertical")]
+    look = lambda *more, shape="other", n=2: {"pads_drawn": n, "dims": land + list(more), "pad_shape": shape, "generic": False}
+    says = lambda t, d: DC.check(DC.pads_of(t), d)["status"]
+    assert says(text, look(R(1.8))) == "agrees"
+    for t, d in ((plain, look(R(1.8))), (plain, look()), (text, look()), (text, look(shape="plain")), (text, look(R(1.7))),
+                 (text, look(R(1.8), R(0.3))), (text, look(R(None))), (text, look(R(1.8), shape="unclear")),
+                 (text, look(R(1.8), shape="plain")), (CU.cut(plain, 1.7), look(R(1.8)))):
+        assert says(t, d) == "unproven", d
+    assert says(text, dict(look(R(1.8)), dims=[dim(2.2, "pad_size", "vertical"), *land[1:], R(1.8)])) == "differs"
+    full = text.replace("(size 0.76 0.76)", "(size 2.4 2.4)")              # an anchor that fills the cut again
+    assert CU.cut_of(full) is None and says(full, look(R(1.8))) != "agrees"
+    import re
+    dented = re.sub(r"\(xy 0\.5150? 0\.3775\)", "(xy 0.9 0.3775)", text, count=1)     # one point of the arc elsewhere
+    assert dented != text and CU.cut_of(dented) is None
+
+
+def test_the_cut_is_the_same_copper_in_altium():
+    import pathlib
+    import tempfile
+    from ecadlib import altium_lib as AL, cut_land as CU, footprint_gen as F, kicad_import as K, parity as PY
+    text = CU.cut(F.build(tpc())[0], 1.8)
+    f, _ = K.convert_footprint(text, "X", notes=[])
+    with tempfile.TemporaryDirectory() as tmp:
+        back = AL.read_pcblib(AL.write_pcblib(pathlib.Path(tmp) / "X.PcbLib", [f]))[0]
+    wrong = lambda t: [d["msg"] for d in PY.footprint_pair(t, back) if d["level"] == "error" and "3D" not in d["msg"]]
+    assert not wrong(text) and wrong(F.build(tpc())[0]) and wrong(CU.cut(F.build(tpc())[0], 1.5))

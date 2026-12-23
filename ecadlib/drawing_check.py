@@ -286,11 +286,13 @@ def pads_of(text):
                         y1=max(same["y1"], r["y1"]), odd=same["odd"] or r["odd"], of=same["of"] + r["of"], hole=(0.0, 0.0) if not any(same["hole"]) else same["hole"])
     if not out:
         return []
+    from . import cut_land
+    cut = cut_land.cut_of(text) if len(out) == 2 and all(r["odd"] for r in out) else None
     cx = (min(r["x0"] for r in out) + max(r["x1"] for r in out)) / 2
     cy = (min(r["y0"] for r in out) + max(r["y1"] for r in out)) / 2
     pads = [{"num": r["num"], "c": ((r["x0"] + r["x1"]) / 2 - cx, (r["y0"] + r["y1"]) / 2 - cy),
              "s": (r["x1"] - r["x0"], r["y1"] - r["y0"]), "hole": r["hole"], "ep": False, "pieces": r.get("pieces", 1),
-             "odd": r["odd"] or not _fills(r["of"], r)} for r in out]
+             "odd": r["odd"] or not _fills(r["of"], r), **({"cut": cut} if cut else {})} for r in out]
     area = sorted(p["s"][0] * p["s"][1] for p in pads)
     mid = area[len(area) // 2]
     for p in pads:                                    # the thermal pad or tab: one pad far bigger than the others
@@ -404,6 +406,14 @@ def _cut_out(pads, drawing):
     return any(d.get("radius") and (d.get("value") or 0) > half + TOL for d in drawing.get("dims") or ())
 
 
+def _same_cut(pads, drawing):
+    """Do these pads have the maker's cut-out (cut_land.cut_of: one circle about the land's centre, out of both)? Only when the
+    drawing prints its radius and no other one, and says that the pads are no plain rectangles."""
+    said = [d.get("value") for d in drawing.get("dims") or () if d.get("radius")]
+    return bool(said) and drawing.get("pad_shape") == "other" and all(
+        p.get("cut") and isinstance(v, (int, float)) and abs(p["cut"] - v) <= TOL for p in pads for v in said)
+
+
 def _uneven(pads):
     """Has a four-sided land more pads on two sides than on the other two (6 + 4 read as 4 + 6 is the same copper turned)?"""
     across = [p["s"][0] > p["s"][1] for p in pads if not p["ep"]]
@@ -455,11 +465,13 @@ def check(pads, drawing, swapped=False):
                   f"{', ...' if len(unsure) > 2 else ''})"]
     if not differ and not unsure and not swapped and _swap_fits(pads, drawing):
         unsure = ["which way round the pads lie: with length and width swapped they fit the drawing too"]
-    if not differ and _cut_out(pads, drawing):
-        unsure = ["the maker's pads have a cut-out, these are plain ones"]
-    if not differ and not unsure and any(p.get("odd") for p in pads):
+    cut = _same_cut(pads, drawing)
+    if not differ and not cut and _cut_out(pads, drawing):
+        unsure = ["the maker's pads have a cut-out, these are plain ones" if not any(p.get("cut") for p in pads) else
+                  "whether the cut-out in the pads is the maker's"]
+    if not differ and not unsure and not cut and any(p.get("odd") for p in pads):
         unsure = ["the pads built are not all plain rectangles or circles, and only their size was compared"]
-    if not differ and not unsure and drawing.get("pad_shape", "plain") != "plain" \
+    if not differ and not unsure and not cut and drawing.get("pad_shape", "plain") != "plain" \
             and not _holes_only(pads, drawing):       # (drawing_read.parse always sets pad_shape)
         unsure = ["the maker's pads are not plain rectangles or circles" if drawing["pad_shape"] == "other" else
                   "whether the maker's pads are plain rectangles or circles"]

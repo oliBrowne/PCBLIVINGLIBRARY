@@ -6429,6 +6429,8 @@ class Run:
                 if not unres:                                 # drawing in the PDF): the blanks are the cause
                     raise
                 raise D.DatasheetError(f"no footprint: the datasheet read left {', '.join(unres)} unresolved ({e})") from e
+            if not edited:                         # the maker's round cut-out in two pads (cut_land), from its own drawing
+                text = self.maker_cut(st, res, job, text)
             h = F.dim(res["spec"]["height_max"])[2] if res["spec"].get("height_max") else None
             need_pins(text)
             self.put_fp(st, text, fp_name, f"datasheet:{url}", None, h, "datasheet height_max", res["spec"])
@@ -6557,6 +6559,22 @@ class Run:
                 st["package_asked"] = {"verify": st["verify"][had:], "review": [
                     *([f"datasheet read: {AGREEING_FLAG}"] if AGREEING in why else []),
                     *(f"datasheet read: {r}" for r in res["needs_review"])]}
+
+    def maker_cut(self, st, res, job, text):
+        """The two pads just built, with the round cut-out the datasheet draws in them (cut_land); else as they are."""
+        from . import cut_land as CU
+        pages = sorted({*cited_pages(res), *(p for p in res["sidecar"].get("land_pages") or () if isinstance(p, int))})[:8]
+        try:
+            got = CU.printed(job.get("data"), res["spec"], pages)
+            done = got and CU.cut(text, got[0])
+        except Exception as e:                        # noqa: BLE001 -- plain pads stay held by the drawing's radius
+            st["tried"].append(f"cut-out pads: the check could not run ({type(e).__name__})")
+            return text
+        if not done:
+            return text
+        st["review"].append(f"footprint: the maker's land (page {got[1]}) cuts a circle of R {got[0]:g} mm about its centre out "
+                            "of both pads; the pads were built with it (custom pads in KiCad, regions in Altium)")
+        return done
 
     def second_model_agrees(self, st, res, job, got, drawn=None, land_against=False):
         """Why a held read may be released: [datasheet] second_model built the same part from the same pages and neither
