@@ -76,6 +76,14 @@ def test_the_shapes_kicads_own_links_have():
         assert ML.urls(mpn, [maker]) == [], mpn            # no shape known for these: no guess
 
 
+def test_every_makers_guess_is_known_as_a_guess():
+    """A guess that is not seen as one skips the check a guessed PDF must pass ("Mini-Circuits": the hyphen, 12-23)."""
+    for mpn, maker, _ in KICAD:
+        assert all(ML.guessed(w) for _, w in ML.urls(mpn, [maker])), maker
+    for label in [p[1] for p in ML.PATTERNS] + [f[1] for f in ML.FOLDERS]:
+        assert ML.guessed(f"{label} datasheet URL pattern (X)") and ML.guessed(f"{label} file name on the maker's site (X)"), label
+
+
 def test_a_distributors_file_name_is_tried_in_the_makers_folder():
     copy = "https://www.mouser.com/catalog/specsheets/ds30394.pdf"
     assert DIO.format("ds30394") in [u for u, _ in ML.urls("DMG2305UX-7", ["Diodes Incorporated"], [copy])]

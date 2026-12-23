@@ -199,7 +199,7 @@ FOLDERS = [
     ("NDK", "NDK", re.compile(r"c_[A-Za-z0-9-]+_e"), "https://www.ndk.com/images/products/catalog/{}.pdf"),
     ("Abracon", "Abracon", re.compile(r"AST[A-Z0-9]+"), "https://abracon.com/Oscillators/{}.pdf"),
 ]
-GUESS = re.compile(r"^(?!LCSC )[\w &.]+ (?:datasheet URL pattern|file name on the maker's site) \(")
+GUESS = re.compile(r"^(?!LCSC )[\w &.-]+ (?:datasheet URL pattern|file name on the maker's site) \(")
 
 
 def _is(maker, names):
