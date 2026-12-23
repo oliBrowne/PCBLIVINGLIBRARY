@@ -103,6 +103,8 @@ a minor release may change command-line options and file formats.
     the pads: no printed number says which place is empty.
   - A thermal pad the maker draws in several pieces of copper is not one solid pad: a part whose footprint has another
     number of pieces is held, KiCad's footprints too. The nine squares of KiCad's own ESP32 modules count as one pad now.
+  - The looks at KiCad's own footprints can be left out: a box beside the price on the ecadlib page, `looks` over MCP, and
+    `pad_drawing_check = "reads"` as the default for every run. Those parts stay ready with the note that nothing was compared.
   - When the AI service gives no answer, or the cost cap is used up, a KiCad part stays ready with its warning and the look
     is offered again. A module's edge terminals may have a longer pad than a lead's, so good KiCad pads are no longer held.
   - A read you approve in the app, or send with `ecadlib datasheet batch`, needs the drawing as well. Such a part now also

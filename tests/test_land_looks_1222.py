@@ -270,6 +270,39 @@ def test_a_read_whose_look_got_no_answer_is_held_and_asked_again_with_the_same_p
     assert not st["verify"] and st["land_check"]["result"] == KL.FITS and "owed" not in st["land_check"], st
 
 
+@lite
+def test_the_looks_at_kicads_footprints_are_a_choice_of_their_own(tmp_path, monkeypatch):
+    """One yes paid for the read and for 20 looks at finished parts, and nobody could buy the read alone (review 2026-12-23)."""
+    est = {"rows": [{"part": "A", "model": "claude-opus-5-5", "input_tokens": 30000}], "usd": .3, "usd_max": .9, "looks": ["K1", "K2"]}
+    ask = {"datasheet": {"pad_drawing_check": "reads"}}
+    with_, without = AC.quote(est, {}, offer=True), AC.quote(est, ask, offer=True)
+    assert with_["offer"]["on"] and with_["names"] == ["A", "K1", "K2"] and not without["offer"]["on"] and without["names"] == ["A"]
+    assert "Also compare 2 KiCad footprints" in with_["offer"]["text"] and "offer" not in AC.quote(est, {})
+    assert with_["offer"]["other"]["usd"] == without["usd"] == AC.quote(est, {}, looks=False)["usd"] < with_["usd"]
+    assert without["offer"]["other"]["usd"] == with_["usd"] == AC.quote(est, ask, looks=True)["usd"]
+    assert "pad drawing" in without["text"]                                                # the read's own look stays with the read
+    only = dict(est, rows=[])
+    assert AC.quote(only, ask) is None and AC.quote(only, {}, key_set=False, offer=True) is None
+    q = AC.quote(only, ask, offer=True)
+    assert q["parts"] == 0 and q["usd"] == 0 and q["offer"]["other"]["parts"] == 2 and AC.quote(only, {}, offer=True)["offer"]["other"]["parts"] == 0
+    off = AC.quote(est, {"datasheet": {"pad_drawing_check": "off"}}, looks=True, offer=True)
+    assert "offer" not in off and off["names"] == ["A"]
+    assert AC.quote(dict(only, relooks=["R"]), ask)["names"] == ["R"]                     # a read that waits for its look
+
+    _, asked, http, bom = _chip(tmp_path, monkeypatch, estimate=True)
+    plan = tmp_path / "out" / "plan.json"
+    it = D.fill_plan(plan, _reader(tmp_path, http), rules={}, log=RR.QUIET, looks=False)[0]
+    assert not asked and it["status"] == "ready" and it["librarian"]["land_check"]["owed"]
+    it = D.fill_plan(plan, _reader(tmp_path, http), rules=ask, log=RR.QUIET)[0]
+    assert not asked and it["status"] == "ready"
+    assert AC.quote(D.estimate_plan(plan, _reader(tmp_path, http, estimate=True, rules=ask)), ask, looks=True)["looks"] == ["ACM100"]
+    said = []
+    items, _ = TL.run(tmp_path, http=http, bom=bom, sources=["kicad", "standard", "datasheet"], reader=_reader(tmp_path, http, rules=ask), rules=ask, log=said.append)
+    assert not asked and "only when you ask" in items["ACM100"]["librarian"]["land_check"]["why"] and "is compared" not in str(said)
+    D.fill_plan(plan, _reader(tmp_path, http), rules=ask, log=RR.QUIET, looks=True)
+    assert asked == ["ACM100"]
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main

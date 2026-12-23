@@ -2272,10 +2272,12 @@ class Run:
             except D.DatasheetError as e:
                 return none(str(e)[:120])
         rd = self.reader
-        from . import drawing_read as DRD
+        from . import ai_cost as AC, drawing_read as DRD
         if job is None and getattr(rd, "assistant", None) is None and not DRD.saved_look(rd, mpn):   # (a read's PDF is here:
             if not getattr(rd, "key", None):                                                          # the look says itself)
                 return dict(none("no AI key to read the drawing with"), owed=True)
+            if not AC.looks_wanted(self.rules, getattr(self, "looks", None)):
+                return dict(none("KiCad's own footprints are compared only when you ask for it"), owed=True)
             if getattr(rd, "estimate_only", False):
                 return dict(none("an AI look at its datasheet costs money and waits for your yes"), owed=True)
         if job is not None:                           # never the name the read took: a wrong one would pick the same drawing
@@ -4016,12 +4018,14 @@ class Run:
         from . import ai_cost as AC, drawing_read as DRD
         rd = self.reader
         if self.drawing_check_off() or rd is None or not getattr(rd, "key", None) or getattr(rd, "assistant", None) is not None \
-                or getattr(rd, "estimate_only", False) or not hasattr(self, "log"):
+                or getattr(rd, "estimate_only", False) or not hasattr(self, "log") \
+                or not AC.looks_wanted(self.rules, getattr(self, "looks", None)):
             return
         names = [st["name"] for st, item, _, _ in self.looks_after
                  if not DRD.saved_look(rd, str(_par(item).get("Manufacturer Part Number") or "").strip())]
         if names:
-            self.log(f"  {AC.looks_text(names, getattr(rd, 'model', None), self.rules)} The cost cap holds for them too.")
+            self.log(f"  {AC.looks_text(names, getattr(rd, 'model', None), self.rules)} The cost cap holds for them too; "
+                     'pad_drawing_check = "reads" under [datasheet] leaves KiCad\'s footprints out.')
 
     @staticmethod
     def _more_inputs(st, record):
@@ -6860,7 +6864,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         save_state()
         raise
     if reader is not None and getattr(reader, "estimate_only", False):   # what a price is due for, beside the reads
-        reader.last_estimate = D.add_looks(dict(reader.last_estimate or {}), D.owed_looks(state), rules)
+        reader.last_estimate = D.add_looks(dict(reader.last_estimate or {}), D.owed_looks(state), rules, D.read_looks(state, D.owed_looks(state)))
     for it, *_ in todo:                        # how many runs in a row the API gave the second read no answer
         got = state[it["name"]].get("second_read")
         if got and it["name"] in unanswered and not (refresh is not None and (not refresh or it["name"] in refresh)):

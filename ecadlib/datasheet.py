@@ -8751,11 +8751,22 @@ def owed_looks(state, parts=None):
             and (not parts or n in parts)]
 
 
-def add_looks(est, names, rules=None):
-    """The looks due at KiCad's footprints (owed_looks), named and priced beside an estimate of the reads."""
+def read_looks(state, names):
+    """Of those (owed_looks), the parts built from a read: held until the look got its answer, so no choice of their own."""
+    return {n for n in names if state[n]["land_check"].get("look_job")}
+
+
+def add_looks(est, names, rules=None, asked_again=()):
+    """The looks due (owed_looks), named and priced beside an estimate of the reads: "looks" at KiCad's footprints, "relooks" at
+    a read's (asked_again)."""
     from . import ai_cost as AC
     if names and str(settings(rules).get("pad_drawing_check") or "auto") != "off":
-        est.update(looks=names, looks_text=AC.looks_text(names, est.get("model"), rules))
+        again = [n for n in names if n in asked_again]
+        kicad = [n for n in names if n not in again]
+        est.update(looks=kicad, relooks=again)
+        paid = again + (kicad if AC.looks_wanted(rules) else [])
+        if paid:
+            est["looks_text"] = AC.looks_text(paid, est.get("model"), rules)
     return est
 
 
@@ -8779,7 +8790,8 @@ def estimate_plan(plan, reader, parts=None):
     est["cached"] = [j["name"] for j in jobs if reader.results.get(j["key"])]
     est["skipped"] = skipped
     names = {it.get("name") for it in items}
-    return add_looks(est, [n for n in owed_looks(state, parts) if n in names], reader.rules)
+    due = [n for n in owed_looks(state, parts) if n in names]
+    return add_looks(est, due, reader.rules, read_looks(state, due))
 
 
 def finish_filled(r, st, it):
@@ -8800,11 +8812,12 @@ def finish_filled(r, st, it):
         st["verify"].append(f"check: the line check could not read this line ({type(e).__name__}): check the part by hand")
 
 
-def fill_plan(plan, reader, rules=None, log=print, parts=None):
+def fill_plan(plan, reader, rules=None, log=print, parts=None, looks=None):
     """For a librarian plan.json: every part (or the named ones) that still has no symbol or footprint file goes to
     the datasheet reader (one batch), the results are built into .SchLib/.PcbLib through the librarian's writers,
-    marked `verify`, and the release check is re-run. Returns the plan items."""
-    from . import librarian as L, release_check as RC, rules as RU
+    marked `verify`, and the release check is re-run. Returns the plan items. looks: whether KiCad's own footprints are compared
+    with the maker's drawing too (paid; None: as [datasheet] pad_drawing_check says)."""
+    from . import ai_cost as AC, librarian as L, release_check as RC, rules as RU
     plan_f = Path(plan)
     out = plan_f.parent
     rules = RU.resolve(rules, out)
@@ -8812,6 +8825,7 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
     state_f = out / "librarian_state.json"
     state = json.loads(state_f.read_text(encoding="utf-8")) if state_f.exists() else {}
     r = L.Run(out, reader.http, None, [], ["datasheet"], reader.key, rules=rules, reader=reader)
+    r.looks = looks
     for st in state.values():                         # files other parts own are shared, never overwritten
         for k in ("symbol", "footprint"):
             if st.get(k) and st[k].get("file"):
@@ -8841,6 +8855,8 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
     for it, st, _ in todo:                            # what a run checks once a part has both halves (review 2026-12-23: a
         finish_filled(r, st, it)                      # part read here was released with none of it asked)
     owed, read = set(owed_looks(state, parts)), {it["name"] for it, _, _ in todo}
+    if not AC.looks_wanted(rules, looks):
+        owed = read_looks(state, owed)
     for it in items:                                  # KiCad's footprints whose look had its price said first (ai_cost.quote)
         if it["name"] in owed - read:
             st = state[it["name"]]
