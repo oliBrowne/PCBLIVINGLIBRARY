@@ -76,6 +76,37 @@ def test_a_model_picked_for_the_run_is_asked():
         assert TC.read(d, _nothing(), OFF)["sidecar"]["model"] == SONNET      # and its answer is the one used from then on
 
 
+def test_sonnet_as_the_second_model_still_backs_what_opus_read():
+    """Stress test 12-23: Opus read a part and Sonnet, the second model, agreed. Sonnet's answer was then taken as the first
+    read, nothing was left to confirm it and the released part was held."""
+    from tests import test_second_model_1222 as TS
+    rules = {"datasheet": {"cross_check": "off", "second_model": SONNET}}
+
+    def run(api):
+        with TB.patched(api):
+            told = []
+            rd = TC.reader(d, rules, log=told.append)
+            job = rd.job("TESTPART", [(TC.URL, "BOM")], TC.QFN)
+            res = rd.read_now(job)
+            return res, TS.said(rd, job, res), " ".join(map(str, told))
+    with tempfile.TemporaryDirectory() as d:
+        _as_before(d, _api(), rules)
+        with TB.patched(_api()):                                     # what Sonnet, the second model then, answered
+            rd = TC.reader(d, rules, model=SONNET)
+            rd.read_now(rd.job("TESTPART", [(TC.URL, "BOM")], TC.QFN))
+        res, v, told = run(_nothing())
+        assert res["sidecar"]["model"] == OPUS and v["status"] == "agreed" and v["model"] == SONNET, v
+        assert "no second opinion on new parts" in told
+        assert "second opinion" not in " ".join(map(str, _told(d, OFF))) and "second opinion" not in " ".join(
+            map(str, _told(d, {"datasheet": {"second_model": OPUS}})))
+
+
+def _told(d, rules):
+    told = []
+    TC.reader(d, rules, log=told.append)
+    return told
+
+
 def test_a_batch_on_its_way_under_opus_is_collected_not_sent_again():
     api = TB.FakeAPI(polls=0)
     with tempfile.TemporaryDirectory() as d, TB.patched(api):

@@ -36,8 +36,8 @@ API_BASE = "https://api.anthropic.com"
 API_URL = API_BASE + "/v1/messages"
 API_VERSION = "2023-06-01"
 MODEL = "claude-sonnet-5-6"
-# The default models before this one, newest first: what they answered is paid for and still used when nobody picked a
-# model (Reader.asked_model), and a settings file that names one is not taken for a choice against [ai] model (ecadlib.llm)
+# The default models before this one, newest first: what they answered is paid for and still used in a run with no
+# --model (Reader.asked_model), and a settings file that names one is not taken for a choice against [ai] model (ecadlib.llm)
 EARLIER_MODELS = ("claude-opus-5-5",)
 FALLBACK_MODELS = {"claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1",
                    "claude-sonnet-5-6", "claude-sonnet-5-5"}
@@ -7172,8 +7172,15 @@ class Reader:
         from . import ds_route as DR                  # pages and model per part, escalation, cost ledger
         self.router, self.ledger, self.page_budget = DR.Router(dict(self.cfg, model=self.model), model), DR.Ledger(self.dir), \
             self.cfg["page_budget"]
-        # nobody asked for another model by name for this run: the default one also takes what the defaults before it answered
+        # no --model for this run and the default one reads (named in ecadlib.toml or not: the setup page writes it there): it
+        # also takes what the defaults before it answered
         self.before = EARLIER_MODELS if model is None and self.model == MODEL and self.router.route == "single" else ()
+        from . import two_reads as TR
+        second = str(self.cfg.get("second_model") or "").strip()
+        self.second_same = bool(second) and TR.model_id(second) == TR.model_id(self.model)
+        if self.second_same and self.router.route == "single" and self.assistant is None:
+            self.say(f"  datasheet: second_model = {second!r} is the model that reads the datasheets now, so it gives no second "
+                     f"opinion on new parts; set [datasheet] second_model to another model, e.g. {EARLIER_MODELS[0]!r}")
         self._texts = {}
         if self.batch and self.ep.get("preset") == "bedrock":
             self.batch = False                        # Bedrock has no Message Batches (ecadlib.llm.bedrock)
@@ -8179,11 +8186,14 @@ class Reader:
 
     def asked_model(self, model, key_of, part, name=None):
         """The model whose answer a request takes. When the default model changes, a part an earlier default was asked
-        about keeps that answer (it is paid for) instead of being read, and billed, again: only when nobody picked a
-        model for this run (`before`) and the request was not made of the new one yet. key_of(model): the request's key."""
-        if model != self.model or not self.before or self._asked(key_of(model), part, name):
+        about keeps that answer (it is paid for) instead of being read, and billed, again: only in a run with no --model
+        (`before`) and when the request was not made of the new one yet. With second_model set to the new default, its
+        saved answer is the second opinion on the earlier one's, so the earlier one's is looked for first (else a part
+        both agreed on was held, its second read taken as the first). key_of(model): the request's key."""
+        if model != self.model or not self.before:
             return model
-        return next((m for m in self.before if self._asked(key_of(m), part, name)), model)
+        order = (*self.before, model) if self.second_same else (model, *self.before)
+        return next((m for m in order if self._asked(key_of(m), part, name)), model)
 
     def _at(self, base, rung, level, model=None):
         """The request for one step of a part's route: model = ladder[rung] (or the one given), pages = levels[level];
