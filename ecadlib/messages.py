@@ -247,7 +247,7 @@ CODES = {
                                                "Compare the footprint with the datasheet and release the part "
                                                "yourself, or fix the BOM line.",
                                                [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
-                                                r"\(its (?P<said>.+?); land built: \S+\) and "
+                                                r"\(its (?P<said>.+?); land built: .+?\) and "
                                                 r"(?P<why>a do-not-populate line is not looked up in any part search|"
                                                 r"the part search lists this number under several makers, so no listing "
                                                 r"is this part's|the part search's listing does not name this package "

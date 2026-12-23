@@ -162,3 +162,68 @@ def test_review_the_message_says_what_happened():
         assert e["code"] == "librarian.package_unconfirmed_searched" and word in e["text"] and "key" not in e["fix"], e
     e = M.explain("verify: " + _ask("standard:Diode_SMD:D_SOD-323", "B130LAW-7-F", "Diodes Inc.", ln={"footprint": "SOD-323"}))
     assert e["code"] == "librarian.package_unconfirmed" and "DigiKey" in e["fix"], e
+
+
+# ---------------------------------------------------------------- audit 2026-12-21
+
+def test_a_part_number_of_digits_is_a_part_number():
+    """BOM-17, P11: 4, 5, 8 or 9 digits were taken for a chip size, so Wuerth's and Molex's numbers were never asked."""
+    usb = "kicad:Connector_USB:USB_Micro-B_Molex-105017-0001"
+    for mpn in ("473460001", "47346-0001"):
+        assert _ask(usb, mpn, "Molex", ln={"footprint": "USB_Micro-B_Molex-105017-0001"}), mpn
+    assert _ask("standard:Inductor_SMD:L_0805_2012Metric", "744043100", "Wuerth", ln={"footprint": "0805"}, kind="L")
+    assert _ask("standard:Inductor_SMD:L_0805_2012Metric", "744043100", "Wuerth", kind="L",
+                ln={"footprint": "0805", "value": "744043100"})                       # written in Value too
+    assert _ask("kicad:TestPoint:TestPoint_Pad_D1.5mm", "5019", "Keystone", ln={"footprint": "TestPoint_Pad_D1.5mm"})
+    for size in ("0603", "2512", "01005", "1608", "0402_1005Metric", "R_0603", "C0402_1005Metric", "04021005"):
+        assert _ask("standard:Resistor_SMD:R_0603_1608Metric", size, "", ln={"footprint": "0603"}, kind="R") is None, size
+    assert _ask("standard:Resistor_SMD:R_0603_1608Metric", "4700", "", ln={"footprint": "0603", "value": "4700"}, kind="R") is None
+    assert _ask("standard:Resistor_SMD:R_0603_1608Metric", "04021608", "", ln={"footprint": "0603"}, kind="R")
+    # the land drawn for that very number, in KiCad's name
+    assert _ask("kicad:Battery:BatteryHolder_Keystone_1042_1x18650", "1042", "Keystone",
+                ln={"footprint": "BatteryHolder_Keystone_1042_1x18650"}) is None
+    assert _ask("kicad:Battery:BatteryHolder_Keystone_1042_1x18650", "1043", "Keystone",
+                ln={"footprint": "BatteryHolder_Keystone_1042_1x18650"})
+    assert _ask("kicad:Connector_Audio:Jack_3.5mm_CUI_SJ-3523-SMT_Horizontal", "SJ-3523-SMT-TR", "CUI",
+                ln={"footprint": "Jack_3.5mm_CUI_SJ-3523-SMT_Horizontal"}) is None
+
+
+def test_a_listing_confirms_by_its_measurements_and_outline():
+    """Right lands a distributor describes in numbers, not in a name the tables know, were held when the BOM named them."""
+    x = {"src_package": "4-SMD, No Lead", "src_package_device": "4-SMD (3.2x2.5)"}
+    c = "kicad:Crystal:Crystal_SMD_{}mm"
+    assert _ask(c.format("3225-4Pin_3.2x2.5"), "ABM8-16.000MHZ-B2-T", "Abracon", ln={"footprint": "3225"}, row=x) is None
+    assert _ask(c.format("2520-4Pin_2.5x2.0"), "ABM8-16.000MHZ-B2-T", "Abracon", ln={"footprint": "2520"}, row=x)
+    assert _ask(c.format("3215-2Pin_3.2x1.5"), "ABM8-16.000MHZ-B2-T", "Abracon", ln={"footprint": "3215"}, row=x)
+    can = {"src_description": "CAP ALUM 10UF 20% 50V SMD",
+           "src_dims": 'mounting=Surface Mount | case=Radial, Can - SMD | size=0.248" Dia (6.30mm) | height=0.240" (6.10mm) | '
+                       'land=0.260" L x 0.260" W (6.60mm x 6.60mm)'}
+    e = "kicad:Capacitor_SMD:CP_Elec_{}"
+    assert _ask(e.format("6.3x5.9"), "EEE-FK1H100P", "Panasonic", ln={"footprint": "CP_Elec_6.3x5.9"}, row=can, kind="CP") is None
+    assert _ask(e.format("6.3x5.4"), "EEE-FK1H100P", "Panasonic", ln={"footprint": "CP_Elec_6.3x5.4"}, row=can, kind="CP") is None
+    assert _ask(e.format("6.3x7.7"), "EEE-FK1H100P", "Panasonic", ln={"footprint": "CP_Elec_6.3x7.7"}, row=can, kind="CP")
+    assert _ask(e.format("5x5.9"), "EEE-FK1H100P", "Panasonic", ln={"footprint": "CP_Elec_5x5.9"}, row=can, kind="CP")
+    # REL-17: DigiKey's words for SOT-223 name the outline of either KiCad land of it
+    for land in ("SOT-223", "SOT-223-3_TabPin2"):
+        for row in ({"src_package": "TO-261-4, TO-261AA", "src_package_device": "SOT-223"}, {"src_package": "TO-261-4, TO-261AA"}):
+            assert _ask("standard:Package_TO_SOT_SMD:" + land, "LD1117S33TR", "ST", ln={"footprint": "SOT-223"}, row=row) is None
+        assert _ask("standard:Package_TO_SOT_SMD:" + land, "LD1117S33TR", "ST", ln={"footprint": "SOT-223"},
+                    row={"src_package": "TO-261-5, TO-261AB", "src_package_device": "SOT-223-5"})
+        assert _ask("standard:Package_TO_SOT_SMD:" + land, "LD1117S33TR", "ST", ln={"footprint": "SOT-223"},
+                    row={"src_package": "TO-236-3, SC-59, SOT-23-3"})
+
+
+def test_a_package_code_does_not_say_how_many_leads():
+    """TI's D is every narrow SOIC: on a SOIC-16 land it confirmed an 8-lead part against its own listing."""
+    eight = {"src_package": '8-SOIC (0.154", 3.90mm Width)', "src_package_device": "8-SOIC"}
+    ti = "Texas Instruments"
+    assert _ask("standard:Package_SO:SOIC-16_3.9x9.9mm_P1.27mm", "TPS54331DR", ti, ln={"footprint": "SOIC-16"}, row=eight)
+    assert _ask("standard:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", "TPS54331DR", ti, ln={"footprint": "SOIC-8"}, row=eight) is None
+    assert _ask("standard:Package_SO:SOIC-8_5.3x5.3mm_P1.27mm", "TPS54331DR", ti, ln={"footprint": "SOIC-8"}, row=eight)
+    # a description's '8SOIC' says no width: it does not confirm the 5.3 mm body (its measurements may)
+    said = {"src_description": "IC REG BUCK BOOST ADJ 1.5A 8SOIC"}
+    wide = dict(said, src_dims='mounting=Surface Mount | case=8-SOIC (0.209", 5.30mm Width)')
+    thin = dict(said, src_dims='mounting=Surface Mount | case=8-SOIC (0.154", 3.90mm Width)')
+    ask = lambda land, row: _ask("standard:Package_SO:" + land, "MC33063ADR2G", "onsemi", ln={"footprint": "SOIC-8"}, row=row)
+    assert ask("SOIC-8_5.3x5.3mm_P1.27mm", said) and ask("SOIC-8_5.3x5.3mm_P1.27mm", thin)
+    assert ask("SOIC-8_5.3x5.3mm_P1.27mm", wide) is None and ask("SOIC-8_3.9x4.9mm_P1.27mm", said) is None
