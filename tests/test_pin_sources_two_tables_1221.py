@@ -7,7 +7,7 @@ gone; pin_sources reads the lines now, and the same pages must stay held: neithe
 tables is confirmed. The part's own list is, where the title over its rows names the part. The pages are SYNTHETIC."""
 import functools
 from ecadlib import pin_sources as PS, pin_text as PT
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, no_scan
 
 L511 = [(1, "VDD"), (2, "OUTH"), (3, "OUTL"), (4, "GND"), (5, "IN-"), (6, "IN+")]       # UCC27511
 
@@ -63,6 +63,7 @@ def _status(pins, count, part=None):
 
 
 @lite
+@no_scan
 def test_a_siblings_table_beside_or_under_the_parts_own_confirms_neither_list(monkeypatch):
     _page(monkeypatch, S511)
     assert _status(L511, 6) == "agreed" and _status(R512, 6) != "agreed"                # the control: one table
@@ -75,6 +76,7 @@ def test_a_siblings_table_beside_or_under_the_parts_own_confirms_neither_list(mo
 
 
 @lite
+@no_scan
 def test_a_pin_the_second_table_calls_not_connected_is_a_doubt(monkeypatch):
     fixed = "Pin Functions - fixed\nNO. NAME\n1 IN Input\n2 GND Ground\n3 EN Enable\n4 NC Not connected\n5 OUT Output\n"
     adj = fixed.replace("fixed", "adjustable").replace("4 NC Not connected", "4 FB Feedback")
@@ -87,6 +89,7 @@ def test_a_pin_the_second_table_calls_not_connected_is_a_doubt(monkeypatch):
 
 
 @lite
+@no_scan
 def test_names_matched_by_class_see_the_siblings_table_too(monkeypatch):
     a = "Pin Functions - LDO-A\nNO. NAME DESCRIPTION\n1 IN Input\n2 GND Ground\n3 EN Enable\n4 FB Feedback\n5 OUT Output\n"
     b = a.replace("LDO-A", "LDO-B").replace("1 IN Input", "1 OUT Output").replace("5 OUT Output", "5 IN Input")
@@ -103,6 +106,7 @@ def _ldo(title, pin4):
 
 
 @lite
+@no_scan
 def test_a_second_table_that_gives_one_pin_another_function_is_a_doubt(monkeypatch):
     fb = [(1, "IN"), (2, "GND"), (3, "EN"), (4, "FB"), (5, "OUT")]
     adj = _ldo("Pin Functions - adjustable", "FB Feedback")
@@ -123,6 +127,7 @@ def test_a_siblings_table_is_seen_past_any_spelling_of_the_type_column(monkeypat
 
 
 @lite
+@no_scan
 def test_a_siblings_table_with_fewer_number_columns_is_seen(monkeypatch):
     balls = ("A1", "A2", "A3", "B1", "B2", "B3")
     wide = "Pin Functions\nNAME BALL NO.\n" + "".join(f"{nm} {b} {n}\n" for (n, nm), b in zip(R512, balls))
@@ -131,10 +136,13 @@ def test_a_siblings_table_with_fewer_number_columns_is_seen(monkeypatch):
     # one table with a dash where the smaller package has no such pin (MCP73831): not a second table
     _page(monkeypatch, "PIN FUNCTION TABLES\nDFN SOT-23-5 Symbol\n1 4 VDD Supply\n2 \u2014 VDD Supply\n3 3 VBAT Battery\n"
                        "4 \u2014 VBAT Battery\n5 1 STAT Status\n6 2 VSS Ground\n8 5 PROG Current\n")
-    assert _status([(1, "STAT"), (2, "VSS"), (3, "VBAT"), (4, "VDD"), (5, "PROG")], 5) == "agreed"
+    five = [(1, "STAT"), (2, "VSS"), (3, "VBAT"), (4, "VDD"), (5, "PROG")]
+    ask = lambda *package: PS.check_pdf(b"%PDF", five, pin_count=5, package=package, blank=True)["status"]
+    assert ask("SOT-23-5") == "agreed" and ask() != "agreed" and ask("DFN-8-1EP_2x3mm") != "agreed"     # (whose column it is)
 
 
 @lite
+@no_scan
 def test_a_second_table_in_a_text_that_pypdf_can_read_is_a_doubt_too(monkeypatch):
     monkeypatch.setattr(PT, "page_figures", lambda data, limit=80: [])
     monkeypatch.setattr(PT, "bar_rows", lambda data, pages: {})
@@ -149,6 +157,7 @@ def test_a_second_table_in_a_text_that_pypdf_can_read_is_a_doubt_too(monkeypatch
 
 
 @lite
+@no_scan
 def test_a_title_that_begins_with_the_device_names_whose_table_it_is(monkeypatch):
     assert PT._titled_for("UCC27512 Pin Functions") == {"UCC27512"}
     assert PT._titled_for("Table 3. TL071x Pin Description") == {"TL071"}
@@ -173,6 +182,7 @@ def test_a_devices_name_does_not_begin_a_longer_number_or_an_unnamed_variant():
 
 
 @lite
+@no_scan
 def test_the_release_gate_takes_no_other_packages_column(monkeypatch):
     from ecadlib import librarian as L
     tssop = [("1", "IN1"), ("2", "GND"), ("3", "IN2"), ("4", "OUT2"), ("5", "VCC"), ("6", "OUT1"), ("7", "EN"), ("8", "FLT")]

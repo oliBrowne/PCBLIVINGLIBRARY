@@ -126,6 +126,17 @@ def test_two_names_of_one_outline_are_one_package():
         assert PD.same_package(title, [package]), (title, package)
 
 
+def test_a_lead_row_anywhere_in_the_tabs_table_is_seen():
+    """The read dropped lead 5 and gave its number to the tab: lead 5's row stands after the tab's, or the tab's stands first."""
+    head, lead = "Pin Functions\nPin No. Pin Name Pin Function\n", "1 IN Input\n2 SW Switch\n3 OUT Output\n4 FB Feedback\n"
+    read = [(str(i + 1), nm) for i, nm in enumerate("IN SW OUT FB GND".split())]
+    for body in ("TAB GND Ground\n" + lead + "5 EN Enable\n", lead + "FIN GND Ground\n5 EN Enable\n"):
+        for count in (4, 5):
+            assert PT.check({2: head + body}, read, pin_count=count)["status"] != "agreed", (body, count)
+    for body in ("TAB GND Ground\n" + lead, lead + "TAB GND Ground\n"):
+        assert PT.check({2: head + body}, read, pin_count=5)["status"] == "agreed", body
+
+
 def test_any_line_that_gives_a_name_the_tabs_number_holds_it():
     """Second review round of #480: the number may stand anywhere on the line, or inside a range."""
     page = "Pin Name Function\n1 VIN Input\n2 EN Enable\n3 GND Ground\n4 FB Feedback\nTAB VOUT Output\n"

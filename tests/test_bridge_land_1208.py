@@ -10,7 +10,7 @@ import copy
 
 from ecadlib import crosscheck as CC, ds_route as DR, footprint_bench as FB, messages as M, stdparts as SP
 from ecadlib.eval import runner as R, score as S
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, no_scan
 from tests.test_tab_dip_release_1208 import _run
 
 # KiCad's KBL and GBL lands as numbers (kicad-footprints master 2026-12-08, Diode_THT): pads and courtyard
@@ -115,6 +115,7 @@ def _notes(item):
 
 
 @lite
+@no_scan
 def test_a_bridge_is_built_on_kicads_land_and_released_with_a_note(tmp_path, monkeypatch):
     # Oliver 2026-12-08, "Yes, and release them": a second read that agrees releases it; KiCad's land is said in a note
     records, run = [], CC.run                         # the cross-check's own records (below)
@@ -280,6 +281,7 @@ def test_a_bridge_case_the_datasheet_names_is_not_the_boms_word_alone():
 
 
 @lite
+@no_scan
 def test_a_bridge_with_no_part_search_is_released_on_the_datasheets_own_case(tmp_path, monkeypatch):
     status, fp, holds = _run(tmp_path, monkeypatch, KBU, AS_DRAWN, "", "KBU", "XKBU4A", {"src_manufacturer": "Acme"})
     assert (status, fp) == ("ready", "standard:Diode_THT:Diode_Bridge_Vishay_KBU"), holds
