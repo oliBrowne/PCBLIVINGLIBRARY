@@ -33,7 +33,7 @@ keeps them too); a re-run skips them unless --refresh (all, or the named parts) 
 PART is recorded in plan.json and survives re-runs, and so does a symbol or footprint chosen with `ecadlib resolve` (held parts: see ecadlib/resolve.py).
 The shared store of checked parts was removed on 2026-12-15: "store" in an order is left out with a note, and a part an
 older ecadlib built from a store record, or released because one agreed with it, is held (ecadlib/legacy_store.py)."""
-import argparse, csv, json, math, os, re, sys, time, unicodedata
+import argparse, csv, hashlib, json, math, os, re, sys, time, unicodedata
 from pathlib import Path
 
 import pandas as pd
@@ -1090,6 +1090,7 @@ def _placed_line(lines, k):
 LAND_VARIANT_NAME = re.compile(r"HandSolder|ThermalVias|_Pad\d|Mask", re.I)    # a variant of the plain land
 POLARIZED_SYMBOL = "Capacitor_Polarized"   # the Library Ref of every polarized capacitor (pin 1 = +)
 FERRITE_SYMBOL = "Ferrite_Bead"            # the Library Ref of every ferrite bead (not the inductor's shared one)
+SHARED_REFS = {*AX.GENERIC_SYMBOL.values(), POLARIZED_SYMBOL, FERRITE_SYMBOL}
 SHARED_KINDS = ("R", "C", "CP", "L")       # parts whose Library Ref is the generic symbol (altium_export.GENERIC_SYMBOL)
 PART_PARAMS = {"mpn", "lcsc", "manufacturer", "manufacturer part number", "datasheet", "footprint"}
 
@@ -1188,7 +1189,31 @@ def own_symbol_ref(item, ln, search=""):
         ref = item["symbol"]["ref"] = FERRITE_SYMBOL
     elif kind is None and ref in AX.GENERIC_SYMBOL.values() and not item.get("generic_hold"):
         ref = item["symbol"]["ref"] = AL.lib_name(item["name"])   # a common-mode choke, an array: four pins of its own,
-    return ref                                                    # never in the file every two-pin inductor shares
+        if str(item.get("comment") or "").strip() == "=Value" and not str(_par(item).get("Value") or "").strip():
+            item["comment"] = _mpn_of(item) or item["comment"]    # never in the file every two-pin inductor shares. With
+    return ref                                                    # no Value to show, its part number is what is shown
+
+
+def crossed_symbols(items, old, state):
+    """The parts to build again because the symbol file plain parts share (Inductor.SchLib) holds, or is used by, a part
+    with pins of its own (own_symbol_ref) and another part uses it or is about to: before 2026-12-23 the second choke
+    of a list, and any plain inductor after it, had the first one's pins. Such a part alone on its file is kept as it
+    was built."""
+    generic, users = set(AX.GENERIC_SYMBOL.values()), {}
+    for it in items:
+        rec, was = (state.get(it["name"]) or {}).get("symbol") or {}, (old.get(it["name"]) or {}).get("symbol") or {}
+        built = was.get("ref") if rec.get("file") and was.get("file") == rec["file"] else None
+        now = it["symbol"]["ref"]
+        for ref in {built, now} & generic:
+            users.setdefault(ref, []).append((it["name"], built == ref and now not in SHARED_REFS))
+    return {n for u in users.values() if len(u) > 1 and any(own for _, own in u) for n, _ in u}
+
+
+def _mpn_of(item):
+    """The item's part number as written, or "" (none, or a placeholder such as 'N/A')."""
+    from .bom_triage import placeholder_mpn
+    mpn = str(_par(item).get("Manufacturer Part Number", "") or "").strip()
+    return "" if placeholder_mpn(mpn) else mpn
 
 
 def passive_kind(item, ln=None, search=""):
@@ -2556,26 +2581,63 @@ class Run:
         which ones and what an answer means; drawing_check compares). The drawing is copied from pictures of the
         datasheet by a read told nothing of the footprint, with the datasheet source's reader, cost cap and cache."""
         from . import kicad_land_check as KL, drawing_check as DC
-        st.pop("land_check", None)
-        read, job = KL.from_read(st), self.__dict__.get("_read_job", {}).pop(st.get("name"), None)   # (the read's own PDF)
+        was, job = st.pop("land_check", None) or {}, self.__dict__.get("_read_job", {}).pop(st.get("name"), None)   # (the read's own PDF)
+        before = KL.earlier_no(dict(st, land_check=was))
+        if before:                                   # kept until a look answers, whatever happens below
+            st["land_before"] = before
+        if was.get("owed") and (was.get("look_job") or was.get("land")) and was["why"] in st["verify"]:    # held only for want of an answer to this
+            if [v for v in st["verify"] if v != was["why"]]:                          # very question: asked again, unless
+                st["land_check"], st["bom_line"] = was, [ln, row]                     # something else holds the part too
+                return
+            st["verify"], job = [], job or was.get("look_job")
+        read = KL.from_read(st)
         if not read and not KL.applies(st) or self.drawing_check_off():
             return
         fp = st["footprint"]
         land = str(fp["source"]).rpartition(":")[2]
         mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()
+        job = self.read_job_pdf(st, item, ln, row, mpn, job or {}) if read else None
+        mark = None
         try:
-            v = self.maker_drawings(st, item, ln, row, mpn, land, *([job or {}] if read else []))
+            text = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
+            mark = None if read else KL.land_print(text, mpn)
+            v = self.maker_drawings(st, item, ln, row, mpn, land, *([job] if read else []))
             if "lands" in v:
-                v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), v, named=not read)
+                owed = v.get("owed")
+                v = DC.verdict(DC.pads_of(text), v, named=not read)
+                if owed:
+                    v["owed"] = True
         except D.AssistantPending as e:
             v = {"status": "waiting", "why": [str(e)]}
+        except D.APIError as e:                      # busy, no credit, a refused key: says nothing of the part, asked again
+            v = {"status": "none", "why": [f"the AI service gave no answer ({str(e)[:120]})"], "owed": True}
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             v = {"status": "failed", "why": [f"{type(e).__name__}: {str(e)[:120]}"]}
-        what, said = KL.judge_read(v) if read else KL.judge(v, land)
-        st["land_check"] = {"result": what, "status": v.get("status"), "why": said}
-        st["tried"].append(f"{'datasheet' if read else 'kicad'}: {said}")
+        what, said = KL.judge_read(v, bool(st.get("pads_listed"))) if read else KL.judge(v, land)
+        if mark and before and before["land"] == mark and what == KL.NOTED:     # a no before, and nothing now that settles it
+            what, said, v = KL.HELD, before["why"], dict(v, status="differs")
+        st["land_check"] = {"result": what, "status": v.get("status"), "why": said, **({"land": mark} if mark and what == KL.HELD else {})}
+        if mark and v.get("status") not in ("waiting", "failed"):
+            st.pop("land_before", None)              # (answered, or carried on in land_check itself)
+        if v.get("owed"):                            # a price comes first (ai_cost.quote): datasheet.fill_plan asks then
+            st["land_check"]["owed"], st["bom_line"] = True, [ln, row]
+            if read:                                 # what asks the same question again, but for the PDF's own bytes
+                st["land_check"]["look_job"] = {k: x for k, x in job.items() if k != "data"}
+        line = f"{'datasheet' if read else 'kicad'}: {said}"
+        st["tried"] = [t for t in st["tried"] if t != line] + [line]      # (said once, however often it is asked)
         if what == KL.HELD:
             st["verify"].append(said)
+
+    def read_job_pdf(self, st, item, ln, row, mpn, job):
+        """The job of a read's look at the drawing, with the PDF the read was made from: in hand right after the read, else
+        fetched again, and only the very same file. (Without one the look says that no PDF is here.)"""
+        if job.get("data"):
+            return dict(job, sha256=hashlib.sha256(job["data"]).hexdigest())
+        try:
+            data = self.datasheet_pdf(item, ln, row, st, mpn)[0] if job.get("sha256") else None
+        except Exception:                            # noqa: BLE001 -- not to be had: said by the look
+            data = None
+        return dict(job, data=data) if data and hashlib.sha256(data).hexdigest() == job["sha256"] else job
 
     def drawing_check_off(self):
         return str(D.settings(self.rules).get("pad_drawing_check") or "auto") == "off"
@@ -2595,16 +2657,22 @@ class Run:
             except D.DatasheetError as e:
                 return none(str(e)[:120])
         rd = self.reader
-        from . import drawing_read as DRD
-        if job is None and getattr(rd, "assistant", None) is None and (getattr(rd, "estimate_only", False) or not
-                getattr(rd, "key", None)) and not DRD.saved_look(rd, mpn):      # (a read's PDF is here: the look says itself)
-            return none("no AI key to read the drawing with")
+        from . import ai_cost as AC, drawing_read as DRD
+        stop = None
+        if job is None and getattr(rd, "assistant", None) is None:       # (a read's PDF is here: the look says itself)
+            stop = "no AI key to read the drawing with" if not getattr(rd, "key", None) else \
+                "KiCad's own footprints are compared only when you ask for it" if not AC.looks_wanted(self.rules, getattr(self, "looks", None)) else \
+                "an AI look at its datasheet costs money and waits for your yes" if getattr(rd, "estimate_only", False) else None
+            if stop and not DRD.saved_look(rd, mpn):
+                return dict(none(stop), owed=True)
+        if job is not None and job.get("sha256") and not job.get("data"):       # (free: asked again at the next run)
+            return dict(none("the datasheet the read was made from could not be fetched again"), owed=True)
         if job is not None:                           # never the name the read took: a wrong one would pick the same drawing
             return rd.drawings(job, job.get("package"))
         data, _ = self.datasheet_pdf(item, ln, row, st, mpn)
         if not data:
             return none("no datasheet PDF could be had")
-        return rd.drawings({"data": data, "part": mpn, "name": item["name"]}, land)
+        return rd.drawings({"data": data, "part": mpn, "name": item["name"], **({"only_saved": stop} if stop else {})}, land)
 
     @staticmethod
     def _finish_found(st, row):
@@ -4538,12 +4606,28 @@ class Run:
         a yes or a no, while a part whose read finds the cost cap used up has nothing at all (audit 2026-12-22: the looks at 10
         KiCad chips left no money for the one part to read). They take what the cap has left."""
         from contextlib import nullcontext
+        self.say_looks_cost()
         while self.looks_after:
             st, item, ln, row = self.looks_after[0]
             with record.part(st["name"]) if record is not None else nullcontext():
                 self.kicad_land_drawn(st, item, ln, row)
             self._more_inputs(st, record)
             self.looks_after.pop(0)
+
+    def say_looks_cost(self):
+        """What the looks at KiCad's footprints can cost, said before the first is sent: they are paid, though the parts
+        themselves came free from the library."""
+        from . import ai_cost as AC, drawing_read as DRD
+        rd = self.reader
+        if self.drawing_check_off() or rd is None or not getattr(rd, "key", None) or getattr(rd, "assistant", None) is not None \
+                or getattr(rd, "estimate_only", False) or not hasattr(self, "log") \
+                or not AC.looks_wanted(self.rules, getattr(self, "looks", None)):
+            return
+        names = [st["name"] for st, item, _, _ in self.looks_after
+                 if not DRD.saved_look(rd, str(_par(item).get("Manufacturer Part Number") or "").strip())]
+        if names:
+            self.log(f"  {AC.looks_text(names, getattr(rd, 'model', None), self.rules)} The cost cap holds for them too; "
+                     'pad_drawing_check = "reads" under [datasheet] leaves KiCad\'s footprints out.')
 
     @staticmethod
     def _more_inputs(st, record):
@@ -5015,7 +5099,7 @@ class Run:
                 raise D.DatasheetError(copper)
             st["review"].extend(pad_table_problems(res["spec"]))
             from . import ds_route as DR
-            if DR.rule_sized_copper(res["spec"]) or DR.rule_sized_pads(res["spec"]):   # a header's holes printed, its
+            if DR.rule_sized_pads(res["spec"]) or DR.ring_sized_pads(res["spec"]):   # holes printed, their
                 # pad copper not, whether or not the read said so (review 2026-12-09): KiCad's rule sized
                 st["review"].append("footprint: the datasheet prints the holes but no pad size, so the pads were "   # it,
                                     # released like any read, with this note (Oliver 2026-12-08: "Yes, and release them")
@@ -5093,7 +5177,8 @@ class Run:
         self.land_drawn(st, res, job, got, drawn)     # pads no second source compared, against the maker's drawing
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
                                  plain=two_contacts(res, res.get("cross_check"), self.pad_numbers(st)) or
-                                 (self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None))
+                                 (self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE or
+                                  CC.none_named((res.get("cross_check") or {}).get("checks")) else None))
         unmarked = polarity_unmarked(st.get("symbol"), res, got, self.symbol_pins(st))
         if unmarked:                                  # (said for a part held anyway too: the person who looks must see it)
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
@@ -5149,6 +5234,7 @@ class Run:
         from . import drawing_check as DC
         cc, fp = res.get("cross_check") or {}, st.get("footprint") or {}
         rd = getattr(self, "reader", None)
+        st["pads_listed"] = CC.pads_read(res.get("spec"))     # (for kicad_land_drawn too: their numbers are the read's own)
         if "footprint" not in got or not fp.get("kicad_mod") or cc.get("status") not in ("self-checked", "unchecked") or cc.get("agreeing_reads") \
                 or cc.get("package_doubt") or cc.get("pins") == "disagreed" or st.get("verify") or rd is None \
                 or not str(fp.get("source") or "").startswith("datasheet:") or self.drawing_check_off() \
@@ -5178,6 +5264,11 @@ class Run:
         if v["status"] == "maker" and not v["own"]:    # the read may have taken the very same wrong drawing, or count
             v = dict(v, status="maker", why=["the pages do not say that this drawing, with this many pads, is this part's alone"])
             st["tried"].append(f"pad drawing: {v['why'][0]}")
+        elif v["status"] == "maker" and (v.get("numbers") == "differs" or st["pads_listed"] and v.get("numbers") != "match"
+                                         and v.get("pads") != 2):
+            st["tried"].append("pad drawing: the pads fit, but " + (
+                "the drawing prints other numbers at them" if v["numbers"] == "differs" else
+                "it prints too few numbers to check which number belongs to which pad"))
         elif v["status"] == "maker" and v.get("turned"):
             st["tried"].append("pad drawing: the pads fit only with the drawing turned, and its sides are not alike")
         elif v["status"] == "maker" and (look.get("via") == "assistant" or getattr(rd, "assistant", None) is not None):    # the same assistant twice is no second source: as
@@ -6929,6 +7020,8 @@ CONTACT_NAME = re.compile(r"(?=.*[A-Za-z])[A-Z0-9+\-_/#~()]+|[A-Za-z]+\d+[A-Za-z
 # word. Run.put_datasheet passes no plain reason while this is False. Turn it on only with a contact-table reader that
 # refuses on every such form (the second review's twenty forms, review2/C/b12_plain_gate.py) and a description test
 # that needs no family word.
+# It does count when the second read, asked for every pin's printed name, found none either (crosscheck.names_none,
+# 2026-12-22): two reads of the pages see the names in any of those forms, which the text pattern does not.
 PLAIN_SYMBOL_RELEASE = False
 
 
@@ -6987,11 +7080,14 @@ def numbered_only(pins, pads, desc, folder, land_src="", texts=None):
     nums = [str(n or "").strip() for n, _ in pins or ()]
     if not nums or len(set(nums)) != len(nums) or not all(nums):
         return None
-    if any(str(nm or "").strip() not in ("", "~", n) for n, (_, nm) in zip(nums, pins)):
+    from .crosscheck import numbered                  # ('1', 'Pin_1', 'P1' for pin 1)
+    if any(str(nm or "").strip() not in ("", "~") and not numbered(n, nm) for n, (_, nm) in zip(nums, pins)):
         return None                                   # a pin named by function: for the pin table to check
     pads = {str(p) for p in pads or ()}
     if {p for p in pads if p != "MP"} != set(nums):
         return None
+    if len(nums) == 1:                                # one terminal: no other pin to take it for (a test point)
+        return "the part has one terminal, and the land has that one pad"
     if not str(folder or "").rstrip("/").endswith("Connectors") or not PLAIN_CONNECTOR.search(str(desc or "")) or \
             NAMED_CONTACTS.search(str(desc or "")):
         return None
@@ -7526,9 +7622,10 @@ def _fingerprint(item, ln, row):
                        ln.get("footprint"), ln.get("datasheet"), row.get("local_symbol"), row.get("local_footprint")])
 
 
-BUILD_REV = 5              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
+BUILD_REV = 6              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
 #                            4: EasyEDA asked last, so a part held on EasyEDA is built again from the other sources;
-#                            5: EasyEDA's land refused for a lead a held read lists, and asked after a batch read)
+#                            5: EasyEDA's land refused for a lead a held read lists, and asked after a batch read;
+#                            6: a choke or array has its own symbol file, not the one plain parts share)
 
 
 def _built_now(st, rules):
@@ -8108,15 +8205,18 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         except D.DatasheetError:                   # no usable key or settings: the read itself says so, if one is needed
             pass
     owed |= second_read_owed(state, old, r.reader)
-    todo = []
+    todo, looked = [], []
     for it in items:
         ln, row = _line_for(it, lines, rows)
         if not it["footprint"]["ref"]:
             it["footprint"]["ref"] = AL.lib_name(it["name"])
-        fpr, st = _fingerprint(it, ln, row), state.get(it["name"])
+        fpr = _fingerprint(it, ln, row)
         own_symbol_ref(it, ln, str(row.get("src_description") or ""))   # before a resumed part is skipped: the same
-        #                                                                 Library Ref as when built
-        redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed
+        looked.append((it, ln, row, fpr))                               # Library Ref as when built
+    crossed = crossed_symbols(items, old, state)
+    for it, ln, row, fpr in looked:
+        st = state.get(it["name"])
+        redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed | crossed
         if st and not theirs and (old.get(it["name"]) or {}).get("status") == "held" and any(
                 DA.LINK_LINE in str(x) for k in ("verify", "review") for x in st.get(k) or ()):
             redo = True                              # held for its link's origin, and a person's BOM now gives the link
@@ -8128,11 +8228,17 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             log(f"  {it['name']}: held, {why}: built again, so its models, fields and release check are this version's")
         if st and st.get("key") == fpr and _done(st, out) and not redo and not stale and not FS.unchecked_share(st.get("footprint")):
             st["skipped"] = True
+            was = old.get(it["name"]) or {}      # kept as built, so under the Library Ref its file holds: not a new one
+            if (was.get("symbol") or {}).get("ref") and was["symbol"].get("file") == st["symbol"]["file"]:   # this run's
+                it["symbol"]["ref"] = was["symbol"]["ref"]          # words would give it (the part search silent today)
+                it["comment"] = was.get("comment", it.get("comment"))
             for k in ("symbol", "footprint"):
                 r.written.setdefault(str(out / st[k]["file"]), st[k])
             # review 2026-12-06 (R3): the fingerprint leaves out the cells only the clash holds read (description,
             # manufacturer, the part search's row), so a ready part stays as built; the holds are asked again
             line_clashes(st, it, ln, row, passive_kind(it, ln, str(row.get("src_description") or "")), rerun=True)
+            if (st.get("land_check") or {}).get("owed"):  # finished but for the look: no key was set, or only its price was asked
+                r.looks_after.append((st, it, ln, row))
         else:
             todo.append((it, ln, row, fpr))
     redone = [old[it["name"]] for it, *_ in todo if it["name"] in old]
@@ -8151,10 +8257,13 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         log(f"  finding symbols and footprints for {len(todo)} part(s) (sources: {', '.join(sources)}) ...")
     if progress is not None:
         progress.total = len(todo)
+    from . import kicad_land_check as KL
+    noes = {}                                  # part -> its last record, where a look had found its KiCad footprint wrong
 
     def save_state():                          # finished parts survive a cancel or a kill (a datasheet batch not sent
         held = {id(w[0]) for w in r.waiting + r.looks_after}   # or a drawing not looked at yet is not finished)
-        write_text_atomic(state_f, json.dumps({k: v for k, v in state.items() if id(v) not in held}, indent=2))
+        write_text_atomic(state_f, json.dumps({k: noes.get(k, v) if id(v) in held else v for k, v in state.items()
+                                               if id(v) not in held or k in noes}, indent=2))     # (an earlier no is never forgotten)
         MG.write_stamp(out, ["librarian_state"])
     saved = time.time()
     try:
@@ -8165,9 +8274,12 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
                 log(f"  [{n}/{len(todo)}] {it['name']}")
             with rec.part(it["name"]):
                 st = r.resolve(it, ln, row, keeps[it["name"]])
+            if (no := KL.earlier_no(state.get(it["name"]))) and not st.get("land_check"):   # (its look comes after the reads)
+                st["land_before"], noes[it["name"]] = no, state[it["name"]]
             st["key"], st["skipped"] = fpr, False
             if not (st["symbol"] and st["footprint"]):   # its read may come later, approved in the app or as a batch
-                st["bom_line"] = [ln, row]               # (datasheet.fill_plan): the checks at the end need both
+                st["bom_line"] = [ln, row]               # (datasheet.fill_plan): the checks at the end need both, and
+                st["bom_part"] = D._plan_line(it)[1]     # whose they are (datasheet._kept_line)
             LK.stamp_state(st, rec.take(it["name"]), rules)
             st["build_rev"] = BUILD_REV
             state[it["name"]] = st
@@ -8188,6 +8300,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     except BaseException:                      # stopped: the parts not looked at yet are not finished
         save_state()
         raise
+    if reader is not None and getattr(reader, "estimate_only", False):   # what a price is due for, beside the reads
+        reader.last_estimate = D.add_looks(dict(reader.last_estimate or {}), D.owed_looks(state), rules, D.read_looks(state, D.owed_looks(state)))
     for it, *_ in todo:                        # how many runs in a row the API gave the second read no answer
         got = state[it["name"]].get("second_read")
         if got and it["name"] in unanswered and not (refresh is not None and (not refresh or it["name"] in refresh)):

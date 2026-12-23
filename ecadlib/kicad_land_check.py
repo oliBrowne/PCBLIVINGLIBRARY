@@ -12,13 +12,17 @@ an answer means for the release:
   could not be shown to fit: held; nearer than that: released with a warning that names the difference;
 - nothing to compare (no key, no PDF, a datasheet that draws neither): released as before, with a warning that says the
   pads were not compared. KiCad's footprints were right on 89 of the 92 compared by hand, and a missing drawing is no
-  sign against one.
+  sign against one. A footprint that an earlier look found wrong for this part stays held then (earlier_no).
 
 Pads built from a read have no such record: two reads that make the same mistake agree with each other (stress test
 2026-12-22: 34 of 98 wrong lands released that way). They are released only when the separate look at the drawing shows
 them: the maker's printed copper, or, where the maker prints none, every lead on its pad; and only when that drawing is
 surely this part's."""
+import hashlib
+import json
 import re
+
+from .kicad_index import norm_mpn
 
 CHIP = re.compile(r"_(?:01005|0201|0402|0603|0805|1008|1206|1210|1808|1812|2010|2512)_\d{4}Metric")
 NO_PART = ("TestPoint", "Fiducial", "MountingHole", "NetTie", "Jumper", "Symbol")   # KiCad libraries of bare copper
@@ -43,14 +47,38 @@ def from_read(st):
         and not st.get("verify")
 
 
-def judge_read(verdict):
-    """drawing_check.verdict's answer for pads built from a read -> (HELD | FITS, what to say)."""
+def land_print(text, mpn):
+    """What an earlier look's no is remembered by: this part number and these very pads (not the file's other text)."""
+    from . import librarian as L
+    pads = sorted([str(p[0])] + [round(float(x), 3) for x in p[1:5]] for p in L.land_holes(text))
+    return hashlib.sha256(json.dumps([norm_mpn(mpn, dots=False), pads]).encode()).hexdigest()[:24]
+
+
+def earlier_no(st):
+    """{"land", "why"} when a look at the drawing said that this part's KiCad footprint does not fit it, else None: a run that can
+    ask no more (no key, looks not wanted, no PDF) must not release it, whatever became of the saved answer (stress test
+    2026-12-23: new instructions for the look, and the part went out as "not compared")."""
+    st = st or {}
+    lc = st.get("land_check") or {}
+    if lc.get("result") == HELD and lc.get("land") and lc.get("status") in ("differs", "unproven", "leads"):
+        return {"land": lc["land"], "why": lc["why"]}
+    return st.get("land_before")
+
+
+def judge_read(verdict, listed=False):
+    """drawing_check.verdict's answer for pads built from a read -> (HELD | FITS, what to say). listed: the read gave its pads one
+    by one with their numbers (crosscheck.pads_read), so nothing else says which number belongs where: the drawing has to."""
     v = verdict or {}
     s, why = v.get("status"), "; ".join(str(w) for w in v.get("why") or ())[:300]
     page = f" (datasheet page {v['page']})" if v.get("page") else ""
     if s == "leads" and v.get("land") == "unproven":  # a number too hard to read for one look is so for every look
         return HELD, (f"footprint: the pads built from the read could not all be compared with the maker's printed land{page}: "
                       + (why or "not every number of it could be read"))
+    if s in ("maker", "leads") and v.get("numbers") == "differs":
+        return HELD, f"footprint: the pads built from the read carry other numbers than the maker's drawing{page} prints at them"
+    if s in ("maker", "leads") and listed and v.get("numbers") != "match" and v.get("pads") != 2:
+        return HELD, (f"footprint: the read listed its pads one by one, and the drawing{page} prints too few pad numbers to check "
+                      "which number belongs to which pad")
     if s == "maker" and v.get("turned"):
         return HELD, f"footprint: the pads built from the read have the long and the short sides of the maker's land{page} swapped"
     if s in ("maker", "leads") and v.get("land") != "differs" and not v.get("own"):   # the read may have taken the same one
@@ -75,7 +103,9 @@ def judge(verdict, land):
     if s == "maker":
         return FITS, f"{land}: its pads are the maker's printed land{page}"
     if s == "leads":
-        return FITS, f"{land}: every lead of the maker's drawing lies on its pad{page}"
+        off = v.get("off")                            # (Oliver's decision 2026-12-22: KiCad's pads stay where the part fits them)
+        kept = f"; KiCad's pads were kept though they are up to {off:.2f} mm from the maker's printed land" if off and v.get("land") == "differs" else ""
+        return FITS, f"{land}: every lead of the maker's drawing lies on its pad{page}{kept}"
     if s == "waiting":
         return HELD, f"footprint: KiCad's {land} is not yet compared with the maker's drawing: {why}"
     off = v.get("off")

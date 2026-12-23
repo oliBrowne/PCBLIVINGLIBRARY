@@ -224,7 +224,7 @@ EXAMPLES = {
     "librarian.kind_word_clash": "part kind: filed under Resistors but the BOM description 'Capacitor 10k' names a "
                                  "capacitor: check which part the BOM line is",
     "librarian.check_failed": "check: the value check could not read this line (TypeError): check the part by hand",
-    "datasheet.no_bom_line": "check: this plan was made by an older ecadlib and does not keep the part's BOM line, so the checks "
+    "datasheet.no_bom_line": "check: this plan does not keep the part's BOM line (an older ecadlib made it, or the part number was changed since), so the checks "
                              "against it were not run: run the BOM again (the read is kept, it costs nothing)",
     "librarian.edits_unreadable": "check: /w/librarian/bom/footprint_edits.json cannot be read (it is not whole JSON), so "
                                   "the footprint edits made by hand are not known and nothing is saved over it. Put "

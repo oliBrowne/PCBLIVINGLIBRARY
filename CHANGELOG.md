@@ -106,16 +106,31 @@ a minor release may change command-line options and file formats.
   - A read whose pads were the only open question is released when the drawing says it is this part's and gives exactly
     those pads.
   - It costs one more AI look for each such part. `pad_drawing_check = "off"` under `[datasheet]` turns it off.
+  - The look also says whether every pad of the maker's land is a plain rectangle or circle. A land with a cut-out, a notch
+    or a cut corner is not taken as proof for plain pads of the same size.
+  - The look also copies the pad numbers the drawings print. Pads built from a read wait when a printed number sits on
+    another pad, and pads a read listed one by one also wait when the drawing prints too few numbers to check them.
+  - Two rows of pads that stand shifted along each other are no longer proved by the leads alone: each row was only
+    compared about its own middle. Where a row lacks a pin, only the maker's land drawing proves
+    the pads: no printed number says which place is empty.
+  - A thermal pad the maker draws in several pieces of copper is not one solid pad: a part whose footprint has another
+    number of pieces is held, KiCad's footprints too. The nine squares of KiCad's own ESP32 modules count as one pad now.
+  - The looks at KiCad's own footprints can be left out: a box beside the price on the ecadlib page, `looks` over MCP, and
+    `pad_drawing_check = "reads"` as the default for every run. Those parts stay ready with the note that nothing was compared.
+  - When the AI service gives no answer, or the cost cap is used up, a KiCad part stays ready with its warning and the look
+    is offered again. A module's edge terminals may have a longer pad than a lead's, so good KiCad pads are no longer held.
   - A read you approve in the app, or send with `ecadlib datasheet batch`, needs the drawing as well. Such a part now also
     gets the checks a normal run ends with (a package only the BOM names, clashes with the BOM line, KiCad's symbol
     against the pin table); until now it was released without them. A plan made by an older version is held until you
     run the BOM again; the paid read is kept.
-  - KiCad's footprints are looked up after every part has been read, with what the cost cap has left. The price shown
-    before the reads counts the looks at the parts they build.
+  - With an AI key set, a part whose footprint comes from KiCad's library is no longer free: one paid look compares it
+    with the maker's drawing. The page, Altium, KiCad and `ecadlib datasheet estimate` show the price of these looks
+    first and buy them only after your yes; `ecadlib librarian` prints it before the first look and keeps to the cost cap.
+    They come after the parts to read, with what the cap has left. Without a key such parts are released as before,
+    with the warning.
   - `ecadlib eval run` records the look and replays it. A recording made before has none, so its parts built from a read
     are held in a replay with their PDF on hand; `pad_drawing_check = "off"` scores them as before.
-  - Not covered: footprints from the built-in tables of standard packages, leads that go through the board, and which
-    pin is on which pad.
+  - Not covered: footprints from the built-in tables of standard packages, and leads that go through the board.
 
 ### Removed
 
@@ -609,6 +624,11 @@ a minor release may change command-line options and file formats.
   drawing then decides, as for any part whose text does not settle it.
 - The pinout drawing check no longer reports a difference between two names that are printed letter for letter the same
   (BCV61), and knows that SOT457 and SC-74 are one package.
+- The pinout drawing check knows KiCad's DIG_0 as the drawing's "DIG 0" and KiCad's VS+ as a line driver's V+
+  (MAX3232), reads "SOIC 208-mil" as a width and not 208 leads (Winbond, ISSI flash), reads DFN2626-10 as a DFN with 10
+  leads, and no longer takes the second read's remark that another drawing on the page is another package for a doubt.
+- A metal tab's row stands for the tab's number only when no line gives a lead that number: "P5 KS", "05 KS" and
+  "5 ks Kelvin source" now count as such a line too.
 - A figure caption that runs over several lines and names two devices ("SN54AHCT125 J or W Package, SN74AHCT125 D ...")
   no longer holds the second one as another device's drawing. Nor does the caption of a neighbouring drawing with
   another number of leads ("32 TQFP" beside ATMEGA328P-PU's 28).
@@ -631,8 +651,19 @@ a minor release may change command-line options and file formats.
   first member's own sheet, which held the ATtiny1616 and ATtiny1617.
 - Two agreeing reads no longer release a footprint when the BOM, the part search or the maker's ordering code names
   another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
+- A library built before chokes and arrays had their own symbol file: such a released part keeps the shared one and its
+  name, unless another part uses the same file. Those are built again, and a released one changes only once you approve it.
+  A choke with no Value shows its part number on the schematic.
+- "T-1 3/4 T/H" in an LED's description is a lamp size, not four terminals.
 - A part built while the API failed on its second read is asked again on the next runs (five at most, then with
   `--refresh`). It counted as finished before and waited for a person for good.
+- A through-hole part whose drawing prints the hole and no pad size (terminal blocks, board-mount headers, test points)
+  is now built and can be released without a person: the maker's hole is kept, 0.5 mm of copper goes round it (less, never
+  under 0.3 mm, where pins stand close), and a note says so. It needs a second read that agrees on the place and size of
+  every hole and on the side the housing stands on. KiCad draws bigger pads on some of these parts. Holes of more than
+  one size, slots, lugs and pegs still wait, and so does a drawing with a recommended land.
+- A plain connector or a one-pin test point whose pins have numbers and no names is no longer held for its pin names when
+  the second read of the datasheet found no names either.
 - Windows: a key or sign-in stored in the same moment the setup page read the key file could fail to be stored, or be
   taken as missing. Both now try again.
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment

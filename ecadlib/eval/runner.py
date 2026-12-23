@@ -519,7 +519,7 @@ class EvalReader(D.Reader):
             model, msg = got.get("model"), got["message"]
             self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": model,
                                    "via": "assistant" if rec.get("reader") == "assistant" else "replay",
-                                   "purpose": purpose, "message": msg})
+                                   "purpose": purpose, "look": job.get("look"), "message": msg})
         elif self.cached_only and "message" not in (self.results.get_check(key) or {}):
             raise CC.Unavailable(f"not sent (--cached-only: saved answers only): the {what} was not saved")
         else:

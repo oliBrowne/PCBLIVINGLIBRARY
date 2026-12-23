@@ -1004,6 +1004,8 @@ def same_pin(kind, num, a, b, names=((), ())):
         return True                            # the same words on both sides, letter for letter (BCV61's 'collector TR1':
         #                                        _one_of below took it for a list of functions that pin 1, 'collector
         #                                        TR2; base TR1 and TR2', lists too, and called it a difference)
+    if _spaced(a) and _spaced(a) == _spaced(b):
+        return True                            # 'DIG_0' is 'DIG 0' (MAX7219): KiCad writes a name's space as an underscore
     if str(b or "").strip() and role(b) == "NC" and role(a) == "NC":   # (a blank label confirms nothing: review 2026-11-25, r3 F6, a symbol's
         return True                            # NC on the part's EN pin agreed with an unlabelled terminal)
     # the same name with the active-low mark on one side only (Q vs ~{Q}, EN vs ~{EN}) is the pin's sense inverted:
@@ -1017,6 +1019,18 @@ def same_pin(kind, num, a, b, names=((), ())):
     if active_low(a, names[0]) != active_low(b, names[1]):
         return False
     return names_agree(a, b) or kind in ("other", "dual") and _same_class(a, b, names)
+
+
+def _name_parts(names):
+    """Every name of a list and every part of a combined one ('V+/IN', 'V+(OUT)')."""
+    from . import pin_text as PT
+    return {PT.norm_name(x) for n in names for x in [n, *re.split(r"[/(),;\s]+", str(n or ""))]}
+
+
+def _spaced(name):
+    """A name with KiCad's underscores as the spaces they stand for, letters and marks kept ('DIG_0' -> 'DIG 0'; the
+    '_{' and '}' of a subscript are no underscore of the name)."""
+    return " ".join(re.sub(r"_(?!\{)", " ", str(name or "")).split())
 
 
 _ALT = re.compile(r"[()\[\],;\s]+|(?<=[^/\s(\[,;])/(?=[^/\s)\],;])")
@@ -1051,16 +1065,6 @@ def _one_of(a, b, names):
     return len(fits) <= 1
 
 
-SIGNED_RAIL = re.compile(r"VS?([+-])|([+-])VS?")
-
-
-def _signed_rail(name):
-    """'+' / '-' for a rail named by its sign (V+, VS+, +V; V-, VS-, -V), else None: never VCC, VDD, VS or GND."""
-    from .pin_text import norm_name
-    m = SIGNED_RAIL.fullmatch(norm_name(name))
-    return (m.group(1) or m.group(2)) if m else None
-
-
 def _same_class(a, b, names):
     """A rail or a single input / output two sources spell differently (KiCad's VS+ is the drawing's V+, VCC its VDD,
     Vin- its IN-, IN its VIN): the same pin when it is the symbol's only name of that class (pin_text.loose_names), so
@@ -1068,9 +1072,12 @@ def _same_class(a, b, names):
     from . import pin_text as PT
     sym, drawn = (list(names[0]), list(names[1])) if len(names) == 2 and isinstance(names[0], (list, tuple)) \
         else (list(names), [])
-    if _signed_rail(a) and _signed_rail(a) == _signed_rail(b) and drawn:
-        # V+ and VS+ (KiCad's MAX232) keep their sign, so they are one name beside a VCC too, when each side has one
-        return all(len([n for n in side if _signed_rail(n) == _signed_rail(a)]) == 1 for side in (sym, drawn))
+    na, nb = PT.norm_name(a), PT.norm_name(b)
+    if (na, nb) in (("VS+", "V+"), ("VS-", "V-"), ("V+", "VS+"), ("V-", "VS-")) and drawn:
+        # the driver's own rail beside a VCC (MAX3232: KiCad's VS+ is the drawing's V+), so not the only rail: the same
+        # pin when neither side has the other's name anywhere and each has its own once
+        return [PT.norm_name(n) for n in sym].count(na) == 1 == [PT.norm_name(n) for n in drawn].count(nb) and \
+            nb not in _name_parts(sym) and na not in _name_parts(drawn)
     loose = PT.loose_names([(str(i), n) for i, n in enumerate(sym)])
     cls = PT.loose_class(a)
     if not (PT.norm_name(a) in loose and cls is not None and cls == PT.loose_class(b)):
@@ -2494,45 +2501,18 @@ DOUBT = re.compile(r"\b(can ?not|unsure|unclear|not sure|uncertain|ambiguous|dis
                    r"probably|likely|appears to|seems)", re.I)
 
 
-PASSED_OVER = re.compile(r"(?:the |all )?(?P<what>.*\b(?:drawings?|pictures?|outlines?|figures?)\b.*?) (?:is|are) "
-                         r"(?:for |of )?(?:an ?other|other|a different|different) packages?"
-                         r"(?: and (?:not (?:used|reported)|unlabelled)(?: in the pictures?)?)?\.?", re.I)
-USED = re.compile(r"\b(this|these|used|reported|chosen|selected|taken|read|above|shown|given|only|all|every|both|no|not|"
-                  r"but|part's|it|its)\b", re.I)
-PACKAGE_WORD = re.compile(r"(?<![A-Z0-9])(?:[A-Z]{0,3}(?:SOT|SOIC|SOP|QFP|QFN|QFPN|DFN|SON|BGA|LGA|CSP|DIP|SIP|SOD|PLCC|TO|"
-                          r"SC|SO)|(?:D[23]|[ID]|I2)-?PAK)(?:[-_ ]?\d{1,4})?(?![A-Z0-9])")
-
-
-def _base(word):
-    return _family_name(re.sub(r"[^A-Z]", "", word) if "PAK" not in word else word.replace("-", ""))
-
-
-def doubts(rd, packages=()):
-    """The words of the read's note that make it doubtful, or None. One sentence is no doubt: the one that says which
-    OTHER packages' drawings were passed over ('WSON/USON and WLCSP drawings are other packages'). Only when it names
-    those packages, none of them of the family the reported drawing is titled for, and that title names the part's
-    own package. Every other doubt word, in that sentence or beside it, holds as before."""
-    notes = str(rd["notes"] or "")
-    own = {_family_name(f) for f, _ in families([rd["title"]])}
-    if own & {_family_name(f) for f, _ in families(packages)} and same_package(rd["title"], packages) is None:
-        keep = []
-        for part in re.split(r"(?<=[.;!?])\s+", notes):
-            m = PASSED_OVER.fullmatch(part.strip().rstrip(";").strip())
-            named = PACKAGE_WORD.findall(m.group("what").upper()) if m else []
-            if not (named and not USED.search(m.group("what")) and not DOUBT.search(m.group("what"))
-                    and not own & {_base(x) for x in named}):
-                keep.append(part)
-        notes = " ".join(keep)
-    m = DOUBT.search(notes)
-    return m.group() if m else None
+_MILS = re.compile(r"(?:\d{3}(?:\s*-?\s*mils?)?\s*/\s*)?\d{3}\s*-?\s*mils?\b", re.I)
 
 
 def families(texts):
     """{(family, lead count or '')} a package text names: 'SOT-23-5' -> {('SOT', '23')}, 'SC70-5' -> {('SC', '70')},
     'PDIP, SOIC, MSOP' -> {('PDIP', ''), ('SOIC', ''), ('MSOP', '')}, 'LQFP-64_10x10mm' -> {('LQFP', '64')}."""
     out = set()
+    # a no-lead package named by its body size and then its leads: DFN2626-10 (2.6 x 2.6 mm) is a DFN-10
+    texts = [re.sub(r"(DFN|QFN|SON)\d{4}-(\d{1,3})(?![\d.])", r"\1-\2", str(t or ""), flags=re.I) for t in texts]
+    # and a small outline by its width in mils: SOIC 208-mil (Winbond's 8-pin SS) has no 208 leads
+    texts = [_MILS.sub(" ", t) for t in texts]
     for t in texts:
-        t = re.sub(r"(?i)(?<!\d)\d{3}(?:[-\s]*mil)?(?:\s*/\s*\d{3})?[-\s]*mil\b", " ", str(t or ""))    # 'SOIC 150/208-mil': widths
         for m in re.finditer(r"(?<![A-Z])([A-Z]{0,3}(?:SOT|SOIC|SOP|SSOP|MSOP|QFP|QFN|QFPN|DFN|SON|BGA|LGA|CSP|DIP|SIP|"
                              r"SOD|PLCC|TO|SC|DPAK|SO))(?:[-_ ]?(\d{1,3}))?(?![A-Z])", str(t or "").upper()):
             out.add((m.group(1), m.group(2) or ""))
@@ -2568,6 +2548,42 @@ def same_package(title, packages):
     return f"the drawing is titled {title}, not this part's package ({', '.join(sorted(f + n for f, n in b))})"
 
 
+# the only words a sentence may hold beside the packages it names, to say no more than that the pages draw others too
+_ONLY_OTHERS = re.compile(r"(?:(?:the|other|ball|drawings?|pictures?|outlines?|on|pages?|figures?|fig|and|or|in|\d{1,3}[a-z]?)\s+)+"
+                          r"(?:is|are)\s+(?:an?\s+)?(?:other|another|different)\s+packages?(?:\s+and\s+unlabell?ed(?:\s+in\s+the\s+picture)?)?")
+_PACKAGE = re.compile(r"(?<![A-Za-z])[A-Z]{0,3}(?:SOT|SOIC|SOP|QFP|QFN|QFPN|DFN|SON|BGA|LGA|CSP|DIP|SIP|SOD|PLCC|SO)(?:[-_ ]?\d{1,3})?(?![A-Za-z\d])"
+                      r"|(?<![A-Za-z])(?:D[23]?|I2?)-?PAK(?![A-Za-z\d])")
+
+
+def own_notes(notes, title, packages, count=None):
+    """The second read's notes without the sentences that only say the pages also draw other packages ("the WLCSP ball
+    drawing on page 16 is a different package"), which is no doubt about the drawing it did read: only when that
+    drawing's title names this part's package with its lead count (or leaves the count out and count terminals were
+    read), and the sentence names the other package, never this one's family, and says nothing else (_ONLY_OTHERS: a list
+    of what it may say; "the drawing read is a different package" was dropped too: stress test of #491, 2026-12-23)."""
+    def counted(texts):
+        texts = [re.sub(r"\b(\d{1,3})[- ](?:pin|lead)s?\s+([A-Z]{2,6})\b(?!\s*-?\s*\d)", r"\2-\1", _MILS.sub(" ", str(t or "")),
+                        flags=re.I)
+                 for t in texts]                      # ('8-pin SOIC 208-mil': SOIC-8)
+        return {(_family_name(f), n) for f, n in families(texts) if n}
+    if not (counted([title]) or {(_family_name(f), str(count)) for f, _ in families([title])}) & counted(packages):
+        return notes
+    kind = lambda f: next((k for k in ("QFN", "DFN", "SON", "QFP", "BGA", "LGA", "CSP") if f.endswith(k)), _family_name(f))
+    ours = {kind(f) for f, _ in families([title, *packages])}
+    ours |= {"QFN", "DFN", "SON"} if ours & {"QFN", "DFN", "SON"} else set()       # (one maker's SON is another's DFN)
+    paks = lambda x: {"PAK"} if re.search(r"PAK(?![A-Za-z])", x) else set()        # (D2PAK is TO-263: a TO part's own)
+    ours |= paks(" ".join(map(str, [title, *packages]))) or ({"PAK"} if "TO" in ours else set())
+    out = []
+    for t in re.split(r"(?<=[.;])\s+", str(notes or "")):
+        said = t.strip().rstrip(".;")
+        bare = " ".join(re.sub(r"[(),/]", " ", _PACKAGE.sub(" ", said)).split())
+        others = {kind(f) for f, _ in families(_PACKAGE.findall(said))} | paks(" ".join(_PACKAGE.findall(said)))
+        if others and not others & ours and _ONLY_OTHERS.fullmatch(bare.lower()):
+            continue
+        out.append(t)
+    return " ".join(out)
+
+
 def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=None, logic=None, part=None):
     """The verdict on the first read's symbol pins [(num, name)] from a second read's reading. -> dict with status
     agreed | disagreed | unchecked and why; an agreement says where the drawings that agree stand ("placed": placed_names' found)."""
@@ -2576,7 +2592,7 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
                 + "; ".join(rd["instructions"][:2])[:200]}
     if not rd["found"] or not rd["terminals"]:
         return {"status": "unchecked", "why": "the second read found no pinout drawing of this part"}
-    if doubts(rd, packages):
+    if DOUBT.search(own_notes(rd["notes"], rd["title"], packages, len(rd["terminals"]))):
         return {"status": "unchecked", "why": f"the second read doubts its reading: {rd['notes'][:200]}"}
     pins = [(str(n), str(s or "")) for n, s in pins]
     mapping, how = numbers(rd, packages)
@@ -2661,7 +2677,8 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
             texts = page_texts(data)
         # a rail the comparison took for the drawing's by its class (KiCad's VCC, the drawing's VDD: _same_class) is
         # printed as the drawing spells it: that spelling is looked for, and placed by its pin below
-        spelt = [(n, mapping[n] if n in mapping and _by_class(kind, s, mapping[n], pins, mapping) else s) for n, s in pins]
+        spelt = [(n, mapping[n] if n in mapping and (_by_class(kind, s, mapping[n], pins, mapping) or
+                                                      _spaced(s) == _spaced(mapping[n])) else s) for n, s in pins]
         try:
             miss = text_names(texts, page_list, spelt, None if placed else data) if data is not None else \
                 "no PDF to check the names in"

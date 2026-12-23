@@ -312,7 +312,7 @@ CODES = {
                                   [r"^(?:verify: )?footprint: the datasheet prints the holes but no pad size, so the "
                                    r"pads were sized by KiCad's connector rule"]),
     "datasheet.tht_copper_unread": ("The datasheet prints the hole but no pad size for {pads}. KiCad's connector rule "
-                                    "(the hole plus 0.5 mm of copper) is KiCad's own land only for a pin header's pins, "
+                                    "(the hole plus 0.5 mm of copper) is used only where every pin has one printed hole size, "
                                     "so these pads would be a guess.",
                                     "Draw the pads from the maker's recommended land, or pick a footprint.",
                                     [r"^(?:verify: )?(?:no )?footprint: the datasheet prints the hole but no pad size "
@@ -332,10 +332,10 @@ CODES = {
     "librarian.check_failed": ("The {name} check could not read this BOM line, so the part is held.",
                                "Check the part by hand, then release it or fix the BOM line.",
                                [r"^(?:verify: )?check: the (?P<name>[a-z ]+) check could not read this line"]),
-    "datasheet.no_bom_line": ("This plan was made by an older ecadlib and does not keep the part's BOM line, so the checks "
-                              "against it were not run and the part is held.",
-                              "Run the BOM again. The datasheet read is kept, so it costs nothing.",
-                              [r"^(?:verify: )?check: this plan was made by an older ecadlib and does not keep the part's BOM line"]),
+    "datasheet.no_bom_line": ("This plan does not keep the part's BOM line (an older ecadlib made it, or the part number was "
+                              "changed since), so the checks against it were not run and the part is held.",
+                              "Run the BOM again, with the right part number. A datasheet read of the same part is kept, so it costs nothing.",
+                              [r"^(?:verify: )?check: this plan does not keep the part's BOM line"]),
     "librarian.edits_unreadable": ("The footprint edits made by hand for this library cannot be read, so the part is "
                                    "held rather than built without them.",
                                    "Put back a good copy of footprint_edits.json, or move it away and make the edits "
