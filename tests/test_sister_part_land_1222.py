@@ -63,7 +63,7 @@ def _finish(tmp_path, monkeypatch, text, name="XCA9306DP", mpn="XCA9306DP1,125",
         (folder / (mpn + ".pdf")).write_bytes(_placed_pdf([(40, 800 - 14 * i, ln) for i, ln in enumerate(text.splitlines())]))
     monkeypatch.setattr(L.Run, "library_symbol_check", lambda self, *a: None)
     run = L.Run.__new__(L.Run)
-    run.http, run.reader, run.rules, run.out = None, None, {"datasheet": {"folder": str(folder)}}, tmp_path / "out"
+    run.http, run.reader, run.rules, run.out = None, None, {"datasheet": {"folder": str(folder), "pad_drawing_check": "off"}}, tmp_path / "out"
     run._kicad_args = (None, None)
     land = "Package_SO:TSSOP-8_3x3mm_P0.65mm"
     st = {"symbol": {"source": "kicad:Interface:" + name}, "footprint": {"source": "kicad:" + land}, "hint_fp": land,
