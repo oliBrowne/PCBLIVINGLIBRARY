@@ -99,12 +99,71 @@ def test_an_outline_says_which_way_round_four_corners_lie():
         assert DC.numbers(turn(numbered(opto, [2, 3, 4, 1]), k), seen(outlines=[d])) == "differs", k
 
 
+def test_leads_whose_span_was_not_read_do_not_follow_the_body():
+    """Four leads out of the long sides of the body: the land is long across it. Without the span nothing says so."""
+    none = {k: [] for k in ROWS}
+    mb6s = [pad(x, y, 1.5, .9) for x, y in ((-3, -1.25), (-3, 1.25), (3, 1.25), (3, -1.25))]
+    sc82 = [pad(x, y, .8, .5) for x, y in ((-.95, -.65), (-.95, .65), (.95, .65), (.95, -.65))]
+    for pads, across, along, span in ((mb6s, 3.9, 4.7, 6.8), (sc82, 1.25, 2.0, 2.1)):
+        for view in ("top", "bottom"):
+            for more in ([], [dim("lead_span", H, span)], [dim("other", H, span)]):
+                if view == "bottom" and pads is sc82 and more[:1] != [dim("lead_span", H, span)]:
+                    continue            # (limit: few, but some small ones with leads, drawn from below, span not read)
+                rows = dict(none, left=["1", "2"], right=["4", "3"]) if view == "top" else dict(none, left=["4", "3"], right=["1", "2"])
+                d = dict(for_part="yes", unit="mm", pads_drawn=4, page=1, view=view, pins=rows,
+                         dims=[dim("body", H, across), dim("body", V, along), *more])
+                for bad in ([2, 3, 4, 1], [4, 1, 2, 3]):
+                    assert DC.numbers(numbered(pads, bad), seen(outlines=[d])) != "match", (span, view, more)
+                assert DC.numbers(numbered(pads, [1, 2, 3, 4]), seen(outlines=[d])) != "differs", (span, view, more)
+
+
+def test_pads_close_together_under_a_long_body_do_not_say_which_way():
+    pads = [pad(x, y, 1, .6) for x, y in ((-1, -.5), (-1, .5), (1, .5), (1, -.5))]       # land 3.0 x 1.6 under a body of 2.6 x 3.2
+    d = dict(for_part="yes", unit="mm", pads_drawn=4, page=1, view="bottom", dims=[dim("body", H, 2.6), dim("body", V, 3.2)],
+             pins={"left": ["4", "3"], "right": ["1", "2"], "top": [], "bottom": []})
+    for nums in ([1, 2, 3, 4], [2, 3, 4, 1], [4, 1, 2, 3]):
+        assert DC.numbers(numbered(pads, nums), seen(outlines=[d])) == "open", nums
+
+
 def test_a_longer_row_needs_no_body():
     six = [pad(x, y, 1.1, .6) for x in (-1.3, 1.3) for y in (-.95, 0, .95)]                 # a SOT-23-6: the body is long along the rows
     d = dict(for_part="yes", unit="mm", pads_drawn=6, page=1, view="top", pins={"left": ["1", "", "3"], "right": ["6", "", "4"], "top": [],
              "bottom": []}, dims=[dim("body", H, 1.6), dim("body", V, 2.9), dim("lead_span", H, 2.8)])
     assert DC.numbers(numbered(six, [1, 2, 3, 6, 5, 4]), seen(outlines=[d])) == "match"
     assert DC.numbers(numbered(six, [2, 3, 4, 1, 6, 5]), seen(outlines=[d])) == "differs"
+
+
+def test_a_turn_that_moves_the_copper_and_the_numbers_is_open():
+    """The same numbers fit one way round and not the other, and the drawing does not say which way is meant."""
+    none = {k: [] for k in ROWS}
+    # one odd pad (SOT-143): half a turn on, the wide pad carries another number
+    odd = [pad(-1, -.95, 1.2, 1.4), pad(-1, .95, 1.2, .8), pad(1, .95, 1.2, .8), pad(1, -.95, 1.2, .8)]
+    d = dict(pads_drawn=4, unit="mm", for_part="yes", page=1, pins=dict(none, left=["1", "2"], right=["4", "3"]),
+             dims=[dim("pad_size", H, 1.2), dim("pad_size", V, .8), dim("pad_size", V, 1.4), dim("centres", H, 2), dim("centres", V, 1.9)])
+    for nums in ([1, 2, 3, 4], [3, 4, 1, 2]):
+        assert DC.numbers(numbered(odd, nums), seen(lands=[d])) == "open", nums
+    # an oblong package with as many pads on every side, numbered on its outline
+    ys, xs = [-.75, -.25, .25, .75], [-.75, -.25, .25, .75]
+    qfn = lambda w, h: [pad(-w, y, .8, .25) for y in ys] + [pad(x, h, .25, .8) for x in xs] + \
+        [pad(w, -y, .8, .25) for y in ys] + [pad(-x, -h, .25, .8) for x in xs]
+    out = lambda *body: dict(pads_drawn=16, unit="mm", for_part="yes", page=1, view="top", dims=[dim("body", a, v) for a, v in zip((H, V), body)],
+                             pins={"left": ["1", "", "", "4"], "bottom": ["5", "", "", "8"], "right": ["12", "", "", "9"], "top": ["16", "", "", "13"]})
+    on = lambda k: [(i + k) % 16 + 1 for i in range(16)]
+    for k, said in ((0, "match"), (4, "differs"), (8, "match"), (12, "differs")):
+        assert DC.numbers(numbered(qfn(1.45, 1.95), on(k)), seen(outlines=[out(3, 4)])) == said, k
+        assert DC.numbers(numbered(qfn(1.45, 1.95), on(k)), seen(outlines=[out()])) == "open", k
+        assert DC.numbers(numbered(qfn(1.45, 1.45), on(k)), seen(outlines=[out(3, 3)])) == "match", k     # the same copper
+
+
+def test_the_last_pad_needs_a_number_of_its_own():
+    three = land(dict(ROWS, right=["8", "7", "6", ""]))
+    assert say(SO8, three) == "match" and say([1, 2, 3, 4, 8, 7, 6, 4], three) == "open"
+    ep = lambda n: numbered([*soic(), pad(0, 0, 2, 2, ep=True)], [*SO8, n])
+    d = dict(land(), pads_drawn=9, dims=[*SOIC_LAND["dims"], dim("exposed_size", "both", 2)])
+    assert DC.numbers(ep(9), seen(lands=[d])) == "match" and DC.numbers(ep(5), seen(lands=[d])) == "open"
+    # two pads that share a number, both printed: no question
+    joined = land(dict(ROWS, left=["1", "2", "3", "3"]))
+    assert say([1, 2, 3, 3, 8, 7, 6, 5], joined) == "match"
 
 
 def test_the_answer_is_read_and_an_old_one_has_none():
