@@ -56,6 +56,29 @@ def test_a_wildcard_name_and_a_reel_or_ordering_code():
     assert got == "Amplifier_Operational:MCP6002-xSN" and "x wildcards" in how, (got, how)
 
 
+def test_a_t_that_belongs_to_the_package_is_no_reel():
+    """BAT54AT is the SOT-523 part (BAT54A: SOT-23) and PCA9306DCTR is TI's DCT package on a reel (NXP's PCA9306DC is a
+    VSSOP-8): read as "the same part on a reel" they were released on the other package's land (audit 2026-12-23)."""
+    k = _lib([("Diode", "BAT54A"), ("Diode", "BAT54S"), ("Diode", "1N4148W"), ("Transistor_BJT", "MMBT2222A"),
+              ("Logic_LevelTranslator", "PCA9306DC"), ("Interface_Expansion", "PCA9555DB"), ("Sensor_Temperature", "LM35-D"),
+              ("Amplifier_Audio", "TDA7052A"), ("Diode", "BAS16W"), ("Regulator_Linear", "AP7361C-12E")]).find_symbol
+    for mpn in ("BAT54AT", "BAT54ST", "1N4148WT", "MMBT2222AT", "MMBT2222ATR", "PCA9306DCTR", "PCA9555DBT", "LM35DT", "AP7361C-12ER",
+                "TDA7052AT", "BAS16WT", "BAS16WTR"):
+        ref, how = k(mpn)
+        assert ref and "(check the variant)" in how, (mpn, ref, how)
+
+
+def test_a_reel_letter_after_a_package_code_is_the_same_part():
+    k = _lib([("X", n) for n in ("TVS2200DRV", "TPD4E02B04DQA", "NE555D", "TPS3430WDRC", "SN74LVC1G14DBV", "ADS1115IDGS", "UCC27524D",
+                                 "TLV75801PDBV", "DRV8871DDA", "INA219AIDCN", "CSD17577Q3A", "LPS22HH", "LIS2MDL", "ISM330DHCX", "STGAP2SCM",
+                                 "LSM303D", "OPA2333xxD", "INA241A1xDGK", "TPD2E2U06DCK", "TMP1826DGK", "PCA9306DC", "TPS2121RUX", "BAT54A")]).find_symbol
+    for mpn in ("TVS2200DRVR", "TPD4E02B04DQAR", "NE555DR", "TPS3430WDRCR", "SN74LVC1G14DBVR", "ADS1115IDGST", "UCC27524DR", "TLV75801PDBVR",
+                "DRV8871DDAR", "INA219AIDCNT", "CSD17577Q3AT", "LPS22HHTR", "LIS2MDLTR", "ISM330DHCXTR", "STGAP2SCMTR", "LSM303DTR",
+                "OPA2333AIDR", "INA241A1IDGKR", "TPD2E2U06DCKR", "TMP1826DGKR", "PCA9306DC-TR", "TPS2121RUXR", "BAT54A-TR", "BAT54A/TR"):
+        ref, how = k(mpn)
+        assert ref and "packing suffix" in how and "(check" not in how, (mpn, ref, how)
+
+
 def test_a_logic_makers_prefix_is_left_off():
     for mpn in ("SN74HC595DR", "MC74HC595ADR2G", "CD74HC14M96"):
         got, how = F(mpn)
