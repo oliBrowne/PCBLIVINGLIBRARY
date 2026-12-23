@@ -596,6 +596,15 @@ a minor release may change command-line options and file formats.
 - A datasheet part whose own package name picked the standard table entry it was checked against could never be
   released: no second read was asked. It is asked now, and it decides. With an API key this is one more small read for
   such a part, and for a part with the maker's land ([datasheet] cross_check = "off" makes none).
+- Two reads of a power inductor no longer disagree because one took the body with its metal ends and the other without
+  (Vishay IHLP): when the pads, the pin count and the width agree and the longer body is the one built, by 10 % at most,
+  the difference is set aside.
+- A three-lead part whose sheet prints a pitch up to 0.08 mm off the standard land's (Diodes' SOT-23, 1.83 mm for
+  1.90 mm) is no longer held as another package.
+- A maker's land that prints its outer span and the gap between the pads, and not the pad length, gives the pad length.
+- A crystal's datasheet names its series (ABM8), never one frequency (ABM8-16.000MHZ-B2-T): that no longer reads as a
+  datasheet that doesn't mention the part, when the series heads the sheet's first page. A sheet that names it further on is
+  another crystal's (ABM8G's says "low cost version of ABM8 crystal").
 - With your assistant as the reader, a part that needs only its symbol from the datasheet is released when the pinout
   drawing agrees with it, as a part that needs both already was. The agreement was thrown away before.
 - The second read's copy of the maker's land is compared with every pad built, a power package's tab and the thermal pad
