@@ -741,7 +741,7 @@ def canonical_param(house, rules):
 
 def asks_part_number(rules):
     """Whether [parameters] required holds a part with no part number (the release check reads each name this way)."""
-    rules = rules or DEFAULTS
+    rules = rules if (rules or {}).get("parameters") else DEFAULTS
     return canonical_param("Manufacturer Part Number", rules) in {canonical_param(k, rules) for k in rules["parameters"]["required"]}
 
 
