@@ -79,6 +79,12 @@ a minor release may change command-line options and file formats.
 
 ### Changed
 
+- Scorer change, not an accuracy gain: `ecadlib eval run` accepts a pin named with its alternate functions
+  (`PTD1/KBI1_P1/FTM2_CH3/SPI1_MOSI`) where KiCad has the port name alone (`PTD1`), when one row of the datasheet prints
+  the pin's number, that name and every other function directly after it (words of the row's description do not count), and every other pin name of the symbol agrees (NXP's MKE02
+  data sheet, Table 19, lists the functions of each port pin). The report names the parts that needed it, how many of
+  their names were joined, and the result without the rule, which is the one to compare with earlier runs.
+
 - **The website shows what really happens.** The front page now has the numbers of the 21 December live run (81 of 110
   parts right, 4 built wrong and held, nearly every part a model draws waiting for a person) and of the replay of a
   998-line BOM (727 ready), what a datasheet read cost in the December runs (44 cents a part with Claude Opus 5.5, 23
