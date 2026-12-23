@@ -100,8 +100,9 @@ def drawing_of(pins):
 def look(which, pads, **sizes):
     """What a separate look copies from the maker's drawing (drawing_read), in mm. which: "lands" (the land it recommends)
     or "outlines" (the package with its leads). pads: how many it draws. sizes: {what is measured: the number, or (along the
-    page, up the page)}."""
-    dims = [dict(kind=kind, axis=axis, value=str(v), text=str(v), min="", max="", sure=True) for kind, size in sizes.items()
+    page, up the page), or a list of these}."""
+    dims = [dict(kind=kind, axis=axis, value=str(v), text=str(v), min="", max="", sure=True) for kind, given in sizes.items()
+            for size in (given if isinstance(given, list) else [given])
             for axis, v in (zip(("horizontal", "vertical"), size) if isinstance(size, tuple) else [("both", size)]) if v]
     return dict(NO_LOOK, **{which: [dict(page=1, title="", for_part="yes", pads_drawn=pads, generic=False, unit="mm", dims=dims)]})
 
