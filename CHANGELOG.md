@@ -1054,7 +1054,8 @@ a minor release may change command-line options and file formats.
   part's (LM317 in SOT-223, whose drawing calls the tab 4).
 - When KiCad's library server answers "too many requests" or drops the connection, ecadlib waits and asks again (twice).
   One such answer used to leave the part without the symbol and footprint KiCad has. If the server still does not answer,
-  the held part says so and to run again, not that there is no symbol for it.
+  the held part says so and to run again, not that there is no symbol for it. The next run builds such a part again, also
+  when another source had given its footprint.
 
 ## [0.4.2] - 2026-12-21
 
