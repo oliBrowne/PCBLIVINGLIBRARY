@@ -627,6 +627,8 @@ a minor release may change command-line options and file formats.
   ordering table lists the two part numbers with different outline numbers or drawing codes, the part is held and the line
   names both (NXP PCA9306DP is SOT505-1, PCA9306DP1 is SOT505-2, 0.9 mm narrower; the part search calls both "8-TSSOP", so
   PCA9306DP1,125 was released on the wrong one). A suffix that the table gives no other package holds nothing.
+- Altium symbols: a pin name with the datasheet's minus sign (REFIN1(−), IN−) is written with a plain "-". It came out
+  as "REFIN1(?)".
 - The bar over an active-low pin name is also looked for on a page skipped between two pages the reader was sent (AD7124-4:
   the rows of CS and SYNC were on it, and the part was held because one read had left the bars out).
 - Two agreeing reads by your assistant now also release a part whose read left a number blank that its footprint does not
