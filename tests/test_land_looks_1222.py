@@ -77,6 +77,35 @@ def test_the_price_counts_the_look():
     assert q(cross_check="off")["usd"] is None
 
 
+@lite
+def test_a_benchmark_run_records_the_look_and_replays_it(tmp_path, monkeypatch):
+    from ecadlib import pdf_render as PR
+    from ecadlib.eval import runner as R
+    from tests.test_drawing_check_1222 import answer, message
+    pages = ["XBK4316 data sheet\nRecommended land pattern\nPackage outline\nDimensions in mm"]
+    monkeypatch.setattr(PR, "render_png", lambda data, p, dpi: b"png")
+    monkeypatch.setattr(D.Reader, "_page_texts", lambda self, *a: pages)
+    said = dict(message(answer()), usage={"input_tokens": 10000, "output_tokens": 1000})
+    sent = []
+    monkeypatch.setattr(D.Reader, "pin_drawing_message", lambda self, *a: (sent.append(a[-1]), said)[1])
+    job = {"data": b"%PDF", "part": "XBK4316", "name": "XBK4316", "url": "u", "where": "BOM"}
+    rec = tmp_path / "rec"
+    rec.mkdir()
+    (rec / "XBK4316.json").write_text(json.dumps({"part": "XBK4316"}), encoding="utf-8")
+    live = R.EvalReader(tmp_path / "a", tmp_path / "c", key="k", record=rec, log=None)
+    assert live.drawings(job, "SOIC")["status"] == "read" and sent == ["pad_drawing"]
+    kept = json.loads((rec / "XBK4316.json").read_text(encoding="utf-8"))
+    assert kept["pads"]["message"] == said and "pins" not in kept
+    used = dict(live.used["XBK4316"], usage={"input_tokens": 1, "output_tokens": 1})
+    assert R._cost(used, "claude-opus-5-5")[0] == 10001 and "look at the pad drawing" in R._cost(used, "claude-opus-5-5")[3]
+    again = R.EvalReader(tmp_path / "b", tmp_path / "c", key=None, replay=rec, log=None)
+    assert again.drawings(dict(job, recording=kept), "SOIC")["lands"] and sent == ["pad_drawing"]      # nothing sent
+    got = again.drawings(dict(job, recording={"pins": kept["pads"]}), "QFN")
+    assert got["status"] == "none" and "no recorded look" in got["why"], got           # never the pin drawing's answer
+    saved = R.EvalReader(tmp_path / "d", tmp_path / "c", key="k", cached_only=True, log=None)
+    assert saved.drawings(job, "SOIC")["status"] == "none" and sent == ["pad_drawing"]
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main
