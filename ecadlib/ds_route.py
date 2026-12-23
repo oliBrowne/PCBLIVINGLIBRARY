@@ -1933,6 +1933,7 @@ _SENTENCE = re.compile(r"(?<=[a-z0-9)\]'\"\u2019])[.!?]\s+(?=[A-Z(\"'\u2018\u201
 #   a number listed only with its lead-free letter or its reel, and a symbol's own layout, are no doubt either
 _TWIN = re.compile(r"\bwithout (?:the|its|an?) \W?\w{1,4}\b|\bseparately\b", re.I)
 _LAYOUT = re.compile(r"\b(types?) and (?:pin )?(?:sides?|directions?)\b", re.I)
+_GOES_ON = re.compile(r"(?:its?|they|their|th(?:is|ese|ose)|both|all) (?!(?:data ?sheet|document|part|sheet|pdf)s?\b)", re.I)
 _CLAUSE = re.compile(r"(?<!\d),|,(?!\d)|[;:()]|\s-+\s|\b(?:and|but|so|because|since|while)\b", re.I)
 
 
@@ -1944,7 +1945,9 @@ def read_doubt(text, part=None):
     own = "|".join(re.escape(w) for w in (str(part or ""), re.sub(r"[-/_ ].*$", "", str(part or ""))) if len(w) >= 4)
     own = own and re.compile(r"(?:\b(?:(?:the |this )?(?:requested |exact )?(?:part|device)(?: number)? ))?(?<![A-Za-z0-9])(?:" + own
                              + r")(?![A-Za-z0-9])", re.I)
-    for said in filter(None, _SENTENCE.split(" ".join(str(text or "").split()))):
+    apart = [s for s in _SENTENCE.split(" ".join(str(text or "").split())) if s]
+    #   ('Pin 1 is not marked; its position is assumed': what goes on about the sentence before is read alone, then with it)
+    for said in [w for i, s in enumerate(apart) for w in (s, *([f"{apart[i - 1]}; {s}"] if i and _GOES_ON.match(s) else ()))]:
         s = _LAYOUT.sub(r"\1", own.sub("this part", said) if own else said)   # ("the requested part XYZ500 does not": 'this part does not')
         quote = lambda m: said if len(said) < 240 else "..." + said[max(0, m.start() - 90):m.end() + 140] + "..."
         unused = _UNUSED.search(s)
