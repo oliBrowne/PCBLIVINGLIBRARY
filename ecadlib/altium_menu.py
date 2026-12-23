@@ -212,12 +212,22 @@ def vbs_line(runner, job):
     return "%SystemRoot%\\System32\\cmd.exe /s /c " + q + q + runner + q + " " + q + job + q + q
 
 
-def script_command_line(here, job, hidden=True):
+SYSTEM32 = "C:\\Windows\\System32"
+
+
+def system32(environ=None, windows=None):
+    """The folder of cmd.exe, wscript.exe and notepad.exe on this PC (Windows' own word for it), else its usual place."""
+    root = str((os.environ if environ is None else environ).get("SystemRoot") or "").rstrip("\\/")
+    return root + "\\System32" if (os.name == "nt" if windows is None else windows) and re.fullmatch(r"[A-Za-z]:\\[^\"\r\n]+", root) else SYSTEM32
+
+
+def script_command_line(here, job, hidden=True, folder=SYSTEM32):
     """The command line the .pas passes to RunApplication (Python mirror of CommandLine(), for tests). `here` ends
-    with a backslash (ExtractFilePath); `job` does not."""
+    with a backslash (ExtractFilePath); `job` does not. folder: system32= of ecadlib_menu.ini (a program not found there:
+    the bare name, as System32() of the .pas has it)."""
     if not hidden:
-        return f'cmd.exe /s /c ""{here}{RUN_CMD}" "{job}""'
-    return f'wscript.exe //B //NoLogo "{here}{RUN_VBS}" "{here}{RUN_CMD}" "{job}"'
+        return f'{folder}\\cmd.exe /s /c ""{here}{RUN_CMD}" "{job}""'
+    return f'{folder}\\wscript.exe //B //NoLogo "{here}{RUN_VBS}" "{here}{RUN_CMD}" "{job}"'
 
 
 def ini_text(workspace="workspace", library="library", name="ecadlib", command="", hidden=True, timeout_s=1800,
@@ -244,6 +254,8 @@ timeout_s={int(timeout_s)}
 port={int(port)}
 ; 1 = use only cached downloads and built-in standard parts (no network)
 offline={1 if offline else 0}
+; where this PC has cmd.exe, wscript.exe and notepad.exe (started with their folder, never by the bare name)
+system32={system32()}
 ; 1 = the ecadlib dialog (dark, live progress, like Altium's own); 0 = Altium's plain message boxes
 dialogs=1
 ; 1 = Altium writes the .SchLib / .PcbLib files again with its own API before the library is installed

@@ -58,6 +58,38 @@ REQUIRED = ["Manufacturer", "Manufacturer Part Number"]
 UNFIXABLE = ("files",)                         # rules --allow cannot override
 
 
+# A half that an ecadlib of 23 November to 15 December 2026 built from the shared store of checked parts, and a part it
+# released because a store record agreed with it (store_check). No release had the store and it is gone, so nothing can
+# check whether that record was withdrawn: such a part of an old plan waits for a person (store_holds)
+STORE_SOURCE = re.compile(r"store:[0-9a-f]{32}@r\d+")
+STORE_GONE = ("this part came from the shared store, which ecadlib no longer has (removed on 2026-12-15), so nothing can "
+              "check whether its record was withdrawn: build it again (`ecadlib librarian BOM --refresh PART`) or check it "
+              "against the datasheet and release it yourself")
+STORE_LIFTED = ("this part was released because a shared store record agreed with it, and ecadlib no longer has the "
+                "shared store (removed on 2026-12-15): the holds it lifted are back; build it again or check it against "
+                "the datasheet and release it yourself")
+
+
+def _built_from(item, half):
+    """The source of a plan item's half; for one built from a store record, what that record was made from, when the
+    item's `store` block names it (kicad:Lib:Name, standard:..., easyeda:C123)."""
+    src, store = item.get("source"), item.get("store")
+    s = str((src if isinstance(src, dict) else {}).get(half) or "")
+    made = store.get(half) if isinstance(store, dict) else None
+    return made if STORE_SOURCE.fullmatch(s) and isinstance(made, str) and made else s
+
+
+def store_holds(item):
+    """The `verify` notes of a part that owes the removed store: [] for any other part. The texts never change, so a
+    person's --allow keeps covering them."""
+    src, out, sc = item.get("source"), [], item.get("store_check")
+    if isinstance(src, dict) and any(STORE_SOURCE.fullmatch(str(src.get(h) or "")) for h in ("symbol", "footprint")):
+        out.append(STORE_GONE)
+    if isinstance(sc, dict) and sc.get("result") == "agreed" and sc.get("lifted") and not sc.get("revoked"):
+        out += [str(v) for v in (sc["lifted"] if isinstance(sc["lifted"], list) else [sc["lifted"]])] + [STORE_LIFTED]
+    return out
+
+
 def chip_size_problem(item):
     """R-BF-1: the built chip land's size vs the size the MPN encodes (stdparts.mpn_size) -> a message, or None.
     The land is the one the footprint source names (standard / kicad / local: ...R_0402_1005Metric); a land read from
@@ -73,7 +105,7 @@ def chip_size_problem(item):
     tht = not size and SP.mpn_mount(mpn, str(par.get("Manufacturer") or ""))   # not used: round 2 of the 2026-11-23
     if not size and not tht:                                                    # review)
         return None
-    src, sym = (str((item.get("source") or {}).get(k) or "") for k in ("footprint", "symbol"))
+    src, sym = _built_from(item, "footprint"), _built_from(item, "symbol")
     if src.split(":")[0] == "datasheet" and sym in ("standard:Fuse", "standard:Polyfuse"):
         if tht:
             return (f"mount: MPN {mpn} is a through-hole (leaded) part but its footprint was built from the datasheet read "
@@ -82,7 +114,7 @@ def chip_size_problem(item):
         return (f"chip size: MPN {mpn} is a {size} {kind or 'part'} but its footprint was built from the datasheet read "
                 f"(with the generic {sym.split(':')[-1]} symbol), which names no size to compare it with: check the land "
                 f"against a {size} before releasing the part")
-    if src.split(":")[0] in ("datasheet", "easyeda"):   # the part's own land: a URL / an LCSC number, no size
+    if src.split(":")[0] in ("datasheet", "easyeda", "store"):   # the part's own land: a URL / an LCSC number, no size
         return None
     fp = item.get("footprint") or {}
     names = [src.split(":")[-1]] if src else [str(fp.get("kicad") or ""), str(fp.get("ref") or "")]
@@ -397,23 +429,21 @@ def _doubt(note):
 
 def doubts(item):
     """The `verify` notes that hold the item: its own, plus the doubtful-source notes an older ecadlib left in
-    librarian.review (DOUBTS) while that half still comes from that kind of source."""
+    librarian.review (DOUBTS) while that half still comes from that kind of source, plus store_holds."""
     src, out = item.get("source") or {}, [str(v) for v in item.get("verify") or []]
     for r in (item.get("librarian") or {}).get("review") or []:
         d = _doubt(r)
         if d and str(r) not in out and any(str(src.get(h) or "").startswith(d[1]) for h in d[0]):
             out.append(str(r))
-    return out
+    return out + [v for v in store_holds(item) if v not in out]
 
 
 _RECORD = {}                                 # {librarian_state.json path: ((mtime, size), state)}
 
 
-def recorded_holds(item, base="."):
-    """The `verify` holds the build record (librarian_state.json beside the plan) has for this part and the plan item
-    has lost. The librarian writes every hold to both files, and a person's pick (ecadlib resolve) clears both, so a
-    hold in the record alone was taken out of plan.json by hand: it holds the part all the same. [] when the folder
-    has no build record or it cannot be read."""
+def recorded_build(name, base="."):
+    """This part's entry in the build record (librarian_state.json beside the plan); {} when there is none or it cannot
+    be read. Only to look at: the entry is kept for the next call."""
     f = Path(base) / "librarian_state.json"
     try:
         st = f.stat()
@@ -422,11 +452,19 @@ def recorded_holds(item, base="."):
             import json
             _RECORD.clear()                           # one folder at a time: no growth over a long-lived server
             _RECORD[str(f)] = (key, json.loads(f.read_text(encoding="utf-8")))
-        rec = _RECORD[str(f)][1].get(item.get("name"))
+        rec = _RECORD[str(f)][1].get(name)
     except (OSError, ValueError, AttributeError):
-        return []
+        return {}
+    return rec if isinstance(rec, dict) else {}
+
+
+def recorded_holds(item, base="."):
+    """The `verify` holds the build record (librarian_state.json beside the plan) has for this part and the plan item
+    has lost. The librarian writes every hold to both files, and a person's pick (ecadlib resolve) clears both, so a
+    hold in the record alone was taken out of plan.json by hand: it holds the part all the same. [] when the folder
+    has no build record or it cannot be read."""
     have = {str(v) for v in item.get("verify") or []}
-    return [str(v) for v in (rec.get("verify") if isinstance(rec, dict) else None) or [] if str(v) not in have]
+    return [str(v) for v in recorded_build(item.get("name"), base).get("verify") or [] if str(v) not in have]
 
 
 def clear_doubts(entry, src, halves):
@@ -454,7 +492,8 @@ def clear_doubts(entry, src, halves):
 
 
 NUMBERING_WARN = re.compile(r"numbering doubles back|is not the top-left pad")
-GENERATED_FP = ("datasheet:", "standard:")   # ecadlib's own generator (a datasheet read, pad table, standard family)
+GENERATED_FP = ("datasheet:", "standard:",   # ecadlib's own generator (a datasheet read, pad table, standard family),
+                "store:")                    # and an old store record's drawing, which came from a download
 
 
 def _row_reversed(po):
@@ -757,10 +796,11 @@ def _check_item(item, base=".", rules=None):
             (add("footprint", f"{rule}: {msg}") if hard else warns.append(f"{lvl} {rule}: {msg}"))
         if kmod and text is not None:          # the rule book (footprint_rules): naming, layers, type, pin map ...
             try:
-                # the part's copy of a library land carries the part's name: the land's own name says its convention
-                ref = src.split(":", 1)[1] if src.startswith(("kicad:", "standard:")) else None
-                book = FR.check(text, filename=kmod.name, symbol_pins=pin_names if syms else None, geometry=False, land=ref,
-                                device=FR.polar_device(item.get("description"), item.get("folder")))
+                # the part's copy of a library land carries the part's name: the land's own name (source) says its convention
+                own = dict(item["source"], pair=(item.get("librarian") or {}).get("kicad_pair")) if item.get("source") else None
+                book = FR.check(text, filename=kmod.name, symbol_pins=pin_names if syms else None, geometry=False,
+                                device=FR.polar_device(item.get("description"), item.get("folder")),
+                                source=own)            # (`altium365 plan` on a folder: none)
             except Exception as e:             # a rule-book crash must not hide the other rules, nor pass the part
                 book = []
                 add("files", unchecked(f"the footprint rule book ({kmod.name})", e))
@@ -769,6 +809,8 @@ def _check_item(item, base=".", rules=None):
                     continue                   # the pins rule above already compares the Altium symbol and footprint
                 if fps and msg.startswith("in the Altium export"):
                     continue                   # the PcbLib itself is checked below
+                if FR.UNMARKED in msg and any(str(v).startswith("polarity: ") for v in item.get("verify") or ()):
+                    continue                   # the datasheet read's own hold says it (librarian.polarity_unmarked)
                 hard = lvl == "error" and (rule == "pinmap" or (not kicad_lib and rule in FR.RELEASE_HOLDS) or
                                            (msg.startswith(FR.UNMARKED) and not src.startswith("local:")))
                 (add("footprint", f"{rule}: {msg}") if hard else warns.append(f"{lvl} {rule}: {msg}"))
@@ -866,9 +908,20 @@ def _check_item(item, base=".", rules=None):
                              "([release] mpn = \"hold\" holds the part instead)")
             elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
                     item.get("generic_hold"):                 # a no-MPN R / C whose BOM line is not understood whole
-                add("fields", f"{k} is empty: {item['generic_hold']}")     # (librarian.passive_kind): names the word
+                hold = item["generic_hold"]                   # (librarian.passive_kind): names the word
+                add("fields", f"{k}: {hold}" if hold.startswith("the part number cell") else f"{k} is empty: {hold}")
+            elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and item.get("mpn_cell"):
+                add("fields", f"{k}: the part number cell says {', '.join(repr(x[:60]) for x in item['mpn_cell'][:3])}, which "
+                              "is not read as a maker's part number: put the part's number in it; if it is the number, "
+                              "check the part and release it yourself")
             else:
-                add("fields", f"{k} is empty")
+                from .bom_triage import no_part_number
+                from .kicad_index import parse_value
+                v = str(par.get("Value") or "").strip()       # 'LM358DR' under Value and no part number: say so
+                typed = RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
+                    re.fullmatch(r"(?=.*[A-Za-z])(?=.*\d).{5,}", v) and parse_value(v) is None and not no_part_number(v)
+                add("fields", f"{k} is empty" + (f": the Value says {v[:60]!r}: if that is the part's number, put it in the "
+                                                 "part number column" if typed else ""))
     link = value_link_empty(item)
     if link:                                          # Comment '=Value' with no Value: the placed part shows nothing
         add("fields", f"{link} is empty: the part's Comment shows it ('={link}'), so the placed part would show no "
@@ -915,12 +968,12 @@ def generic_passive(item):
     #   (a value read, a name with no gap, every word of the line understood)
 
 
-def publish_problems(item, base=".", rules=None, policy=None):
+def publish_problems(item, base=".", rules=None, policy=None, warned=None):
     """Why a publisher (altium365 push, dblib-sync / altium-pkg, kicad-export) must not send this part's files: the
     release check run again now, on the files as they are, less the failures the item's --allow covers. [] = it may
     go. A plan's `status` alone is never enough: `altium365 plan --models`, a triage plan or a hand edit can say
     `ready` for a part nothing checked, and a file can change after its check. rules: loaded (RU.resolve) once by
-    the caller."""
+    the caller. warned: a list that takes (name, the check's warnings), for parity.paste_note."""
     st = item.get("status", "ready")
     if st not in PUBLISHABLE:                  # a status no writer gives a releasable part ('draft', 'Ready', 'duplicate')
         if st == "duplicate":
@@ -928,7 +981,9 @@ def publish_problems(item, base=".", rules=None, policy=None):
         if st == "awaiting_approval":          # it passed: what it waits for is a person, not another check
             return ["awaiting approval"]
         return [f"status: {st!r} is not ready: run ecadlib release-check on the plan"]
-    fails, _, _ = check_item(item, base, rules)
+    fails, warns, _ = check_item(item, base, rules)
+    if warned is not None:
+        warned.append((item.get("name"), warns))
     covered = set(allow_of(item, base).get("failures", []))   # only a release-anyway the ledger records (2026-11-23)
     out = [m for m in (f"{r}: {m}" for r, m in fails) if m not in covered or m.startswith(UNFIXABLE)]
     if out and (item.get("allow") or {}).get("failures") and not allow_of(item, base):
@@ -947,11 +1002,13 @@ def publish_problems(item, base=".", rules=None, policy=None):
 PUBLISHABLE = ("ready",)                      # change_gate.RELEASED_STATUSES: what a publisher may send (re-checked)
 
 
-def change_hold(it, base=".", ledger=None):
+def change_hold(it, base=".", ledger=None, revert=""):
     """Why a part waits for `ecadlib part approve` with no released revision to fall back on (a new part held against
-    the released part whose MPN it carries, adopted files waiting for approval), or None. The release check never
-    clears this: only an approval does. Read from the item's change block and from the library's held proposals, so
-    a plan edited by hand does not drop it."""
+    the released part whose MPN it carries, adopted files waiting for approval; a part whose BOM line was corrected,
+    since the released revision is the old line's part), or None. The release check never clears this: only an
+    approval does (or, for a corrected line, a reject, or the line put back). Read from the item's change block and from
+    the library's held proposals, so a plan edited by hand does not drop it. revert: the part a person puts an
+    older revision back of, which ends the waiting change of its corrected line."""
     ch = it.get("change") or {}
     if ch.get("state") == "held" and ch.get("base") is None:
         return ch.get("summary") or "a held change"
@@ -961,6 +1018,10 @@ def change_hold(it, base=".", ledger=None):
         prop = lg.proposal(it["name"]) if (lg.store / "proposed").is_dir() else None
         if prop and prop.get("base") is None and not lg.head(it["name"]):
             return "; ".join(c.get("text", "") for c in (prop.get("changes") or [])[:3]) or "a held change"
+        if prop and prop.get("edited") and not prop.get("rejected") and it["name"] != revert \
+                and prop.get("base") == (lg.head(it["name"]) or {}).get("revision"):
+            return (f"the BOM line changed ({prop['edited']}) and released r{prop['base']} is the old line's part: approve "
+                    f"the change built from the new line, or reject it to keep r{prop['base']} for that line")
     except Exception:                          # a damaged ledger: the item's own block above decides
         pass
     return None
@@ -1103,12 +1164,12 @@ def record_releases(items, base, names, who=None, log=None):
         g.close()
 
 
-def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, change_holds=True, ai=None):
+def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, change_holds=True, ai=None, revert=""):
     """Run check_item on every item, set status ready / held, record --allow overrides. Returns report rows.
     rules: a loaded rules dict, a path, or None to use the ecadlib.toml found from `base` (defaults when none).
     change_holds: a part waiting for `ecadlib part approve` with no released revision (change_hold) stays held with
     its "change control:" reason, whatever the check finds and whatever --allow says. Only `part approve` passes False,
-    while it checks the version it is about to release.
+    while it checks the version it is about to release (`part revert` passes revert: see change_hold).
     ai: {part name: the "verify:" looks the AI reviewer passed this run} (ecadlib.ai_review.review), given only by the
     librarian run that read the answers; a part whose every failure is one of them is ready ("ai_reviewed")."""
     from . import ledger as LG, rules as RU
@@ -1162,7 +1223,7 @@ def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, chan
             it["hold_reasons"] = [m + (" (cannot be overridden)" if m in hard else " (not covered by --allow)") for m in open_]
         if result == "held" and forged is not None:
             it["hold_reasons"] = it["hold_reasons"] + [f"verify: {_not_recorded(forged)}"]
-        held_change = change_hold(it, base, lg) if change_holds else None
+        held_change = change_hold(it, base, lg, revert) if change_holds else None
         if held_change:                        # waits for `ecadlib part approve`: never ready from here
             it["status"], result = "held", "held"
             it["hold_reasons"] = [h for h in it["hold_reasons"] if not h.startswith(CHANGE_HOLD)] + [
@@ -1290,6 +1351,9 @@ def print_result(rows, plan, stem, t=None):
             for k, e in enumerate(why):
                 table += ([["", "", e["text"]]] if k else []) + [["", "", f"fix: {e['fix']}"]]
     t.table(table)
+    from .parity import paste_note
+    if less := paste_note((r["name"], [r["warnings"]]) for r in rows if r["status"] == "ready"):
+        t.note(*less)
     held = [r["name"] for r in rows if r["status"] == "held"]
     from .cliutil import shell_word
     qp = shell_word(plan)                            # a folder with a space stays one word when pasted

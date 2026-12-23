@@ -136,3 +136,28 @@ def test_a_read_that_gave_only_a_span_is_not_called_landless():
     spec = {"package_type": "qfn", "land": {"pad_outer_span": 2.43, "pad_width": 0.28}}
     assert D.land_unread(spec, [12]) is None
     assert D.land_unread({"package_type": "qfn", "land": {}}, [12])
+
+
+def test_the_footprint_command_builds_the_printed_span_too():
+    # audit 2026-12-21, DS7: `ecadlib footprint gen` and the web preview drew IPC pads for such a land, without a word
+    import contextlib, io, json, tempfile
+    from pathlib import Path
+    from ecadlib import footprint_gen as F, sexpr
+    dim = lambda v, t: {"min": round(v - t, 3), "nom": v, "max": round(v + t, 3)}
+    spec = {"name": "SOIC-8-T", "package_type": "gullwing", "pin_count": 8, "pitch": 1.27, "lead_span": dim(6.0, .2),
+            "body_width": dim(3.9, .1), "body_length": dim(4.9, .1), "terminal_width": dim(.41, .08), "terminal_length": dim(.8, .3)}
+    pad1 = lambda land: next((p["x"], p["y"], p["w"], p["h"]) for p in sexpr.pads(sexpr.parse(F.build(dict(spec, land=land))[0]))
+                             if p["number"] == "1")
+    sizes = {"pad_length": 1.5, "pad_width": 0.6}
+    want = pad1(dict(sizes, pad_center=2.7))
+    assert pad1(dict(sizes, pad_outer_span=6.9)) == want == pad1(dict(sizes, pad_inner_gap=3.9)) and want[0] == -2.7, want
+    assert F.land_lacks({"land": sizes}) == "land: no pad_center, so the pads are IPC-7351B's and not this land's"
+    for land in (dict(sizes, pad_center=2.7), dict(sizes, pad_outer_span=6.9), {"ep_across": 2.0, "ep_along": 3.0}, None):
+        assert F.land_lacks({"land": land}) == "", land
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "s.json"
+        f.write_text(json.dumps(dict(spec, land=sizes)), encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            F.main(["gen", str(f), "-o", d])
+        assert "WARN land: no pad_center" in out.getvalue(), out.getvalue()

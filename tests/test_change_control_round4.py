@@ -51,7 +51,7 @@ def test_a_value_that_is_not_read_as_a_number_is_compared_as_text():
                  ("47kR", "47 kr"), ("0.1uF", "0.1uF")):
         assert _vclass(a, b) in (None, "cosmetic"), (a, b, _vclass(a, b))
     fp = lambda v: FP.build("", params={"Value": v, "Manufacturer Part Number": "X1"})
-    [c] = [c for c in CD.diff(fp("10k"), fp("47kR")) if c["area"] == "identity"]
+    [c] = [c for c in CD.diff(fp("10k"), fp("1E4")) if c["area"] == "identity"]
     assert "not read as a number" in c["text"], c
 
 

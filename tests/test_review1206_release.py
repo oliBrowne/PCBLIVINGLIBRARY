@@ -481,7 +481,8 @@ def test_a_rerun_holds_a_ready_part_whose_description_or_maker_now_contradicts_i
     # review 2026-12-06 (r1 F3): the fingerprint leaves the description and the manufacturer out, the part was skipped
     for k, (line, said) in enumerate((("R1,1,10k,0603,RC0603FR-0710KL,Yageo,RES 22k 1% 0603\n", "names another value"),
                                       ("R1,1,10k,0603,RC0603FR-0710KL,Murata,RES 10k 1% 0603\n", "is Yageo's"),
-                                      ("R1,1,10k,0603,RC0603FR-0710KL,Yageo,RES 10k 1% 0805\n", "says 0805"))):
+                                      ("R1,1,10k,0603,RC0603FR-0710KL,Yageo,RES 10k 1% 0805\n",       # (no land fits both
+                                       "RES 10k 1% 0603 -> RES 10k 1% 0805) and this run could not build"))):   # sizes)
         d = tmp_path / str(k)
         d.mkdir()
         assert _lib(d, RES, ("standard",))["status"] == "ready"
@@ -492,16 +493,17 @@ def test_a_rerun_holds_a_ready_part_whose_description_or_maker_now_contradicts_i
 
 
 @lite
-def test_a_rerun_leaves_a_ready_part_alone_when_the_edit_contradicts_nothing(tmp_path, monkeypatch):
+def test_a_rerun_leaves_a_ready_part_alone_when_the_edit_contradicts_nothing(tmp_path):
+    # (since 2026-12-22 the edited line builds the part again, as its description may name another kind of part: it
+    # comes out as the revision that was released, and nothing waits for a person)
+    lands = lambda: {f.name: f.read_bytes() for f in (tmp_path / "out" / "models").rglob("*") if f.suffix in (".PcbLib", ".kicad_mod")}
     assert _lib(tmp_path, RES, ("standard",))["status"] == "ready"
-    built = []
-    real = L.Run.resolve
-    monkeypatch.setattr(L.Run, "resolve", lambda self, it, *a, **k: built.append(it["name"]) or real(self, it, *a, **k))
+    was = lands()
     for line in (RES, "R1,1,10k,0603,RC0603FR-0710KL,Yageo,Thick film resistor 10k 1% 0603 100mW\n",
                  "R1,1,10k,0603,RC0603FR-0710KL,YAGEO,RES 10k 1% 0603\n"):
         it = _lib(tmp_path, line, ("standard",))
         assert it["status"] == "ready" and not it.get("hold_reasons"), (line, it.get("hold_reasons"))
-    assert built == [], built                                                   # skipped: not built again
+        assert (it.get("change") or {}).get("state") != "held" and lands() == was and len(was) == 2, (line, it.get("change"))
 
 
 R22, R33 = RES.replace("RES 10k", "RES 22k"), RES.replace("RES 10k", "RES 33k")
@@ -524,29 +526,35 @@ def test_a_rerun_hold_goes_when_the_line_is_corrected_and_never_piles_up(tmp_pat
 
 @lite
 def test_a_rerun_never_takes_out_a_hold_the_build_gave(tmp_path, monkeypatch):
-    built = []
-    real = L.Run.resolve
-    monkeypatch.setattr(L.Run, "resolve", lambda self, it, *a, **k: built.append(it["name"]) or real(self, it, *a, **k))
-    a = _lib(tmp_path, R22, ("standard",))                         # held by the build itself for the 22k
-    assert a["status"] == "held" and len(a["hold_reasons"]) == 1 and "22k" in a["hold_reasons"][0], a["hold_reasons"]
-    b = _lib(tmp_path, R33, ("standard",))                         # the re-run adds its own, the build's stays
-    assert b["status"] == "held" and len(b["hold_reasons"]) == 2, b["hold_reasons"]
-    for line in (R22, RES, RES):                                   # the re-run's goes; the build's is never lifted here
-        c = _lib(tmp_path, line, ("standard",))
-        assert c["status"] == "held" and c["hold_reasons"] == a["hold_reasons"], (line, c["hold_reasons"])
-    assert built == ["R1"] or len(built) == 1, built                 # all of it on skipped re-runs
     import json
+    built = []
+    build, triage = L.Run.resolve, L.T.triage
+    monkeypatch.setattr(L.Run, "resolve", lambda self, it, *a, **k: built.append(it["name"]) or build(self, it, *a, **k))
+
+    def run(case, line=R22):                                       # the part search files the resistor under this case
+        listed = {"status": "found", "src_package": case, "src_package_from": "digikey", "src_description": "RES 10K OHM 1% 1/10W"}
+        monkeypatch.setattr(L.T, "triage", lambda *a, **k: [dict(r, **listed) for r in triage(*a, **k)])
+        return _lib(tmp_path, line, ("standard",))
+    a = run("0603 (1608 Metric)")                                  # held by the build itself for the 22k
+    assert a["status"] == "held" and len(a["hold_reasons"]) == 1 and "22k" in a["hold_reasons"][0], a["hold_reasons"]
+    b = run("0805 (2012 Metric)")                                  # the re-run adds its own, the build's stays
+    assert b["status"] == "held" and len(b["hold_reasons"]) == 2, b["hold_reasons"]
+    for _ in range(2):                                             # the re-run's goes; the build's is never lifted here
+        c = run("0603 (1608 Metric)")
+        assert c["status"] == "held" and c["hold_reasons"] == a["hold_reasons"], c["hold_reasons"]
     st = json.loads((tmp_path / "out" / "librarian_state.json").read_text(encoding="utf-8"))
     part = next(v for v in st.values() if isinstance(v, dict) and v.get("verify"))
     assert not part.get("rerun_clashes"), part.get("rerun_clashes")
     # a hold of another kind the part carries (not a line clash) survives a clash coming and going
     part["verify"].append("symbol X matched by a near name")
-    name = next(k for k, v in st.items() if v is part)
     (tmp_path / "out" / "librarian_state.json").write_text(json.dumps(st), encoding="utf-8")
-    for line in (R33, RES):
-        c = _lib(tmp_path, line, ("standard",))
+    for case in ("0805 (2012 Metric)", "0603 (1608 Metric)"):
+        c = run(case)
         assert c["status"] == "held" and any("near name" in h for h in c["hold_reasons"]) \
-            and any("22k" in h for h in c["hold_reasons"]), (name, line, c["hold_reasons"])
+            and any("22k" in h for h in c["hold_reasons"]), (case, c["hold_reasons"])
+    assert len(built) == 1, built                                  # all of it on skipped re-runs
+    back = run("0603 (1608 Metric)", RES)                          # the line put right: built from it, and released
+    assert back["status"] == "ready" and len(built) == 2, (back["hold_reasons"], built)
 
 
 # ---------------------------------------------------------------- R4: the assistant does not review its own read

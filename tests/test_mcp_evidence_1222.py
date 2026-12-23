@@ -191,15 +191,12 @@ def test_a_siblings_sheet_on_the_makers_site_in_the_assistants_bom_waits(tmp_pat
     it = _read(ws, _upload(ws, _bom(SIB_LINK)))
     assert it["status"] == "held" and "names TPS62140" in str(it["hold_reasons"]), it["hold_reasons"]
     # a distributor's family sheet is often headed by one member (audit s1: 5 of 217 right sheets): not asked there,
-    # nor for a link in the person's own BOM. The link is no question then; the pin table still is: one headed for the
-    # sibling alone confirms no pin names (pin_text.sister_doubt), so the two reads wait for a person as unchecked
+    # nor for a link in the person's own BOM. The header that runs over every page is not the pin table's heading either,
+    # when the sheet lists both members side by side (pin_text.sister_doubt), so the table confirms the names
     ws = _ws(tmp_path / "b", [MOUSER], _pdf(SIBLING))
-    b = _read(ws, _upload(ws, _bom(MOUSER)))
+    assert _read(ws, _upload(ws, _bom(MOUSER)))["status"] == "ready"
     ws = _ws(tmp_path / "c", [SIB_LINK], _pdf(SIBLING))
-    c = _read(ws, str(ws.save_upload("board.csv", _bom(SIB_LINK).encode())))
-    for it in (b, c):
-        assert "names TPS62140" not in str(it["hold_reasons"]) and DA.LINK_LINE not in str(it["hold_reasons"]), it["hold_reasons"]
-        assert it["status"] == "held" and it["cross_check"]["pins"] == "unchecked", it
+    assert _read(ws, str(ws.save_upload("board.csv", _bom(SIB_LINK).encode())))["status"] == "ready"
     ws = _ws(tmp_path / "d", [MOUSER])                # the same link with the part's own sheet: nothing left to ask
     assert _read(ws, _upload(ws, _bom(MOUSER)))["status"] == "ready"
 

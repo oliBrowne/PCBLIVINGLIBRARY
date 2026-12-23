@@ -423,7 +423,7 @@ def test_names_in_an_uploaded_project_open_no_network_path(tmp_path, monkeypatch
     sch = up / "top.kicad_sch"
     sch.write_text('(kicad_sch (version 20231120) (sheet (property "Sheetname" "x") (property "Sheetfile" "//files.example/s/c.kicad_sch")))')
     err, text = _call(ws, "triage_bom", {"bom": "uploads/top.kicad_sch"})
-    assert err and "not found" in text and not seen, (text, seen)
+    assert err and "on a network path" in text and not seen, (text, seen)
 
 
 # ------------------------------------------------------------------ SEC-15a: the end of the datasheet's own text
@@ -575,10 +575,42 @@ def test_save_rules_gives_no_part_a_link_or_a_part_number(tmp_path):
         ws = Workspace(tmp_path / f"ws{n}", offline=True)
         for i, text in enumerate(steps):
             err, said = _save_rules(ws, text)
+            if i < len(steps) - 1:                           # (a harmless default: the person is asked, and says yes)
+                assert err and "[parameters.defaults]" in said, said
+                person_confirms(ws.root)
+                err, said = _save_rules(ws, text)
             assert err is (i == len(steps) - 1), (text, said)
-        assert "default" in said and "parameters" in said, said
+        assert "default" in said and "parameters" in said and not CF.pending(ws.root), said
     ws = Workspace(tmp_path / "ok", offline=True)
-    assert not _save_rules(ws, '[parameters.names]\n"Datasheet" = "Sheet"\n[parameters.defaults]\n"Company" = "Acme"\n')[0]
+    text = '[parameters.names]\n"Datasheet" = "Sheet"\n[parameters.defaults]\n"Company" = "Acme"\n'
+    assert _save_rules(ws, text)[0]
+    person_confirms(ws.root)
+    assert not _save_rules(ws, text)[0]
+
+
+@lite
+def test_the_values_every_part_gets_and_the_fields_it_must_have_are_asked_of_the_person(tmp_path):
+    """Audit 2026-12-21, SEC-24: a default Voltage Rating of 50V was saved with nobody asked, and stood on a 16 V part."""
+    ws = Workspace(tmp_path / "ws", offline=True)
+    f = ws.root / "ecadlib.toml"
+    text = '[bom.columns]\nmpn = "Part No"\n[parameters]\nrequired = ["Manufacturer", "Manufacturer Part Number", "Datasheet", ' \
+           '"Description", "Tolerance"]\n[parameters.defaults]\n"Voltage Rating" = "50V"\n'
+    err, said = _save_rules(ws, text)
+    assert err and not f.exists() and all(x in said for x in ("[bom.columns]", "[parameters.defaults]", "required")), said
+    r, = CF.pending(ws.root)
+    lines, asks = "\n".join(CF.describe(r, ws.root)), CF.asks(r, "Ann")
+    for want in ('mpn: "Part No" (now found by ecadlib)', 'Voltage Rating: "50V" (now nothing)', "Tolerance"):
+        assert want in lines, lines
+    assert "settings" in asks, asks
+    person_confirms(ws.root)
+    err, said = _save_rules(ws, text.replace("50V", "100V"))                            # another value than the one shown
+    assert err and not f.exists(), said
+    err, said = _save_rules(ws, text)                                                   # one yes for all of it
+    assert not err and f.read_text() == text, said
+    err, said = _save_rules(ws, text + '[naming]\ncase = "lower"\n')                    # the same values: nothing to ask
+    assert not err, said
+    err, said = _save_rules(ws, text.replace('"Voltage Rating" = "50V"\n', ""))         # taken away again: asked too
+    assert err and "[parameters.defaults]" in said and "[bom.columns]" not in said, said
 
 
 # ------------------------------------------------------------------ a push to Altium 365 is asked each time (Oliver 2026-12-22)

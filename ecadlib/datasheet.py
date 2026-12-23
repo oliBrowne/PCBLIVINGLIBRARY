@@ -23,8 +23,9 @@ from pathlib import Path
 import requests
 
 from . import altium_lib as AL, footprint_gen as F
+from .footprint_gen import land_spans
 from . import httpcache as H
-from .fsutil import plain_stem as _plain_stem, write_text_atomic
+from .fsutil import build_record, plain_stem as _plain_stem, write_text_atomic
 from .kicad_index import norm_mpn
 from .llm.rails import NO_FORM, unread
 from .pdf_fetch import looks_html
@@ -1525,58 +1526,9 @@ def _drop_nulls(v):
     return [_drop_nulls(x) for x in v] if isinstance(v, list) else v
 
 
-# A land drawn with its outer span (Z, Y1) or inner gap (G) across the pad rows and no centre-to-centre C (2026-12-12,
-# free batch: FUSB302 MLP-14 span 2.43 with 0.58 pads, AP63205 TSOT-26 Y1 3.199, M24512 TSSOP8 7.0): the read copies
-# it as printed and pad_center is worked out here, so a read that did the sum and one that left the land out agree.
-LAND_SPANS = (("pad_center", "pad_outer_span", "pad_inner_gap"), ("pad_center_y", "pad_outer_span_y", "pad_inner_gap_y"))
-SPAN_TOL = 0.05                                       # mm: C/2 and a span's (Z - L)/2 as printed to 0.01 .. 0.05
-
-
 # an unresolved entry that says no more than that the pad length is missing
 NOT_PRINTED = re.compile(r"\s*(?:land\.)?pad_length\b[\s:,(-]*(?:(?:is )?not (?:printed|given|shown|stated|dimensioned)"
                          r"(?: (?:in|on) the (?:drawing|land|datasheet))?)?[\s.)]*", re.I)
-
-
-def land_spans(land, review):
-    """land with pad_center (pad_center_y) worked out from pad_outer_span (_y) or pad_inner_gap (_y) and pad_length
-    when the read gave no pad_center: (span - pad_length) / 2, (gap + pad_length) / 2. A pad_center given is kept;
-    a span that puts the pads elsewhere is a review line. A pad_length the drawing leaves out is half of what the span has
-    over the gap when it prints both; else nothing is worked out without it."""
-    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
-    if not isinstance(land, dict):
-        return land
-    span, gap = land.get("pad_outer_span"), land.get("pad_inner_gap")
-    if land.get("pad_length") is None and land.get("pad_center") is None and num(span) and num(gap) and 0.2 <= span - gap < span:
-        # (Vishay's IHLP lands print the outer span, the gap and the pads' width: the length is what is left, 2026-12-22)
-        land = dict(land, pad_length=round((span - gap) / 2, 4))
-        review.append(f"land: pad_length {land['pad_length']:g} mm worked out from pad_outer_span {span:g} mm and pad_inner_gap "
-                      f"{gap:g} mm ((pad_outer_span - pad_inner_gap) / 2)")
-    if not num(land.get("pad_length")):
-        return land
-    ll, land = land["pad_length"], dict(land)
-    for ck, span, gap in LAND_SPANS:
-        got = [(k, land[k], round((land[k] - ll) / 2 if k == span else (land[k] + ll) / 2, 4))
-               for k in (span, gap) if num(land.get(k))]
-        bad = [g for g in got if g[0] == span and g[2] <= ll / 2]
-        for k, v, _ in bad:                           # 2 x pad_length or less: the rows would meet (C read as Z?)
-            review.append(f"land pattern: {k} {v:g} mm with pad_length {ll:g} mm leaves no room between the pad rows; "
-                          f"is {v:g} the centre-to-centre distance (C), not the outer edge to outer edge?")
-        got = [g for g in got if g not in bad]
-        if not got:
-            continue
-        if num(land.get(ck)):
-            ref, what = land[ck], f"{ck} {land[ck]:g} mm"
-        else:
-            land[ck] = ref = got[0][2]
-            what = f"{ck} {ref:g} mm (from {got[0][0]})"
-            sign = "-" if got[0][0] == span else "+"
-            review.append(f"land: {ck} {ref:g} mm worked out from {got[0][0]} {got[0][1]:g} mm and pad_length {ll:g} mm "
-                          f"(({got[0][0]} {sign} pad_length) / 2)")
-        for k, v, c in got:
-            if abs(c - ref) > SPAN_TOL + 1e-9:
-                review.append(f"land pattern: {what} but {k} {v:g} mm with pad_length {ll:g} mm puts the pad centres at "
-                              f"{c:g} mm; {ck} kept: check which the land drawing prints")
-    return land
 
 
 def to_spec(pkg, part, datasheet, model, offset, review):
@@ -5535,7 +5487,10 @@ def mentions_part(texts, mpn, short=False, whole=False):
     text layer in a font that does not read, no part number), never a rejection. short: a few words (a running header), not a page:
     no minimum length of text. whole: the whole MPN only, never a shorter prefix of it (a package document found by
     search: "S13B" of S13B-EH is in every JST series' S13B-xx part, "KBU4" of KBU4A in a tray table).
-    Also True (not short, not whole): the document's part-numbering key spells the part (numbering_key)."""
+    Also True (not short, not whole): the document's part-numbering key spells the part (numbering_key). And False there when
+    the sheet is another part's and only compares that one with this (only_compared)."""
+    if not short and not whole and only_compared(texts, mpn):
+        return False
     main = re.split(r"[#/]", str(mpn or "").strip().upper())[0]                         # #PBF, /NOPB tails off
     base = re.sub(r",\s*(?:\d{3}|[A-Z][A-Z0-9(]{0,5}\)?)$", "", main)   # Nexperia / NXP packing code
     #   (74LVC1G04GW,125; BAS16,215), Toshiba's (SSM3K15AMFV,L3F): the sheet prints 74LVC1G04GW, never the reel; its 3 digits were taken for the part number's numeric core (2026-11-19).
@@ -5600,6 +5555,44 @@ def mentions_part(texts, mpn, short=False, whole=False):
         if (x in (a, b)) if listed else (lo < hi and lo <= x <= hi):
             return True
     return not short and numbering_key(texts, main) is not None
+
+
+_SPOKEN_OF = re.compile(r"(?i)\b(?:for|see|than|with|the|to|from|of)\s+\W*\Z")         # what stands before a number one only speaks of
+
+
+def only_compared(texts, mpn):
+    """" as its own part: it is headed ZZ4400 and says 'Replaces XYZ99 in new designs'" when a sheet is another part's and
+    names this one beside it only, else "" (audit 2026-12-22, REL-16: another maker's sheet that said so, "Similar parts: XYZ98,
+    XYZ99" or even "NOT pin compatible with XYZ99" was read as XYZ99's, and released). Both must hold: every line that prints the
+    part compares it, lists it with other parts, speaks of it or holds the number alone; and the title (the first lines, the
+    running header) names a part of another family and not this one, its base, a wildcard or a range of it. One plain row
+    ('XYZ99 SOT-23-5 3000') makes it a family's sheet. None of the 305 real sheets of their own part is refused by it."""
+    from . import package_text as PX, pin_text as PT
+    texts = [PX.norm_line(t or "") for t in texts or ()]
+    key, sheet, head = re.sub(r"[^A-Z0-9]", "", str(mpn or "").upper()), PX.Sheet((), mpn), PT._running_head(dict(enumerate(texts, 1)))
+    names, said, other, heads = (lambda t: mentions_part([t], mpn, short=True)), "", "", set()
+    begin = lambda t: re.match(r"[A-Z]*", t).group()
+    for i, t in enumerate(texts):
+        lines = [" ".join(x.split()) for x in t.splitlines() if x.strip()]
+        for k, ln in enumerate(lines):
+            top, cross = i == 0 and k < 6 or ln in head, PX._CROSS.search(" ".join(lines[max(0, k - 3):k + 1]))
+            if not names(ln):
+                for _, o in sheet.others(ln) if top and not cross else ():
+                    o = re.sub(r"[^A-Z0-9]", "", o.upper())      # (one of this family: a wildcard, four characters alike that
+                    if "X" in o[1:] and re.search(o.replace("X", "."), key) or any(     # begin one of the two: ZZ8002 is XAM8002's clone)
+                            o[j:j + 4] in key and re.search(r"\d", o[j:j + 4]) and (j == 0 or key.startswith(o[j:j + 4])) for j in range(len(o) - 3)):
+                        return ""
+                    other = other or o
+                    heads.add(o)
+                continue
+            before = next((ln[:m.start()] for m in re.finditer(r"\S+", ln) if names(m.group())), "")
+            beside = cross or _SPOKEN_OF.search(before)
+            table = {re.sub(r"[^A-Z0-9]", "", o.upper()) for _, o in sheet.others(ln)}      # (a column a part: 'SS32 SS33 SS34 .. SS39')
+            if not beside and (top or any(begin(o) == begin(key) != "" for o in table & heads) or
+                               not (table or sheet.speaks(ln) or len(ln.split()) == 1)):
+                return ""
+            said = said or ln
+    return f" as its own part: it is headed {other} and says {said[:100]!r}" if said and other else ""
 
 
 # a number as one writes it (numbering_key): a sign, no zero padding it, a decimal point ("0.4", "125.", ".5", "-40")
@@ -5829,10 +5822,11 @@ def sibling_sheet(texts, mpn):
         return lead or whole(key) in tok
     ranges = re.compile(r"\b[A-Z]+\d+[A-Z]*(?:\s*[-\u2013\u2014]\s*|\s+(?:THRU|TO)\s+)[A-Z]*\d+")
     toks = [t for ln in lines for t in re.findall(r"[A-Z0-9]+", ln) if re.search(r"[A-Z]", t) and re.search(r"\d{3}", t)]
-    # a family's list that drops the letters after the first ("ATtiny1614/1616/1617"): each number with them put back. Only
-    # the part's own digits, all of them (ATMEGA16/32 is no ATMEGA328's)
-    listed = {m.group(1) + d for ln in lines for m in re.finditer(r"\b([A-Z]+)\d+[A-Z]*((?:\s*/\s*\d+[A-Z]*)+)", ln)
-              for d in re.findall(r"/\s*(\d+)", m.group(2))}
+    # a family's list that prints the letters, or all but the last digits, once ("ATtiny1614/1616/1617", "MCP73831/2"):
+    # each number whole again. Only the part's own digits, all of them (ATMEGA16/32 is no ATMEGA328's)
+    listed = {v for ln in lines for m in re.finditer(r"\b(([A-Z]+)[A-Z0-9]*?\d+)[A-Z]*((?:\s*/\s*\d+[A-Z]*)+)", ln)
+              for d in re.findall(r"/\s*(\d+)", m.group(3)) if len(d) < len(m.group(1))
+              for v in (m.group(2) + d, m.group(1)[:-len(d)] + d)}
     if any(len(v) >= 4 and re.match(re.escape(v) + r"(?!\d)", key) for v in listed):
         return None
     if any(names(t) for t in toks) or any(mentions_part([m.group()], mpn, short=True)
@@ -6348,7 +6342,8 @@ class PdfStore:
             if ML.guessed(where):
                 ML.check(data, meta.get("url") or url, meta.get("final_url") or meta.get("url") or url, mpn, said)
             if said is False:
-                raise DatasheetError(f"the PDF at {meta.get('url') or url} doesn't mention {mpn}")
+                beside = only_compared(DR.page_texts(data, MENTION_PAGES), mpn)
+                raise DatasheetError(f"the PDF at {meta.get('url') or url} doesn't mention {mpn}{beside}")
         return data, meta
 
     def _keep_page(self, url, data, final=None):
@@ -6529,14 +6524,13 @@ class PdfStore:
 class QuickStore(PdfStore):
     """PdfStore for a download nothing but a free check needs: the part must not wait for it. A part's downloads have
     BUDGET_S seconds together (budget()), each link is tried once, and a host that did not answer or refused, or a link
-    that gave no PDF, is not asked again in this run. No headless browser (it takes most of that time to open a page),
-    no Internet Archive, no person. Same folder as PdfStore: what is downloaded here serves every later read."""
+    that gave no PDF, is not asked again in this run. No Internet Archive, no person. Same folder as PdfStore: what is
+    downloaded here serves every later read."""
     BUDGET_S = 20
     WAIT_S = 10                                       # for an answer: a dead link leaves time for the next one
 
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
-        self.ways = [w for w in self.ways if w != "browser"]
         self.dead, self.failed, self.until = {}, {}, None    # host -> why; link -> why
 
     def budget(self):
@@ -7011,6 +7005,12 @@ def cross_check_review(cc):
     if not cc or cc.get("pins") != "unchecked" or cc.get("status") not in ("agreed", "skipped"):
         return []
     return [f"cross-check: {CC.PINS_UNCHECKED}; check the symbol's pin names against the datasheet's pin table"]
+
+
+def doubt_line(which, about, said):
+    """What the first or the second read says against itself (ds_route.read_doubts), as the line that holds the part."""
+    line = f'the {which} datasheet read says of itself: "{said}": check it is this part\'s package, pins and pads'
+    return coded("ds.pads_doubted", line) if about == "pads" else coded("ds.pins_doubted", line) if about == "pins" else coded("ds.read_doubted", line)
 
 
 def searched_body(job, res):
@@ -7569,7 +7569,7 @@ class Reader:
                     # ("untold": no text layer, or too little text to tell by. A link's PDF like that is read on the
                     # link's word; this file has only an AI agent's choice behind it. Review 2026-11-23, round 2)
                     prov["unnamed"] = f"{prov['local']} saved by your assistant (datasheet/assistant/pdfs) " + (
-                        f"doesn't mention {mpn or part}" if bad[0] == "unnamed" else
+                        f"doesn't mention {mpn or part}{bad[1] or ''}" if bad[0] == "unnamed" else
                         f"has no text to tell by that it is {mpn or part}'s (a scan?)")
         note = folder_problem(self.cfg.get("folder")) if data is None else None
         tries = [(v, w) for u, w in urls for v in dict.fromkeys((u, api_url(u)))] if data is None else []
@@ -7721,7 +7721,7 @@ class Reader:
     @staticmethod
     def _not_this_part(data, mpn):
         """PdfStore.fetch's test of a downloaded PDF, for a file taken on its name: ("other", why) for a notice or a
-        certificate (not_a_datasheet), ("unnamed", None) when its first pages do not name the part (mentions_part says
+        certificate (not_a_datasheet), ("unnamed", only_compared) when its first pages do not name the part (mentions_part says
         False), ("untold", None) when it cannot be told (no text layer, text that does not read, a part number too
         short to look for: the file is not refused, as a download is not, but the caller says so), None when they name
         it."""
@@ -7733,9 +7733,10 @@ class Reader:
             said = mentions_part(DR.page_texts(data, MENTION_PAGES), mpn)
             if said is False and (pdf_pages(data) or 0) > MENTION_BIG:
                 said = mentions_part(DR.page_texts(data, MENTION_DEEP), mpn)
+            beside = only_compared(DR.page_texts(data, MENTION_PAGES), mpn) if said is False else ""
         except Exception:                             # a PDF whose text does not read: it cannot be told
             return "untold", None
-        return None if said else ("unnamed", None) if said is False else ("untold", None)
+        return None if said else ("unnamed", beside or None) if said is False else ("untold", None)
 
     def _folder_pdf(self, part, urls, kinds, attempts, folder=None):
         """The part's PDF from the [datasheet] folder (or `folder`: the assistant's pdfs folder) when a file there is
@@ -8413,6 +8414,12 @@ class Reader:
                                     for c in cc.get("checks") or [] for t in c.get("tie_breaks") or []]
             res["needs_review"] += [coded("ds.injection", f"{INJECTION} (cross-check read): {q[:200]!r}")
                                     for c in cc.get("checks") or [] for q in c.get("embedded_instructions") or []]
+        from . import ds_route as DR                  # what either read says against itself: held, quoted (REL-6, DS4)
+        said = [("first", d) for d in DR.read_doubts(ext.get("notes"), res["spec"].get("unresolved"), job["part"])] + \
+            [("second", d) for c in (cc or {}).get("checks") or () for d in c.get("doubts") or ()]
+        ruled = DR_rule_sized(res["spec"]) or standard_dip_holes(res["spec"])    # (KiCad's copper stands in: copper_invented)
+        res["needs_review"] += [doubt_line(which, about, s) for which, (about, s) in said
+                                if not (ruled and about == "pads" and COPPER_ADMITTED.search(s))]
         write(res, self.dir)
         if cc and cc["status"] == "disagreed":
             e = CC.held(cc)
@@ -9643,10 +9650,12 @@ def _plan_line(it):
 
 
 def _kept_line(it, st):
-    """[BOM line, part search row] the part's run saved for a read that comes later, or None: an older plan has none, and those
+    """(BOM line, part search row) the part's run saved (librarian.Run.keep_given), or None: an older plan has none, and those
     of another part number (changed in the plan since) say nothing of this part."""
-    st = st or {}
-    return None if "bom_part" in st and _mpn_key(st["bom_part"]) != _mpn_key(_plan_line(it)[1]) else st.get("bom_line")
+    kept = (st or {}).get("given")
+    if not isinstance(kept, dict) or not isinstance(kept.get("line"), dict) or _mpn_key(kept.get("part")) != _mpn_key(_plan_line(it)[1]):
+        return None
+    return kept["line"], kept.get("row") or {}
 
 
 def _saved_line(it, st):
@@ -9660,7 +9669,7 @@ def _saved_line(it, st):
 def owed_looks(state, parts=None):
     """Names of the finished parts whose KiCad footprint is not yet compared with the maker's drawing, because the AI look
     costs money (librarian.kicad_land_drawn)."""
-    return [n for n, st in state.items() if isinstance(st, dict) and (st.get("land_check") or {}).get("owed") and st.get("bom_line")
+    return [n for n, st in state.items() if isinstance(st, dict) and (st.get("land_check") or {}).get("owed") and st.get("given")
             and (not parts or n in parts)]
 
 
@@ -9688,8 +9697,7 @@ def estimate_plan(plan, reader, parts=None):
     counts. Writes nothing next to the plan."""
     plan_f = Path(plan)
     items = json.loads(plan_f.read_text(encoding="utf-8"))
-    sf = plan_f.parent / "librarian_state.json"
-    state = json.loads(sf.read_text(encoding="utf-8")) if sf.exists() else {}
+    state = build_record(plan_f.parent)
     jobs, skipped = [], []
     for it in open_parts(plan_f, items, state, parts):
         ln, row, mpn = _saved_line(it, state.get(it["name"]))
@@ -9707,24 +9715,14 @@ def estimate_plan(plan, reader, parts=None):
     return add_looks(est, due, reader.rules, read_looks(state, due))
 
 
-def finish_filled(r, st, it):
-    """Run.finish_part for a part a read has just filled, with the BOM line and part search row its run saved."""
-    from . import librarian as L
-    if not (st.get("symbol") and st.get("footprint")):
-        return                                        # still open
-    ln, row = _kept_line(it, st) or (None, None)
-    st.pop("bom_line", None), st.pop("bom_part", None)
-    if ln is None:
+def no_line_kept(st):
+    """Holds a part a read has just filled whose run saved no BOM line, or one of another part number (_kept_line): there is
+    nothing here to check it against."""
+    if st.get("symbol") and st.get("footprint"):      # (else still open)
         st["build_rev"] = None                        # not built by this ecadlib's rules: the next run builds it again
         st["verify"].append("check: this plan does not keep the part's BOM line (an older ecadlib made it, or the part number was "
                             "changed since), so the checks against it were not run: run the BOM again, with the right part number "
                             "(a read of the same part is kept, it costs nothing)")
-        return
-    try:
-        r.finish_part(st, it, ln, row, L.passive_kind(it, ln, str(row.get("src_description") or "")))
-        st["verify"] = list(dict.fromkeys(st["verify"]))
-    except Exception as e:                            # noqa: BLE001 -- one part's checks must not stop the others
-        st["verify"].append(f"check: the line check could not read this line ({type(e).__name__}): check the part by hand")
 
 
 def fill_plan(plan, reader, rules=None, log=print, parts=None, looks=None):
@@ -9738,7 +9736,7 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None, looks=None):
     rules = RU.resolve(rules, out)
     items = json.loads(plan_f.read_text(encoding="utf-8"))
     state_f = out / "librarian_state.json"
-    state = json.loads(state_f.read_text(encoding="utf-8")) if state_f.exists() else {}
+    state = build_record(out)
     r = L.Run(out, reader.http, None, [], ["datasheet"], reader.key, Path(getattr(reader, "cache_dir", None) or out / "cache") /
               "kicad_library_index.json", rules=rules, reader=reader)     # (the reader's cache: it holds the PDFs just read)
     r.looks = looks
@@ -9749,35 +9747,46 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None, looks=None):
     from . import change_gate as CG                    # change control (#105): a re-read may not change a released part
     gate = CG.Guard(out, "datasheet", rules=rules, log=log)
     gate.begin(items)
-    todo = []
+    r.released = gate.released_lands(items)
+    from .resolve import _plan_half
+    for it in items:                                 # ... nor the file a part is released on while its last build waits
+        rec = _plan_half(it, "footprint")
+        if rec:
+            r.written.setdefault(str(out / rec["file"]), rec)
+    todo, unkept = [], []
     for it in list(open_parts(plan_f, items, state, parts)):
         st = state.get(it["name"]) or {"name": it["name"], "symbol": None, "footprint": None, "tried": [], "review": [],
                                         "verify": [], "found": {}, "hint_fp": ""}
         for k in ("symbol", "footprint"):             # a half the plan has but the state lost (hand edit) is kept
             if not st.get(k) and it.get(k, {}).get("file") and RC._path(out, it[k]["file"]).exists():
                 st[k] = {"source": (it.get("source") or {}).get(k) or "plan", "file": it[k]["file"], "notes": [], "by": it["name"]}
-        ln, row, mpn = _saved_line(it, st)
+        ln, row, mpn = _saved_line(it, st)                 # asked as estimate_plan priced it
+        was, line, _, kind = L.given_before(it, st)        # what the first pass was given: the BOM line, the part search
         had = (st.get("symbol"), st.get("footprint"))
         try:
-            r.src_datasheet(st, it, ln, row, L.passive_kind(it, ln, str(row.get("src_description") or "")), mpn, it["footprint"].get("ref") or AL.lib_name(it["name"]),
+            r.src_datasheet(st, was, ln, row, kind, mpn, it["footprint"].get("ref") or AL.lib_name(it["name"]),
                             it["symbol"].get("ref") or it["name"])
         except AssistantPending as e:                 # waiting, not failed: said plainly (as the librarian says it)
             st["tried"].append(f"datasheet: {e}")
         except Exception as e:
             st["tried"].append(f"datasheet: failed ({type(e).__name__}: {e})")
             L.checks_cut_short(st, had, "datasheet", e)       # review 2026-12-06 (R1): as Run.resolve does
-        todo.append((it, st, ln))
+        if _kept_line(it, st):
+            r.sources_done(st, was, line, row, kind)      # the same last step as in one librarian run (audit REL-1)
+        else:
+            unkept.append(st)
+        todo.append((it, st, {**line, **{k: v for k, v in ln.items() if v}}))
     r.flush_datasheets(log)
-    for it, st, _ in todo:                            # what a run checks once a part has both halves (review 2026-12-23: a
-        finish_filled(r, st, it)                      # part read here was released with none of it asked)
+    for st in unkept:
+        no_line_kept(st)
     owed, read = set(owed_looks(state, parts)), {it["name"] for it, _, _ in todo}
     if not AC.looks_wanted(rules, looks):
         owed = read_looks(state, owed)
     for it in items:                                  # KiCad's footprints whose look had its price said first (ai_cost.quote)
         if it["name"] in owed - read:
             st = state[it["name"]]
-            ln, row = st.pop("bom_line")
-            r.looks_after.append((st, it, ln, row))
+            was, ln, row, _ = L.given_before(it, st)
+            r.looks_after.append((st, was, ln, row))
             todo.append((it, st, ln))
     r.log = log
     r.land_looks()
@@ -9786,9 +9795,11 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None, looks=None):
         state[it["name"]] = st
         log(f"  {'done ' if L._done(st, out) else 'open '}{it['name']:<28} sym={it['source']['symbol'] or '-'}  fp={it['source']['footprint'] or '-'}")
     write_text_atomic(state_f, json.dumps(state, indent=2))
+    L.lcsc_silence(items, state, log)
     from . import ledger as LG                         # library lock first and across settle..baseline, then plan.lock
     with LG.locked(out), L._decisions_lock(plan_f):    # a reject / approval recorded while the reads ran (the web UI,
         L.keep_decisions(items, plan_f)                # `ecadlib approve`) is kept, not overwritten with the old copy
+        gate.built = {it["name"] for it, *_ in todo}
         gate.settle(items)
         checks = RC.apply(items, out, rules=rules)
         gate.baseline(items)

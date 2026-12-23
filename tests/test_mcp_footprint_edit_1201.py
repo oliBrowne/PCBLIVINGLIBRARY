@@ -106,7 +106,42 @@ def test_the_page_says_each_edit_as_the_yes_saves_it(tmp_path, monkeypatch):
     for rid in reqs.values():
         assert _answer(ws.root, rid, "yes", ANN) == 0
     saved = FE.load(plan.parent)[part]
-    assert saved["rename"] == {"4": "5", "3": "6"} and saved["same_net"] == [["1", "4"], ["2", "3"]], saved
+    assert saved["rename"] == {"4": "5", "3": "6"} and saved["same_net"] == [["1", "5"], ["2", "6"]], saved
+    assert not CF.pending(ws.root)
+
+
+@lite
+def test_a_rename_and_a_same_net_asked_together_can_be_allowed_in_either_order(tmp_path, monkeypatch):
+    # the group kept the old numbers: with the rename allowed first it named pads that were gone, was saved and did
+    # nothing; and a swap (1 and 4) would have joined other pads than the ones asked for
+    from ecadlib.ui import server as S
+    for n, order in enumerate((("rename", "same-net"), ("same-net", "rename"))):
+        for m, (pairs, new) in enumerate(((["4=5", "3=6"], ["1", "5"]), (["1=2", "2=1"], ["2", "4"]))):
+            home = tmp_path / f"{n}{m}"
+            home.mkdir()
+            monkeypatch.setenv("ECADLIB_HOME", str(home / "home"))
+            ws, bom, part = _demo(home)
+            plan = _held_tht(ws, bom, part)
+            _call(ws, "edit_footprint", bom=bom, part=part, action="rename", pairs=pairs)
+            _call(ws, "edit_footprint", bom=bom, part=part, action="same_net", groups=["1,4"])
+            reqs = {r["show"]["edit"]: r["id"] for r in CF.pending(ws.root)}
+            for i, edit in enumerate(order):
+                asked = next(w["asks"] for w in S.confirm_list(ws.root)["waiting"] if w["id"] == reqs[edit])
+                if edit == "same-net":           # the person reads the numbers the pads have when they answer
+                    assert ("put pads 1 and 4 on one net" if i == 0 else f"put pads {new[0]} and {new[1]} on one net") in asked, asked
+                assert _answer(ws.root, reqs[edit], "yes", ANN) == 0, (order, pairs)
+            table = FE.table(plan, part)
+            assert [sorted(g) for g in table["same_net"]] == [new], (order, pairs, table["same_net"])
+            assert set(new) <= {p["num"] for p in table["pads"]}, table["pads"]
+
+
+@lite
+def test_a_pad_that_is_not_there_is_said_before_the_person_is_asked(tmp_path, monkeypatch):
+    monkeypatch.setenv("ECADLIB_HOME", str(tmp_path / "home"))
+    ws, bom, part = _demo(tmp_path)
+    _held_tht(ws, bom, part)
+    err, text = _call(ws, "edit_footprint", bom=bom, part=part, action="same_net", groups=["1,9"])
+    assert err and "has no pad 9" in text and "its pads: 1, 2, 3, 4" in text, text
     assert not CF.pending(ws.root)
 
 

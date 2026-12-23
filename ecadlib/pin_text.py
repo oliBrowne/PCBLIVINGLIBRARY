@@ -1015,22 +1015,47 @@ def _breaks(text, rows=None):
     return out
 
 
+def _running_head(page_texts):
+    """The lines that head the sheet and not a table of it: those on at least half its pages, 3 or more (as
+    datasheet.sibling_sheet reads a running header)."""
+    seen = {}
+    for t in (page_texts or {}).values():
+        for ln in {" ".join(x.split()) for x in str(t or "").splitlines()}:
+            seen[ln] = seen.get(ln, 0) + 1
+    return {ln for ln, n in seen.items() if ln and n >= max(3, len(page_texts) / 2)}
+
+
 def sister_doubt(page_texts, v, part):
     """Why an agreeing table or drawing (v: check()'s verdict) may be a sister part's, or None: its heading (a
     drawing's page: a line of six words or fewer) names a part number of this part's series and none that is this part
     ('Pin Functions MCP6001R' for an MCP6001T-I/OT, whose supplies are the other way round). A heading that names no
-    part of the series says nothing."""
+    part of the series says nothing. Nor does the sheet's own running header, when a line of the sheet lists the member
+    it names beside this part ('TPS62130 3 A  TPS62140 2 A' in a sheet headed TPS62140 on every page): a family's sheet
+    is often headed by one member (5 of 217 right ones in the 2026-12-21 audit). It counts all the same when it names
+    this part's own number with another letter (MCP6001R: a turned pinout is named so) or a number of another length
+    (2ED2184 for a 2ED21824S06J: the pins read from that sheet were one short, see datasheet.sibling_sheet)."""
     p = re.sub(r"[^A-Z0-9]", "", str(part or "").upper())
     stem = re.match(r"\d*[A-Z]+\d{2}", p)
     if not stem or v.get("status") != "agreed":
         return None
     text = v.get("above") or "\n".join(ln for ln in str((page_texts or {}).get(v.get("page")) or "").splitlines()
                                        if len(ln.split()) <= 6)
-    series = {t for ln in text.splitlines() for _, _, t in _part_numbers(ln) if t.startswith(stem.group())}
-    if not series or any(p.startswith(t) or t.startswith(p) for t in series):
+    mine = lambda t: p.startswith(t) or t.startswith(p)
+    named = [(" ".join(ln.split()), t) for ln in text.splitlines() for _, _, t in _part_numbers(ln)
+             if t.startswith(stem.group())]
+    if not named or any(mine(t) for _, t in named):
         return None
-    return f"page {v['page']}'s {'table is headed' if v.get('above') else 'drawing is'} for {', '.join(sorted(series)[:4])}, " \
-           "not for this part"
+    head = _running_head(page_texts) & {ln for ln, _ in named}
+    if head:
+        lines = [{t for _, _, t in _part_numbers(ln)} for x in page_texts.values() for ln in str(x or "").splitlines()]
+        beside = set().union(*[ts for ts in lines if any(map(mine, ts))])
+        number, own = (lambda t: re.match(r"\d*[A-Z]+\d+", t).group()), re.match(r"\d*[A-Z]+\d+", p).group()
+        named = [(ln, t) for ln, t in named if ln not in head or t not in beside or number(t) == own
+                 or len(number(t)) != len(own)]
+        if not named:
+            return None
+    return f"page {v['page']}'s {'table is headed' if v.get('above') else 'drawing is'} for " \
+           f"{', '.join(sorted({t for _, t in named})[:4])}, not for this part"
 
 
 def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):

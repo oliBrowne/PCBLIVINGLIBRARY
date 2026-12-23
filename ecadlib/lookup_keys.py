@@ -143,14 +143,31 @@ def _why(pid, err):
     if pid == "digikey" and ("403" in e or "401" in e):
         return (f"DigiKey knows the app but answered {e}: open the app on {g['url']} and check that Products has "
                 "Product Information V4 set to ProductInformation V4 (and that it is a production app, not a sandbox one)")
-    if pid == "nexar" and refused:
+    if pid == "nexar" and (refused or re.search(r"HTTP 40[13]\b", e)):
         return (f"Nexar refused the app ({e}): copy the Client ID and Client Secret again, and check the app has the "
                 "Supply scope (a Design-only app cannot look up parts; make a new app with Supply ticked)")
     if pid == "nexar" and any(w in low for w in ("limit", "quota", "plan", "exceed")):
         return f"Nexar: {e}. The app has no parts left: pick a plan under Manage supply plan, or use the Evaluation app"
-    if pid == "mouser" and any(w in low for w in ("invalid", "unique identifier", "key")):
+    if pid == "mouser" and any(w in low for w in ("invalid", "unique identifier", "key", "http 401", "http 403")):
         return f"Mouser refused the key ({e}): copy it again from Mouser's email"
     return f"{g['label']} answered: {e}"
+
+
+_KEY_REFUSED = {"mouser": re.compile(r"unique identifier|\bAPI[ _-]?key\b", re.I),       # an answer of 200 with Errors
+                "nexar": re.compile(r"\bnot (?:authori[sz]ed|authenticated)\b", re.I)}
+
+
+def refused(pid, err):
+    """One sentence when a lookup's error says the service did not take the key, '' when it says anything else (a spent
+    allowance, an outage). It repeats the HTTP status only: an error's own text can hold an address with the key in it."""
+    err, label = re.sub(r"\S*\?\S*", "", str(err or "")), guide(pid)["label"]   # no internet: 'url: /search?apiKey=***'
+    m = re.fullmatch(r"(token request failed: )?HTTP (40[013])", err)
+    if not (m and (m[1] or m[2] != "400")) and not (pid in _KEY_REFUSED and _KEY_REFUSED[pid].search(err)):
+        return ""
+    return (f"{label} rejected your key" + (f" (HTTP {m[2]})" if m else "")
+            + (", or its 1,000 searches a day are used up" if pid == "mouser" and m else "")       # Mouser says 403 to both
+            + f", so its descriptions, packages and datasheet links are missing from this run. Run `ecadlib keys check {pid}` "
+            "to see what to put right")
 
 
 def check(pid, http=None):

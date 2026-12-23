@@ -975,12 +975,77 @@ def whole_counts(spec):
     return dict(spec, **fix) if fix else spec
 
 
+# A land drawn with its outer span (Z, Y1) or inner gap (G) across the pad rows and no centre-to-centre C (2026-12-12,
+# free batch: FUSB302 MLP-14 span 2.43 with 0.58 pads, AP63205 TSOT-26 Y1 3.199, M24512 TSSOP8 7.0): the read copies
+# it as printed and pad_center is worked out here, so a read that did the sum and one that left the land out agree.
+LAND_SPANS = (("pad_center", "pad_outer_span", "pad_inner_gap"), ("pad_center_y", "pad_outer_span_y", "pad_inner_gap_y"))
+SPAN_TOL = 0.05                                       # mm: C/2 and a span's (Z - L)/2 as printed to 0.01 .. 0.05
+
+
+def land_spans(land, review):
+    """land with pad_center (pad_center_y) worked out from pad_outer_span (_y) or pad_inner_gap (_y) and pad_length
+    when the read gave no pad_center: (span - pad_length) / 2, (gap + pad_length) / 2. A pad_center given is kept;
+    a span that puts the pads elsewhere is a review line. A pad_length the drawing leaves out is half of what the span has
+    over the gap when it prints both; else nothing is worked out without it."""
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+    if not isinstance(land, dict):
+        return land
+    span, gap = land.get("pad_outer_span"), land.get("pad_inner_gap")
+    if land.get("pad_length") is None and land.get("pad_center") is None and num(span) and num(gap) and 0.2 <= span - gap < span:
+        # (Vishay's IHLP lands print the outer span, the gap and the pads' width: the length is what is left, 2026-12-22)
+        land = dict(land, pad_length=round((span - gap) / 2, 4))
+        review.append(f"land: pad_length {land['pad_length']:g} mm worked out from pad_outer_span {span:g} mm and pad_inner_gap "
+                      f"{gap:g} mm ((pad_outer_span - pad_inner_gap) / 2)")
+    if not num(land.get("pad_length")):
+        return land
+    ll, land = land["pad_length"], dict(land)
+    for ck, span, gap in LAND_SPANS:
+        got = [(k, land[k], round((land[k] - ll) / 2 if k == span else (land[k] + ll) / 2, 4))
+               for k in (span, gap) if num(land.get(k))]
+        bad = [g for g in got if g[0] == span and g[2] <= ll / 2]
+        for k, v, _ in bad:                           # 2 x pad_length or less: the rows would meet (C read as Z?)
+            review.append(f"land pattern: {k} {v:g} mm with pad_length {ll:g} mm leaves no room between the pad rows; "
+                          f"is {v:g} the centre-to-centre distance (C), not the outer edge to outer edge?")
+        got = [g for g in got if g not in bad]
+        if not got:
+            continue
+        if num(land.get(ck)):
+            ref, what = land[ck], f"{ck} {land[ck]:g} mm"
+        else:
+            land[ck] = ref = got[0][2]
+            what = f"{ck} {ref:g} mm (from {got[0][0]})"
+            sign = "-" if got[0][0] == span else "+"
+            review.append(f"land: {ck} {ref:g} mm worked out from {got[0][0]} {got[0][1]:g} mm and pad_length {ll:g} mm "
+                          f"(({got[0][0]} {sign} pad_length) / 2)")
+        for k, v, c in got:
+            if abs(c - ref) > SPAN_TOL + 1e-9:
+                review.append(f"land pattern: {what} but {k} {v:g} mm with pad_length {ll:g} mm puts the pad centres at "
+                              f"{c:g} mm; {ck} kept: check which the land drawing prints")
+    return land
+
+
+def with_pad_centers(spec):
+    """The spec, its land's pad_center worked out from a printed span or gap (land_spans) as the datasheet route does
+    before it builds: `ecadlib footprint gen` and the web preview drew IPC pads for such a land and did not say so
+    (audit 2026-12-21, DS7)."""
+    land = spec.get("land")
+    return dict(spec, land=land_spans(land, [])) if isinstance(land, dict) else spec
+
+
+def land_lacks(spec):
+    """What is said of a land whose three numbers are not all given (the pads are then IPC's, not the land's), or ''."""
+    land = with_pad_centers(spec).get("land")
+    given = [k for k in ("pad_length", "pad_width", "pad_center", "pad_outer_span", "pad_inner_gap") if (land or {}).get(k)]
+    lacks = [k for k in ("pad_length", "pad_width", "pad_center") if k not in given]
+    return f"land: no {' and no '.join(lacks)}, so the pads are IPC-7351B's and not this land's" if given and lacks else ""
+
+
 def build(spec, density=None):
     """Return (kicad_mod_text, report_dict)."""
     bad = non_finite(spec)
     if bad:
         raise ValueError(f"the package numbers don't add up: {bad[0]} is {bad[1]}, not a number (check the drawing)")
-    spec = whole_counts(spec)
+    spec = with_pad_centers(whole_counts(spec))
     if spec["package_type"] in ADVANCED:
         from . import footprint_adv
         return footprint_adv.build(spec, density)
@@ -1151,7 +1216,13 @@ def build(spec, density=None):
                     ax = round(min(p[1] - p[3] / 2 for p in hit) - c - 0.24, 4)
             else:
                 ax, ay = p1[1], p1[2] - p1[4] / 2 - c
-            out.append(pin1_triangle(ax, ay))
+            near = lambda lo, hi: any(p is not p1 and p[2] - p[4] / 2 - c < hi and p[2] + p[4] / 2 + c > lo and
+                                      p[1] - p[3] / 2 - c < ax + 0.24 and p[1] + p[3] / 2 + c > ax - 0.24 for p in pads)
+            low = p1[2] + p1[4] / 2 + c
+            if t != "qfn" and near(ay - 0.33, ay) and not near(low, low + 0.33):     # leads on the right, tab on the left: pad 2
+                out.append(pin1_triangle(ax, low, up=True))                          # is above pad 1, so it points from below
+            else:                                                                    # (audit 2026-12-21, DS11)
+                out.append(pin1_triangle(ax, ay))
 
     if silk_y + SILK_W / 2 > cy:                                      # silk outline past the courtyard (density C):
         out[5] = text("reference", "REF**", 0, -round(silk_y + SILK_W / 2 + 0.7, 4), "F.SilkS")  # keep REF** off it
@@ -1272,9 +1343,10 @@ def clear_reference(out, gap=0.05):
     return out
 
 
-def pin1_triangle(x, y):
-    """Filled silk triangle pointing down at (x, y) - the KiCad-library pin-1 convention."""
-    return poly([(x, y), (x - 0.24, y - 0.33), (x + 0.24, y - 0.33)], "F.SilkS", SILK_W, fill="solid")
+def pin1_triangle(x, y, up=False):
+    """Filled silk triangle pointing down at (x, y) - the KiCad-library pin-1 convention - or up at it, from below."""
+    back = y + 0.33 if up else y - 0.33
+    return poly([(x, y), (x - 0.24, back), (x + 0.24, back)], "F.SilkS", SILK_W, fill="solid")
 
 
 def descr(spec, r):
@@ -1426,7 +1498,7 @@ def main(argv=None):
             print(f"{spec['name']:<44} {rep['ipc_family']:<13} {zgx} "
                   f"pad1 {p1['w']:.3f}x{p1['h']:.3f} @({p1['x']:.3f},{p1['y']:.3f}) "
                   f"crtyd {rep['courtyard'][0]:.2f}x{rep['courtyard'][1]:.2f}"
-                  + (f"  WARN {rep['warning']}" if "warning" in rep else "")
+                  + "".join(f"  WARN {w}" for w in (rep.get("warning"), land_lacks(spec)) if w)
                   + "".join(f"\n    {c['level']}: {c['message']}" for c in rep.get("table_checks", []) if c["level"] != "info")
                   + "".join(f"\n    error: {c['message']}" for c in rep.get("checks", []) if c["level"] == "error"))
             bad += bool(errs)

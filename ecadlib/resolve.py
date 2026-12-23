@@ -22,12 +22,12 @@ re-run keeps the choice), then re-runs release_check on that item only. --map re
 numbers (choosing a footprint with --map re-converts the item's KiCad symbol with the map).
 API (plain dicts / lists, nothing printed): held(plan), show(plan, part, src), candidates(item, kind, base, src),
 choose(plan, part, kind, id, src=..., pin_map=...)."""
-import argparse, difflib, fnmatch, json, os, re, sys
+import argparse, copy, difflib, fnmatch, json, os, re, sys
 from pathlib import Path
 
-from . import altium_lib as AL, footprint_gen as F, holds as HL, kicad_import as K, librarian as L, messages as M, release_check as RC, rules as RU, sexpr
+from . import altium_lib as AL, footprint_gen as F, holds as HL, kicad_import as K, kicad_land_check as KL, librarian as L, messages as M, release_check as RC, rules as RU, sexpr
 from .cliutil import shell_word
-from .fsutil import write_text_atomic
+from .fsutil import build_record, write_text_atomic
 from .httpcache import CachedHTTP
 from .kicad_index import KiCadIndex, _body, norm_mpn, package_of, split_value
 
@@ -610,13 +610,15 @@ def show(plan, part):
             "tried": (it.get("librarian") or {}).get("tried", []), "review": (it.get("librarian") or {}).get("review", [])}
 
 
-def _write(item, kind, cid, src, base, pin_map=None, others=None):
+def _write(item, kind, cid, src, base, pin_map=None, others=None, released=None):
     """Convert candidate `cid` into <base>/models like the librarian; returns the librarian-style half record.
     others: {PcbLib path: footprint record} of the plan's other parts: a footprint file one of them uses is shared only
-    when the pads are the same, else the chosen footprint gets its own name (fp_share), so it never rewrites theirs."""
+    when the pads are the same, else the chosen footprint gets its own name (fp_share), so it never rewrites theirs.
+    released: change_gate.released_lands."""
     rules = RU.load(None, start=base)              # the house rules (layers, density), as the librarian uses them
     r = L.Run(base, src.http, None, src.libs, [], rules=rules)
     r.written.update(others or {})
+    r.released = released or {}
     st = {"name": item["name"], "symbol": None, "footprint": None}
     got, height = load(cid, kind, src, rules)
     if kind == "footprint":
@@ -676,6 +678,46 @@ def _assistant_picks(it, state, items, halves, rewritten, gated, approve, base, 
                     st[k]["chosen_by"] = "assistant"
 
 
+def _plan_half(it, k):
+    """One half of a build record as the plan item has it (None: it has no file)."""
+    h, src = it.get(k) or {}, (it.get("source") or {}).get(k)
+    return dict({x: h[x] for x in ("file", "kicad_mod", "kicad_types", "mount_pads", "model", "pin_map") if h.get(x)},
+                source=src or "plan", notes=[], by=it["name"], **({"name": h.get("ref")} if k == "footprint" else {}),
+                **({"renamed_from": h["bom_ref"]} if h.get("bom_ref") else {})) if h.get("file") else None
+
+
+def _last_checks(it, st, was, halves, approve, src, base):
+    """A pick ends in the librarian's own last step (librarian.Run.sources_done): what a run asks of a finished part is
+    asked of a picked one (review 2026-12-22: the free pass had no symbol, so it never asked who says the package is the
+    BOM's SOT-23, and a picked symbol released it). A person's footprint settles the package of this BOM line, a symbol
+    does not. was: the build record before the pick; what that step says of it goes first."""
+    run = L.Run(base, src.http, None, src.libs, [], rules=RU.load(None, start=base))
+    ask = lambda s: run.sources_done(s, *L.given_before(it, s))["verify"]
+    if approve and "footprint" in halves:
+        st["footprint"]["chosen_for"] = L.package_line(it, L.given_before(it, st)[1])
+    gone = ask(dict(copy.deepcopy(was), verify=[]))
+    st["verify"] = [v for v in st["verify"] if v not in gone]
+    now = ask(dict(copy.deepcopy(st), **{k: dict(st[k], chosen_by="assistant") for k in halves if not approve}))
+    said = [v for v in now if v not in st["verify"]]
+    item, ln = L.given_before(it, st)[:2]
+    own = L.line_clashes(dict(copy.deepcopy(st), verify=[]), item, ln, {}, L.passive_kind(item, ln))
+    st["rerun_clashes"] = [v for v in said if v in own]    # the BOM line's own words against the pick: every run asks
+    #                          them again, with or without a part search, so putting the line right ends the hold
+    st["verify"] += said
+    it["verify"] = [v for v in it.get("verify") or [] if v not in gone and v not in said] + said
+
+
+def _waiting(gate, part, held):
+    """The change a pick goes onto when the part's last build (held: its digest) waits for approval: the one a corrected
+    BOM line made, since the released part is the old line's (never the picked land under the old line's symbol). None:
+    the pick changes the released part."""
+    prop = gate.line_change(part) if held else None
+    if prop and prop.get("digest") != held:    # an edit by hand took the place of the part built from the line
+        raise ResolveError(f"{part}: its BOM line changed ({prop['edited']}) and an edit made by hand waits in the place "
+                           "of the part built from it", f"build the part again first (run the BOM with --refresh {part})")
+    return prop
+
+
 def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, user=None, approve=True):
     """Use candidate_id for one half of a plan item, write plan.json (and librarian_state.json when present), re-run
     release_check on that item. Returns {name, status, hold_reasons, warnings, file, source, notes, pins_vs_pads}.
@@ -691,19 +733,35 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
     base = Path(base) if base else plan.parent
     items = _load_plan(plan)
     it = _item(items, part)
+    state_f = base / "librarian_state.json"
+    state = build_record(base) if state_f.exists() else None
+    from . import approvals as AP, change_gate as CG
+    gate = CG.Guard(plan.parent, "resolve", base=base, chosen_by=AP.identity(user, cwd=plan.parent) if approve else None)
+    gate.begin(items)
+    held = gate.build_held(part)               # the build record describes that change, the plan the released part
+    waiting = _waiting(gate, part, held)
     done = [(kind, candidate_id, pin_map if kind == "symbol" else None)]
     if pin_map and kind == "footprint":            # the map lives in the symbol: re-convert it
-        sid = (it.get("source") or {}).get("symbol") or ""
+        sid = ((waiting or it).get("source") or {}).get("symbol") or ""
         if not sid.startswith(("kicad:", "local:")):
             raise ResolveError(f"--map with a footprint needs a KiCad symbol to re-convert; {part}'s symbol is from "
                                f"{sid or 'nowhere'}", f"choose a KiCad symbol for {part} first, or leave out --map")
         done.append(("symbol", sid, pin_map))
+    if waiting:
+        gate.put_in_place(it, waiting)
     if not approve:                            # picking again what the part has changes nothing: not whose pick it is,
         same = [d for d in done if (it.get("source") or {}).get(d[0]) == d[1] and it[d[0]].get("file")    # nor a hold
                 and (base / it[d[0]]["file"]).is_file() and _plain_map(it[d[0]].get("pin_map")) == _plain_map(d[2])]
         done = [d for d in done if d not in same]
-    state_f = base / "librarian_state.json"
-    state = json.loads(state_f.read_text(encoding="utf-8")) if state_f.exists() else None
+    st = {"name": part, "tried": [], "review": [], "verify": [], "found": {}, "hint_fp": "", **((state or {}).get(part) or {})}
+    for k in KINDS:                            # the build record; a half it has not, or (the record is a waiting change's
+        r = st.get(k) or {}                    # and the pick changes the released part) not the released one: the plan's
+        if not r or held and done and not waiting and not (r.get("chosen") and r.get("file") == it[k].get("file")
+                                                           and r.get("source") == (it.get("source") or {}).get(k)):
+            st[k] = _plan_half(it, k)
+    before = copy.deepcopy(st), list(it.get("verify") or [])
+    if state is not None and part in state:
+        state[part] = st
     shared_with = lambda k: [i["name"] for i in items if i is not it and i[k].get("file") and
                              i[k]["file"] == os.path.relpath(base / "models" / ("SchLib" if k == "symbol" else "PcbLib") /
                                                              f"{AL.file_stem(it[k]['ref'])}.{'SchLib' if k == 'symbol' else 'PcbLib'}", base).replace(os.sep, "/")]
@@ -717,16 +775,20 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
         f = i is not it and (i.get("footprint") or {}).get("file")
         if f:
             rec = ((state or {}).get(i["name"]) or {}).get("footprint") or {}
-            others[str(base / f)] = rec if rec.get("file") == f and rec.get("by") else dict(
+            same = rec.get("file") == f and rec.get("by") and not gate.build_held(i["name"])
+            # hash "": the pads are read from the file, where a revert may have put an older land back
+            others[str(base / f)] = dict(rec, hash="") if same else dict(
                 {k: v for k, v in i["footprint"].items() if k in ("file", "kicad_mod")}, by=i["name"],
                 name=i["footprint"].get("ref"), source=(i.get("source") or {}).get("footprint"),
                 **({"renamed_from": i["footprint"]["bom_ref"]} if i["footprint"].get("bom_ref") else {}))
     notes = [] if done else [f"{part} already has the {kind} {candidate_id}: nothing changed"]
-    from . import approvals as AP, change_gate as CG
-    gate = CG.Guard(plan.parent, "resolve", base=base, chosen_by=AP.identity(user, cwd=plan.parent) if approve else None)
-    gate.begin(items)
     for k, cid, pm in done:
-        rec = _write(it, k, cid, src, base, pm, others if k == "footprint" else None)
+        try:
+            rec = _write(it, k, cid, src, base, pm, others if k == "footprint" else None, gate.released_lands(items))
+        except BaseException:
+            if waiting:                        # the change waits on as it was
+                gate.take_back(part)
+            raise
         it[k]["file"] = rec["file"]
         if k == "footprint":
             it[k]["kicad_mod"] = rec.get("kicad_mod")
@@ -735,7 +797,7 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
                 old = it[k]["ref"]
                 it[k]["bom_ref"], it[k]["ref"] = it[k].get("bom_ref") or it[k]["ref"], rec["name"]
                 rec["renamed_from"] = it[k]["bom_ref"]
-                srec = ((state or {}).get(part) or {}).get("symbol") or {}
+                srec = st.get("symbol") or {}
                 sf = base / it["symbol"]["file"] if it["symbol"].get("file") else None
                 if sf and sf.is_file() and not any(h == "symbol" for h, _, _ in done) and srec.get("by", part) == part \
                         and AL.relink_schlib(sf, old, rec["name"]):    # its footprint link: the new name, as the
@@ -748,17 +810,35 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
             it[k]["pin_map"] = dict(pm)
         else:
             it[k].pop("pin_map", None)
-        it.setdefault("source", {"symbol": None, "footprint": None})[k] = cid
         lib = it.setdefault("librarian", {"tried": [], "review": [], "notes": []})
+        if k == "footprint":                                    # what a look at the maker's drawing said of the pads replaced
+            no = None if approve else KL.earlier_no(st)         # (a person settles it; else kept for a run that meets those
+            for e in (lib, st):                                 # pads again)
+                e.pop("land_check", None)
+                e.pop("land_before", None)
+            if no:
+                st["land_before"] = no
+        if pm or (it.get("source") or {}).get(k) != cid:       # no longer KiCad's own symbol on the land it names
+            for e in (lib, st):
+                e.pop("kicad_pair", None)
+        it.setdefault("source", {"symbol": None, "footprint": None})[k] = cid
         msg = f"resolve: {k} {cid} chosen by {'user' if approve else 'your assistant'}" + (f" (pin map {pm})" if pm else "")
         lib.setdefault("tried", []).append(msg)
         notes += rec.get("notes", [])
-        if state is not None and part in state:
-            state[part][k] = rec
-            state[part].setdefault("tried", []).append(msg)
+        st[k] = rec
+        st["tried"].append(msg)
     if shared:
         notes.append(f"{kind} file is shared with {', '.join(shared)}: " +
                      (f"they now use this {kind} too" if kind == "symbol" else "the same pads"))
+    halves, head = [k for k, _, _ in done], gate.ledger.head(part)
+    moved = head and gate._bom_edited(it, head)     # its BOM line was corrected: what the pick replaced is not the released
+    if done:                                        # part's, so what was said of it goes whatever the gate decides
+        _last_checks(it, st, before[0], halves, approve, src, base)
+        for e in (it, st) if moved else ():
+            RC.clear_doubts(e, it["source"], halves)
+    if state is not None:                      # the gate's own release check reads the record's holds from the file
+        write_text_atomic(state_f, json.dumps(state, indent=2))
+    gate.built = {part}
     gated = gate.settle([it] + [i for i in items if i["name"] in rewritten])
     for r in gated:
         if r["action"] == "hold" and r.get("refused"):
@@ -767,9 +847,12 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
         elif r["action"] == "hold":
             notes.append(f"change to released {r['part']} r{r['revision']} held for a second approval ({r['summary']}): "
                          f"ecadlib part approve {shell_word(plan)} --part {shell_word(r['part'])}")
-    if not any(r["part"] == part and r["action"] == "hold" for r in gated):   # applied, not held by change control:
-        halves = [k for k, _, _ in done]                                       # a doubt about the half it replaced goes
-        for e in (it, (state or {}).get(part)):
+    if any(r["part"] == part and r["action"] == "hold" for r in gated):
+        if not moved:                          # the released part stays as it was, so what was said of the pick goes
+            it["verify"] = before[1]
+            st.update(verify=before[0]["verify"], rerun_clashes=before[0].get("rerun_clashes") or [])
+    else:                                                                     # applied, not held by change control:
+        for e in (it, (state or {}).get(part)):                                # a doubt about the half it replaced goes
             if e is not None:
                 RC.clear_doubts(e, it["source"], halves)
         _assistant_picks(it, state, items, halves, rewritten, gated, approve, base, was)

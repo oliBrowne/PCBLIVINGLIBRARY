@@ -152,12 +152,21 @@ Begin
     End;
 End;
 
+Function System32(Exe : String) : String;
+{ A Windows program with its folder: a bare name is looked for in the current folder first, which is the project's.
+  The folder is system32= of ecadlib_menu.ini; where it has no such program, the bare name. }
+Begin
+    Result := Setting('system32', 'C:\Windows\System32') + '\' + Exe;
+    If Not FileExists(Result) Then
+        Result := Exe;
+End;
+
 Function CommandLine(Job : String) : String;
 Begin
     If Setting('hidden', '1') = '0' Then
-        Result := 'cmd.exe /s /c ""' + Here + 'ecadlib_run.cmd" "' + Job + '""'
+        Result := System32('cmd.exe') + ' /s /c ""' + Here + 'ecadlib_run.cmd" "' + Job + '""'
     Else
-        Result := 'wscript.exe //B //NoLogo "' + Here + 'ecadlib_run.vbs" "' + Here + 'ecadlib_run.cmd" "' + Job + '"';
+        Result := System32('wscript.exe') + ' //B //NoLogo "' + Here + 'ecadlib_run.vbs" "' + Here + 'ecadlib_run.cmd" "' + Job + '"';
 End;
 
 Function RunJob(Job : String; Title : String) : String;

@@ -161,17 +161,17 @@ gantt
     v0.4.2 release                                     :milestone, done, r5, 2026-12-21, 0d
 
     section v0.5.0 Proven BOM to Altium 365
-    Real Altium 365 release of a full BOM               :p10, 2026-11-01, 10d
-    Time and approval-rate metrics                      :p7, 2026-11-01, 10d
-    Live accuracy benchmark                             :p5, 2026-11-01, 22d
+    Time and approval-rate metrics                      :done, p7, 2026-10-17, 2d
+    Live accuracy benchmark (first runs)                :done, p5, 2026-10-17, 11d
+    Real Altium 365 release of a full BOM (not done yet) :p10, 2026-11-01, 10d
     Trials with 3 to 5 users (skipped for now)          :p6, 2026-11-09, 21d
     House style on a company library (waits for one)    :p9, 2026-11-12, 15d
-    v0.5.0 release                                     :milestone, r2, 2026-11-30, 0d
+    v0.5.0 release (planned for this day, not reached)  :milestone, r2, 2026-11-30, 0d
 
     section v0.6.0 Easy to adopt
+    Cost shown before every AI step                     :done, p12, 2026-10-17, 2d
+    Installer to Altium 365 guide                       :done, p14, 2026-10-17, 2d
+    Decide on experimental exports                      :done, p13, 2026-10-18, 1d
     Signed Windows installer (on hold)                  :p11, 2026-12-01, 21d
-    Cost shown before every AI step                     :p12, 2026-12-01, 21d
-    Decide on experimental exports                      :p13, 2026-12-14, 7d
-    Installer to Altium 365 guide                       :p14, 2027-01-04, 11d
     v0.6.0 release                                     :milestone, r3, 2027-01-15, 0d
 ```

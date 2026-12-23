@@ -12,7 +12,11 @@ about the part's package without it:
 * else the pin count the package's name gives (SOIC-8, LQFP-100, 8-PowerTDFN, TO-252-5): pad numbers past it, or too
   many of them, or (for packages whose leads are never cut) a lead number missing, and the footprint is not used.
 
+The same is asked of a footprint from the person's own library (own_land_fits, librarian.own_land_clash): there nothing is
+rebuilt, a land that is another package's than the one the line names is held.
+
 Pure functions on .kicad_mod text; librarian.src_easyeda decides what to build."""
+import functools
 import math
 import re
 
@@ -254,6 +258,161 @@ def lands_within(a, b, pos=SAME_POS, size=SAME_SIZE):
         if ok:
             return True
     return False
+
+
+# ---------------------------------------------------------------- a land of the person's own
+# Two pads: how far a land is from a size's land (mm), and by how much another size must be nearer. Measured on KiCad's
+# lands at IPC density A, B and C, its hand-solder ones and IPC-SM-782's: a land of the size named is never 0.1 farther
+# from it than from another size, another size's land is 0.25 nearer to its own (only 01005 / 0201 and the like are not)
+OTHER_SIZE, OTHER_KIND, NO_SIZE = 0.25, 0.6, 0.75
+
+
+def _two_pads(ps):
+    """Two pads -> (the gap between them, the length over both, their width across), or None for any other land."""
+    if len(ps) != 2:
+        return None
+    (_, x, y, w, h), (_, u, v, a, b) = ps
+    if abs(x - u) < abs(y - v):
+        x, w, h, u, a, b = y, h, w, v, b, a
+    c = abs(x - u)
+    return c - (w + a) / 2, c + (w + a) / 2, (h + b) / 2
+
+
+@functools.lru_cache(maxsize=None)
+def _standard(name, density=None):
+    from . import stdparts as SP
+    return tuple(_pads(SP.build(name, density)[0]))
+
+
+@functools.lru_cache(maxsize=1)
+def _two_pad_lands():
+    """Every two-pad surface-mount land of the standard table -> {name: its three IPC densities' (gap, length, width)}."""
+    from . import stdparts as SP
+    return {n: [_two_pads(_standard(n, d)) for d in "ABC"] for n in SP.packages() if re.match(r"(?:R|CP?|L|LED|D|Fuse)_", n)
+            and len(_standard(n)) == 2 and "thru_hole" not in SP.build(n)[0]}
+
+
+def _case(name):
+    """What a two-pad land is told apart by: a chip's size, whatever it is for (R_0603 and LED_0603 are one), or its name."""
+    m = re.match(r"(?:R|C|L|LED|D|Fuse)_(\d{4,5})_\d{4,5}Metric$", name)
+    return m.group(1) if m else name
+
+
+def _off(own, std):
+    """How far a two-pad land is from a standard one: gap and width, and the length over both pads (pads that reach
+    farther out, for a hand iron, count a third)."""
+    longer = own[1] - std[1]
+    return abs(own[0] - std[0]) + (0.3 * longer if longer > 0 else -longer) + abs(own[2] - std[2])
+
+
+def _shared(own, std):
+    """How much of their copper two two-pad lands, both centred, have in common (1: the same land)."""
+    both = max(0.0, min(own[1], std[1]) - max(own[0], std[0])) / 2 * min(own[2], std[2])
+    return both / ((own[1] - own[0]) / 2 * own[2] + (std[1] - std[0]) / 2 * std[2] - both)
+
+
+def _two_pads_fit(own, names):
+    """A two-pad land against the two-pad standard lands `names` the line can mean -> True, or False: another size's
+    land is nearer, or it is nowhere near them. One that lies on their copper more than on any other's is theirs however
+    its maker draws it (Vishay's, onsemi's SMA; KiCad's own SMA/SMB universal land)."""
+    lands = _two_pad_lands()
+    share = lambda n: max(_shared(own, s) for s in lands[n])
+    most = max(map(share, names))
+    if most >= 0.4 and all(share(n) - most < 0.2 for n in lands if _case(n) not in {_case(m) for m in names}):
+        return True
+    far = lambda n: min(_off(own, s) for s in lands[n])
+    mine = min(map(far, names))
+    cases, chip = {_case(n) for n in names}, any(_case(n) != n for n in names)
+    for n in lands:
+        if _case(n) not in cases and mine - far(n) >= (OTHER_SIZE if (_case(n) != n) == chip and
+                                                       (chip or n[:2] == min(names)[:2]) else OTHER_KIND):
+            return False
+    return mine <= NO_SIZE * max((lands[n][1][0] + lands[n][1][1]) / 2 for n in names)
+
+
+def _many_pads_fit(own, std, numbered):
+    """A land of more pads than two against a standard one, at one of four quarter turns: a pad on each of its places,
+    within PLACE_TOL or on the pad, none elsewhere (a pad in the middle of the leads that the standard land lacks is an
+    exposed pad), and the leads' pitch and rows as far apart (as same_frame). numbered: the pads also carry its numbers;
+    one with a number it does not use (a tab '4' or 'EP') is the pad it sits on."""
+    A, S = _centred(own), _centred(std)
+    use = {q[0] for q in S}
+    inner = [max(abs(q[k]) for q in S) - 0.3 for k in (1, 2)]
+    for turn in range(4):
+        on, ok = [], True
+        for p in _turned(A, turn):
+            hit = [q for q in S if (_near(p, q, PLACE_TOL) or _near(q, p, PLACE_TOL)) and
+                   (not numbered or p[0] == q[0] or p[0] not in use)]
+            if hit:
+                on.append((p, min(hit, key=lambda q: math.hypot(p[1] - q[1], p[2] - q[2]))))
+            elif not (abs(p[1]) < inner[0] and abs(p[2]) < inner[1]):
+                ok = False
+                break
+        if ok and {id(q) for _, q in on} == {id(q) for q in S} and _rows_fit(on):
+            return True
+    return False
+
+
+def _rows_fit(on):
+    """Each own pad beside the standard pad it sits on (on): the leads (pads up to 2.5 mm across) have the standard land's
+    pitch and spread (SC-70-5 on SOT-23-5 has every pad within 0.3 mm of its place), rows farther apart only as pads that
+    reach farther out (a hand-solder SOT-23), and no pad is another kind's by its size (a SOT-223's tab on a TO-252's)."""
+    from .eval import score as S
+    if any(not q[k] / 3 <= p[k] <= q[k] * 3 for p, q in on if sum(r is q for _, r in on) == 1 for k in (3, 4)):
+        return False
+    each = sorted(q[3] * q[4] for q in {id(q): q for _, q in on}.values())
+
+    def tab(q):                                              # a SOT-89's, 1.7 mm wide: one piece, or its lead and the tab
+        mine = [p[3] * p[4] for p, r in on if r is q]
+        return 3 * each[(len(each) - 1) // 2] < q[3] * q[4] <= 3 * sum(mine) and len(mine) <= 3
+    leads = [(p, q) for p, q in on if min(q[3], q[4]) <= 2.5 and not tab(q)]
+    if len(leads) < 2:
+        return True
+    a, b = ([list(x[k]) for x in leads] for k in (0, 1))
+    ta, tb = S.pitch(a), S.pitch(b)
+    if (ta is None) != (tb is None) or ta is not None and abs(ta - tb) > 0.03:
+        return False
+    ext = lambda ps, k: max(p[k] for p in ps) - min(p[k] for p in ps)
+    out = all(_near(q, p, 0) for p, q in leads)              # every standard pad's middle is on the own pad
+    return all(-0.6 - 1e-9 <= ext(a, k) - ext(b, k) <= (1.2 if out else 0.6) + 1e-9 for k in (1, 2))
+
+
+def own_land_fits(text, names, numbered=True):
+    """A land from the person's own library (text) against the standard lands `names`, any of which the line can mean ->
+    True: it has the pads of one of them, in whatever style (a house's longer or shorter pads); False: of none; None:
+    nothing to compare (no numbered pads, or only through-hole parts whose leads are bent as the board wants them)."""
+    from . import stdparts as SP
+    own = _pads(text)
+    names = [n for n in sorted(names) if n.startswith("DIP-") or "thru_hole" not in SP.build(n)[0]]
+    if not own or not names:
+        return None
+    two = [n for n in names if n in _two_pad_lands()]
+    if _two_pads(own) and two and "thru_hole" not in text and _two_pads_fit(_two_pads(own), two):
+        return True
+    return any(_many_pads_fit(own, _standard(n), numbered) for n in names if n not in two)
+
+
+def pitch(ps):
+    """The pads' most common spacing, as the benchmark measures it (0 for a single pad)."""
+    from .eval import score as S
+    return S.pitch([list(p) for p in ps]) or 0
+
+
+def may_be(own, apart, pins=0, legs=False, body=()):
+    """Whether an own land can be the land of an outline the table has none for: its pitch, and rows as far apart as the body
+    puts them (legs stand 0.3 to 3.2 mm over it, a no-lead package's pads at its edge). Test pads, a pad in pieces: the pitch alone."""
+    rows, (lo, hi) = [max(p[k] for p in own) - min(p[k] for p in own) for k in (1, 2)], (0.3, 3.2) if legs else (-0.6, 0.6)
+    return abs(pitch(own) - apart) <= 0.03 and (len(own) - pins not in (0, 1) or any(lo <= r - b <= hi for r in rows for b in body))
+
+
+def pads_said(ps):
+    """A land's pads in words, for the sentence that sets two lands side by side."""
+    two = _two_pads(ps)
+    if two:
+        return f"2 pads {(two[0] + two[1]) / 2:.2f} mm apart, {two[2]:.2f} mm wide"
+    ext, apart = [max(p[k] for p in ps) - min(p[k] for p in ps) for k in (1, 2)], pitch(ps)
+    return f"{len(ps)} pad{'s' if len(ps) != 1 else ''}" + (
+        f" at {apart:g} mm pitch, {ext[0]:.2f} x {ext[1]:.2f} mm between the outer ones" if apart else "")
 
 
 def _natural(s):

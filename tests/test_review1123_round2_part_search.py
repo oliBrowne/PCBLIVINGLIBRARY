@@ -1,7 +1,7 @@
 """2026-11-23 review, round 2 (the independent review of the fix branch), part search:
   I5  the BOM names a maker and a source's result is another maker's listing of the number: its package was refused
       (review 1.11) but its description, datasheet link(s) and CAD answer were still taken, so the line could be built
-      from another maker's datasheet and footprint (onsemi's SS34 is SMC, Vishay's SMA).
+      from another maker's datasheet and footprint (onsemi's SS34 is SMC, another's SMA).
   I7  same_maker did not know one company under two names, nor a line that moved to another company with its part
       numbers (MCC / Micro Commercial Components, ams / ams-OSRAM, UTC / Unisonic, Cree / Wolfspeed, Silicon Labs /
       Skyworks, NXP / Nexperia): the maker's own listing was refused as "another maker's" and the part held.

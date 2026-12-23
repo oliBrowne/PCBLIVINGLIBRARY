@@ -9,7 +9,9 @@ Classes, most severe first (default policy in brackets, see change_gate.POLICY):
                   or what follows it (100nF 50V -> 100nF 6.3V); a second MPN / manufacturer field names another part;
                   a rating field (Voltage, Tolerance, Power, Current, Dielectric ...) states another quantity;
                   an MPN / manufacturer parameter edited inside the .SchLib symbol itself                       [hold]
-  electrical      a pin's name (as a signal) or type changed, pins swapped names, two pins of a two-pin or drawn
+  electrical      the symbol is another kind of part's (a resistor's for a capacitor's, by its designator prefix) or
+                  one of another name from another library (audit 2026-12-21, X6);
+                  a pin's name (as a signal) or type changed, pins swapped names, two pins of a two-pin or drawn
                   symbol (a diode, a capacitor with a plus sign, a transistor) changed places, a pin or pad added or removed,
                   pads renumbered, a pin lost its pad, a pin became hidden, its hidden net, it moved to another unit,
                   the number of units, alternate pin functions; for every copy of a pin number; pins that now share
@@ -98,20 +100,31 @@ _SI = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "": 
 _QTY = re.compile(r"(?<![A-Za-z0-9.,])(±|\+/-|[+-]|−)?\s*(\d+(?:[.,]\d+)?)(?:\s*/\s*(\d+))?\s*([pnuµμmkKMG]?)\s*"
                   r"(V|A|W|%|F|H|Hz|Ω|[Oo]hms?|ppm|°C)(?:\s*(?:DC|AC|dc|ac|rms|RMS|max|min))?(?![A-Za-z])")
 _DIEL_SAME = {"COG": "C0G", "NP0": "C0G", "NPO": "C0G"}
+_DIEL_ANY = "|".join(sorted(DIELECTRICS))
+_PACKED = re.compile(rf"""(?x) (?:(?<=[A-Za-zµμΩ%])|(?<=\d{{4}})|(?<=[A-Za-z]\d)),(?=\d)      # '10uF,50V' '0402,16V' '4K7,1%'
+    | (?<=\d),(?=\d\d+\s*k?[Vv]) | (?<=\d\d),(?=\d+(?:\.\d+)?\s*%)                        # '100,50V' '47,5%', not '6,3V'
+    | (?<=\d[pnuµμPNU][Ff])(?=\d+(?:[.,]\d+)?[Vv]) | (?<=\d[pnuµμ])(?=\d\d?(?:\.\d)?[Vv]\d?(?![A-Za-z\d]))    # '10uF50V'
+    | (?:(?<=\d[VvkKMRΩ])|(?<=[Oo][Hh][Mm])|(?<={_DIEL_ANY})|(?<=[kKMR]0[2468]0[1235]))(?=\d+(?:\.\d+)?\s*%)     # '50V10%'
+    | (?<=\d%)(?=[A-Za-z\d]) | (?<=\d[Vv])(?=(?:{_DIEL_ANY})(?![A-Za-z]))""")                 # '10%X7R' '50VX7R'
+
+
+def unpack(text):
+    """A text with its quantities apart ('1uF50VX7R10%' -> '1uF 50V X7R 10%', '10uF,50V,X5R' -> '10uF 50V,X5R')."""
+    return _PACKED.sub(" ", str(text or ""))
 
 
 def electrical_facts(text):
     """The rated quantities a text states, each as (value in base units, unit), and its dielectrics: '16 VDC' ==
     '16V', '±1 %' == '1%', '1/4W' == '250mW', 'X7R'; another number or unit is another fact. -> frozenset"""
-    out = set()
-    for m in _QTY.finditer(str(text or "")):
+    out, text = set(), unpack(text)
+    for m in _QTY.finditer(text):
         sign, num, den, pre, unit = m.groups()
         v = float(num.replace(",", ".")) / (int(den) if den and int(den) else 1) * _SI[pre]
         unit = "R" if unit in ("Ω",) or unit.lower().startswith("ohm") else unit
         if unit == "°C" and sign in ("-", "−"):
             v = -v
         out.add((float(f"{v:.6g}"), unit))
-    for w in re.findall(r"[A-Za-z0-9]+", str(text or "").upper()):
+    for w in re.findall(r"[A-Za-z0-9]+", text.upper()):
         if w in DIELECTRICS:
             out.add((_DIEL_SAME.get(w, w), "dielectric"))
     return frozenset(out)
@@ -240,7 +253,7 @@ def _identity(o, n, out):
         elif va != vb:
             _chg(out, "cosmetic", "identity", "value", va, vb, f"value written {_f(va)} -> {_f(vb)} (the same value)")
     elif _plain(va) != _plain(vb):
-        # a side ecadlib cannot read as a number (47kR, 1E4, 1uFd, C 1uF): the text is all there is to compare, so
+        # a side ecadlib cannot read as a number (1E4, 1uFd, C 1uF): the text is all there is to compare, so
         # any other text is another value, whatever the MPN says (an MPN can stay while the value field is retyped)
         _chg(out, "identity", "identity", "value", va, vb, f"value changed from {_f(va)} to {_f(vb)}"
              + (" (not read as a number, so compared as text)" if na is None or nb is None else ""))
@@ -334,7 +347,15 @@ def _symbol_file(a, b, name, out):
              txt + (" (edited in the library file)" if ident else ""))
 
 
-def _symbol(o, n, out):
+def _stands_for(sym):
+    """The category of parts a symbol's own designator prefix stands for ('C?' -> Capacitors), or None: none, or not one known."""
+    from .altium_export import CATEGORY
+    from .rules import CAT_REF
+    m = re.match(r"\s*([A-Za-z]+)\W*\d*\s*$", str((sym.get("file") or {}).get("designator") or ""))
+    return dict({v: k for k, v in CAT_REF.items() if k != "Misc"}, **CATEGORY).get(m.group(1).upper()) if m else None
+
+
+def _symbol(o, n, out, sources=None):
     so, sn = o.get("symbol"), n.get("symbol")
     if so is None and sn is None:
         return
@@ -342,9 +363,16 @@ def _symbol(o, n, out):
         _chg(out, "electrical", "symbol", "symbol", so and so.get("name"), sn and sn.get("name"),
              "symbol added" if so is None else "symbol removed")
         return
-    if so.get("name") != sn.get("name"):
-        _chg(out, "cosmetic", "symbol", "name", so.get("name"), sn.get("name"),
+    was, now = (str((x or {}).get("symbol") or "") for x in sources or (None, None))
+    if so.get("name") != sn.get("name"):       # (its name in the library; under the same source, a rename)
+        other = was and now and was.rpartition(":")[0] != now.rpartition(":")[0]
+        _chg(out, "electrical" if other else "cosmetic", "symbol", "name", so.get("name"), sn.get("name"),
+             f"symbol {_f(so.get('name'))} from {was} replaced by {_f(sn.get('name'))} from {now}" if other else
              f"symbol renamed {_f(so.get('name'))} -> {_f(sn.get('name'))}")
+    a, b = _stands_for(so), _stands_for(sn)    # the same symbol under another prefix is a part filed anew, no more
+    if a and b and a != b and (so.get("name") != sn.get("name") or so.get("art") != sn.get("art")):
+        _chg(out, "electrical", "symbol", "kind", a, b, f"the symbol is another kind of part's now: {_f(sn.get('name'))} stands for "
+             f"{b} ({sn['file']['designator']}), {_f(so.get('name'))} for {a} ({so['file']['designator']})")
     _symbol_file(so.get("file"), sn.get("file"), sn.get("name"), out)
     po, pn = so.get("pins") or {}, sn.get("pins") or {}
     gone, new = sorted(set(po) - set(pn), key=_natkey), sorted(set(pn) - set(po), key=_natkey)
@@ -1168,15 +1196,16 @@ def _n_items(a, b):
     a, b = len(a or []), len(b or [])
     return f"{a} -> {b} items" if a != b else f"{a} item{'s' if a != 1 else ''}, moved or restyled"
 
-def diff(old, new):
-    """Fingerprints (ecadlib.fingerprint) -> [{class, area, what, old, new, text}], most severe first."""
+def diff(old, new, sources=None):
+    """Fingerprints (ecadlib.fingerprint) -> [{class, area, what, old, new, text}], most severe first. sources: the plan
+    items' "source" of the two, {"symbol": "kicad:Device:C"}: a symbol of another name from another library is another symbol."""
     if old is None or new is None:
         raise ValueError("diff needs two fingerprints")
     if (old.get("hashes") or {}).get("digest") and old["hashes"]["digest"] == (new.get("hashes") or {}).get("digest"):
         return []
     out = []
     _identity(old, new, out)
-    _symbol(old, new, out)
+    _symbol(old, new, out, sources)
     _footprint(old, new, out)
     _pins_pads(old, new, out)
     _model(old, new, out)

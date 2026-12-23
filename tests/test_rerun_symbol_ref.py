@@ -58,6 +58,8 @@ def test_part_search_keeps_the_case_text_as_written():
     assert s["package"] == "1812" and s["package_text"] == "1812 (4532 Metric)"
     s = PL.specs_from_pairs([("Case Code - mm", "1005")])                   # Mouser's metric code: not a case text
     assert "package_text" not in s
+    s = PL.specs_from_pairs([("Package Quantity", "2500"), ("Package Multiple", "3000")])   # Nexar: counts, no case
+    assert "package_text" not in s and "package" not in s, s
 
 
 def test_review_series_match_needs_real_fixed_text_and_the_names_own_part():

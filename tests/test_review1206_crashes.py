@@ -511,11 +511,14 @@ def test_read_state_takes_an_object_and_refuses_other_json_in_plain_words(tmp_pa
             assert str(f) in str(e) and "not a record" in str(e) and cliutil.friendly(e)[2] == 2, e
         else:
             raise AssertionError(f"{other} was read")
-    f.write_text('{"a": ')                                           # not JSON at all: the error it always was
-    try:
-        fsutil.read_state(f, "a record")
-    except json.JSONDecodeError:
-        pass
+    for broken, why in (('{"a": ', "cut short"), ("", "empty"), ("\0" * 40, "cut short")):          # not JSON at all
+        f.write_text(broken)
+        try:
+            fsutil.read_state(f, "a record")
+        except fsutil.StateError as e:
+            assert str(f) in str(e) and f"a record is {why}" in str(e) and cliutil.friendly(e)[2] == 2, e
+        else:
+            raise AssertionError(f"{broken!r} was read")
 
 
 @lite
@@ -524,7 +527,7 @@ def test_state_files_of_the_wrong_shape_are_plain_messages(tmp_path):
     lib = tmp_path / "lib"
     bom = _bom(tmp_path, "R1,1,10k,0603,,,")
     assert [i["status"] for i in _librarian(tmp_path, bom)] == ["ready"]
-    for name, shapes in (("librarian_state.json", ("null", "[]", '"x"', '{"version": 0}', '{"parts": []}')),
+    for name, shapes in (("librarian_state.json", ("null", "[]", '"x"', '{"version": 0}', '{"parts": []}', "", '{"RES-0603-10k": {')),
                          (LG.USAGE, ("null", "[]", '"x"', '{"projects": []}', '{"projects": {"a": 5}}',
                                      '{"projects": {"a": {"parts": {"R1": 5}}}}', '{"schema_version": "x"}'))):
         good = (lib / name).read_text()

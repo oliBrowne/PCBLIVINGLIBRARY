@@ -99,7 +99,7 @@ def argv_w(cmdline):
 
 def cmd_s_c(cmdline):
     """What `cmd.exe /s /c <rest>` executes: the rest with its first and last quote removed (cmd /? rule with /s)."""
-    m = re.match(r'(?i)^(?:%SystemRoot%\\System32\\)?cmd\.exe /s /c (.*)$', cmdline)
+    m = re.match(r'(?i)^(?:%SystemRoot%|C:\\Windows)\\System32\\cmd\.exe /s /c (.*)$', cmdline)
     assert m, cmdline
     rest = m.group(1)
     assert rest.startswith('"') and rest.endswith('"'), rest
@@ -143,7 +143,7 @@ def test_build_writes_well_formed_files():
     ini = configparser.ConfigParser(interpolation=None)
     ini.read_string((out / AM.INI).read_text())
     assert {k for k in ini["ecadlib"]} == {"workspace", "library", "name", "command", "hidden", "timeout_s", "port", "offline",
-                                    "dialogs", "native_build"}
+                                    "dialogs", "native_build", "system32"}
     assert ini["ecadlib"]["workspace"] == "D:\\ecadlib ws" and ini["ecadlib"]["hidden"] == "1"
     assert not any(";" in v for v in ini["ecadlib"].values()), "TIniFile does not strip inline comments"
     # again: nothing rewritten; the user's settings survive
@@ -284,8 +284,8 @@ def test_pas_uses_only_documented_calls_and_is_balanced():
     words = [t[1].lower() for t in toks if t[0] == "word"]
     assert words.count("begin") + words.count("try") + words.count("case") == words.count("end")
     # the .pas builds exactly the command lines script_command_line() describes (checked for quoting below)
-    assert """'cmd.exe /s /c ""' + Here + 'ecadlib_run.cmd" "' + Job + '""'""" in text
-    assert """'wscript.exe //B //NoLogo "' + Here + 'ecadlib_run.vbs" "' + Here + 'ecadlib_run.cmd" "' + Job + '"'""" in text
+    assert """System32('cmd.exe') + ' /s /c ""' + Here + 'ecadlib_run.cmd" "' + Job + '""'""" in text
+    assert """System32('wscript.exe') + ' //B //NoLogo "' + Here + 'ecadlib_run.vbs" "' + Here + 'ecadlib_run.cmd" "' + Job + '"'""" in text
     # the job folder never ends with a backslash (a \\" would escape the closing quote)
     assert "Result := Here + 'jobs\\' + FormatDateTime('yyyymmdd-hhnnss', Now) + '-' + IntToStr(Random(100000));" in text
     # the result keys the script reads are the ones run-job writes
@@ -399,7 +399,7 @@ def test_command_lines_survive_spaces_and_windows_separators():
         line = AM.script_command_line(here, job, hidden)
         if hidden:
             a = argv_w(line)
-            assert a == ["wscript.exe", "//B", "//NoLogo", here + AM.RUN_VBS, here + AM.RUN_CMD, job], a
+            assert a == [AM.SYSTEM32 + "\\wscript.exe", "//B", "//NoLogo", here + AM.RUN_VBS, here + AM.RUN_CMD, job], a
             line = AM.vbs_line(a[4], a[5])                    # what ecadlib_run.vbs hands to WScript.Shell.Run
         assert argv_w(cmd_s_c(line)) == [here + AM.RUN_CMD, job]
     # ecadlib_run.vbs builds exactly vbs_line(): q = Chr(34), the same concatenation

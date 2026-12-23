@@ -149,7 +149,7 @@ def test_a_result_that_names_no_maker_or_more_than_one_gives_nothing_when_the_bo
 
 @lite
 def test_a_listing_with_no_single_maker_does_not_pick_the_land_of_the_boms_part(tmp_path):
-    # the second review's A9: Vishay's SS34 is SMA; a listing by nobody / by two makers in SMC put it on D_SMC, ready
+    # the second review's A9: a listing by nobody / by two makers is not Vishay's own: its SMC case put the part on D_SMC, ready
     for n, theirs in enumerate(("", "onsemi / Vishay", "Vishay (onsemi second source)", ["onsemi"])):
         (tmp_path / str(n)).mkdir()
         it = _run(tmp_path / str(n), SS34, _Listing(theirs))[0]
@@ -182,10 +182,10 @@ def test_a_result_that_names_the_boms_maker_alone_is_taken_as_before():
 
 @lite
 def test_the_makers_own_listing_still_gives_the_land_and_the_part_is_ready(tmp_path):
-    for n, (theirs, pkg, fp) in enumerate((("Vishay General Semiconductor - Diodes Division", "DO-214AC (SMA)", "D_SMA"),
-                                           ("Vishay / Siliconix", "DO-214AC (SMA)", "D_SMA"))):
+    for n, (theirs, pkg, fp) in enumerate((("Vishay General Semiconductor - Diodes Division", "DO-214AB (SMC)", "D_SMC"),
+                                           ("Vishay / Siliconix", "DO-214AB (SMC)", "D_SMC"))):
         (tmp_path / str(n)).mkdir()
-        it = _run(tmp_path / str(n), SS34, _Listing(theirs, "DIODE SCHOTTKY 40V 3A SMA", pkg))[0]
+        it = _run(tmp_path / str(n), SS34, _Listing(theirs, "DIODE SCHOTTKY 40V 3A SMC", pkg))[0]
         assert it["status"] == "ready" and fp in str(it["source"]["footprint"]), (theirs, it["status"], it.get("source"))
     it = _run(tmp_path, SS34.replace(",Vishay", ","), _Listing("", "DIODE SCHOTTKY 40V 3A SMA", "DO-214AC (SMA)"))[0]
     assert it["status"] == "ready" and "D_SMA" in str(it["source"]["footprint"]), (it["status"], it.get("source"))   # no BOM maker

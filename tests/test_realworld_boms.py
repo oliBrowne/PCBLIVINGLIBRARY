@@ -230,7 +230,7 @@ def test_european_decimal_values():
 
 
 EVIL = ('Designator,Qty,Value,Footprint,Manufacturer,MPN,Description\n'
-        'U1,1,=1+1,SOT-23,@SUM(A1),"=HYPERLINK(""http://x"",""y"")","=cmd|\' /C calc\'!A0"\n'
+        'U1,1,=1+1,SOT-23,@SUM(A1),"=HYPERLINK(""http://x9"",""y"")","=cmd|\' /C calc\'!A0"\n'
         'R1,1,-5V,R_0603_1608Metric,+ACME,RC0603FR-0710KL,-40 to 85 C\n'
         'C1,1,100n,C_0402_1005Metric,Samsung,CL05B104KO5NNNC,"\tTAB"\n')
 

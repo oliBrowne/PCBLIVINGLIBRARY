@@ -169,7 +169,7 @@ def test_only_a_confirmed_hole_lifts_the_hold(tmp_path, monkeypatch):
     monkeypatch.setattr(FE, "load", lambda base: copy.deepcopy(edits))
     for edit, built in (({"rename": {"3": "3"}}, False), ({"same_net": [["1", "2"]]}, False), ({"hole": 1.6}, True)):
         edits.clear()
-        edits["XNC3FAAV1"] = edit
+        edits["XNC3FAAV1"] = dict(edit, read=FE.made_on({"spec": xlr()}))    # (as fp-edit saves it, on this read)
         status, fp, holds = _run(tmp_path, monkeypatch, xlr(), XLR_PINS, "", "", "XNC3FAAV1", ROW)
         assert bool(fp) == built, (edit, status, fp, holds)
         tried = [str(t) for t in _run.item["librarian"]["tried"]]

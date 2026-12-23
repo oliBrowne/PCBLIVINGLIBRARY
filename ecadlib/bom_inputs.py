@@ -6,12 +6,13 @@
     xlsx_sheets(path)      every sheet of an .xlsx as rows of text, using only zipfile + ElementTree
 
 Each reader returns (lines, mapping) in the shape read_bom returns for a CSV: one line per group of identical parts
-({"designator": "R1, R2", "qty": "2", "value": ..., "footprint": ..., "mpn": ..., "manufacturer": ..., "dnp": bool}),
-mapping = {field: the KiCad field it came from}. Custom fields (MPN, "Mfr Part #", LCSC, ...) are matched with
-bom_triage.map_headers and the rules' [bom] columns, exactly like CSV headers. Like KiCad's own BOM, power symbols
-(#PWR, #FLG) and symbols marked "exclude from BOM" are left out; "Do not populate" becomes dnp."""
+({"designator": "R1, R2", "qty": "2", "value": ..., "footprint": ..., "mpn": ..., "manufacturer": ..., "dnp": bool,
+"libref": the symbol, "cells": {field: text} of the fields no BOM field reads}), mapping = {field: the KiCad field it
+came from}. Custom fields (MPN, "Mfr Part #", LCSC, ...) are matched with bom_triage.map_headers and the rules' [bom]
+columns, exactly like CSV headers; read_bom then puts the lines through the checks a CSV's rows get. Like KiCad's own
+BOM, power symbols (#PWR, #FLG) and symbols marked "exclude from BOM" are left out; "Do not populate" becomes dnp."""
 import re, sys, zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from xml.etree import ElementTree as ET
 
 from . import sexpr
@@ -27,13 +28,13 @@ def _natkey(ref):
     return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", ref)]
 
 
-def _field_map(names, columns):
-    """{field: [KiCad field names]} for the custom fields, matched like CSV headers. Several names for one field
-    (MPN on one sheet, "Mfr Part #" on another) are all kept: a part's value is the first one it has. The rules'
-    [bom] columns (a name or a list of names) replace the guess for that field."""
+def field_map(names, columns, std=tuple(STD), skip=("qty", "designator", "value", "footprint", "datasheet", "libref")):
+    """{field: [KiCad field or Altium parameter names]} for the custom fields, matched like CSV headers. Several names
+    for one field (MPN on one sheet, "Mfr Part #" on another) are all kept: a part's value is the first one it has.
+    The rules' [bom] columns (a name or a list of names) replace the guess for that field. std: the names the reader
+    reads itself; skip: the fields it has from elsewhere (the symbol says its own name: libref)."""
     from .bom_triage import _norm, _supplier_pairs, map_headers
-    custom = sorted({n for n in names if n not in STD and not SKIP_FIELD.fullmatch(n)})
-    skip = ("qty", "designator", "value", "footprint", "datasheet")
+    custom = sorted({n for n in names if n not in std and not SKIP_FIELD.fullmatch(n)})
     fmap = {f: [h] for f, h in map_headers(custom).items() if f not in skip}
     taken = {h for hs in fmap.values() for h in hs}
     taken |= {custom[j] for j, _ in _supplier_pairs(custom)}   # 'Vendor' beside 'Vendor PN': a distributor, which
@@ -47,8 +48,10 @@ def _field_map(names, columns):
         fmap["description"] = own + ["Description"] + [n for n in fmap["description"] if n not in own]   # and is
                                                                # backed up by a 'Notes' field, never replaced by it
     for f, want in (columns or {}).items():
+        if f == "libref":
+            continue
         wants = [want] if isinstance(want, str) else list(want)
-        hit = [n for w in wants for n in custom + list(STD) if _norm(n) == _norm(w)]
+        hit = [n for w in wants for n in custom + list(std) if _norm(n) == _norm(w)]
         if hit:
             fmap = {g: [x for x in hs if x not in hit] for g, hs in fmap.items()}
             fmap[f] = list(dict.fromkeys(hit))
@@ -56,15 +59,22 @@ def _field_map(names, columns):
 
 
 def group(parts, columns=None, source="KiCad"):
-    """parts: [{"ref", "fields": {name: value}, "dnp": bool}] -> (lines, mapping), identical parts grouped."""
+    """parts: [{"ref", "fields": {name: value}, "dnp": bool, "libref": symbol name}] -> (lines, mapping), identical
+    parts grouped. What a part says in a field no BOM field reads goes with its line (line["cells"], {field: text}),
+    and tells two parts apart: bom_triage._reader_rows looks at it as at the unread columns of a CSV."""
     names = {n for p in parts for n in p["fields"]}
-    custom = _field_map(names, columns)
+    custom = field_map(names, columns)
     fmap = {f: [k] for k, f in STD.items() if k in names or f in ("designator", "value")}
     fmap.update(custom)
     groups, warned = {}, {}
     for p in parts:
         ln = {f: next((v for v in (str(p["fields"].get(k, "")).strip() for k in ks) if v), "")
               for f, ks in fmap.items() if f != "designator"}
+        read = {(k, ln[f]) for f, ks in fmap.items() if f in ln for k in ks}       # (a field's second name that says
+        ln["cells"] = {k: v for k, v in sorted((k, str(v).strip()) for k, v in p["fields"].items())   # something else
+                       if v not in ("", "~") and (k, v) not in read and k != "Reference"            # is not read)
+                       and not SKIP_FIELD.fullmatch(k)}
+        ln["libref"] = p.get("libref") or ""
         if ln.get("datasheet") == "~":
             ln["datasheet"] = ""
         from .bom_triage import dnp_cell, dnp_written
@@ -76,7 +86,7 @@ def group(parts, columns=None, source="KiCad"):
         if said and not dnp:
             dnp = True
             warned.setdefault((said, house), []).append(p["ref"])
-        key = (tuple(sorted(ln.items())), dnp)
+        key = (tuple(sorted((k, str(v)) for k, v in ln.items())), dnp)
         groups.setdefault(key, (ln, dnp, []))[2].append(p["ref"])
     lines = []
     for ln, dnp, refs in groups.values():
@@ -86,8 +96,6 @@ def group(parts, columns=None, source="KiCad"):
         d = {"designator": ", ".join(refs), "qty": str(n)}
         d.update({k: v for k, v in ln.items() if v})
         d["dnp"] = dnp
-        if d.get("lcsc") and not re.fullmatch(r"C\d+", d["lcsc"], re.I):
-            d["lcsc_invalid"] = d.pop("lcsc")
         lines.append(d)
     if warned:
         from .bom_triage import warn_dnp_written
@@ -99,12 +107,20 @@ def group(parts, columns=None, source="KiCad"):
     if not lines:
         raise ValueError(f"no parts found in the {source} file (only power symbols or parts excluded from the BOM)")
     mapping["qty"] = "(count of references)"
+    if any("libref" in d for d in lines):
+        mapping.setdefault("libref", "(library symbol)")
     if "dnp" not in mapping:
         mapping["dnp"] = "Do not populate (KiCad flag)"
     return lines, mapping
 
 
 # ------------------------------------------------------------------ .kicad_sch
+def _lib_id(lib, part):
+    """A symbol's name as the schematic writes it, 'Device:R'; always with a library, so that it is never taken for a
+    part number (bom_triage.part_numbers)."""
+    return f"{lib or 'no-library'}:{part}" if part else ""
+
+
 def _val(node, head, default=None):
     n = sexpr.first(node, head)
     return n[1] if n and len(n) > 1 and isinstance(n[1], str) else default    # '(ref (x))' is not a reference
@@ -211,18 +227,21 @@ def read_kicad_sch(path, columns=None, root=None):
                 dups.add(ref)
                 key = (key, len(parts))
             units[key] = (lib, {unit})
-            seen_refs[key] = part = {"ref": ref, "fields": fields, "dnp": dnp, "sheet": "/".join(sheet_path)}
+            seen_refs[key] = part = {"ref": ref, "fields": fields, "dnp": dnp, "sheet": "/".join(sheet_path),
+                                           "libref": _lib_id(*lib.rpartition(":")[::2])}
             parts.append(part)
         for sh in sexpr.find(tree, "sheet"):
             props = _props(sh)
             sub = props.get("Sheetfile") or props.get("Sheet file")
             if not sub:
                 continue
-            if fence is not None and network_path(sub):        # (outside, said without asking that computer)
-                raise ValueError(f"{path.name}: sub-sheet {sub!r} (sheet {props.get('Sheetname', '?')!r}) not found next to {file.name}")
+            from .altium_project import _find_file
+            if network_path(sub, file.parent.absolute()):
+                raise ValueError(f"{path.name}: sub-sheet {sub!r} (sheet {props.get('Sheetname', '?')!r}) is on a network "
+                                 f"path, which a schematic may not choose: not opened; copy it next to {file.name} and "
+                                 f"set the sheet's file to {PureWindowsPath(sub).name!r}")
             target = (file.parent / sub)
             if not target.is_file():                           # drawn on Windows / macOS: the case may differ
-                from .altium_project import _find_file
                 target = _find_file(file.parent, sub) or target
             outside = fence is not None and fence != target.resolve() and fence not in target.resolve().parents
             if outside or not target.is_file():                # one message for both: no file-existence oracle
@@ -280,7 +299,8 @@ def read_kicad_netlist(path, columns=None):
             fields.setdefault(f.get("name", ""), (f.text or "").strip())
             if f.get("name") in ("Value", "Footprint", "Datasheet", "Description") and (f.text or "").strip():
                 fields[f.get("name")] = f.text.strip()
-        parts.append({"ref": ref, "fields": fields, "dnp": "dnp" in props})
+        parts.append({"ref": ref, "fields": fields, "dnp": "dnp" in props,
+                      "libref": _lib_id(*(lib.get(k, "") for k in ("lib", "part"))) if lib is not None else ""})
     return group(parts, columns, "KiCad netlist")
 
 
@@ -298,14 +318,16 @@ def _read_net_sexpr(path, text, columns):
         if "exclude_from_bom" in props or not ref or ref.startswith("#"):
             continue
         fields = {"Value": _val(c, "value", ""), "Footprint": _val(c, "footprint", ""), "Datasheet": _val(c, "datasheet", "")}
-        desc = _val(c, "description") or props.get("ki_description") or _val(sexpr.first(c, "libsource") or [], "description")
+        lib = sexpr.first(c, "libsource") or []
+        desc = _val(c, "description") or props.get("ki_description") or _val(lib, "description")
         if desc:
             fields["Description"] = desc
         for f in sexpr.find(sexpr.first(c, "fields") or [], "field"):
             name = _val(f, "name", "")
             v = next((x for x in f[1:] if not isinstance(x, list)), "")
             fields.setdefault(name, str(v).strip())
-        parts.append({"ref": ref, "fields": fields, "dnp": "dnp" in props})
+        parts.append({"ref": ref, "fields": fields, "dnp": "dnp" in props,
+                      "libref": _lib_id(_val(lib, "lib", ""), _val(lib, "part", ""))})
     return group(parts, columns, "KiCad netlist")
 
 

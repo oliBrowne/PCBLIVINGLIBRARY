@@ -189,6 +189,28 @@ def test_pin1_marker_and_numbering():
     assert p["1"]["x"] < 0 and p["13"]["y"] > 0 and p["25"]["x"] > 0 and p["37"]["y"] < 0
 
 
+def test_the_pin1_mark_of_leads_on_the_right_points_at_pad_1_from_below():
+    # audit 2026-12-21, DS11: three leads on the right and the tab on the left put the mark between pads 1 and 2, on pad 2's
+    # copper: ecadlib's own check then held the part
+    from ecadlib import footprint_gen as FG
+    d = lambda v, t: {"min": round(v - t, 3), "nom": v, "max": round(v + t, 3)}
+    spec = {"name": "T", "package_type": "gullwing", "pin_count": 4, "pitch": 1.5, "lead_span": d(7, .2), "body_width": d(4, .1),
+            "body_length": d(5, .1), "terminal_width": d(.8, .05), "terminal_length": d(1, .1), "height_max": 2.3,
+            "pin_positions": [{"number": str(i + 1), "side": "R", "offset": 1.5 - 1.5 * i} for i in range(3)],
+            "tab": {"number": "4", "side": "L", "width": d(3.5, .1), "length": d(2, .1)}}
+    txt, rep = FG.build(spec)
+    assert not [c for c in rep["checks"] if c["level"] == "error"], rep["checks"]
+    tri = next(pts for pts, filled in C._graphics(sexpr.parse(txt), "F.SilkS")[1] if filled)
+    one = next(p for p in rep["pads"] if p["num"] == "1")
+    assert one["y"] > 0 and min(y for _, y in tri) > one["y"] + one["h"] / 2, (tri, one)       # below pad 1, the lowest
+    spec["pin_positions"] = [{"number": str(i + 1), "side": "L", "offset": -1.5 + 1.5 * i} for i in range(3)]
+    spec["tab"]["side"] = "R"
+    txt, rep = FG.build(spec)
+    tri = next(pts for pts, filled in C._graphics(sexpr.parse(txt), "F.SilkS")[1] if filled)
+    one = next(p for p in rep["pads"] if p["num"] == "1")
+    assert max(y for _, y in tri) < one["y"] - one["h"] / 2, (tri, one)                        # as always: above pad 1
+
+
 def test_sot223_tab_shares_pin2():
     txt, rep = build("SOT-223-3_TabPin2")
     twos = [p for p in rep["pads"] if p["num"] == "2"]

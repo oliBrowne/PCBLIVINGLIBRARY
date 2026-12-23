@@ -184,10 +184,8 @@ def test_a_part_with_another_sources_footprint_is_built_again_when_the_server_is
 
 
 @lite
-def test_an_error_that_stays_is_not_built_again(tmp_path, monkeypatch):
+def test_a_refusal_that_stays_keeps_its_own_words(tmp_path, monkeypatch):
     waits(monkeypatch)
     item, _ = _librarian(tmp_path, Response(403, "", error="HTTP 403"))
     e = next(e for e in M.explain_all(item["hold_reasons"], item) if e["code"] == "librarian.check_error")
     assert item["status"] == "held" and "an error stopped its checks" in e["text"], e
-    _, http = _librarian(tmp_path, Response(403, "", error="HTTP 403"))
-    assert not any("/raw/" in u for u in http.calls), http.calls

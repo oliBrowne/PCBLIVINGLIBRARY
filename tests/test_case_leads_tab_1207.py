@@ -57,19 +57,22 @@ def test_review_1209_three_leads_beside_the_tab_still_stop_the_boms_two_and_the_
     assert SP.leads_tab_clash("D2PAK, 5 leads and tab", "TO-263-2") is None    # a case text says it in brackets only
 
 
-def test_review_1209_no_module_level_name_of_stdparts_is_bound_twice():
+def test_review_1209_no_module_level_name_is_bound_twice():
     """The root of F2: two module globals of one name, the later silently replacing the earlier for every user. A
-    rebinding that reads the name itself (a transform of the first value) is one name on purpose."""
-    import ast, collections, inspect
-    seen = collections.defaultdict(list)
-    for node in ast.parse(inspect.getsource(SP)).body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            seen[node.name].append(node)
-        elif isinstance(node, ast.Assign):
-            for tg in node.targets:
-                for el in (tg.elts if isinstance(tg, ast.Tuple) else [tg]):
-                    if isinstance(el, ast.Name):
-                        seen[el.id].append(node)
-    twice = sorted(n for n, nodes in seen.items() if len(nodes) > 1 and not all(
-        any(isinstance(x, ast.Name) and x.id == n for x in ast.walk(v.value)) for v in nodes[1:] if isinstance(v, ast.Assign)))
-    assert not twice, twice
+    rebinding that reads the name itself (a transform of the first value) is one name on purpose. Every module since
+    2026-12-22: two branches had each given librarian.py a _COLOUR of its own, and git joined them with no conflict."""
+    import ast, collections
+    from pathlib import Path
+    for f in sorted(Path(SP.__file__).parent.glob("*.py")):
+        seen = collections.defaultdict(list)
+        for node in ast.parse(f.read_text(encoding="utf-8")).body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                seen[node.name].append(node)
+            elif isinstance(node, ast.Assign):
+                for tg in node.targets:
+                    for el in (tg.elts if isinstance(tg, ast.Tuple) else [tg]):
+                        if isinstance(el, ast.Name):
+                            seen[el.id].append(node)
+        twice = sorted(n for n, nodes in seen.items() if len(nodes) > 1 and not all(
+            any(isinstance(x, ast.Name) and x.id == n for x in ast.walk(v.value)) for v in nodes[1:] if isinstance(v, ast.Assign)))
+        assert not twice, (f.name, twice)

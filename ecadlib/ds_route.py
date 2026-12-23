@@ -20,7 +20,7 @@ and the Haiku 5.5 long-prompt tier listed here."""
 import argparse, copy, datetime, io, json, math, re, sys
 from pathlib import Path
 
-from .holds import HARD, NO_EP, TOO_FAR, code_of
+from .holds import DOUBTED, HARD, NO_EP, TOO_FAR, code_of
 
 # Cache reads where the model table gives a price that is not 0.1x input; Haiku 5.5 is dearer above 100K prompt tokens.
 CACHE_READ = {"claude-opus-5-6": 0.20, "claude-opus-5-5": 0.20, "claude-sonnet-5-5": 0.20, "claude-sonnet-5-6": 0.10,
@@ -1881,6 +1881,199 @@ def open_unresolved(spec):
     return out
 
 
+# What a read says against itself, in its notes and unresolved entries (read_doubt; audit 2026-12-22, REL-6, DS4: "the
+# requested part does not appear in this datasheet", "the pad sizes were estimated from the body" went to the side file,
+# and the part was released on that read). Measured on the 495 first and second reads of the saved pool: 11 speak, each of
+# them a true doubt, none of them on a part that was released. The words are kinds of doubt, never a part's.
+_SHEET = r"(?:data[ -]?sheets?|documents?|pdfs?|files?|attachments?|(?:spec(?:ification)? )?sheets?|catalog(?:ue)?s?)"
+_DRAWN = r"(?:drawings?|outlines?|pages?|tables?|figures?|lands?(?: patterns?)?|pin ?outs?|pin tables?)"
+_PART = r"(?:part numbers?|parts?|mpns?|devices?|products?|components?|types?|variants?|order(?:ing|able)? (?:codes?|numbers?)|suffix)(?!['\u2019]s)\b"
+_KIND = r"(?:parts?|devices?|products?|components?|packages?|variants?|versions?|series|famil(?:y|ies)|types?|makers?|manufacturers?|vendors?)"
+_ANOTHER = rf"(?:(?:only|that of|for|of|from) )*(?:(?:an?|the|some) )?(?:different|(?:an)?other|wrong|similar|related|sister|sibling|newer|older)\b[^.;,]{{0,40}}?\b{_KIND}\b"
+_NO = r"(?:not|never|(?:do|does|is|are|was|could|can)n['\u2019]t|cannot)"
+#   the sheet, or the drawing it used, is another part's; or the part asked for is not in it
+NOT_ITS_SHEET = re.compile(
+    rf"\bwrong (?:{_SHEET}|{_DRAWN}|{_KIND})\b|\bnot the (?:requested|ordered)\b|\bno {_SHEET} (?:for|of) (?:this|the) {_PART}"
+    rf"|\b{_SHEET}\b[^.;]{{0,60}}?\b(?:is|are|was|covers|describes|belongs to|for|of|from) {_ANOTHER}"
+    rf"|\b(?:this|the(?: only)?) {_DRAWN}(?: used)? (?:is|are|was|shows?|belongs? to|covers?) {_ANOTHER}"
+    rf"|\bnot (?:the|this|a) (?:requested )?(?:part|device|product|component)(?:['\u2019]s)? (?:own )?{_SHEET}\b|\bnot the {_SHEET} (?:of|for)\b"
+    rf"|\b{_SHEET}\b[^.;,]{{0,30}}?\b{_NO} (?:apply|applicable|belong|correspond|match|for (?:this|the requested) {_PART})"
+    rf"|\b(?:requested|exact|full|ordered|this|the) {_PART}[^.;]{{0,60}}?\b{_NO}(?: \w+){{0,2}}? (?:appear\w*|listed|named|mentioned|found|covered|included|contained|present|decoded|identified|in (?:it|(?:the|this|any) (?:\w+ ){{0,3}}?(?:table|list|{_SHEET})))\b"
+    rf"|\b(?:does not|doesn['\u2019]t|do not|don['\u2019]t) (?:name|list|mention|cover|contain|include|describe|show)(?: (?:the|this))?(?: (?:requested|exact|full|ordered))? {_PART}"
+    rf"|\b(?:no|none of the) {_DRAWN}[^.;,]{{0,20}}? (?:names?|lists?|mentions?|covers?|shows?) (?:the|this)(?: (?:requested|exact))? {_PART}"
+    rf"|\b(?:instead of|rather than) (?:for )?(?:this|the requested) {_PART}"
+    #   ... in other words: 'I could not find it', 'missing from this sheet', 'no mention of it', 'is absent', 'the ZZ7700 datasheet, not this part'
+    rf"|\b(?:could not|couldn['\u2019]t|cannot|can['\u2019]t|did not) (?:find|locate) (?:this|the) {_PART}|\bno mention of (?:this|the) {_PART}"
+    rf"|\b(?:this|the) {_PART} (?:is|was) (?:missing|absent)\b|\b(?:appears?|seems?) to be (?:the|a) {_SHEET} (?:of|for) (?!(?:the )?this {_PART})"
+    rf"|\b{_SHEET}, not (?:for |of |that of )?(?:this|the) {_PART}|\bpin ?out is that of (?!(?:the )?this {_PART})"
+    #   ... and in the stress test's (12-23): 'covers the ZZ7700, not this part', 'seems to be for a different regulator', 'this part has none'
+    r"|, not (?:the |(?:for|of|that of) (?:the )?)?this part\b(?!['\u2019]s)|\b(?:seems?|appears?) to be (?:for|of|from|that of) (?:an?|the) (?:different|other|another|wrong)\b"
+    rf"|\bthis part has none\b|\bonly (?:the|an?) [^.;,]{{1,30}}? (?:{_KIND}|siblings?|sisters?) (?:is|are|was) (?:documented|described|covered|shown|listed|drawn)\b", re.I)
+#   which package, variant or drawing is this part's is not known
+WHICH_UNKNOWN = re.compile(
+    r"\b(?:cannot|can ?not|could not|can['\u2019]t|couldn['\u2019]t)\b[^.;,]{0,30}?\b(?:match(?:ed)?|tell|told|determined?|decided?|identif(?:y|ied)|confirm(?:ed)?|verif(?:y|ied))\b"
+    r"|\b(?:unclear|unknown|not (?:clear|known|stated|said|sure|certain)|ambiguous)\b[^.;,]{0,20}? (?:which|what|whether)\b"
+    r"|\bwhich\b[^.;,]{0,60}?\b(?:unclear|unknown|not (?:clear|known|stated|said))\b|\b(?:package|outline|variant|case|body) (?:may|might|could) be [^.;,]{1,30} or \w", re.I)
+_CHOICE = re.compile(r"\b(?:packages?|variants?|versions?|suffix|codes?|part numbers?|outlines?|drawings?|land patterns?|pin ?outs?|pins? 1|polarity)\b", re.I)
+#   a value it made up or could not read; one it took for granted (that only of the pads, the pins or the package by name)
+MADE_UP = re.compile(r"\b(?:may|might|could) be (?:mirrored|reversed|swapped)\b|\bborrowed\b|\btypical ipc\b|\bipc (?:default|nominal|typical)\b|\bguess(?:ed|es|work|ing)?\b|\bestimat(?:ed?|es|ions?|ing)\b|\bfrom (?:my |general |prior )?(?:memory|knowledge|experience)\b|\beye-?ball\w*"
+                     r"|\bscaled (?:from|off)\b|\bmeasured (?:off|from|on|in) the (?:drawing|picture|image|figure|page|scan)\b|\b(?:low|no|little) confidence\b"
+                     r"|\bnot (?:confident|certain|sure)\b|\bunsure\b|\buncertain\b|\b(?:not|un)[ -]?(?:clearly )?(?:readable|legible)\b|\billegible\b"
+                     r"|\b(?:cannot|can ?not|could not|can['\u2019]t|couldn['\u2019]t) (?:be )?(?:read|made out)\b|\bblurr(?:ed|y)\b"
+                     r"|\b(?:hard|difficult) to (?:read|make out|tell)\b|\bbarely (?:readable|legible)\b|\boff by one\b|\b(?:may|might|could) be (?:off(?= by\b|\W*$|[,;.])|wrong|incorrect|misread)\b"
+                     r"|\b\d+[.,]\d+(?: ?mm)? (?:may|might|could) be \d"
+                     r"|\bcut[ -]?off\b|\btruncated\b|\bcropped\b|\bpoor (?:scan|copy|quality|resolution)\b|\b(?:scan|copy|quality|resolution) is (?:poor|bad|low)\b|\bapproximate\b|\broughly\b"
+                     #   ... or put in the place of one it did not find
+                     #   (not: 'picked the DBV column because the part number ends in DBV')
+                     r"|\b(?:chose|picked|opted for|went with|going with|settled (?:on|for))\b(?![^.;]{0,60}\b(?:because|since|as) (?:the |its )?(?:part number|mpn|suffix|order(?:ing|able)? code) (?:ends|says|reads|has|names) (?!no))"
+                     r"|\b(?:placeholders?|reconstructed|(?:ex|in)trapolated)\b|\bfrom (?:the )?context\b"
+                     r"|\b(?:extended|adapted) (?:to|from)\b|\b(?:used|took|taken|using) [^.;]{0,60}?\binstead\b(?! of)|\bin (?:place|lieu) of (?:the |an? )?(?:missing|absent)\b"
+                     r"|\b(?:unclear|not clear|ambiguous),? (?:so )?(?:I )?(?:took|used|read|assumed)\b|\bI (?:mirrored|flipped|rotated|swapped|reversed)\b(?![^.;]{0,40}\bto (?:the |a )?top[ -]view)"
+                     r"|\bfrom (?:(?:an?|some) (?:similar|generic|different|other|related|sibling|sister|equivalent|comparable)\b|another (?:\w+ )?(?:part|package|variant|version|device|chip|type|size|outline|family|series|maker|manufacturer)s?\b)"
+                     r"|\bderived (?:the )?(?:pads?|lands?|land pattern|footprint) from (?:the )?(?:leads?|terminals?|body|package)\b|\b(?:treated|regarded|accepted) as (?:an? )?(?:equivalent|equal|identical|the same)\b", re.I)
+ASSUMED = re.compile(r"\bassum(?:ed|es|ing|ption)\b|\bpresum(?:ed|es|ably)\b|\binferred\b|\bdeduced\b|\bby analogy\b|\bprobably\b|\bpossibly\b"
+                     r"|\bapproximat(?:ed|ion)\b(?! (?:by|as|with)\b)", re.I)
+_ABOUT = (("pads", re.compile(r"\b(?:pads?|lands?|footprint|copper|holes?|drills?|terminals?|leads?|lead_span|pitch|electrodes?|exposed|tab)\b", re.I)),
+          ("pins", re.compile(r"\b(?:pins?|pin ?outs?|polarity|cathode|anode|numbering|rows?)\b", re.I)),
+          ("package", re.compile(r"\b(?:packages?|variants?|case|parts?|series|famil(?:y|ies)|devices?)\b", re.I)))
+#   ... and what is no doubt: a thing no pad and no pin stands on, where the middle of a symmetric outline sits, a value
+#   the maker estimates, a guess that was not made, a drawing that was not used
+_ASIDE = re.compile(r"\b(?:3-?d|height|thick(?:ness)?|weight|mass|markings?|tolerances?|courtyard|silk\w*|types?|descriptions?|colou?rs?|models?|life(?:time)?|"
+                    r"temperatures?|currents?|voltages?|power|inductance|capacitance|price|centred?|centered|symmetr\w*|middle)\b", re.I)
+_NOT_DONE = re.compile(r"\b(?:rather than|instead of|not|never|no|nothing(?: (?:is|was|has been))?|without|avoid\w*)\s+(?:\w+\s+){0,3}$", re.I)
+_BY_MAKER = re.compile(r"\s*(?:\w+\s+){0,2}?by (?:the )?(?:maker|manufacturer|vendor|supplier|datasheet)\b", re.I)
+_UNUSED = re.compile(r"\b(?:not (?:used|reported|taken|needed)|unused|ignored|skipped|left (?:out|blank|empty)|omitted|disregarded)\b", re.I)
+_SENTENCE = re.compile(r"(?<=[a-z0-9)\]'\"\u2019])[.!?]\s+(?=[A-Z(\"'\u2018\u201c])|;\s+|\n+")
+#   a number listed only with its lead-free letter or its reel, and a symbol's own layout, are no doubt either
+_TWIN = re.compile(r"\bwithout (?:the|its|an?) \W?\w{1,4}\b|\bseparately\b", re.I)
+_LAYOUT = re.compile(r"\b(types?) and (?:pin )?(?:sides?|directions?)\b", re.I)
+_GOES_ON = re.compile(r"(?:its?|they|their|th(?:is|ese|ose)|both|all) (?!(?:data ?sheet|document|part|sheet|pdf)s?\b)", re.I)
+_CLAUSE = re.compile(r"(?<!\d),|,(?!\d)|[;:()]|\s-+\s|\b(?:and|but|so|because|since|while)\b", re.I)
+
+
+#   "pins" is a doubt about which pin has which number and nothing else, for a land that brings its own numbers stands under
+#   it (librarian.kicad_land_adopted). A list of what is allowed (review 2026-12-23): any other word, figure or name in the
+#   sentence may be a doubt about the holes ("pin 1 to pin 2 distance guessed at 3.5") or the part ("a similar device's")
+_NUMBERING = frozenset("""a an the this of for in on at to from as by and or so it its they them their all is are was were be been
+    has have not no none only pin pins pinout part number numbers numbered numbering position place order sequence counted taken listed
+    marked mark marking dot indicated shown printed given stated labelled labeled identified drawn pictured drawing drawings view table
+    sheet datasheet page assumed assuming assumption presumed presumably probably possibly guess guessed first last left right leftmost
+    rightmost top bottom upper lower corner end side front clockwise counter counterclockwise anticlockwise""".split())
+_PIN_FIGURES = re.compile(r"\b(pins?|numbers?|numbered|numbering|page) (\d{1,3}(?: ?(?:[-\u2013,/]|to|and|through) ?\d{1,3})*)(?![.,]?\d)", re.I)
+
+
+def _only_numbering(s):
+    """A sentence that doubts nothing but which pin is number one, or in which order the pins are counted (_NUMBERING): not how
+    many there are, where they stand or how far apart."""
+    figures = [m.group(2) for m in _PIN_FIGURES.finditer(s)]
+    rest = " ".join(re.findall(r"[^\W_]+", _PIN_FIGURES.sub(r"\1", s).lower()))
+    one = "1" in figures or "first pin" in rest
+    if set(rest.split()) - _NUMBERING or "number of" in rest or "pin to pin" in rest:
+        return False
+    if {"position", "place"} & set(rest.split()):      # ("the position of pin 2" is a place on the board)
+        return one and set(figures) <= {"1"}
+    return one or bool(re.search(r"\b(?:number\w*|order|sequence|\w*clockwise)\b", rest))
+
+
+#   "pads" is a doubt about how large the pads, the holes or the feet on them are and nothing else, for a land from elsewhere stands
+#   under it. A list of what is allowed too: "terminal functions were guessed", "the lead numbers are a similar part's" and "the
+#   terminals are those of the QFN-16 variant" doubt the pins or the part, a guessed pitch or lead span which package it is
+_SIZES = frozenset("""a an the this these of for in on at to from as by with and or so it its they them their both all each is are was were
+    be been has have had not no none only pad pads exposed thermal land lands pattern footprint copper hole holes drill drills annular ring
+    rings terminal terminals lead leads size sizes sized width widths length lengths diameter diameters dimension dimensions value values
+    wide long high mm mil mils inch given printed stated shown marked listed specified dimensioned drawn found measured scaled taken read readable
+    legible clear clearly blurred blurry could couldn can cannot t guess guesses guessed guesswork estimate estimated estimates assumed
+    presumed presumably probably approximate approximated typical nominal default ipc memory my best general i chose picked placeholder
+    placeholders scan poor off scale eyeballed
+    drawing drawings picture figure page pages table scan datasheet sheet""".split())
+
+
+def _only_sizes(s):
+    """A sentence that doubts nothing but the sizes of the pads (_SIZES), whatever figures it gives them, or that it took them from
+    the size of the body. "The terminals were guessed" and "the thermal pad is assumed" do not say that the size is meant."""
+    s = re.sub(r"(?i)['\u2019]s\b|\bfrom (?:the )?body(?: (?:sizes?|width|length|dimensions?))?\b", "", s)
+    words = set(re.findall(r"[^\W\d_]+", s.lower()))
+    sized = words & set("size sizes width widths length lengths diameter diameters dimension dimensions wide long mm scaled measured".split())
+    return not words - _SIZES and bool(sized or not words & set("exposed thermal terminal terminals lead leads".split()))
+
+
+def _names_of(part):
+    """[pattern] of a part's number as a note may write it: whole or without what follows its first dash; and besides with only some of the
+    letters behind its figures ('TPS70345PWP' -> 'TPS70345PW' ... 'TPS70345'). Those may be a package's, which a note leaves out, or a
+    version's: the MCP6001 has its supply pins the other way round than the MCP6001R. So a shorter form may make a doubt ('the TPS70345 is
+    never mentioned') and never clear one: 'the pinout is that of the MCP6001' doubts an MCP6001R (review 2026-12-23)."""
+    whole = str(part or "")
+    short = re.sub(r"[-/_ ].*$", "", whole)
+    first = next((n for n in range(5, len(short)) if short[n - 1].isdigit() and not short[n].isdigit() and sum(map(str.isdigit, short[:n])) >= 3), len(short))
+    cuts = [short[:n] for n in range(len(short) - 1, first - 1, -1)]
+    forms = [[re.escape(w) for w in dict.fromkeys(x) if len(w) >= 4] for x in ((whole, short), (whole, short, *cuts))]
+    return [re.compile(r"(?:\b(?:(?:the |this )?(?:requested |exact )?(?:part|device)(?: number)? ))?(?<![A-Za-z0-9])(?:" + "|".join(x)
+                       + r")(?![A-Za-z0-9])", re.I) for x in (forms if forms[0] != forms[1] else forms[:1]) if x]
+
+
+def _doubts_in(text, part=None):
+    """Every doubt of a note, in its order, with the place of its words: read_doubt."""
+    own = _names_of(part)
+    apart = [s for s in _SENTENCE.split(" ".join(str(text or "").split())) if s]
+    #   ('Pin 1 is not marked; its position is assumed': what goes on about the sentence before is read alone, then with it)
+    before = set()
+    for i, one in enumerate(apart):
+        heard = set()
+        for said in (one, *([f"{apart[i - 1]}; {one}"] if i and _GOES_ON.match(one) else ())):
+            named = [_LAYOUT.sub(r"\1", o.sub("this part", said)) for o in own] or [_LAYOUT.sub(r"\1", said)]   # ("the requested part XYZ500
+            quote = lambda m: said if len(said) < 240 else "..." + said[max(0, m.start() - 90):m.end() + 140] + "..."      # does not": 'this part does not')
+            for about, m in (d for s in named for d in _doubts_of(s)):
+                if about not in heard | (before if said != one else set()):      # (one sentence says a thing once)
+                    heard.add(about)
+                    yield about, quote(m)
+        before = heard
+
+
+def _doubts_of(s):
+    """The doubts of one sentence -> (what it is about, the match)."""
+    unused = _UNUSED.search(s)
+    m = NOT_ITS_SHEET.search(s)
+    if m and not unused and not _TWIN.search(s[m.start():m.end() + 12]):
+        yield "part", m
+    m = WHICH_UNKNOWN.search(s)
+    if m and _CHOICE.search(s) and not unused:
+        yield "package", m
+    cuts = [c.start() for c in _CLAUSE.finditer(s)]
+    for words in (MADE_UP, ASSUMED):
+        for m in words.finditer(s):
+            if _NOT_DONE.search(s[:m.start()]) or _BY_MAKER.match(s[m.end():]):
+                continue
+            clause = s[max([c for c in cuts if c < m.start()], default=0):min([c for c in cuts if c >= m.end()], default=len(s))]
+            for part_of in (clause, s):               # (what it is about: the clause's own words, else the sentence's)
+                about = [k for k, rx in _ABOUT if rx.search(re.sub(r"(?i)\bpin (?:electrical )?types?\b", "types", part_of))]
+                aside = _ASIDE.search(part_of)
+                if about or aside:
+                    break
+            if words is ASSUMED and (aside or not about) or aside and not {"pads", "pins"} & set(about):
+                continue
+            about = about[0] if about else "any"
+            mild = {"pins": _only_numbering, "pads": _only_sizes}.get(about)      # (what leaves another source's land standing)
+            yield "package" if mild and not mild(s) else about, m
+
+
+def read_doubt(text, part=None):
+    """The first sentence of a read's note or unresolved entry that doubts the read itself -> (what it is about: "part",
+    "package", "pins", "pads" or "any"; the sentence), or None. A doubt about this part's sheet, package, pins or pads
+    only: "3D height not given", "pin 5 is not connected", "the tolerance is estimated by the maker", "the drawing for the
+    8-pin variant was not used" and "left out rather than guessed" say none. part: its number, as the notes write it.
+    What decides anything asks read_doubts: a note may hold more than one."""
+    return next(_doubts_in(text, part), None)
+
+
+def read_doubts(notes, unresolved, part=None):
+    """Every doubt a read's two lists hold (read_doubt) -> [(what it is about, the sentence)], the part's own first. All of
+    a note's, not its first: "Pad sizes were estimated. The datasheet is for a different part." released a part whose pads
+    came from elsewhere (review 2026-12-23)."""
+    said = [d for u in [*(notes if isinstance(notes, list) else [notes]), *(unresolved if isinstance(unresolved, list) else [])]
+            for d in _doubts_in(u, part)]
+    return sorted(dict.fromkeys(said), key=lambda d: d[0] != "part")
+
+
 # spare_blank: the sizes a checked standard land brings itself, and every word an entry may have beside one of them. A list
 # of what is allowed (review 2026-12-23): any other word, number or name may be a doubt about the part, not a blank
 SPARE_FIELDS = ("terminal_length", "terminal_width", "inner_span", "drill", "land_diameter", "land", "pad_table")
@@ -1913,7 +2106,7 @@ def assess(res):
     instruction-like words, quoted into the review, are never matched: a PDF that writes "implausible" or "no value
     printed" must not hold a right part or buy more reads."""
     from .datasheet import INJECTION
-    rev = [r for r in res.get("needs_review") or [] if not str(r).startswith(INJECTION)]
+    rev = [r for r in res.get("needs_review") or [] if not str(r).startswith(INJECTION) and code_of(r) not in DOUBTED]
     unres = [u for u in (res.get("spec") or {}).get("unresolved") or [] if unresolved_field(u) not in ADVISORY
              and named_field(u) != "keepout"]         # a keep-out area: more pages give it no size (KEEPOUT)
     inc = [f"unresolved: {', '.join(unres)}"] if unres else []

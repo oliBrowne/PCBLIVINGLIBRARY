@@ -15,7 +15,8 @@ kicad_import manifest.json when there is no plan. A line of the ledger:
      "reason": "pad 3 moved to the datasheet's position", "eid": ..., "gid": ..., "mid": ..., "cid": ..., "digest": ...,
      "fingerprint": <blob sha>, "files": {"symbol": {"path": "models/SchLib/AO3401A.SchLib", "sha256": ...}, ...},
      "item": {<the plan item's content fields>}, "changes": [{"class": "geometry-major", "text": "pad 3 moved ..."}],
-     "classes": {"geometry-major": 1}, "source": {"symbol": "kicad:...", "footprint": "...", "ecadlib": "0.4.0"}}
+     "classes": {"geometry-major": 1}, "source": {"symbol": "kicad:...", "footprint": "...", "ecadlib": "0.4.0"},
+     "built_from": {"mpn": "AO3401A", "lcsc": "C15127", "value": "AO3401A", "footprint": "SOT-23", "datasheet": ""}}
 
 Events: `release` (a new revision: the first one is the baseline, later ones passed the gate or were approved),
 `revert` (a new revision that copies an older one), `hold` (a change was held; the proposal is in .ecadlib/proposed),
@@ -197,6 +198,20 @@ def content_of(item):
             v = {h: (v or {}).get(h) for h in HALF_KEYS if (v or {}).get(h) is not None}
         out[k] = json.loads(json.dumps(v)) if v is not None else None
     return out
+
+
+def put_back(item, entry):
+    """A revision's (or a held proposal's) fields put back into its plan item, as its files are put back on disk: the
+    content (apply_content), where its symbol and land came from, and the BOM line it was built from. A source left as
+    the last run's made the release check judge the released land as another one (audit 2026-12-21 REL-4)."""
+    apply_content(item, entry.get("item") or {})
+    src = {k: v for k, v in (entry.get("source") or {}).items() if k != "ecadlib"}
+    if src:
+        item["source"] = src
+    if entry.get("built_from"):
+        item["built_from"] = dict(entry["built_from"])
+    else:                                      # (released by an older ecadlib: its line is not known)
+        item.pop("built_from", None)
 
 
 def apply_content(item, content):

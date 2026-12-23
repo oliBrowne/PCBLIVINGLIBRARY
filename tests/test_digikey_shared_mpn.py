@@ -1,7 +1,7 @@
 """DigiKey's productdetails answers 404 when several makers sell the same part number (LM358DR from TI and Rohm,
 SMBJ5.0A, SS34): 175 of a 1000-part real BOM lost their case that way (2026-11-16). The keyword search lists them all;
 the case is taken only from the BOM maker's own listing, or, with no maker on the line, only when every maker's case
-agrees (onsemi's SS34 is SMC, Vishay's is SMA). Run:
+agrees (onsemi's SS34 is SMC, as Vishay's is; MDD's is SMA). Run:
     python -m tests.test_digikey_shared_mpn"""
 import json, os
 
@@ -34,7 +34,7 @@ class HTTP:
     def post(self, url, body, **kw): return self.request("POST", url, body=body, **kw)
 
 
-SS34 = [_prod("SS34", "onsemi", "DO-214AB, SMC"), _prod("SS34", "Vishay General Semiconductor - Diodes Division", "DO-214AC, SMA")]
+SS34 = [_prod("SS34", "onsemi", "DO-214AB, SMC"), _prod("SS34", "MDD (Microdiode Electronics)", "DO-214AC, SMA")]
 
 
 def _case(r):
@@ -54,7 +54,7 @@ def _ask(http, mpn, maker=""):
 def test_bom_maker_picks_its_own_listing():
     r = _ask(HTTP(SS34), "SS34", "onsemi")
     assert r.found and r.manufacturer == "onsemi" and "SMC" in _case(r), (r.found, r.manufacturer, r.specs)
-    r = _ask(HTTP(SS34), "SS34", "Vishay")
+    r = _ask(HTTP(SS34), "SS34", "MDD")
     assert r.found and "SMA" in _case(r), r.specs
 
 

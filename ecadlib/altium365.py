@@ -362,13 +362,14 @@ def find_model(models, kind, ref):
     return next((str(f) for f in (Path(m) / kind / f"{file_stem(ref)}.{kind}" for m in models) if f.exists()), None)
 
 
-def plan(lines, triage=None, models=None, root=None, rules=None, prior=None):
+def plan(lines, triage=None, models=None, root=None, rules=None, prior=None, made_from=None):
     """One release item per unique Part Number, reusing the DbLib row builder for parameters.
     models: a folder or a list of folders, each with SchLib/<Library Ref>.SchLib and PcbLib/<Footprint Ref>.PcbLib;
     symbol and footprint are looked up independently, first folder wins.
     rules (ecadlib.rules, loaded): part and footprint names, folders and default parameters; None keeps ecadlib's own.
     root overrides the rules' folder root.
-    prior: {name: MPN} of the plan so far (altium_export.prior_names): a released name stays with its part."""
+    prior: {name: MPN} of the plan so far (altium_export.prior_names): a released name stays with its part.
+    made_from: a dict to be filled with {name: the places in `lines` the part was made from}."""
     from . import rules as RU
     models = [models] if isinstance(models, (str, Path)) else list(models or [])
     items, names = [], set()
@@ -378,13 +379,17 @@ def plan(lines, triage=None, models=None, root=None, rules=None, prior=None):
             if row["Part Number"] in names:    # same MPN under two designator classes: one workspace item
                 continue
             names.add(row["Part Number"])
+            if made_from is not None:
+                made_from[row["Part Number"]] = list(df.attrs["made_from"][row["Part Number"]])
             sym = fp = None
             if models:
                 sym, fp = find_model(models, "SchLib", row["Library Ref"]), find_model(models, "PcbLib", row["Footprint Ref"])
             managed = [k for k in row if k not in RESERVED and k not in ("Part Number", "Comment")]
             params = [{"name": k, "value": str(row[k])} for k in managed if str(row[k])]
             have = {p["name"] for p in params}
-            params += [{"name": k, "value": v} for k, v in defaults if k not in have and v]
+            said = df.attrs.get("stated", {}).get(row["Part Number"], [])
+            kept = {k: RU.denied_default(k, v, said) for k, v in defaults if k not in have and v}
+            params += [{"name": k, "value": v} for k, v in defaults if kept.get(k, k) is None]
             items.append({
                 "name": row["Part Number"],
                 "folder": RU.folder_for(cat, rules, root) if rules is not None else f"{root or 'Components'}/{cat}",
@@ -398,6 +403,11 @@ def plan(lines, triage=None, models=None, root=None, rules=None, prior=None):
                 items[-1]["bom_notes"] = list(df.attrs["notes"][row["Part Number"]])
             if df.attrs.get("holds", {}).get(row["Part Number"]):    # lines that disagree on what is built: held
                 items[-1]["bom_holds"] = list(df.attrs["holds"][row["Part Number"]])
+            if df.attrs.get("typed", {}).get(row["Part Number"]):    # words where the part number goes: the release
+                items[-1]["mpn_cell"] = list(df.attrs["typed"][row["Part Number"]])           # check quotes them
+            if notes := [f"default not written: {k} {v!r} ([parameters.defaults]), because {kept[k][:80]!r} names another value"
+                         for k, v in defaults if kept.get(k)]:
+                items[-1].setdefault("bom_notes", []).extend(notes)
             why = df.attrs.get("unstorable", {}).get(row["Part Number"])
             if why:                            # a name Altium can't store: this part is held, the others go on
                 items[-1]["name_problems"] = [why]

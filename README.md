@@ -23,7 +23,7 @@
 
 ecadlib is a librarian for your component library, from the first BOM to the day a part goes obsolete. Give it a BOM
 and it finds every symbol, footprint and 3D model you are missing, draws the ones nobody has from the datasheet, and
-makes them match the rest of your library. **Every part is verified before it is released**: anything that fails a
+makes them match the rest of your library. **Every part is checked before it is released**: anything that fails a
 check, or still needs a person, is held until someone signs it off. The rest goes to **Altium 365**, a database
 library or **KiCad**. After that it keeps the library alive: released parts never change behind your back, and a
 weekly check reports parts going end of life, upstream KiCad changes and drift in your Altium 365 workspace. Free and
@@ -53,9 +53,13 @@ ecadlib makes).
 
 **3. Check every part.** Every pin has a pad, the footprint passes the [rule book](docs/footprint-rulebook.md), the 3D
 height is plausible, the fields are filled in and the files read back. Datasheet reads are cross-checked against a
-second read or the standard package table. A part that fails is held with the reason and the next step in plain words.
-Parts from a source that needs a second look (a datasheet read, an EasyEDA conversion, a pinout from a family table)
-are held until a person releases them. Optional sign-off names who must approve before anything ships.
+second read or the standard package table. A part that fails is held with the reason and the next step in plain words;
+a missing maker, datasheet link or 3D height is only a note, unless you set it to `"hold"` under `[release]`. An
+EasyEDA conversion always waits for a person. So does a datasheet read or a pinout from a family table, unless
+something else agrees with it ([the rule](docs/librarian.md#parts-released-with-no-persons-look)). By default, two
+agreeing reads of one datasheet by your own AI assistant can be enough: the part is released, and its review says that
+no person checked it (`agreeing_reads = "hold"` under `[datasheet]` makes it wait). Optional sign-off names who must
+approve before anything ships.
 
 **4. Release it where you work.** Managed components in your **Altium 365** workspace, a `.DbLib`/`.SVNDbLib` database
 library, plain `.SchLib`/`.PcbLib` files (written in pure Python, or built by Altium itself), an Altium install
@@ -210,15 +214,17 @@ next:
 
 CH340C is held on purpose (the demo has no symbol for it), so you see what a held part looks like. The regulator and
 the MOSFET are held too: their pinouts come from a family table, and makers differ, so a person checks them against
-the datasheet and releases them. `ecadlib ui --workspace ecadlib-demo` opens the result in your browser.
+the datasheet and releases them. The LED (KT-0603R) is held because only the BOM names its package, and the demo runs
+no part search that could confirm it. `ecadlib ui --workspace ecadlib-demo` opens the result in your browser. The
+picture below is from an earlier version, which did not hold the LED.
 
 <p align="center">
-  <img alt="Fill the library: 4 of 7 parts ready; AMS1117-3.3, CH340C and AO3401A held, each with the reason" src="docs/ui-librarian.png" width="100%">
+  <img alt="Fill the library in an earlier version: 4 of 7 parts ready; AMS1117-3.3, CH340C and AO3401A held, each with the reason" src="docs/ui-librarian.png" width="100%">
 </p>
 
 ## From BOM to Altium 365
 
-The whole flow is five commands. The web UI (`ecadlib ui`), the **ecadlib** menu inside Altium and the MCP server run
+The whole flow is five steps. The web UI (`ecadlib ui`), the **ecadlib** menu inside Altium and the MCP server run
 the same steps.
 
 **1. Set up once.** `ecadlib init` asks which tool you use, where your libraries are and which part sources to try,
@@ -294,9 +300,13 @@ along, all free:
   pinout is asked for separately (as pictures of the pages), and the cross-check's second read comes in its own
   folder (answer it fresh, never by copying the first answer).
 
-Even then, a part drawn from a datasheet read is often held for you to compare with the datasheet: a footprint from
-a read is released with no person's look only when an independent source agrees with it. That is on purpose. Check
-every part before you build a board with it, released or not.
+Even then, a part drawn from a datasheet read is often held for you to compare with the datasheet. It is released
+with no person's look only when something else agrees with the read: for the footprint, the standard package table or a
+second read of the same datasheet; for the symbol, the pin table printed in the datasheet or, where it has none, a read
+of the pinout drawing. Two reads by one assistant can share a mistake. When your own assistant made both, the review
+marks the part "released on two agreeing reads by your assistant, not checked by a person", and
+`agreeing_reads = "hold"` under `[datasheet]` makes such parts wait for you instead. Check every part before you build
+a board with it, released or not.
 
 ## After the release: keeping the library current
 
@@ -322,7 +332,7 @@ What has been measured so far:
 | **Real open-source BOMs**, no keys and no AI | 95 of 323 lines ready across 9 BOMs from open-source boards, measured 2026-11-22 on main with PR #284 | A fresh install as a new user, with no API key, no DigiKey / Mouser / Nexar keys and no EasyEDA (the test machine could not reach it). The rest wait for a key, a datasheet read or a person. Version 0.4.0 from PyPI got 0 of 16 ready on the first of those BOMs, where main of the same day got 6. What the test found was fixed in PR #284. |
 | **Public BOMs in bulk**, no keys and no AI | 1,552 BOM files from 1,301 open-source hardware projects on GitHub, 2026-11-22: no crashes (one run stopped on a footprint name, now fixed) | A stress test of BOM reading, not an accuracy number. With fake BOMs in the same formats, it found three ways a part could be built wrong (a resistor value that disagreed with its part number, a chip size read as a value, a part number's size under a footprint name of another size); all three are held now (PR #285). With the KiCad source on 150 of the BOMs, the 68 ready ICs, connectors and switches were checked by hand and none was wrong. |
 | **Real-part scoreboard**, on every pull request | 30 real parts, 2026-12-16: 3 released and right, **0 released wrong**, 15 held although the read was right, 12 not built | Your assistant's real free reads of one 12 December BOM, replayed offline through the checks and the build and scored against KiCad's library. It shows whether a change makes ecadlib better or worse on real reads; 30 parts the code has since been tuned on is a small set, not an accuracy rate. [docs/benchmark.md](docs/benchmark.md#real-part-scoreboard-every-pr-offline-free) |
-| Footprint generator (replay check) | 328 / 331 on every pull request | Given a correct package description, the generator draws the right pads. It does not test datasheet reading. |
+| Footprint generator (replay check) | 328 / 331 on every pull request | Not reads: made-up answers that are right by design. For 122 of the 331 parts the generator draws the pads from the package's dimensions; for the other 209 it is given KiCad's own list of pads, so those only show that a list is carried over right. It does not test datasheet reading. |
 | Altium Designer 26 | Tried | The generated libraries, the ecadlib menu and parts released to Altium 365. Older Altium versions are untested. |
 | Keeping it current (lifecycle, KiCad upstream, Altium 365 drift, upkeep) | Offline tests; the KiCad upstream check run live | The distributor and Nexar calls are tested against their documented responses, not yet on a real library over months. |
 
@@ -331,7 +341,7 @@ What has been measured so far:
 | When | What |
 |---|---|
 | Next: v0.5.0 (planned for 2026-11-30, not reached yet) | A proven BOM-to-Altium 365 flow: a fresh benchmark on parts the code was not tuned on, a full BOM released to a real workspace and placed in Altium Designer, house style tried on a real company library |
-| v0.6.0, due 2027-01-15 | Easy to adopt: a signed Windows installer and the cost shown before every AI step in Altium, KiCad and the browser |
+| v0.6.0, due 2027-01-15 | Easy to adopt: a signed Windows installer. The cost is shown before every AI step since v0.4.0, but not yet tried in Altium and KiCad |
 | Parked | A library agent that opens review pull requests, and two-way Altium 365 sync (kept on a branch until the core flow is proven) |
 | Out of scope | Assembly output for a fab house, SPICE models, pricing and stock, a hosted service |
 

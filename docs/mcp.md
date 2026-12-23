@@ -109,9 +109,9 @@ replace) or tell you why the part stays held.
 ### Setting it up
 
 The free reads need ecadlib 0.4.2 or newer (`pip install -U ecadlib`, or the Windows installer on the GitHub
-release); 0.4.1 does not have these three tools. A `.mcpb` extension built from this repository carries ecadlib with
-it. Then add the server to your
-assistant with the setup page's Add to Claude Desktop / Claude Code / Codex (see "Installing it in one click"), or
+release); 0.4.1 does not have these three tools. If `ecadlib --version` still says 0.4.1 after that, 0.4.2 is not on
+PyPI yet: install it from GitHub as in the [README](../README.md#install). A `.mcpb` extension built from this
+repository carries ecadlib with it. Then add the server to your assistant with the setup page's Add to Claude Desktop / Claude Code / Codex (see "Installing it in one click"), or
 by hand as in the sections below. No API key goes anywhere in the setup: leave
 `ANTHROPIC_API_KEY` unset, and even when it is set, these three tools never use it.
 
@@ -522,7 +522,9 @@ it. If releases must be a person's, do not give the agent a shell on the account
 names and defaults (not of a required parameter), supplier slots, the assembly / 3D body / silkscreen / designator
 layers (overlay or mechanical layers only), footprint density and `[style] apply`. A changed BOM column map
 (`[bom.columns]`) decides which cell is the part number, so it is saved only after your yes on the page, which shows the
-old and the new columns. A release gate may be made stricter. Everything else (model prices
+old and the new columns. The same goes for a value written into every new part (`[parameters.defaults]`, which could put
+one voltage on every capacitor) and for the fields a part must have (`[parameters] required`): one question for all of
+them. A release gate may be made stricter. Everything else (model prices
 and profiles, the datasheet checks and folder, sources, providers, where requests and keys go,
 spending limits) is refused: edit `ecadlib.toml` yourself, or use the rules page.
 

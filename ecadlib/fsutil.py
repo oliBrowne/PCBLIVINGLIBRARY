@@ -8,22 +8,27 @@ On Windows a rename over a file that another process has open (the web UI readin
 search indexer) fails with PermissionError for as long as it is open, where the old in-place write worked: replace()
 retries for a few seconds before giving up."""
 import contextlib, json, os, re, threading, time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 
 class StateError(ValueError):
-    """One of ecadlib's own record files holds whole JSON of the wrong shape (null, a list, a part's record that is a
-    number: a hand edit or another file saved over it). Said in plain words, exit 2 (cliutil.friendly), as a file
-    that is not JSON at all is."""
+    """One of ecadlib's own record files is cut short, empty or no JSON, or holds whole JSON of the wrong shape (null, a
+    list, a part's record that is a number: a hand edit or another file saved over it). Said in plain words, exit 2
+    (cliutil.friendly)."""
     plain_error = True
     hint = "restore the file from a backup or version control (it is written by ecadlib, not by hand)"
 
 
 def read_state(path, what, each=None, keys=None):
-    """A record file's JSON object. StateError when it is not an object; each: every value must be an object too
-    (a record per part); keys: {key: type} of the fields that, when there, must be of that type. A file that is not
-    JSON raises json.JSONDecodeError as before."""
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    """A record file's JSON object. StateError when it is not an object or not JSON (cut short, empty); each: every
+    value must be an object too (a record per part); keys: {key: type} of the fields that, when there, must be of that
+    type."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+        data = json.loads(text)
+    except ValueError as e:                          # (UnicodeDecodeError too: zero bytes or another file over it)
+        why = "is empty" if isinstance(e, json.JSONDecodeError) and not text.strip() else "is cut short or damaged"
+        raise StateError(f"{path}: {what} {why}, so it cannot be read") from e
     kind = lambda v: {dict: "object", list: "list", str: "text", type(None): "null"}.get(type(v), type(v).__name__)
     if not isinstance(data, dict):
         raise StateError(f"{path}: not {what} (expected a JSON object, got a JSON {kind(data)})")
@@ -37,15 +42,16 @@ def read_state(path, what, each=None, keys=None):
     return data
 
 
-def read_record(path, what, each=None, keys=None):
-    """read_state for a record that is not the file a command was given: one cut short or damaged is a StateError that
-    names it, not "not valid JSON ... is this the right file? plan.json" (X10)."""
+def build_record(folder):
+    """librarian_state.json of a library folder: {part: its last build}; {} when there is none. StateError names the
+    file and both ways out."""
+    f = Path(folder) / "librarian_state.json"
     try:
-        return read_state(path, what, each, keys)
-    except StateError:
-        raise
-    except ValueError as e:
-        raise StateError(f"{path}: {what} cannot be read, it is cut short or damaged ({e})") from e
+        return read_state(f, "the librarian's build record", each=True) if f.exists() else {}
+    except StateError as e:
+        raise StateError(f"{e}. Restore the file from a backup or version control, or delete it and run the BOM again "
+                         "(released parts stay as they are; what you picked for an unreleased part has to be picked "
+                         "again)") from e
 
 
 def report_file(stem, ext):
@@ -208,11 +214,15 @@ def read_ini_text(path):
         return data.decode("latin-1"), "latin-1"      # any byte, written back unchanged
 
 
-def network_path(p):
+def network_path(p, base=""):
     """Whether p names another computer's share (\\\\host\\share, //host/share, file://host/...). Only looked at, never
-    opened: on Windows even asking whether such a file exists offers this person's sign-in to that computer."""
-    s = str(p).strip()
-    return bool(re.match(r"[\\/]{2}|[\\/]\?\?[\\/]|file:[\\/]{2}[^\\/]|file:[\\/]{4}", s, re.I))
+    opened: on Windows even asking whether such a file exists offers this person's sign-in to that computer, so a project
+    somebody else made must not choose it (audit 2026-12-21, SEC-7). Not the share that project was itself opened from
+    (base: the folder the file naming p is in, absolute)."""
+    s = str(p or "").strip()
+    share = PureWindowsPath(s).drive.casefold()
+    return bool(re.match(r"[\\/]{2}|[\\/]\?\?[\\/]|file:[\\/]{2}[^\\/]|file:[\\/]{4}", s, re.I)) and \
+        not (share and share == PureWindowsPath(str(base)).drive.casefold())
 
 
 _HELD = threading.local()                # plan.lock folders this thread holds (plan_lock is re-entrant per thread)

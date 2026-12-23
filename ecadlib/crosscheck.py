@@ -2075,6 +2075,9 @@ def second_read(reader, job, first, first_pins, model, own_only=False, scope="re
     rec.update(got, pages=note, via=via)
     if instr:
         rec["embedded_instructions"] = instr[:5]
+    doubts = _doubts(msg, job["part"])
+    if doubts:                                        # (DS4: "value from memory", "for a different part": no number
+        rec["doubts"] = doubts                        # differs, so nothing else sees it: datasheet.Reader._result)
     if not pads and first.get("land_pads") and [d["field"] for d in rec["disagreed"]] == ["package_type"]:
         # only the package type's word differs, on a read built from the maker's whole land: the land drawing's pads
         # decide whether the word builds anything (ASE-16.000MHZ: qfn against custom), so they are asked for
@@ -2086,6 +2089,13 @@ def second_read(reader, job, first, first_pins, model, own_only=False, scope="re
     if rec.get("status") == "disagreed":
         keep_disagreed(reader, job, key, scope)
     return rec
+
+
+def _doubts(msg, part):
+    """What a second read's answer says against itself (ds_route.read_doubts): its notes, if it has any, and unresolved."""
+    from . import datasheet as D, ds_route as DR
+    ext = json.loads(D.message_text(msg))             # (parse() has read it: an answer of the wrong shape is refused there)
+    return DR.read_doubts(ext.get("notes") or [], (ext.get("package") or {}).get("unresolved"), part)
 
 
 def _text_of(msg):
@@ -2177,6 +2187,8 @@ def land_printed(job, res):
         rec["not_compared"] = ["land"]
         if v.get("contradicts"):                      # the drawing's own numbers are not the read's
             rec["contradicts"] = True
+            if v.get("only"):                         # ... and there is no other drawing the read may have followed
+                rec["land_off"] = v["why"]
     return rec
 
 
@@ -2247,7 +2259,8 @@ def bridge_possible(reader, job, res):
         return False
     try:                                              # (an edit that changes nothing is none: librarian.put_datasheet)
         from . import fp_edit as FE
-        if FE.apply(FE.for_part(FE.load(reader.out), job.get("name"), job.get("part")), res)[1]:
+        edit = FE.for_part(FE.load(reader.out), job.get("name"), job.get("part"))
+        if not FE.other_read(edit, res) and FE.apply(edit, res)[1]:
             return False
     except Exception:                                 # noqa: BLE001 -- no edits to read: none saved
         pass
@@ -2396,6 +2409,8 @@ def run(reader, job, res, model):
                 possible and not dip and first.get("package_type") in SPANNED and first.get("lead_span") is None:
             out["status"] = status = "self-checked"
         if doubt and status in ("agreed", "self-checked"):   # (none when a table entry the BOM names agreed)
+            if status == "agreed":                    # what the record says but for this (librarian.package_asked_once)
+                out["but_for_package"] = {"status": status}
             out["status"], out["package_doubt"] = "self-checked", doubt
             status = "self-checked"
         return out, status, pads_unchecked
@@ -2418,6 +2433,8 @@ def run(reader, job, res, model):
         finally:
             for c in mine:
                 c["same_pages"] = ASSISTANT_SAME
+        if alt.get("but_for_package") and not alt.get("uncompared") and not alt.get("unresolved"):
+            out["but_for_package"] = {"agreeing_reads": AGREEING_READS}
         # a number left open (blank in the read, or given by one read only) is one of the read's own pads': "agreed" says
         # that a checked standard land may be built in their place, as for any other second source. The two reads then
         # release that land, never the read's own pads (reads_open: built_from_read), and only when both gave the sizes

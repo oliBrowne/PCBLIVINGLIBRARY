@@ -39,10 +39,11 @@ def test_the_all_extra_installs_every_optional_package_doctor_checks():
 
 def test_help_marks_where_to_start():
     doc = cli.__doc__
-    start, rest = doc.index("Start here:"), doc.index("Every other command:")
-    assert start < rest
-    first = re.findall(r"^    ecadlib ([a-z0-9-]+)", doc[start:rest], re.M)
-    assert first == ["setup", "start", "demo", "init", "keys", "nexar"], first
+    # (audit 2026-12-21, U20: 51 commands stood in one list in no order, and none under "Start here" took a parts list)
+    groups = [(g.split(":\n")[0], re.findall(r"^    ecadlib ([a-z0-9-]+)", g, re.M)) for g in doc.split("\n\n") if "\n    ecadlib " in g]
+    assert groups[0] == ("Start here", ["setup", "start", "demo", "init", "keys"]), groups[0]
+    assert groups[1][0] == "From a parts list to a library" and groups[1][1][0] == "librarian", groups[1]
+    assert max(len(cmds) for _, cmds in groups) <= 12, groups
     listed = re.findall(r"^    ecadlib ([a-z0-9-]+)", doc, re.M)
     assert len(listed) == len(set(listed))                              # each command once
 

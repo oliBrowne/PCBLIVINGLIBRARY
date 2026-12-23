@@ -11,7 +11,7 @@ terminal.
 * [Using ecadlib](using-ecadlib.md): the local web UI, the MCP server and the command line.
 * [Using ecadlib from an AI agent (MCP)](mcp.md): setup for Claude, Codex, Grok and other clients.
 * [Command line, setup and integrations](command-line.md): first run, `doctor`, `status`, `--json`, the installer,
-  stored keys, notifications and plugins.
+  stored keys and plugins.
 
 ## From BOM to released library
 

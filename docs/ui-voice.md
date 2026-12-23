@@ -35,7 +35,7 @@ dialog and tool result follows these rules. The sentences for held parts and err
 | result `allowed` | **released anyway** | A person released it despite a held reason; recorded with their name. |
 
 Actions use the same words in every front end: **Pick…** (a symbol or footprint candidate), **Release anyway**,
-**Hold again**, **Approve**, **Reject**, **Open datasheet**.
+**Hold it again**, **Approve**, **Reject**, **Open datasheet**.
 
 ## Glossary
 

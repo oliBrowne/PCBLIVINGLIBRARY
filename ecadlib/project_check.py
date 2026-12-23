@@ -27,7 +27,7 @@ the ledger when both are recorded there.
 `scan` records in an ecadlib library's usage index (library.usage.json) which of its parts a project or BOM uses, at
 which revision, so a held change says "used in 3 projects"."""
 import argparse, json, os, re, shutil, sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from . import change_diff as CD, change_gate as CG, fingerprint as FP, sexpr
 from .bom_inputs import _load_sch
@@ -72,9 +72,14 @@ def sheet_files(root):
             sub = props.get("Sheetfile") or props.get("Sheet file")
             if not sub:
                 continue
+            from .altium_project import _find_file
+            from .fsutil import network_path
+            if network_path(sub, f.parent.absolute()):
+                raise ProjectError(f"{f.name}: sub-sheet {sub!r} is on a network path, which a schematic may not choose: "
+                                   f"not opened; copy it next to {f.name} and set the sheet's file to "
+                                   f"{PureWindowsPath(sub).name!r}")
             target = f.parent / sub
             if not target.is_file():           # drawn on Windows / macOS: the case may differ (as bom_inputs reads it)
-                from .altium_project import _find_file
                 target = _find_file(f.parent, sub) or target
             if target.is_file():
                 todo.append(target)

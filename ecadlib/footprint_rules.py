@@ -89,18 +89,26 @@ MODEL_SUFFIXES = re.compile(r"(_ThermalVias\d*|_ThermalVia|_HandSolder(ing)?|_Pa
                             r"_Mask[\d.x]+mm|_TopVias|_ViaInPad|_Hand_Soldering|_CircularHoles|_LongPads|"
                             r"_SMDSolder|_Drill[\d.]+mm|_[MNL])$")
 # the words of a terminal's name that say which end it is: (the positive end?, how it says so)
-END_WORDS = {**dict.fromkeys(("a", "anode"), (True, "anode")), **dict.fromkeys(("k", "c", "cathode", "kathode", "cath"), (False, "anode")),
+END_WORDS = {**dict.fromkeys(("a", "an", "anode"), (True, "anode")),
+             **dict.fromkeys(("k", "c", "cat", "kat", "cath", "kath", "catode", "katode", "cathode", "kathode"), (False, "anode")),
              **dict.fromkeys(("+", "pos", "positive", "plus"), (True, "sign")),
              **dict.fromkeys(("-", "neg", "negative", "minus"), (False, "sign")), "p": (True, "letter"), "n": (False, "letter")}
 END_FILLER = {"led", "diode", "zener", "schottky", "pin", "pad", "terminal", "lead", "side", "electrode", "mark", "marked", "band", "ve"}
-# KiCad's libraries and names whose pad 1 is the cathode (the marked end), and those whose pad 1 is +
+# the names that say nothing beside a named pin ("", "~", its number, "NC", and the "?" a SchLib stores for a printed minus)
+NO_NAME = re.compile(r"[\s~?]*|\d+|n\.?c\.?", re.I)
+# KiCad's libraries and names whose pad 1 is the cathode (the marked end), and those whose pad 1 is +. A C_Elec_ can prints
+# no +, but its outline has the can's two cut corners at pad 1, where every CP_Elec_ has them and the +
 CATHODE_LAND = re.compile(r"^(?:(?:Diode|LED)_\w+:.|(?:[^:]*:)?(?:D|LED)_)")
 LED_LAND = re.compile(r"^(?:[^:]*:)?LED_")
-PLUS_LAND = re.compile(r"^(?:Capacitor_Tantalum_\w+:.|(?:[^:]*:)?CP_)")
+PLUS_LAND = re.compile(r"^(?:Capacitor_Tantalum_\w+:.|(?:[^:]*:)?(?:CP|C_Elec)_)")
 # KiCad's battery and buzzer lands: every one that prints a + but one (MagneticBuzzer_StarMicronics_HMB-06_HMB-12, at pad
 # 2) prints it at pad 1, and KiCad's own symbols (Device:Battery_Cell, Battery, Buzzer) have + on pin 1. The land's own
 # mark is asked first (plus_pad)
 POWER_LAND = re.compile(r"^(?:(?:Battery|Buzzer_Beeper):.|(?:[^:]*:)?(?:Battery(?:Holder|Clip)?|(?:Magnetic)?Buzzer)_)")
+# KiCad libraries whose pads carry the package's or the connector's own lead numbers: no end to choose, no mark needed.
+# Not the two-lead TO-220 / TO-247 (diodes): many sheets letter those leads K and A and number none, and KiCad's land
+# marks no end
+NUMBERED_LEADS = re.compile(r"(?!Package_TO_SOT_THT:TO-2\d\dF?-2_)(?:Package_|Connector|TerminalBlock)")
 # a pin named after the wire on it, which says + or - on a battery, a buzzer or a capacitor only (V+ is a zener's cathode)
 RAIL = r"(?:V|B|BAT|BATT|BATTERY|VBAT|VBATT|CELL)"
 RAIL_END = re.compile(rf"(?:{RAIL}\s*([+-])|([+-])\s*{RAIL}|(VBATT?|VCC|VDD)|(GND|GROUND|VSS))", re.I)
@@ -108,7 +116,7 @@ DRAWN = re.compile(r"\bIPC-7351B density-")                    # the tags of a l
 DIODE_SAID = re.compile(r"\b(?:leds?|diodes?|zener|schottky|rectifiers?|tvs|photodiodes?|ireds?|vcsels?|rect|"
                         r"(?:ir|infra-?red)[ -]emitters?|emitters?[ -](?:ir|infra-?red)|(?:transient|tvs|surge|esd)[ -]suppressors?)\b", re.I)
 CAP_SAID = re.compile(r"\b(?:caps?|capacitors?|tantalum|electrolytic|supercap\w*|ultracap\w*|edlc)\b", re.I)
-UNMARKED = "nothing on the footprint shows which end is which"
+UNMARKED = "nothing says which end of this footprint pad 1 is"
 
 
 def _f(v):
@@ -1024,8 +1032,8 @@ def _pin_map(symbol_pins):
     return {str(k): "" for k in symbol_pins}
 
 
-def connect_rules(s, symbol_pins, add, land=None, device=None):
-    """Symbol pins vs pads (rules connect and pinmap). land, device: as check takes them."""
+def connect_rules(s, symbol_pins, add, land=None, device=None, source=None):
+    """Symbol pins vs pads (rules connect and pinmap). land, device, source: as check takes them."""
     pins = _pin_map(symbol_pins)
     pads = {p["num"] for p in s["copper"] if p["num"]}
     mount = set(s["mount"])
@@ -1044,9 +1052,14 @@ def connect_rules(s, symbol_pins, add, land=None, device=None):
     if ep_extra:
         add("error", "connect", f"exposed pad {', '.join(ep_extra)} has no symbol pin: it would float. It is the part's "
                                 "heat path and usually its ground return (datasheet; Bogatin: every return path engineered)")
-    if _plus_rules(s, pins, add, land or s["name"]):
+    fp_src = str((source or {}).get("footprint") or "")
+    if land is None and fp_src.startswith(("kicad:", "standard:")):
+        land = fp_src.split(":", 1)[1]
+    two = {n: v for n, v in pins.items() if n not in s["ep_nums"]}
+    two = two if len(two) == 2 else pins
+    if _mark_rules(s, two, add, land or s["name"], device) or _plus_rules(s, pins, add, land or s["name"]):
         return
-    _pinmap_rules(s, {n: v for n, v in pins.items() if n not in s["ep_nums"]}, add, land or s["name"], device)
+    _pinmap_rules(s, two, add, land or s["name"], device, source)
 
 
 def terminal(name):
@@ -1092,19 +1105,115 @@ def rail_end(name):
     return None if not m else (m.group(1) or m.group(2)) == "+" or bool(m.group(3))
 
 
-def plus_pad(s):
-    """The number of the pad a land prints its '+' at (a text on silkscreen or fab): the mark nearest to a pad, when it is
-    clearly nearer to that pad than to one of another number (a two-cell holder prints one a cell); '' for none."""
+def _loose_end(name):
+    """terminal, and for a name it gives up on the sign it starts or ends with ('C+', '+ (A gate)'), else its first word
+    ('KA', 'K@1', 'Cathode ring')."""
+    end, t = terminal(name), re.sub(r"[\u2212\u2013\uff0d]", "-", str(name or "")).replace("\uff0b", "+").strip("()[] ")
+    if end or NO_NAME.fullmatch(t):
+        return end
+    word = re.match(r"[\W_]*([a-z]+)", t, re.I)
+    word = END_WORDS.get({"ka": "k"}.get(word.group(1).lower(), word.group(1).lower())) if word else None
+    sign = next((c for c in (t[0], t[-1]) if c in "+-"), "")
+    return (sign == "+", "sign") if sign and (not word or word[0] != (sign == "+")) else word
+
+
+def _plus_end(pins, land, device):
+    """positive_pin for the check of a land: the wires' names too (rail_end), the names terminal gives up on
+    (_loose_end), and one named end beside a pin with no name ('A' / ''), but not a bare C, N or P. A guess is enough to
+    ask a person, never to release. How it is said: "rail" for the wires of a diode: V+ is a zener's cathode and another
+    diode's anode."""
+    polar, wires = positive_pin(pins), {rail_end(v): n for n, v in pins.items()}
+    wired = set(wires) == {True, False}
+    if polar or wired and (device != "diode" or LED_LAND.match(land)):
+        return polar or (wires[True], "sign")
+    ends = {n: _loose_end(v) for n, v in pins.items()}
+    (n1, a), (n2, b) = ends.items()
+    for n, end, other in ((n1, a, n2), (n2, b, n1)):
+        if end and NO_NAME.fullmatch(pins[other].strip()) and pins[n].strip().lower() not in ("c", "n", "p"):
+            return n if end[0] else other, end[1]
+    if not a or not b or a[0] == b[0]:
+        return None
+    return n1 if a[0] else n2, "rail" if wired else min(a[1], b[1], key=("anode", "sign", "letter").index)
+
+
+def _marks(s, signs):
+    """[(distance, pad number, text)], nearest first, of the texts of `signs` a land prints at its pads on silkscreen or
+    fab: each given to the pad it is clearly nearer to than to one of another number (a two-cell holder prints a + a
+    cell)."""
     pads = [p for p in s["copper"] if p["num"] and p["num"] not in s["mount"]]
-    best = None
+    out = []
     for text, layer, (x, y) in s["marks"]:
-        if text.strip() != "+" or layer not in ("F.SilkS", "F.Fab"):
+        if text.strip() not in signs or not layer.endswith((".SilkS", ".Fab")):
             continue
         near = sorted((math.hypot(p["x"] - x, p["y"] - y), p["num"]) for p in pads)
         other = [d for d, n in near if n != near[0][1]]
-        if other and 1.5 * near[0][0] <= other[0] and (best is None or near[0][0] < best[0]):
-            best = near[0]
-    return best[1] if best else ""
+        if other and 1.5 * near[0][0] <= other[0]:
+            out.append((*near[0], text.strip()))
+    return sorted(out)
+
+
+def plus_pad(s):
+    """The number of the pad a land prints its '+' at: the mark nearest to a pad; '' for none."""
+    return next((n for _, n, _ in _marks(s, ("+",))), "")
+
+
+def cathode_pad(s):
+    """The number of the pad a diode's land draws its cathode mark at, on silkscreen or else on fab, or None: a bar (a line
+    across the land, or a band) that stands at one end only, the diode's own triangle between the pads (its tip is the
+    cathode), or a small triangle beside one pad. A drawing alike at both ends, or one that says both, marks nothing."""
+    ends = {}
+    for p in s["signal"]:
+        if p not in s["vias"]:
+            ends.setdefault(p["num"], []).append(p)
+    if len(ends) != 2:
+        return None
+    (n1, a), (n2, b) = sorted(ends.items(), key=lambda e: _natural(e[0]))
+    (x1, y1), (x2, y2) = ((sum(p["x"] for p in g) / len(g), sum(p["y"] for p in g) / len(g)) for g in (a, b))
+    d = math.hypot(x2 - x1, y2 - y1)
+    if d < 0.2:
+        return None
+    ux, uy, cx, cy = (x2 - x1) / d, (y2 - y1) / d, (x1 + x2) / 2, (y1 + y2) / 2
+    turn = lambda x, y: ((x - cx) * ux + (y - cy) * uy, (y - cy) * ux - (x - cx) * uy)         # along the land, across it
+    wide = min(p["w"] * abs(uy) + p["h"] * abs(ux) for p in a + b)
+    straight = [n for n in s["tree"] if not isinstance(n, list) or n[0] not in ("fp_circle", "fp_arc")]
+    for layer in ("F.SilkS", "F.Fab"):
+        segs, polys = FC._graphics(straight, layer)
+        lines = [(turn(*g[:2]), turn(*g[2:4])) for g in segs]
+        said, inner = set(), []
+        for pts, _ in polys:
+            pts = [turn(*q) for q in dict.fromkeys(pts)]
+            t = sum(q[0] for q in pts) / len(pts)
+            if len(pts) == 3 and abs(t) > d / 3:
+                said.add(t > 0)
+                inner.append((min(q[0] for q in pts), max(q[0] for q in pts)))
+        slant = [g for g in lines if min(abs(g[0][0] - g[1][0]), abs(g[0][1] - g[1][1])) > 0.05]
+        for i, g in enumerate(slant):
+            for h in slant[i + 1:]:
+                for tip, f1 in (g, g[::-1]):
+                    f2 = next((h[1 - k] for k in (0, 1) if math.dist(tip, h[k]) < 0.05), None)
+                    if f2 and abs(f1[0] - f2[0]) < 0.1 and (f1[1] - tip[1]) * (f2[1] - tip[1]) < 0 and \
+                            abs(tip[0]) < d / 2 and abs(f1[0]) < d / 2 and abs(tip[1]) < wide / 4:
+                        said.add(tip[0] > f1[0])
+                        inner.append(tuple(sorted((tip[0], f1[0]))))
+        bars = [(g[0][0] + g[1][0]) / 2 for g in lines if abs(g[0][1] - g[1][1]) >= max(wide / 2, 0.2)
+                and abs(g[0][0] - g[1][0]) <= abs(g[0][1] - g[1][1]) / 10 and g[0][1] * g[1][1] < 0]       # (across the axis)
+        bars = [t for t in bars if abs(t) > d / 20 and not any(lo - 0.1 <= t <= hi + 0.1 for lo, hi in inner)]
+        right = sum(t > 0 for t in bars)
+        if right * 2 != len(bars):
+            said.add(right * 2 > len(bars))
+        if said:
+            return None if len(said) == 2 else n2 if said.pop() else n1
+    return None
+
+
+def direction_unread(text, pins, land, device):
+    """True when a two-pin symbol of the person's own names its ends (A and K, + and -) and their own footprint shows
+    neither end in a way read here, by its name, a printed letter or sign, or a diode's drawn mark (cathode_pad)."""
+    s, pins = survey(text), {str(n): str(v or "") for n, v in pins.items()}
+    polar = _plus_end(pins, land, device) if len(pins) == 2 and device else None
+    return bool(polar) and polar[1] != "rail" and not (
+        CATHODE_LAND.match(land) or PLUS_LAND.match(land) or any(n in pins for _, n, _ in _marks(s, ("+", "-", "A", "K")))
+        or device == "diode" and cathode_pad(s))
 
 
 def polar_device(*texts):
@@ -1112,6 +1221,25 @@ def polar_device(*texts):
     t = " ".join(str(x or "") for x in texts).replace("_", " ")
     diode, cap = bool(DIODE_SAID.search(t)), bool(CAP_SAID.search(t))
     return None if diode == cap else "diode" if diode else "capacitor"
+
+
+def _mark_rules(s, pins, add, land, device):
+    """A two-pin symbol's ends against the marks (+, -, A, K) a land prints at its pads (KiCad's XT60 has a - at pad 1
+    and a + at pad 2). Not for a land whose name says which end pad 1 is. -> True when the land prints one: settled."""
+    if len(pins) != 2 or CATHODE_LAND.match(land) or PLUS_LAND.match(land):
+        return False
+    polar, printed = _plus_end(pins, land, device), {}
+    for _, n, t in _marks(s, ("+", "-", "A", "K")):
+        if n in pins and n not in printed and (t in ("+", "A")) not in printed.values():
+            printed[n] = t in ("+", "A")
+    if not polar or not printed:
+        return False
+    wrong = next((n for n in pins if printed.get(n, n == polar[0]) != (n == polar[0])), None)
+    if wrong:
+        add("error", "pinmap", f"the symbol calls pin {wrong} {pins[wrong].strip() or '(no name)'} but the footprint "
+                               f"prints the other end's mark ({'+ or A' if printed[wrong] else '- or K'}) at pad {wrong}: "
+                               "the part would be placed backwards")
+    return True
 
 
 def _plus_rules(s, pins, add, land):
@@ -1123,8 +1251,9 @@ def _plus_rules(s, pins, add, land):
     power, mark = bool(POWER_LAND.match(land)), plus_pad(s)
     if not power and (not mark or len(pins) != 2):
         return False
-    ends = {n: rail_end(v) for n, v in pins.items()}
-    at = mark or "1"
+    ends, at = {n: rail_end(v) for n, v in pins.items()}, mark or "1"
+    if len(pins) == 2 and (polar := _plus_end(pins, land, None)):       # ('?' beside a '+' is the - end)
+        ends = {n: n == polar[0] for n in pins}
     if at in ends and (ends[at] is False or ends[at] is None and True in ends.values() and False in ends.values()):
         said = f"prints its + at pad {at}" if mark else "has its + on pad 1, as KiCad's battery and buzzer lands do"
         add("error", "pinmap", f"the symbol does not put + on pin {at} but this footprint {said}: the part would be "
@@ -1132,16 +1261,15 @@ def _plus_rules(s, pins, add, land):
     return True
 
 
-def _pinmap_rules(s, pins, add, land, device):
+def _pinmap_rules(s, pins, add, land, device, source=None):
     """The symbol's anode / + against the end the land marks. KiCad's diode and LED lands have the cathode on pad 1, its
     CP_ lands the +; a land ecadlib drew marks pad 1 (footprint_gen) when the read said polarized and marks nothing
-    otherwise. land: the land's own name ('Diode_SMD:D_SOD-123'), which a part's copy no longer carries."""
+    otherwise. land: the land's own name ('Diode_SMD:D_SOD-123'), which a part's copy no longer carries: it goes into the
+    library under the BOM's text ("SMA (DO-214AC)") or the part number, and that name alone let a reversed diode through
+    (audit 2026-12-21 U1). source: see check; with it, a land that is known for no end must have a mark ecadlib drew."""
     if len(pins) != 2 or "1" not in pins:
         return
-    first, polar = terminal(pins["1"]), positive_pin(pins)
-    if not polar and (device != "diode" or LED_LAND.match(land)):   # (V+ is an LED's anode, but a zener's cathode)
-        ends = {rail_end(v): n for n, v in pins.items()}
-        polar = (ends[True], "sign") if set(ends) == {True, False} else None
+    first, polar = terminal(pins["1"]), _plus_end(pins, land, device)
     if PLUS_LAND.match(land):
         if polar and polar[0] != "1" or first and not first[0] and pins["1"].strip().lower() != "c" or \
                 not first and rail_end(pins["1"]) is False:
@@ -1150,6 +1278,11 @@ def _pinmap_rules(s, pins, add, land, device):
         return
     if not polar:
         return
+    says = "the symbol calls " + " and ".join(f"pin {n} {v.strip() or '(no name)'}" for n, v in sorted(pins.items()))
+    if polar[1] == "rail":
+        add("error", "pinmap", f"{says}, which does not say which end of a diode each is (V+ is a zener's cathode and "
+                               "another diode's anode): the part could be placed backwards")
+        return
     plus_first = polar[0] == "1"
     if CATHODE_LAND.match(land):
         if plus_first:
@@ -1157,17 +1290,32 @@ def _pinmap_rules(s, pins, add, land, device):
                                    "put the cathode on pad 1 (the marked end): the part would be placed backwards")
         return
     tags = str((sexpr.first(s["tree"], "tags") or [None, ""])[1])
+    words, drawn = tags.split(), bool(DRAWN.search(tags))
     unmarked = all(_sym(*FC._graphics(s["tree"], layer)) for layer in ("F.SilkS", "F.Fab"))
-    if not DRAWN.search(tags):                                    # a library's or a person's own land: its mark may be a text
-        if unmarked and (polar[1] == "anode" or polar[1] == "letter" and device == "diode"):   # or on another layer
-            add("error", "polarity", f"{UNMARKED}: no mark on silkscreen or fab for the symbol's cathode")
+    two_term = drawn and (words[0] in ("chip", "molded") or (words[0] == "gullwing" and len(s["signal"]) == 2))
+    letter = polar[1] == "letter" and device != "diode"           # (P and N of a diode are its anode and cathode)
+    # two halves drawn for one another: KiCad's symbol and the land it names, one EasyEDA component, a person's library
+    sym, fp = (str((source or {}).get(h) or "") for h in ("symbol", "footprint"))
+    kicad = sym.startswith("kicad:") and bool(source.get("pair")) and fp == f"kicad:{source['pair']}"
+    own = sym.startswith("local:") and fp.startswith("local:")
+    pair = kicad or sym == fp and sym.startswith("easyeda:") or own
+    if own and (device == "diode" or polar[1] == "anode") and cathode_pad(s) == polar[0]:
+        add("error", "pinmap", f"{says}, but your own footprint draws the cathode's mark (a bar or a triangle) at pad "
+                               f"{polar[0]}: the part would be placed backwards")
         return
-    if polar[1] == "letter" and device != "diode":                # (P and N of a diode are its anode and cathode)
+    numbered = fp.startswith(("kicad:", "standard:")) and NUMBERED_LEADS.match(fp.split(":", 1)[1])
+    # the mark at pad 1 is a cathode's or a +: on a land from a pad table it answers only names that say anode or cathode,
+    # or + and - on a part known for a diode or a capacitor
+    marked = "polarized" in words and not (drawn and words[0] in ("custom", "connector") and polar[1] != "anode" and (letter or not device))
+    if source and not pair and not numbered and not marked or \
+            drawn and not letter and (unmarked or two_term and "polarized" not in words):
+        add("error", "pinmap", f"{says}, but {UNMARKED} (no polarity mark, and no KiCad diode, LED or polarized-capacitor "
+                               "land): the part could be placed backwards")
+    elif not drawn and unmarked and not kicad and not letter and polar[1] != "sign":
+        # a library's or a person's own land: its mark may be a text or on another layer
+        add("error", "polarity", f"{UNMARKED}: no mark on silkscreen or fab for the symbol's cathode")
+    elif letter or not drawn and "polarized" not in words:
         return
-    words = tags.split()
-    two_term = words[0] in ("chip", "molded") or (words[0] == "gullwing" and len(s["signal"]) == 2)
-    if unmarked or two_term and "polarized" not in words:
-        add("error", "pinmap", f"{UNMARKED}, but the symbol's pins have a polarity: the part could be placed backwards")
     elif device == "capacitor":
         if not plus_first:
             add("error", "pinmap", "the symbol puts - on pin 1 but this footprint marks pad 1, which is the + end of a "
@@ -1179,11 +1327,13 @@ def _pinmap_rules(s, pins, add, land, device):
 
 
 # ------------------------------------------------------------------ driver
-def check(text, filename=None, symbol_pins=None, require_model=False, geometry=True, land=None,
-          device=None):
+def check(text, filename=None, symbol_pins=None, require_model=False, geometry=True, land=None, device=None,
+          source=None):
     """footprint_check (geometry) + the rule book. -> [(level, rule, message)].
     land: the library land this file is a renamed copy of ('Diode_SMD:D_SOD-123'); device: polar_device's word for the
-    part. Both only for the polarity rule (pinmap)."""
+    part; source: the plan item's {"symbol", "footprint"}, where each half came from ("kicad:Diode_SMD:D_SMA", which is
+    the land too), and "pair": the land KiCad's own symbol for the part names. None: not known, so only the footprint's
+    name and marks are read. All three only for the polarity rule (pinmap)."""
     issues = list(FC.check(text)) if geometry else []
     add = lambda lvl, rule, msg: issues.append((lvl, rule, msg))
     tree = sexpr.parse(text)
@@ -1204,7 +1354,7 @@ def check(text, filename=None, symbol_pins=None, require_model=False, geometry=T
     _polarity_rules(tree, s, claim, add)
     _graphics_rules(tree, add)
     if symbol_pins is not None:
-        connect_rules(s, symbol_pins, add, land, device)
+        connect_rules(s, symbol_pins, add, land, device, source)
     return issues
 
 
