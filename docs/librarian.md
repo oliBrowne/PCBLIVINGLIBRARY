@@ -160,7 +160,9 @@ pad_drawing_check = "auto"  # "auto" (default) | "off"
 ```
 
 - It is one more request for each part it applies to, with up to 5 page pictures. It is cached, and it counts against `max_cost_usd`. A part
-  that something else already holds is not asked about. A saved look counts without a key too.
+  that something else already holds is not asked about. KiCad's footprints come last, after every part has been read, and
+  use what the cap has left: past it they are released with the warning. The price shown before the reads counts one look
+  for each part to read. A saved look counts without a key too.
 - Pads built from a read need a drawing that is surely this part's. The part is held when a page draws two packages, when
   the drawing does not say whose it is, when the maker's package drawing contradicts the maker's land, or when a printed
   number of the land was too hard to read. It is also held when pads with length and width swapped would fit as well.
@@ -352,7 +354,7 @@ this. When a BGA read names fewer than half its balls, ecadlib looks for the fil
 - A part makes 12 downloads at most for its pin-out file (product pages, document pages and files together), each of
   16 MB at most (a longer one is cut off there and refused; a product page 8 MB). The product pages leave half of them
   for the links kept from before and the search's links. A download way (`[datasheet] download`: browser headers,
-  curl_cffi, the browser) that gets past a bot check gives the file, read to 16 MB at most as ecadlib's own request
+  curl_cffi) that gets past a bot check gives the file, read to 16 MB at most as ecadlib's own request
   is. The datasheet's own link is never downloaded as a pin-out file. A short message a site serves at a file's link (a rate-limit notice, JSON, XML, a script) is never
   taken for the file; a UTF-16 text file (Excel's "Unicode Text") is read.
 - A file gives pins only when all of this holds: the table's own heading (its title, its PDF page's first lines, its

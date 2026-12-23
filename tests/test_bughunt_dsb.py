@@ -236,10 +236,10 @@ def test_ds46_ask_above_zero_always_asks():
     from ecadlib import ai_cost as AC
     est = {"rows": [{"part": "P", "model": "claude-opus-5-5", "input_tokens": 1000}], "mode": "synchronous",
            "usd": 0.05, "usd_max": 0.4, "models": {"claude-opus-5-5": 1}}
-    rules = {"datasheet": {"ask_above_usd": 0, "cross_check": "off"}}
+    rules = {"datasheet": {"ask_above_usd": 0, "cross_check": "off", "pad_drawing_check": "off"}}
     assert AC.quote(est, rules)["over_limit"] is True
-    assert AC.quote(est, {"datasheet": {"ask_above_usd": 1.0, "cross_check": "off"}})["over_limit"] is False
-    assert AC.quote(est, {"datasheet": {"max_cost_usd": 0, "ask_above_usd": 1.0, "cross_check": "off"}})["over_limit"] is False
+    assert AC.quote(est, {"datasheet": {"ask_above_usd": 1.0, "cross_check": "off", "pad_drawing_check": "off"}})["over_limit"] is False
+    assert AC.quote(est, {"datasheet": {"max_cost_usd": 0, "ask_above_usd": 1.0, "cross_check": "off", "pad_drawing_check": "off"}})["over_limit"] is False
 
 
 def test_ds65_nan_price_rejected_and_unknown():
