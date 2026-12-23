@@ -130,10 +130,11 @@ def made_by(maker, named):
     return not maker or any(same_maker(named, m) for m in (maker, *_ALSO.get(maker, ())))
 
 
-def letters_of(code):
-    """The maker whose own form these letters have, whoever drew the symbol: onsemi's LT1G, Diodes' SE-7, Nexperia's GW; '' when they
-    do not say (PW is TI's and Nexperia's)."""
-    return next((maker for maker, form in _OWN_FORM if re.fullmatch(form, code)), "")
+def letters_of(number, code):
+    """The maker whose letters these are, whoever drew the symbol: onsemi's LT1G, Diodes' SE-7 and Nexperia's GW have a form of their
+    own, and SN74 and CD74 are TI's numbers; '' when neither says it (PW is TI's and Nexperia's)."""
+    own = next((maker for maker, form in _OWN_FORM if re.fullmatch(form, code)), "")
+    return own or ("Texas Instruments" if re.match(r"SN\d|CD74", number) else "")
 
 
 def package_code(maker, name, code, land):

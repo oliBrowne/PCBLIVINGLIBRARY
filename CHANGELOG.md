@@ -85,6 +85,13 @@ a minor release may change command-line options and file formats.
   in several voltages): those are held as before, the last two with a clearer reason. `[bom.columns] mpn = "Value"` reads
   connectors from that column too, and it stays the Value. A part you released before stays as you released it, unless
   another column of its line gives a longer or another number.
+- **The letters a maker puts after a chip's name are read by that maker's own table.** `AP2112K-3.3TRG1`, `W25Q128JVSIQ`,
+  `ATmega328P-AU` and `SN65HVD230DR` waited for a look, because KiCad draws the chip without the letters that order it on a
+  reel, lead-free, for a temperature, with more flash or in one of its packages. Such a part now comes out ready when the
+  letters are on the list for its maker (`ecadlib/order_codes.py`, each row read in the maker's ordering table). Letters on
+  no list still wait (`AP7361C-12ER`, whose pins stand the other way round; `ESP32-S3-WROOM-1-N16R8`), and so does a line
+  that says anything of the part that is not known of it: `5 Volt` beside a 3.3 V part, "dual", another maker. Every line of
+  the part is asked, on every run.
 - A line whose other cells name another part than its number is held, whether the number was typed or read: a P-channel
   transistor's symbol on a 2N7002, a DigiKey code of an SS8550 beside an SS8050, `5V` in the description of an
   AMS1117-3.3, a coil described with another value than its number's code, a 2N7002 described as `BSS138` or a CH340G as

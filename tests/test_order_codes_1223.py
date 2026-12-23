@@ -201,7 +201,7 @@ def _foot(name, pins=8, pitch=0.5, span=3.0, wide=0.8):
 
 
 SMALL = {"Package_TO_SOT_SMD:SOT-353_SC-70-5": (5, 0.65, 1.9), "Package_SO:VSSOP-8_2.3x2mm_P0.5mm": (8, 0.5, 3.0),
-         "Package_SO:SSOP-8_2.95x2.8mm_P0.65mm": (8, 0.65, 3.8)}
+         "Package_SO:SSOP-8_2.95x2.8mm_P0.65mm": (8, 0.65, 3.8), "Package_SO:SOIC-14_3.9x8.7mm_P1.27mm": (14, 1.27, 5.0)}
 OPS = "SOIC*3.9x4.9mm*P1.27mm* DIP*W7.62mm*"
 
 
@@ -300,6 +300,16 @@ def test_a_gate_with_another_makers_letters_takes_their_land(tmp_path):
             ("U1,1,X,,,74LVC1G07SE-7,,", dict(gate, name="74LVC1G07", pins=5)), ('U1,1,X,,,"74LVC1G17GW,125",,', dict(gate, name="74LVC1G17", pins=5)),
             ("U1,1,X,,,SN74LVC2G08DCUR,,", dict(gate, name="74LVC2G08")), ("U1,1,X,,,74LVC2G08DCTR,,", dict(gate, name="74LVC2G08"))))):
         assert status == "ready" and item["source"]["footprint"].endswith(":" + land), (line, why, item["source"])
+
+
+@lite
+def test_an_sn74_number_has_tis_letters_whoever_drew_kicads_symbol(tmp_path):
+    """KiCad's 74HCT04 links Nexperia's sheet; SN74HCT04DR is TI's all the same (SN74LS.. onsemi's too, with the same D and N)."""
+    gate = dict(land="", datasheet="https://assets.nexperia.com/documents/data-sheet/x.pdf", lib="74xx", name="74HCT04", pins=14)
+    cases = (("U1,1,X,,,SN74HCT04DR,,", True), ("U1,1,X,SOIC-14,TI,SN74HCT04D,,", True), ("U1,1,X,TSSOP-14,,SN74HCT04DR,,", False),
+             ("U1,1,X,,Nexperia,SN74HCT04DR,,", False), ("U1,1,X,,,74HCT04DR,,", False))
+    for (line, free), (_, status, why, item) in zip(cases, _each(tmp_path, [(line, gate) for line, _ in cases])):
+        assert (status == "ready") == free, (line, why, item["source"])
 
 
 if __name__ == "__main__":

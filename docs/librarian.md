@@ -566,6 +566,9 @@ A source independent of the guess is, for each kind of guess:
 * **KiCad symbol matched by name + an ordering suffix**, and **a family-table pinout** (SOT-23 regulators, transistors):
   the part search's case for this exact MPN must name the symbol's own land, and the datasheet's pin table must agree as
   above.
+  Letters on the maker's list in `ecadlib/order_codes.py` need neither: they order the same chip (a reel, lead-free, a
+  temperature, more flash) or name the package KiCad draws. Then nothing on the line may say more of the part than KiCad,
+  the part number and the part search do (a voltage, a memory's size, how many are in it, another maker).
 * **KiCad footprint picked by name** (named after the MPN or its series): released when a datasheet read gave the
   maker's own land and it is the same land (every pad within 0.15 mm; the whole footprint may be turned, never mirrored).
 

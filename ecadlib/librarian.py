@@ -4676,7 +4676,7 @@ class Run:
         maker, says = OC.same_part(head, code) or ("", "")
         if not says:
             named = next((m for m in (ln.get("manufacturer"), row.get("src_manufacturer")) if RC._filled(m)), "")
-            maker = OC.letters_of(code) or (named if gate else "") or st.get("sym_maker") or ""
+            maker = OC.letters_of(norm_mpn(mpn), code) or (named if gate else "") or st.get("sym_maker") or ""
             if wild or not gate and not P.same_maker(maker, st.get("sym_maker") or ""):
                 return False
             if not land:
