@@ -247,7 +247,7 @@ CODES = {
                                                "Compare the footprint with the datasheet and release the part "
                                                "yourself, or fix the BOM line.",
                                                [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
-                                                r"\(its (?P<said>.+?); land built: \S+\) and "
+                                                r"\(its (?P<said>.+?); land built: .+?\) and "
                                                 r"(?P<why>a do-not-populate line is not looked up in any part search|"
                                                 r"the part search lists this number under several makers, so no listing "
                                                 r"is this part's|the part search's listing does not name this package "
@@ -259,6 +259,22 @@ CODES = {
                                       "yourself.",
                                       [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
                                        r"\(its (?P<said>.+?); land built: "]),
+    "librarian.package_not_plain": ("The part search's listing of {mpn} says {said}, but the footprint built ({land}) "
+                                    "is the plain one.",
+                                    "Compare the footprint with the datasheet, then pick the right one or release the "
+                                    "part yourself.",
+                                    [r"^(?:verify: )?package: the part search's listing of (?P<mpn>.+?) says (?P<said>.+?) "
+                                     r"\(.+\), which is not the land built \((?P<land>\S+)\):"]),
+    "librarian.kicad_land_waits": ("KiCad's footprint {land} waits to be compared with the maker's drawing.",
+                                   "Let your assistant answer the drawing request, then run again.",
+                                   [r"^(?:verify: )?footprint: KiCad's (?P<land>\S+) is not yet compared with the maker's "
+                                    r"drawing: "]),
+    "librarian.kicad_land_differs": ("KiCad's footprint {land} does not fit the maker's drawing: {why}.",
+                                     "Compare its pads with the datasheet's package drawing. Release it if they fit, or "
+                                     "pick another footprint.",
+                                     [r"^(?:verify: )?footprint: KiCad's (?P<land>\S+) (?:does not fit the maker's drawing"
+                                      r"(?: \(datasheet page \d+\))?|could not be compared with the maker's drawing): "
+                                      r"(?P<why>.+)$"]),
     "librarian.land_kind_clash": ("The part is filed under {cat}, but its footprint {land} is another kind's land.",
                                   "Check which part the BOM line is, then fix its value, description or footprint.",
                                   [r"^(?:verify: )?footprint: the part is filed under (?P<cat>\w+) but the land built "
@@ -296,7 +312,7 @@ CODES = {
                                   [r"^(?:verify: )?footprint: the datasheet prints the holes but no pad size, so the "
                                    r"pads were sized by KiCad's connector rule"]),
     "datasheet.tht_copper_unread": ("The datasheet prints the hole but no pad size for {pads}. KiCad's connector rule "
-                                    "(the hole plus 0.5 mm of copper) is KiCad's own land only for a pin header's pins, "
+                                    "(the hole plus 0.5 mm of copper) is used only where every pin has one printed hole size, "
                                     "so these pads would be a guess.",
                                     "Draw the pads from the maker's recommended land, or pick a footprint.",
                                     [r"^(?:verify: )?(?:no )?footprint: the datasheet prints the hole but no pad size "
@@ -331,6 +347,12 @@ CODES = {
     "librarian.sensor_kind": ("It is not clear whether this is a thermistor or a varistor: {detail}.",
                               "Check which part it is in the datasheet, then fix the BOM line's description or part number.",
                               [r"^(?:verify: )?part kind: (?P<detail>.+?): check which part it is"]),
+    # a two-pin polarized part: which end is which (footprint_rules.positive_pin, librarian.polarity_unmarked)
+    "footprint.polarity": ("The polarity of this part is not safe: {detail}.",
+                           "Compare the anode / cathode (+ / -) pins and the footprint's polarity mark with the datasheet, "
+                           "then fix the symbol or the footprint.",
+                           [r"^footprint: pinmap: (?P<detail>.+)", r"^footprint: polarity: (?P<detail>.+)",
+                            r"^(?:verify: )?polarity: (?P<detail>.+)"]),
     "footprint.other": ("The footprint check found a problem: {detail}.",
                         "Compare the footprint with the datasheet, then fix it or release anyway.",
                         [r"^footprint: (?P<detail>.+)"]),
@@ -516,6 +538,17 @@ CODES = {
                               "it was left out of the symbol, as KiCad's symbol does.",
                               "Check in the datasheet that pin {pin} is a cut lead and not connected.",
                               [r"symbol: pin (?P<pin>\S+) \(N\.C\., the cut lead\) left out"]),
+    "datasheet.fuse_symbol": ("The datasheet numbers no pins for this fuse, so the generic {sym} symbol was used. A fuse has "
+                              "no polarity, so pins 1 and 2 on the land's two separate pads are right either way round. The "
+                              "BOM's designator and the part search's description both call the part a fuse.",
+                              "Check the part is a plain two-terminal fuse (not a holder, a clip or a part with a third "
+                              "terminal).",
+                              [r"symbol: the generic (?P<sym>Fuse|Polyfuse) symbol \(the datasheet numbers no pins"]),
+    "datasheet.fuse_pads_numbered": ("The datasheet numbers neither pad of this two-pad fuse, so they were numbered 1 and 2. A "
+                                     "fuse has no polarity, so either way round is the same part. The BOM's designator and "
+                                     "the part search's description both call the part a fuse.",
+                                     "Check the part is a plain two-terminal fuse.",
+                                     [r"pad numbers: the drawing numbers neither pad of this two-pad part"]),
     "symbol.unknown_pin_type": ("The datasheet gives pin types ecadlib does not know ({pins}), so those pins were drawn as "
                                 "passive, which KiCad's ERC and Altium's checks treat as anything goes.",
                                 "Set each listed pin's electrical type in the symbol (input, output, power ...) from the datasheet.",
@@ -567,6 +600,17 @@ CODES = {
     "librarian.symbol_match": ("The symbol {sym} was matched by {how}.",
                                "Check its pin names and numbers against the datasheet, then release it anyway if they match.",
                                [r"^(?:verify: )?symbol (?P<sym>\S+) matched by (?P<how>.+)"]),
+    "librarian.symbol_pins": ("KiCad's symbol {sym} does not match the maker's pin table on page {page} of the datasheet: "
+                              "{pins}.",
+                              "Open that page. If the datasheet is right, pick another symbol or have the datasheet reader "
+                              "draw one; if the symbol is right, release it anyway.",
+                              [r"^(?:verify: )?symbol (?P<sym>\S+) differs from the maker's pin table \(page (?P<page>\d+) of "
+                               r".*?\): (?P<pins>pin .+): check the pins against the datasheet"]),
+    "librarian.symbol_hidden": ("KiCad's symbol {sym} hides {pins} as not connected, but the name says it is a real "
+                                "input/output pin, so it could not be wired.",
+                                "Check the pin in the datasheet's pin table, then pick another symbol, or release it "
+                                "anyway if you do not need that pin.",
+                                [r"^(?:verify: )?symbol (?P<sym>\S+) hides (?P<pins>pin .+) as not connected, though its name"]),
     "librarian.variant_alternate": ("{mpn} is a variant's alternate part and has the base part's footprint {fp}.",
                                     "Check that {mpn} comes in that package, or give the alternate its own footprint.",
                                     [r"^(?:verify: )?variant alternate part (?P<mpn>\S+): footprint (?P<fp>\S+) is the "

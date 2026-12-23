@@ -24,7 +24,22 @@ def test_kicads_plain_dip_lands_are_built_as_kicad_draws_them():
 def test_only_kicads_300_and_600_mil_dips_and_never_in_the_table_identify_searches():
     assert SP.dip_entry("DIP-40_W25.4mm") is None and SP.dip_entry("DIP-7_W7.62mm") is None
     assert SP.dip_entry("DIP-2_W7.62mm") is None and SP.dip_entry("DIP-40_W15.24mm_LongPads") is None
-    assert not any(n.startswith("DIP-") for n in SP.packages())
+    # the standard table holds KiCad's plain DIP lands under their full names (the rows given: a BOM's KiCad name, a
+    # part search's case '16-DIP (0.300", 7.62mm)'), but identify never searches them (review 2026-12-09, F1): a read's
+    # sizes or a bare "DIP-40" (KiCad has DIP-40_W15.24mm and DIP-40_W25.4mm) name no DIP land
+    assert not any("DIP" in n.upper() for _, n in SP._generic())
+    mm = lambda v: {"min": v, "nom": v, "max": v}
+    dip8 = dict(pin_count=8, pitch=mm(2.54), body_length=mm(9.27), body_width=mm(6.35), lead_span=mm(7.62))
+    for kind in ("tht", "dip", "custom", "gullwing", None):
+        for name in ("DIP-8_W7.62mm", "PDIP-8", "DIP-8", None):
+            got = SP.identify(dict(dip8, package_type=kind, name=name))[0]
+            assert not str(got or "").upper().startswith(("DIP", "PDIP")), (kind, name, got)
+    got = SP.identify(dict(NO_DRAWING, body_width=mm(13.97), body_length=mm(52.58), pitch=mm(2.54)))[0]
+    assert not str(got or "").upper().startswith("DIP"), got
+    for text in ("DIP-40", "PDIP-8", "DIP8", "8-DIP", "40-DIP", "CDIP-20", "DIP-40 (600 mil)", "DIP-8 300mil",
+                 "DIP-8_W7.62mm_LongPads", "DIP-40_W25.4mm"):
+        assert SP.footprint_for([text])[0] is None, text
+    assert SP.footprint_for(["Package_DIP:DIP-8_W7.62mm"])[0] == "DIP-8_W7.62mm"    # KiCad's own name gives the rows
 
 
 def test_the_16550_read_gets_the_600_mil_land():
@@ -198,3 +213,15 @@ def test_the_cross_check_knows_the_rescue_as_the_librarian_does(tmp_path):
     assert CC.held_anyway(Rd(TI_TABLE), job, res)
     with_body = dict(res, spec=dict(NO_DRAWING, body_width={"nom": 13.97}, body_length={"nom": 52.58}))
     assert CC.held_anyway(Rd(TI_TABLE), job, with_body) is None
+
+
+def test_review_1209_the_dip_land_marks_pin_1_as_kicads_own_file_does():
+    # kicad-footprints f8440fa: the generator draws a DIP's pad 1 roundrect, 0.25 mm corners on the 1.6 mm pad (rratio
+    # 0.15625; the table's rows, which the rescue now builds too); the hand-drawn DIP-32_W7.62mm, which the table does
+    # not hold, keeps a square pad 1 (dip_entry)
+    import re
+    for name in ("DIP-40_W15.24mm", "DIP-8_W7.62mm", "DIP-4_W7.62mm"):
+        pad1 = re.search(r'\(pad "1" thru_hole (\w+) \(at 0 0\) \(size 1\.6 1\.6\) \(drill 0\.8\)[^\n]*', SP.build(name)[0])
+        assert pad1 and pad1.group(1) == "roundrect" and "roundrect_rratio 0.156" in pad1.group(0), (name, pad1)
+        assert SP.build(name)[0].count("thru_hole circle") == int(name[4:6].strip("_")) - 1, name
+    assert "DIP-32_W7.62mm" not in SP.packages() and '(pad "1" thru_hole rect' in SP.build("DIP-32_W7.62mm")[0]

@@ -60,7 +60,11 @@ UNFIXABLE = ("files",)                         # rules --allow cannot override
 def chip_size_problem(item):
     """R-BF-1: the built chip land's size vs the size the MPN encodes (stdparts.mpn_size) -> a message, or None.
     The land is the one the footprint source names (standard / kicad / local: ...R_0402_1005Metric); a land read from
-    the part's own datasheet or EasyEDA page has no size in its name and is not compared."""
+    the part's own datasheet or EasyEDA page has no size in its name and is not compared, but for a fuse's land read
+    from its datasheet with the generic two-pin symbol in place of a pin list (librarian.two_pad_symbol): nothing but
+    the read and the PDF's own printed land numbers stands behind it, so a size or a leaded mount its part number
+    encodes holds it, as it cannot be compared (review 2026-12-07: 0468003.NR, a 1206, and MF-R300, a radial PTC,
+    were released on a read's land of another size or mount)."""
     from . import stdparts as SP
     par = {p.get("name"): p.get("value", "") for p in item.get("parameters") or [] if isinstance(p, dict)}
     mpn = str(par.get("Manufacturer Part Number") or "")
@@ -70,6 +74,15 @@ def chip_size_problem(item):
         return None
     from .legacy_store import item_origin               # an older ecadlib's shared-store record: the land it was made from
     src = item_origin(item, "footprint")
+    sym = item_origin(item, "symbol")
+    if src.split(":")[0] == "datasheet" and sym in ("standard:Fuse", "standard:Polyfuse"):
+        if tht:
+            return (f"mount: MPN {mpn} is a through-hole (leaded) part but its footprint was built from the datasheet read "
+                    f"as two SMD pads (with the generic {sym.split(':')[-1]} symbol): the read and the part number "
+                    "disagree; check the datasheet and the BOM line")
+        return (f"chip size: MPN {mpn} is a {size} {kind or 'part'} but its footprint was built from the datasheet read "
+                f"(with the generic {sym.split(':')[-1]} symbol), which names no size to compare it with: check the land "
+                f"against a {size} before releasing the part")
     if src.split(":")[0] in ("datasheet", "easyeda", "store"):   # the part's own land: a URL / an LCSC number, no size
         return None
     fp = item.get("footprint") or {}
@@ -358,7 +371,8 @@ DOUBTS = (("symbol", "kicad:", re.compile(r"symbol (\S+) matched by .*check")),
           ("symbol", "standard:", re.compile(r"symbol pinout (\S+) from the .+ family table")),
           # librarian.package_unconfirmed: the land the BOM named, built with nothing else to confirm it (its source
           # whole, so the note goes once a person picks another footprint)
-          ("footprint", "", re.compile(r"package: only this BOM says which package .+? has \(its .+; land built: (\S+)\) ")))
+          ("footprint", "", re.compile(r"package: only this BOM says which package .+? has \(its .+; land built: (.+?)\) and ")),
+          ("footprint", "", re.compile(r"package: the part search's listing of .+? says .+, which is not the land built \((\S+)\):")))
 
 
 def _doubt(note):
@@ -580,6 +594,9 @@ def _check_item(item, base=".", rules=None):
     sym_f, fp_f = _path(base, item["symbol"].get("file")), _path(base, item["footprint"].get("file"))
     syms = fps = None
     pin_names = {}
+    lc = (item.get("librarian") or {}).get("land_check") or {}
+    if isinstance(lc, dict) and lc.get("result") == "not compared":   # kicad_land_check: said, not a hold
+        warns.append(str(lc.get("why")))
     for kind, f, reader in (("symbol", sym_f, AL.read_schlib), ("footprint", fp_f, AL.read_pcblib)):
         lib_review = [str(r) for r in (item.get("librarian") or {}).get("review") or []]
         pads_why = [r for r in lib_review if r.startswith("datasheet pad table: ")]
@@ -726,7 +743,10 @@ def _check_item(item, base=".", rules=None):
             (add("footprint", f"{rule}: {msg}") if hard else warns.append(f"{lvl} {rule}: {msg}"))
         if kmod and text is not None:          # the rule book (footprint_rules): naming, layers, type, pin map ...
             try:
-                book = FR.check(text, filename=kmod.name, symbol_pins=pin_names if syms else None, geometry=False)
+                # the part's copy of a library land carries the part's name: the land's own name says its convention
+                ref = src.split(":", 1)[1] if src.startswith(("kicad:", "standard:")) else None
+                book = FR.check(text, filename=kmod.name, symbol_pins=pin_names if syms else None, geometry=False, land=ref,
+                                device=FR.polar_device(item.get("description"), item.get("folder")))
             except Exception as e:             # a rule-book crash must not hide the other rules, nor pass the part
                 book = []
                 add("files", unchecked(f"the footprint rule book ({kmod.name})", e))
@@ -735,7 +755,8 @@ def _check_item(item, base=".", rules=None):
                     continue                   # the pins rule above already compares the Altium symbol and footprint
                 if fps and msg.startswith("in the Altium export"):
                     continue                   # the PcbLib itself is checked below
-                hard = lvl == "error" and (rule == "pinmap" or (not kicad_lib and rule in FR.RELEASE_HOLDS))
+                hard = lvl == "error" and (rule == "pinmap" or (not kicad_lib and rule in FR.RELEASE_HOLDS) or
+                                           (msg.startswith(FR.UNMARKED) and not src.startswith("local:")))
                 (add("footprint", f"{rule}: {msg}") if hard else warns.append(f"{lvl} {rule}: {msg}"))
     if not kmod and fps:
         mf, mw = _pcblib_minimal(fps[0], pin_names, RU.layer_id(rules["layers"]["courtyard"]), pin1)
