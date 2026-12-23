@@ -3156,8 +3156,8 @@ def maker_clash(ln, row):
 
 def order_code_clash(st, ln, row):
     """'maker: ...' or 'part kind: ...' when its maker's letters after KiCad's name said what the part is (Run.order_code_agrees)
-    and a line says anything of it that is not known: another maker, '5 Volt', 'dual' (order_codes.unknown_words). Nobody has
-    looked at such a part, so every line is asked, and asked again of a finished one."""
+    and a line contradicts that: another maker, '5 Volt', 'dual' (order_codes.unknown_words). Nobody has looked at such a part,
+    so each of its lines is asked, and asked again of a finished one."""
     from . import order_codes as OC
     from .bom_triage import admin_header, other_cells
     by, row = st.get("order_code") or {}, row or {}
@@ -9203,11 +9203,12 @@ def built_from(st):
                                                  *((k, line.get(k)) for k in ("description", "manufacturer") if line)]}
 
 
-BUILD_REV = 8              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
+BUILD_REV = 9              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
 #                            4: EasyEDA asked last, so a part held on EasyEDA is built again from the other sources;
 #                            5: EasyEDA's land refused for a lead a held read lists, and asked after a batch read;
 #                            6: a choke or array has its own symbol file, not the one plain parts share;
-#                            8: curved, cut and slanted KiCad pads, copper round unplated holes and paste on plated ones, for Altium)
+#                            8: curved, cut and slanted KiCad pads, copper round unplated holes and paste on plated ones, for Altium;
+#                            9: a maker's ordering letters after KiCad's name read from its list, so such a part is no longer held)
 
 
 def _built_now(st, rules):
@@ -9964,6 +9965,9 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
                 st = r.resolve(it, ln, row, keeps[it["name"]])
             if (no := KL.earlier_no(state.get(it["name"]))) and not st.get("land_check"):   # (its look comes after the reads)
                 st["land_before"], noes[it["name"]] = no, state[it["name"]]
+            letters = (state.get(it["name"]) or {}).get("order_code") or {}
+            if not st.get("symbol") and letters.get("mpn") == _par(it).get("Manufacturer Part Number"):      # (KiCad out of reach: the released
+                st["order_code"] = letters                                       # part is still asked by them: change_gate._words_fit)
             st["key"], st["skipped"] = fpr, False
             LK.stamp_state(st, rec.take(it["name"]), rules)
             st["build_rev"], st["searched"] = BUILD_REV, _searched(row)

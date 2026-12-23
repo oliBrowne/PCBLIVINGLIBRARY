@@ -180,6 +180,21 @@ FLASH = "Memory Flash ; 128Mbit / 16MiB Serial Flash Memory, Standard/Dual/Quad 
 LDO = "Regulator Linear ; 600mA low dropout linear regulator, with enable pin, 3.8V-6V input voltage range, 3.3V fixed positive output, SOT-23-5 ; AP2112K-3.3TRG1"
 OPAMP = "Amplifier Operational ; Dual Low-Noise JFET-Input Operational Amplifiers, DIP-8/SOIC-8 ; dual opamp ; TL072CDR"
 FET = "Transistor FET ; 0.115A Id, 60V Vds, N-Channel MOSFET, SOT-23 ; N-Channel Switching MOSFET ; 2N7002-7-F"
+CAN = "Interface CAN LIN ; CAN Bus Transceivers, 3.3V, 1Mbps, Low-Power capabilities, SOIC-8 ; can transeiver ti low-power ; SN65HVD230DR"
+CAN5 = "Interface CAN LIN ; High-Speed CAN Transceiver, separate VIO, silent mode, SOIC-8 ; High-Speed CAN Transceiver ; TJA1051T/3/1J ; TJA1051T/3"
+BUCK = "Regulator Switching ; 3A Step-Down Converter with DCS-Control, Adjustable Output Voltage, 3-17V Input Voltage, QFN-16 ; step-down dcdc ; TPS62130ARGTR"
+DIODE = "Diode ; 75V 0.15A Fast Switching Diode, SOD-123 ; diode ; 1N4148W-7-F ; 1N4148W"
+DIODES = "Diode ; BAV99 High-speed switching diodes, SOT-23 ; diode ; BAV99-7-F ; BAV99"
+DARLINGTONS = "Transistor Array ; High Voltage, High Current Darlington Transistor Arrays, SOIC16/SOIC16W/DIP16/TSSOP16 ; darlington transistor array ; ULN2003ADR"
+BLE = "MCU Nordic ; Multiprotocol BLE/ANT/2.4 GHz/802.15.4 Cortex-M4F SoC, AQFN-73 ; nRF52 BLE ; NRF52840-QIAA-R ; NRF52840"
+TVS = "Diode ; ESD Protection Diode, SOD-523 ; esd tvs unidirectional diode ; ESD5Z5.0T1G ; ESD5Z5.0"
+OPTO = "Isolator ; DC Optocoupler, Vce 80V, CTR 50-100%, SOP4 ; NPN DC Optocoupler ; TLP293(TPL,E ; TLP293"
+SDRAM = "Memory RAM ; 256M – (16M x 16 bit) Synchronous DRAM (SDRAM), TSOP-II-54 ; SDRAM PC133 256Mb 16Mbx16 MEMORY ; MT48LC16M16A2P-75"
+DDR3 = "Memory RAM ; 4Gb 256Mx16 DDR3L-1866 SDRAM, FBGA-96 ; 4Gb DDR3L ; MT41K256M16TW-107:P"
+ADC = "Analog ADC ; A/D Converter, 12-Bit, 4-Channel, SPI Interface, 2.7V-5.5V ; 12bit ADC Reference Single Supply SPI 4ch ; MCP3204-CI/SL"
+USB = "Interface USB ; Full/Low Speed, iCoupler USB Digital Isolator, 2.5kV protection ; usb isolation ; ADUM3160BRWZ-RL"
+GATE = "74xGxx ; Single AND Gate, Low-Voltage CMOS ; Single Gate AND LVC CMOS ; SN74LVC1G08DBVR"
+AVR = "MCU Microchip ATmega ; 20MHz, 32kB Flash, 2kB SRAM, 1kB EEPROM, TQFP-32 ; AVR 8bit Microcontroller MegaAVR ; ATMEGA328P-AU"
 SHIFTER = "Logic LevelTranslator ; Bidirectional  level-shifting voltage translator, TSSOP-20 ; 8-bit ; TXS0108EPWR"
 
 
@@ -194,6 +209,24 @@ def test_a_line_that_says_no_more_than_is_known():
         assert not U(line, facts), (line, U(line, facts))
 
 
+def test_what_real_lists_say_beside_a_number_that_is_right():
+    """44 of the 394 parts of 589 real lists that these letters stand on were held for words, and each number was right: a supply
+    voltage, an isolation, a test condition, a diode's current, a count of reels, a link."""
+    U = OC.unknown_words
+    for line, facts in (("SMD IC Logic;Single 2–Input Positive-AND Gate,1.65V to 5.5V;SOT-23-5", GATE), ("rating: 5.5 V tolerant input", GATE), ("3.3V->5V driver SC-74A", GATE),
+                        ("CAN transceiver, 5 V supply, 3.3 V logic, ECU bus", CAN5), ("HS-CAN-Transceiver, VIO 3.3 V; STB haengt an PERI_EN", CAN5),
+                        ("Optoisolator Transistor Output 3750Vrms 1 Channel 4-SO", OPTO), ("USB Digital Isolator 2500Vrms 2 Channel 12Mbps 25kV/µs CMTI 16-SOIC", USB),
+                        ("4-ch 12-bit SAR ADC, SPI, ratiometric to +3V3_H", ADC), ("TPS62130 3.3V Buck", BUCK), ("Switching Diode 75V 300mA (VPP_2V5 drop)", DIODE),
+                        ("1N4148WS Series 2 A 75 V 200 mW", DIODE), ("SMD MOSFET N-CH;60V-2V-2A-82mR", FET), ("40V 300mW 100@10mA,1V 200mA N-Channel", FET.replace("60V", "40V")),
+                        ("100,000 cycles 10uA 120ms@(32KB) 133MHz 2.7V~3.6V 128Mbit 3ms SPI SOIC-8", FLASH), ("SPI flash (262k+ stk Preferred)", FLASH),
+                        ("SPI flash 5K/REEL", FLASH), ("256Mb CMOS DRAM, 16Mb x 16Bit x 4 Banks, 54-Pin TSOP", SDRAM), ("DDR3L SDRAM 4Gb x16 1866 MHz", DDR3),
+                        ("Datasheet: https://shop.example/9V/64Mbit-3832vdc.pdf", LDO), ("TVS DIODE 5VWM 11.6VC SOD523", TVS), ("LDO, 5V in, 3.3V out", LDO),
+                        ("3.8V to 32V input, low Iq synchronous buck", LDO), ("IC REG LINEAR 3.3V 200MA SOT23-3", LDO), ("CAN Bus Transceiver, 3 V to 3.6 V", CAN),
+                        ("DIODE GEN PURP 100V 300MA SOD123", DIODE), ("Drive Voltage (Max Rds On): 5V", FET), ("DIODE ARRAY GP 75V", DIODES), ("dual diode in series", DIODES),
+                        ("Transistor Array 7 NPN Darlington 50V 500mA", DARLINGTONS), ("BLE SoC 1MB flash 256KB RAM", BLE)):
+        assert not U(line, facts), (line, U(line, facts))
+
+
 def test_a_line_that_says_something_else_of_the_part():
     """Lines of the third check of the first version of these lists: each came out ready on the part beside it."""
     U = OC.unknown_words
@@ -205,7 +238,14 @@ def test_a_line_that_says_something_else_of_the_part():
                               ("comparator, dual", OPAMP, "comparator"), ("Dual N-MOSFET", FET, "Dual"), ("2 N-Channel (Dual)", FET, "Dual"),
                               ("P-Channel 60V", FET, "P-channel"), ("PMOS", FET, "P-channel"), ("N/P-CH", FET, "P-channel"), ("NPN", FET, "NPN"),
                               ("100V FET", FET, "100V"), ("Mosfet array", FET, "array"), ("4-bit", SHIFTER, "4-bit"), ("open drain", SHIFTER, "open drain"),
-                              ("24V", None, "24V")):
+                              ("5V", CAN, "5V"), ("P\u2011Channel MOSFET", FET, "P-channel"), ("LDO 5\u00a0V", LDO, "5 V"), ("稳压器 输出5V 2A", LDO, "5V"),
+                              ("Voltage (V): 5", LDO, "5V"), ("Output Voltage: 5.0", LDO, "5.0V"), ("Imax [A]: 4", LDO, "4A"), ("Capacity (Mbit): 64", FLASH, "64Mbit"),
+                              ("TVS DIODE 3.3VWM 14.1VC SOD523", TVS, "3.3VWM"), ("NOR Flash 1024M", FLASH, "1024M"), ("2x N-Channel MOSFET", FET, "2x"),
+                              ("Dual op amp", LDO, "op amp"), ("comparator", LDO, "comparator"), ("LDO voltage regulator 3.3V", CAN, "regulator"),
+                              ("Buck converter", OPAMP, "regulator"), ("Microcontroller", CAN, "microcontroller"), ("Power MOSFET", FLASH, "MOSFET"),
+                              ("CAP CER 10UF X5R 0805", LDO, "capacitor"), ("RES 0.01 OHM 1% 1W 2512", CAN, "resistor"), ("CRYSTAL 16.0000MHZ", AVR, "crystal"),
+                              ("LED GREEN CLEAR 0603", FET, "LED"), ("CONN HEADER VERT 4POS", GATE, "connector"), ("IC GATE NOR 4CH 2-INP", GATE, "4CH"),
+                              ("Single 2-input OR gate", GATE, "OR gate"), ("IC GATE NAND 1CH 2-INP", GATE, "NAND gate"), ("RS-485 transceiver", CAN, "RS-485")):
         assert U(line, facts).lower() == said.lower(), (line, U(line, facts), said)
 
 
@@ -229,9 +269,12 @@ SMALL = {"Package_TO_SOT_SMD:SOT-353_SC-70-5": (5, 0.65, 1.9), "Package_SO:VSSOP
 OPS = "SOIC*3.9x4.9mm*P1.27mm* DIP*W7.62mm*"
 
 
-def _ready(tmp_path, lines, name, pins=8, land=SO8, datasheet=NXP, filters="", lib="Test_Lib", desc="A chip for tests", first=None):
+HEAD = "Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,Description,Voltage\n"
+
+
+def _ready(tmp_path, lines, name, pins=8, land=SO8, datasheet=NXP, filters="", lib="Test_Lib", desc="A chip for tests", first=None, search=None):
     """Lines of a list through the whole librarian, KiCad's symbol `name` with its land drawn -> (status, what held it, the item).
-    first: lines the same folder was run with before."""
+    first: lines the same folder was run with before; search: what the part search answers now {column: text}."""
     text = TL.ksym(name, [str(i) for i in range(1, pins + 1)], footprint=land, datasheet=datasheet, desc=desc)
     if filters:
         text = text.replace('    (property "Description"', f'    (property "ki_fp_filters" "{filters}" (at 0 0 0) (effects (font '
@@ -240,8 +283,9 @@ def _ready(tmp_path, lines, name, pins=8, land=SO8, datasheet=NXP, filters="", l
     with mock.patch.dict(TL.FOOTS, {**lands, "Package_TO_SOT_SMD:SOT-23": SP.build("SOT-23")[0]}):
         http = TL.FakeHTTP(syms={f"{lib}:{name}": text})
     for part in filter(None, (first, lines)):
-        bom = "Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,Description,Voltage\n" + part + "\n"
-        item, = TL.run(tmp_path, http, bom, sources=["kicad"])[0].values()
+        triage = L.T.triage
+        with mock.patch.object(L.T, "triage", lambda *a, **k: [dict(r, **(search or {}) if part is lines else {}) for r in triage(*a, **k)]):
+            item, = TL.run(tmp_path, http, HEAD + part + "\n", sources=["kicad"])[0].values()
     return item["status"], " | ".join(map(str, item.get("hold_reasons") or [])), dict(item, tried=item["librarian"]["tried"])
 
 
@@ -279,13 +323,13 @@ def test_a_symbol_with_no_land_takes_the_one_its_letters_name(tmp_path):
 
 @lite
 def test_a_line_that_names_another_package_maker_or_part_stays_a_look(tmp_path):
-    can, sn = dict(name="TJA1051T-3"), dict(name="SN65HVD230", datasheet=TI, desc="CAN Bus Transceivers, 3.3V, 1Mbps, SOIC-8")
+    can, sn = dict(name="TJA1051T-3", desc="CAN transceiver, 4.5V-5.5V"), dict(name="SN65HVD230", datasheet=TI, desc="CAN Bus Transceivers, 3.3V, 1Mbps, SOIC-8")
     for line, status, why, item in _each(tmp_path, (
             ("U1,1,TJA1051,SOIC-8,Acme Semi,TJA1051T/3/1J,,", can), ("U1,1,TJA1051,HVSON-8,NXP,TJA1051T/3/1J,,", can),
-            ("U1,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1J,CAN 5V,", can), ("U1,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1J,,24V", can),
+            ("U1,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1J,CAN 3.3V,", can), ("U1,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1J,,24V", can),
             ("U1,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1X,,", can), ("U1,1,SN65HVD230,MSOP-8,,SN65HVD230DR,,", sn),
             ("U1,1,SN65HVD230,,Acme Semi,SN65HVD230DR,,", sn), ("U1,1,SN65HVD230,,,SN65HVD230DR,,", dict(sn, datasheet="https://www.st.com/x.pdf")),
-            ("U1,1,SN65HVD230 5V,,,SN65HVD230DR,,", sn), ("U1,1,SN65HVD230,,,SN65HVD230DR,dual CAN transceiver,", sn),
+            ("U1,1,SN65HVD230 5V,,,SN65HVD230DR,,", sn), ("U1,1,SN65HVD230,,,SN65HVD230DR,dual comparator,", sn),
             ("U1,1,SN65HVD230,,,SN65HVD230DGKR,,", sn))):
         assert status == "held", (line, item["tried"])
     status, why, _ = _ready(tmp_path, "U1,1,SN65HVD230,SOIC-8,TI,SN65HVD230DR,CAN 3.3V 1Mbps,3.3V", **sn)
@@ -315,11 +359,11 @@ def test_one_makers_code_says_nothing_on_another_makers_symbol(tmp_path):
 
 @lite
 def test_a_hold_says_what_the_line_says_and_what_is_known_of_the_part(tmp_path):
-    can, amp = dict(name="TJA1051T-3"), dict(name="LM358", land="", datasheet=TI, filters=OPS, desc="Dual Operational Amplifiers")
+    can, amp = dict(name="TJA1051T-3", desc="CAN transceiver, 4.5V-5.5V"), dict(name="LM358", land="", datasheet=TI, filters=OPS, desc="Dual Operational Amplifiers")
     for (_, status, why, _), said, plain in zip(_each(tmp_path, (
-            ("U1,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1J,CAN 5V,", can), ("U1,1,TJA1051,SOIC-8,Acme Semi,TJA1051T/3/1J,,", can),
+            ("U1,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1J,CAN 3.3V,", can), ("U1,1,TJA1051,SOIC-8,Acme Semi,TJA1051T/3/1J,,", can),
             ("U1,1,LM358,DIP-8_W7.62mm,,LM358DR,,", amp))), (
-            "part kind: the BOM line says 5V but the text of KiCad symbol Test_Lib:TJA1051T-3 (TJA1051T/3/1J without '/1J') says nothing of it: ",
+            "part kind: the BOM line says 3.3V but the text of KiCad symbol Test_Lib:TJA1051T-3 (TJA1051T/3/1J without '/1J') says nothing of it: ",
             "maker: the BOM names Acme Semi but the part number TJA1051T/3/1J ends in NXP's letters '/1J': check whose part it is",
             f"footprint: the BOM names DIP-8_W7.62mm but the letters 'DR' in its part number mean {SO8}: check which package"), (
             "says nothing of it", "the part number TJA1051T/3/1J ends in NXP's letters", f"but the letters 'DR' in its part number mean {SO8}.")):
@@ -331,15 +375,38 @@ def test_a_hold_says_what_the_line_says_and_what_is_known_of_the_part(tmp_path):
 @lite
 def test_every_line_of_the_part_is_asked_and_asked_again_later(tmp_path):
     """A part is released on what its lines say then: a second line, or a word put in after the release, is asked too."""
-    can, good = dict(name="TJA1051T-3"), "U1,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1J,CAN transceiver,"
+    can, good = dict(name="TJA1051T-3", desc="CAN transceiver, 4.5V-5.5V"), "U1,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1J,CAN transceiver,"
     for line, status, why, _ in _each(tmp_path, (
-            (f"{good}\nU2,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1J,CAN 5V,", can), (f"{good}\nU2,1,TJA1051,SOIC-8,Acme Semi,TJA1051T/3/1J,CAN,", can))):
+            (f"{good}\nU2,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1J,CAN 3.3V,", can), (f"{good}\nU2,1,TJA1051,SOIC-8,Acme Semi,TJA1051T/3/1J,CAN,", can))):
         assert status == "held" and "U2" in why, (line, why)
-    for i, (after, says) in enumerate(((good, ""), (good.replace("transceiver", "transceiver 5V"), "says 5V"), (good.replace("NXP", "Acme Semi"), "Acme Semi"))):
+    for i, (after, says) in enumerate(((good, ""), (good.replace("transceiver", "transceiver 3.3V"), "says 3.3V"), (good.replace("NXP", "Acme Semi"), "Acme Semi"))):
         d = tmp_path / f"again{i}"
         d.mkdir()
         status, why, _ = _ready(d, after, first=good, **can)
         assert status == ("held" if says else "ready") and says in why, (after, why)
+
+
+@lite
+def test_a_finished_part_is_asked_whatever_was_edited(tmp_path):
+    """The words of a released part count on a later run too: a column nobody reads into the part, a second line, a part search
+    that now knows it from another maker, and a run that cannot reach KiCad's library."""
+    sn = dict(name="SN65HVD230", datasheet=TI, desc="CAN Bus Transceivers, 3.3V, 1Mbps, SOIC-8")
+    good = "U1,1,SN65HVD230,,,SN65HVD230DR,CAN transceiver,"
+    for i, (after, search, says) in enumerate((
+            (good, None, ""), (good + "3.3V", None, ""), (good + "5V", None, "says 5V"), (f"{good}\nU2,1,SN65HVD230,,,SN65HVD230DR,RS-485 5V,", None, "U2"),
+            (good, {"src_mpn": "SN65HVD230DR", "src_manufacturer": "UMW"}, "the part search lists UMW"),
+            (good, {"src_mpn": "SN65HVD230DR", "src_several": "yes"}, "several makers"))):
+        d = tmp_path / f"edit{i}"
+        d.mkdir()
+        status, why, _ = _ready(d, after, first=good, search=search, **sn)
+        assert status == ("held" if says else "ready") and says in why, (after, search, why)
+    d = tmp_path / "offline"
+    d.mkdir()
+    assert _ready(d, good, **sn)[0] == "ready"
+    for line, status in ((good.replace("CAN transceiver", "CAN-Transceiver"), "ready"), (good.replace("transceiver", "transceiver 5V"), "held")):
+        (d / "bom.csv").write_text(HEAD + line + "\n", encoding="utf-8")
+        item, = L.run(d / "bom.csv", [], d / "out", cache=d / "empty", offline=True, sources=["kicad"], log=lambda *a, **k: None)
+        assert item["status"] == status, (line, item["hold_reasons"])
 
 
 @lite

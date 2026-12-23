@@ -5,7 +5,8 @@ and leaves the letters out, so every such line was held "(check the variant)".
 Two lists of what is allowed; letters that are on neither stay a look:
   same_part     KiCad's name holds the package already, and the code after it is on its maker's list
   package_code  the maker's package letters after the name, held against the land KiCad draws for that symbol
-Both only where the line says nothing else about the part than what is known of it (unknown_words).
+Both only for that maker, and unless the line contradicts what is known of the part (unknown_words: an extra caution. The part
+number decides, as it does for a part KiCad has in full; words copied from another row are not always noticed).
 Each row was read in the maker's ordering table. A new one needs that table, and a part that was held for lack of it."""
 import re
 
@@ -179,60 +180,105 @@ def land_of(maker, name, code, lands, leads):
 
 
 # ------------------------------------------------------------------------------------------- what the line says beside the number
-_N = r"(?<![\w.])(?<!\d,)(\d+(?:[.,]\d+)?)"
-_VOLTS = re.compile(rf"(?i){_N}[ -]?(k?)V(?:(\d)(?!\d)|olts?|dc|ac|in|out|dd|cc|io|dss?|gs|ceo?|rms|rwm|r|max|min)?(?![a-z\d]|/[µμu]s)")     # 3.3V, 3V3
-_AMPS = re.compile(rf"(?i){_N}[ -]?(m?)A(?:mps?|mperes?|dc|max)?(?![a-z\d])")
-_BITS = re.compile(_N + r"[ -]?([kKMG])i?[ -]?((?i:bits?|bytes?)|[bB])?(?: ?[x×*] ?(\d{1,2})(?: ?bits?)?)?(?![A-Za-z\d])")   # 128Mb, 16M x 8
+_N = r"(?<![A-Za-z\d_.])(?<!\d,)(\d+(?:[.,]\d+)?)"                                               # (a Chinese word may stand right before it)
+_VOLTS = re.compile(rf"(?i){_N}[ -]?V(?:(\d)(?!\d)|olts?|dc|ac|in|out|dd|cc|io|dss?|gs|ceo?|r?wm|r|max|min)?(?![a-z\d_]|/[µμu]s)")     # 3.3V, 3V3
+_AMPS = re.compile(rf"(?i){_N}[ -]?(m?)A(?:mps?|mperes?|dc|max)?(?![a-z\d_])")
+_BITS = re.compile(_N + r"[ -]?([kKMG])i?[ -]?((?i:bits?|bytes?)|[bB])?(?: ?[x×*] ?(\d{1,2})(?i: ?bits?)?)?(?![A-Za-z\d_+]| ?/ ?(?i:reel|r)\b)")   # 128Mb, 16M x 8
 _WORD_BITS = re.compile(r"(?i)(?<![\w.,])(\d{1,2})[ -]?bits?(?![a-z])")
 _COUNT = re.compile(r"(?i)(?<![\w.,/-])(\d{1,2})[ -]?(?:ch(?:an(?:nels?)?)?s?|circuits?|elements?|gates?|amplifiers?|op-?amps?|outputs?|"
-                    r"[np]-?(?:ch(?:annels?)?|mos(?:fets?)?))(?![a-z])|\b(?:ch(?:annels?)?|circuits?|elements?|outputs?) ?[:=] ?(\d{1,2})(?![\d.])")
+                    r"[np]-?(?:ch(?:annels?)?|mos(?:fets?)?))(?![a-z])|\b(?:ch(?:annels?)?|circuits?|elements?|outputs?) ?[:=] ?(\d{1,2})(?![\d.])"
+                    r"|(?<![\w.])([248])[x×] ?(?=[a-z])")
 _NUMERALS = {"single": 1, "dual": 2, "double": 2, "twin": 2, "triple": 3, "quad": 4, "quadruple": 4, "hex": 6, "octal": 8}
 _NUMERAL = re.compile(rf"(?i)(?<!spi[/ ])\b({'|'.join(_NUMERALS)})\b(?![ -]?(?:suppl|core|ended|cell|chip|source|wire|phase|pole|rail|edge|mode|band|row|flat|"
                       r"in-?line|spi|i/?o|slope|role|side))")                        # (a single supply, a dual core: not how many there are)
-# words that say which of several parts it is; each must be known of the part
-_TELLING = {word: re.compile(rf"(?i)(?<![a-z])(?:{form})(?![a-z])") for word, form in (
-    ("NPN", "npn"), ("PNP", "pnp"), ("N-channel", r"n[ -]?(?:ch(?:an(?:nel)?)?|mos(?:fet)?|fet)"), ("P-channel", r"p[ -]?(?:ch(?:an(?:nel)?)?|mos(?:fet)?|fet)"),
-    ("adjustable", "adj(?:ustable)?|variable"), ("negative", r"neg(?:ative)?(?![ -](?:edge|and|nand|or|nor|logic))"), ("common anode", r"common[ -]anode"),
-    ("common cathode", r"common[ -]cathode"), ("bidirectional", r"bi-?dir(?:ectional)?"), ("array", "arrays?"), ("bridge", r"bridge(?= rect|$)|rectifier bridge|diode bridge"),
-    ("open drain", r"open[ -](?:drain|collector)"), ("Schmitt", "schmitt"), ("inverting", r"(?<!non)(?<!non[ -])invert(?:er|ing)"), ("Zener", "zener"),
-    ("Schottky", "schottky"), ("Darlington", "darlington"), ("TVS", "tvs"), ("JFET", "jfet"), ("IGBT", "igbt"), ("comparator", "comparator"),
-    ("flash", "flash"), ("EEPROM", "eeprom"), ("RAM", "(?:s|d|f|sd|ps|nv)?ram"))}
+# parts whose voltage is what they are (a 3.3 V regulator, a 60 V transistor): a line's voltage must be one of theirs. Of any other it is
+# a supply, and only must not lie outside the known ones. A diode and a transistor have two (a 1N4148W 75 V and 100 V, a BC847 45 V and 50 V)
+_ITS_VOLTS = re.compile(r"Regulator|Reference|Converter|Diode|Transistor|Power Protection|Relay")
+_TWO_VOLTS = re.compile(r"(?:Diode|Transistor BJT)(?!.*(?i:zener|tvs|\besd\b))")
+_ITS_COUNT = re.compile(r"(?:Transistor (?!Array)|Diode|Amplifier|Comparator|74|Logic)(?!.*\b(?:diodes|pair|series)\b)")     # one, where no number is known
+# words that say which of several parts it is: (the word, as a line says it, as the facts may ('' = the same), the KiCad libraries it is
+# asked of ('' = all)). Each must be known of the part
+_TELLING = [(word, re.compile(rf"(?i)(?<![a-z])(?:{said})(?![a-z])"), re.compile(rf"(?i)(?<![a-z])(?:{known or said})(?![a-z])"), re.compile(of))
+            for word, said, known, of in (
+    ("NPN", r"\d?npn", "npn", "Transistor (?!Array)"), ("PNP", r"\d?pnp", "pnp", "Transistor (?!Array)"),
+    ("N-channel", r"n[ -]?(?:ch(?:an(?:nel)?)?|mos(?:fet)?|fet)", "", "Transistor"), ("P-channel", r"p[ -]?(?:ch(?:an(?:nel)?)?|mos(?:fet)?|fet)", "", "Transistor"),
+    ("adjustable", "adj(?:ustable)?|variable", "", ""), ("negative", r"neg(?:ative)?(?![ -](?:edge|and|nand|or|nor|logic))", "", ""),
+    ("common anode", r"common[ -]anode", "", ""), ("common cathode", r"common[ -]cathode", "", ""), ("bidirectional", r"bi-?dir(?:ectional)?", "", "Diode|74|Logic"),
+    ("array", "arrays?", "arrays?|diodes|pair", "Transistor|Diode"), ("bridge", r"bridge(?= rect|$)|rectifier bridge|diode bridge", "", ""), ("open drain", r"open[ -](?:drain|collector)", "", "74|Logic|Comparator"),
+    ("Schmitt", "schmitt", "", ""), ("inverting", r"(?<!non)(?<!non[ -])invert(?:er|ing)", r"(?<!non)(?<!non[ -])invert(?:er|ing)|configurable", "74|Logic"), ("Zener", "zener", "", ""), ("Schottky", "schottky", "", ""),
+    ("Darlington", "darlington", "", ""), ("TVS", "tvs", "tvs|esd|protect(?:ion|or)", ""), ("JFET", "jfet", "", ""), ("IGBT", "igbt", "", ""),
+    ("flash", "flash", "", "Memory"), ("EEPROM", "eeprom", "", "Memory"), ("RAM", "(?:s|d|f|sd|ps|nv)?ram", "", "Memory"),
+    # another kind of part altogether
+    ("comparator", "comparators?", "", ""), ("op amp", r"op(?:erational)?[ -]?amp(?:s|lifiers?)?", r"op[ -]?amps?|operational|amplifiers?", ""),
+    ("regulator", r"ldo|(?<!no )regulators?|(?:buck|boost|step-?(?:up|down)|dc-?(?:to-)?dc) converters?",
+     r"regulators?|converters?|ldo|dc-?dc|reference|power (?:management|supply)|battery|chargers?", ""),
+    ("microcontroller", "mcu|microcontrollers?", r"mcu|microcontrollers?|soc|rf module|bluetooth", ""), ("optocoupler", "(?:opto|photo)-?couplers?", r"opto\w*|isolators?", ""),
+    ("MOSFET", "mosfets?", r"\w*fets?|driver|regulator|power|converter|switch\w*", ""),
+    *((word, rf"(?:^(?:smd |smt |ic )?)(?:{form})", rf"{form}|{word}", "") for word, form in (
+        ("capacitor", "cap"), ("resistor", "res"), ("inductor", "fixed ind"), ("LED", "led"), ("connector", "conn"), ("crystal", "crystal"), ("bead", "ferrite bead"))),
+    ("RS-485", "rs-?4(?:85|22)", "", "Interface"), ("RS-232", "rs-?232", "", "Interface"), ("CAN", "can(?= (?:bus|transceiver|fd))", "can|canbus", "Interface"),
+    ("NAND gate", "nand", "", "74|Logic"), ("NOR gate", "nor", "", "74|Logic"), ("XOR gate", r"x-?or|exclusive[ -]or", "", "74|Logic"),
+    ("OR gate", r"or(?= gate)|(?<=gate )or", "or", "74|Logic"), ("AND gate", r"and(?= gate)|(?<=gate )and", "and", "74|Logic"))]
+# what stands on a line and says nothing of which part it is: a link, a package that ends in A, "100@10mA,1V" (measured at), "3.8V to 32V
+# input", and the title of a column that holds another voltage or current than the part's own
+_LITTLE = re.compile(r"(?i)https?://\S+|\bwww\.\S+|\bSC-?\d+A?\b|\S*\s?@\s?\(?[\d.]+ ?[a-zµμ%Ω℃°]+\)?(?:, ?[\d.]+ ?[a-zµμ]+)*"
+                     r"|(?:[\d.]+ ?V? ?(?:-|~|to) ?)?[\d.]+ ?V ?in(?:put)?\b")
+_OTHER_VALUE = re.compile(r"(?i)^[^:]*\b(?:supply|input|max|min|gate|vgs|drive|threshold|forward|isolation|ripple|test|stock|price)\b[^:]*: ")
+_PLAIN = str.maketrans({**dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"), **dict.fromkeys("\u200b\ufeff\u2060")})
 
 
 def _figures(text):
     """What a text says in figures: {(kind, number): as written}; kinds V, A, bit (a memory's, None: bits or bytes), word (8-bit), n (how many)."""
-    text = re.sub(r"\.\.+|…", " to ", str(text or ""))
     num, out = lambda t: float(t.replace(",", ".")), {}
+    text = re.sub(r"(?i)(?<![\w.])(\d+(?:\.\d+)?) ?(?:-|~|to|\.\.+|…) ?(?=\d+(?:\.\d+)? ?V)", r"\1V to ", text)      # 2.7-3.6V
     for m in _VOLTS.finditer(text):
-        out["V", num(m[1]) * (1000 if m[2] else 1) + (int(m[3]) / 10 if m[3] else 0)] = m[0]
+        out["V", num(m[1]) + (int(m[2]) / 10 if m[2] else 0)] = m[0]
     for m in _AMPS.finditer(text):
         out["A", num(m[1]) / (1000 if m[2] else 1)] = m[0]
     for m in _BITS.finditer(text):
         size = num(m[1]) * {"k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9}[m[2]]
         whole = int(m[4]) if m[4] else 8 if m[3] and (m[3] == "B" or m[3].lower().startswith("byte")) else 1
         out["bit" if m[3] or m[4] else None, size * whole] = m[0]
+        if m[3] and m[4]:                                              # (4Gb x16: 4 Gbit in words of 16, or 16 times 4 Gbit)
+            out["bit", size] = m[0]
     out.update({("word", float(m[1])): m[0] for m in _WORD_BITS.finditer(text)})
-    out.update({("n", float(m[1] or m[2])): m[0] for m in _COUNT.finditer(text)})
+    out.update({("n", float(m[1] or m[2] or m[3])): m[0] for m in _COUNT.finditer(text)})
     out.update({("n", float(_NUMERALS[m[1].lower()])): m[0] for m in _NUMERAL.finditer(text)})
     return out
 
 
+def _with_unit(cell):
+    """'Vout [V]: 1.8' -> 'Vout [V]: 1.8V', a figure whose unit stands in its column's title; any other cell as it is."""
+    m = re.fullmatch(r"([^:]*): *(\d+(?:[.,]\d+)?)", cell)
+    unit = m and re.search(r"[\[(] ?([kMG]?(?:bit|byte)|m?A|V) ?[\])]", m[1])
+    return cell if not m else f"{m[1]}: {m[2]}" + (unit[1] if unit else "V" if "voltage" in m[1].lower() else "A" if "current" in m[1].lower() else "")
+
+
 def unknown_words(line, facts):
-    """The first thing `line`, a parts list's words on a part, says of it that `facts`, all that is known of the part, do not: a voltage, a
-    current, a memory's size, how many are in it, one of the words above ('5 Volt' beside AP2112K-3.3TRG1, 'dual' beside 2N7002-7-F); '' when
-    there is none. What says little about which part it is does not count: its use, its package (compared elsewhere), a leakage."""
-    facts = re.sub(r"\bNOT\b", "inverting", re.sub(r"(?i)\btransient\b", "TVS", str(facts or "")))
-    known = _figures(facts)
-    plain = [float(x) for x in re.findall(r"(?<![\w.])(\d+\.\d+)(?!\w)", facts.replace("..", " to "))]         # (a voltage in a number: AP2112K-3.3)
-    many = {n for kind, n in known if kind == "n"}
-    near = lambda a, b: abs(a - b) <= 0.03 * max(a, b)
-    for (kind, n), said in _figures(line).items():
-        if kind in ("n", "word"):
-            ok = n in many or (kind, n) in known or n == 1 and not many
-        elif kind in ("V", "A"):
-            ok = kind == "A" and n < 0.001 or any(near(n, k) for k in (*plain, *(k for what, k in known if what == kind)))
-        else:                                                                       # ('64M' is 64 Mbit or 64 Mbyte)
-            ok = any(near(n, k) or what != kind and (near(n * 8, k) or near(n, k * 8)) for what, k in known if what in ("bit", None))
-        if not ok:
-            return said.strip()
-    return next((word for word, form in _TELLING.items() if form.search(str(line or "")) and not form.search(facts)), "")
+    """The first thing `line`, a parts list's words on a part, says of it that `facts`, all that is known of the part (KiCad's library
+    first), do not: a voltage, a current, a memory's size, how many are in it, one of the words above ('5 Volt' beside AP2112K-3.3TRG1,
+    'dual' beside 2N7002-7-F); '' when there is none. One figure of a kind that fits is enough: a line may give the supply beside the
+    output, and what says little about which part it is does not count (its use, its package, a leakage)."""
+    facts = re.sub(r"\bNOT\b", "inverting", re.sub(r"\s+", " ", str(facts or "").translate(_PLAIN)))
+    line = _LITTLE.sub(" ", _with_unit(re.sub(r"\s+", " ", str(line or "").translate(_PLAIN))))
+    known, said = _figures(facts), _figures(line)
+    own, adjustable = _ITS_VOLTS.match(facts), re.search(r"(?i)\badj", facts)
+    volts = [k for what, k in known if what == "V"] + [float(f"{a}.{b}") for a, b in re.findall(r"(?<=[A-OQ-Z-])(\d+)[.V](\d+)(?![\d.x]|mm)", facts)]     # (AP2112K-3.3, BZT52C5V1)
+    amps, sizes = [k for what, k in known if what == "A"], [(what, k) for what, k in known if what in ("bit", None)]
+    many = {n for what, n in known if what in ("n", "word")}
+    near = lambda a, b: abs(a - b) <= 0.01 * max(a, b)
+    two, here = _TWO_VOLTS.match(facts), [n for what, n in said if what == "V"]
+    fits = {"V": lambda n: adjustable or not volts or any(near(n, k) or two and k / 1.6 < n < k * 1.6 for k in volts) or
+            not own and min(volts) <= max(here) and max(volts) >= min(here),
+            "A": lambda n: not amps or n <= 1.01 * max(amps) or bool(re.match("Diode|Transistor", facts)),         # (less than it can do is no contradiction)
+            "bit": lambda n: not sizes or any(near(n, k) or what is None and near(n, k * 8) for what, k in sizes),
+            None: lambda n: not sizes or any(near(n, k) or near(n * 8, k) for _, k in sizes)}          # ('16M' is 16 Mbit or 16 Mbyte)
+    for kinds in (("V",), ("A",), ("bit", None)):
+        figures = [(kind, n) for kind, n in said if kind in kinds]
+        if figures and not any(fits[kind](n) for kind, n in figures) and not ("bit" not in kinds and _OTHER_VALUE.match(line)):
+            return said[figures[0]].strip()
+    one, words = _ITS_COUNT.match(facts), any(what == "word" for what, _ in known)
+    for kind, n in said:
+        if n not in many and (kind == "word" and words or kind == "n" and (n != 1 and (one or many) or one and many)):
+            return said[kind, n].strip()
+    return next((word for word, form, knows, of in _TELLING if of.match(facts) and form.search(line) and not knows.search(facts)), "")
