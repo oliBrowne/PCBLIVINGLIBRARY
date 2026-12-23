@@ -45,7 +45,7 @@ model = "gpt-6.2-sol"
 
 [ai]                                   # OpenRouter (any model it serves)
 provider = "openrouter"                # ecadlib keys set OPENROUTER_API_KEY
-model = "anthropic/claude-opus-5.5"    # OpenRouter's ids use dots: anthropic/claude-sonnet-5.5, anthropic/claude-haiku-5.5,
+model = "anthropic/claude-sonnet-5.6"  # OpenRouter's ids use dots: anthropic/claude-opus-5.5, anthropic/claude-haiku-5.5,
                                        # or any id listed at https://openrouter.ai/models (an id it does not list is
                                        # refused before any request, with the closest ids it does list)
 

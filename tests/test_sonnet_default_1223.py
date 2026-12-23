@@ -34,6 +34,7 @@ def _as_before(d, api, rules=None):
 def test_the_default_is_sonnet_everywhere_and_priced_as_sonnet():
     assert D.MODEL == LL.ANTHROPIC_MODEL == D.SETTINGS["model"] == RU.DEFAULTS["datasheet"]["model"] == SONNET
     assert ES.PROVIDERS[0][4][0] == (SONNET, "the default") and ES.current_ai({}) == ("anthropic", SONNET)
+    assert ES._provider("openrouter")[4][0][0] == "anthropic/claude-sonnet-5.6"
     assert OPUS in [m for m, _ in ES.PROVIDERS[0][4]]                 # still there to pick
     assert LL.endpoint(None)["model"] == LL.endpoint(None, "proof")["model"] == V._settings(None)["model"] == SONNET
     assert D.PRICES[SONNET] == (2.0, 10.0)
