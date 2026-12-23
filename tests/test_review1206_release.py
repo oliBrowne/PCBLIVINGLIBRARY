@@ -267,6 +267,7 @@ def _read(**sidecar):
 class _Reader:
     cfg, estimate_only, model, offline, key, assistant, results, http = {"pin_drawing_check": "off"}, False, "m", False, \
         "k", None, None, None
+    cache_dir = "http_cache"
 
     def __init__(self):
         self.jobs = {}

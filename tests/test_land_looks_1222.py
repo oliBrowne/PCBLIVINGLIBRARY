@@ -1,6 +1,7 @@
 """When the look at the maker's pad drawing is asked for, and what the price says of it (code audit 2026-12-22).
 Plain functions: python3 -m tests.run_all test_land_looks_1222"""
 import json
+import pathlib
 
 from ecadlib import ai_cost as AC, datasheet as D, kicad_land_check as KL, librarian as L, pin_text as PT
 from tests import test_datasheet_batch as TB, test_librarian as TL, test_review1206_release as RR
@@ -340,6 +341,16 @@ def test_an_older_saved_look_buys_no_new_one(tmp_path, monkeypatch):
     state["ACM100"]["land_check"]["owed"], state["ACM100"]["bom_line"] = True, [{}, {}]
     st.write_text(json.dumps(state), encoding="utf-8")
     assert run(ask)["why"] == got["why"] and sent == ["ACM100"]                      # the saved answer, not sent again
+
+
+@lite
+def test_an_approved_read_looks_for_the_sheet_in_the_folder_of_the_run(tmp_path, monkeypatch):
+    """The app keeps its downloads outside the output folder: the look found no PDF there and the pads went out not compared."""
+    items, asked, http, _ = _chip(tmp_path, monkeypatch, estimate=True)
+    dirs, now = [], D.PdfStore.__init__
+    monkeypatch.setattr(D.PdfStore, "__init__", lambda self, cache_dir, *a, **k: (dirs.append(pathlib.Path(cache_dir)), now(self, cache_dir, *a, **k))[1])
+    D.fill_plan(tmp_path / "out" / "plan.json", _reader(tmp_path, http), rules={}, log=RR.QUIET)
+    assert asked == ["ACM100"] and set(dirs) == {tmp_path / "cache"}, dirs
 
 
 @lite
