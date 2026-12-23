@@ -7,6 +7,18 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Added
+
+- More makers' own datasheet links are tried when a part search gave none or a dead one: Nexperia, Diodes, onsemi, ST,
+  NXP, Molex, Würth, Bourns, Kingbright, Omron, JST, Nichicon and Same Sky, and a distributor copy's file name in the
+  folder of Diodes, Bourns, JST, Schurter, NDK or Abracon. At most two guesses a maker, each asked for once (no browser,
+  no Internet Archive) and never sent to be read unseen. PRIVACY.md and the
+  privacy page (version 1.9) name the makers' sites asked this way. A PDF found by such a guess is read only when it names the part
+  (not only as the one it replaces), or when it has no text to tell by and the file served is named for the whole part
+  number (or the part's JST series). One that prints only the family's number is read last, and held for a person.
+- `scripts/datasheet_coldstart.py` measures what a new user gets: every part's datasheet downloaded into an empty
+  cache, one line a part (which link, what happened, whether the PDF names the part). No model is asked.
+
 ### Security
 
 - Over MCP, a symbol or footprint your assistant picks (`choose_part`) no longer releases a held part: the part is
@@ -160,6 +172,16 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
+- A link to another maker's datasheet (the KiCad symbol's, for a Nexperia BSS138BK drawn from onsemi's) is tried last,
+  after the Internet Archive's copy of the part's own link, and a read of it says so and is held for a person. It is
+  known by its site, so a plan read again (`ecadlib datasheet batch plan.json`) keeps the hold.
+- TI's and Analog Devices' link patterns are no longer tried for another maker's part (ST's NE555D) because a KiCad
+  symbol links their site.
+- C&K is Littelfuse, and Xilinx AMD, when makers are compared.
+- A datasheet is no longer refused as a change notice because its legal text names one (ICM-42688-P) or because a
+  notice is bound in front of it (Abracon's ASTMHT).
+- Toshiba's reel code after a comma (SSM3K15AMFV,L3F) is no part of the number a datasheet must name.
+- Maxim's land pattern documents are also looked for in Analog Devices' own folders.
 - A datasheet page that only pictures a circuit board ("Printed Circuit Board for DFN Device") is no longer taken for
   the drawing of the part's package, so with `[datasheet] web_search_package` on the missing drawing is searched for.
 

@@ -32,7 +32,7 @@ _SNAPSHOT = re.compile(r"https?://web\.archive\.org/web/(\d{14})/(\S+)$")
 # what a link's failure says of this machine's network, not of the link: the Archive would not answer either
 _NO_NETWORK = re.compile(r"proxy CONNECT refused|ProxyError|offline and not downloaded", re.I)
 # ... and failures an older copy of the same document would repeat, or that say the link must not be used at all
-_SAME_AGAIN = re.compile(r"doesn't mention |: not downloaded \(|larger than \d+ MB|redirected to .*, not (used|followed)")
+_SAME_AGAIN = re.compile(r"doesn't mention |: a guessed link, |: not downloaded \(|larger than \d+ MB|redirected to .*, not (used|followed)")
 
 
 def asked(url, resolve=True):
