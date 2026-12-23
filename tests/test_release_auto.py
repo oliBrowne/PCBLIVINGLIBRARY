@@ -2,6 +2,7 @@
 released only on an independent second source agreeing; anything unsure keeps its hold.
 Plain functions: python3 -m tests.run_all test_release_auto"""
 from ecadlib import pin_text as PT, release_check as RC, rules as RU
+from tests.fixtures_lite import no_scan
 
 
 # ---------------------------------------------------------------- 3D: a note, never a hold by itself
@@ -123,6 +124,7 @@ def test_a_footprint_read_needs_an_independent_agreeing_source():
                                              "to name this part"]), {}, ["footprint"])
 
 
+@no_scan
 def test_a_symbol_read_needs_the_pdf_text_to_agree():
     from ecadlib import librarian as L
     pins = [{"num": "1", "name": "OUT"}, {"num": "2", "name": "GND"}, {"num": "5", "name": "IN"},

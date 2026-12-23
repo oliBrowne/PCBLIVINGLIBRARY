@@ -537,8 +537,9 @@ def validate(raw, where="ecadlib.toml"):
                                          "you are watching the run) or off")
     if "pin_drawing_check" in ds and ds["pin_drawing_check"] not in ("auto", "off"):
         _err(where, "datasheet.pin_drawing_check", f"= {ds['pin_drawing_check']!r}: must be auto or off")
-    if "pad_drawing_check" in ds and ds["pad_drawing_check"] not in ("auto", "off"):
-        _err(where, "datasheet.pad_drawing_check", f"= {ds['pad_drawing_check']!r}: must be auto or off")
+    if "pad_drawing_check" in ds and ds["pad_drawing_check"] not in ("auto", "reads", "off"):
+        _err(where, "datasheet.pad_drawing_check", f"= {ds['pad_drawing_check']!r}: must be auto, reads (only pads built from a "
+                                                   "read, KiCad's footprints when you ask) or off")
     if "agreeing_reads" in ds and ds["agreeing_reads"] not in ("release", "hold"):
         _err(where, "datasheet.agreeing_reads", f"= {ds['agreeing_reads']!r}: must be release (two agreeing reads by "
                                                 "your assistant release the part, flagged) or hold (wait for your look)")
@@ -1096,7 +1097,7 @@ HELP = {
     "datasheet.second_model": "another model that reads a held part's datasheet again, whole (\"\" = none; one more paid read for each held part)",
     "datasheet.second_release": "show | release: when both models built the same part and neither guessed, say so (show) or release the part (release)",
     "datasheet.agreeing_reads": "release | hold: a part your assistant read twice with the same answer is released, flagged as not checked by a person (release, the default), or waits for your look (hold)",
-    "datasheet.pad_drawing_check": "auto | off: before a part is released, its finished pads are compared in code with the numbers a separate look copies from the maker's land and package drawings (ecadlib.drawing_check)",
+    "datasheet.pad_drawing_check": "auto | reads (KiCad's own footprints only when you ask for it, or an assistant does within a cap you set yourself) | off: before a part is released, its finished pads are compared in code with the numbers a separate look copies from the maker's land and package drawings (ecadlib.drawing_check)",
     "datasheet.pin_drawing_check": "auto | off: a symbol whose pinout the PDF only draws is read again from pictures of the drawing and checked in code (ecadlib.pin_drawing)",
     "ai.temperature": "auto: temperature 0 (+ seed) where the model takes one; Claude 4.7+/5.x reject it and get nothing | "
                       "off | a number 0-2",

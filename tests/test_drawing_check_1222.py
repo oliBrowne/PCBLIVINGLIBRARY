@@ -4,7 +4,7 @@ import json
 import pathlib
 import tempfile
 
-from ecadlib import drawing_check as DC, drawing_read as DR
+from ecadlib import drawing_check as DC, drawing_read as DR, kicad_land_check as KL
 from tests.fixtures_lite import lite
 
 
@@ -193,7 +193,8 @@ def test_pads_of_a_built_footprint():
 def answer(**k):
     dims = [dict(x, text="x", sure=True, **{q: "" if x[q] is None else str(x[q]) for q in ("value", "min", "max")})
             for x in SOIC_LAND["dims"]]
-    land = {"page": 2, "title": "D0008A", "for_part": "yes", "pads_drawn": 8, "generic": False, "unit": "mm", "dims": dims}
+    land = {"page": 2, "title": "D0008A", "for_part": "yes", "pads_drawn": 8, "generic": False, "unit": "mm",
+            "pad_shape": "plain", "dims": dims}
     return dict({"lands": [land], "outlines": [], "notes": ""}, **k)
 
 
@@ -322,6 +323,7 @@ def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", 
             return None
     run = Run()
     st = {"name": "x", "verify": [], "tried": [], "footprint": {"source": "datasheet:u", "kicad_mod": "land.kicad_mod"}}
+    land_drawn.st = st
     res = {"spec": spec or {"package_type": "gullwing", "pin_count": 8}, "cross_check": dict({"mode": "auto", "status": status, "checks": []}, **cc)}
     run.land_drawn(st, res, {"part": "P", **({"prov": prov} if prov else {})}, ["footprint", "symbol"], {})
     land_drawn.record = res["cross_check"]
@@ -406,6 +408,21 @@ def test_two_packages_or_a_drawing_found_by_web_search_do_not_free_a_read(monkey
 
 
 @lite
+def test_a_listed_pad_table_is_freed_only_with_its_numbers_seen(monkeypatch):
+    from ecadlib import crosscheck as CC
+    from tests.test_pad_numbers_1222 import land
+    agreed = [{"source": "second read", "against": "second read (m)", "status": "agreed", "compared": ["pin_positions"],
+               "agreed": ["pin_positions"], "disagreed": [], "not_compared": []}]
+    pads = [soic()[i] for i in (0, 1, 2, 3, 7, 6, 5, 4)]                                 # land_drawn numbers them 1..8 in this order
+    monkeypatch.setattr(CC, "pads_read", lambda spec: True)
+    assert land_drawn(monkeypatch, [land()], pads=pads, checks=agreed) == ("agreed", 1) and land_drawn.st["pads_listed"]
+    assert land_drawn(monkeypatch, [SOIC_LAND], pads=pads, checks=agreed) == ("self-checked", 1)      # no number is printed
+    monkeypatch.setattr(CC, "pads_read", lambda spec: False)
+    assert land_drawn(monkeypatch, [SOIC_LAND], pads=pads) == ("agreed", 1)
+    assert land_drawn(monkeypatch, [land()], pads=soic()) == ("self-checked", 1)         # numbered across: 5 where 8 is printed
+
+
+@lite
 def test_your_assistants_look_is_no_independent_source(monkeypatch):
     from ecadlib import crosscheck as CC
     assert land_drawn(monkeypatch, [SOIC_LAND], via="assistant", mode="hold") == ("self-checked", 1)
@@ -478,10 +495,11 @@ def test_uneven_rows_that_fit_only_turned_are_held_for_a_read():
     assert v["status"] == "maker" and v["turned"] is True and KL.judge_read(v)[0] == KL.HELD
 
 
-def cut_look(text="R 1,8", value="1.8", sure=True, unit="mm", kind="other"):
+def cut_look(text="R 1,8", value="1.8", sure=True, unit="mm", kind="other", shape="plain"):
     d = lambda kind, axis, value, text, sure=True: {"kind": kind, "axis": axis, "value": value, "min": "", "max": "", "text": text,
                                                     "sure": sure}
-    land = {"page": 1, "title": "land pattern", "unit": unit, "for_part": "yes", "generic": False, "pads_drawn": 2, "dims": [
+    land = {"page": 1, "title": "land pattern", "unit": unit, "for_part": "yes", "generic": False, "pads_drawn": 2,
+            **({"pad_shape": shape} if shape else {}), "dims": [
         d("pad_size", H, "2.0", "2,0"), d("pad_size", V, "5.3", "5,3"), d("centres", H, "4.0", "4,0"), d(kind, None, value, text, sure)]}
     msg = {"stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps({"lands": [land], "outlines": []})}]}
     return dict(DR.parse(msg, [1]), status="read")
@@ -497,6 +515,141 @@ def test_pads_with_a_round_cut_out_are_not_plain_rectangles():
         assert v["status"] == "unproven" and "cut-out" in v["why"][0] and KL.judge_read(v)[0] == KL.HELD, look
     for look in (cut_look("(R0.05) TYP", "0.05"), cut_look("R1.0", "1.0"), cut_look("4 x 1.8 REF", "1.8")):
         assert DC.verdict(two, look)["status"] == "maker", look                          # rounded corners, round ends, no radius
+
+
+def test_pads_the_look_does_not_call_plain_are_not_proved():
+    """A cut-out printed any other way, or not at all, is still seen in the picture (stress test of #488: 27 of 34 passed)."""
+    from ecadlib import kicad_land_check as KL
+    two, plain = [pad(x, 0, 2.0, 5.3) for x in (-2, 2)], ("0,8 x 45", "0.8")
+    assert DC.verdict(two, cut_look(*plain))["status"] == "maker"
+    for shape in ("other", "unclear", None, "no such word"):                             # None: an answer from before the question
+        v = DC.verdict(two, cut_look(*plain, shape=shape))
+        assert v["status"] == "unproven" and v["land"] == "unproven" and KL.judge_read(v)[0] == KL.HELD, shape
+    wrong = [pad(x, 0, 2.6, 5.3) for x in (-2, 2)]
+    assert DC.verdict(wrong, cut_look(*plain, shape="other"))["land"] == "differs"       # a wrong size is still said
+    assert "pad_shape" in DR.schema()["properties"]["lands"]["items"]["required"]
+    assert "pad_shape" not in DR.schema()["properties"]["outlines"]["items"]["properties"]
+
+
+def test_a_built_pad_of_an_odd_shape_is_not_proved_by_its_box():
+    """An L-shaped pad fills the same box as the maker's plain one (review of the pad shape question)."""
+    land = {"pads_drawn": 2, "unit": "mm", "for_part": "yes", "page": 1, "pad_shape": "plain", "dims": [
+        dim("pad_size", H, 2.0), dim("pad_size", V, 5.3), dim("centres", H, 4.0)]}
+    two = lambda body: "(footprint \"x\" (layer \"F.Cu\") " + " ".join(body.format(n=n, x=x) for n, x in ((1, -2), (2, 2))) + ")"
+    smd = '(pad "{n}" smd %s (at {x} 0%s) (size %s) (layers "F.Cu")%s)'
+    poly = (' (options (clearance outline) (anchor rect)) (primitives (gr_poly (pts (xy -1 -2.65) (xy 1 -2.65) (xy 1 -2) '
+            '(xy -0.3 -2) (xy -0.3 2.65) (xy -1 2.65)) (width 0) (fill yes)))')
+    chamfer = " (roundrect_rratio %s) (chamfer_ratio 0.5) (chamfer top_left bottom_left)"
+    ok = [smd % ("rect", "", "2 5.3", ""), smd % ("oval", "", "2 5.3", ""), smd % ("rect", " 90", "5.3 2", ""),
+          smd % ("roundrect", "", "2 5.3", " (roundrect_rratio 0.25)"),
+          smd % ("roundrect", "", "2 5.3", " (roundrect_rratio 0.25) (chamfer_ratio 0)"),
+          '(pad "{n}" smd rect (at {x} -1.325) (size 2 2.65) (layers "F.Cu")) (pad "{n}" smd rect (at {x} 1.325) (size 2 2.65) (layers "F.Cu"))']
+    odd = [smd % ("custom", "", "0.5 0.5", poly), smd % ("trapezoid", "", "2 5.3", " (rect_delta 2 0)"),
+           smd % ("roundrect", "", "2 5.3", chamfer % 0), smd % ("roundrect", "", "2 5.3", chamfer % 0.25),
+           '(pad "{n}" smd rect (at {x} -2.325) (size 2 0.65) (layers "F.Cu")) (pad "{n}" smd rect (at {x} 0) (size 0.7 5.3) (layers "F.Cu"))']
+    for body, want in [(b, "agrees") for b in ok] + [(b, "unproven") for b in odd]:
+        pads = DC.pads_of(two(body))
+        assert len(pads) == 2 and max(abs(p["s"][0] - 2.0) + abs(p["s"][1] - 5.3) for p in pads) < .01, body
+        assert status(pads, land) == want, body
+    lps = '(footprint "x" (pad "1" smd custom (at -1.4749999999999999 0) (size 1 1) (layers "F.Cu")' + poly + "))"
+    assert DC._odd_pads(lps) and DC.pads_of(lps)[0]["odd"]                               # (found again where rounding splits it)
+
+
+def _qfn(ep=(3.7,), pieces=1, pads=16, away=0.0):
+    """A .kicad_mod with four rows of four pads round a thermal pad: one solid square, or 3 x 3 squares with vias in the gaps."""
+    pad = lambda n, x, y, w, h: f'(pad "{n}" smd rect (at {x:g} {y:g}) (size {w:g} {h:g}) (layers "F.Cu" "F.Mask"))'
+    out = []
+    for i in range(4):
+        a = -.975 + .65 * i
+        out += [pad(1 + i, -3.5, a, 1, .3), pad(5 + i, a, 3.5, .3, 1), pad(9 + i, 3.5, -a, 1, .3), pad(13 + i, -a, -3.5, .3, 1)]
+    if pieces == 1:
+        out.append(pad(17, 0, 0, 3.7, 3.7))
+    else:
+        out += [pad(17, x + away, y, .9, .9) for x in (-1.4, 0, 1.4) for y in (-1.4, 0, 1.4)]
+        out += [f'(pad "17" thru_hole circle (at {x} 0) (size 0.6 0.6) (drill 0.2) (layers "*.Cu"))' for x in (-.7, .7)]
+    return "(footprint x (attr smd) " + " ".join(out) + ")"
+
+
+def _qfn_seen(pieces, n=17, **k):
+    land = dict({"pads_drawn": n, "unit": "mm", "for_part": "yes", "page": 5, "pad_shape": "plain", "thermal_pieces": pieces, "dims": [
+        dim("pad_size", H, 1), dim("pad_size", V, .3), dim("pitch", V, .65), dim("pitch", H, .65), dim("centres", H, 7),
+        dim("centres", V, 7), dim("pad_size", H, .3), dim("pad_size", V, 1), dim("exposed_size", H, 3.7), dim("exposed_size", V, 3.7)]}, **k)
+    out = {"pads_drawn": 17, "unit": "mm", "for_part": "yes", "page": 4, "dims": [
+        dim("lead_span", None, 7.4, 7.3, 7.5), dim("body", None, 7.4, 7.3, 7.5), dim("lead_width", None, .25, .2, .3),
+        dim("lead_length", None, .6, .5, .7), dim("lead_pitch", None, .65), dim("exposed_size", None, 3.7)]}
+    return seen(lands=[land], outlines=[out])
+
+
+def test_a_thermal_pad_the_maker_draws_in_pieces_is_not_one_solid_pad():
+    """ESP32-S3-WROOM-1, 2026-12-23: Espressif prints nine squares of 0.9 mm with the vias between them, KiCad has one solid
+    pad; it went out with a warning, the pad counted as one in both."""
+    one, nine = DC.pads_of(_qfn()), DC.pads_of(_qfn(pieces=9))
+    assert len(one) == len(nine) == 17 and [p["pieces"] for p in nine if p["ep"]] == [9]
+    v = DC.verdict(one, _qfn_seen(1), named=True)
+    assert v["status"] == "maker", v
+    for n in (17, 25):                                # (the squares counted as one pad, or each by itself)
+        v = DC.verdict(one, _qfn_seen(9, n), named=True)
+        assert v["status"] == "differs" and KL.judge(v, "x")[0] == KL.HELD, v
+        assert KL.judge_read(DC.verdict(one, _qfn_seen(9, n)))[0] == KL.HELD
+        v = DC.verdict(nine, _qfn_seen(9, n), named=True)
+        assert v["status"] == "leads" and KL.judge(v, "x")[0] == KL.FITS, v       # the squares' own size is not compared
+    v = DC.verdict(nine, _qfn_seen(1), named=True)
+    assert v["status"] == "differs" and "9 separate pieces" in v["why"][0], v
+    v = DC.verdict(one, _qfn_seen(None))              # could not be told: no proof for pads built from a read
+    assert v["land"] == "unproven" and KL.judge_read(v)[0] == KL.HELD, v
+    assert KL.judge(DC.verdict(one, _qfn_seen(None), named=True), "x")[0] == KL.FITS
+    assert max(p["pieces"] for p in DC.pads_of(_qfn(pieces=9, away=6))) == 1                          # not inside the other pads: no thermal pad
+
+
+def test_the_look_is_asked_how_many_pieces():
+    land = DR.schema()["properties"]["lands"]["items"]
+    assert "thermal_pieces" in land["required"] and "thermal_pieces" not in DR.schema()["properties"]["outlines"]["items"]["properties"]
+    a = answer()
+    for said, want in ((9, 9), (0, None), ("9", None), (True, None)):
+        a["lands"][0]["thermal_pieces"] = said
+        assert DR.parse(message(a), [29, 30])["lands"][0]["thermal_pieces"] == want
+    assert DC.verdict(soic(), dict(DR.parse(message(a), [29, 30]), status="read"))["status"] == "maker"     # no thermal pad: no question
+
+
+def test_what_is_kept_though_the_maker_prints_another_land_says_by_how_much():
+    land = _qfn_seen(1)
+    land["lands"][0]["dims"][1] = dim("pad_size", V, .35)
+    what, said = KL.judge(DC.verdict(DC.pads_of(_qfn()), land, named=True), "QFN-16")
+    assert what == KL.FITS and "KiCad's pads were kept though they are up to 0.05 mm from the maker's printed land" in said, said
+
+
+def _rows(xs, size, n, pitch, extra=()):
+    return [{"num": "", "c": (sg * xs, (i - (n - 1) / 2) * pitch), "s": size, "hole": (0, 0), "ep": False, "odd": False}
+            for sg in (-1, 1) for i in range(n)] + list(extra)
+
+
+def test_terminals_under_a_body_may_have_a_long_pad_and_a_wide_tolerance():
+    """u-blox MAX-M10S, Johanson 0900FM15K0039 and Decawave DWM1000, 2026-12-23: good KiCad pads were held."""
+    edge = lambda body, w, foot, n, **k: dict({"pads_drawn": n, "unit": "mm", "for_part": "yes", "page": 1, "dims": [
+        *([dim("body", H, body)] if body else []), dim("lead_span", H, 9.7, 9.6, 9.8), dim("lead_width", V, *w),
+        dim("lead_length", H, foot), dim("lead_pitch", V, 1.1)]}, **k)
+    pads = _rows(4.75, (1.8, .7), 9, 1.1)
+    said = lambda d, p=pads: DC.check_leads(p, d)
+    assert said(edge(9.7, (.75, .6, .9), 1.0, 18))["status"] == "agrees"
+    for d in (edge(8.0, (.7, .6, .8), 1.0, 18), edge(None, (.7, .6, .8), 1.0, 18)):    # leads that reach out of the body: as before
+        assert "past the lead" in str(said(d)["why"]), said(d)
+    assert "0.9 mm wide" in str(said(edge(8.0, (.75, .6, .9), 1.0, 18))["why"])
+    assert "mm wide" in str(said(edge(9.7, (.9, .8, 1.0), 1.0, 18))["why"])            # wider than the pad in the middle too
+    assert "past the lead" in str(said(edge(9.7, (.7, .6, .8), .5, 18))["why"])        # a short terminal: no such pad
+    far = _rows(4.85, (2.6, .7), 9, 1.1)                                               # 1.3 mm past the edge: only where the
+    land = {"pads_drawn": 18, "unit": "mm", "for_part": "yes", "page": 2, "pad_shape": "other", "dims": [dim("pad_size", H, 2.6)]}
+    d = edge(9.7, (.7, .6, .8), 1.3, 18)                                               # maker prints that length
+    assert DC.verdict(far, seen(outlines=[d]), named=True)["leads"] == "differs"
+    assert DC.verdict(far, seen(lands=[land], outlines=[d]), named=True)["leads"] == "agrees"
+
+
+def test_pads_on_three_sides_have_no_opposite_row():
+    end = [{"num": "", "c": (x, 5.6), "s": (.8, 1.8), "hole": (0, 0), "ep": False, "odd": False} for x in (-1.1, 0, 1.1)]
+    d = {"pads_drawn": 21, "unit": "mm", "for_part": "yes", "page": 1, "dims": [
+        dim("lead_span", H, 9.7), dim("body", H, 9.7), dim("lead_span", V, 20), dim("lead_width", None, .7), dim("lead_length", None, 1.0),
+        dim("lead_pitch", None, 1.1)]}
+    got = DC.check_leads(_rows(4.75, (1.8, .8), 9, 1.1, end), d)
+    assert got["status"] == "unproven" and "two opposite rows of pads" in got["why"], got
 
 
 if __name__ == "__main__":

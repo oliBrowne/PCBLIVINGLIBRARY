@@ -119,7 +119,7 @@ def run(d, http=None, bom=BOM, **kw):
     # EEPART1's footprint is the standard SOT-23 land, so EasyEDA's footprint checks pass it (easyeda_check)
     http = http or FakeHTTP({"C2002": ee_land("EEPART1", "C2002", "SOT-23"), "C3003": ee_as("TPS1234DSGR", "C3003", SOIC8)})
     with mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}, clear=True):
-        items = L.run(b, [], Path(d) / "out", cache=Path(d) / "cache", http=http, log=lambda *a: None, **kw)
+        items = L.run(b, [], Path(d) / "out", cache=Path(d) / "cache", http=http, log=kw.pop("log", lambda *a: None), **kw)
     return {i["name"]: i for i in items}, http
 
 

@@ -83,7 +83,7 @@ def test_pin_drawing_confirm_names_an_assistant_reading():
     olds = (PD.pages, PD.parse, PD.judge)
     import ecadlib.pdf_render as PR
     oldr = PR.render_png
-    PD.pages, PD.parse, PD.judge = (lambda *a, **k: [1]), (lambda m: {}), (lambda *a: {"status": "agreed"})
+    PD.pages, PD.parse, PD.judge = (lambda *a, **k: [1]), (lambda m: {}), (lambda *a, **k: {"status": "agreed"})
     PR.render_png = lambda *a: b"png"
     try:
         v = PD.confirm(R(), {"data": b"%PDF", "part": "P"}, {"symbol": {"pins": [{"num": "1", "name": "A"}]}}, "ic", [])
