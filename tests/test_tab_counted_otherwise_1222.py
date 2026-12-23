@@ -51,3 +51,36 @@ def test_how_the_tab_is_counted_is_no_doubt_about_the_part():
     for t in ("pin count 4 vs 3: something else", "pin count 4 vs 3: only how the tab is counted differs, and the read gives "
               "the maker's land for the leads and the tab, so the footprint is built from that land"):
         assert not L.WORD_ONLY.fullmatch(f"cross-check agreed once a difference was set aside: {t}; check it on the drawing")
+
+
+# ------------------------------------------------------------ the table says TAB, only the drawing numbers it
+SHEET = """5 Pin Configuration and Functions
+OUTPUT 4
+Figure 5-1. DCY Package, 4-Pin SOT-223 (Top View)
+Pin Functions, Metal Can Packages
+NAME TO-220 (Legacy Chip) TO-263 SOT-223
+ADJUST 1 1 1 I Output voltage adjustment pin. Connect to a resistor divider.
+INPUT 3 3 3 I Input voltage pin for the regulator.
+OUTPUT 2, TAB 2, TAB 2, TAB O Output voltage pin for the regulator."""
+
+
+def _table(text, pins=LM317):
+    from ecadlib import pin_sources as PS
+    from tests.test_datasheet_reading_1019 import _placed_pdf
+    pdf = _placed_pdf([(40, 800 - 14 * i, ln) for i, ln in enumerate(text.splitlines())])
+    return PS.check_pdf(pdf, pins, pin_count=4, part="XM317DCYR", package=("SOT-223-4",), blank=True)
+
+
+def test_a_tab_every_column_calls_tab_needs_no_column():
+    assert _table(SHEET)["status"] == "agreed"
+    import itertools
+    for q in set(itertools.permutations([nm for _, nm in LM317])) - {tuple(nm for _, nm in LM317)}:
+        assert _table(SHEET, list(zip("1234", q)))["status"] != "agreed", q
+
+
+def test_columns_that_differ_still_wait():
+    for old, new in (("ADJUST 1 1 1", "ADJUST 1 3 1"), ("INPUT 3 3 3", "INPUT 3 1 3"), ("OUTPUT 2, TAB 2, TAB 2, TAB", "OUTPUT 2, TAB 2, TAB 2"),
+                     ("OUTPUT 2, TAB 2, TAB 2, TAB", "OUTPUT 2 2 2"), ("OUTPUT 2, TAB 2, TAB 2, TAB", "OUTPUT 2, TAB 3, TAB 2, TAB"),
+                     ("ADJUST 1 1 1", "ADJUST 1 - 1")):
+        assert old in SHEET
+        assert _table(SHEET.replace(old, new))["status"] != "agreed", new
