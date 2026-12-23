@@ -155,7 +155,7 @@ MULTI_WORD = re.compile(
     r"(?:bi|tri|dual|two|three|multi|full|[2-9])[ _-]?colou?rs?(?:ed)?)(?![a-z])"
     r"|(?<![\d.A-Za-z])(?:[3-9]|three|four|five|six|eight)[ _-]?"
     r"(?:terminals?|term|pins?|pads?|leads?|elements?|res(?:istors?)?|caps?|ch(?:annels?)?|wires?)(?![a-z0-9])"
-    r"|(?<![\d.A-Za-z])4[ _-]?T(?![a-z0-9])"            # a 4-terminal sense resistor ('5T' is an air coil's turns)
+    r"|(?<![\d.A-Za-z/])4[ _-]?T(?![a-z0-9/])"            # a 4-terminal sense resistor ('5T' is an air coil's turns)
     r"|(?<![\d.A-Za-z])[2-9][ _-]?(?:lines?|LN|circuits?|windings?|in[ _-]?1)(?![a-z0-9])"
     # 8P4R / 4R8P (pins and resistors of an array), 'x4', '4x10k', '4x100nF', '4x0603': a count of elements, where a
     # body size ('2x1.25mm') is two lengths
@@ -3122,7 +3122,7 @@ def resolve(texts, kind=None, mpn="", description="", value="", maker="", search
                     "sym_how": "polarized capacitor, pin 1 = + as the land marks it"}
         return {"footprint": None, "fp_how": f"polarized capacitor: {how}", "kicad_ref": None, "symbol": None,
                 "sym_how": "polarized capacitor: pin 1 = + only with a footprint that marks it"}
-    multi = multi_terminal(*said) if kind in CHIP_PREFIX else None
+    multi = multi_terminal(*said, search) if kind in CHIP_PREFIX else None     # (search: DigiKey's 'CMC 330MA 2LN 90 OHM')
     if multi:                                             # 'RES ARRAY 4 RES 10K 1206': the size is the array's body
         return {"footprint": None, "fp_how": f"the description says {multi!r}: more than two terminals, not a two-pad "
                 "chip land", "kicad_ref": None, "symbol": None, "sym_how": f"the description says {multi!r}: not a "

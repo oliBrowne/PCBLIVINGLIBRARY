@@ -460,6 +460,10 @@ a minor release may change command-line options and file formats.
   first member's own sheet, which held the ATtiny1616 and ATtiny1617.
 - Two agreeing reads no longer release a footprint when the BOM, the part search or the maker's ordering code names
   another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
+- A common-mode choke that only the part search describes ("CMC 330MA 2LN 90 OHM") no longer gets the two-pin inductor
+  symbol. A part of the resistor, capacitor or inductor folder that has its own pins now also has its own symbol file:
+  it was written into the file that all plain ones share, so the next such part took the first one's pins and link.
+- "T-1 3/4 T/H" in an LED's description is a lamp size, not four terminals.
 - A part built while the API failed on its second read is asked again on the next runs (five at most, then with
   `--refresh`). It counted as finished before and waited for a person for good.
 - Windows: a key or sign-in stored in the same moment the setup page read the key file could fail to be stored, or be

@@ -863,7 +863,22 @@ def own_symbol_ref(item, ln, search=""):
         ref = item["symbol"]["ref"] = POLARIZED_SYMBOL
     elif kind == "L" and ref == AX.GENERIC_SYMBOL["Inductors"] and Run.ferrite(item, ln):
         ref = item["symbol"]["ref"] = FERRITE_SYMBOL
+    elif kind is None and ref in AX.GENERIC_SYMBOL.values() and _mpn_of(item):
+        # a choke of four pads, a resistor network, a 4-terminal shunt: its symbol is its own, never the file that
+        # every two-pin part of its folder shares (2026-12-23: a choke's four pins went into Inductor.SchLib, and
+        # the next choke of the list took them, linked to the first one's footprint)
+        ref = item["symbol"]["ref"] = AX._safe_name(re.sub(r"\s+", "_", _mpn_of(item)), [])
+        par = _par(item)
+        if str(item.get("comment") or "").strip() == "=Value" and not str(par.get("Value") or "").strip():
+            item["comment"] = _mpn_of(item)      # no Value to show, as on any part that is not a plain R / C / L
     return ref
+
+
+def _mpn_of(item):
+    """The item's part number as written, or "" (none, or a placeholder such as 'N/A')."""
+    from .bom_triage import placeholder_mpn
+    mpn = str(_par(item).get("Manufacturer Part Number", "") or "").strip()
+    return "" if placeholder_mpn(mpn) else mpn
 
 
 def passive_kind(item, ln=None, search=""):
@@ -914,8 +929,9 @@ def passive_kind(item, ln=None, search=""):
             item.pop("generic_hold", None)
     if item.get("generic_hold") and not mpn and not polar:
         return None
-    if cat in ("Resistors", "Capacitors", "Inductors", "Diodes") and SP.multi_terminal(desc, value, *counted):
-        return None
+    if cat in ("Resistors", "Capacitors", "Inductors", "Diodes") and SP.multi_terminal(desc, value, *counted, search):
+        return None                          # (search: 'CMC 330MA 2LN 90 OHM SMD' is DigiKey's only word for a choke of
+        #                                      four pads whose BOM line says nothing but its part number: DLW21SN900SQ2L)
     if cat in ("Thermistors", "Varistors"):  # altium_export.sensor_folder filed it: NTC / PTC / VAR, TH (type unsaid)
         kind = SP.sensor_kind((item.get("description"), (ln or {}).get("value"), (ln or {}).get("description")),
                               _par(item).get("Manufacturer Part Number", ""), (ln or {}).get("designator", ""))
