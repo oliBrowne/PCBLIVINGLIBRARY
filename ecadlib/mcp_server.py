@@ -375,7 +375,7 @@ TOOLS = [
                     "it to the user before ai_read. With no key, or to pay nothing, use assistant_reads instead.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},
-                                    "looks": {"type": "boolean", "description": "also compare KiCad's own footprints with the maker's "
+                                    "looks": {"type": "boolean", "description": "also compare library footprints (KiCad's, standard packages) with the maker's "
                                               "drawing (paid; default: the user's setting)"},
                                     "parts": {"type": "array", "items": {"type": "string"}, "description": "only these parts"}}}},
     {"name": "ai_read",
@@ -386,7 +386,7 @@ TOOLS = [
                     "user's own cap the call asks them on the ecadlib page. May come back as a job.",
      "inputSchema": {"type": "object", "required": ["bom", "approved_usd"],
                      "properties": {"bom": {"type": "string"},
-                                    "looks": {"type": "boolean", "description": "also compare KiCad's own footprints with the maker's "
+                                    "looks": {"type": "boolean", "description": "also compare library footprints (KiCad's, standard packages) with the maker's "
                                               "drawing (paid; default: the user's setting), as in the quote"},
                                     "approved_usd": {"type": "number", "description": "USD the user approved"},
                                     "over_limit_ok": {"type": "boolean", "description": "the user agreed to go over their limit"},

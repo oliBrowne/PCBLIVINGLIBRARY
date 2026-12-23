@@ -232,10 +232,10 @@ def quote(est, rules=None, key_set=True, looks=None, offer=False):
 
 
 def looks_offer(names, model, rules=None):
-    """The words beside the box that adds the looks at KiCad's own footprints to a read."""
+    """The words beside the box that adds the looks at library footprints (KiCad's, the standard packages) to a read."""
     from . import messages as M
     cost = looks_cost(names, model, rules)
-    return f"Also compare {M.plural(len(names), 'KiCad footprint')} with the maker's drawing (" + \
+    return f"Also compare {M.plural(len(names), 'library footprint')} with the maker's drawing (" + \
         ("price unknown)" if cost is None else f"about {money(cost[0])}, at most {money(up(cost[1]))})")
 
 

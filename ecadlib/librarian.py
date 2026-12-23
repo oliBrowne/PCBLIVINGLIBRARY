@@ -3744,7 +3744,7 @@ class Run:
                 f"alike, {link})" if got["status"] == "agreed" else f"not compared with the datasheet: {got['why']}"))
 
     def kicad_land_drawn(self, st, item, ln, row):
-        """A KiCad footprint picked by its name, held against the maker's own package drawing (kicad_land_check says
+        """A footprint picked by its name (KiCad's, or a standard package's), held against the maker's own package drawing (kicad_land_check says
         which ones and what an answer means; drawing_check compares). The drawing is copied from pictures of the
         datasheet by a read told nothing of the footprint, with the datasheet source's reader, cost cap and cache."""
         from . import kicad_land_check as KL, drawing_check as DC
@@ -3781,7 +3781,7 @@ class Run:
             v = self.maker_drawings(st, item, ln, row, mpn, land, *([job] if read else []))
             if "lands" in v:
                 owed = v.get("owed")
-                v = DC.verdict(DC.pads_of(text), v, named=not read)
+                v = DC.verdict(DC.pads_of(text), v, named=not read, bare=DC.pegs(text))
                 if owed:
                     v["owed"] = True
         except D.AssistantPending as e:
@@ -3790,7 +3790,7 @@ class Run:
             v = {"status": "none", "why": [f"the AI service gave no answer ({str(e)[:120]})"], "owed": True}
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             v = {"status": "failed", "why": [f"{type(e).__name__}: {str(e)[:120]}"]}
-        what, said = KL.judge_read(v, bool(st.get("pads_listed"))) if read else KL.judge(v, land)
+        what, said = KL.judge_read(v, bool(st.get("pads_listed"))) if read else KL.judge(v, land, fp["source"])
         if mark and before and before["land"] == mark and what == KL.NOTED:     # a no before, and nothing now that settles it
             what, said, v = KL.HELD, before["why"], dict(v, status="differs")
         st["land_check"] = {"result": what, "status": v.get("status"), "why": said, **({"land": mark} if mark and what == KL.HELD else {})}
@@ -3801,7 +3801,7 @@ class Run:
             self.keep_given(st, item, ln, row)
             if read:                                 # what asks the same question again, but for the PDF's own bytes
                 st["land_check"]["look_job"] = {k: x for k, x in job.items() if k != "data"}
-        line = f"{'datasheet' if read else 'kicad'}: {said}"
+        line = f"{str(fp['source']).partition(':')[0]}: {said}"
         st["tried"] = [t for t in st["tried"] if t != line] + [line]      # (said once, however often it is asked)
         if what == KL.HELD:
             st["verify"].append(said)
@@ -3839,7 +3839,7 @@ class Run:
         stop = None
         if job is None and getattr(rd, "assistant", None) is None:       # (a read's PDF is here: the look says itself)
             stop = "no AI key to read the drawing with" if not getattr(rd, "key", None) else \
-                "KiCad's own footprints are compared only when you ask for it" if not AC.looks_wanted(self.rules, getattr(self, "looks", None)) else \
+                "library footprints are compared only when you ask for it" if not AC.looks_wanted(self.rules, getattr(self, "looks", None)) else \
                 "an AI look at its datasheet costs money and waits for your yes" if getattr(rd, "estimate_only", False) else None
             if stop and not DRD.saved_look(rd, mpn):
                 return dict(none(stop), owed=True)
@@ -5894,7 +5894,7 @@ class Run:
             self.looks_after.pop(0)
 
     def say_looks_cost(self):
-        """What the looks at KiCad's footprints can cost, said before the first is sent: they are paid, though the parts
+        """What the looks at library footprints can cost, said before the first is sent: they are paid, though the parts
         themselves came free from the library."""
         from . import ai_cost as AC, drawing_read as DRD
         rd = self.reader
@@ -5906,7 +5906,7 @@ class Run:
                  if not DRD.saved_look(rd, str(_par(item).get("Manufacturer Part Number") or "").strip())]
         if names:
             self.log(f"  {AC.looks_text(names, getattr(rd, 'model', None), self.rules)} The cost cap holds for them too; "
-                     'pad_drawing_check = "reads" under [datasheet] leaves KiCad\'s footprints out.')
+                     'pad_drawing_check = "reads" under [datasheet] leaves library footprints out.')
 
     @staticmethod
     def _more_inputs(st, record):
@@ -6620,7 +6620,8 @@ class Run:
         if look["status"] != "read":                  # (a request to your assistant is named: its answer builds the part again)
             st["tried"].append(f"pad drawing: {look['why']}")
             return
-        v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), look)
+        text = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
+        v = DC.verdict(DC.pads_of(text), look, bare=DC.pegs(text))
         if "differs" in (v["status"], v.get("land"), v.get("numbers")) or v["status"] == "maker" and (v.get("turned") or not v["own"]):
             drawn["land"] = True                      # it speaks against the read: no second model settles that (second_model_agrees)
         if v["status"] == "maker" and not v["own"]:    # the read may have taken the very same wrong drawing, or count
@@ -6631,6 +6632,8 @@ class Run:
             st["tried"].append("pad drawing: the pads fit, but " + (
                 "the drawing prints other numbers at them" if v["numbers"] == "differs" else
                 "it prints too few numbers to check which number belongs to which pad"))
+        elif v["status"] == "maker" and v.get("pegs"):
+            st["tried"].append("pad drawing: the pads fit, but where the locating holes go was not compared")
         elif v["status"] == "maker" and v.get("turned"):
             st["tried"].append("pad drawing: the pads fit only with the drawing turned, and its sides are not alike")
         elif v["status"] == "maker" and (look.get("via") == "assistant" or getattr(rd, "assistant", None) is not None):    # the same assistant twice is no second source: as

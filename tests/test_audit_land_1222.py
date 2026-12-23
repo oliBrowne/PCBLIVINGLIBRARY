@@ -398,6 +398,7 @@ def test_more_leads_beside_the_tab_than_the_read_built():
     quarters = [("T", 1 + 5 * i, 6 + 5 * j, 4, 4, 0, 0, 0) for i in (0, 1) for j in (0, 1)]
     for copper in (tab, tab + vias, quarters):
         assert SP.not_the_form_read(five, "TO-263-2", land(2, copper)) and not SP.not_the_form_read(five, "TO-263", land(5, copper))
+        assert SP.not_the_form_read("TO-263-3, D2PAK (2 Leads + Tab)", "H2PAK-7", land(7, copper)) and SP.not_the_form_read(five, "", land(7, copper))
         assert not SP.not_the_form_read("TO-263-8, D2PAK (7 Leads + Tab)", "H2PAK-7", land(7, copper, lambda i: min(i, 1)))
 
 

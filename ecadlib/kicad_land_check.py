@@ -26,18 +26,20 @@ from .kicad_index import norm_mpn
 
 CHIP = re.compile(r"_(?:01005|0201|0402|0603|0805|1008|1206|1210|1808|1812|2010|2512)_\d{4}Metric")
 NO_PART = ("TestPoint", "Fiducial", "MountingHole", "NetTie", "Jumper", "Symbol")   # KiCad libraries of bare copper
+NAMED = ("kicad:", "standard:")
 FAR = 0.3        # mm: crystals and can capacitors in KiCad differ from their makers' lands by up to 0.3 (12 of 127, all right)
 HELD, NOTED, FITS = "held", "not compared", "fits"
 
 
 def applies(st):
-    """Is this part's footprint a KiCad one that stands for a maker's package? Not a chip resistor / capacitor land
-    (sized by its EIA code; the maker's sheet gives a range of lands) and not bare copper (a test point). Not a part
-    already held: its drawing is read when nothing else is left to settle."""
+    """Is this part's footprint one that stands for a maker's package by its name: KiCad's, or the built-in table's of
+    standard packages? Not a chip land (resistor, capacitor, LED, fuse: sized by its EIA code; the maker's sheet gives a
+    range of lands) and not bare copper (a test point). Not a part already held: its drawing is read when nothing else is
+    left to settle."""
     src = str((st.get("footprint") or {}).get("source") or "")
-    if not src.startswith("kicad:") or not st.get("symbol") or st.get("verify"):
+    if not src.startswith(NAMED) or not st.get("symbol") or st.get("verify"):
         return False
-    lib, _, name = src[len("kicad:"):].rpartition(":")
+    lib, _, name = src.partition(":")[2].rpartition(":")
     return lib not in NO_PART and not CHIP.search(name)
 
 
@@ -84,6 +86,9 @@ def judge_read(verdict, listed=False):
     if s in ("maker", "leads") and v.get("land") != "differs" and not v.get("own"):   # the read may have taken the same one
         return HELD, (f"footprint: the pads built from the read fit a drawing{page} that is not surely this part's: the pages "
                       "draw more than one package, or do not say whose the drawing is or how many pads it has")
+    if s in ("maker", "leads") and v.get("land") != "differs" and v.get("pegs"):
+        return HELD, (f"footprint: the pads built from the read fit the maker's drawing{page}, but where its "
+                      f"{v['pegs']} locating hole{'s' if v['pegs'] > 1 else ''} go was not compared")
     if s == "maker":
         return FITS, f"the pads built from the read are the maker's printed land, by a separate look at the drawing{page}"
     if s == "leads" and v.get("land") is None:
@@ -95,8 +100,9 @@ def judge_read(verdict, listed=False):
     return HELD, f"footprint: the pads built from the read could not be shown to be the maker's: {why or 'no drawing'}"
 
 
-def judge(verdict, land):
-    """drawing_check.verdict's answer -> (HELD | NOTED | FITS, what to say)."""
+def judge(verdict, land, source="kicad:"):
+    """drawing_check.verdict's answer for a footprint taken by its name -> (HELD | NOTED | FITS, what to say)."""
+    its = f"the standard {land}" if str(source).startswith("standard:") else f"KiCad's {land}"
     v = verdict or {}
     s, why = v.get("status"), "; ".join(str(w) for w in v.get("why") or ())[:300]
     page = f" (datasheet page {v['page']})" if v.get("page") else ""
@@ -104,17 +110,19 @@ def judge(verdict, land):
         return FITS, f"{land}: its pads are the maker's printed land{page}"
     if s == "leads":
         off = v.get("off")                            # (Oliver's decision 2026-12-22: KiCad's pads stay where the part fits them)
-        kept = f"; KiCad's pads were kept though they are up to {off:.2f} mm from the maker's printed land" if off and v.get("land") == "differs" else ""
+        whose = "the standard" if str(source).startswith("standard:") else "KiCad's"
+        kept = f"; {whose} pads were kept though they are up to {off:.2f} mm from the maker's printed land" \
+            if off and v.get("land") == "differs" else ""
         return FITS, f"{land}: every lead of the maker's drawing lies on its pad{page}{kept}"
     if s == "waiting":
-        return HELD, f"footprint: KiCad's {land} is not yet compared with the maker's drawing: {why}"
+        return HELD, f"footprint: {its} is not yet compared with the maker's drawing: {why}"
     off = v.get("off")
     near = isinstance(off, (int, float)) and off <= FAR
     if s == "unproven" and v.get("land") == "differs" and near:
-        return NOTED, (f"pads: KiCad's {land} is up to {off:.2f} mm from the maker's printed land{page}, and its leads were "
+        return NOTED, (f"pads: {its} is up to {off:.2f} mm from the maker's printed land{page}, and its leads were "
                        f"not compared with the maker's drawing: {why}")
     if s == "differs" or s == "unproven" and v.get("land") == "differs":
-        return HELD, f"footprint: KiCad's {land} does not fit the maker's drawing{page}: {why or 'its pads differ'}"
+        return HELD, f"footprint: {its} does not fit the maker's drawing{page}: {why or 'its pads differ'}"
     if s in ("unproven", "none"):
-        return NOTED, f"pads: KiCad's {land} was not compared with the maker's drawing: {why or 'no drawing'}"
-    return HELD, f"footprint: KiCad's {land} could not be compared with the maker's drawing: unknown answer {s!r}"
+        return NOTED, f"pads: {its} was not compared with the maker's drawing: {why or 'no drawing'}"
+    return HELD, f"footprint: {its} could not be compared with the maker's drawing: unknown answer {s!r}"
