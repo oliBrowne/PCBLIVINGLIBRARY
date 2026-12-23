@@ -35,9 +35,16 @@ def test_a_line_that_says_the_opposite_of_its_part_is_held():
             ("3.3V 500mW", "", "DIODE ZENER 5.1V 500MW SOD123"), ("TVS 24V", "", "TVS DIODE 5VWM 9.2VC SMA"),
             ("MOSFET-P", "", "MOSFET N-CH 30V 5.8A SOT23"), ("", "MOSFET P 30V 4A", "MOSFET N-CH 30V 5.8A SOT23"),
             ("NPN", "", "MOSFET N-CH 60V 115MA SOT23"), ("NMOS", "", "TRANS NPN 40V 0.2A SOT23-3"),
-            ("SS14", "Zener diode", "DIODE SCHOTTKY 40V 1A SMA")):
+            ("SS14", "Zener diode", "DIODE SCHOTTKY 40V 1A SMA"),
+            # another kind of part altogether
+            ("LM393", "Dual operational amplifier", "IC COMPARATOR 2 GEN PUR 8SOIC"), ("LM358", "comparator", "IC OPAMP GP 2 CIRCUIT 8SOIC"),
+            ("LDO", "", "MOSFET N-CH 60V 115MA SOT23"), ("", "DC-DC converter, step-down", "IC MCU 8BIT 32KB FLASH 28DIP"),
+            ("PC817", "optocoupler", "DIODE SCHOTTKY 40V 1A SMA")):
         assert _says(value, desc, listed), (value, desc, listed)
         assert _says(value, desc, lcsc=listed), (value, desc, listed)      # (the listing of the line's own LCSC number)
+    for ref, desc, kicad in (("Comparator:LM393", "dual op amp", "Low-Power, Low-Offset Voltage, Dual, DIP-8/SOIC-8"),
+                             ("MCU_Microchip_ATmega:ATmega328P-P", "LDO 5V", "20MHz, 32kB Flash, 2kB SRAM, 1kB EEPROM, DIP-28")):
+        assert L.words_clash({"found": {"description": (kicad, f"KiCad symbol {ref}")}}, {}, {"description": desc}, {}), ref   # (its library says it)
     for value, desc, kicad in (
             ("BAT54", "dual, common cathode", "Vr 30V, If 200mA, Dual schottky barrier diode, common anode, SOT-23"),
             ("", "TVS diode, bidirectional", "400W unidirectional Transil Transient Voltage Suppressor, 12Vrwm, SMA(DO-214AC)"),
@@ -61,7 +68,12 @@ def test_words_that_fit_or_say_nothing_hold_nothing():
             ("3.3V TVS", "", "TVS DIODE 3.3VWM 10.4VC SOD923"), ("Zener5.1V", "", "DIODE ZENER 5.1V 500MW SOD123"),
             ("5,1V 0.5W", "", "DIODE ZENER 5.1V 500MW SOD123"), ("MOSFET-N", "", "MOSFET N-CH 30V 5.8A SOT23"),
             ("", "MOSFET N/P 20V", "MOSFET N/P-CH 20V 8SOIC"), ("NPN", "", "TRANS PREBIAS NPN 50V SOT23-3"),
-            ("Schottky", "", "DIODE SCHOTTKY 40V 1A SMA"), ("CMOS", "", "TRANS NPN 40V 0.2A SOT23-3")):
+            ("Schottky", "", "DIODE SCHOTTKY 40V 1A SMA"), ("CMOS", "", "TRANS NPN 40V 0.2A SOT23-3"),
+            # what a part is for, a maker's name, two names of one kind
+            ("", "LDO enable, N-MOSFET", "MOSFET N-CH 60V 115MA SOT23"), ("", "buck low side", "MOSFET N-CH 30V 5.8A SOT23"),
+            ("", "op amp wired as a comparator", "IC OPAMP GP 2 CIRCUIT 8SOIC"), ("", "Diodes Inc. 2N7002-7-F", "MOSFET N-CH 60V 115MA SOT23"),
+            ("", "Optocoupler", "OPTOISOLATOR 5KV TRANSISTOR 4DIP"), ("LDO", "", "IC REG LINEAR 3.3V 500MA SOT23-5 voltage regulator"),
+            ("", "WiFi transceiver module", "RF module, 32-bit MCU")):
         assert not _says(value, desc, listed), (value, desc, listed)
     assert not _says("3V3", kicad="600mA low dropout linear regulator, with enable pin, 3.8V-6V input voltage range, 3.3V fixed positive output, SOT-23-5")
     for value, mpn, listed in (("12V", "MMBZ12VALT1G", "TVS DIODE 8.5VWM 17VC SOT23-3"), ("5V6", "MMBZ5V6ALT1G", "TVS DIODE 3VWM 8VC SOT23-3")):

@@ -166,7 +166,8 @@ def test_a_line_that_says_no_more_than_is_known():
                         ("LDO 3.3V 600mA SOT-23-5", LDO), ("3V3 LDO", LDO), ("IC REG LINEAR 3.3V 600MA SOT25", LDO), ("LDO Voltage Regulator 55uA Iq", LDO),
                         ("Dual JFET opamp", OPAMP), ("2 channel op amp", OPAMP), ("IC OPAMP JFET 2 CIRCUIT 8SOIC", OPAMP), ("audio buffer, low noise", OPAMP),
                         ("MOSFET N-CH 60V 115MA SOT23-3", FET), ("N-Channel 60 V 115mA (Ta) 370mW", FET), ("1 N-channel, 7.5 ohm", FET), ("NMOS", FET),
-                        ("8-bit level shifter, bidirectional", SHIFTER), ("", FET), (None, None)):
+                        ("8-bit level shifter, bidirectional", SHIFTER), ("USB to UART bridge", "Interface USB ; USB to UART master, QFN-28"),
+                        ("", FET), (None, None)):
         assert not U(line, facts), (line, U(line, facts))
 
 
@@ -178,7 +179,7 @@ def test_a_line_that_says_something_else_of_the_part():
                               ("REG LINEAR 9V", LDO, "9V"), ("5V0", LDO, "5V0"), ("LDO adjustable", LDO, "adjustable"), ("LDO ADJ 600mA", LDO, "adjustable"),
                               ("1A LDO", LDO, "1A"), ("negative regulator", LDO, "negative"), ("Ch: 1", OPAMP, "Ch: 1"), ("1 Amplifier", OPAMP, "1 Amplifier"),
                               ("quad opamp", OPAMP, "quad"), ("single op-amp", OPAMP, "single"), ("4 channels", OPAMP, "4 channels"),
-                              ("comparator, dual", OPAMP, "comparator"), ("Dual N-MOSFET", FET, "Dual"), ("2 N-Channel (Dual)", FET, "Dual"),
+                              ("Dual N-MOSFET", FET, "Dual"), ("2 N-Channel (Dual)", FET, "Dual"),
                               ("P-Channel 60V", FET, "P-channel"), ("PMOS", FET, "P-channel"), ("N/P-CH", FET, "P-channel"), ("NPN", FET, "NPN"),
                               ("100V FET", FET, "100V"), ("Mosfet array", FET, "array"), ("4-bit", SHIFTER, "4-bit"), ("open drain", SHIFTER, "open drain"),
                               ("24V", None, "24V")):
@@ -255,16 +256,20 @@ def test_a_symbol_with_no_land_takes_the_one_its_letters_name(tmp_path):
 @lite
 def test_a_line_that_names_another_package_maker_or_part_stays_a_look(tmp_path):
     can, sn = dict(name="TJA1051T-3"), dict(name="SN65HVD230", datasheet=TI, desc="CAN Bus Transceivers, 3.3V, 1Mbps, SOIC-8")
+    cmp = dict(name="LM393", datasheet=TI, desc="Low-Power, Low-Offset Voltage, Dual Comparators, DIP-8/SOIC-8/TO-99-8")
     for line, status, why, item in _each(tmp_path, (
             ("U1,1,TJA1051,SOIC-8,Acme Semi,TJA1051T/3/1J,,", can), ("U1,1,TJA1051,HVSON-8,NXP,TJA1051T/3/1J,,", can),
             ("U1,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1J,CAN 5V,", can), ("U1,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1J,,24V", can),
             ("U1,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1X,,", can), ("U1,1,SN65HVD230,MSOP-8,,SN65HVD230DR,,", sn),
             ("U1,1,SN65HVD230,,Acme Semi,SN65HVD230DR,,", sn), ("U1,1,SN65HVD230,,,SN65HVD230DR,,", dict(sn, datasheet="https://www.st.com/x.pdf")),
             ("U1,1,SN65HVD230 5V,,,SN65HVD230DR,,", sn), ("U1,1,SN65HVD230,,,SN65HVD230DR,dual CAN transceiver,", sn),
-            ("U1,1,SN65HVD230,,,SN65HVD230DGKR,,", sn))):
+            ("U1,1,SN65HVD230,,,SN65HVD230DGKR,,", sn), ("U1,1,LM393,SOIC-8,TI,LM393DR,Dual operational amplifier,", cmp))):
         assert status == "held", (line, item["tried"])
-    status, why, _ = _ready(tmp_path, "U1,1,SN65HVD230,SOIC-8,TI,SN65HVD230DR,CAN 3.3V 1Mbps,3.3V", **sn)
-    assert status == "ready", why
+    for i, (line, how) in enumerate((("U1,1,SN65HVD230,SOIC-8,TI,SN65HVD230DR,CAN 3.3V 1Mbps,3.3V", sn), ("U1,1,LM393,SOIC-8,TI,LM393DR,Dual comparator,", cmp))):
+        d = tmp_path / f"right{i}"
+        d.mkdir()
+        status, why, _ = _ready(d, line, **how)
+        assert status == "ready", why
 
 
 @lite
