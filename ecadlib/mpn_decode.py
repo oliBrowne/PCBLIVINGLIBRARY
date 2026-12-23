@@ -710,6 +710,34 @@ def bead_clash(line):
     return ""
 
 
+def made_of_clash(line):
+    """Why a capacitor's or coil's line calls it another kind than the series of its number is (stress test 2026-12-23: the word won, so
+    a Murata GRM with '4.7uF tant' came out with a polarized capacitor's symbol): tantalum, electrolytic or film words or a polarized
+    capacitor's footprint on a ceramic's number, a ceramic's words on a tantalum's, a bead's on a coil's. A cell that names the number's own kind
+    too is right ('X7R, replaces the tantalum', '4.7uH Ferrite Bead Inductor'), and a symbol is often a stand-in. '' otherwise."""
+    from . import stdparts as SP
+    from .altium_export import description_values
+    from .bom_triage import said_cells
+    mpn, land = (str(line.get(k) or "").strip() for k in ("mpn", "footprint"))
+    if not mpn:
+        return ""
+    kind = SP.mpn_size(mpn, line.get("manufacturer"))[0] or (decode(mpn) or {}).get("kind")
+    if not kind and SP.POLAR_CAP.match(SP._norm(mpn)) and all(_on_kind("C", line.get("designator"))):
+        kind = "CP"
+    ceramic, polar = SP.CERAMIC_WORD.search, lambda t: SP.polar_word(t) or SP.FILM_WORD.search(t)
+    henry = lambda t: any(c == "Inductors" for c, _ in description_values(t, "Inductors"))
+    is_, other, own = {"C": ("a ceramic capacitor", polar, ceramic), "CP": ("a polarized capacitor", ceramic, SP.polar_word),
+                       "L": ("an inductor", SP.BEAD_WORD.search, henry)}.get(kind if kind != "L" or not SP.is_ferrite(mpn=mpn) else "", ("", None, None))
+    if not is_:
+        return ""
+    cells = [("Value", line.get("value")), ("the description", line.get("description"))]
+    cells += [("the line", t) for t in said_cells(dict(line, footprint="", libref=""), admin=False)]
+    said = next((f"{where} {str(t).strip()[:60]!r}" for where, t in cells if t and other(str(t)) and not own(str(t))), "")
+    if not said and kind == "C" and SP.polar_size_prefix(land):
+        said = f"the footprint {land.split(':')[-1]} is a polarized capacitor's"
+    return f"{said} but the part number {mpn} is {is_} by its series: one of the two is wrong; fix the BOM line" if said else ""
+
+
 # where a thermistor's resistance at 25 °C stands in its number (103: 10k): Murata NCP / NCU / NXFT, TDK NTCG, EPCOS B57,
 # Panasonic ERTJ, Vishay NTCS / NTCLE, Sunlord SDNT, Semitec 103AT-2 (stdparts.SENSOR_MPN knows the series, not the value)
 _THERMISTOR = re.compile(r"(?:N(?:C[PU]|XFT)\d\d[A-Z]{2}|NTCGS?\d{3}[A-Z]{2}|B57\d{3}[A-Z]\d|ERT-?J[01Z][A-Z]{2}|NTCS\d{4}E\d|NTCLE\d{3}E\d|"
@@ -738,6 +766,37 @@ _JEDEC_VOLTS = {"47": (28, "3.3 3.6 3.9 4.3 4.7 5.1 5.6 6.2 6.8 7.5 8.2 9.1 10 1
 _IS_ZENER = re.compile(r"(?:S?Z)?(?:BZ[DGMTVX]\d|ZM[MDY]|ZP[DY]|ZY\d|MM[135]Z|MM[SB]Z|[PTU]DZ|TZM|SMAZ|(?:1N|LL|DL)(?:47|52)\d\d(?!\d))")
 # the volts right beside the word in a description; its test points and leakage are others ('ZENER 12V 500MW', '15V Zener')
 _ZENER_SAID = re.compile(r"(?i)zener\W{0,3}(?:(?:diode|voltage)\w*\W{0,3})?(\d{1,3}(?:\.\d+)?)\s?V(\d?)(?![a-z\d])|(?<![\d.])(\d{1,3}(?:\.\d+)?)\s?V(\d?)\W{0,3}zener")
+
+
+# a rectifier's number says its amperes and volts: SS34 / B340A / SB360 (3 A), 1N5819, 1N4007 / M7, S1M / US1J / ES2D. onsemi's MBR gives
+# the volts alone in clear (MBR745 is 7.5 A, MBRS2040 2 A). A B250C1500 is a bridge for 250 V, an M1F70 no M1
+_RECTIFIER = re.compile(r"(?:S[SK](?P<ss>\d)(?P<tens>[1-9]\d?)|(?:SB|B)(?P<amps>05|10|20|[1-8])(?P<volts>[2-9]0|45|1[05]0|200)(?!C\d)"
+                        r"|MBRS?\d{1,2}?(?P<mbr>[2-9][05]|1[05]0|2[05]0)|1N58(?P<schottky>17|18|19|20|21|22)|(?:1N400(?=\d)|M(?=\d(?:[^A-Z]|$)))(?P<std>[1-7])"
+                        r"|(?:S|US|RS|ES)(?P<fast>[1235])(?P<letter>[ABDGJKM]))(?!\d)")
+_STD_VOLTS = (50, 100, 200, 400, 600, 800, 1000)
+_VOLTS_ASKED = re.compile(r"(?i)(?<![\w.,/-])(\d{1,4}(?:[.,]\d+)?)\s?(k?)V(?![a-z\d])")
+_AMPS_ASKED = re.compile(r"(?i)(?<![\w.,/-])(\d{1,3}(?:[.,]\d+)?)\s?(m?)A(?![a-z\d])")
+
+
+def _rectifier(number):
+    """(volts, amperes or None) of a rectifier or Schottky diode by its number, or None."""
+    m = _RECTIFIER.match(number)
+    if not m:
+        return None
+    if m["ss"]:
+        return 10 * int(m["tens"]), int(m["ss"])
+    if m["volts"]:
+        return int(m["volts"]), 0.5 if m["amps"] == "05" else int(m["amps"])
+    if m["mbr"]:
+        return int(m["mbr"]), None
+    if m["schottky"]:
+        return (20, 30, 40)[(int(m["schottky"]) - 17) % 3], 1 if int(m["schottky"]) < 20 else 3
+    return _STD_VOLTS[int(m["std"]) - 1 if m["std"] else "ABDGJKM".index(m["letter"])], 1 if m["std"] else int(m["fast"])
+
+
+def _more_than(asked, has):
+    """The line asks for more than the diode has: its own figure is not among those named, and one is higher (20 times as high is a surge)."""
+    return bool(has) and not any(_near(a, has) for a in asked) and any(has < a < 20 * has for a in asked)
 
 
 def _fixed_volts(number):
@@ -771,8 +830,9 @@ def _one_or_two(a, b):
 
 def _short_name_clash(line):
     """True when a line's Value is the short name of another part than its number, which two_parts() cannot tell: the bare digits of
-    another type ('3906' on MMBT3904, '7805' on AMS1117-3.3), or the single part's name on the double one's number or the other way
-    round (_one_or_two)."""
+    another type ('3906' on MMBT3904, '7805' on AMS1117-3.3), the single part's name on the double one's number or the other way
+    round (_one_or_two), or the number with letters behind it that order no BSS138 (BSS138W, in a smaller case: order_codes)."""
+    from . import order_codes as OC
     value, number = (re.sub(r"\s", "", str(line.get(k) or "").upper()) for k in ("value", "mpn"))
     place = re.match(r"\W*([A-Z]+)_?\d", str(line.get("designator") or "").upper())
     kind = place[1] if place else ""
@@ -780,7 +840,10 @@ def _short_name_clash(line):
         own = re.match(r"\d?[A-Z]+(\d{3,5})(?!\d)", number)                      # (an LED's 5050 is its size)
         led = kind in ("D", "VD") and re.fullmatch(r"5050|3528|2835|3535|3030|2020|1206|0805|0603|0402", value)
         return bool(own) and len(own[1]) == len(value) and value not in number and not led
-    return kind in ("Q", "T", "VT", "D", "VD", "CR") and _one_or_two(value, number)
+    if kind not in ("Q", "T", "VT", "D", "VD", "CR"):
+        return False
+    more = value[len(number):] if len(number) > 4 and value.startswith(number) and len(str(line["value"]).split()) == 1 else ""
+    return _one_or_two(value, number) or bool(re.fullmatch("[A-Z]{1,3}", more)) and not OC.same_part(number, more)
 
 
 _HOLE = re.compile(r"(?i)mounting_?hole|fiducial|test_?point")
@@ -849,6 +912,7 @@ def words_clash(line):
     ohms = [_eia(ntc[1] or ntc[2], low_mult=True)] if ntc else code_values(mpn, "Beads")[1] if bead else []
     regulator = re.match(r"(?i)\W*(?:U|IC|VR|REG|LDO|PS|V?DZ?|ZD?|CR|TVS)_?\d", str(line.get("designator") or ""))
     fixed, zener = _fixed_volts(number) if regulator else None, _IS_ZENER.match(number)
+    diode = _rectifier(number) if re.match(r"(?i)\W*(?:V?D|CR|SD|DS)_?\d", str(line.get("designator") or "")) else None
     for text, named in ((value, f"Value {value}"), (desc, f"the description {desc[:60]!r}")):
         is_ = ""
         if ohms:                                      # ('NTC10K 3950K' is 10k and its B value; a bead's 50 mOhm its DC resistance)
@@ -859,6 +923,10 @@ def words_clash(line):
         elif tvs:
             volts = [float(a or b) for a, b in re.findall(r"(?i)(?<![\w.])(\d+(?:\.\d+)?)\s*V|\bTVS[-_ ]?(\d{1,2}(?:\.\d)?)(?![\w.])", text)]
             is_ = volts and min(volts) > 1.9 * float(tvs[1]) and f"a {tvs[1]}V TVS"
+        elif diode:
+            figures = lambda rx, k: [float(n.replace(",", ".")) * (k if unit else 1) for n, unit in rx.findall(text)]
+            if _more_than(figures(_VOLTS_ASKED, 1e3), diode[0]) or _more_than(figures(_AMPS_ASKED, 1e-3), diode[1]):
+                is_ = f"a {diode[0]}V {f'{diode[1]:g}A ' if diode[1] else ''}diode"
         elif fixed and zener and text is not value:
             volts = [float(f"{a or c}.{b or d}" if b or d else a or c) for a, b, c, d in _ZENER_SAID.findall(re.sub(r"(?<=\d),(?=\d)", ".", text))]
             is_ = volts and not any(0.945 * fixed <= v <= 1.065 * fixed for v in volts) and f"{fixed:g}V"           # ('19.1V Zener', the most a C18 has)
@@ -995,6 +1063,8 @@ def fill_lines(lines):
         elif two == "similar":                        # LM7805 / L7805CV: another maker's part of the same number
             note = f"Value {str(ln['value']).strip()} and the part number {mpn} are numbers of two makers for a similar part"
             ln["bom_note"] = "; ".join(x for x in (ln.get("bom_note"), note) if x)
+        if other := made_of_clash(ln):
+            _hold(ln, other)
         d = decode(mpn) if mpn else None
         if not d:                                     # (a number of its own that the codes read is compared below)
             for other in (bead_clash(ln) or words_clash(ln) or wiring_clash(ln) or no_such_chip(ln) or hole_clash(ln), order_code_clash(ln)):
