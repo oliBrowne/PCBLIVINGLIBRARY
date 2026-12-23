@@ -1649,6 +1649,21 @@ def _pin_rows(rows, col, pins):
                       if col < len(rows[k][1]) and n in PT._numbers(rows[k][1][col][1])] for n, nm in pins}
 
 
+_LEADS_LAST = re.compile(r"[A-Z0-9]{0,4}(?:DFN|QFN|SON|SOP|SOIC|DIP)-?(\d{1,2})$")          # ('DFN5'; never SOT23, TO92, SC70)
+
+
+def _large_enough(text, pins):
+    """`text` without the package names that say fewer leads than this drawing numbers: a five-lead DFN5 is not the drawing
+    whose pin 8 agreed ('1. Signal not connected in the DFN5 package.' under ST's 8-pin drawing, M24C02). One lead fewer
+    stays: the exposed pad may be numbered as the lead after the last."""
+    most = max([int(n) for n, _ in pins or () if str(n).isdigit()] or [0])
+
+    def small(word):
+        said = [n for _, n in PT.package_words(word)] + [int(m.group(1)) for m in [_LEADS_LAST.match(word.strip(".,;:()"))] if m]
+        return bool(said) and None not in said and max(said) < most - 1
+    return "".join(" " if small(w) else w for w in re.split(r"(\s+)", str(text or "")))
+
+
 def _another_package(v, pins, package, page_text=""):
     """Why an agreeing table (or drawing) is another package's than this part's, or None: its own heading, or the
     header over the column that agreed, names packages and none of them is this part's (_BODIES). A table with no
@@ -1660,6 +1675,7 @@ def _another_package(v, pins, package, page_text=""):
         return None
     why = "page {}'s {} agrees, but it is headed for another package ('{}'), not this part's"
     if v.get("where") == "pin drawing":
+        page_text = _large_enough(page_text, pins)
         said = _bodies(page_text)
         return why.format(v.get("page"), "pin drawing", next(ln.strip() for ln in str(page_text).splitlines() if _bodies(ln))[:60]) \
             if said and not said & mine else None
