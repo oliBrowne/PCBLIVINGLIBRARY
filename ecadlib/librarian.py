@@ -2589,7 +2589,7 @@ class Run:
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             v = {"status": "failed", "why": [f"{type(e).__name__}: {str(e)[:120]}"]}
         what, said = KL.judge_read(v, bool(st.get("pads_listed"))) if read else KL.judge(v, land)
-        if mark and before and before["land"] == mark and v.get("status") == "none":     # no answer now, and a no before
+        if mark and before and before["land"] == mark and what == KL.NOTED:     # a no before, and nothing now that settles it
             what, said, v = KL.HELD, before["why"], dict(v, status="differs")
         st["land_check"] = {"result": what, "status": v.get("status"), "why": said, **({"land": mark} if mark and what == KL.HELD else {})}
         if mark and v.get("status") not in ("waiting", "failed"):

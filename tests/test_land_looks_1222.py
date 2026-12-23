@@ -412,6 +412,10 @@ def test_a_footprint_a_look_found_wrong_stays_held_when_no_look_can_be_had(tmp_p
         assert fill()["status"] == "held"
         monkeypatch.setattr(L.Run, "maker_drawings", real)
         assert run(["ACM100"])["status"] == "held", e
+    can[0], says[0] = True, "unproven"                               # a new look that could not read the drawing
+    assert run(["ACM100"])["status"] == "held" and fill()["status"] == "held" and run(["ACM100"])["status"] == "held"
+    can[0] = False
+    assert run(["ACM100"])["status"] == "held"
     can[0], says[0] = True, "leads"                                  # a new look may free it, in the app too
     it = fill()
     assert it["status"] == "ready", it["hold_reasons"]
