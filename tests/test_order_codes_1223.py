@@ -195,6 +195,7 @@ ADC = "Analog ADC ; A/D Converter, 12-Bit, 4-Channel, SPI Interface, 2.7V-5.5V ;
 USB = "Interface USB ; Full/Low Speed, iCoupler USB Digital Isolator, 2.5kV protection ; usb isolation ; ADUM3160BRWZ-RL"
 GATE = "74xGxx ; Single AND Gate, Low-Voltage CMOS ; Single Gate AND LVC CMOS ; SN74LVC1G08DBVR"
 AVR = "MCU Microchip ATmega ; 20MHz, 32kB Flash, 2kB SRAM, 1kB EEPROM, TQFP-32 ; AVR 8bit Microcontroller MegaAVR ; ATMEGA328P-AU"
+EE1M = "Memory EEPROM ; I2C Serial EEPROM, 1024Kb, SOIC-8 ; I2C Serial EEPROM ; 24LC1025-I/SN"
 SHIFTER = "Logic LevelTranslator ; Bidirectional  level-shifting voltage translator, TSSOP-20 ; 8-bit ; TXS0108EPWR"
 
 
@@ -205,6 +206,7 @@ def test_a_line_that_says_no_more_than_is_known():
                         ("LDO 3.3V 600mA SOT-23-5", LDO), ("3V3 LDO", LDO), ("IC REG LINEAR 3.3V 600MA SOT25", LDO), ("LDO Voltage Regulator 55uA Iq", LDO),
                         ("Dual JFET opamp", OPAMP), ("2 channel op amp", OPAMP), ("IC OPAMP JFET 2 CIRCUIT 8SOIC", OPAMP), ("audio buffer, low noise", OPAMP),
                         ("MOSFET N-CH 60V 115MA SOT23-3", FET), ("N-Channel 60 V 115mA (Ta) 370mW", FET), ("1 N-channel, 7.5 ohm", FET), ("NMOS", FET),
+                        ("1Mbit I2C EEPROM", EE1M), ("IC EEPROM 1MBIT I2C 8SOIC", EE1M), ("128KB EEPROM", EE1M), ("16384KB flash", FLASH),
                         ("8-bit level shifter, bidirectional", SHIFTER), ("", FET), (None, None)):
         assert not U(line, facts), (line, U(line, facts))
 
@@ -245,6 +247,7 @@ def test_a_line_that_says_something_else_of_the_part():
                               ("Buck converter", OPAMP, "regulator"), ("Microcontroller", CAN, "microcontroller"), ("Power MOSFET", FLASH, "MOSFET"),
                               ("CAP CER 10UF X5R 0805", LDO, "capacitor"), ("RES 0.01 OHM 1% 1W 2512", CAN, "resistor"), ("CRYSTAL 16.0000MHZ", AVR, "crystal"),
                               ("LED GREEN CLEAR 0603", FET, "LED"), ("CONN HEADER VERT 4POS", GATE, "connector"), ("IC GATE NOR 4CH 2-INP", GATE, "4CH"),
+                              ("EEPROM 512Kbit", EE1M, "512Kbit"), ("2Mbit EEPROM", EE1M, "2Mbit"), ("64KB EEPROM", EE1M, "64KB"),
                               ("Single 2-input OR gate", GATE, "OR gate"), ("IC GATE NAND 1CH 2-INP", GATE, "NAND gate"), ("RS-485 transceiver", CAN, "RS-485")):
         assert U(line, facts).lower() == said.lower(), (line, U(line, facts), said)
 
@@ -265,7 +268,8 @@ def _foot(name, pins=8, pitch=0.5, span=3.0, wide=0.8):
 
 
 SMALL = {"Package_TO_SOT_SMD:SOT-353_SC-70-5": (5, 0.65, 1.9), "Package_SO:VSSOP-8_2.3x2mm_P0.5mm": (8, 0.5, 3.0),
-         "Package_SO:SSOP-8_2.95x2.8mm_P0.65mm": (8, 0.65, 3.8), "Package_SO:SOIC-14_3.9x8.7mm_P1.27mm": (14, 1.27, 5.0)}
+         "Package_SO:SSOP-8_2.95x2.8mm_P0.65mm": (8, 0.65, 3.8), "Package_SO:SOIC-14_3.9x8.7mm_P1.27mm": (14, 1.27, 5.0),
+         "Diode_SMD:D_SMA": (2, 2.8, 4.0)}
 OPS = "SOIC*3.9x4.9mm*P1.27mm* DIP*W7.62mm*"
 
 
@@ -348,11 +352,15 @@ def test_a_bare_d_or_p_counts_only_where_the_line_says_whose_it_is(tmp_path):
 
 @lite
 def test_one_makers_code_says_nothing_on_another_makers_symbol(tmp_path):
-    """KiCad drew LM329 from Linear's sheet and TI's LM329DZ/NOPB has other leads; a 2N7002 is a 2N7002 whoever makes it."""
+    """KiCad drew LM329 from Linear's sheet and TI's LM329DZ/NOPB has other leads; a 2N7002 is a 2N7002 whoever makes it, and the
+    letters of a TVS name its case: SMAJ is the SMA of every maker."""
     tos = dict(pins=3, land="Package_TO_SOT_SMD:SOT-23")
     cases = (("U1,1,LM329,,,LM329DZ/NOPB,,", dict(tos, name="LM329DZ", datasheet="https://www.analog.com/media/en/x.pdf"), False),
              ("U1,1,LM329,,,LM329DZ/NOPB,,", dict(tos, name="LM329DZ", datasheet=TI), True),
-             ("Q1,1,2N7002,,,2N7002-7-F,,", dict(tos, name="2N7002", datasheet="https://www.onsemi.com/pub/x.pdf"), True))
+             ("Q1,1,2N7002,,,2N7002-7-F,,", dict(tos, name="2N7002", datasheet="https://www.onsemi.com/pub/x.pdf"), True),
+             ("D1,1,SMAJ5.0A,,Diodes Incorporated,SMAJ5.0A-13-F,,", dict(pins=2, land="Diode_SMD:D_SMA", name="SMAJ5.0A", datasheet="https://www.littelfuse.com/x.pdf"), True),
+             ("D1,1,SMAJ5.0A,,Bourns,SMAJ5.0A,,", dict(pins=2, land="Diode_SMD:D_SMA", name="SMAJ5.0A", datasheet="https://www.littelfuse.com/x.pdf"), True),
+             ("D1,1,SS34,,onsemi,SS34,,", dict(pins=2, land="Diode_SMD:D_SMA", name="SS34", datasheet="https://www.vishay.com/x.pdf"), False))
     for (line, _, free), (_, status, why, item) in zip(cases, _each(tmp_path, [case[:2] for case in cases])):
         assert (status == "ready") == free, (line, why, item["source"])
 

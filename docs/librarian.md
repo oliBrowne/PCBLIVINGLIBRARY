@@ -590,7 +590,7 @@ A source independent of the guess is, for each kind of guess:
   above.
   Letters on the maker's list in `ecadlib/order_codes.py` need neither: they order the same chip (a reel, lead-free, a
   temperature, more flash) or name the package KiCad draws. They count for that maker only: another maker on the line or in
-  the part search holds the part, and a bare `D`, `N` or `P` (TI's, but onsemi's and ST's too) counts only where the line
+  the part search holds the part, except a TVS whose type names its case (`SMAJ` is every maker's SMA), and a bare `D`, `N` or `P` (TI's, but onsemi's and ST's too) counts only where the line
   names TI or that package. The words of the line are held against what KiCad, the part number and the part search say of the
   part, now and on every later run: another voltage for a regulator, a diode or a transistor, another memory size, another
   number of channels or another kind of part holds it. Supply voltages, test conditions and a diode's current do not count

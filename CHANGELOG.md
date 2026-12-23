@@ -115,7 +115,8 @@ a minor release may change command-line options and file formats.
   no list still wait (`AP7361C-12ER`, whose pins stand the other way round; `ESP32-S3-WROOM-1-N16R8`), and so does a line
   that contradicts what is known of the part: another maker, `5 Volt` beside a 3.3 V regulator, "dual" beside a single
   transistor. The hold says which words do not fit. The part number decides, as it does for a part KiCad has in full: words
-  copied from another row are not always noticed.
+  copied from another row are not always noticed. A TVS whose type names its case (SMAJ, SMBJ, SMCJ) no longer waits
+  because the line names another maker than KiCad's.
 - A line whose other cells name another part than its number is held, whether the number was typed or read: a P-channel
   transistor's symbol on a 2N7002, a DigiKey code of an SS8550 beside an SS8050, `5V` in the description of an
   AMS1117-3.3, a coil described with another value than its number's code, a 2N7002 described as `BSS138` or a CH340G as

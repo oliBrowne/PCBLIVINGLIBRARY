@@ -4506,6 +4506,9 @@ class Run:
         ours = str(ln.get("manufacturer") or row.get("src_manufacturer") or "").strip()
         if not theirs or (ours and P.same_maker(theirs, ours)):
             return ""      # KiCad's maker unknown (no maker claim to test), or this part is that maker's
+        case = re.match(r"SM([ABC])J\d", norm_mpn(mpn))
+        if case and str(land_ref).split(":")[-1].startswith(f"D_SM{case[1]}"):
+            return ""      # a TVS whose type names its case: SMAJ is the SMA of every maker, SMBJ the SMB, SMCJ the SMC
         if not ours:       # no maker on the line, and no one-maker listing filled one
             listed = [m.strip() for m in str(row.get("src_makers") or "").split(";") if m.strip()]
             if not row.get("src_several") or any(P.same_maker(theirs, m) and not P.other_makers(theirs, m)

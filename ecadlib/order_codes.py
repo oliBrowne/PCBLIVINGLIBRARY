@@ -144,8 +144,9 @@ def letters_of(number, code):
 
 
 def every_makers(name):
-    """Is `name` one part whoever makes it: a registered type (1N4148W, 2N7002)?"""
-    return bool(re.fullmatch(r"[1-4]N\d{3,4}[A-Z]{0,2}", name))
+    """Is `name` one part whoever makes it: a registered type (1N4148W, 2N7002), or a TVS whose letters name its case and its number the
+    voltage (SMAJ5.0A: the SMA, SMBJ the SMB, SMCJ the SMC)?"""
+    return bool(re.fullmatch(r"[1-4]N\d{3,4}[A-Z]{0,2}|SM[ABC]J\d{1,3}(?:\.\d)?C?A", name))
 
 
 def anybodys(code):
@@ -266,13 +267,13 @@ def unknown_words(line, facts):
     volts = [k for what, k in known if what == "V"] + [float(f"{a}.{b}") for a, b in re.findall(r"(?<=[A-OQ-Z-])(\d+)[.V](\d+)(?![\d.x]|mm)", facts)]     # (AP2112K-3.3, BZT52C5V1)
     amps, sizes = [k for what, k in known if what == "A"], [(what, k) for what, k in known if what in ("bit", None)]
     many = {n for what, n in known if what in ("n", "word")}
-    near = lambda a, b: abs(a - b) <= 0.01 * max(a, b)
+    near = lambda a, b, by=0.01: abs(a - b) <= by * max(a, b)
     two, here = _TWO_VOLTS.match(facts), [n for what, n in said if what == "V"]
     fits = {"V": lambda n: adjustable or not volts or any(near(n, k) or two and k / 1.6 < n < k * 1.6 for k in volts) or
             not own and min(volts) <= max(here) and max(volts) >= min(here),
             "A": lambda n: not amps or n <= 1.01 * max(amps) or bool(re.match("Diode|Transistor", facts)),         # (less than it can do is no contradiction)
-            "bit": lambda n: not sizes or any(near(n, k) or what is None and near(n, k * 8) for what, k in sizes),
-            None: lambda n: not sizes or any(near(n, k) or near(n * 8, k) for _, k in sizes)}          # ('16M' is 16 Mbit or 16 Mbyte)
+            "bit": lambda n: not sizes or any(near(n, k, 0.05) or what is None and near(n, k * 8, 0.05) for what, k in sizes),      # (1 Mbit, 1024 Kbit)
+            None: lambda n: not sizes or any(near(n, k, 0.05) or near(n * 8, k, 0.05) for _, k in sizes)}      # ('16M' is 16 Mbit or 16 Mbyte)
     for kinds in (("V",), ("A",), ("bit", None)):
         figures = [(kind, n) for kind, n in said if kind in kinds]
         if figures and not any(fits[kind](n) for kind, n in figures) and not ("bit" not in kinds and _OTHER_VALUE.match(line)):
