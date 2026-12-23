@@ -44,6 +44,7 @@ python3 -m http.server -d site 8000      # then http://localhost:8000
 ## Publishing
 
 `vercel.json` at the repository root tells Vercel to serve `site/` as plain static files (no install, no build). Every
-push to `main` updates https://pcblivinglibrary.vercel.app and every pull request gets its own preview link. The same
-file sets a Content-Security-Policy that lets a page load scripts, pictures and data from this site only, as the privacy
-page promises: something added from another host will not load until it is named there.
+push to `main` updates https://pcblivinglibrary.vercel.app. Other branches are not deployed: Vercel's free plan allows 100
+deployments a day, and once they are used up `main` is refused too. A branch that needs a preview link gets a name that
+starts with `claude/site-`. The same file sets a Content-Security-Policy that lets a page load scripts, pictures and data
+from this site only, as the privacy page promises: something added from another host will not load until it is named there.
