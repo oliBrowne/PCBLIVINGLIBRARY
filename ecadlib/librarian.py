@@ -4386,7 +4386,7 @@ class Run:
                 raise D.DatasheetError(copper)
             st["review"].extend(pad_table_problems(res["spec"]))
             from . import ds_route as DR
-            if DR.rule_sized_copper(res["spec"]) or DR.rule_sized_pads(res["spec"]):   # a header's holes printed, its
+            if DR.rule_sized_pads(res["spec"]) or DR.ring_sized_pads(res["spec"]):   # holes printed, their
                 # pad copper not, whether or not the read said so (review 2026-12-09): KiCad's rule sized
                 st["review"].append("footprint: the datasheet prints the holes but no pad size, so the pads were "   # it,
                                     # released like any read, with this note (Oliver 2026-12-08: "Yes, and release them")
@@ -4448,7 +4448,8 @@ class Run:
         self.kicad_land_confirmed(st, res)            # a KiCad land picked by name, checked against the read's land
         drawn, missing = {}, []                       # missing: which half nothing confirmed, for the hold line
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
-                                 plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None, missing=missing)
+                                 plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE or
+                                 CC.none_named((res.get("cross_check") or {}).get("checks")) else None, missing=missing)
         unmarked = checked and polarity_unmarked(st.get("symbol"), res, got)
         if unmarked:
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
@@ -5591,6 +5592,8 @@ CONTACT_NAME = re.compile(r"(?=.*[A-Za-z])[A-Z0-9+\-_/#~()]+|[A-Za-z]+\d+[A-Za-z
 # word. Run.put_datasheet passes no plain reason while this is False. Turn it on only with a contact-table reader that
 # refuses on every such form (the second review's twenty forms, review2/C/b12_plain_gate.py) and a description test
 # that needs no family word.
+# It does count when the second read, asked for every pin's printed name, found none either (crosscheck.names_none,
+# 2026-12-22): two reads of the pages see the names in any of those forms, which the text pattern does not.
 PLAIN_SYMBOL_RELEASE = False
 
 
@@ -5649,11 +5652,14 @@ def numbered_only(pins, pads, desc, folder, land_src="", texts=None):
     nums = [str(n or "").strip() for n, _ in pins or ()]
     if not nums or len(set(nums)) != len(nums) or not all(nums):
         return None
-    if any(str(nm or "").strip() not in ("", "~", n) for n, (_, nm) in zip(nums, pins)):
+    from .crosscheck import numbered                  # ('1', 'Pin_1', 'P1' for pin 1)
+    if any(str(nm or "").strip() not in ("", "~") and not numbered(n, nm) for n, (_, nm) in zip(nums, pins)):
         return None                                   # a pin named by function: for the pin table to check
     pads = {str(p) for p in pads or ()}
     if {p for p in pads if p != "MP"} != set(nums):
         return None
+    if len(nums) == 1:                                # one terminal: no other pin to take it for (a test point)
+        return "the part has one terminal, and the land has that one pad"
     if not str(folder or "").rstrip("/").endswith("Connectors") or not PLAIN_CONNECTOR.search(str(desc or "")) or \
             NAMED_CONTACTS.search(str(desc or "")):
         return None

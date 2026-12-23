@@ -158,8 +158,8 @@ def test_a_headers_unprinted_pad_copper_is_sized_by_kicads_rule():
         assert DR.rule_sized_copper(spec) == [note], note
         assert DR.unread_copper(spec) == [], note
     assert DR.rule_sized_copper(header(pitch=2.5)) and DR.rule_sized_copper(header(pitch=1.25))
-    # review 2026-12-09: not 2.54 mm, where KiCad's pin headers are round 1.7 mm pads and the rule's an oval 1.74 x 2.0
-    assert DR.rule_sized_copper(header(pitch=2.54)) == []
+    # 2.54 mm too since 2026-12-22 (ring_sized_pads), though KiCad's own pin headers there have round 1.7 mm pads
+    assert DR.rule_sized_copper(header(pitch=2.54)) and not DR.rule_sized_pads(header(pitch=2.54))
 
 
 def test_a_second_unknown_a_doubted_hole_or_a_wide_pitch_still_holds_unbuilt():
@@ -171,7 +171,8 @@ def test_a_second_unknown_a_doubted_hole_or_a_wide_pitch_still_holds_unbuilt():
         spec = header(note)
         assert DR.rule_sized_copper(spec) == [], note
         assert any(h.startswith(f"unresolved: {note}") for h in DR.unread_copper(spec)), note
-    assert DR.rule_sized_copper(header(pitch=3.96)) == [] and DR.rule_sized_copper(header(pitch=5.0)) == []
+    for pitch in (3.96, 5.0):                         # no header, but one printed hole: sized since 2026-12-22
+        assert not DR.rule_sized_pads(header(pitch=pitch)) and DR.rule_sized_copper(header(pitch=pitch))
     doubted = header(unresolved=["pad diameter not printed", "drill (read from the side view)"])
     assert DR.rule_sized_copper(doubted) == []
     assert DR.rule_sized_copper(header(drill=None)) == []
@@ -190,7 +191,7 @@ def test_a_header_is_built_with_kicads_pad_rule_and_a_note_not_a_hold_of_its_own
     assert fp and fp.startswith("datasheet"), (status, fp, holds)
     assert "datasheet.rule_sized_pads" not in {M.explain(h)["code"] for h in holds}, holds
     assert any("KiCad's connector rule" in n for n in _notes(_run.item)), _notes(_run.item)
-    # it waits only as every through-hole read's own pad table does: no second source compares holes yet
+    # it waits only as every through-hole read's own pad table does: its second read has not been made
     assert status == "held" and holds and all(h.startswith("verify: datasheet reader output") for h in holds), holds
     # a note with a second unknown: held unbuilt, as before
     status, fp, holds = _run(tmp_path, monkeypatch, header("pad diameter not printed; hole diameter ambiguous "

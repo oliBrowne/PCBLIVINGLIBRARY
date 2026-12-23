@@ -2508,7 +2508,8 @@ def tht_copper_unread(spec):
     (footprint_adv.tht_pad_size would size them by KiCad's connector rule: the hole plus 0.5 mm of copper, narrower
     where pins are close), unless that rule is KiCad's own land for the part: a pin header the rule sizes
     (ds_route.rule_sized_pads, Oliver 2026-12-08: rows at 2.5 mm or less, the read's own drill, nothing else in the
-    table) or a plain DIP whose holes are unread (standard_dip_holes: KiCad's DIP pads). Elsewhere the rule's pads
+    table), any other table whose pins all have the one printed hole (ds_route.ring_sized_pads, Oliver 2026-12-22:
+    size it, say so, release it) or a plain DIP whose holes are unread (standard_dip_holes: KiCad's DIP pads). Elsewhere the rule's pads
     are neither the maker's (the datasheet prints none) nor KiCad's: 110-part stand-in 2026-12-09 with Neutrik's
     drawings, NC3FAAV1-0 and NC3FBH2-DA were built with 2.6 mm pads on 1.6 mm holes where KiCad's are 3.4 mm. Three
     of the five Neutrik reads said the copper was missing (held by ds_route.unread_copper); these two said so only in
@@ -2525,7 +2526,7 @@ def tht_copper_unread(spec):
     except Exception:                                 # noqa: BLE001 -- a table the layout rejects: not this check
         return None
     bare = [p for p in pads if p["kind"] == "thru_hole" and p.get("auto_size")]
-    if not bare or DR.rule_sized_pads(spec) or standard_dip_holes(spec):
+    if not bare or DR.rule_sized_pads(spec) or DR.ring_sized_pads(spec) or standard_dip_holes(spec):
         return None                                   # a header's or a DIP's pads: KiCad's own (above)
     named = lambda ps: sorted({str(p["num"]) or "(unnumbered)" for p in ps},
                               key=lambda n: [int(t) if t.isdecimal() else t for t in re.split(r"(\d+)", n)])
@@ -2535,8 +2536,8 @@ def tht_copper_unread(spec):
     other = named(p for p in bare if p["role"] not in FA.PIN_ROLES)
     which = " and ".join(say(k, ns) for k, ns in (("pin pad", pins), ("mounting pad", other)) if ns)
     return (f"no footprint: the datasheet prints the hole but no pad size for {which}; KiCad's connector rule (the "
-            "hole plus 0.5 mm of copper) is KiCad's own land only for the pins of a pin header in rows at 2.5 mm or "
-            "less whose holes are the drill the read gives, so these pads would be a guess at the maker's land: draw "
+            "hole plus 0.5 mm of copper) is used only where every pin has the one hole size the drawing prints, "
+            "with room for the copper and no lug or peg beside the pins, so these pads would be a guess at the maker's land: draw "
             "them from the maker's recommended land, or pick a footprint")
 
 
@@ -4274,7 +4275,7 @@ COPPER_ADMITTED = _CopperAdmitted()
 def DR_rule_sized(spec):
     """A header whose copper KiCad's connector rule sizes (ds_route.rule_sized_pads): the note that says so is no admission."""
     from . import ds_route as DR
-    return bool(DR.rule_sized_pads(spec))
+    return bool(DR.rule_sized_pads(spec) or DR.ring_sized_pads(spec))
 
 
 def copper_invented(spec, notes):
@@ -4290,6 +4291,12 @@ def copper_invented(spec, notes):
         [p.get("drill") for p in (pt.get("pads") or []) if isinstance(p, dict)] + [(pt.get("default_pad") or {}).get("drill")]
     if not any(isinstance(h, (int, float)) and not isinstance(h, bool) and h > 0 for h in holes):
         return None
+    from . import footprint_adv as FA
+    try:                                              # ("pad w/h are left out": Molex 22-23-2041, the read chose none)
+        if all(p.get("auto_size") for p in FA.table_layout(spec)[0] if p["kind"] == "thru_hole"):
+            return None
+    except Exception:                                 # noqa: BLE001 -- a table that cannot be laid out: as before
+        pass
     return "pad copper diameter (not printed; the read chose the sizes, see its notes)"
 
 
@@ -9090,7 +9097,7 @@ def main(argv=None):
         # a header's pads sized by KiCad's connector rule, said or not by the read; any other hole with no printed
         # copper: the spec is written (a person runs footprint gen on it), saying its pads would be a guess, as the
         # librarian holds it (tht_copper_unread; review 2026-12-09)
-        rule = not held and (DR.rule_sized_copper(res["spec"]) or DR.rule_sized_pads(res["spec"]))
+        rule = not held and (DR.rule_sized_pads(res["spec"]) or DR.ring_sized_pads(res["spec"]))
         guess = None if held or rule else tht_copper_unread(res["spec"])
         # a plain DIP read with no hole or pad size: the library builds it with KiCad's DIP pads, the file written here
         # has none, and footprint gen on it stops with no size (independent review 2026-12-09)
