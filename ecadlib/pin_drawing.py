@@ -297,12 +297,21 @@ def text_pages(texts, data, part=None, budget=MAX_PAGES, packages=()):
 
 
 def pages(data, part=None, budget=MAX_PAGES, packages=(), look=None):
+    """The pages to look for the pinout drawing on (_likely_pages), without those headed for another die of the family
+    (other_die_pages) when the page headed for this part is among them."""
+    look = look or Pages(data, part, packages)
+    got = _likely_pages(data, part, budget, packages, look)
+    off = other_die_pages(look, part) if len(got) > 1 else set()
+    left = [p for p in got if p not in off]
+    return left if left != got and any(family_heading(look.texts[p - 1].strip().split("\n")[0]) for p in left) else got
+
+
+def _likely_pages(data, part, budget, packages, look):
     """The pages to look for the pinout drawing on -> [1-based]. The pages text_pages picks, unless none of them shows
     a pinout drawing as well as another page does (Pages.level): then every page that does, for a family's datasheet
     draws each variant's and which is this part's is for the read to say. When they do not all fit, text_pages' pick
     stands; when places are left, other pages headed as a pinout and then the pick fill them. The symbol under check
     has no say in it (look: this PDF's Pages, when the caller has them)."""
-    look = look or Pages(data, part, packages)
     pick, score = text_pages(look.texts, data, part, budget, packages)
     if not look.texts:
         return pick
@@ -363,6 +372,50 @@ def _announced(text, part, once):
 
 
 SHOWN = re.compile(r"(?i)\b(?:pin-?outs?|pin (?:configuration|assignment|connection)s?)\b.*\b(?:shown|figure|below|above)\b")
+
+
+def own_text_pages(look, data, part, packages):
+    """text_pages' pick without the pages headed for another die of the family, as pages() leaves them out."""
+    off = other_die_pages(look, part)
+    return [p for p in text_pages(look.texts, data, part, packages=packages)[0] if p not in off]
+
+
+_WILDCARD = re.compile(r"((?:[A-Z]{2,4} )?[A-Z]{0,4}\d+[A-Z]{0,3})(x{1,3})([A-Z])((?:/[A-Z])*)")
+
+
+def family_heading(line):
+    """The devices of a section headed by nothing but a family's names with their wildcards ('5.5 SAM D21ExxA/B/D and SAM
+    DA1ExxA/B') -> [pattern for a whole device name], x any letter or digit and 'A/B/D' one of the three; [] for any
+    other line."""
+    out = []
+    for name in re.split(r"\s*(?:,|&|\band\b)\s*", re.sub(r"^\d{1,2}(?:\.\d{1,2})*\.?\s+", "", " ".join(str(line or "").split()))):
+        m = _WILDCARD.fullmatch(name)
+        if not m:
+            return []
+        ends = m.group(3) + m.group(4).replace("/", "")
+        out.append(re.compile("[A-Z]{0,3}" + m.group(1).replace(" ", "") + "[A-Z0-9]" * len(m.group(2)) + "[" + ends + "]"))
+    return out
+
+
+def other_die_pages(look, part):
+    """The pages of a family's sheet that draw the pinout of another die than this part's: each opens with a section
+    heading of wildcard names (family_heading), and this part's name, up to the hyphen before its package code, is
+    none of them ('SAM D21ExxL' for an ATSAMD21E18A-AU, in the same package). Only when exactly one page's heading does
+    name this part and that page draws an outline of its package; else nothing is known, and no page is left out."""
+    name = re.match(r"([A-Z0-9]+)-", str(part or "").upper())
+    heads = {}
+    for p, t in enumerate(look.texts, 1):
+        lines = [x for x in t.splitlines() if x.strip()]
+        fits = [family_heading(x) for x in lines]
+        if lines and fits[0] and sum(map(bool, fits)) == 1:          # (two such headings on a page: whose is whose is not told)
+            heads[p] = bool(name) and any(rx.fullmatch(name.group(1)) for rx in fits[0])
+        elif any(fits) and look.level(p) >= 2:
+            return set()
+    mine = [p for p, own in heads.items() if own]
+    if len(mine) != 1:
+        return set()
+    nums = [w[:3] for w in look.words(mine[0]) if w[0].isdecimal() and int(w[0]) >= 1]
+    return {p for p, own in heads.items() if not own} if any(two_row(nums, n) or four_row(nums, n) for n in look.counts) else set()
 
 
 def not_alone(look, page_list):
@@ -2790,7 +2843,7 @@ def confirm(reader, job, res, kind, packages):
         try:
             why = another_name(look, job.get("part"), packages, page_list, found, (v.get("drawing") or {}).values()) or \
                 said_otherwise(look.texts, job.get("part"), v.get("drawing") or {})
-            if not why and page_list != text_pages(look.texts, data, job.get("part"), packages=packages)[0]:
+            if not why and page_list != own_text_pages(look, data, job.get("part"), packages):
                 why = not_alone(look, page_list)
         except Exception as e:                        # a check that breaks confirms nothing
             why = f"the PDF could not be searched for another pinout ({type(e).__name__}: {str(e)[:120]})"
