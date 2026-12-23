@@ -29,8 +29,8 @@ def _land(source):
 
 def pair(symbol, footprint):
     """What a pair of KiCad's symbol and footprint (their sources, 'kicad:Library:Name') says of a connector that is complete without a
-    part number, or None: as many contacts in the symbol as in the footprint's name and no socket on a header's; a USB symbol on a land of
-    that very kind; one contact and its shield on a coaxial one. The release check compares the symbol's pins with the pads besides."""
+    part number, or None: as many contacts in the symbol as in the footprint's name, no socket on a header's land and a screw terminal only
+    on a terminal block's; a USB symbol on a land of that very kind; one contact and its shield on a coaxial one. The release check compares the symbol's pins with the pads besides."""
     symbol, land = str(symbol or ""), _land(footprint)
     if not land:
         return None
@@ -43,8 +43,8 @@ def pair(symbol, footprint):
     counts, usb = _COUNTS.fullmatch(symbol), _USB.fullmatch(symbol)
     if counts and rows and _LIBRARY.fullmatch(lib):
         f.rows, sex = (int(rows[1]), int(rows[2])), re.search(r"_(?:(Pin|Male)|(Socket|Female))(?![a-z])", drawn)
-        f.count = f.rows[0] * f.rows[1]
-        return f if f.rows == (int(counts[1]), int(counts[2])) and not (sex and (f.socket if sex[1] else f.header)) else None
+        f.count, other = f.rows[0] * f.rows[1], drawn.startswith("Screw") and not f.block or sex and (f.socket if sex[1] else f.header)
+        return None if other or f.rows != (int(counts[1]), int(counts[2])) else f
     if usb and lib == "Connector_USB":                             # ('..._USB2.0_16P' on '..._GCT_USB4125-xx-x_6P_...')
         kind, sizes = usb[1] or usb[2] or f"USB_{usb[3] or usb[4]}-B", {m[1] for n in (drawn, name) for m in re.finditer(r"_(\d+)P(?=_|$)", n)}
         return f if name.startswith(kind + "_") and "Stacked" not in name and len(sizes) < 2 else None
@@ -133,7 +133,7 @@ _ASIDE = ("designator", "qty", "dnp", "footprint", "other_cells", "loose_cells",
 _NUMBERS = {"mpn": "part number cell", "mpn_cell": "part number cell", "lcsc": "LCSC number", "lcsc_invalid": "LCSC number",
             "digikey": "DigiKey number", "altium_supplier_pn": "supplier's number"}
 _TITLES = {"libref": "LibRef", "altium_design_item_id": "Design Item ID"}
-_FIGURE = re.compile(r"[-+]?[$\u20ac\u00a3\u00a5]?\s?\d+(?:[.,]\d+)*\s?(?:[$\u20ac\u00a3\u00a5%\u00b0]|mm|mil)?|yes|no|true|false|x", re.I)
+_FIGURE = re.compile(r"[-+]?\d+(?:[.,]\d+)*\s?(?:mm|mil)?|yes|no|true|false|x", re.I)
 
 
 def doubt(line, f):
@@ -152,9 +152,9 @@ def doubt(line, f):
             return head, str(line[k])[:60]
     cells = [(_TITLES.get(k, k.removeprefix("altium_").capitalize()), str(v)) for k, v in line.items() if v and k not in (*_ASIDE, *_NUMBERS)]
     for head, text in [c for k in ("other_cells", "loose_cells") for c in other_cells({"other_cells": line.get(k)}).items()]:
+        if (admin_header(head) or place_header(head)) and not re.search(r"[^\W\d_]", text):       # (a price, a stock, a place on the board)
+            continue
         if _FIGURE.fullmatch(text.strip()):
-            if admin_header(head) or place_header(head):          # (a price, a stock, a place on the board)
-                continue
             text = f"{text} {head}"                               # ('Pins: 6')
         elif place_header(head) and re.fullmatch(r"(?i)(?:top|bottom)(?: ?(?:layer|side))?|[TBF]|[FB]\.Cu", text.strip()):
             continue

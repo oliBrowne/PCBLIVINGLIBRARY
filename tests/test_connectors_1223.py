@@ -44,6 +44,7 @@ def test_only_these_pairs_of_symbol_and_footprint_go_without_a_part_number():
         assert CN.pair(sym, k(fp)), (sym, fp)
     for sym, fp in ((GENERIC, header10), (k("Connector_Generic:Conn_01x10"), header10), (k("Connector:Conn_01x04_Socket"), HEADER), (k("Connector:Conn_01x04_Pin"), SOCKET),
                     (k("Connector:Conn_01x04_Male"), SOCKET), (k("Connector:Conn_01x04_Female"), HEADER), (k("Connector:USB_B_Micro"), HEADER),
+                    (k("Connector:Screw_Terminal_01x04"), HEADER), (k("Connector:Screw_Terminal_01x04"), XH),
                     (k("Connector:USB_A"), "Connector_USB:USB_B_TE_5787834_Vertical"), (k("Connector:USB_A"), "Connector_USB:USB_A_CUI_UJ2-ADH-TH_Horizontal_Stacked"),
                     (SYMBOLS[USB_C], "Connector_USB:USB_C_Receptacle_GCT_USB4125-xx-x_6P_TopMnt_Horizontal"), (SYMBOLS[UFL], HEADER),
                     # each maker numbers these his own way, or the name does not say which part it is
@@ -90,7 +91,7 @@ def test_every_cell_of_the_line_is_asked_whatever_its_column():
                        ({"loose_cells": "column 7: use the socket"}, ("column 7", "use")), ({"loose_cells": "column 7: 6"}, ("column 7", "6")),
                        ({"bom_hold": "row 7 has 9 cells"}, ("", "")), ({"bom_note": "the footprint was not used"}, ("", ""))):
         assert clear(**more) == said, (more, clear(**more))
-    for more in ({"other_cells": "Pins: 4 | Price: 0.12 | Stock: 6 | Unit Price: $1.5"}, {"loose_cells": "Mid X: 12.5 | Rotation: 90 | Layer: top | Item: 6"}, {"other_cells": "Gender: male"}):
+    for more in ({"other_cells": "Pins: 4 | Price: 0.12 | Stock: 6 | Unit Price: $1.5 | Cost: \u20b928.00"}, {"loose_cells": "Mid X: 12.5 | Rotation: 90 | Layer: top | Item: 6"}, {"other_cells": "Gender: male"}):
         assert clear(**more) is None, (more, clear(**more))
 
 
