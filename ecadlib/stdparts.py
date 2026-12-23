@@ -2737,7 +2737,7 @@ def not_the_form_read(text, name, pads):
         if not (min(map(len, rows)) > 1 or wide or said):
             return formed.group(0).lower()
     m = CASE_LEADS_TAB.search(t)
-    return f"{m.group(1)} leads beside the tab" if m and pads and int(m.group(1)) > _lead_places(pads) + 1 else None    # (one may be cut)
+    return f"{m.group(1)} leads beside the tab" if m and pads and abs(int(m.group(1)) - _lead_places(pads)) > 1 else None    # (one may be cut)
 
 
 def _lead_places(pads):

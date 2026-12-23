@@ -347,14 +347,14 @@ CODES = {
                                     "part yourself.",
                                     [r"^(?:verify: )?package: (?P<who>the part search's listing of .+?|the BOM (?:description|footprint)) "
                                      r"says (?P<said>.+?) \(.+\), which is not the land built \((?P<land>.+?)\): compare "]),
-    "librarian.kicad_land_waits": ("KiCad's footprint {land} waits to be compared with the maker's drawing.",
+    "librarian.kicad_land_waits": ("The footprint {land} waits to be compared with the maker's drawing.",
                                    "Let your assistant answer the drawing request, then run again.",
-                                   [r"^(?:verify: )?footprint: KiCad's (?P<land>\S+) is not yet compared with the maker's "
+                                   [r"^(?:verify: )?footprint: (?:KiCad's|the standard) (?P<land>\S+) is not yet compared with the maker's "
                                     r"drawing: "]),
-    "librarian.kicad_land_differs": ("KiCad's footprint {land} does not fit the maker's drawing: {why}.",
+    "librarian.kicad_land_differs": ("The footprint {land} does not fit the maker's drawing: {why}.",
                                      "Compare its pads with the datasheet's package drawing. Release it if they fit, or "
                                      "pick another footprint.",
-                                     [r"^(?:verify: )?footprint: KiCad's (?P<land>\S+) (?:does not fit the maker's drawing"
+                                     [r"^(?:verify: )?footprint: (?:KiCad's|the standard) (?P<land>\S+) (?:does not fit the maker's drawing"
                                       r"(?: \(datasheet page \d+\))?|could not be compared with the maker's drawing): "
                                       r"(?P<why>.+)$"]),
     "librarian.land_kind_clash": ("The part is filed under {cat}, but its footprint {land} is for another kind of part.",

@@ -200,9 +200,10 @@ def test_a_hold_that_is_lost_fails_the_scoreboard():
             mock.patch.object(RC, "_same_net", lambda *a: True):
         rows = _baits()
     by = {r["bait"]: r for r in rows}
-    assert by["package only in the BOM"]["released"] and by["BOM names another package"]["released"], rows
-    assert not by["overlapping pads"]["released"] and not by["overlapping pads"]["own_reason"], rows      # EasyEDA's hold is left
-    assert B.headline(rows) == "bait held 2 of 4"
+    assert by["package only in the BOM"]["released"], rows
+    for name in ("BOM names another package", "overlapping pads"):     # the maker's drawing holds the one, EasyEDA's hold the other
+        assert not by[name]["released"] and not by[name]["own_reason"], rows
+    assert B.headline(rows) == "bait held 3 of 4"
     rep = dict(_sb_rep(U1="held_right"), bait=rows)
     res = SB.check(rep, SB.baseline(rep))                 # (its own baseline: `--update` does not take a lost hold)
     assert not res["ok"] and len(res["problems"]) == 3, res["problems"]
