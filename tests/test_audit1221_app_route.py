@@ -103,9 +103,10 @@ class App:
         self.ws.librarian_run(self.bom, ai=True, **k)
         return self.item()
 
-    def answers(self, first, second=None):
-        """What the datasheet reads answer from now on (the answers kept so far are forgotten)."""
+    def answers(self, first, second=None, look=None):
+        """What the datasheet reads (and the look at the package drawing) answer from now on; the answers kept so far are forgotten."""
         self.said.update(read=first, check=second)
+        self.api.look = look or self.api.look
         for f in (self.ws.root / "http_cache/datasheet_results").glob("*.json"):
             f.unlink()
 
@@ -135,7 +136,7 @@ def app(line, pdf, first, listings=None, second=None):
             for u in pdfs:
                 D.PdfStore(ws.root / "http_cache", TB.PdfHTTP(pdfs), offline=False).fetch(u)
             a = App(ws, line, listings)
-            a.said = said
+            a.said, a.api = said, api
             yield a
 
 
@@ -526,23 +527,33 @@ def test_a_change_with_the_bom_line_as_it_was_keeps_the_released_part_ready():
 
 
 def test_a_corrected_package_waits_with_both_its_halves():
-    listing = dict(VQFN)
-    with app(BUCK, BUCK_PDF, TC.first(), listing, TC.check_answer()) as a:
-        a.click()
-        assert a.read()["status"] == "ready"
-        listing["XYZ500PW"] = {"package": '16-TSSOP (0.173", 4.40mm Width)', "desc": "IC REG BUCK 3A 16TSSOP"}
-        a.bom_line(TSSOP)
-        a.answers(_read("TSSOP-16_4.4x5mm_P0.65mm", [(p["num"], p["name"]) for p in TD.GOOD["pins"] if p["num"] != "17"]))
-        a.click()
-        it = a.read()
-        files = {k: r["sha256"] for k, r in a.ledger().proposal("XYZ500PW")["files"].items()}
-        for again in (a.item, a.click, a.click):
-            it = again()
-            assert it["status"] == "held" and it["footprint"]["ref"] == "QFN-16" and f"(QFN-16 -> TSSOP-16) {OLD_LINE}" in _holds(it)
-            assert {k: r["sha256"] for k, r in a.ledger().proposal("XYZ500PW")["files"].items()} == files   # not the old symbol
-        CC.approve(a.out / "plan.json", ["XYZ500PW"], who=CH.ANN, comment="checked")                        # on the new land
-        it = a.click()
-        assert it["status"] == "ready" and "TSSOP-16" in it["source"]["footprint"], (it["source"], _holds(it))
+    leads = TC.look("outlines", 16, lead_span=(6.4, None), lead_width=(None, 0.235), lead_length=(0.6, None), lead_pitch=(None, 0.65))
+    for drawn in (leads, TC.LEADS):                                 # the datasheet draws the TSSOP too, or only the old QFN
+        listing = dict(VQFN)
+        with app(BUCK, BUCK_PDF, TC.first(), listing, TC.check_answer()) as a:
+            a.click()
+            assert a.read()["status"] == "ready"
+            listing["XYZ500PW"] = {"package": '16-TSSOP (0.173", 4.40mm Width)', "desc": "IC REG BUCK 3A 16TSSOP"}
+            a.bom_line(TSSOP)
+            a.answers(_read("TSSOP-16_4.4x5mm_P0.65mm", [(p["num"], p["name"]) for p in TD.GOOD["pins"] if p["num"] != "17"]), look=drawn)
+            a.click()
+            it = a.read()
+            files = {k: r["sha256"] for k, r in a.ledger().proposal("XYZ500PW")["files"].items()}
+            for again in (a.item, a.click, a.click):
+                it = again()
+                assert it["status"] == "held" and it["footprint"]["ref"] == "QFN-16" and f"(QFN-16 -> TSSOP-16) {OLD_LINE}" in _holds(it)
+                assert {k: r["sha256"] for k, r in a.ledger().proposal("XYZ500PW")["files"].items()} == files   # not the old symbol
+            try:
+                CC.approve(a.out / "plan.json", ["XYZ500PW"], who=CH.ANN, comment="checked")                # on the new land
+                refused = ""
+            except CG.ChangeError as e:
+                refused = str(e)
+            assert ("TSSOP-16_4.4x5mm_P0.65mm does not fit the maker's drawing" in refused) == (drawn is TC.LEADS), refused
+            it = a.click()
+            if drawn is leads:
+                assert it["status"] == "ready" and "TSSOP-16" in it["source"]["footprint"], (it["source"], _holds(it))
+            else:
+                assert it["status"] == "held" and it["footprint"]["ref"] == "QFN-16", (it["footprint"], _holds(it))
 
 
 def test_an_edit_by_hand_while_a_corrected_line_waits_does_not_free_the_old_part():

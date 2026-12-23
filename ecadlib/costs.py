@@ -177,7 +177,7 @@ def write_xlsx(rows, path, share=SHARE, rules=None):
             f"Estimates, not a bill: request sizes from the code, list prices checked {CHECKED}.",
             f"Datasheet read: ~{rin:,} tokens in, ~{rout:,} out. Visual check: ~{cin:,} in, ~{cout:,} out.",
             f"50-line BOM: {nb} lines need a datasheet ({share:.0%}); 500-part library: {nl} parts. The rest cost $0,",
-            "but for the look at the maker's pad drawing (each part read, each KiCad footprint): `ecadlib datasheet estimate BOM` prices it.",
+            "but for the look at the maker's pad drawing (each part read, each library footprint): `ecadlib datasheet estimate BOM` prices it.",
             "Claude synchronous reads bill input as a 1.25x cache write; Message Batches (Claude only) are half price.",
             "Retries (more pages, or the next model on the ladder) add to this; `ecadlib datasheet estimate BOM` gives the worst case.",
             "Other models are called through ecadlib.llm (openai-compatible): no batch discount there.",
@@ -196,8 +196,8 @@ so you pay your model provider for what you use, and nothing to this project.
 Most parts are found or built for free: KiCad library parts, EasyEDA parts and standard packages (resistors, capacitors,
 SOIC, QFN and the like), and so are lifecycle, stock and KiCad upstream checks. A model is used for three things: to
 **read a datasheet** for a part nothing else covers, for one **look at the maker's pad drawing** when a part was built
-from a read or uses a footprint from KiCad's library, and for the optional **visual check** that compares our footprint
-and symbol with the datasheet drawing. Without a key KiCad library parts stay free, and are not compared.
+from a read or uses a footprint from KiCad's library or the standard packages, and for the optional **visual check** that compares our footprint
+and symbol with the datasheet drawing. Without a key those parts stay free, and are not compared.
 
 ## Estimated cost per job
 
@@ -209,8 +209,8 @@ are not measured bills.
 - **Datasheet read:** about {rin:,} tokens in ({pages} picked datasheet pages, the prompt and the output format)
   and about {rout:,} tokens out. On Claude a synchronous read bills its input as a prompt-cache write (1.25x).
 - **Look at the pad drawing:** about {look} with Claude Opus 5.5, **not in the BOM and library columns**. One for each part
-  read, and one for each part with a footprint from KiCad's library, except chip resistors and capacitors. In our test
-  list of 998 parts, 248 parts with a KiCad footprint would get one. `ecadlib datasheet estimate BOM` prices them for your
+  read, and one for each part with a footprint from KiCad's library or the standard packages, except chip sizes such as
+  0402. In our test list of 998 parts, 382 parts with such a footprint would get one. `ecadlib datasheet estimate BOM` prices them for your
   BOM; `pad_drawing_check = "off"` under `[datasheet]` turns them off.
 - **Read as batch:** Claude's Message Batches API is half price. ecadlib sends a whole BOM as one batch
   (`ecadlib datasheet batch BOM`). Other providers are called one request at a time.
