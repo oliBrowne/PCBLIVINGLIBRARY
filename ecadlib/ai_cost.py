@@ -84,11 +84,17 @@ def money(v):
 
 
 def _check_cost(rows, cfg, batch, rules=None):
-    """(typical, worst) USD of the cross-check's second reads, or (0, 0) when cross_check is off; None if unpriced."""
-    from . import crosscheck as CC
-    if str(cfg.get("cross_check") or "auto") == "off":
-        return 0.0, 0.0
-    return _sync_cost(rows, cfg, rules, lambda r: (r["input_tokens"],) * 2, CHECK_TYPICAL_OUT, CC.CHECK_MAX_TOKENS)
+    """(typical, worst) USD of the reads that check the first one: the cross-check's second reads and, when
+    [datasheet] second_model is set, the other model's whole read of each part (at most: only a held part gets one).
+    (0, 0) when both are off; None if unpriced."""
+    from . import crosscheck as CC, datasheet as D
+    same = lambda r: (r["input_tokens"],) * 2
+    asks = []
+    if str(cfg.get("cross_check") or "auto") != "off":
+        asks.append(_sync_cost(rows, cfg, rules, same, CHECK_TYPICAL_OUT, CC.CHECK_MAX_TOKENS))
+    if cfg.get("second_model") and cfg.get("reader") != "assistant":
+        asks.append(_sync_cost(rows, cfg, rules, same, D.OUT_TOKENS, D.MAX_TOKENS, cfg["second_model"]))
+    return None if None in asks else (sum(a[0] for a in asks), sum(a[1] for a in asks))
 
 
 def _look_cost(rows, cfg, rules=None):
@@ -126,14 +132,15 @@ def looks_wanted(rules, looks=None):
     return mode != "off" and (mode != "reads" if looks is None else bool(looks))
 
 
-def _sync_cost(rows, cfg, rules, tokens, typical_out, max_out):
-    """(typical, worst) USD of one more synchronous request for each part. tokens(row): its (typical, worst) input."""
+def _sync_cost(rows, cfg, rules, tokens, typical_out, max_out, other=None):
+    """(typical, worst) USD of one more synchronous request for each part. tokens(row): its (typical, worst) input. other: the
+    model asked, when it is not the cross-check's."""
     from . import datasheet as D, ds_route as DR
     from .llm import run as LR, AIConfigError
     cw = D.CACHE_WRITE                                # always a synchronous request, batch run or not
     typ = worst = 0.0
     for r in rows:
-        model, (tin, tmax) = cfg.get("cross_check_model") or r["model"], tokens(r)
+        model, (tin, tmax) = other or cfg.get("cross_check_model") or r["model"], tokens(r)
         p = DR.prices(model, tin)
         if not p:                                     # "local:qwen2.5:7b" no request has used yet: resolve it as the
             try:                                      # Reader will before the second read (its endpoint and profile)

@@ -286,6 +286,27 @@ def test_pages():
     assert DR.pages(["a", "b"]) == [1, 2] and DR.pages([]) == []
 
 
+def test_pages_of_the_size_that_is_built():
+    """ATTINY1616-SNR (12-23): the 14-pin SOIC and the VQFN of its sheet were sent, the 20-pin SOIC was not."""
+    prose = "This page describes how the device behaves over temperature and supply voltage in words. " * 30
+    tail = "\nFor the most current package drawings, please see the Packaging Specification\nDimension Limits Units MILLIMETERS\n"
+    drawn = "TOP VIEW SIDE VIEW SEATING PLANE" + tail + "Overall Width E 10.30 BSC\nLead Pitch e 1.27 BSC\n"
+    land = "RECOMMENDED LAND PATTERN" + tail + "Contact Pitch E 1.27 BSC\nContact Pad Width X 0.60\nContact Pad Length Y 2.00\n"
+
+    def soics(n, name):
+        return [f"39.{n} {name}\n" + drawn, "Sheet 2 of 2\n" + drawn, land]
+
+    def sheet(*names):
+        return [prose] * 10 + [p for i, x in enumerate(names) for p in soics(i + 2, x)] + [prose] * 10
+
+    texts = sheet("14-Pin SOIC", "20-Pin SOIC", "24-Pin VQFN")
+    got = DR.pages(texts, "ATTINY1616-SNR", "SOIC-20W_7.5x12.8mm_P1.27mm")
+    assert {14, 15, 16} <= set(got) and not {11, 17} & set(got), got
+    got = DR.pages(texts, "ATTINY1614-SSNR", "SOIC-14_3.9x8.7mm_P1.27mm")
+    assert {11, 12, 13} <= set(got) and not {14, 17} & set(got), got
+    assert 11 in DR.pages(sheet("14-Pin SOIC", "16-Pin SOIC"), "X", "SOIC-20W_7.5x12.8mm_P1.27mm")   # own size not drawn: as before
+
+
 def test_the_part_named_as_its_own_package_is_no_package():
     r = FakeReader(answer())
     from ecadlib import pdf_render as PR
@@ -340,7 +361,8 @@ def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", 
     st = {"name": "x", "verify": [], "tried": [], "footprint": {"source": "datasheet:u", "kicad_mod": "land.kicad_mod"}}
     land_drawn.st = st
     res = {"spec": spec or {"package_type": "gullwing", "pin_count": 8}, "cross_check": dict({"mode": "auto", "status": status, "checks": []}, **cc)}
-    run.land_drawn(st, res, {"part": "P", **({"prov": prov} if prov else {})}, ["footprint", "symbol"], {})
+    land_drawn.drawn = {}
+    run.land_drawn(st, res, {"part": "P", **({"prov": prov} if prov else {})}, ["footprint", "symbol"], land_drawn.drawn)
     land_drawn.record = res["cross_check"]
     return res["cross_check"]["status"], run.asked
 
@@ -348,8 +370,10 @@ def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", 
 @lite
 def test_the_makers_printed_land_confirms_a_read(monkeypatch):
     assert land_drawn(monkeypatch, [SOIC_LAND]) == ("agreed", 1)
+    assert not land_drawn.drawn.get("land")
     assert land_drawn(monkeypatch, [SOIC_LAND], status="unchecked") == ("agreed", 1)
     assert land_drawn(monkeypatch, [SOIC_LAND], pads=soic(cx=2.5)) == ("self-checked", 1)
+    assert land_drawn.drawn["land"]                       # (told to the second model: it settles nothing then)
     peg = '(pad "" np_thru_hole circle (at 0 0) (size .75 .75) (drill .75) (layers "*.Cu" "*.Mask"))'
     assert land_drawn(monkeypatch, [SOIC_LAND], holes=peg) == ("self-checked", 1)       # where the peg goes was not compared
     # the read may have taken the same drawing of another package, or the same series without a count
@@ -668,6 +692,16 @@ def test_pads_on_three_sides_have_no_opposite_row():
         dim("lead_pitch", None, 1.1)]}
     got = DC.check_leads(_rows(4.75, (1.8, .8), 9, 1.1, end), d)
     assert got["status"] == "unproven" and "two opposite rows of pads" in got["why"], got
+
+
+@lite
+def test_numbers_that_fix_too_little_are_said_in_words():
+    """DWM1000 (chips test 2026-12-23): the note listed "along pad place -6.3; along pad place 6.3; ..." and read like a comparison."""
+    pads = [{"num": str(i + 1), "c": (x, y), "s": (1.0, 0.5), "hole": (0.0, 0.0), "ep": False} for i, (x, y) in
+            enumerate([(-2, -1), (-2, 1), (2, 1), (2, -1)])]
+    v = DC.check(pads, {"pads_drawn": 4, "dims": [{"kind": "pad_size", "axis": "horizontal", "value": 1.0}]})
+    assert v["status"] == "unproven" and len(v["why"]) == 1 and v["why"][0].startswith("the numbers read from the drawing leave "), v
+    assert v["why"][0].endswith(", ...)"), v
 
 
 if __name__ == "__main__":

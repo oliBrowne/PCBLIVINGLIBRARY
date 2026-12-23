@@ -2250,6 +2250,38 @@ def _signed(name):
     return n + "-" if n and len(s) > 1 and (s[0] == "-") != (s[-1] == "-") else n
 
 
+TWO_WORDS = re.compile(r"([A-Za-z]{2,5}) ([A-Za-z]{1,2}|\d{1,2})")
+
+
+def two_word_labels(mapping):
+    """The labels made of a word that other pins' labels begin with too and a letter or number that tells them apart ('SEG D',
+    'SEG E', 'DIG 0' of a MAX7219) -> {(first word, second)}. Cut to the first word, as a label with a remark after it
+    is ('VDD (note 1)'), eight pins were all called SEG and none could be placed."""
+    got = [TWO_WORDS.fullmatch(str(s or "").strip()) for s in (mapping or {}).values()]
+    pairs = [m.groups() for m in got if m]
+    first = [a for a, _ in pairs]
+    return {(a, b) for a, b in pairs if first.count(a) > 1 and pairs.count((a, b)) == 1}
+
+
+def _join_pairs(words, pairs):
+    """page_words' words with each such pair, printed one after the other on a line, made one word ('SEG' 'D' -> 'SEGD')."""
+    out, used = [], set()
+    heads, tails = {a for a, _ in pairs}, {b for _, b in pairs}
+    ends = [(k, v) for k, v in enumerate(words) if v[0] in tails and len(v) >= 6]
+    for i, w in enumerate(words):
+        if len(w) < 6 or w[0] not in heads:
+            continue
+        near = [(v[3] - w[4], k) for k, v in ends if (w[0], v[0]) in pairs and k not in used
+                and abs(v[2] - w[2]) <= 0.35 * max(w[5], 1.0) and 0 <= v[3] - w[4] <= 0.8 * max(w[5], 1.0)]
+        if near:
+            k = min(near)[1]
+            v = words[k]
+            used |= {i, k}
+            out.append((w[0] + v[0], (w[3] + v[4]) / 2, (w[2] + v[2]) / 2, w[3], v[4], max(w[5], v[5]),
+                        *((tuple(w[6]) + tuple(v[6]),) if len(w) > 6 and len(v) > 6 else ())))
+    return [w for k, w in enumerate(words) if k not in used] + out
+
+
 def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False, trace=None, pins=None,
                  bars_of=None, packages=(), found=None, pad=None):
     """None when the PDF's own text layer places the drawing's names by their pin numbers, else why not. The page's
@@ -2284,6 +2316,12 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     pad: (number, net) of a numbered pad in the middle, left out of the mapping (judge): its label is no lead's."""
     from .eval.score import norm_name, WORDS
     n = len(mapping)
+    label = {num: " ".join(re.split(r"[\[(]", str(s))[0].upper().split()) or str(s) for num, s in mapping.items()}   # (its remark aside)
+    pairs = two_word_labels(mapping)
+    if pairs:                                          # one word each, in the drawing's labels as on the page
+        one = lambda s: "".join(m.groups()) if (m := TWO_WORDS.fullmatch(str(s or "").strip())) and m.groups() in pairs else s   # noqa: E731
+        mapping = {num: one(s) for num, s in mapping.items()}
+        pins = [(num, one(nm)) for num, nm in pins] if pins else pins
     first = lambda s: re.split(r"[\s\[(]", str(s).strip())[0]
     named = {num: {_signed(first(s)), _signed(first(s).rsplit("_", 1)[0])} for num, s in mapping.items()
              if str(s or "").strip() and not numbered(num, s)}     # "PC14-OSC32_IN": the "_IN" may be its own word
@@ -2305,6 +2343,12 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     spelt = {num: {plain(x) for x in re.split(r"[\s/()\[\],;]+", str(mapping[num]))} for num in named}
     # a name several pins carry (GND on 3, 5 and 21): its copies sit by every one of those pins, and by no other
     same = {num: {m for m in named if named[m] == named[num]} for num in named}
+    # ... but 'OUTPUT A' and 'OUTPUT B' cut to OUTPUT, or 'OUT A' joined beside a pin called OUTA, are two pins' labels
+    # that this search cannot tell apart: exchanged, they would be placed all the same
+    for num, name in whole_names.items():
+        other = next((m for m, nm in whole_names.items() if nm == name != "" and label[m] != label[num]), None)
+        if other is not None:
+            return f"the labels {mapping[num]} and {mapping[other]} cannot be told apart in the drawing's text"
     want, sym_names, kept = _wanted(mapping, pins, named)
     if bars_of is None:
         from . import pdf_overline as PO
@@ -2313,6 +2357,7 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     confirmed, conflict, partial, doubt, stray, unread, listed = [None] * 7
     for page in page_list:
         raw = [(str(w[0]).translate(MINUS), *w[1:]) for w in (words_of or page_words)(data, page)]
+        raw = _join_pairs(raw, pairs) if pairs else raw
         numw = [w for w in raw if w[0].isdecimal() and int(w[0]) >= 1]
         nums = [w[:3] for w in numw]
         whole = whole_drawings(nums, n, dual, quad)

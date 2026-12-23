@@ -89,6 +89,33 @@ def version():
     return hashlib.sha256((json.dumps(schema(), sort_keys=True) + SYSTEM).encode()).hexdigest()[:12]
 
 
+HEADING = re.compile(r"(?m)^\s*\d+(?:\.\d+)+\.?\s+\d{1,3}[ -]?(?:pin|lead|ball|terminal)s?\b", re.I)       # "39.3 20-Pin SOIC"
+
+
+def _own_count(texts, rows, own):
+    """(this package's pages, a land first; the pages of another number of leads) for a sheet that draws one family in
+    several sizes ("39.2 14-Pin SOIC", "39.3 20-Pin SOIC"): by the family's name alone the first of them was taken. After a
+    numbered heading a page with no package and no count of its own goes on with it: Microchip prints a drawing on three
+    pages and may name it on the first only (on the last only in older sheets, which have no such heading). ([], set())
+    where no page is titled with this package's own count."""
+    from . import ds_route as DR
+    counts = {int(k) for t in own for _, k in [DR._fam_n(t)] if k}
+    said = [{int(m[1]) for m in DR._COUNT_RX.finditer(t)} for t in texts]
+    draws = lambda i: (rows[i]["drawing"] or rows[i]["land"]) and not rows[i]["toc"] and not rows[i]["noise"]
+    mine = [i for i in range(len(texts)) if rows[i]["solo"] and draws(i) and said[i] & counts and not said[i] - counts]
+    if not mine:
+        return [], set()
+    out = []
+    for i in mine:
+        out.append(i)
+        for j in range(i + 1, min(i + 4, len(texts))) if HEADING.search(texts[i]) else ():
+            if said[j] or DR.package_tokens(texts[j]) or not draws(j):
+                break
+            out.append(j)
+    out = sorted(dict.fromkeys(out), key=lambda i: -rows[i]["land"])
+    return [i + 1 for i in out], {i + 1 for i in range(len(texts)) if said[i] and not said[i] & counts}
+
+
 def pages(texts, part=None, package=None, cited=()):
     """The pages (1-based) that draw the land or the package, at most MAX_PAGES, from the pages' texts. cited: the pages an
     earlier read took its dimensions from, for a sheet whose own caption is only its part's name ("(9-2) SG-210STF"); where
@@ -97,7 +124,8 @@ def pages(texts, part=None, package=None, cited=()):
     n = len(texts or ())
     if n <= WHOLE:
         return list(range(1, n + 1))
-    rows = DR.page_scores(texts, part, package)[0]
+    texts = [DR.norm_text(t) for t in texts]
+    rows, own = DR.page_scores(texts, part, package)[:2]
 
     def ranked(cat):
         return [i + 1 for i in sorted(range(n), key=lambda i: (-DR._rank(rows[i], cat), i)) if DR._rank(rows[i], cat) > 0]
@@ -105,7 +133,9 @@ def pages(texts, part=None, package=None, cited=()):
     worded = sorted((i + 1 for i, t in enumerate(texts) if LAND_PAGE.search(t or "") and not rows[i]["toc"]),
                     key=lambda p: -len(LAND_PAGE.findall(texts[p - 1])))
     cited = [p for p in dict.fromkeys(cited) if isinstance(p, int) and 1 <= p <= n][:3]
-    out = list(dict.fromkeys([*cited, *lands[:3], *worded[:0 if lands else 2], *draws[:2], *worded, *lands, *draws]))[:MAX_PAGES]
+    mine, other = _own_count(texts, rows, own)
+    lands, worded, draws = [[p for p in x if p not in other] for x in (lands, worded, draws)]
+    out = list(dict.fromkeys([*cited, *mine[:4], *lands[:3], *worded[:0 if lands else 2], *draws[:2], *worded, *lands, *draws]))[:MAX_PAGES]
     return sorted(out) or (list(range(1, n + 1)) if n <= MAX_PAGES else [])
 
 

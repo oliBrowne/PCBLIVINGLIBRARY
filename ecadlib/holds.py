@@ -54,6 +54,7 @@ CODES = {
     "ds.sent_as_url": ("unsure", (), "the PDF was sent as a link, not downloaded and checked here"),
     "ds.web_search": ("unsure", ("this_part",), "the datasheet was found by a web search"),
     "ds.unnamed": ("unsure", ("this_part",), "the PDF does not seem to name the part"),
+    "ds.other_maker": ("unsure", ("this_part",), "the datasheet read is another maker's"),
     "ds.assistant_pdf": ("unsure", ("this_part",), "the PDF was handed over by the assistant, from no link of the part's"),
     "ds.assistant_link": ("unsure", ("this_part",), "the datasheet link came from a BOM the assistant uploaded"),
     "ds.from_folder": ("unsure", (), "a family datasheet, or one named for another part, from the user's folder"),

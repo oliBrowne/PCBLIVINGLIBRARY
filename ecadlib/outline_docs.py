@@ -26,7 +26,11 @@ LINKS = {"nxp": ["https://www.nxp.com/docs/en/package-information/{code}.pdf"],
 ADI_PKG = "https://www.analog.com/media/en/package-pcb-resources/package/pkg_pdf/{folder}/{code}.pdf"
 ADI_FOLDERS = {"SO": ["soic"], "SOIC": ["soic"], "SSOP": ["ssop"], "QSOP": ["qsop"], "TSSOP": ["tssop"],
                "QFN": ["tqfn", "qfn"], "TQFN": ["tqfn"], "DFN": ["tdfn", "udfn"], "TDFN": ["tdfn"], "SC70": ["sc70"],
-               "TQFP": ["tqfp"], "QFP": ["tqfp"], "UMAX": ["umax"], "SOT23": ["sot23"], "PDIP": ["pdip"], "DIP": ["pdip"]}
+               "TQFP": ["tqfp"], "QFP": ["tqfp"], "UMAX": ["umax"], "SOT23": ["sot23", "sot"], "PDIP": ["pdip"], "DIP": ["pdip"]}
+# ... and its land patterns (land-pattern/tqfn/90-0053.pdf, tdfn/90-100072.pdf); an SO's body width is in the folder's
+# name (soicn/90-0096.pdf, soicw/90-0107.pdf), and the table does not say it: both are asked for
+ADI_LAND = "https://www.analog.com/media/en/package-pcb-resources/land-pattern/{folder}/{code}.pdf"
+ADI_LAND_FOLDERS = {"soic": ["soicn", "soicw"]}
 # Maxim's package table rows: "16 SO W16#2 21-0042 90-0107" (pin count, family, package code, outline, land pattern)
 # under a header "PACKAGE TYPE | PACKAGE CODE | OUTLINE NO. | LAND PATTERN NO."
 MAXIM_ROW = re.compile(r"(?<![\w.-])(\d{1,3})\s+(SO|SOIC|SSOP|QSOP|TSSOP|PDIP|DIP|TQFN|QFN|TDFN|DFN|UMAX|µMAX|SOT23|SC70|"
@@ -408,6 +412,9 @@ def links(code, maker, texts=()):
     if maker == "maxim" and code.startswith("21-"):
         for folder in families(texts, code):
             out.append(ADI_PKG.format(folder=folder, code=code))
+    if maker == "maxim" and code.startswith("90-"):
+        for folder in families(texts, code):
+            out += [ADI_LAND.format(folder=f, code=code) for f in ADI_LAND_FOLDERS.get(folder, [folder])]
     return out
 
 

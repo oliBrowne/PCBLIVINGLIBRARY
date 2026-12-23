@@ -153,6 +153,16 @@ def test_reads_with_nothing_to_compare_say_nothing():
 
 # ------------------------------------------------------------------ review 2026-12-06: no false holds
 
+def test_a_t_after_a_one_letter_code_is_no_reel():
+    """LM35DT is the TO-220 (LM35D: SO-8), LM317MDT a TO-252, PT a TSSOP or a QFP: read as SOIC + reel, the number itself
+    "confirmed" the wrong land (audit 2026-12-23). DBT is a package of its own, no DB on a reel."""
+    for mpn in ("LM35DT", "LM317MDT", "LM358PT", "PCA9555DBT"):
+        assert MD.ic_package(mpn, "Texas Instruments", 8) is None, mpn
+    assert MD.ic_package("LM358DR", "Texas Instruments", 8)[1] == "D"
+    assert MD.ic_package("LM324PWT", "Texas Instruments", 14)[1] == "PW"
+    assert MD.ic_package("INA180A1IDBVT", "Texas Instruments", 5)[1] == "DBV"
+
+
 def test_ti_codes_the_table_lacks_read_as_nothing_not_their_last_letter():
     assert MD.ic_package("TPA3116D2DADR", "Texas Instruments", 32) is None     # DAD (HTSSOP), not D
     assert MD.ic_package("TAS5711PHPR", "Texas Instruments", 48) is None       # PHP (HTQFP), not P
