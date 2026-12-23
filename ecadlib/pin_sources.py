@@ -540,6 +540,7 @@ def _column_known(v, text="", pins=(), part=None, package=()):
         return True
     from . import mpn_decode as MD
     each, head = _own_rows(text, v.get("column") or 0, pins)
+    each = _but_the_tab(text, each)
     col, width = v.get("column") or 0, max(map(len, each.values()), default=0)
     if width < 2:
         return None
@@ -602,11 +603,29 @@ def _own_rows(text, col, pins, top=False):
         lines[at[first - 1] + 1 if first else 0:at[first]]
 
 
+def _but_the_tab(text, each):
+    """_own_rows' rows without the pin that is the metal tab: the table calls it TAB in every number column, beside the
+    lead it is joined to ('OUTPUT 2, TAB 2, TAB 2, TAB'), and only a drawing of the page gives it a number of its own (TI's
+    LM317 in SOT-223: 'OUTPUT 4'). Only when it is the one pin with fewer number cells, numbered after every lead, and
+    called as that lead is."""
+    width = max(map(len, each.values()), default=0)
+    short = [pin for pin, cells in each.items() if len(cells) < width]
+    if width < 2 or len(short) != 1:
+        return each
+    n, nm = short[0]
+    leads = {m: x for m, x in each if m != n}
+    twin = [m for m, x in leads.items() if PT.norm_name(x) == PT.norm_name(nm)]
+    if len(twin) != 1 or not n.isdigit() or not all(m.isdigit() and int(m) < int(n) for m in leads):
+        return each
+    row = re.compile(rf"\s*{re.escape(nm)}\s+" + r"\s+".join([rf"{twin[0]}\s*(?:,|/|and|&)\s*TAB"] * width) + r"(?![\w,])", re.I)
+    return {k: v for k, v in each.items() if k != short[0]} if any(row.match(ln) for ln in str(text or "").splitlines()) else each
+
+
 def _uneven_columns(text, col, pins):
     """The rows of an agreeing table with two number columns or more that have a number for one column only ('FB 4 -' beside
     'NC - 4' under ADJ | FIXED), as ['4 FB']: the columns are not alike, so whose the agreeing one is matters. [] when
     most of the pins' rows have one number."""
-    each = {pin: len(cells) for pin, cells in _own_rows(text, col, pins)[0].items()}
+    each = {pin: len(cells) for pin, cells in _but_the_tab(text, _own_rows(text, col, pins)[0]).items()}
     wide = max((w for w in set(each.values()) if 2 * sum(e >= w for e in each.values()) >= len(each)), default=0)
     return [f"{n} {nm}" for (n, nm), w in each.items() if w < wide] if wide > 1 else []
 

@@ -4847,12 +4847,12 @@ def active_low_from_pdf(res, job):
     """The symbol's pins whose names the datasheet prints with a bar over them (pdf_overline: an overbar font or a line
     drawn over the letters, read in code from the PDF) get the active-low mark ~{NAME} the read left out: the model
     copies the letters of SHDN and drops the bar (LT3652, TPS70345, benchmark 2026-11-12). Only the pages the read
-    was sent are looked at; the read as given stays in the sidecar."""
+    was sent, and a page of the same table skipped between two of them, are looked at; the read as given stays in the sidecar."""
     data = job.get("data")
     if data is None or not (res.get("symbol") or {}).get("pins"):
         return
     from . import pdf_overline as PO, pin_text as PT
-    pages = job.get("offset") if isinstance(job.get("offset"), list) else None
+    pages = PO.with_gaps(job.get("offset"), data)
     rows = PT.row_bars(data, [(p.get("num"), p.get("name")) for p in res["symbol"]["pins"]], pages)
     pins, done = PO.mark(res["symbol"]["pins"], PO.overlined(data, pages), rows)
     if done:
