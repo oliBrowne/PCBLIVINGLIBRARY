@@ -215,6 +215,57 @@ def test_what_the_numbers_mean_for_pads_built_from_a_read():
     assert KL.judge_read(dict(good, numbers=None, pads=2), True)[0] == KL.FITS
 
 
+def grid(rows, cols, name=None, px=.4, py=.4):
+    """A ball grid as KiCad draws it: letters down, numbers across. name(row, col): what a wrong one calls the ball there."""
+    name = name or (lambda r, c: (r, c))
+    return [dict(pad((c - (cols - 1) / 2) * px, (r - (rows - 1) / 2) * py, .24, .24), num=(lambda q: f"{'ABCDEFGH'[q[0]]}{q[1] + 1}")(name(r, c)))
+            for r in range(rows) for c in range(cols)]
+
+
+def ball_map(rows, cols, style="edge", px=.4, py=.4, **k):
+    r_, c_ = "ABCDEFGH"[:rows], [str(c + 1) for c in range(cols)]
+    pins = {"edge": {"top": [r_[0] + c for c in c_], "bottom": [r_[-1] + c for c in c_], "left": [r + "1" for r in r_], "right": [r + c_[-1] for r in r_]},
+            "labels": {"top": c_, "left": list(r_), "right": [], "bottom": []}, "two sides": {"top": [r_[0] + c for c in c_],
+            "bottom": [r_[-1] + c for c in c_], "left": [], "right": []}, "letters": {"left": list(r_), "right": [], "top": [], "bottom": []}}[style]
+    return dict({"page": 1, "unit": "mm", "for_part": "yes", "generic": False, "pads_drawn": rows * cols, "title": "", "pad_shape": "plain", "pins": pins,
+                 "dims": [dim("pad_size", "both", .24), dim("pitch", H, px), dim("pitch", V, py)]}, **k)
+
+
+def test_the_balls_inside_a_grid_are_settled_by_the_named_ones_round_them():
+    """A look copies the numbers along the edges only, so every right grid of 4 x 6 balls or more was held (audit 2026-12-23)."""
+    for rows, cols in ((4, 6), (5, 5), (3, 4)):
+        say = lambda name, style, **k: DC.numbers(grid(rows, cols, name), seen(lands=[ball_map(rows, cols, style, **k)]))
+        inner = lambda r, c: (r, {1: 2, 2: 1}.get(c, c)) if r == 1 else (r, c)          # two inner balls change names
+        for style in ("edge", "labels"):
+            for k in range(4):
+                assert DC.numbers(turn(grid(rows, cols), k), seen(lands=[ball_map(rows, cols, style)])) == "match", (rows, cols, style, k)
+            assert say(lambda r, c: (r, cols - 1 - c), style) == say(lambda r, c: (rows - 1 - r, c), style) == "differs"       # mirrored
+            assert say(inner, style) != "match", (rows, cols, style)
+        assert say(None, "letters") == "open" and say(None, "two sides") == "open"        # half the names are not the whole map
+    assert DC.numbers(grid(4, 4, lambda r, c: (c, r)), seen(lands=[ball_map(4, 4, "labels")])) == "differs"               # letters and numbers changed over
+
+
+def test_the_last_ball_of_a_grid_with_balls_left_out_needs_its_own_name():
+    """Twelve edge balls named, one of three inner ones there: its name has to be its own place's, not a missing ball's."""
+    for name, want in (("B3", "match"), ("B2", "open"), ("B4", "open"), ("E9", "open")):
+        pads = [dict(p, num=name if p["num"] == "B3" else p["num"]) for p in grid(3, 5) if p["num"] not in ("B2", "B4")]
+        assert DC.numbers(pads, seen(lands=[ball_map(3, 5)])) == want, name
+
+
+def test_a_ball_map_seen_from_below_and_one_whose_copper_lies_the_other_way():
+    low = dict(ball_map(4, 6, "labels"), view="bottom")
+    assert DC.numbers(grid(4, 6), seen(outlines=[low])) == "differs"                      # numbers from the left, seen from below: mirrored from above
+    low["pins"] = dict(low["pins"], top=low["pins"]["top"][::-1])
+    assert DC.numbers(grid(4, 6), seen(outlines=[low])) == "match"
+    assert DC.numbers(grid(4, 6), seen(outlines=[dict(low, view="unclear")])) == "open"
+    oblong = ball_map(4, 4, "labels", px=.4, py=.5)                                       # letters along the wider pitch
+    assert DC.numbers(grid(4, 4, px=.4, py=.5), seen(lands=[oblong])) == "match"
+    assert DC.numbers(grid(4, 4, px=.5, py=.4), seen(lands=[oblong])) == "differs"
+    part = ball_map(4, 6, "labels")
+    part["pins"] = dict(part["pins"], left=["A", "...", "D"])
+    assert DC.numbers(grid(4, 6), seen(lands=[part])) == "open"
+
+
 if __name__ == "__main__":
     import sys
     from tests import run_all
