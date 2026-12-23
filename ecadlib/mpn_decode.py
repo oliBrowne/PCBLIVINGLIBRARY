@@ -514,7 +514,9 @@ def _two_types(a, b, choice=False):
         return "two"
     if not m or not n or m[1] != n[1]:                           # another maker's letters: AMS1117-3.3 / LM1117-5.0 are two
         volts = bool(_TYPE.match(a) and _TYPE.match(b) and m[2] == n[2]) or kind == ["REG", "REG"]
-        return "two" if volts else "one" if kind[0] and kind[0] == kind[1] else ""
+        longer = m and n and not choice and m[2] != n[2] and len(m[2]) == len(n[2]) and min(len(m[1]), len(n[1])) > 1 \
+            and (m[1].endswith(n[1]) or n[1].endswith(m[1]))     # a maker's letters before the type's own: MMSS8550 / SS8050
+        return "two" if volts or longer else "one" if kind[0] and kind[0] == kind[1] else ""
     if choice and kind[0] == kind[1] and kind[0] in ("NPN", "PNP", "NMOS", "PMOS"):       # 'MMBT2222A or MMBT3904'
         return "one"
     k = next((i for i, (c, d) in enumerate(zip(a, b)) if c != d), min(len(a), len(b)))
@@ -719,12 +721,34 @@ _LIKE = re.compile(r"(?i)replac|instead|compat|equiv|alternat|similar|sibling|su
 # the voltage a regulator's or Zener's number says in clear (AMS1117-3.3, AP2112K-3.3TRG1, BZT52C3V3-7-F), and those a Value names
 # ('LDO 3.3V 1A', '1117-5.0', 'ZENER5V1')
 _SAYS_VOLTS = re.compile(r"-(\d{1,2}\.\d)(?!\d)|(?<!\d)(\d{1,2}V\d)(?!\d)")
+_NO_OUTPUT = re.compile(r"(?i)[\d.]+ ?V? ?(?:to|-|\u2013|~|\.\.+) ?[\d.]+ ?V(?:DC)?\b|[\d.]+ ?V(?:DC)? (?:drop|in|max|min|ref)\w*|"      # a range, an input, a
+                        r"\b(?:drop\w*|v?in(?:put)?|max\w*|min\w*|v?ref\w*)(?: voltage| of|:| =)* ?[\d.]+ ?V")                      # dropout, a reference
 _VOLTS_NAMED = re.compile(r"(?i)(?<![\d.])(\d{1,2}(?:\.\d+)?)\s?V(?:DC)?(?![a-z\d])|(?<![\d.])(\d{1,2})V(\d)(?!\d)|(?<=[a-z\d])-(\d{1,2}\.\d)(?![\d.])")
+
+
+# a Zener's whole volts behind its type (BZT52C12, BZV55-B10, BZX84C15VLYFHT116, MM3Z16VT1G, ZMM18), and the two JEDEC series, whose
+# numbers only count the voltages (1N4733A, MMSZ5231B; checked against onsemi's 1N5221B sheet, the 1N5221B-5281B sheet Mouser keeps and
+# a 1N4728A sheet)
+_ZENER = re.compile(r"(?:S?Z)?(?:BZ[DGMTVX]\d{2,3}[A-Z]?-?[ABC]|ZMM55-?[ABC]|ZM[MDY](?!55)|ZP[DY]|ZY|MM[135]Z|MMSZ|[PTU]DZ[SV]?|SMAZ|TZM[BC])"
+                    r"(\d{1,3}(?:\.\d)?)(?!\.?\d|V\d)")
+_JEDEC = re.compile(r"(?:S?Z)?(?:1N|LL|DL|ZMM?|MM[SB]Z|TZM)(47|52)(\d\d)(?!\d)")
+_JEDEC_VOLTS = {"47": (28, "3.3 3.6 3.9 4.3 4.7 5.1 5.6 6.2 6.8 7.5 8.2 9.1 10 11 12 13 15 16 18 20 22 24 27 30 33 36 39 43 47 51 56 62 68 75 82 91 100".split()),
+                "52": (21, "2.4 2.5 2.7 2.8 3 3.3 3.6 3.9 4.3 4.7 5.1 5.6 6 6.2 6.8 7.5 8.2 8.7 9.1 10 11 12 13 14 15 16 17 18 19 20 22 24 25 27 28 30 33 "
+                           "36 39 43 47 51 56 60 62 68 75 82 87 91 100".split())}
+_IS_ZENER = re.compile(r"(?:S?Z)?(?:BZ[DGMTVX]\d|ZM[MDY]|ZP[DY]|ZY\d|MM[135]Z|MM[SB]Z|[PTU]DZ|TZM|SMAZ|(?:1N|LL|DL)(?:47|52)\d\d(?!\d))")
+# the volts right beside the word in a description; its test points and leakage are others ('ZENER 12V 500MW', '15V Zener')
+_ZENER_SAID = re.compile(r"(?i)zener\W{0,3}(?:(?:diode|voltage)\w*\W{0,3})?(\d{1,3}(?:\.\d+)?)\s?V(\d?)(?![a-z\d])|(?<![\d.])(\d{1,3}(?:\.\d+)?)\s?V(\d?)\W{0,3}zener")
 
 
 def _fixed_volts(number):
     """The one voltage a regulator's or Zener's number says, or None. A converter's R-78E5.0-0.5 names volts and amperes, and
     PESD5V0 is a protection diode for lines up to 5 V."""
+    whole, jedec = _ZENER.match(number), _JEDEC.match(number)
+    if jedec:
+        first, volts = _JEDEC_VOLTS[jedec[1]]
+        return dict(enumerate(map(float, volts), first)).get(int(jedec[2]))
+    if whole:
+        return float(whole[1])
     said = {a or b.replace("V", ".") for a, b in _SAYS_VOLTS.findall(number)}
     return float(said.pop()) if len(said) == 1 and len(re.findall(r"\d\.\d", number)) <= 1 and not re.search(r"ESD|TVS", number) else None
 
@@ -777,10 +801,43 @@ def hole_clash(line):
     return ""
 
 
+# what a type's name or a symbol's says of the pins: a transistor's polarity, how the two diodes of a pair are joined
+_POLAR = re.compile(r"(?<![A-Z])(?:(N)PN|(P)NP|([NP])[-_ ]?(?:MOS|J?FET|CH(?:AN|(?![A-Z])))|MOS(?:FET)?[-_ ]?([NP])(?![A-Z]))")
+_JOINED = {"in series": r"BAV1?99|(?:BAT54|BAR43)S|BA[ST]\d\d-?04|.*(?:IN[-_ ]SERIES|SERIES[-_ ]CONN|_SERI(?:AL|ES)(?![A-Z]))",
+           "common cathode": r"BAV1?70|(?:BAT54|BAR43)C|BA[ST]\d\d-?05|.*(?:COMMON[-_ ]?CATHODE|_KCOM(?![A-Z]))",
+           "common anode": r"BAW1?56|(?:BAT54|BAR43)A|BA[ST]\d\d-?06|.*(?:COMMON[-_ ]?ANODE|_ACOM(?![A-Z]))"}
+
+
+def _wired(name):
+    """What a part number, a symbol's name or a description says of the pins: "N" or "P" of a transistor (2N7002, MMBT3906,
+    Q_PMOS_GSD), how a pair of diodes is joined (BAV99, D_x2_KCom_AAK), or '' when it says neither or two of them."""
+    from . import stdparts as SP
+    name = str(name or "").strip().upper()
+    kind = next((what[0] for rx, _, what in SP.FAMILY if re.match(rx, name)), "")
+    said = {"P" if SP.PNP_RE.match(name) else "N"} if kind == "NPN|PNP" else {kind[0]} if kind in ("NPN", "PNP", "NMOS", "PMOS") else set()
+    said |= {x for g in _POLAR.findall(name) for x in g if x} | {how for how, rx in _JOINED.items() if re.match(rx, name)}
+    return said.pop() if len(said) == 1 else ""
+
+
+def wiring_clash(line):
+    """Why the symbol a line names, or its description, is wired otherwise than the type its part number names: a P-channel's symbol
+    on a 2N7002, 'common cathode' beside BAV99 (audit 2026-12-22). Another part's symbol with the same pins is a stand-in: ''."""
+    from .bom_triage import line_cells
+    mpn, desc = str(line.get("mpn") or "").strip(), str(line.get("description") or "").strip()
+    own = _wired(mpn)
+    other = lambda text: own and (is_ := _wired(text)) and is_ != own and (len(is_) == 1) == (len(own) == 1)
+    for role, _, cell in line_cells(line):
+        if role == "symbol" and other(cell.split(":")[-1]):
+            return f"the symbol {cell} and the part number {mpn} name two different parts: check which of the two the line is, then fix the BOM line"
+    if len(own) > 1 and other(desc):
+        return f"the description {desc[:60]!r} but the part number {mpn} is a pair of diodes {own.replace('common', 'with a common')} by its type: one of the two is wrong; fix the BOM line"
+    return ""
+
+
 def words_clash(line):
     """Why the Value or the description of a line is not its part number's, for the kinds no value rule reads (audit 2026-12-21, BOM-8):
     a thermistor (NCP18XH103F03RB is 10k) or ferrite bead (BLM18PG121SN1D: 120 ohm) beside other ohms; a regulator or Zener whose
-    number says another voltage than the Value ('3.3V' on AMS1117-5.0); a TVS of a lower voltage
+    number says another voltage than the Value or the output its description names ('3.3V' on AMS1117-5.0); a TVS of a lower voltage
     than every one the text names ('TVS 24V' on SMAJ12A; its breakdown and clamp voltages are up to 1.9 times its own); a type's
     short name that is another part's (_short_name_clash); a short description that is another part of the same family
     ('AMS1117-5.0 regulator' on AMS1117-3.3), not one that says what it replaces."""
@@ -790,7 +847,8 @@ def words_clash(line):
     number = re.sub(r"\s", "", mpn.upper())
     ntc, tvs, bead = _THERMISTOR.match(number), SP.TVS_SERIES.match(number), SP.is_ferrite(mpn=mpn)
     ohms = [_eia(ntc[1] or ntc[2], low_mult=True)] if ntc else code_values(mpn, "Beads")[1] if bead else []
-    fixed = _fixed_volts(number) if re.match(r"(?i)\W*(?:U|IC|VR|REG|D|Z|ZD)_?\d", str(line.get("designator") or "")) else None
+    regulator = re.match(r"(?i)\W*(?:U|IC|VR|REG|LDO|PS|V?DZ?|ZD?|CR|TVS)_?\d", str(line.get("designator") or ""))
+    fixed, zener = _fixed_volts(number) if regulator else None, _IS_ZENER.match(number)
     for text, named in ((value, f"Value {value}"), (desc, f"the description {desc[:60]!r}")):
         is_ = ""
         if ohms:                                      # ('NTC10K 3950K' is 10k and its B value; a bead's 50 mOhm its DC resistance)
@@ -801,11 +859,19 @@ def words_clash(line):
         elif tvs:
             volts = [float(a or b) for a, b in re.findall(r"(?i)(?<![\w.])(\d+(?:\.\d+)?)\s*V|\bTVS[-_ ]?(\d{1,2}(?:\.\d)?)(?![\w.])", text)]
             is_ = volts and min(volts) > 1.9 * float(tvs[1]) and f"a {tvs[1]}V TVS"
-        elif fixed and text is value:                 # ('12V to 3.3V' names the number's own too)
-            volts = [float(a or c or f"{b}.{d}") for a, b, d, c in _VOLTS_NAMED.findall(text)]
+        elif fixed and zener and text is not value:
+            volts = [float(f"{a or c}.{b or d}" if b or d else a or c) for a, b, c, d in _ZENER_SAID.findall(re.sub(r"(?<=\d),(?=\d)", ".", text))]
+            is_ = volts and not any(0.945 * fixed <= v <= 1.065 * fixed for v in volts) and f"{fixed:g}V"           # ('19.1V Zener', the most a C18 has)
+        elif fixed:                                   # ('12V to 3.3V' names the number's own too; '5.0' under Value is volts)
+            volts = [float(a or c or f"{b}.{d}") for a, b, d, c in _VOLTS_NAMED.findall(text if text is value else _NO_OUTPUT.sub(" ", re.sub(r"(?<=\d),(?=\d)", ".", text)))]
+            volts = [v for v in volts if text is value or v <= 5]           # (above that a description gives the most it takes: '1A 15V LDO')
+            volts += [float(text.replace(",", "."))] if text is value and re.fullmatch(r"\d{1,2}[.,]\d{1,2}", text) else []
             is_ = volts and not any(abs(v - fixed) <= 0.05 * fixed for v in volts) and f"{fixed:g}V"
         if is_:
             return f"{named} but the part number {mpn} is {is_} by its series code: one of the two is wrong; fix the BOM line"
+    whole = _fixed_volts(re.sub(r"\s", "", value.upper())) if regulator and not fixed and len(number) > 4 else None
+    if whole and re.sub(r"\s", "", value.upper()).startswith(number + "-"):           # (KiCad's AMS1117 is the adjustable one)
+        return f"Value {value} names the {whole:g}V version, the part number {mpn} none: one of the two is wrong; write the whole number in the BOM line"
     if _short_name_clash(line):
         return f"Value {value} and the part number {mpn} name two different parts: check which of the two the line is, then fix the BOM line"
     own, words = mpn or value, re.split(r"[\s,;()\[\]]+", desc)
@@ -837,12 +903,29 @@ def no_such_chip(line):
 _DK_SHORT = re.compile(r"(?i)(?:P|RHM|311-|541-)(\d+(?:\.\d+)?)([KM]?)[A-Z]{1,3}(?:CT|TR|DKR)-ND")
 
 
+def _another_ordered(line, head, cell, mouser=False):
+    """The distributor's order code in a cell that holds another part's number than the line's own ('MMSS8550-H-TPMSCT-ND', a PNP,
+    beside an SS8050; '863-BSS84LT1G' beside a BSS138), or ''. What stands before DigiKey's ending can be DigiKey's own (X1018-ND,
+    F4201-ND), so only a number _two_types knows to be another counts; behind Mouser's digits stands the maker's, and beside a
+    number read from the Value (mpn_from) it is the better witness: there any other one does."""
+    from . import bom_triage as T
+    mpn, head = str(line.get("mpn") or "").strip(), T._hnorm(T._camel_header(head))
+    for tok in re.split(r"[\s,;]+", T._WEB_WORD.sub(" ", cell)) if mpn else ():
+        seller = T._order_code(tok, bool(T._DIST_HEADER.search(head)), mouser or "mouser" in head)
+        core = re.sub(r"(?i)(?:CT|TR|DKR|-\d)?-ND$", "", re.sub(r"^\d{2,4}-(?=[A-Za-z\d]{4})", "", tok))
+        if seller and T.value_number(core)[0] and _apart(core, mpn):
+            how = _two_types(core, mpn)
+            if how == "two" or not how and seller == "Mouser" and line.get("mpn_from"):
+                return tok
+    return ""
+
+
 def order_code_clash(line, own=""):
     """Why a part number the codes do not read as it stands (a distributor's order code in a 'Digikey PN' column or in
     the MPN cell, the symbol's name) contradicts its line: without the distributor's ending or prefix the maker's code
     reads as another value than the Value, another size than the footprint or a worse part than the line asks for; or on a
     resistor the value it says in clear is another (_DK_SHORT, Mouser's 71-CRCW0402-10K-E3). '' when it agrees or no code reads it (the owner's decision: bom_triage.HOLD_ORDER_CODES; audit 2026-12-21, BOM-16 /
-    P7: RMCF0805JT10K0CT-ND beside a 47R on R_0603). own: the value of the line's own part number, when a code reads that; a
+    P7: RMCF0805JT10K0CT-ND beside a 47R on R_0603). On any other part: _another_ordered. own: the value of the line's own part number, when a code reads that; a
     distributor's number (...-ND, 603-...) is then compared with that value and the footprint, another number of the line (under
     'Supplier Part Number', in the description) with that value only (a second maker's part may be another size), and only where
     neither the Value nor the description says the same: then two of three agree, and a price list's 'Source' names a like part."""
@@ -851,10 +934,15 @@ def order_code_clash(line, own=""):
     value, land = own or str(line.get("value") or "").strip(), str(line.get("footprint") or "").strip()
     first = str(line.get("digikey") or line.get("mpn") or "")           # (read_bom moves a '...-ND' out of the MPN)
     mine = decode(str(line.get("mpn") or "")) if own else None
+    mouser = any(re.search(r"(?i)\bmouser\b", f"{h} {c}") for h, c in T.other_cells(line).items())
     alone = mine and not str(line.get("value") or "").strip() and not description_agrees(
         line.get("description"), "Resistors" if mine["kind"] == "R" else "Capacitors", mine["value"])
     for head, cell in [("MPN", first), *T.other_cells(line).items(), ("LibRef", str(line.get("libref") or "")),
                        *([("Description", str(line.get("description") or ""))] if own else [])]:
+        code = "" if own else _another_ordered(line, head, cell, mouser)
+        if code:
+            return (f"the part number {line['mpn']} and the order code {code} name two different parts: check which of the two the line "
+                    "is, then fix the BOM line")
         for tok in T._PN_SPLIT.split(cell):
             second = own and not re.search(r"(?i)-ND$|^\d{2,3}-(?=[A-Z])", tok)
             if second and (not alone or head in ("MPN", "LibRef") or T._ALTERNATE_HEADER.search(T._fold(T._camel_header(head)))):
@@ -909,7 +997,7 @@ def fill_lines(lines):
             ln["bom_note"] = "; ".join(x for x in (ln.get("bom_note"), note) if x)
         d = decode(mpn) if mpn else None
         if not d:                                     # (a number of its own that the codes read is compared below)
-            for other in (bead_clash(ln) or words_clash(ln) or no_such_chip(ln) or hole_clash(ln), order_code_clash(ln)):
+            for other in (bead_clash(ln) or words_clash(ln) or wiring_clash(ln) or no_such_chip(ln) or hole_clash(ln), order_code_clash(ln)):
                 if other:
                     _hold(ln, other)
             continue

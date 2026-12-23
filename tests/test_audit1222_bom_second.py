@@ -3,6 +3,7 @@ Plain functions, no pytest needed: python3 -m tests.run_all test_audit1222_bom_s
 from ecadlib import bom_triage as T, librarian as L
 from tests.fixtures_lite import lite
 from tests.test_audit1221_bom_values import C, R
+from tests.test_audit1221_line_match import _hold
 from tests.test_audit1222_cols import _asks, _cells, _part, _read
 from tests.test_audit1222_mpn import _cell
 
@@ -171,6 +172,27 @@ def test_12_a_regulators_or_zeners_voltage_in_the_value_is_its_numbers():
                             ("U1", "1117-3V3", "AMS1117-3.3"), ("U1", "5V 0.5A", "R-78E5.0-0.5"), ("U1", "3.3V", "R-78B3.3-1.5"), ("D1", "ESD 3.3V", "PESD5V0S1BA")):
         assert not _said(ref, value, mpn), (value, mpn, _said(ref, value, mpn))
     assert "is a 12V TVS" in _said("D1", "TVS24", "SMAJ12A") and not _said("D1", "TVS24", "SMAJ24A")
+
+
+def test_12_a_zeners_whole_volts_its_jedec_type_and_a_bare_figure_are_read_too():
+    """Zeners with whole volts, 1N47xx and MMSZ52xx types and '5.0' with no unit came through with any Value beside them (2,037 made-up
+    lines, 2026-12-23)."""
+    says = lambda ref, value, mpn, desc="": _hold(designator=ref, value=value, mpn=mpn, description=desc)
+    for ref, value, mpn, volts in (("D1", "5.1V", "ZMM18", 18), ("D1", "5V1", "BZX84C12", 12), ("D1", "3.3", "BZT52C12-7-F", 12), ("ZD1", "15V", "MM3Z16VT1G", 16),
+                                   ("D1", "10V", "BZV55-C33", 33), ("D1", "12V", "1N4733A", 5.1), ("DZ1", "5.1V", "MMSZ5242BT1G", 12), ("CR1", "15V", "BZT52H-C18,115", 18),
+                                   ("D1", "3V3", "SZMM3Z5V1T1G", 5.1), ("D1", "24V", "ZMM55-C12", 12), ("U3", "5.0", "AMS1117-3.3", 3.3), ("LDO1", "5V", "AMS1117-3.3", 3.3)):
+        assert f"is {volts:g}V by its series code" in says(ref, value, mpn), (value, mpn, says(ref, value, mpn))
+    for value, mpn in (("18V", "ZMM18"), ("BZX84C39", "BZX84C39"), ("10V (BZT52C10S)", "BZT52C10S"), ("MM3Z16V", "MM3Z16VT1G"), ("3.3V", "BZT52C3V3T-7"), ("6.2", "1N4735A"), ("5V", "1N4733ATR"),
+                       ("12V", "MMSZ5242B-7-F"), ("D_Zener", "BZX84C15VLYFHT116"), ("15V 0.5W", "MMSZ5245B"), ("ZMM", "ZMM55"), ("9.1V", "MMSZ4702T1G"), ("5.0V", "PESD5V0S1BA,115")):
+        assert not says("D1", value, mpn), (value, mpn, says("D1", value, mpn))
+    for desc, mpn, volts in (("DIODE ZENER 5.1V 500mW", "ZMM18", 18), ("DIODE ZENER 5.1V 250mW", "BZX84C12", 12), ("Zener diode, 5V1", "1N4742A", 12), ("15V Zener", "BZT52C5V1-7-F", 5.1)):
+        assert f"is {volts:g}V by its series code" in says("D1", "", mpn, desc) and desc in says("D1", "", mpn, desc), (desc, mpn, says("D1", "", mpn, desc))
+    for desc, mpn in (("MMSZ5254BT1G Zener Diode, 27V 5% 500 mW SMT 2-Pin SOD-123", "MMSZ5254BT1G"), ("19.1v Zener Diode", "BZT52H-C18,115"), ("Zener Diodes 350mW 11.4V~12.7V 100nA@8V SOT-23", "BZX84C12"),
+                      ("Clamps Q7 Vgs <= 10V (SOD-323 Preferred)", "BZT52C10S"), ("12 V zener in SOD-123 (Q3 gate clamp)", "BZT52C12-G RHG"), ("MMSZ5245B - Zener voltage 15 V", "MMSZ5245B")):
+        assert not says("D1", "", mpn, desc), (desc, mpn, says("D1", "", mpn, desc))
+    short = says("U1", "AMS1117-3.3", "AMS1117")
+    assert "AMS1117-3.3 names the 3.3V version" in short and "the part number AMS1117 none" in short, short
+    assert not says("U1", "AMS1117-ADJ", "AMS1117") and not says("U1", "AMS1117-3.3", "AMS1117-3.3")
 
 
 def test_13_a_kind_of_part_with_its_count_is_no_second_part_number():

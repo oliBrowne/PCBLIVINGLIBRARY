@@ -269,7 +269,10 @@ def columns_note(lines, mapping):
     def name(h):
         return re.sub(r"[\x00-\x1f\x7f-\x9f\s]+", " ", str(h)).strip()[:40]
     read = [f"{w} from {name(mapping[f])}" for f, w in _FIELD_WORDS.items() if mapping.get(f)]
-    none = [_FIELD_WORDS[f] for f in ("designator", "value", "mpn", "footprint") if not mapping.get(f)]
+    from_value = [ln["mpn_from"] for ln in lines if ln.get("mpn_from")]
+    if from_value:
+        read.append(f"part number from {name(from_value[0])} on {len(from_value)} line{'s' if len(from_value) > 1 else ''}")
+    none = [_FIELD_WORDS[f] for f in ("designator", "value", "mpn", "footprint") if not mapping.get(f) and not (f == "mpn" and from_value)]
     left = sorted(dict.fromkeys(name(h) for ln in lines for h in other_cells(ln)), key=admin_header)   # prices last
     out = "columns read: " + ", ".join(read)
     if none:
@@ -1141,6 +1144,91 @@ def _number_in_value(line):
     return f"the Value cell holds the part number {found[0]}: used as the part number, the value is {value}"
 
 
+# Designators whose Value says something else than the part's number: what a resistor or capacitor is worth, what is plugged
+# into a connector or a socket ('J5 | BMP280' is a header for that module, XU1), a test point's net, a hole's screw, a holder's battery
+_VALUE_NAMES_NO_PART = frozenset("R C J P JP CN CON CONN XP XS XU XIC TP H MH MP FID BT BAT".split())
+_JEDEC = re.compile(r"(?i)[1-6]N\d{3,4}[A-Z]{0,3}(?:-[A-Z\d-]+)?")       # '1N4148W-7-F', '2n7002'
+_NUMBER_WORD = re.compile(r"[A-Za-z0-9](?:[-A-Za-z0-9./#+]*[A-Za-z0-9+])?(?:,\d{3})?")   # one word ('BAT54S,215' is Nexperia's)
+_LEFT_OPEN = re.compile(r"(?<=[^a-z])x+(?![a-z])|xx+|X{3,}|XX$")          # 'STM32G474RBTx', 'XC6206PxxxMR': an x for what is not said
+_KIND_PIECE = re.compile(                                                 # a piece that is a word: the cell describes the part
+    r"(?i)leds?|diodes?|zener|schottky|tvs|mosfets?|[np]mos|[np]?fet|transistor|npn|pnp|bjt|igbt|triac|crystal|xtal|osc|resonator|"
+    r"ldo|buck|boost|opamp|mcu|cpu|flash|eeprom|sensor|module|board|switch|button|relay|fuse|buzzer|antenna|header|hdr|conn|socket|"
+    r"jack|plug|display|oled|lcd|tft|motor|servo|pins?|pads?|smd|smt|tht|red|green|blue|white|yellow|orange|amber|rgbw?|[sd]p[sd]t\w*|[a-z]{7,}|"
+    r"C\d{5,9}|(?:tp|jp|rj|cn|vr|ls|fb|sw|led|zd|dz|ldo|usb|ic|dip|tvs|key|btn|osc)\d{1,3}|typec\d+p|(?:ntc|ptc|mov)\d+(?:[kmr]\d*|m?[av])?|"
+    r"dn[pfi]|(?-i:[A-Z]?[a-z]{3,})")
+_WORTH_PIECE = re.compile(                                                # ... or that gives a rating, a frequency or a measurement
+    r"(?i)\d+(?:[.,]\d+)?(?:[kMG]?Hz|[mk]?[VW]|[mk]A|\d?A|mA?h|mm|mil|ohm)|\d+(?:[.,]\d+)?(?:x\d+(?:[.,]\d+)?){1,2}(?:mm)?|"
+    r"[A-DW]?\d{1,4}[kM]\d{0,2}|\d{1,2}V\d{1,2}")
+_VALUE_WITH_UNIT = re.compile(                                            # '100P', '10uF25V', '32kHz768', 'ASDMB-16MHz'
+    r"\d+(?:\.\d+)?[A-Za-z]{1,2}|\d[\d.]*(?:mu|[pnu\u00b5m])[FH].*|\d.*[Hh]z.*|.*\d(?:[kMG]?[Hh][Zz]|m[AWVm]|m?Ah|[npu\u00b5m][HF])")
+
+
+def value_number(text):
+    """(number, "") when a Value cell is a part's number written in full: 'STM32F103C8T6', 'AMS1117-3.3', '1N4148W',
+    'BAT54S,215'. Else ("", why), why being "open" for a number with an x in the place of what is not said, as KiCad names
+    its symbols ('STM32G474RBTx', 'XC6206PxxxMR': another x is another voltage), and "" for every other text. No number: two
+    words, a library's name for a symbol (an underscore: 'LM7805_TO220'), a value, a rating, a size, a package, a frequency, a
+    word for a kind of part or a colour, and any text with nothing else in it ('RED-0603', 'ZD5V1', 'LDO3V3',
+    'DISPLAY-128X64'). What is left must have a letter and two digits, or one digit in a code of capitals ('LIS3DH')."""
+    from . import stdparts as SP
+    from .altium_project import is_vault_id
+    v = clean_part_number(text)
+    if _JEDEC.fullmatch(v):
+        return v, ""
+    if not (4 <= len(v) <= 60 and _NUMBER_WORD.fullmatch(v)) or re.search(r"(?:/[A-Z](?![A-Za-z0-9])){2}", v) \
+            or parse_value(v) is not None or _VALUE_WITH_UNIT.fullmatch(v) or no_part_number(v) or is_vault_id(v) \
+            or _RAIL_WORD.fullmatch(v) or _not_a_part_number(v) or re.search(r"[a-z]{5}", re.sub(r"(?i)^AT(?:X?MEGA|TINY)", "", v)):
+        return "", ""                                         # ('Version1.1', 'ComputeModule5'; but Microchip's 'Atmega32u4')
+    if _LEFT_OPEN.search(v):
+        return "", "open" if re.search(r"[A-Z]", v) and re.search(r"\d", v) and not re.search(r"\dx\d", v) else ""
+    pieces = [x for x in re.split(r"[-/+]+|[.,](?!\d)|(?<!\d)[.,]", v.split("#")[0]) if x]
+    if any(_KIND_PIECE.fullmatch(x) for x in pieces):
+        return "", ""
+    worth = [bool(_WORTH_PIECE.fullmatch(x) or _VALUE_ONLY.fullmatch(x) or _package_word(x) or SP.chip_size(x[:-1])
+                  or no_part_number(x) in ("a chip size", "a body size", "the name of a package")) for x in pieces]
+    for i in range(1, len(pieces) - 1):                       # Abracon's 'ABL-16.000MHZ-B2': its frequency is part of the number
+        if re.fullmatch(r"(?i)\d+\.\d+[kM]Hz", pieces[i]) and not worth[i + 1]:
+            worth[i] = False
+    rest = "".join(re.sub(r"\d{1,2}V\d{1,2}|(?<=[A-Za-z])\d{1,2}(?:\.\d+)?V$", "", x) for x, w in zip(pieces, worth) if not w)
+    digits, letters = (sum(map(f, rest)) for f in (str.isdigit, str.isalpha))
+    if digits >= 2 and letters or digits == 1 and letters >= 4 and not rest[-1].isdigit() and not re.search(r"[a-z]{2}", rest) \
+            or v.endswith("+") and re.search(r"\d", v):                   # ('AVA-183A+', 'LFCN-160+': Mini-Circuits)
+        return v, ""
+    return "", ""
+
+
+def _ref_letters(line):
+    """The designator prefixes of a line, a place not numbered yet ('J?') too."""
+    return set(re.findall(r"(?:^|[\s,;/&+])([A-Z]+)", str(line.get("designator") or "").upper()))
+
+
+def _name_in_value(line, named=False):
+    """The part number that is the Value of a line which gives none ('U3 | STM32F103C8T6 | LQFP-48'), or '': most lists of
+    KiCad and JLCPCB have no other place for it, and no chip, diode or transistor of such a list was ever released (402 of 585
+    real lists, code audit 2026-12-22). Not for a designator whose Value says something else (_VALUE_NAMES_NO_PART); a
+    resistor's or capacitor's is read too when the rules name that column for the part numbers (named)."""
+    refs = _ref_letters(line)
+    return "" if refs & _VALUE_NAMES_NO_PART and not (named and refs & {"R", "C"}) else value_number(line.get("value"))[0]
+
+
+def _value_only(line):
+    """Whether the cell of a column that is the Value and the part number at once ([bom.columns] mpn = "Value") is the Value
+    alone: on a resistor, a capacitor (_name_in_value reads its number) or a test point, a hole or a fiducial, and a cell
+    that is a value, words or a symbol's name, or a number with an open x."""
+    v = str(line.get("value") or "").strip()
+    digits = re.fullmatch(r"(?=(?:\D*\d){6})\d+(?:[-.]\d+)*", v)       # ('1734261-1', '744043100')
+    return bool(_ref_letters(line) & {"R", "C", "TP", "H", "MH", "MP", "FID"} or re.search(r"\s", v) or no_part_number(v)
+                or _not_a_part_number(v) or parse_value(v) is not None and not digits or _VALUE_WITH_UNIT.fullmatch(v) or value_number(v)[1])
+
+
+def _says_no_more(own, other):
+    """Whether a number in another column of the line says no more than its own: the same with Mouser's digits before it
+    ('863-MBR0520LT1G'), the beginning of it ('AP2204K-5.0' of 'AP2204K-5.0TRG1'), or the same part packed another way."""
+    from .mpn_decode import part_relation
+    a, b = own.upper(), re.sub(r"^\d{2,3}-(?=[A-Z\d]{4})", "", other.upper())
+    return a.startswith(b) and not a[len(b):][:1].isdigit() or part_relation(a, b) == "same"
+
+
 def _part_designator_column(df, headers, mapping, columns=None):
     """The header of an unread column headed just 'Part' / 'Parts' whose cells are reference designators, when no
     column was read as the designator (EAGLE's CSV BOM puts 'Part' first and the maker part number in its own
@@ -1276,8 +1364,10 @@ def apply_columns(mapping, headers, columns):
     for f, want in (columns or {}).items():
         wants = [want] if isinstance(want, str) else list(want)
         h = next((h for w in wants for h in headers if _norm(h) == _norm(w)), None)
-        if h is not None:
-            mapping = {k: v for k, v in mapping.items() if v != h}
+        if h is not None:                       # (mpn = "Value": that column holds the part numbers too, and stays the Value;
+            twin = {"mpn": "value", "value": "mpn"}.get(f)                     # so does one the rules name for both)
+            both = mapping.get(twin) == h and (columns.get(twin) == want or f == "mpn" and "value" not in columns)
+            mapping = {k: v for k, v in mapping.items() if v != h or both and k == twin}
             mapping[f] = h
     return mapping
 
@@ -1582,6 +1672,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
     text_src = bool(raw.attrs.get("text"))
     shown, long_cells = shown or {}, {} if long_cells is None else long_cells
     col = {f: headers.index(h) for f, h in mapping.items()}       # by position: a BOM may repeat a header (a 2nd 'MPN')
+    named = "mpn" in col and col["mpn"] == col.get("value")       # [bom.columns] mpn = "Value": one column for both
     side = _other_side(headers, mapping["designator"]) if "designator" in mapping else None   # top and bottom apart:
     if side is not None:                                          # one part's designators are both columns'
         mapping["designator"] = f"{mapping['designator']} + {headers[side]}"
@@ -1622,7 +1713,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
     _say_unread_designators(p, df, headers, used, [j for j in (col.get("designator"), side) if j is not None])
     # (round 2) ... and a column with no header, a second designator column, a counter: for a maker's part number only
     shared = _shared_cells(df, unread + weak, col.get("value"))   # a cell lines of 3+ different values share
-    named = _elsewhere(df, col)                                   # the Values and MPNs of the BOM's lines
+    elsewhere = _elsewhere(df, col)                               # the Values and MPNs of the BOM's lines
     coded = coded_values(headers[col["value"]], zip(df.iloc[:, col["value"]], df.iloc[:, col["designator"]] if "designator" in col else [""] * len(df))) \
         if "value" in col else ()
     lines, skipped, unseen = [], 0, 0
@@ -1662,6 +1753,8 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                 else:
                     unshown.append(headers[j])
         d = {f: _linked(f, SS.unquote(cells[j])) for f, j in col.items()}     # "'=X" from our own reports
+        if named and _value_only(d):
+            d["mpn"] = ""
         if side is not None and cells[side]:
             d["designator"] = ", ".join(x for x in (d["designator"], cells[side]) if x)
         if symbol_part is not None:                               # KiBoM's 'Part' is a part number only where the Value
@@ -1698,12 +1791,13 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                     if jf is not None and jf < len(cells) and cells[jf]:
                         d["manufacturer"] = SS.unquote(cells[jf])
                     break
+        typed = "" if _SHEET_ERROR.fullmatch(d.get("mpn") or "") else d.get("mpn") or ""     # what the person wrote there ('TBD?')
         mp = str(d.get("mpn") or "").strip().upper()
         if mp and mp in {t for t in re.split(r"[\s,;]+", str(d.get("designator") or "").upper()) if t}:
             note.append(f"part number {d['mpn']} is the line's own designator, not a part number: left out")
             d["mpn"] = ""                                         # 'R1' copied into the MPN column
         if comment is not None and not d.get("value") and comment < len(cells) and cells[comment]:
-            d["value"] = SS.unquote(cells[comment])
+            d["value"], vh = SS.unquote(cells[comment]), headers[comment]
         for f in ("mpn", "lcsc"):
             if d.get(f):
                 d[f] = clean_part_number(d[f])
@@ -1833,25 +1927,31 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
             extra = _number_in_value(d)
             if extra:
                 note.append(extra)
-        if not shifted and not _has_part_number(d):
+        own = "" if re.search(r"[^\W_]", typed + (d.get("mpn") or "")) else _name_in_value(d, named)
+        if not shifted and (own or not _has_part_number(d)):
             # review 2026-12-06 (B1): the line ends with no part number (never there, a placeholder, the designator, a
             # value that was moved out). A part number in a column no field reads, whatever its header, holds the
             # line: it may be a tantalum or an array, not the plain chip its value and footprint say
             taken = {str(d.get(f) or "").strip().upper() for f in ("lcsc", "digikey", "designator")} | \
                 {t for t in re.split(r"[\s,;]+", str(d.get("designator") or "").upper()) if t}
-            other = _OtherLines(named, idx, _classes(str(d.get("designator") or "")))
+            other = _OtherLines(elsewhere, idx, _classes(str(d.get("designator") or "")))
             mouser = any(re.search(r"(?i)\bmouser\b", c) for c in cells)
             bad_lcsc = str(d.get("lcsc") or "").strip()            # a mapped LCSC cell that holds a part number and
             found = _unread_part_number("", bad_lcsc, taken - {bad_lcsc.upper()}, other, maker_only=True) if bad_lcsc else None
-            if found:                                             # no LCSC code ('C25804, C25803', 'C25804 (basic)' and
+            if found and not (own and _says_no_more(own, found)):   # no LCSC code ('C25804, C25803', 'C25804 (basic)' and
                 hold = (f"the line has no part number, and the LCSC cell holds {bad_lcsc[:80]!r}, where {found!r} is no "   # '25804' are read as before)
                         "LCSC code (C and digits) and reads like a part number: if it is the part's number, put it in "
                         "the MPN column")
                 note.append(hold)
                 d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
             for j in unread + weak + [j for j in (symbol_part,) if j is not None and not no_part_number(cells[j])]:
-                found = _unread_part_number(headers[j], SS.unquote(cells[j]).strip(), taken, other, mouser, j in weak) \
-                    if j < len(cells) and (j, cells[j]) not in shared else None
+                if j >= len(cells) or (j, cells[j]) in shared or own and (j == symbol_part or symbol_name_header(headers[j])):
+                    continue                                      # (a symbol may be drawn for another part than the Value names)
+                ask = functools.partial(_unread_part_number, headers[j], SS.unquote(cells[j]).strip(), taken, other, mouser, j in weak)
+                found = ask()
+                while found and own and _says_no_more(own, found):
+                    taken.add(found.upper())
+                    found = ask()
                 if found:
                     hold = (f"the line has no part number, and the column '{headers[j]}' holds "
                             f"{SS.unquote(cells[j]).strip()[:80]!r}, where {found!r} reads like a part number: that "
@@ -1860,6 +1960,9 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                     note.append(hold)
                     d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
                     break
+            else:
+                if own:
+                    d["mpn"], d["mpn_from"] = own, str(vh)
         if note:
             d["bom_note"] = "; ".join(note)
         if lines and d.get("designator") and not any(v for f, v in d.items() if f != "designator") and not too_long:
@@ -2547,18 +2650,20 @@ _WEB_WORD = re.compile(r"(?i)\b(?:https?|ftp)://\S+|\bwww\.\S+|\S+\.(?:com|net|o
 def _order_code(t, dist_header=False, mouser=False):
     """The distributor whose own order-code form the token t has, else '': DigiKey's '-ND' ending under any header;
     under a header that names a distributor, a supplier or an order (_DIST_HEADER) also 5 to 8 digits alone or
-    3 digits, a dash and 3 or 4 (Farnell, RS, Newark), and, where the header or another cell of the line names
+    3 digits, a dash and 3 or 4 (Farnell, RS, Newark), Newark's '14M2037' and Farnell's '1773505RL', and, where the header or another cell of the line names
     Mouser, Mouser's two or three digits and a dash before the maker's number ('603-RC0603FR-0710KL'). Anything
     else under such a header ('TAJA106K016RNJ', 12 digits, '581-...' with nothing naming Mouser) is no order code."""
     if distributor_sku(t):
         return "DigiKey"
     if dist_header:
-        if re.fullmatch(r"\d{5,8}|\d{3}-\d{3,4}", t):
+        if re.fullmatch(r"\d{5,8}|\d{7}RL|\d\d[A-Z]\d{4}|\d{3}-\d{3,4}", t):
             return "Farnell / RS"
         if mouser and re.fullmatch(r"\d{2,3}-[A-Za-z0-9][-A-Za-z0-9_./#+]*", t):
             return "Mouser"
     return ""
 _PN_SPLIT = re.compile(r"[\s,;:/()\[\]{}|=\"'<>]+")
+_SCRIPT_EDGE = re.compile("(?<=[\u0400-\u04ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af])(?=[A-Za-z0-9])|"     # a number written into a sentence
+                          "(?<=[A-Za-z0-9])(?=[\u0400-\u04ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af])")      # with no spaces ('改用BSS138')
 _DIELECTRIC = r"(?:[XYZ]\d[A-Z]|C0G|COG|NP0|NPO|U2J|C0H|CH)"
 # one piece of a token that only describes the part: a word, a number, a number with a unit (50V, 100ppm, 1608Metric),
 # a value (4k7), a dielectric, a size given as AxB, a KiCad pitch / length (P2.54mm)
@@ -2810,7 +2915,7 @@ def _unread_part_number(header, cell, taken=(), elsewhere=(), mouser=False, make
     from .altium_project import is_vault_id
     if GENERIC_LIBREF.fullmatch(cell) and not re.search(r"\d{3}", cell) or KICAD_GENERIC.fullmatch(cell) or is_vault_id(cell):
         return None                                        # Altium's 'DesignItemId' Res1 / Cap Pol1 / CMP-1035-02800-1
-    cell = _WEB_WORD.sub(" ", cell)                        # a web address names no part of the line; what stands
+    cell = _SCRIPT_EDGE.sub(" ", _WEB_WORD.sub(" ", cell))   # a web address names no part of the line; what stands
     prose = len(cell.split()) >= 3                         # beside it may ('TAJA106K016RNJ see https://...')
     for tok in _PN_SPLIT.split(cell):
         t = tok.strip(".-_*#+!?")
@@ -3558,6 +3663,8 @@ def triage(lines, index, provs, http, shared=None, progress=None):
                          "no library part was picked by it: write the value without the comma")
         if ln.get("altium_mpn_source") == "Comment":
             notes.append("MPN taken from the schematic Comment (the component has no Manufacturer Part Number parameter)")
+        if ln.get("mpn_from"):
+            notes.append(f"the line gives no part number: {ln['mpn']} is its {ln['mpn_from']}")
         if re.fullmatch(r"\d+(\.\d+)?E\+\d+", ln.get("mpn", ""), re.I):     # Excel turned 530470610 into 5.30E+08
             notes.append(f"MPN '{ln['mpn']}' is in Excel scientific notation: its digits were lost; "
                          "re-export the BOM with the MPN column formatted as text")
