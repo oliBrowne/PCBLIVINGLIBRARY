@@ -268,6 +268,27 @@ SEG = "|"                   # counts key of one function of a '/' name: "RST/NMI
 _SEEN = {}
 
 
+_CAPTION = re.compile(r"^\s*(Table\s+\d+(?:[-.]\d+)*)\b(.*)$", re.I | re.M)
+
+
+def with_gaps(pages, data):
+    """The pages a read was sent, and a single page left out between two of them when it goes on with the table the page
+    before it has: 'Table 7. Pin Function Descriptions (Continued)' between Table 7's first and last page (AD7124-4, whose
+    CS and SYNC rows were on it). Only the bars are looked for there. Any other page may be a sister part's, with a bar
+    over a name this part prints plain (stress test 2026-12-23)."""
+    if not isinstance(pages, list):
+        return None
+    had = {p for p in pages if isinstance(p, int) and not isinstance(p, bool)}
+    gaps = {p + 1 for p in had if p + 2 in had} - had
+    if gaps:
+        from .pin_text import page_texts
+        text = page_texts(data) or {}
+        tables = lambda p, more="": {" ".join(m[1].lower().split()) for m in _CAPTION.finditer(str(text.get(p) or ""))
+                                     if re.search(more, m[2], re.I)}
+        gaps = {p for p in gaps if tables(p, r"\(\s*cont(?:inued|'?d)?\.?\s*\)") & tables(p - 1)}
+    return sorted(had | gaps)
+
+
 def overlined(data, pages=None):
     """{name as printed: [printed with a bar, printed without]} over the 1-based pages (None: the first MAX_PAGES).
     Kept for the PDF and pages last asked for: the first read's symbol and its cross-check ask the same."""

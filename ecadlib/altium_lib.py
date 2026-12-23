@@ -121,11 +121,16 @@ def clean(s):
 _INVISIBLE = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff"))      # zero-width space / joiners, BOM
 
 
+# a datasheet's minus sign and the hyphens cp1252 lacks ('REFIN1(\u2212)', 'IN\u2212'): a plain '-', never '?'
+_DASHES = dict.fromkeys(map(ord, "\u2212\u2010\u2011\u2012\u2015"), "-")
+
+
 def storable(s):
     """s with the look-alikes cp1252 can hold: NFC ('E' + combining acute -> 'É'), Greek mu -> micro sign 'µ',
-    'Ω' -> 'Ohm', zero-width characters (pasted from web pages) dropped, and any other character cp1252 lacks whose
-    compatibility form it has (fullwidth 'ＬＭ358' -> 'LM358')."""
-    s = nfc(s).translate(_INVISIBLE).replace("\u03bc", "\u00b5").replace("\u2126", "Ohm").replace("\u03a9", "Ohm")
+    'Ω' -> 'Ohm', a minus sign -> '-', zero-width characters (pasted from web pages) dropped, and any other character
+    cp1252 lacks whose compatibility form it has (fullwidth 'ＬＭ358' -> 'LM358')."""
+    s = nfc(s).translate(_INVISIBLE).translate(_DASHES)
+    s = s.replace("\u03bc", "\u00b5").replace("\u2126", "Ohm").replace("\u03a9", "Ohm")
     out = []
     for c in s:
         if c.encode("cp1252", "replace") == b"?" and c != "?":
@@ -748,14 +753,20 @@ def pin_symbols(shape):
 
 
 def overline(s):
-    """KiCad '~{RESET}' overbar -> Altium 'R\\E\\S\\E\\T\\' (a backslash after each overlined character)."""
-    return "" if s == "~" else re.sub(r"~\{([^}]*)\}", lambda m: "".join(c + "\\" for c in m.group(1)), s)
+    """KiCad '~{RESET}' overbar -> Altium 'R\\E\\S\\E\\T\\' (a backslash after each overlined character). A KiCad
+    subscript or superscript ('V_{DD}', 'I^{2}C') has no Altium pin-name form: written plain ('VDD', 'I2C')."""
+    if s == "~":
+        return ""
+    while re.search(r"[_^]\{[^{}]*\}", s):      # inside out, so '~{CS_{1}}' is '~{CS1}' first
+        s = re.sub(r"[_^]\{([^{}]*)\}", r"\1", s)
+    return re.sub(r"~\{([^}]*)\}", lambda m: "".join(c + "\\" for c in m.group(1)), s)
 
 
 def pin_rec(num, name, etype, orient, x, y, length, show=True, hidden=False, part=1, show_name=None, show_num=None,
             symbols=(0, 0, 0, 0), mode=0, desc=""):
     """symbols: (inside edge, outside edge, inside, outside) IEEE symbol ids; mode: owner display mode (0 = normal)."""
     sn, sd = show if show_name is None else show_name, show if show_num is None else show_num
+    name = nfc(name).translate(_DASHES).replace("\u2013", "-")          # (an en dash too: 'V\u2013' is V-)
     lost = not_cp1252(name)
     if lost:                                  # the binary pin record holds cp1252 Pascal strings only (no %UTF8% twin)
         warnings.warn(f"pin {num}: name {name!r} has characters a SchLib pin record can't store ({lost!r}); it is written "

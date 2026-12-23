@@ -114,6 +114,8 @@ def canon_pin_name(name):
     n = str(name or "").strip()
     if n == "~":
         return ""
+    while re.search(r"[_^]\{[^{}]*\}", n):
+        n = re.sub(r"[_^]\{([^{}]*)\}", r"\1", n)      # KiCad's subscript 'V_{DD}' is the pin 'VDD' (the Altium symbol writes it plain)
     if "\\" in n:
         n = _overbar_runs(n)
     m = re.fullmatch(r"~\{([^{}]*)\}", n)
