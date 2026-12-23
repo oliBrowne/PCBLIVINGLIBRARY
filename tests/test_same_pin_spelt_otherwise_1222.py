@@ -15,6 +15,8 @@ def test_kicads_vs_plus_is_the_drivers_v_plus():
     assert P.same_pin("other", "2", "VS+", "V+", (sym, drawn)) and P.same_pin("other", "6", "VS-", "V-", (sym, drawn))
     for a, b in (("VS+", "V-"), ("VS-", "V+"), ("VS+", "VCC"), ("VCC", "V+")):
         assert not P.same_pin("other", "2", a, b, (sym, drawn)), (a, b)
+    assert not P.same_pin("other", "2", "VS+", "V+", (sym + ["V+/IN"], drawn))
+    assert not P.same_pin("other", "2", "VS+", "V+", (sym, drawn + ["VS+(OUT)"]))
     # a part with both names, or two pins of one: which is which is not known
     assert not P.same_pin("other", "2", "VS+", "V+", (sym + ["V+"], drawn))
     assert not P.same_pin("other", "2", "VS+", "V+", (sym, drawn + ["VS+"]))
@@ -37,6 +39,22 @@ def test_a_note_on_another_packages_drawing_is_no_doubt():
     assert doubt("The drawing used is probably of another package.") and doubt("It may be another package.")
 
 
+def test_a_remark_on_the_drawing_the_read_used_stays_a_doubt():
+    """Stress test of #491: only a sentence that names another package and says nothing else is set aside."""
+    pkg = ["SOIC-8_3.9x4.9mm_P1.27mm"]
+    doubt = lambda n: bool(P.DOUBT.search(P.own_notes(n, "SOIC-8", pkg, 8)))
+    assert not doubt("Figure 1 used; the DFN drawing on page 4 is a different package.")
+    for n in ("The pinout drawing read is a different package.", "The drawing is a different package, so the pin order may not apply.",
+              "All pinout drawings are other packages.", "The drawing used is another package, the 8-lead one was not found.",
+              "Pin numbers taken from the DIP drawing, the SOIC drawing is a different package.", "Drawing is a different package.",
+              "The DIP drawing read is a different package.", "This DIP drawing is a different package.",
+              "The SO drawing is a different package.", "The SOP-16 drawing is a different package.",
+              "The DFN and SOIC drawings are different packages.", "The DIP drawing, copied here, is another package.",
+              "The DIP drawing is a different package than the ordered part."):
+        assert doubt(n), n
+    assert P.DOUBT.search(P.own_notes("The WSON drawing is another package.", "VDFN-8", ["DFN-8-1EP_3x3mm_P0.65mm"], 8))
+
+
 def test_a_no_lead_package_named_by_its_body_size():
     assert P.families(["DFN2626-10"]) == {("DFN", "10")} and P.families(["DFN-10"]) == {("DFN", "10")}
     assert P.families(["SOIC 208-mil"]) == {("SOIC", "")} == P.families(["8-pin SOIC 150/208-mil"])      # Winbond
@@ -50,7 +68,8 @@ def test_a_lead_with_the_tabs_number_in_another_spelling_keeps_the_tab_held():
     page = "Pin Name Function\n1 VIN Input\n2 EN Enable\n3 GND Ground\n4 FB Feedback\nTAB VOUT Output\n"
     pins = [("1", "VIN"), ("2", "EN"), ("3", "GND"), ("4", "FB"), ("5", "VOUT")]
     assert PT.check({2: page}, pins, pin_count=5)["status"] == "agreed"
-    for row in ("5 KS", "P5 KS", "05 KS", "P05 KS", "5 ks Kelvin source", "5 s Source sense"):
+    for row in ("5 KS", "P5 KS", "05 KS", "P05 KS", "5 ks Kelvin source", "5 s Source sense", "5 ks", "No.5 KS",
+                "T5 KS", "P-5 KS", "5 Kelvin source", "Kelvin source 5", "5 Source sense", "\uff15 KS"):
         for doc in ({2: page + row + "\n"}, {2: page.replace("TAB", row + "\nTAB")}, {2: page, 3: row + "\n"}):
             assert PT.check(doc, pins, pin_count=5)["status"] != "agreed", (row, doc)
     for row in ("P5 VOUT", "05 VOUT", "5 mm Body width", "Rev 05 December", "105 KS"):       # the tab itself, or no pin's number

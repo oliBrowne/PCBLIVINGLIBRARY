@@ -1007,6 +1007,12 @@ def same_pin(kind, num, a, b, names=((), ())):
     return names_agree(a, b) or kind in ("other", "dual") and _same_class(a, b, names)
 
 
+def _name_parts(names):
+    """Every name of a list and every part of a combined one ('V+/IN', 'V+(OUT)')."""
+    from . import pin_text as PT
+    return {PT.norm_name(x) for n in names for x in [n, *re.split(r"[/(),;\s]+", str(n or ""))]}
+
+
 def _spaced(name):
     """A name with KiCad's underscores as the spaces they stand for, letters and marks kept ('DIG_0' -> 'DIG 0'; the
     '_{' and '}' of a subscript are no underscore of the name)."""
@@ -1057,7 +1063,7 @@ def _same_class(a, b, names):
         # the driver's own rail beside a VCC (MAX3232: KiCad's VS+ is the drawing's V+), so not the only rail: the same
         # pin when neither side has the other's name anywhere and each has its own once
         return [PT.norm_name(n) for n in sym].count(na) == 1 == [PT.norm_name(n) for n in drawn].count(nb) and \
-            nb not in map(PT.norm_name, sym) and na not in map(PT.norm_name, drawn)
+            nb not in _name_parts(sym) and na not in _name_parts(drawn)
     loose = PT.loose_names([(str(i), n) for i, n in enumerate(sym)])
     cls = PT.loose_class(a)
     if not (PT.norm_name(a) in loose and cls is not None and cls == PT.loose_class(b)):
@@ -2351,27 +2357,34 @@ def same_package(title, packages):
     return f"the drawing is titled {title}, not this part's package ({', '.join(sorted(f + n for f, n in b))})"
 
 
-OTHERS_SHOWN = re.compile(r"(?P<what>[^.;:]*\b(?:drawings?|pictures?|outlines?)\b[^.;:]*?)\s(?:is|are)\s(?:an?\s)?"
-                          r"(?:other|another|different)\s+packages?(?P<rest>[^.;:]*)")
+# the only words a sentence may hold beside the packages it names, to say no more than that the pages draw others too
+_ONLY_OTHERS = re.compile(r"(?:(?:the|other|ball|drawings?|pictures?|outlines?|on|pages?|figures?|fig|and|or|in|\d{1,3}[a-z]?)\s+)+"
+                          r"(?:is|are)\s+(?:an?\s+)?(?:other|another|different)\s+packages?(?:\s+and\s+unlabell?ed(?:\s+in\s+the\s+picture)?)?")
+_PACKAGE = re.compile(r"(?<![A-Za-z])[A-Z]{0,3}(?:SOT|SOIC|SOP|QFP|QFN|QFPN|DFN|SON|BGA|LGA|CSP|DIP|SIP|SOD|PLCC|SO)(?:[-_ ]?\d{1,3})?(?![A-Za-z\d])")
 
 
 def own_notes(notes, title, packages, count=None):
     """The second read's notes without the sentences that only say the pages also draw other packages ("the WLCSP ball
     drawing on page 16 is a different package"), which is no doubt about the drawing it did read: only when that
     drawing's title names this part's package with its lead count (or leaves the count out and count terminals were
-    read), and the sentence doesn't name it."""
+    read), and the sentence names the other package, never this one's family, and says nothing else (_ONLY_OTHERS: a list
+    of what it may say; "the drawing read is a different package" was dropped too: stress test of #491, 2026-12-23)."""
     def counted(texts):
         texts = [re.sub(r"\b(\d{1,3})[- ](?:pin|lead)s?\s+([A-Z]{2,6})\b(?!\s*-?\s*\d)", r"\2-\1", _MILS.sub(" ", str(t or "")),
                         flags=re.I)
                  for t in texts]                      # ('8-pin SOIC 208-mil': SOIC-8)
         return {(_family_name(f), n) for f, n in families(texts) if n}
-    ours = (counted([title]) or {(_family_name(f), str(count)) for f, _ in families([title])}) & counted(packages)
-    if not ours:
+    if not (counted([title]) or {(_family_name(f), str(count)) for f, _ in families([title])}) & counted(packages):
         return notes
+    kind = lambda f: next((k for k in ("QFN", "DFN", "SON", "QFP", "BGA", "LGA", "CSP") if f.endswith(k)), _family_name(f))
+    ours = {kind(f) for f, _ in families([title, *packages])}
+    ours |= {"QFN", "DFN", "SON"} if ours & {"QFN", "DFN", "SON"} else set()       # (one maker's SON is another's DFN)
     out = []
     for t in re.split(r"(?<=[.;])\s+", str(notes or "")):
-        m = OTHERS_SHOWN.fullmatch(t.strip().rstrip(".;"))
-        if m and not DOUBT.search(m["what"] + " " + m["rest"]) and not counted([t]) & ours:
+        said = t.strip().rstrip(".;")
+        bare = " ".join(re.sub(r"[(),/]", " ", _PACKAGE.sub(" ", said)).split())
+        others = {kind(f) for f, _ in families(_PACKAGE.findall(said))}
+        if others and not others & ours and _ONLY_OTHERS.fullmatch(bare.lower()):
             continue
         out.append(t)
     return " ".join(out)
