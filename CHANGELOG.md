@@ -97,6 +97,8 @@ a minor release may change command-line options and file formats.
   - Two false alarms are gone from that comparison: a SOT-23-5 whose pitch the maker prints only as a range, and
     packages with a metal tab opposite one row of leads (SOT-223, DPAK, LFPAK56). For pads built from a read of the
     datasheet the tab's length is not compared, so those still wait.
+  - A bare locating hole is no longer counted as a pad. Pads built from a read that has such holes wait, because where
+    the holes go is not compared.
   - Not covered: chip sizes (0402, 0603), and leads that go through the board.
 
 ### Fixed

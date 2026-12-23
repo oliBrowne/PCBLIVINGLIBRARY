@@ -64,6 +64,9 @@ def judge_read(verdict, listed=False):
     if s in ("maker", "leads") and v.get("land") != "differs" and not v.get("own"):   # the read may have taken the same one
         return HELD, (f"footprint: the pads built from the read fit a drawing{page} that is not surely this part's: the pages "
                       "draw more than one package, or do not say whose the drawing is or how many pads it has")
+    if s in ("maker", "leads") and v.get("land") != "differs" and v.get("pegs"):
+        return HELD, (f"footprint: the pads built from the read fit the maker's drawing{page}, but where its "
+                      f"{v['pegs']} locating hole{'s' if v['pegs'] > 1 else ''} go was not compared")
     if s == "maker":
         return FITS, f"the pads built from the read are the maker's printed land, by a separate look at the drawing{page}"
     if s == "leads" and v.get("land") is None:

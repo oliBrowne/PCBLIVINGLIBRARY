@@ -226,14 +226,25 @@ def _fills(boxes, whole):
     return area >= .97 * (whole["x1"] - whole["x0"]) * (whole["y1"] - whole["y0"])
 
 
+def _peg(p):
+    """A bare hole for a locating peg (no number, no copper round it), of a librarian.land_holes row."""
+    return not str(p[0]).strip() and p[6] and p[7] and p[3] <= p[6] + .01 and p[4] <= p[7] + .01
+
+
+def pegs(text):
+    """How many locating holes a .kicad_mod text has: no pads, so the drawing's pads say nothing of where they are."""
+    from . import librarian as L
+    return sum(1 for p in L.land_holes(text) if _peg(p))
+
+
 def pads_of(text):
     """The pads of a .kicad_mod text for `check`: [{"num", "c": (x, y), "s": (w, h), "hole": (w, h), "ep", "odd"}], centred;
     pads of one number that touch are one pad (a thermal pad in tiles, its vias). odd: the copper is not the plain
-    rectangle, oval or circle its size says."""
+    rectangle, oval or circle its size says. A peg's bare hole is no pad (`pegs`)."""
     from . import librarian as L
     odd = _odd_pads(text)
     rows = [dict(num=str(p[0]), x0=p[1] - p[3] / 2, x1=p[1] + p[3] / 2, y0=p[2] - p[4] / 2, y1=p[2] + p[4] / 2,
-                 hole=(p[6], p[7]), odd=any(str(p[0]) == n and abs(p[1] - x) < .01 and abs(p[2] - y) < .01 for n, x, y in odd)) for p in L.land_holes(text)]
+                 hole=(p[6], p[7]), odd=any(str(p[0]) == n and abs(p[1] - x) < .01 and abs(p[2] - y) < .01 for n, x, y in odd)) for p in L.land_holes(text) if not _peg(p)]
     for r in rows:
         r["of"] = [(r["x0"], r["x1"], r["y0"], r["y1"])]
     out = []
@@ -738,7 +749,7 @@ def numbers(pads, drawings):
     return "differs" if "differs" in said else "match" if "match" in said else "open"
 
 
-def verdict(pads, drawings, named=False):
+def verdict(pads, drawings, named=False, bare=0):
     """What the maker's drawings (drawing_read.read) say of these pads -> {"status", "why", "page", "land", "leads"}:
 
     maker     the pads are the maker's own printed copper
@@ -754,14 +765,15 @@ def verdict(pads, drawings, named=False):
     "numbers" (more than two pads): `numbers`. "pads": how many the footprint has.
     "turned" (with maker): more pads on two sides than on the others, and they fit only with the drawing turned by 90 degrees.
     "off" how far in mm the pads are from the printed land, at the dimension they are farthest from (None: not said).
-    named: the footprint was taken by its name, not built from a read of this datasheet (_from_lands)."""
+    named: the footprint was taken by its name, not built from a read of this datasheet (_from_lands).
+    bare: how many locating holes it has beside its pads (`pegs`); "pegs" gives it back: where they are was not compared."""
     if drawings.get("status") != "read":
         return {"status": "waiting" if drawings.get("status") == "waiting" else "none",
                 "why": [str(drawings.get("why") or "no drawing")], "page": None, "land": None, "leads": None, "off": None}
     land, lp, own = _judge(pads, drawings.get("lands") or [], check)
     outlines = drawings.get("outlines") or []
     leads, ep, own_leads = _judge(pads, _from_lands(outlines, drawings.get("lands") or []) if named else outlines, check_leads)
-    out = {"land": land and land["status"], "leads": leads and leads["status"], "off": (land or {}).get("off"), "pads": len(pads),
+    out = {"land": land and land["status"], "leads": leads and leads["status"], "off": (land or {}).get("off"), "pads": len(pads), "pegs": bare,
            "numbers": numbers(pads, drawings) if len(pads) > 2 else None}
     if out["land"] == "agrees":
         said = [check_leads(pads, in_mm(d))["status"] for d in _whole([d for d in outlines if d.get("for_part") == "yes"])]

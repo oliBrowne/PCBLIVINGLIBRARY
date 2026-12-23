@@ -302,10 +302,10 @@ def test_the_assistants_request_folder():
 
 
 # ------------------------------------------------------------------------- a read whose pads are all that waits
-def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", via=None, mode="release", prov=None, **cc):
+def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", via=None, mode="release", prov=None, holes="", **cc):
     from ecadlib import librarian as L
     text = "".join(f'(pad "{i + 1}" smd rect (at {p["c"][0]} {p["c"][1]}) (size {p["s"][0]} {p["s"][1]}) (layers "F.Cu"))'
-                   for i, p in enumerate(pads or soic()))
+                   for i, p in enumerate(pads or soic())) + holes
     out = pathlib.Path(tempfile.mkdtemp())
     (out / "land.kicad_mod").write_text(f'(footprint "x" {text})', encoding="utf-8")
     monkeypatch.setattr(L, "read_confirmed", lambda res, *a, **k: res["cross_check"]["status"] == "agreed" and "yes")
@@ -335,6 +335,8 @@ def test_the_makers_printed_land_confirms_a_read(monkeypatch):
     assert land_drawn(monkeypatch, [SOIC_LAND]) == ("agreed", 1)
     assert land_drawn(monkeypatch, [SOIC_LAND], status="unchecked") == ("agreed", 1)
     assert land_drawn(monkeypatch, [SOIC_LAND], pads=soic(cx=2.5)) == ("self-checked", 1)
+    peg = '(pad "" np_thru_hole circle (at 0 0) (size .75 .75) (drill .75) (layers "*.Cu" "*.Mask"))'
+    assert land_drawn(monkeypatch, [SOIC_LAND], holes=peg) == ("self-checked", 1)       # where the peg goes was not compared
     # the read may have taken the same drawing of another package, or the same series without a count
     assert land_drawn(monkeypatch, [dict(SOIC_LAND, for_part="unclear")]) == ("self-checked", 1)
     assert land_drawn(monkeypatch, [dict(SOIC_LAND, generic=True)]) == ("self-checked", 1)
@@ -620,3 +622,25 @@ def test_a_tabs_length_is_not_compared_so_it_proves_no_read():
     assert DC.verdict(SOT223, seen_, named=True)["own"] is True
     v = DC.verdict(SOT223, seen_)
     assert (v["status"], v["own"]) == ("leads", False)
+
+
+def test_a_locating_hole_is_no_pad_and_its_place_was_not_compared():
+    """Panasonic's EVQPUL: four pads and two bare 0.75 mm holes for the switch's pegs. "The footprint has 6" was no difference."""
+    smd = '(pad "%s" smd rect (at %g %g) (size 1.55 1) (layers "F.Cu"))'
+    peg = '(pad "" np_thru_hole circle (at 0 %g) (size .75 .75) (drill .75) (layers "*.Cu" "*.Mask"))'
+    text = "(footprint x " + " ".join([smd % (n, x, y) for n, x, y in ((3, -2.625, -.85), (4, -2.625, .85), (1, 2.625, -.85), (2, 2.625, .85))]
+                                      + [peg % y for y in (-1.375, 1.375)]) + ")"
+    land = {"pads_drawn": 4, "unit": "mm", "for_part": "yes", "page": 1, "pad_shape": "plain", "generic": False, "dims": [
+        dim("outer", H, 6.8), dim("inner", H, 3.7), dim("gap", V, .7), dim("outer", V, 2.7), dim("hole", "both", .75)]}
+    pads = DC.pads_of(text)
+    assert len(pads) == 4 and DC.pegs(text) == 2
+    assert DC.check(pads, DC.in_mm(dict(land, dims=land["dims"][:4])))["status"] == "agrees"
+    ring = text.replace('(pad "" np_thru_hole circle (at 0 -1.375) (size .75 .75)', '(pad "" thru_hole circle (at 0 -1.375) (size 1.2 1.2)')
+    assert len(DC.pads_of(ring)) == 5 and DC.pegs(ring) == 1          # copper round it: a pad like any other
+    from ecadlib import kicad_land_check as KL
+    look = {"status": "read", "lands": [dict(land, dims=land["dims"][:4])], "outlines": []}
+    v = DC.verdict(pads, look, bare=DC.pegs(text))
+    what, why = KL.judge_read(v)
+    assert v["status"] == "maker" and what == KL.HELD and "2 locating holes" in why
+    assert KL.judge_read(dict(v, pegs=0))[0] == KL.FITS
+    assert KL.judge(DC.verdict(pads, look, named=True, bare=2), "SW_x")[0] == KL.FITS

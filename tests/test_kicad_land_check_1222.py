@@ -33,7 +33,7 @@ SEEN = {"status": "read", "why": "", "lands": [], "outlines": []}
 
 
 def _looked(monkeypatch, verdict, st=None, drawings=SEEN):
-    monkeypatch.setattr(DC, "verdict", lambda pads, ds, named=False: verdict)
+    monkeypatch.setattr(DC, "verdict", lambda pads, ds, named=False, bare=0: verdict)
     run, st = _Run(drawings), st or _st()
     run.kicad_land_drawn(st, {"name": "CP2102N-A02-GQFN28", "parameters": []}, {}, {})
     return st, run

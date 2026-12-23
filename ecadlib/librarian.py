@@ -2014,7 +2014,8 @@ class Run:
         try:
             v = self.maker_drawings(st, item, ln, row, mpn, land, *([job or {}] if read else []))
             if "lands" in v:
-                v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), v, named=not read)
+                text = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
+                v = DC.verdict(DC.pads_of(text), v, named=not read, bare=DC.pegs(text))
         except D.AssistantPending as e:
             v = {"status": "waiting", "why": [str(e)]}
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
@@ -4291,7 +4292,8 @@ class Run:
         if look["status"] != "read":                  # (a request to your assistant is named: its answer builds the part again)
             st["tried"].append(f"pad drawing: {look['why']}")
             return
-        v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), look)
+        text = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
+        v = DC.verdict(DC.pads_of(text), look, bare=DC.pegs(text))
         if v["status"] == "maker" and not v["own"]:    # the read may have taken the very same wrong drawing, or count
             v = dict(v, status="maker", why=["the pages do not say that this drawing, with this many pads, is this part's alone"])
             st["tried"].append(f"pad drawing: {v['why'][0]}")
@@ -4300,6 +4302,8 @@ class Run:
             st["tried"].append("pad drawing: the pads fit, but " + (
                 "the drawing prints other numbers at them" if v["numbers"] == "differs" else
                 "it prints too few numbers to check which number belongs to which pad"))
+        elif v["status"] == "maker" and v.get("pegs"):
+            st["tried"].append("pad drawing: the pads fit, but where the locating holes go was not compared")
         elif v["status"] == "maker" and v.get("turned"):
             st["tried"].append("pad drawing: the pads fit only with the drawing turned, and its sides are not alike")
         elif v["status"] == "maker" and (look.get("via") == "assistant" or getattr(rd, "assistant", None) is not None):    # the same assistant twice is no second source: as
