@@ -2559,8 +2559,9 @@ _PACKAGE = re.compile(r"(?<![A-Za-z])[A-Z]{0,3}(?:SOT|SOIC|SOP|QFP|QFN|QFPN|DFN|
                       r"|(?<![A-Za-z])(?:D[23]?|I2?)-?PAK(?![A-Za-z\d])")
 
 
-_PAK = re.compile(r"(?<![A-Za-z])(D[23]?-?PAK|I2?-?PAK)(?![A-Za-z])", re.I)
-_PAK_TO = {"DPAK": "TO-252", "IPAK": "TO-251", "D2PAK": "TO-263", "I2PAK": "TO-262", "D3PAK": "TO-268"}
+_PAK = re.compile(r"(?<![A-Za-z])(D[23]?-?PAK|I2?-?PAK|SOT-?(?:404|42[678])(?!\d))(?![A-Za-z])", re.I)
+_PAK_TO = {"DPAK": "TO-252", "IPAK": "TO-251", "D2PAK": "TO-263", "I2PAK": "TO-262", "D3PAK": "TO-268",
+           "SOT404": "TO-263", "SOT426": "TO-263", "SOT427": "TO-263", "SOT428": "TO-252"}     # (Nexperia's outline numbers)
 
 
 def own_notes(notes, title, packages, count=None):

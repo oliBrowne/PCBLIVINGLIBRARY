@@ -71,12 +71,21 @@ def test_a_lead_with_the_tabs_number_in_another_spelling_keeps_the_tab_held():
     for row in ("5 KS", "P5 KS", "05 KS", "P05 KS", "5 ks Kelvin source", "5 s Source sense", "5 ks", "No.5 KS",
                 "T5 KS", "P-5 KS", "5 Kelvin source", "Kelvin source 5", "5 Source sense", "\uff15 KS",
                 "5 P5 Port pin", "P5 5 Port pin", "5 T5 Test", "5 ks kelvin source", "5 Ks Kelvin Source",
-                "5 k.s. Kelvin source", "5 n.c. Not connected", "5 N.C. (Note 1) No Connection", "5 Vref Reference", "(5) Fb Feedback"):
+                "5 k.s. Kelvin source", "5 n.c. Not connected", "5 N.C. (Note 1) No Connection", "5 Vref Reference", "(5) Fb Feedback",
+                "5 on", "5 On On/off control", "5 In Input voltage", "5 on Enable input"):
         for doc in ({2: page + row + "\n"}, {2: page.replace("TAB", row + "\nTAB")}, {2: page, 3: row + "\n"}):
             assert PT.check(doc, pins, pin_count=5)["status"] != "agreed", (row, doc)
     for row in ("P5 VOUT", "05 VOUT", "5 mm Body width", "Rev 05 December", "105 KS", "5 Pin configuration",
-                "5 May 2013 Product data sheet", "5 Test circuit", "5 Thermal characteristics"):       # the tab itself, or no pin's number
+                "5 May 2013 Product data sheet", "5 Test circuit", "5 Thermal characteristics",
+                "5 out of 10 parts", "5 on page 7", "5 in", "5 on the board"):       # the tab itself, or no pin's number
         assert PT.check({2: page, 3: row + "\n"}, pins, pin_count=5)["status"] == "agreed", row
+
+
+def test_out_and_on_are_pin_names_where_a_row_ends_or_describes_them():
+    for row in ("5 out", "5 Out Output voltage", "5. Out", "5 on", "5 On On/off control", "5 In Input"):
+        assert PT._numbers_a_name(row, "5", "D"), row                    # (another name than the tab's)
+    for row in ("5 out of 10", "5 on page 7", "5 in", "5 in wide", "5 Pin configuration"):
+        assert not PT._numbers_a_name(row, "5", "D"), row
 
 
 def test_a_name_that_holds_the_other_rail_anywhere_keeps_them_apart():
@@ -97,3 +106,6 @@ def test_a_d2pak_is_a_to_263_under_another_name():
     for ours in ("TO-263-3", "TO-263AB", "TO-262", "TO262-3", "D2PAK", "D2PAK (TO-263)", "TO"):
         assert P.own_notes(note, ours, (ours, "TO-263-3"), 3) == note, ours
     assert P.own_notes(note, "TO-220", ("TO-220-3", "I2PAK"), 3) == note
+    d2, d1 = "The D2PAK drawing on page 9 is a different package.", "The DPAK drawing on page 9 is a different package."
+    for ours, same, other in (("SOT404", d2, d1), ("SOT-428", d1, d2)):          # Nexperia's numbers for the two
+        assert P.own_notes(same, ours, (ours,), 3) == same and P.own_notes(other, ours, (ours,), 3) == "", ours
