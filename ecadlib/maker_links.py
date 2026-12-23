@@ -160,8 +160,9 @@ def names_whole(url, mpn):
     return bool(key(stem)) and key(stem) == key(s)
 
 
-# what an ordering number adds to the number a sheet is headed by, that says nothing of the part: its reel, its plating
-_REEL = re.compile(r"(?:T\d|TR|R2|RL7?|R7|REEL7?|T[AC]|R|X|J|(?:7|13)F?|G|LF|PBF|E3|SN)*")
+# what an ordering number adds to the number a sheet is headed by, that says nothing of the part: its reel, its plating (never J:
+# Nexperia names the package with it, BAT54J is no BAT54)
+_REEL = re.compile(r"(?:T\d|TR|R2|RL7?|R7|REEL7?|T[AC]|R|X|(?:7|13)F?|G|LF|PBF|E3|SN)*")
 _REPLACES = re.compile(r"\b(?:replac\w*|supersed\w*|substitut\w*|successors?|alternatives?|equivalents?|instead of)\b(.*)", re.I)
 
 
@@ -186,7 +187,8 @@ def _printed(texts, mpn):
     n = max(4, _numeric_core(main, key) or 0)
     words = (re.sub(r"[^A-Z0-9]", "", w) for t in texts
              for w in re.findall(r"[A-Z0-9]+(?:[-.\u2010-\u2212][A-Z0-9]+)*", t.upper()))
-    return any(len(w) >= n and key.startswith(w) and _REEL.fullmatch(key[len(w):]) for w in words)
+    coded = re.search(r",\s*\d{3}$", str(mpn or "").strip())      # the reel is said after the comma: a letter before it is the part's
+    return any(len(w) >= n and key.startswith(w) and (w == key if coded else _REEL.fullmatch(key[len(w):])) for w in words)
 
 
 def check(data, url, final, mpn, said):
