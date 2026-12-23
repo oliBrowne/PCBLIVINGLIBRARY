@@ -11,19 +11,35 @@ DOUBTS = {
              "datasheet does not apply to this part", "the datasheet is for a different part number", "XYZ500 is not in the ordering table.",
              "Wrong document: this is an application note.", "The sheet covers another manufacturer's product.",
              "Datasheet is for XYZ501 instead of XYZ500.", "No datasheet for this part was attached; a similar one was used.",
+             # (a stress test's own words, 12-23; the notes leave out the ordering letters of the number)
+             "This PDF covers the XYZ501, not the XYZ500.", "I could not find XYZ500 in the ordering table.", "The attached file seems to be for a different regulator.",
+             "Values were taken from the XYZ501 section since the XYZ500 has none.", "Only the 28-pin sibling is documented here.",
              "this drawing is for another package of the family; the numbers are my best guess"),
     "package": ("Two packages are offered; the ordering code cannot be matched to either, the VQFN drawing was used.",
-                "It is unclear which package this part has.",
+                "It is unclear which package this part has.", "lead_span not readable, value from memory",
+                "The suffix is ambiguous, went with the 24-lead one.", "Pinout copied from a similar chip in the same family.",
+                "Land pattern belongs to the 20-pin version, extended to 24 pins.", "The pitch is unreadable; 0.65 is typical for this body.",
                 # pins, but not their numbers alone: another part's, how many, how far apart, how thick, which is the +
                 "The pinout was inferred from a similar one.", "The pinout was inferred from a similar device.", "Pin 1 taken from the XYZ501, assumed.",
                 "The number of pins is assumed to be 2.", "Rows assumed 5 mm apart.", "Pin diameter assumed 1.2 mm.", "Pins assumed 3.5 apart.",
-                "pin 1 to pin 2 distance guessed at 3.5", "Pin 1 is assumed to be the + (anode)."),
+                "pin 1 to pin 2 distance guessed at 3.5", "Pin 1 is assumed to be the + (anode).",
+                "Pin names 7-12 are hard to read and may be off by one.", "The pin table is cut off after pin 18; the rest follow the pattern.",
+                "Pin numbering direction unclear, took counterclockwise.", "The pinout figure shows a bottom view, I mirrored it.",
+                "I reconstructed the order of pins 1 to 4 from context.",
+                # "terminal" and "lead" are the pads' words and the pins': only their sizes are the pads' (review 12-23)
+                "Terminal functions were guessed.", "Lead functions assumed from the block diagram.", "Terminal names could not be read and were guessed.",
+                "The leads are numbered by assumption.", "The lead numbers were guessed from a similar part.", "The terminals are assumed to be of the QFN-16 variant.",
+                "Exposed pad assumed to be pin 9 (GND).", "Took the thermal pad size from a similar package.", "The wide body land was guessed.", "The terminals were guessed.",
+                "I eyeballed the exposed pad.", "The thermal pad is assumed.", "No land pattern in the sheet; derived pads from lead dimensions."),
     "pads": ("The pad sizes are not readable in the drawing and were estimated from the terminal sizes.",
-             "The land dimensions could not be read and were estimated from the body size.", "lead_span not readable, value from memory",
-             "Lead width assumed 0.4 mm.", "The exposed pad size was scaled from the drawing."),
+             "The land dimensions could not be read and were estimated from the body size.", "Pad width approximated from the figure's scale.",
+             "Lead width assumed 0.4 mm.", "The exposed pad size was scaled from the drawing.", "I eyeballed the pads.",
+             "Pad length is not printed, so I chose 1.6 mm.", "Pad sizes are placeholders."),
     "pins": ("Pin 1 position is assumed.", "No pin numbers are printed; numbering 1-2-3 assumed left to right.",
              "Pin 1 is not marked on the drawing; its position is assumed.", "Pins 1 to 8 are listed. They are taken counter-clockwise, assumed."),
-    "any": ("my best guess", "value from memory", "not readable")}
+    "any": ("my best guess", "value from memory", "not readable", "The dimension 5.8 may be 5.6; scan is poor.", "Dimensions are approximate.",
+            "The RGE drawing is missing; I used the RHB drawing instead.", "Could be either RGE or RHB, picked RGE.", "The title reads XYZ501; treated as equivalent.",
+            "Used JEDEC MO-153 values in place of the missing outline.", "Table and figure disagree; went with the table.")}
 FINE = ("3D height not given", "pin 5 is not connected", "the tolerance is estimated by the maker at 5 %", "land pattern taken from page 12",
         "converted from inches", "dimensions for the 8-pin variant on page 14 were not used",
         "The SOIC outline on page 4 is a different package and was not used.", "Pin numbers are left out rather than guessed.",
@@ -31,7 +47,13 @@ FINE = ("3D height not given", "pin 5 is not connected", "the tolerance is estim
         "Pin types inferred from the names.", "This part is not recommended for new designs.", "The part's weight is not listed.",
         "The arc cutout is approximated by rectangular pads.", "The datasheet covers this device and another device of the series.",
         "The part number is not printed on the package drawing.", "not applicable to this device",
-        "The pins are listed on page 4. This body height is assumed.", "The drawing on page 9 was not used. It shows another package.")
+        "The pins are listed on page 4. This body height is assumed.", "The drawing on page 9 was not used. It shows another package.",
+        "Pad centres and lengths were derived from those edge dimensions.", "Pad centres computed from the 86.0 MIN outer span.",
+        "Pin positions read from Figure 4 (bottom view), mirrored to top view.", "The name is derived from the body size and terminal count.",
+        "Dimensions are left empty rather than taken from a generic SOIC-8.", "Pin 2 of the XYZ500 is the active-low RESET output.",
+        "One large ground pad should be used in lieu of two separate pads.", "polarity must come from another source.",
+        "Only the nominal values are given because no min or max is printed.", "Values are nominal, computed from min and max as printed.",
+        "Through-hole outline (XYZ500, not the XYZ500A surface-mount variant) is on page 13.")
 
 
 def test_a_sentence_that_doubts_the_part_its_package_pins_or_pads_is_told_from_a_harmless_note():
@@ -65,16 +87,38 @@ def test_doubted_pads_hold_only_the_pads_that_are_built(tmp_path):
     guessed = {"read": {"notes": ["The pad sizes were estimated."]}}
     item, _ = HM.run(HM.merge(HM.SOIC, guessed))
     assert item["status"] == "ready" and item["source"]["footprint"].startswith("standard:"), item.get("hold_reasons")
-    for note in ("This datasheet is for a different part.", "The pad sizes were estimated. This datasheet is for a different part."):
+    for note, quote in (("This datasheet is for a different part.",) * 2, ("Terminal functions were guessed.",) * 2,
+                        ("The pad sizes were estimated. This datasheet is for a different part.", "for a different part"),
+                        ("The pad sizes were estimated from the drawing of the QFN-16 variant.", "QFN-16 variant")):
         item, _ = HM.run(HM.merge(HM.SOIC, {"read": {"notes": [note]}}))
-        assert item["status"] == "held" and "for a different part" in " | ".join(item["hold_reasons"]), (note, item.get("hold_reasons"))
+        assert item["status"] == "held" and quote in " | ".join(item["hold_reasons"]), (note, item.get("hold_reasons"))
+
+
+def test_a_notes_part_number_may_leave_out_its_ordering_letters():
+    for part, said in (("TPS70345PWP", "TPS70345"), ("MC74HC595ADR2G", "MC74HC595A"), ("SN65HVD230DR", "SN65HVD230"), ("LM358-N", "LM358")):
+        short = DR._short_forms(part)
+        assert short[0] == part and (said in short or part == "MC74HC595ADR2G" and "MC74HC595" in short), (part, short)
+        assert DR.read_doubt(f"This sheet covers another one, not the {short[-1]}.", part)[0] == "part", (part, short)
+    assert DR._short_forms("STM32F103C8T6") == ["STM32F103C8T6", "STM32F103C8", "STM32F103"] and DR._short_forms("BC847") == ["BC847"]
+    assert DR._short_forms("") == [] and DR._short_forms(None) == []
+
+
+def test_a_name_with_two_counts_has_the_leads_of_the_first_and_the_body_of_the_second():
+    # UCC256301: 14 leads in the 16 places of a 3.9 x 9.9 mm body; "SOIC-14-16" was read as the 14-lead body, 8.65 mm long, and the right
+    # part held (stress test, 12-23)
+    from ecadlib import librarian as L
+    read = {"type": "gullwing", "pins": 14, "pitch": 1.27, "body": [3.9, 9.9]}
+    fits = lambda text, **k: [L._read_fits(dict(read, **k), said) for _, said in L._packages_said(text, False, "ic")]
+    assert fits("SOIC-14-16") == [True] and fits("SOIC-14-16", body=[3.9, 8.65]) == [False] and fits("SOIC-14") == [False]
+    assert fits("SOIC-14", body=[3.9, 8.65]) == [True] and fits("SOIC-14-16", pins=16) == [False]
+    assert fits("SOIC-14-150mil", body=[3.9, 8.65]) == [True] and fits("SOIC-14-1", body=[3.9, 8.65]) == [True]
 
 
 def test_every_doubt_of_a_note_is_heard_not_only_the_first():
     # one note, two doubts: the mild one stood first and hid the grave one (review of this branch, 2026-12-23)
     mild = {"pins": "Pin numbers are assumed.", "pads": "Pad sizes were estimated."}
     grave = {"part": "The datasheet is for a different part.", "package": "It is unclear which package this part has.",
-             "pads": "The hole places were estimated from the drawing."}
+             "pads": "The hole sizes were estimated from the drawing."}
     for m, first in mild.items():
         for g, then in grave.items():
             for note in (f"{first} {then}", f"{then} {first}", f"{first[:-1]}; {then}"):
@@ -82,7 +126,7 @@ def test_every_doubt_of_a_note_is_heard_not_only_the_first():
                 assert {a for a, _ in said} == {m, g} and (g != "part" or said[0][0] == "part"), (note, said)
                 assert said == DR.read_doubts([], [note], "XYZ500")
     one = "The pad sizes were estimated, the pin numbers assumed and the package could be SOT-23 or SOT-323."      # (... in one sentence)
-    assert {a for a, _ in DR.read_doubts(one, [], "XYZ500")} == {"pads", "package"}, DR.read_doubts(one, [], "XYZ500")
+    assert {a for a, _ in DR.read_doubts(one, [], "XYZ500")} == {"package"}, DR.read_doubts(one, [], "XYZ500")      # (pads and pins: no mild one)
     # said once, it is listed once: also where a sentence goes on about the one before
     for note in ("The pad sizes were estimated. They are 0.3 mm wide.", "Pin 1 is not marked. Its position is assumed.", "The pad sizes and the pad places are my best guess."):
         assert len(DR.read_doubts([note, note], [note], "XYZ500")) == 1, DR.read_doubts([note, note], [note], "XYZ500")

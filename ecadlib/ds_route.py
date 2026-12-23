@@ -1885,7 +1885,7 @@ def open_unresolved(spec):
 # requested part does not appear in this datasheet", "the pad sizes were estimated from the body" went to the side file,
 # and the part was released on that read). Measured on the 495 first and second reads of the saved pool: 11 speak, each of
 # them a true doubt, none of them on a part that was released. The words are kinds of doubt, never a part's.
-_SHEET = r"(?:data[ -]?sheets?|documents?|pdfs?|(?:spec(?:ification)? )?sheets?|catalog(?:ue)?s?)"
+_SHEET = r"(?:data[ -]?sheets?|documents?|pdfs?|files?|attachments?|(?:spec(?:ification)? )?sheets?|catalog(?:ue)?s?)"
 _DRAWN = r"(?:drawings?|outlines?|pages?|tables?|figures?|lands?(?: patterns?)?|pin ?outs?|pin tables?)"
 _PART = r"(?:part numbers?|parts?|mpns?|devices?|products?|components?|types?|variants?|order(?:ing|able)? (?:codes?|numbers?)|suffix)(?!['\u2019]s)\b"
 _KIND = r"(?:parts?|devices?|products?|components?|packages?|variants?|versions?|series|famil(?:y|ies)|types?|makers?|manufacturers?|vendors?)"
@@ -1905,7 +1905,10 @@ NOT_ITS_SHEET = re.compile(
     #   ... in other words: 'I could not find it', 'missing from this sheet', 'no mention of it', 'is absent', 'the ZZ7700 datasheet, not this part'
     rf"|\b(?:could not|couldn['\u2019]t|cannot|can['\u2019]t|did not) (?:find|locate) (?:this|the) {_PART}|\bno mention of (?:this|the) {_PART}"
     rf"|\b(?:this|the) {_PART} (?:is|was) (?:missing|absent)\b|\b(?:appears?|seems?) to be (?:the|a) {_SHEET} (?:of|for) (?!(?:the )?this {_PART})"
-    rf"|\b{_SHEET}, not (?:for |of |that of )?(?:this|the) {_PART}|\bpin ?out is that of (?!(?:the )?this {_PART})", re.I)
+    rf"|\b{_SHEET}, not (?:for |of |that of )?(?:this|the) {_PART}|\bpin ?out is that of (?!(?:the )?this {_PART})"
+    #   ... and in the stress test's (12-23): 'covers the ZZ7700, not this part', 'seems to be for a different regulator', 'this part has none'
+    r"|, not (?:the |(?:for|of|that of) (?:the )?)?this part\b(?!['\u2019]s)|\b(?:seems?|appears?) to be (?:for|of|from|that of) (?:an?|the) (?:different|other|another|wrong)\b"
+    rf"|\bthis part has none\b|\bonly (?:the|an?) [^.;,]{{1,30}}? (?:{_KIND}|siblings?|sisters?) (?:is|are|was) (?:documented|described|covered|shown|listed|drawn)\b", re.I)
 #   which package, variant or drawing is this part's is not known
 WHICH_UNKNOWN = re.compile(
     r"\b(?:cannot|can ?not|could not|can['\u2019]t|couldn['\u2019]t)\b[^.;,]{0,30}?\b(?:match(?:ed)?|tell|told|determined?|decided?|identif(?:y|ied)|confirm(?:ed)?|verif(?:y|ied))\b"
@@ -1916,7 +1919,15 @@ _CHOICE = re.compile(r"\b(?:packages?|variants?|versions?|suffix|codes?|part num
 MADE_UP = re.compile(r"\b(?:may|might|could) be (?:mirrored|reversed|swapped)\b|\bborrowed\b|\btypical ipc\b|\bipc (?:default|nominal|typical)\b|\bguess(?:ed|es|work|ing)?\b|\bestimat(?:ed?|es|ions?|ing)\b|\bfrom (?:my |general |prior )?(?:memory|knowledge|experience)\b|\beye-?ball\w*"
                      r"|\bscaled (?:from|off)\b|\bmeasured (?:off|from|on|in) the (?:drawing|picture|image|figure|page|scan)\b|\b(?:low|no|little) confidence\b"
                      r"|\bnot (?:confident|certain|sure)\b|\bunsure\b|\buncertain\b|\b(?:not|un)[ -]?(?:clearly )?(?:readable|legible)\b|\billegible\b"
-                     r"|\b(?:cannot|can ?not|could not|can['\u2019]t|couldn['\u2019]t) (?:be )?(?:read|made out)\b|\bblurr(?:ed|y)\b", re.I)
+                     r"|\b(?:cannot|can ?not|could not|can['\u2019]t|couldn['\u2019]t) (?:be )?(?:read|made out)\b|\bblurr(?:ed|y)\b"
+                     r"|\b(?:hard|difficult) to (?:read|make out|tell)\b|\bbarely (?:readable|legible)\b|\boff by one\b|\b(?:may|might|could) be (?:off|wrong|incorrect|misread|\d)"
+                     r"|\bcut[ -]?off\b|\btruncated\b|\bcropped\b|\bpoor (?:scan|copy|quality|resolution)\b|\b(?:scan|copy|quality|resolution) is (?:poor|bad|low)\b|\bapproximate\b|\broughly\b"
+                     #   ... or put in the place of one it did not find
+                     r"|\b(?:chose|picked|opted for|went with|going with|settled (?:on|for)|placeholders?|reconstructed|(?:ex|in)trapolated)\b|\bfrom (?:the )?context\b"
+                     r"|\b(?:extended|adapted) (?:to|from)\b|\b(?:used|took|taken|using) [^.;]{0,60}?\binstead\b(?! of)|\bin (?:place|lieu) of (?:the |an? )?(?:missing|absent)\b"
+                     r"|\b(?:unclear|not clear|ambiguous),? (?:so )?(?:I )?(?:took|used|read|assumed)\b|\bI (?:mirrored|flipped|rotated|swapped|reversed)\b"
+                     r"|\bfrom (?:(?:an?|some) (?:similar|generic|different|other|related|sibling|sister|equivalent|comparable)\b|another (?:\w+ )?(?:part|package|variant|version|device|chip|type|size|outline|family|series|maker|manufacturer)s?\b)"
+                     r"|\bderived (?:the )?(?:pads?|lands?|land pattern|footprint) from (?:the )?(?:leads?|terminals?|body|package)\b|\b(?:treated|regarded|accepted) as (?:an? )?(?:equivalent|equal|identical|the same)\b", re.I)
 ASSUMED = re.compile(r"\bassum(?:ed|es|ing|ption)\b|\bpresum(?:ed|es|ably)\b|\binferred\b|\bdeduced\b|\bby analogy\b|\bprobably\b|\bpossibly\b"
                      r"|\bapproximat(?:ed|ion)\b(?! (?:by|as|with)\b)", re.I)
 _ABOUT = (("pads", re.compile(r"\b(?:pads?|lands?|footprint|copper|holes?|drills?|terminals?|leads?|lead_span|pitch|electrodes?|exposed|tab)\b", re.I)),
@@ -1961,9 +1972,40 @@ def _only_numbering(s):
     return one or bool(re.search(r"\b(?:number\w*|order|sequence|\w*clockwise)\b", rest))
 
 
+#   "pads" is a doubt about how large the pads, the holes or the feet on them are and nothing else, for a land from elsewhere stands
+#   under it. A list of what is allowed too: "terminal functions were guessed", "the lead numbers are a similar part's" and "the
+#   terminals are those of the QFN-16 variant" doubt the pins or the part, a guessed pitch or lead span which package it is
+_SIZES = frozenset("""a an the this these of for in on at to from as by with and or so it its they them their both all each is are was were
+    be been has have had not no none only pad pads exposed thermal land lands pattern footprint copper hole holes drill drills annular ring
+    rings terminal terminals lead leads size sizes sized width widths length lengths diameter diameters dimension dimensions value values
+    wide long high mm mil mils inch given printed stated shown marked listed specified dimensioned drawn found measured scaled taken read readable
+    legible clear clearly blurred blurry could couldn can cannot t guess guesses guessed guesswork estimate estimated estimates assumed
+    presumed presumably probably approximate approximated typical nominal default ipc memory my best general i chose picked placeholder
+    placeholders scan poor off scale eyeballed
+    drawing drawings picture figure page pages table scan datasheet sheet""".split())
+
+
+def _only_sizes(s):
+    """A sentence that doubts nothing but the sizes of the pads (_SIZES), whatever figures it gives them, or that it took them from
+    the size of the body. "The terminals were guessed" and "the thermal pad is assumed" do not say that the size is meant."""
+    s = re.sub(r"(?i)['\u2019]s\b|\bfrom (?:the )?body(?: (?:sizes?|width|length|dimensions?))?\b", "", s)
+    words = set(re.findall(r"[^\W\d_]+", s.lower()))
+    sized = words & set("size sizes width widths length lengths diameter diameters dimension dimensions wide long mm scaled measured".split())
+    return not words - _SIZES and bool(sized or not words & set("exposed thermal terminal terminals lead leads".split()))
+
+
+def _short_forms(part):
+    """A part number as a note may write it, longest first: whole, without what follows its first dash, and without its ordering letters
+    ('TPS70345PWP' -> 'TPS70345PW', 'TPS70345'): cut where a figure meets a letter, with three figures or more left."""
+    whole = str(part or "")
+    short = re.sub(r"[-/_ ].*$", "", whole)
+    cuts = [short[:n] for n in range(len(short) - 1, 4, -1) if short[n - 1].isdigit() and not short[n].isdigit() and sum(map(str.isdigit, short[:n])) >= 3]
+    return [w for w in dict.fromkeys((whole, short, *cuts)) if len(w) >= 4]
+
+
 def _doubts_in(text, part=None):
     """Every doubt of a note, in its order, with the place of its words: read_doubt."""
-    own = "|".join(re.escape(w) for w in (str(part or ""), re.sub(r"[-/_ ].*$", "", str(part or ""))) if len(w) >= 4)
+    own = "|".join(re.escape(w) for w in _short_forms(part))
     own = own and re.compile(r"(?:\b(?:(?:the |this )?(?:requested |exact )?(?:part|device)(?: number)? ))?(?<![A-Za-z0-9])(?:" + own
                              + r")(?![A-Za-z0-9])", re.I)
     apart = [s for s in _SENTENCE.split(" ".join(str(text or "").split())) if s]
@@ -2004,7 +2046,8 @@ def _doubts_of(s):
             if words is ASSUMED and (aside or not about) or aside and not {"pads", "pins"} & set(about):
                 continue
             about = about[0] if about else "any"
-            yield "package" if about == "pins" and not _only_numbering(s) else about, m
+            mild = {"pins": _only_numbering, "pads": _only_sizes}.get(about)      # (what leaves another source's land standing)
+            yield "package" if mild and not mild(s) else about, m
 
 
 def read_doubt(text, part=None):
