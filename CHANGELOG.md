@@ -75,6 +75,12 @@ a minor release may change command-line options and file formats.
   runs, and neither the front page nor the README gives the internal test's 95 of 110 any more. The privacy page and
   PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in crash
   reports that only version 0.4.1 has.
+- A package only the BOM names is no longer held when a row of the part's own datasheet lists that very part number (or it with
+  more ordering code behind it) with the package built, lead count included. A body size may also come from the sheet's own line
+  for the same package code and lead count, or be left out where KiCad has a single land of that name. Everything else keeps the
+  part held: a sibling's row, a sheet that names one package only, a sentence, an exposed pad or width the row leaves open,
+  another package named for the part, another part's number or words like "replaces" on the same line, and any word beside the
+  package's name that ecadlib does not know ("SMA, flat leads", "SOIC-8 EIAJ").
 - **The website's opening animation is 30 % shorter**: 6 screens of scrolling on a laptop, not 8.5. The first and last
   screen and the moves between the beats lost the most, the six steps about a fifth.
 
@@ -365,6 +371,11 @@ a minor release may change command-line options and file formats.
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
 - A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
   with that place left out: it stays a failed read.
+- "Only this BOM says which package" now also holds a land built from the datasheet read (the reader is told the BOM's
+  package), do-not-populate lines included, unless the datasheet's text, the part number's own code or a distributor
+  listing ties the part number to that package. Maker part numbers of 4, 5, 8 or 9 digits (Würth, Molex, Keystone) are no
+  longer taken for a chip size and let through. A package code no longer confirms a land with another lead count than
+  the listing's. A listing confirms by its measurements too (SMD cans, crystals), and either KiCad land of SOT-223.
 - The second look at a pinout drawing is sent the page with the drawing more often: rows of dots in a ratings table are
   no longer taken for a table of contents, and a page is found by its pinout heading or caption and by the package's pin
   numbers standing round an outline. The names in the symbol under check are never used to find it. When the choice of
@@ -413,9 +424,25 @@ a minor release may change command-line options and file formats.
   when nothing could be compared, the part's record says why.
 - CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
   macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
+- A pin table or pinout drawing headed only for a sister part ("Pin Functions MCP6001R" in the datasheet of an
+  MCP6001T-I/OT, the two supply pins the other way round) no longer confirms a datasheet symbol: the part waits for a
+  person. A read that took the sister's pins agreed with the sister's table and was released.
 - A power part is no longer held because the second datasheet read calls its metal tab by its place ("CASE", "TAB",
   "mounting base") where the first names its net ("K"). The place is no name, so the pin names count as not checked
   and wait for a person's look; a different net on the tab, or on any other pin, still holds the part.
+- A power transistor's or regulator's metal tab, which the maker's pin table lists without a number ("mb D", "mounting
+  base", "FIN GND", "TAB"), now confirms the symbol's tab pin, but only when that row prints the very name the symbol
+  gives it. BUK7M10-40E, PSMN5R2-60YL and BUK9Y4R4-40E were held for this.
+- A pinout whose table lists the exposed pad under a ground lead's name (UCC25800, ADM7170) is no longer called a
+  contradiction when every lead agrees and the page itself ties the pad to that ground: the second read of the pinout
+  drawing then decides, as for any part whose text does not settle it.
+- The pinout drawing check no longer reports a difference between two names that are printed letter for letter the same
+  (BCV61), and knows that SOT457 and SC-74 are one package.
+- A figure caption that runs over several lines and names two devices ("SN54AHCT125 J or W Package, SN74AHCT125 D ...")
+  no longer holds the second one as another device's drawing. Nor does the caption of a neighbouring drawing with
+  another number of leads ("32 TQFP" beside ATMEGA328P-PU's 28).
+- The pinout drawing check reads chips with a numbered pad in the middle (LT3652, LTC4060, LT8610): the leads are
+  compared as before, and the pad only passes when the page itself says in words which net it is.
 
 - Pads built from the maker's recommended land are released only when something compared that land: the drawing's
   printed numbers, or the second read, which is now asked to copy the land drawing too. Before, two reads that agreed
