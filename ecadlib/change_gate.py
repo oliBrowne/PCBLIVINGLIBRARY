@@ -336,6 +336,19 @@ def _same_cell(name, a, b, own=False):
     return a == b or name not in ("value", "datasheet") and "".join(a.split()).casefold() == "".join(b.split()).casefold()
 
 
+def _same_part_said(name, now, was):
+    """Both lines carry the same part number, so it says which part they are: an LCSC number that only one of them gives (an
+    older ecadlib did not read every title of that column) and a value that reads the same (1nF / 1n) are no other part
+    (review 2026-12-23: an update from 0.4.1 held 14 parts of two real lists that nobody had touched)."""
+    from .altium_export import _fields_differ
+    from .bom_triage import placeholder_mpn
+    mpn = str(now.get("mpn") or "").strip()
+    if not mpn or placeholder_mpn(mpn) or not _same_cell("mpn", mpn, was.get("mpn")):
+        return False
+    a, b = (str(x.get(name) or "").strip() for x in (now, was))
+    return name == "lcsc" and not (a and b) or name == "value" and bool(a and b) and not _fields_differ("Value", a, b)
+
+
 def not_read_this_run(it):
     """Whether this librarian run left the part's datasheet unread (NOT_READ) and got no read back for it (no
     READ_BACK line, no cross-check that disagreed)."""
@@ -1234,7 +1247,8 @@ class Guard:
         own = any(str((x.get("source") or {}).get("footprint") or "").startswith("local:") for x in (it, head))
 
         def other(w):
-            return [k for k in now if (k not in WORDS or words and k in w) and not _same_cell(k, now[k], w.get(k), own)]
+            return [k for k in now if (k not in WORDS or words and k in w) and not _same_cell(k, now[k], w.get(k), own)
+                    and not _same_part_said(k, now, w)]
         if not all(other(w) for w in lines):
             return ""
         return ", ".join(f"{lines[-1].get(k) or 'empty'} -> {now[k] or 'empty'}" for k in other(lines[-1]))

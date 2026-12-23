@@ -435,7 +435,7 @@ def _two_values(cat, a, b):
 
 
 def prior_names(items):
-    """{plan item name: {mpn, manufacturer, value, folder, land}} of an existing plan, for to_rows(prior=...)."""
+    """{plan item name: {mpn, manufacturer, value, named_for, folder, land}} of an existing plan, for to_rows(prior=...)."""
     def par(i, name):
         return next((str(p.get("value") or "") for p in i.get("parameters") or []
                      if isinstance(p, dict) and p.get("name") == name), "")
@@ -444,7 +444,7 @@ def prior_names(items):
         if isinstance(i, dict) and i.get("name"):
             fp = i.get("footprint") if isinstance(i.get("footprint"), dict) else {}
             out[i["name"]] = {"mpn": par(i, "Manufacturer Part Number"), "manufacturer": par(i, "Manufacturer"),
-                              "value": par(i, "Value"), "folder": str(i.get("folder") or ""),
+                              "value": par(i, "Value"), "named_for": str(i.get("named_for") or ""), "folder": str(i.get("folder") or ""),
                               "land": str(fp.get("kicad") or fp.get("ref") or "")}
     return out
 
@@ -464,10 +464,11 @@ def keep_apart(lines, items):
 
 def _respelt(prior, key, value, maker, folder, land):
     """The released name of this MPN when this line is that part with its value written another way (R-FL-4: 10k ->
-    10K0, 100nF -> 0.1uF): same MPN, maker, folder and land, a value that reads the same but is typed otherwise.
+    10K0, 100nF -> 0.1uF): same MPN, maker, folder and land, a value that reads the same but is typed otherwise than
+    where the name was made (named_for: the run after the first one finds the new spelling in the plan).
     A value that changed, or another maker or land, names another part: None (the naming rules as before)."""
     hits = [n for n, p in prior.items() if key and norm_mpn(p.get("mpn") or "") == key
-            and str(p.get("value") or "").strip() and str(p.get("value")).strip() != str(value).strip()
+            and str(p.get("value") or "").strip() and str(p.get("named_for") or p.get("value")).strip() != str(value).strip()
             and not _fields_differ("Value", p.get("value"), value)
             and parse_value(str(p.get("value")), True)[0] is not None
             and str(p.get("manufacturer") or "").strip().casefold() == str(maker or "").strip().casefold()
@@ -516,6 +517,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
     stated = {}                              # {part: [(header, text)]} (rules.stated)
     out, seen, renamed, same_value, canon, first, notes, unstorable = {}, {}, {}, {}, {}, {}, {}, {}
     made_from = {}                           # {part: [its places in lines]}
+    named_for = {}                           # {part that kept its released name: the spelling of its Value the name was made with}
     # a name already in the plan stays with its part (SYS-1): when the part released under it is still in the BOM, a
     # line added above it with another MPN takes the suffixed name instead
     number_of = lambda ln: norm_mpn("" if placeholder_mpn(ln.get("mpn", "")) else ln.get("mpn", ""))
@@ -594,8 +596,10 @@ def to_rows(lines, triage=None, rules=None, prior=None):
             folder = RU.folder_for(cat, rules) if rules is not None else cat
             was = _respelt(prior, key, value, ln.get("manufacturer", ""), folder, fp_ref) if key and prior else None
             if was and was != pn and _safe_name(was, []) == was:
-                pn = was                        # the released name stays with its part (R-FL-4)                                   # no MPN: the footprint tells two parts apart unless the name has the
-            ident = key or ("" if pkg and pkg in pn else fp_ref)              # package (RES-0603-10k) already
+                pn = was                        # the released name stays with its part (R-FL-4)
+                named_for[pn] = str(prior[was].get("named_for") or prior[was]["value"]).strip()
+            # no MPN: the footprint tells two parts apart unless the name has the package (RES-0603-10k) already
+            ident = key or ("" if pkg and pkg in pn else fp_ref)
             at = spot(ln.get("value"), fp_ref) if ident and not key else None
             long = _safe_name(f"{pn}-{fp_ref}".replace(" ", ""), [])        # (as the second of two is named, below)
             if (long, at, in_folder(folder)) in filed and (_safe_name(pn, []), at, in_folder(folder)) not in filed:
@@ -786,6 +790,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
         df.attrs["notes"] = notes               # {Part Number: [BOM conflicts, renamed characters]}
         df.attrs["stated"] = stated
         df.attrs["made_from"] = made_from
+        df.attrs["named_for"] = named_for
         df.attrs["typed"] = {k: list(dict.fromkeys(v)) for k, v in typed.items()}
         df.attrs["holds"] = {k: list(dict.fromkeys(v)) for k, v in holds.items()}   # {Part Number: [BOM conflicts
         # that hold the part]}: altium365.plan -> item bom_holds -> release check

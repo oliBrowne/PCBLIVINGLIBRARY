@@ -259,10 +259,10 @@ _OHM = "ΩΩ"
 _UNDERSTOOD = re.compile(
     r"(?:[+\-±~<>]*" + _NUM +                                                 # a bare number, an EIA code
     r"|[+\-±~<>]*" + _NUM + r"%"                                              # tolerance
-    r"|" + _NUM + r"(?:[kmgre]|meg|[kmgµμu]?(?:ohms?|om|[" + _OHM + r"]|r))|\d*[rkme]\d+"   # resistance: 10k, 4k7, 0R1, 10kΩ
+    r"|" + _NUM + r"(?:[kmgre]|meg|[kmgµμu]?(?:ohms?|om|[" + _OHM + r"]|r))|\d*[rkme]\d+(?:ohms?|[" + _OHM + r"])?"   # resistance: 10k, 4k7, 0R1, 10kΩ, 4k7Ω
     r"|" + _NUM + r"(?:[pnuµμm]fd?|[pnuµμ]|f)|\d+[pnuµμ]\d+"                      # capacitance: 100nF, 4u7, 10u
     r"|" + _NUM + r"[pnuµμm]?h"                                                    # inductance
-    r"|[+\-±]*" + _NUM + r"[mk]?v(?:dc|ac|rms|olts?)?|\d+v\d+"                # voltage rating: 50V, 6V3
+    r"|[+\-±≥>]*" + _NUM + r"[mk]?v(?:dc|ac|rms|olts?)?|\d+v\d+"                # voltage rating: 50V, 6V3
     r"|" + _NUM + r"[mk]?w(?:atts?)?"                                              # power rating: 100mW, 1/10W
     r"|[+\-±]*" + _NUM + r"°c?|°c|[+\-±]*\d{2,3}c"            # temperature
     r"|[+\-±]*(?:" + _NUM + r")?ppm(?:°?[ck])?"                          # temperature coefficient
@@ -272,7 +272,7 @@ _UNDERSTOOD = re.compile(
     r"|[hltwp]?=?" + _NUM + r"(?:mm|mil)"
     r"|(?:RES|CAP|IND|LED|DIO|FUS)C\d{4}X\d+[A-Z]?)", re.I)                        # IPC-7351 name
 _UNDERSTOOD_RATED = re.compile(_NUM + r"(?:[mµμu]?a|[kmg]?hz)", re.I)             # a bead's / fuse's / LED's rating
-_SIZE_TOKEN = re.compile(r"(R|C|CP|L|D|F|FB|LED|RES|CAP|IND|FUSE|SMD|SMT|RC|CC|CR|MLCC|CHIP|EIA)?(\d{4,5})(?:M|Metric)?",
+_SIZE_TOKEN = re.compile(r"(R|C|CP|L|D|F|FB|LED|RES|CAP|IND|FUSE|SMD|SMT|SM|RC|CC|CR|MLCC|CHIP|EIA)?(\d{4,5})(?:M|Metric)?",
                          re.I)                                                     # (the chip words chip_size reads glued)
 # review 2026-11-23 round 3 (A1): the prefix glued to a size code names a kind of part ('CP1206' a polarized capacitor,
 # 'LED1206', 'R0603'). On a line of another kind the code is not understood: the line contradicts itself
@@ -344,6 +344,11 @@ _NO_BUILD = set("an the of for to in on at by as is be or and if it its was are 
                 "that than then when not no all any each both use used into onto over out off but so do does has "
                 "have had may must will been also only etc end top new old tbd tba na nil dnp dnf dni dnm nc nf nm "
                 "np pop nop opt fit".split())             # (.. and of fitting: 'DNP', 'NO POP', 'OPT', 'not fitted')
+# what a resistor or capacitor is there for: a bus, a supply, a signal of the chip beside it ('USB-C configuration resistor', 'LDO
+# output capacitor'). A lone 'can' is an electrolytic's, and an LED is named beside the resistor that limits its current
+_CIRCUIT = re.compile(r"(?i)(?<![a-z0-9])(?:usb(?:[ -]?(?:type[ -]?)?c)?|i2[cs]|spi|uart|ldo|mcu|cpu|adc|dac|pwm|vdda?|vcc|gnd|n?rst|gpio\d{0,2}|boot\d?|"
+                      r"can[ -]?(?:bus|fd)|can(?= (?:term|transceiver)))(?![a-z0-9])")
+_LED_RESISTOR = re.compile(r"(?i)(?<![a-z0-9])leds?(?=[^.;]*(?<![a-z])(?:resist|current|limit))|(?<=resistor)(?:, | for )leds?(?![a-z0-9])")
 _WORD = re.compile(r"[A-Za-zÀ-ɏ]{4,}")                                  # an ordinary written word (Latin letters)
 _CJK = re.compile(r"[㐀-鿿豈-﫿぀-ヿ]")
 _BUILD_WORD = {
@@ -443,6 +448,8 @@ def unread_words(text, kind=None, footprint=False, strict=False):
     if free:
         t = _STANDARD.sub(" ", _URL.sub(" ", t))
         t = embedded_parts(t, kind)[1]
+        t = _CIRCUIT.sub(" ", t) if not footprint else t
+        t = _LED_RESISTOR.sub(" ", t) if kind == "R" else t
         t = re.sub(r"(?<=\d)(mm)?\s+[xX×]\s+(?=\d+\.\d|\d+\s?mm)", r"\1x", t)   # a body '0.6 x 0.3', '2 x 1.25mm'
     if kind in ("C", "CP"):                               # KiCad's own 'Unpolarized capacitor', 'non-polarized': no + side
         t = re.sub(r"(?i)(?<![A-Za-z])(?:non|un)[ _-]?polar(?:i[sz]ed)?(?![a-z])", " ", t)
@@ -3019,6 +3026,11 @@ _REF_LETTERS = re.compile(r"(?<![A-Za-z])[A-Za-z]+(?=\d)")
 FERRITE_MPN = re.compile(r"^(BLM\d|BLE\d|BLA\d|MPZ\d|MMZ\d|MAF\d|BK[PM]?\d{4}|FBMH|HZ\d{4}|HI\d{4}|MI\d{4}|7427\d|"
                          r"74279\d|MH\d{4}|MZ\d{4}|ILBB|FBMJ|BKH)")
 BEAD_WORD = re.compile(r"(?i)\bbeads?\b|ferrite[- ]chip|chip[- ]ferrite")
+# ... and the series that are coils, most of them with no chip size in the number (review 2026-12-23: 'ferrite bead 600R' beside SRR1260-100M):
+# Murata LQ. / DFE / FDSD, Bourns SRN / SRP / SRR / SRU / SDR, Sumida CDRH / CDEP, Vishay IHLP / IHLM / IFSC, Coilcraft XAL / XEL / XFL / XGL / MSS /
+# LPS / DO, TDK VLS / VLF / VLCF / SLF / CLF / SPM, Taiyo Yuden NR, Sunlord SWPA / MWSA / SWRB, Changjiang FNR, Cenker CKCS, Wurth 744
+COIL_MPN = re.compile(r"LQ[BGHMPSW]\d\d|DFE\d{6}|(?:SR[NPRU]|SDR|X[AEFG]L|MSS|LPS|DO|VL[SF]|VLCF|[SC]LF|IHL[MP]|IFSC|FDSD|SWPA|MWSA|SWRB|FNR|CKCS)\d{4}|"
+                      r"CDRH\d|CDEP\d|(?:SPM|NR[HSV]?)\d{4}T|744\d{4,}$")
 
 
 def is_ferrite(designator="", description="", mpn=""):
@@ -3028,7 +3040,7 @@ def is_ferrite(designator="", description="", mpn=""):
     refs, d = {r.upper() for r in re.findall(_REF_LETTERS, str(designator or ""))}, str(description or "")
     if FERRITE_MPN.match(_norm(mpn)):
         return True
-    if mpn_size(mpn)[0] == "L":
+    if mpn_size(mpn)[0] == "L" or COIL_MPN.match(_norm(mpn)):
         return False
     return bool(BEAD_WORD.search(d) or
                 refs and refs <= {"FB"} and not re.search(r"(?i)\bIND(?:UCTORS?)?\b.*\d\s*[nuµμ]H\b", d))
@@ -3058,6 +3070,7 @@ SYMBOLS["TestPoint"] = ("TestPoint", "TP", "Test point", [_circle(0, 3.302, 0.76
 SYMBOLS["MountingHole_Pad"] = ("MountingHole_Pad", "H", "Mounting hole with a plated pad (pin 1)", [_circle(0, 1.27, 1.27, 0.508)],
                                [("1", "1", "passive", 0, -2.54, 90, 2.54)])
 PTC = re.compile(r"(?i)\bPTC\b|poly ?fuse|polyswitch|(?<!non-)(?<!non )(?<!not )(?<!\bnon)resettable|\bPPTC\b|multifuse|"
+                 r"\bhold\b.{0,30}\btrip\b|\btrip\b.{0,30}\bhold\b|"        # '6V Fuse 3A Hold 5A Trip': the two currents of a resettable one
                  r"\bMF-(?:[A-Z]*SM|R|USM|LSMF)|\b(?:nano|micro|mini)SMD|\b0ZC[A-Z]|"
                  r"\b(?:0402|0603|0805|1206|1210|1812|2016|2920)L\d{3}")     # Littelfuse PolySwitch chip PTCs: 1206L050
 SYMBOLS["Crystal"] = ("Crystal", "Y", "Two pin crystal", [_rect(-1.143, 1.905, 1.143, -1.905), _poly([(-1.905, 1.27), (-1.905, -1.27)]),
