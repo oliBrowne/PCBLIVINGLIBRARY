@@ -30,7 +30,7 @@ from .kicad_index import norm_mpn
 from .llm.rails import NO_FORM, unread
 from .pdf_fetch import looks_html
 from . import userconfig as UC
-from .holds import DOUBT_CODES, NO_EP, TABLE_OFF, TOO_FAR, coded   # hold words ds_route matches by name, and reason codes (ecadlib.holds)
+from .holds import NO_EP, TABLE_OFF, TOO_FAR, coded   # hold words ds_route matches by name, and reason codes (ecadlib.holds)
 
 API_BASE = "https://api.anthropic.com"
 API_URL = API_BASE + "/v1/messages"
@@ -7007,6 +7007,12 @@ def cross_check_review(cc):
     return [f"cross-check: {CC.PINS_UNCHECKED}; check the symbol's pin names against the datasheet's pin table"]
 
 
+def doubt_line(which, about, said):
+    """What the first or the second read says against itself (ds_route.read_doubts), as the line that holds the part."""
+    line = f'the {which} datasheet read says of itself: "{said}": check it is this part\'s package, pins and pads'
+    return coded("ds.pads_doubted", line) if about == "pads" else coded("ds.pins_doubted", line) if about == "pins" else coded("ds.read_doubted", line)
+
+
 def searched_body(job, res):
     """A read built on a package drawing found by web search whose body or pitch is not the one the part's own
     datasheet prints is not written: the drawing is another maker's package of the same family and pin count
@@ -8412,9 +8418,8 @@ class Reader:
         said = [("first", d) for d in DR.read_doubts(ext.get("notes"), res["spec"].get("unresolved"), job["part"])] + \
             [("second", d) for c in (cc or {}).get("checks") or () for d in c.get("doubts") or ()]
         ruled = DR_rule_sized(res["spec"]) or standard_dip_holes(res["spec"])    # (KiCad's copper stands in: copper_invented)
-        said = [(about, f'the {which} datasheet read says of itself: "{s}": check it is this part\'s package, pins and pads')
-                for which, (about, s) in said if not (ruled and about == "pads" and COPPER_ADMITTED.search(s))]
-        res["needs_review"] += [coded(DOUBT_CODES.get(a, "ds.read_doubted"), t) for a, t in said]
+        res["needs_review"] += [doubt_line(which, about, s) for which, (about, s) in said
+                                if not (ruled and about == "pads" and COPPER_ADMITTED.search(s))]
         write(res, self.dir)
         if cc and cc["status"] == "disagreed":
             e = CC.held(cc)
