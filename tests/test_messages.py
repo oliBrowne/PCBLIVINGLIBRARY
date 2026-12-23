@@ -203,6 +203,8 @@ EXAMPLES = {
                              "Diode_Bridge_Vishay_KBU land was used (1.4 mm holes, 2.8 mm pads) and the pins were "
                              "numbered as KiCad numbers the case (+ 1, - 4); check the holes and pads against the "
                              "maker's recommendation",
+    "datasheet.cut_pads": "footprint: the maker's land (page 1) cuts a circle of R 1.8 mm about its centre out of both pads; the pads "
+                          "were built with it (custom pads in KiCad, regions in Altium)",
     "datasheet.rule_sized_pads": "footprint: the datasheet prints the holes but no pad size, so the pads were "
                                  "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, narrower "
                                  "where the pins are close); check them against the maker's recommended land",
@@ -561,7 +563,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 62, "datasheet.py": 16,
+    "librarian.py": 64, "datasheet.py": 16,
 }
 
 

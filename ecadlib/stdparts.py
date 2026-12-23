@@ -3067,13 +3067,32 @@ MECHANICAL = {"TestPoint": ("TP",), "MountingHole": ("H", "MH"), "Fuse": ("F",),
                                                                                                     # library -> designators
 
 
-def mechanical_symbol(fp_source, designator, pads, text=""):
+def _micro_b_shell_six(land):
+    """KiCad's older USB Micro-B lands number the shell's tabs under the housing 6, as its USB_B_Micro symbol does
+    (10103594-0001LF). land: [[number, x, y, w, h, ...]] (librarian.land_holes) -> True when 1-5 are the five contacts, one row
+    of equal surface pads 0.65 mm apart in order, and every pad 6 is a large one well out of that row: no sixth contact."""
+    row = {str(p[0]): p for p in land or () if str(p[0]) in "12345" and str(p[0])}
+    six = [p for p in land or () if str(p[0]) == "6"]
+    if len(row) != 5 or sum(str(p[0]) in row for p in land) != 5 or not six or any(p[5] for p in row.values()):
+        return False
+    pins = [row[str(i)] for i in range(1, 6)]
+    a, b = (1, 2) if abs(pins[4][1] - pins[0][1]) > abs(pins[4][2] - pins[0][2]) else (2, 1)     # along the row, across it
+    steps = [pins[i + 1][a] - pins[i][a] for i in range(4)]
+    if any(abs(p[b] - pins[0][b]) > 0.02 or abs(p[3] - pins[0][3]) > 0.02 or abs(p[4] - pins[0][4]) > 0.02 for p in pins) or \
+            not (all(abs(d - 0.65) <= 0.02 for d in steps) or all(abs(d + 0.65) <= 0.02 for d in steps)):
+        return False
+    return all(p[3] * p[4] >= 2 * pins[0][3] * pins[0][4] and
+               abs(p[b] - pins[0][b]) >= (p[2 + b] + pins[0][2 + b]) / 2 + 0.5 for p in six)
+
+
+def mechanical_symbol(fp_source, designator, pads, text="", land=None):
     """(symbol key, why) for a fuse, test point, mounting hole or 2-pad crystal built on one of KiCad's own lands of that library
     (fp_source 'kicad:TestPoint:TestPoint_Pad_D1.0mm', 'standard:Fuse:Fuse_1206_3216Metric'), or (None, why). Every
     designator of the line must be of that kind (TP, H / MH, F, FID) and the land's numbered copper pads (pads: their set)
     must be exactly the symbol's pins: a test point one pad 1; a plated mounting hole pad 1; a fuse 1 and 2; an
     unplated mounting hole and a fiducial none (their symbols have no pins, as KiCad's Mechanical: ones).
-    text: the line's value, description and MPN: a PTC / resettable fuse gets the Polyfuse symbol."""
+    text: the line's value, description and MPN: a PTC / resettable fuse gets the Polyfuse symbol.
+    land: the land's pads with their places (librarian.land_holes), for a USB Micro-B land with a pad 6."""
     parts = str(fp_source or "").split(":")
     if len(parts) != 3 or parts[0] not in ("kicad", "standard"):
         return None, "the land is not one of KiCad's own (no library to tell its kind)"
@@ -3084,6 +3103,10 @@ def mechanical_symbol(fp_source, designator, pads, text=""):
     if lib == "Connector_USB" and re.match(r"USB_Micro-B_", parts[2]):
         if not refs or not refs <= conn_refs:
             return None, f"no standard symbol: designator {designator or '(none)'} on a {lib} land"
+        if set(pads) - {"SH"} == {"1", "2", "3", "4", "5", "6"} and _micro_b_shell_six(land):
+            both = "SH" in pads
+            return "USB_Micro-B_Receptacle_Shell6" + ("_SH" if both else ""), ("USB Micro-B receptacle, contacts 1-5 as the USB "
+                "specification numbers them, the shell's tabs under the housing 6" + (", its other tabs SH" if both else ""))
         if set(pads) != {"1", "2", "3", "4", "5", "SH"}:
             return None, f"USB Micro-B land with pads {sorted(pads)}"
         return "USB_Micro-B_Receptacle", "USB Micro-B receptacle, contacts 1-5 as the USB specification numbers them, shell SH"
@@ -3750,6 +3773,12 @@ SYMBOLS_USB = {"USB_Micro-B_Receptacle": ("USB_Micro-B_Receptacle", "J", "USB Mi
                                [("1", "VBUS", "passive", 0, 7.62, 270, 2.54), ("2", "D-", "passive", 7.62, 0, 180, 2.54),
                                 ("3", "D+", "passive", 7.62, 2.54, 180, 2.54), ("4", "ID", "passive", 7.62, -2.54, 180, 2.54),
                                 ("5", "GND", "passive", 0, -7.62, 90, 2.54), ("SH", "Shield", "passive", -2.54, -7.62, 90, 2.54)])}
+
+_usb = SYMBOLS_USB["USB_Micro-B_Receptacle"]
+SYMBOLS_USB["USB_Micro-B_Receptacle_Shell6"] = (_usb[0] + "_Shell6", *_usb[1:4],   # (its pads 6: _micro_b_shell_six)
+                                                _usb[4][:5] + [("6", "Shield", "passive", -2.54, -7.62, 90, 2.54)])
+SYMBOLS_USB["USB_Micro-B_Receptacle_Shell6_SH"] = (_usb[0] + "_Shell6_SH", *_usb[1:4], _usb[4] + [
+    ("6", "Shield", "passive", 2.54, -7.62, 90, 2.54)])
 
 
 def symbol_text(key, mpn=""):

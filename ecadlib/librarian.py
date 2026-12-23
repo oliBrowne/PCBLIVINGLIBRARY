@@ -4342,7 +4342,8 @@ class Run:
             got.append(f"symbol {name} (2-pin {SP.SYMBOLS[name][2].lower()}, pads 1 and 2 of {fp_src.split(':')[-1]})")
         elif pads is not None:
             key, how = SP.mechanical_symbol(fp_src, ln.get("designator"), pads,
-                                            " ".join(str(x or "") for x in (ln.get("value"), desc, mpn, row.get("src_description"))))
+                                            " ".join(str(x or "") for x in (ln.get("value"), desc, mpn, row.get("src_description"))),
+                                            self.land_places(st) if "6" in pads and ":USB_Micro-B_" in fp_src else None)
             if key:                            # a fuse / test point / mounting hole on KiCad's own land of that kind
                 text, name = SP.symbol_text(key, mpn)
                 self.put_kicad_sym(st, [K._find_symbol(sexpr.parse(text), name)], sym_name, fp_name,
@@ -5010,7 +5011,7 @@ class Run:
                            "source agrees")
         return res
 
-    def kicad_land_confirmed(self, st, res):
+    def kicad_land_confirmed(self, st, res, data=None):
         """A KiCad footprint chosen by name (named after the MPN or its series) waits for a person to compare it with
         the datasheet's land. When this datasheet read gave the maker's land (land or pad table; not IPC pads from the
         body) and it is the same land (lands_agree), that is the comparison: the hold is lifted and the check said."""
@@ -5028,6 +5029,24 @@ class Run:
             theirs = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
         except Exception:
             return False
+        if fp["source"].startswith("kicad:Connector_Audio:Jack_") and str((st.get("symbol") or {}).get("source") or "").startswith("datasheet:"):
+            pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
+            try:
+                numbers, how = jack_numbers(mine, theirs, pins, "\n".join(pdfium_texts(data)) if data else "")
+            except Exception as e:                     # noqa: BLE001 -- no text layer: the pads stay lettered, held
+                numbers, how = None, f"the check could not run ({type(e).__name__})"
+            if numbers:
+                text = re.sub(r'(\(pad\s+)"?([A-Z]+)"?(?=\s)', lambda m: f'{m[1]}"{numbers.get(m[2], m[2])}"', theirs)
+                key = next((k for k, r in self.written.items() if r is fp), None)
+                if key and fp.get("by") == st["name"] and str(key).casefold() not in getattr(self, "shared_fp", set()):
+                    self.written.pop(key)              # (this part's own file is written again; one another part shares stays)
+                self.put_fp(st, text, fp["name"], fp["source"], self.http)
+                for v in waits:
+                    st["verify"].remove(v)
+                st["tried"].append(f"{fp['source']} confirmed against the datasheet's own land: every pad lies at the contact "
+                                   f"the maker's table names, and its pads take the maker's numbers ({how})")
+                return True
+            st["tried"].append(f"{fp['source']}: its pads are lettered, and are not joined to the maker's numbers: {how}")
         same, how = lands_agree(mine, theirs)
         if not same:
             st["tried"].append(f"datasheet land vs {fp['source']}: {how} (still held for a look)")
@@ -5555,6 +5574,13 @@ class Run:
             return None
         return {m.group(1) for m in PAD_NUMBER.finditer(text) if m.group(1)}
 
+    def land_places(self, st):
+        """land_holes of the footprint built for a part, or None when it cannot be read."""
+        try:
+            return land_holes((self.out / st["footprint"]["kicad_mod"]).read_text(encoding="utf-8"))
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
     def many_pads(self, *names):
         """True when the KiCad land one of these BOM names is has more than two numbered pads."""
         if "kicad" not in self.sources:
@@ -5670,7 +5696,7 @@ class Run:
                 self.folder_file_failed(st, job)
                 res = rd.cached(job)
             except CC.Held as e:
-                self.cross_check_held(st, e)
+                self.cross_check_held(st, e, job, fp_name, sym_name)
                 return
             except D.DatasheetError:
                 res = None
@@ -5699,7 +5725,7 @@ class Run:
                     finally:
                         rd.cached_only = was
                 except CC.Held as e:
-                    self.cross_check_held(st, e)
+                    self.cross_check_held(st, e, job, fp_name, sym_name)
                     return
                 except D.DatasheetError:
                     res = None
@@ -5733,7 +5759,7 @@ class Run:
                 return
             res = res or rd.read_now(job)
         except CC.Held as e:
-            self.cross_check_held(st, e)
+            self.cross_check_held(st, e, job, fp_name, sym_name)
             return
         except Exception as e:
             self.read_failed(st, job, e, cfg.get("folder"), rd.answered(job, e))
@@ -5814,9 +5840,82 @@ class Run:
             st["tried"].append(f"easyeda: failed ({type(e).__name__}: {e}{_where(e)})")
             checks_cut_short(st, had, "easyeda", e)
 
-    def cross_check_held(self, st, e):
+    def round_lamp(self, st, res, job, fp_name, sym_name):
+        """A round 5 or 3 mm two-lead LED, proved from the read and its second read (round_led.land): KiCad's own land and
+        its Device:LED, whose pin and pad 1 are the cathode, in place of a pin header with the read's pitch -> True when
+        both were put. Nothing of the read's numbers is built, so its pads, body and pin numbers hold nothing."""
+        from . import round_led as RL, pin_text as PT
+        mine = str((st.get("symbol") or {}).get("source") or "") == "kicad:Device:LED"      # (the BOM's designator says LED)
+        if not res or st["footprint"] or st["symbol"] and not mine or st.get("hint_fp") or st.get("alternate") or job.get("search_several") or \
+                str(D.settings(getattr(self, "rules", None)).get("standard_land") or "auto") == "off":
+            return False
+        try:
+            text = "\n".join(PT.page_texts(job.get("data")).values()) if job.get("data") else ""
+        except Exception:                             # noqa: BLE001 -- no text layer: the reads' lens size has to do
+            text = ""
+        pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
+        name, why = RL.land(res.get("spec") or {}, pins, (res.get("sidecar") or {}).get("notes"),
+                            (res.get("cross_check") or {}).get("checks"),
+                            job.get("search_description") or job.get("bom_text"), text)
+        if not name:
+            if RL.TYPES >= {(res.get("spec") or {}).get("package_type")} and re.search(r"\bLEDs?\b", str(job.get("search_description") or "")):
+                st["tried"].append(f"kicad: no round LED lamp's land taken: {why}")
+            return False
+        ref = f"LED_THT:{name}"
+        try:
+            text, _ = K.load_footprint(ref, self.http)
+            chain, _ = K.load_symbol("Device:LED", self.http)
+        except Exception as e:                        # noqa: BLE001 -- the library did not answer: held as before
+            st["tried"].append(f"kicad: {ref} could not be read ({type(e).__name__})")
+            return False
+        self.put_fp(st, text, fp_name, f"kicad:{ref}", self.http)
+        if not mine:
+            self.put_kicad_sym(st, chain, sym_name, fp_name, "kicad:Device:LED", kicad_params(job.get("mpn") or "", False))
+        st["tried"].append(f"kicad: footprint {ref} and symbol Device:LED: {why}")
+        self.whose_pdf(st, res)
+        return True
+
+    def plain_diode(self, st, res, job, fp_name, sym_name):
+        """One plain two-lead diode whose datasheet, not the parts list, names the case (plain_diode.land): the checked D_*
+        land and the diode symbol, as the standard source gives for a named case -> True when both were put."""
+        from . import pin_text as PT, plain_diode as PD, stdparts as SP
+        pins = [q for q in (res.get("symbol") or {}).get("pins") or () if str(q.get("name") or "").strip()]
+        if st["footprint"] or st["symbol"] or st.get("hint_fp") or st.get("alternate") or job.get("search_several") or pins or \
+                (res.get("spec") or {}).get("pin_count") != 2 or not job.get("data") or \
+                str(D.settings(getattr(self, "rules", None)).get("standard_land") or "auto") == "off":
+            return False
+        try:
+            name, kind, why = PD.land(res["spec"], (res.get("cross_check") or {}).get("checks"), PT.page_texts(job["data"]),
+                                      job.get("mpn") or job.get("part"), job.get("search_description") or job.get("bom_text"))
+        except Exception as e:                        # noqa: BLE001 -- no text layer or an odd read: held as before
+            name, why = None, f"the check could not run ({type(e).__name__})"
+        if not name:
+            if re.search(r"(?i)\bdiodes?\b", str(job.get("search_description") or "")):
+                st["tried"].append(f"standard: no plain diode's land taken: {why}")
+            return False
+        sp, mpn = SP.spec(name), job.get("mpn") or ""
+        height = F.dim(res["spec"]["height_max"])[2] if res["spec"].get("height_max") else None
+        self.put_fp(st, SP.build(name, RU.density_for(sp, self.rules))[0], fp_name, f"standard:{SP.kicad_ref(name)}", None, height,
+                    "datasheet height_max" if height else "", sp)
+        text, sym = SP.symbol_text(kind, mpn)
+        self.put_kicad_sym(st, [K._find_symbol(sexpr.parse(text), sym)], sym_name, fp_name, f"standard:{sym}", [("MPN", mpn)] if mpn else [])
+        st["tried"].append(f"standard: footprint {SP.kicad_ref(name)} and symbol {sym}: {why}")
+        self.whose_pdf(st, res)
+        return True
+
+    @staticmethod
+    def whose_pdf(st, res):
+        """The library's own land and symbol are used, but that the part is that one its PDF says: where the PDF may be another
+        part's, a person confirms it."""
+        whose = [str(r) for r in res.get("needs_review") or () if UNSURE_READ.search(str(r))]
+        if whose:
+            st["verify"].append(f"datasheet: a person confirms the PDF read is this part's ({whose[0][:300]})")
+
+    def cross_check_held(self, st, e, job=None, *names):
         """A datasheet read whose cross-check disagreed: nothing is written; both values go to the review."""
         Run.reading(st)                               # (an answer came back: no refused-download advice)
+        if job is not None and self.round_lamp(st, getattr(e, "res", None), job, *names):
+            return
         st["cross_check"] = {"status": "disagreed", "summary": CC.summary_line(e.record)}
         self.note_read_pins(st, getattr(e, "read_pins", None) or [], getattr(e, "read_groups", None) or [])   # (easyeda_land:
         #                                                         the read's leads; the read itself is not built)
@@ -5879,7 +5978,7 @@ class Run:
     def _flush_one(self, st, job, fp_name, sym_name, r):
         """One queued part's batch answer r (a result, a hold, an error, "estimate only", "pending ..." or None)."""
         if isinstance(r, CC.Held):
-            self.cross_check_held(st, r)
+            self.cross_check_held(st, r, job, fp_name, sym_name)
         elif isinstance(r, dict):
             had = (st["symbol"], st["footprint"])
             try:
@@ -6166,6 +6265,9 @@ class Run:
         other = [r for r in res["needs_review"] if r.startswith("datasheet from your folder:")]   # another file's PDF
         st["review"].extend(other)
         st["verify"].extend(other)                    # its own hold reason: a person confirms this PDF is this part's
+        if not edited and (self.round_lamp(st, res, job, fp_name, sym_name) or    # (never a strip's outline for a round lamp)
+                           self.plain_diode(st, res, job, fp_name, sym_name)):
+            return
         got = []
         own = self.maker_land(st, res, job, fp_name, url)   # the maker's own land in place of a standard table's
         if own:
@@ -6376,6 +6478,8 @@ class Run:
                 if not unres:                                 # drawing in the PDF): the blanks are the cause
                     raise
                 raise D.DatasheetError(f"no footprint: the datasheet read left {', '.join(unres)} unresolved ({e})") from e
+            if not edited:                         # the maker's round cut-out in two pads (cut_land), from its own drawing
+                text = self.maker_cut(st, res, job, text)
             h = F.dim(res["spec"]["height_max"])[2] if res["spec"].get("height_max") else None
             need_pins(text)
             self.put_fp(st, text, fp_name, f"datasheet:{url}", None, h, "datasheet height_max", res["spec"])
@@ -6431,7 +6535,7 @@ class Run:
         if said:                                      # (a part search's, KiCad's or EasyEDA's text found later wins)
             st["found"]["datasheet_description"] = (said, DS_DESC_SOURCE)
         res = self.series_land_agrees(st, res, job)   # the read's land, checked against KiCad's land for its series
-        self.kicad_land_confirmed(st, res)            # a KiCad land picked by name, checked against the read's land
+        self.kicad_land_confirmed(st, res, job.get("data"))   # a KiCad land picked by name, checked against the read's land
         st["two_reads_only"] = not pads_proved_elsewhere(st, res.get("cross_check"))
         drawn, missing, whose = {}, [], []            # missing: which half nothing confirmed, for the hold line
         self.land_drawn(st, res, job, got, drawn)     # pads no second source compared, against the maker's drawing
@@ -6504,6 +6608,22 @@ class Run:
                 st["package_asked"] = {"verify": st["verify"][had:], "review": [
                     *([f"datasheet read: {AGREEING_FLAG}"] if AGREEING in why else []),
                     *(f"datasheet read: {r}" for r in res["needs_review"])]}
+
+    def maker_cut(self, st, res, job, text):
+        """The two pads just built, with the round cut-out the datasheet draws in them (cut_land); else as they are."""
+        from . import cut_land as CU
+        pages = sorted({*cited_pages(res), *(p for p in res["sidecar"].get("land_pages") or () if isinstance(p, int))})[:8]
+        try:
+            got = CU.printed(job.get("data"), res["spec"], pages)
+            done = got and CU.cut(text, got[0])
+        except Exception as e:                        # noqa: BLE001 -- plain pads stay held by the drawing's radius
+            st["tried"].append(f"cut-out pads: the check could not run ({type(e).__name__})")
+            return text
+        if not done:
+            return text
+        st["review"].append(f"footprint: the maker's land (page {got[1]}) cuts a circle of R {got[0]:g} mm about its centre out "
+                            "of both pads; the pads were built with it (custom pads in KiCad, regions in Altium)")
+        return done
 
     def second_model_agrees(self, st, res, job, got, drawn=None, land_against=False):
         """Why a held read may be released: [datasheet] second_model built the same part from the same pages and neither
@@ -7626,6 +7746,57 @@ def lands_agree(a, b, holes=False, tol=None):
             return True, f"{len(A)} pads within {worst:.2f} mm" + (" with their holes" if holes and any(
                 p[5] for p in A) else "") + (f", turned {turn * 90} degrees" if turn else "")
     return False, other_hole or "pads differ by more than 0.15 mm"
+
+
+JACK_LETTER = {"sleeve": "S", "tip": "T", "ring": "R", "tip switch": "TN", "ring switch": "RN", "sleeve switch": "SN"}
+
+
+def jack_numbers(mine, theirs, pins, text=""):
+    """KiCad letters an audio jack's pads by their contact (S, T, R, and TN, RN, SN for the switches) where the maker
+    numbers them, so no pin of a symbol made from the maker's table meets a pad (SJ-3523-SMT-TR). mine: the .kicad_mod built
+    from the read's pad table; theirs: KiCad's; pins: the read's [(number, name)]; text: the PDF's text -> ({KiCad's letter:
+    the maker's number}, how) or (None, why).
+
+    The two are joined only by place and name together: one way of laying the read's land on KiCad's, and one only, puts
+    every pad and hole on its twin (READ_TOL), and there every pad's letter is what the read calls that number. A pad
+    the read's pin list does not have may be missing from KiCad's land only where the PDF prints that number as NP."""
+    try:
+        a, b = land_holes(mine), land_holes(theirs)
+    except Exception as e:                            # noqa: BLE001 -- a land that does not read joins nothing
+        return None, f"not readable ({type(e).__name__})"
+    letters = [str(p[0]) for p in b if str(p[0]).strip()]
+    if not letters or len(set(letters)) != len(letters) or not set(letters) <= set(JACK_LETTER.values()):
+        return None, "KiCad's pads are not one each of a jack's contacts"
+    names = {str(n).strip(): JACK_LETTER.get(" ".join(re.split(r"[\s_-]+", str(s or "").strip().lower()))) for n, s in pins or ()}
+    if len(names) != len(pins or ()) or sorted(map(str, names.values())) != sorted(letters):
+        return None, "the read's contacts are not the ones KiCad's land has"
+    left = [p for p in a if str(p[0]).strip() and str(p[0]).strip() not in names]
+    if any(not re.search(rf"(?m)^\s*{re.escape(str(p[0]).strip())}\s+NP\b", str(text or "")) for p in left):
+        return None, "the maker's land has a pad KiCad's does not"
+    a = [p for p in a if p not in left]
+    if len(a) != len(b) or sorted(str(p[0]).strip() for p in a if str(p[0]).strip()) != sorted(names):
+        return None, "the two lands have other pads"
+
+    def centred(ps):
+        cx, cy = ((min(p[i] for p in ps) + max(p[i] for p in ps)) / 2 for i in (1, 2))
+        return [(str(p[0]).strip(), p[1] - cx, p[2] - cy, p[3], p[4], p[6], p[7]) for p in ps]
+    A, B_, fits = centred(a), centred(b), []
+    for _ in range(4):
+        pairs, free = [], list(B_)
+        for n, *v in A:
+            q = next((q for q in free if bool(q[0]) == bool(n) and all(abs(x - y) <= READ_TOL for x, y in zip(v, q[1:]))), None)
+            if q is None:
+                break
+            free.remove(q)
+            pairs.append((n, q[0]))
+        else:
+            fits.append(pairs)
+        A = [(n, -y, x, h, w, hh, hw) for n, x, y, w, h, hw, hh in A]
+    if len(fits) != 1:
+        return None, "the read's land fits KiCad's in more than one way" if fits else "the read's pads are not where KiCad's are"
+    if any(names[n] != k for n, k in fits[0] if n):
+        return None, "a pad is at another contact's place"
+    return {k: n for n, k in fits[0] if n}, "; ".join(f"{k} is pin {n}" for n, k in sorted(fits[0]) if n)
 
 
 def same_hole(a, b):

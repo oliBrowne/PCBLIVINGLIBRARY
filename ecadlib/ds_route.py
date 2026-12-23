@@ -1636,25 +1636,48 @@ def pad_copper_only(u, drill=None):
     return not holes or _holes_are_drill(holes, drill)
 
 
+# the label of a pad given on its own, when it prints that pad's hole: its number or a count, "hole", "drill" or a diameter
+# sign, one value, its tolerance (640456-2 "dia .040 +.010/-.000", UE27AC54100 "PIN #1, hole phi0.92 +/-0.08"). A bare
+# number, a post's or a lead's size and a second size are no such label.
+_LABEL_NUM = r"(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)"
+_LABEL_DIA = r"(?:\u03c6|\u00d8|\u2300|\u00f8|phi|dia(?:meter|\.)?)"
+HOLE_LABEL = re.compile(
+    r"\s*(?:(?:pin|post|circuit|contact|no\.?)\s*#?\s*[0-9]+\s*[,:;]?\s+)?(?:[0-9]+\s*[x\u00d7]\s*)?"
+    r"(?:(?:(?:mounting |mtg\.? |pcb |pc board |board )?(?:hole|drill)s?[ ,:]*)(?:" + _LABEL_DIA + r"\s*)?|" + _LABEL_DIA + r"\s*)"
+    r"(?P<v>" + _LABEL_NUM + r")\s*(?:mm|in\.?|\")?\s*(?:(?:\u00b1|\+/-|\+)\s*" + _LABEL_NUM + r"(?:\s*/\s*-?\s*" + _LABEL_NUM + r")?)?"
+    r"\s*(?:mm|in\.?|\")?\s*(?:dia\.?|holes?|typ\.?)?\s*", re.I)
+
+
 def table_drill(spec):
     """The hole a read printed only in its pad table (S10B-PH-K, S28B-PHDSS: arrays of drill 0.7, label "φ0.7 +0.1/0", no
-    drill of its own): one number when every array gives the same drill and its label prints that number, else None.
+    drill of its own; 640456-2: two pads given one by one), in mm: one number when every array and pad gives the same
+    drill and its label prints that number (a pad's own label as HOLE_LABEL), else None.
     The label is the drawing's own words, so the hole is the drawing's, as for a drill the read gives."""
+    from .footprint_adv import UNIT
     pt = spec.get("pad_table") if isinstance(spec.get("pad_table"), dict) else {}
-    arrays = pt.get("arrays") or []
     dflt = pt.get("default_pad") if isinstance(pt.get("default_pad"), dict) else {}   # (S28B-PHDSS: the hole is the default's)
-    holes = set()
-    for a in arrays:
-        d, label = (a.get("drill", dflt.get("drill")) if isinstance(a, dict) else None), \
-            str(a.get("label") or "") if isinstance(a, dict) else ""
-        if not isinstance(d, (int, float)) or isinstance(d, bool) or d <= 0 or \
-                not any(abs(float(m.replace(",", ".")) - d) < 0.005 for m in re.findall(r"\d+(?:[.,]\d+)?", label)):
+    holes, unit = set(), UNIT.get(pt.get("unit") or "mm")
+    num = lambda m: float(m.replace(",", "."))
+    if not unit:
+        return None
+    for a, single in [(a, False) for a in pt.get("arrays") or []] + [(p, True) for p in pt.get("pads") or []]:
+        if not isinstance(a, dict):
+            return None
+        d = a.get("drill") if a.get("drill") is not None else dflt.get("drill")
+        label = str(a.get("label") or "")
+        if not isinstance(d, (int, float)) or isinstance(d, bool) or d <= 0:
+            return None
+        if single:
+            m = HOLE_LABEL.fullmatch(label)
+            if not m or abs(num(m["v"]) - d) * unit >= 0.005:
+                return None
+        elif not any(abs(num(m) - d) * unit < 0.005 for m in re.findall(r"(?:\d+(?:[.,]\d+)?|(?<![\d.,])[.,]\d+)", label)):
             return None
         # a label that also prints another diameter ("\u03c60.7 hole, \u03c61.4 land") prints a pad size too: the maker's, not KiCad's rule
-        if any(abs(float(m.replace(",", ".")) - d) > 0.005 for m in
-               re.findall(r"[\u03c6\u00d8\u2300\u00f8]\s*(\d+(?:[.,]\d+)?)", label)):
+        if any(abs(num(m) - d) * unit > 0.005 for m in
+               re.findall(r"[\u03c6\u00d8\u2300\u00f8]\s*(\d*[.,]?\d+)", label)):
             return None
-        holes.add(round(float(d), 3))
+        holes.add(round(float(d) * unit, 3))
     return {"nom": holes.pop()} if len(holes) == 1 else None
 
 
