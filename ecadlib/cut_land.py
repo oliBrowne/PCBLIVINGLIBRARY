@@ -12,7 +12,7 @@ import re
 FIT = 0.03                   # mm: a corner or a point of the arc in the drawing against the printed sizes
 STEP = math.radians(20)      # the drawn arc has a point at least every so many degrees
 MARK = re.compile(r"^\s*R\s*\.?\s*(\d+(?:[.,]\d+)?|[.,]\d+)\s*$")
-SILK = re.compile(r"\(fp_line \(start (-?[\d.]+) (-?[\d.]+)()\) \(end (-?[\d.]+) (-?[\d.]+)\)(?= \(stroke \(width 0\.12\))")
+SILK = re.compile(r"\(fp_line \(start (-?[\d.]+) (-?[\d.]+)\) \(end (-?[\d.]+) (-?[\d.]+)\)(?= \(stroke \(width 0\.12\))")
 _end = lambda x, inner: f"{math.copysign(min(abs(float(x)), max(inner - 0.26, 0)), float(x)):.4f}".rstrip("0").rstrip(".")
 _num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0
 
@@ -173,8 +173,8 @@ def cut(text, r):
                             "anchor": (round(at, 4), 0.0, round(max(0.05, min(0.8 * neck, 1.0)), 3))})
         text = text.replace(ln, new, 1)
         # the pads are now sharp-cornered: the body lines in the gap end 0.2 mm (KLC F5.1) and half their pen before them
-        text = SILK.sub(lambda m: m[0] if m[2] != m[5] or abs(float(m[1])) >= abs(p["x"]) or float(m[1]) != -float(m[4]) else
-                        f"(fp_line (start {_end(m[1], inner)} {m[2]}) (end {_end(m[4], inner)} {m[5]})", text)
+        text = SILK.sub(lambda m: m[0] if m[2] != m[4] or abs(float(m[1])) >= abs(p["x"]) or float(m[1]) != -float(m[3]) else
+                        f"(fp_line (start {_end(m[1], inner)} {m[2]}) (end {_end(m[3], inner)} {m[4]})", text)
     got = cut_of(text)
     return text if got is not None and abs(got - r) <= 0.002 else None
 

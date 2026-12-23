@@ -219,7 +219,7 @@ def test_the_pad_proof_reads_the_cross_check_the_series_land_check_returned():
     call = 'st["two_reads_only"] = not pads_proved_elsewhere(st, res.get("cross_check"))'
     assert call in src
     assert src.index("res = self.series_land_agrees(st, res, job)") < src.index(call)
-    assert src.index("self.kicad_land_confirmed(st, res)") < src.index(call)
+    assert src.index("self.kicad_land_confirmed(st, res, ") < src.index(call)
     # and what that record says decides it: KiCad's land agreeing counts, the second read alone does not
     own = {"footprint": {"source": "datasheet:x.pdf"}}
     kicad = {"checks": [{"source": "KiCad land", "status": "agreed", "agreed": ["pads"]},

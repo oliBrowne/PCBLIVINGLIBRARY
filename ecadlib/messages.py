@@ -389,6 +389,10 @@ CODES = {
                               [r"^(?:verify: )?footprint: the datasheet prints no hole or pad size for its "
                                r"(?P<case>\S+) case, so KiCad's (?P<package>\S+) land was used \((?P<drill>[\d.]+) mm "
                                r"holes, (?P<pad>[\d.]+) mm pads\)"]),
+    "datasheet.cut_pads": ("The maker's land cuts a circle of {radius} mm radius out of both pads, and the pads were built that way.",
+                           "Nothing to do; compare the pads with the land drawing when you can.",
+                           [r"^(?:verify: )?footprint: the maker's land \(page \d+\) cuts a circle of R (?P<radius>[\d.]+) mm about its "
+                            r"centre out of both pads"]),
     "datasheet.rule_sized_pads": ("The datasheet prints the holes but no pad size, so the pads were sized by KiCad's "
                                   "connector rule (the hole plus 0.5 mm of copper around it).",
                                   "If the maker recommends other pads, change them with ecadlib fp-edit.",
