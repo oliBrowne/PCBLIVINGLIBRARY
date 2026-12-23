@@ -1,5 +1,6 @@
 """A pin table headed only for a sister part (MCP6001R, whose supply pins are the other way round) confirms no symbol of
 an MCP6001T-I/OT (2026-12-22): a read that took the sister's table agreed with that table and was released."""
+from tests.fixtures_lite import no_scan
 from ecadlib import librarian as L, pin_text as PT
 from tests.test_pin_sources_1209 import _pdf
 
@@ -53,6 +54,7 @@ def test_a_table_headed_for_a_sister_part_confirms_nothing():
     assert d["status"] == "agreed" and PT.sister_doubt({1: "MCP6001R\nSOT-23-5"}, d, "MCP6001T-I/OT")
 
 
+@no_scan
 def test_read_confirmed_asks_whose_table_it_is():
     keep = PT.check_pdf, PT.page_texts
     texts = {6: f"Pin Functions MCP6001R\n{SISTER_ROWS}"}

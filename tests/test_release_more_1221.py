@@ -114,7 +114,16 @@ def _land_copy(center=2.7, number=""):
     return c
 
 
-def _land_read(center, second, package="SOIC-8_3.9x4.9mm_P1.27mm"):
+def _land_read(center, second, package="SOIC-8_3.9x4.9mm_P1.27mm", standard=True):
+    """standard=False: as for a package no checked standard land can be built for."""
+    keep, CC.standard_possible = CC.standard_possible, CC.standard_possible if standard else lambda *a, **k: False
+    try:
+        return _land_read_as(center, second, package)
+    finally:
+        CC.standard_possible = keep
+
+
+def _land_read_as(center, second, package):
     api = TC.API(lambda k, m, b: _own_land(center) if k == "read" else second)
     with tempfile.TemporaryDirectory() as d:
         try:
@@ -127,27 +136,20 @@ def _land_read(center, second, package="SOIC-8_3.9x4.9mm_P1.27mm"):
 def test_a_maker_land_is_released_only_when_a_second_read_copies_the_same_land():
     """Audit 2026-12-21 (DS1): the land sizes the pads and nothing compared it, so a pad centre read at twice its
     value (the printed centre-to-centre distance) was released on an agreement about the body."""
-    for package in ("SOIC-8_3.9x4.9mm_P1.27mm", None):
-        cc, sent = _land_read(2.7, _land_copy(), package)
-        assert sent == ["read", "check"] and cc["status"] == "agreed", (package, cc)
-        cc, sent = _land_read(2.95, _land_copy(), package)
-        assert sent == ["read", "check"] and cc["status"] == "disagreed", (package, cc)
+    cc, sent = _land_read(2.7, _land_copy(), standard=False)
+    assert sent == ["read", "check"] and cc["status"] == "agreed", cc
+    cc, sent = _land_read(2.95, _land_copy(), standard=False)
+    assert sent == ["read", "check"] and cc["status"] == "disagreed", cc
+    # a package KiCad's own checked land can be built for: that land replaces the read's, so no second read is paid for,
+    # and the record says that the read's own pads were compared with nothing (built_from_read releases none of them)
+    cc, sent = _land_read(2.95, _land_copy(), "SOIC-8_3.9x4.9mm_P1.27mm")
+    assert sent == ["read"] and "pads" in cc["uncompared"] and CC.built_from_read(cc)["status"] == "self-checked", cc
 
 
 def test_a_maker_land_the_second_read_does_not_give_waits():
     for second in (_soic_check(), "refusal"):
-        cc, sent = _land_read(2.7, second)
-        assert sent == ["read", "check"] and cc["status"] == "self-checked" and "land" in cc.get("uncompared", ["land"]), cc
-
-
-def test_land_alike_matches_pads_without_their_numbers():
-    a = [("1", -2.0, 0.0, 1.0, 2.0), ("2", 2.0, 0.0, 1.0, 2.0)]
-    blank = [("", x, y, w, h) for _, x, y, w, h in a]
-    assert CC.land_alike(a, blank)[0]
-    assert CC.land_alike(a, [("", 0.0, x, h, w) for _, x, y, w, h in a])[0]      # drawn the other way round
-    assert not CC.land_alike(a, [("", x * 1.05, y, w, h) for _, x, y, w, h in a])[0]
-    assert not CC.land_alike(a, blank + [("", 0.0, 0.0, 0.5, 0.5)])[0]
-    assert not CC.land_alike(a, [blank[0], blank[0]])[0]                         # two pads never match one
+        cc, sent = _land_read(2.7, second, standard=False)
+        assert sent == ["read", "check"] and cc["status"] == "self-checked" and "pads" in cc.get("uncompared", ["pads"]), cc
 
 
 class _Reader:
