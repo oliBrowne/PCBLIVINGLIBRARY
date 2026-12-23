@@ -1026,6 +1026,8 @@ a minor release may change command-line options and file formats.
   use, because a checked KiCad land is built in place of the read's pads (GBU4A, KBU4A). That already held for any other
   second source. Both reads must have given the sizes the land was picked by (body, pitch, pin count, exposed pad), and
   the release goes when the read's own pads are built after all.
+- `ecadlib mcp --http`: a refused request (wrong origin, no token, not JSON) gets its answer on Windows too. The connection
+  could close before the request was taken in, and the client then saw "connection aborted" in place of the reason.
 - A held datasheet read now says what to check: the package, the pads or the pin names, and why nothing separate confirmed
   them ("the pads: the drawing could not be read in full (lead span)", "the pin names: ... the pinout drawing has not been
   read yet"). Before, the line only said to compare the read with the PDF. It changes no release and asks no model.

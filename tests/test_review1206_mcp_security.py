@@ -535,6 +535,44 @@ def test_no_auth_http_refuses_a_page_and_a_post_that_is_not_json(tmp_path, monke
         srv.server_close()
 
 
+@lite
+def test_a_refused_post_is_answered_before_its_connection_closes(tmp_path, monkeypatch):
+    """Windows CI, 2026-12-23: the refusal went out, the connection closed with the body unread, and the client got
+    "connection aborted" in place of the 403. A body sent after the headers must meet no reset; one that never comes
+    must not hold the server."""
+    import socket
+    import time
+    from ecadlib import mcp_http as H
+    from ecadlib.app import Workspace
+    _home(tmp_path, monkeypatch)
+    srv = H.make_server(Workspace(tmp_path / "ws", offline=True), "127.0.0.1", 0, token=None, quiet=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    head = (b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://localhost:3000\r\n"
+            b"Content-Type: application/json\r\nContent-Length: 2000\r\n\r\n")
+
+    def answer(send_body):
+        with socket.create_connection(srv.server_address, timeout=30) as s:
+            s.sendall(head)
+            time.sleep(0.2)                                 # the refusal is out by now
+            if send_body:
+                s.sendall(b"x" * 1000)
+                time.sleep(0.1)
+                s.sendall(b"x" * 1000)
+                time.sleep(0.1)
+                assert s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0, "the connection was reset"
+            got = b""
+            while more := s.recv(4096):
+                got += more
+            return got
+    try:
+        assert b" 403 " in answer(True).split(b"\r\n")[0]
+        start = time.monotonic()
+        assert b" 403 " in answer(False).split(b"\r\n")[0] and time.monotonic() - start < 15
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 # ------------------------------------------------------------------ S9 / r5 S5: a comment that starts with "--"
 @lite
 def test_a_sign_off_comment_role_or_part_starting_with_dashes_is_only_text(tmp_path, monkeypatch):
