@@ -67,7 +67,7 @@ def golden_path(work, fa, nx, tls, first=True):
         assert re.search(r"\n\d+ parts?: (\d+ ready|\d+ held)", p.stdout) and "written:" in p.stdout, p.stdout[-2000:]
         out[f"librarian:{name}"] = p
     out["release-check"] = E.ecadlib(work, "release-check", "lib/parts/plan.json", *ALLOW, env=env, check=False)
-    for board in ("kicad_board", "altium_board"):          # LM358DR: suffix match, its board libraries reviewed too
+    for board in ("kicad_board", "altium_board"):          # (a ready part may be named too)
         out[f"release-check:{board}"] = E.ecadlib(work, "release-check", f"lib/{board}/plan.json", "--allow", "LM358DR", "--reason", "checked against the datasheet",
                                                   env=env, check=False)
     for name in ("kicad_board", "altium_board", "parts"):
@@ -118,13 +118,13 @@ def test_golden_path_runs_from_an_empty_folder():
     # every kind of source took part: the official KiCad library (exact name, x wildcard, ordering suffix), EasyEDA,
     # the datasheet reader (fake Claude), and the release check held what nothing could build
     assert st["STM32F103C8T6"] == ("ready", "kicad", "kicad"), st
-    assert st["LM358DR"] == ("ready", "kicad", "kicad") and p["LM358DR"].get("allow"), st     # suffix match, reviewed
+    assert st["LM358DR"] == ("ready", "kicad", "kicad"), st                       # KiCad's LM358 + TI's own letters DR
     assert st["RES-0603-10k"] == ("ready", "kicad", "kicad") and st["CAP-0603-100nF"] == ("ready", "kicad", "kicad"), st
     # converted, reviewed; the synthetic SOT-23's pads are the standard land's, sized otherwise: that land is built
     assert st["EEPART1"] == ("ready", "easyeda", "standard") and p["EEPART1"].get("allow"), st
     assert st["DSPART16"][0] == "ready" and p["DSPART16"].get("allow"), st        # read by Claude, released after review
-    for n, doubt in (("LM358DR", "ordering suffix"), ("EEPART1", "EasyEDA C2002 conversion")):
-        assert any(doubt in f for f in p[n]["allow"]["failures"]), p[n]["allow"]       # what the reviewer signed off
+    assert p["LM358DR"]["allow"]["failures"] == [], p["LM358DR"]["allow"]         # nothing was left to sign off (order_codes)
+    assert any("EasyEDA C2002 conversion" in f for f in p["EEPART1"]["allow"]["failures"]), p["EEPART1"]["allow"]      # ... here there was
     assert st["TPS7A0233PDBVR"][0] == "held" and st["NOWHERE1"][0] == "held", st
     assert ("datasheet", "DSPART16") in g["claude"], g["claude"]
     tps = " ".join(p["TPS7A0233PDBVR"].get("hold_reasons", []))

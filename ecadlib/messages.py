@@ -263,12 +263,11 @@ CODES = {
                                    "the part anyway if it is right.",
                                    [r"^(?:verify: )?footprint: the land built has no pads? (?P<lead>.+?), (?:a lead|leads) "
                                     r"the datasheet's read lists"]),
-    "librarian.bom_vs_symbol_footprint": ("The BOM names the footprint {bom}, but the library's symbol names {sym}.[ ecadlib used "
-                                          "{used}.]",
+    "librarian.bom_vs_symbol_footprint": ("The BOM names the footprint {bom}, but {who} {sym}.[ ecadlib used {used}.]",
                                           "Check in the datasheet which package the part comes in. If the footprint used is that one, "
                                           "release it anyway. If not, correct the BOM line, or pick another footprint or symbol.",
-                                          [r"^(?:verify: )?footprint: the BOM names (?P<bom>.+?) but the symbol's Footprint "
-                                           r"property is (?P<sym>\S+): check which package"]),
+                                          [r"^(?:verify: )?footprint: the BOM names (?P<bom>.+?) but (?P<who>the symbol's Footprint property is|"
+                                           r"the letters '[^']+' in its part number mean) (?P<sym>\S+): check which package"]),
     "librarian.line_size_clash": ("The footprint built is {have}, but the BOM line says {said}.",
                                   "Check which of the two is right, then correct the BOM line or pick the right footprint.",
                                   [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the BOM line says "
@@ -472,6 +471,9 @@ CODES = {
                               "Check whose part it is, then fix the BOM's maker or part number.",
                               [r"^(?:verify: )?maker: the BOM names (?P<bom>.+?) but (?P<said>the part (?:number|search) "
                                r".+?): check whose part it is"]),
+    "librarian.whose_part": ("It is not clear whose part this is: {said}.",
+                             "Write its maker in the BOM line and compare the package and the pins with that maker's datasheet, then run again.",
+                             [r"^(?:verify: )?maker: (?P<said>the part search lists .+?): check whose part it is"]),
     "librarian.thermistor_type": ("ecadlib takes this part for a thermistor, from its designator or a word on the BOM line, but "
                                   "nothing says whether it is NTC or PTC, so no symbol was chosen.",
                                   "Write NTC or PTC in the BOM line's description (or add the part number), then run again. If it "
@@ -1103,6 +1105,8 @@ def _derive(code, v):
         _bom_line(code, v)
     elif code in ("librarian.symbol_match", "librarian.footprint_guess"):
         v["how"] = _match_words(code, str(v.get("how") or "name"))
+    elif code == "librarian.bom_vs_symbol_footprint":
+        v["who"] = "the library's symbol names" if "symbol" in str(v.get("who") or "symbol") else v["who"]
     elif code == "fields.fix_value":
         v["do"] = str(v.get("do") or "?")[:1].upper() + str(v.get("do") or "?")[1:]
         v["chip"] = "a plain chip with a value needs no part number" if v["do"].startswith("Write the value") else ""
@@ -1272,7 +1276,8 @@ def _because(e, v, bare, item):
         return dict(e, text=BY_ORDER[code][0], fix=BY_ORDER[code][1])
     if code == "librarian.bom_vs_symbol_footprint":           # which of the two the part has now
         fp = str(((item or {}).get("source") or {}).get("footprint") or "").split(":", 1)[-1]
-        return _said(code, {**v, "used": "the symbol's" if fp == v["sym"] else fp}, e["note"], e["raw"])
+        same = "the symbol's" if "symbol" in v["who"] else "that one"
+        return _said(code, {**v, "used": same if fp == v["sym"] else fp}, e["note"], e["raw"])
     how = _how_to_read(item, "draw" if code == "files.no_symbol" else "build")
     if code in KICAD_FILE and any(KICAD_FILE[code].match(str(t)) for t in ((item or {}).get("librarian") or {}).get("tried") or ()):
         half = code.rpartition("_")[2]

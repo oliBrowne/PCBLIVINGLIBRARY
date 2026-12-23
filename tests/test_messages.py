@@ -339,6 +339,8 @@ EXAMPLES = {
                             "worse than the line asks for; fix the BOM line",
     "librarian.maker_clash": "maker: the BOM names Rohm but the part search lists onsemi for this part number: check "
                              "whose part it is",
+    "librarian.whose_part": "maker: the part search lists UMW for SN65HVD230DR but its letters 'DR' are Texas Instruments's: check "
+                            "whose part it is",
     "librarian.thermistor_type": "thermistor: NTC or PTC is not said by the line, its part number or the part search; "
                                  "write it in the description",
     "librarian.sensor_kind": "part kind: the line's words, part number NTCS0603E3103FMT or part search say both thermistor "

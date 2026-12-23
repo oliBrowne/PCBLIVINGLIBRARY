@@ -45,6 +45,7 @@ from .httpcache import CachedHTTP
 from . import crosscheck as CC, holds as HL, messages as M, sheetsafe as SS
 from . import fp_tidy as FT, symbol_layout as SL
 from .kicad_index import DECIMAL_COMMA, DECIMAL_POINT, KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, plain_land, two_readings
+from .order_codes import ONSEMI_CASE
 
 TREE = "https://gitlab.com/api/v4/projects/kicad%2Flibraries%2F{repo}/repository/tree?ref=master&recursive=true&per_page=100&page={page}"
 SOURCES = RU.SOURCES                             # kicad, standard, datasheet, easyeda
@@ -125,8 +126,6 @@ def drop_joined_tab(res, table_spec, st):
 
 PACKAGE_REEL = re.compile(r"[A-Z]{0,2}T[13]G")   # onsemi: LT1G = SOT-23 on a 7" reel, lead-free; WT1G = SC-70: the
                                                   # case can differ from the KiCad symbol's: held unless it is known
-ONSEMI_CASE = {"LT1G": "SOT-23", "LT3G": "SOT-23", "WT1G": "SOT-323_SC-70"}   # onsemi's case + reel codes (the letter
-                                                  # before T: L = SOT-23 case 318, W = SC-70 case 419)
 PACKING = ("G4", "E4")                # TI's lead-free codes after a package code (LM358DG4)
 # TI's package codes at the end of KiCad's names that mpn_decode.TI_CODES (what the datasheet reader looks for) lacks
 TI_REELED = ("DCU", "DDF", "DLC", "DPV", "DPY", "DQA", "DQC", "DQX", "DSC", "DUB", "DWV", "DYA", "PAP", "PBS", "PS", "RDA",
@@ -144,7 +143,8 @@ def reel_letter(head, rest):
     codes = {c for c in (*TI_CODES, *TI_REELED) if len(c) > 1} - {"NE", "NT"}                 # (those two are DIPs)
     head = head.upper()
     tail = re.search(r"[A-Z]*$", head).group(0)
-    if rest != "R" and any((tail + "T").endswith(c) for c in codes):
+    whole = rest == "T" and any(tail.endswith(c) for c in codes if len(c) > 2)     # (DDC + T is no DCT, DRG + T no RGT)
+    if rest != "R" and not whole and any((tail + "T").endswith(c) for c in codes):
         return False
     if rest == "TR":
         return len(tail) != 1 or tail == "D" or bool(re.fullmatch(r"1N\d{3,4}[A-D]", head))
@@ -2213,7 +2213,8 @@ def _clashes(st, item, ln, row, kind):
                           ("land size", land_text_clash, (st, item, ln)),
                           ("mounting", side_looking_clash, (st, item, ln, row)),
                           ("value", value_clash, (item, ln, row)), ("rating", rating_clash, (item, ln, row, st)),
-                          ("maker", maker_clash, (ln, row)), ("LCSC number", lcsc_clash, (item, ln, row))):
+                          ("maker", maker_clash, (ln, row)), ("ordering letters", order_code_clash, (st, ln, row)),
+                          ("LCSC number", lcsc_clash, (item, ln, row))):
         try:
             out.append(f(*args))
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
@@ -3120,15 +3121,19 @@ def _lcsc_is(ln, listed):
     return f"LCSC {ln.get('lcsc')} is {listed}, not {ln.get('mpn') or ln.get('value')}: fix the BOM's LCSC number"
 
 
+def _names_maker(text):
+    """A maker cell that names one: not empty, not a stand-in ('Generic', 'any')."""
+    return RC._filled(text) and not re.fullmatch(r"(?i)generic|any|various|multiple|unknown|(?:any|other) (?:maker|vendor)s?|"
+                                                 r"equivalent|equiv\.?", str(text).strip())
+
+
 def maker_clash(ln, row):
     """'maker: ...' when the BOM names a maker and the part search lists this exact part number only under other
     makers (an MCP2562 the BOM says is Microchip's, found only as Texas Instruments'): the part built may be another
     maker's part of the same number, so a person says which."""
-    from .release_check import _filled
     bom = str(ln.get("manufacturer") or "").strip()
-    if not _filled(bom) or re.fullmatch(r"(?i)generic|any|various|multiple|unknown|(?:any|other) (?:maker|vendor)s?|"
-                                        r"equivalent|equiv\.?", bom):
-        return None                                      # a stand-in, not a maker
+    if not _names_maker(bom):
+        return None
 
     from . import mpn_decode as MD, stdparts as SP
     mpn = str(ln.get("mpn") or "").strip()
@@ -3150,6 +3155,33 @@ def maker_clash(ln, row):
 
     return (f"maker: the BOM names {bom} but the part search lists {_par_safe(listed)} for this part number: check "
             "whose part it is")
+
+
+def order_code_clash(st, ln, row):
+    """'maker: ...' or 'part kind: ...' when its maker's letters after KiCad's name said what the part is (Run.order_code_agrees)
+    and a line contradicts that: another maker, '5 Volt', 'dual' (order_codes.unknown_words). Nobody has looked at such a part,
+    so each of its lines is asked, and asked again of a finished one."""
+    from . import order_codes as OC
+    from .bom_triage import admin_header, other_cells
+    by, row = st.get("order_code") or {}, row or {}
+    if not by or str((st.get("symbol") or {}).get("source") or "") != f"kicad:{by['symbol']}":
+        return None
+    bom, listed = str(ln.get("manufacturer") or "").strip(), str(row.get("src_manufacturer") or "").strip()
+    if _names_maker(bom) and not OC.made_by(by["maker"], bom):
+        return (f"maker: the BOM names {bom} but the part number {by['mpn']} ends in {by['maker']}'s letters '{by['code']}': "
+                "check whose part it is")
+    if row.get("src_several"):
+        return f"maker: the part search lists several makers for {by['mpn']} and the BOM names none: check whose part it is"
+    if _names_maker(listed) and not OC.made_by(by["maker"], listed):
+        return (f"maker: the part search lists {listed} for {by['mpn']} but its letters '{by['code']}' are {by['maker']}'s: "
+                "check whose part it is")
+    for cell in (str(ln.get("value") or "").replace("_", " "), ln.get("description"),
+                 *(f"{h}: {v}" for h, v in other_cells(ln).items() if not admin_header(h))):
+        said = OC.unknown_words(cell, by["facts"])
+        if said:
+            return (f"part kind: the BOM line says {said} but the text of KiCad symbol {by['symbol']} ({by['mpn']} without "
+                    f"'{by['code']}') says nothing of it: check the part number")
+    return None
 
 
 def _par_safe(makers):
@@ -3598,8 +3630,10 @@ class Run:
         bom_fp = str(ln.get("footprint") or "").strip()
         if st.get("hint_fp") and bom_fp and not cell_names_land(bom_fp, st["hint_fp"], kind) and not (
                 st.get("listed_land") and cell_names_land(bom_fp, st["listed_land"], "D")):   # R-BF-5: the BOM's land is
-            other = (f"footprint: the BOM names {bom_fp} but the symbol's Footprint property is "   # built; the symbol
-                     f"{st['hint_fp']}: check which package the part has")                          # says another
+            by = st.get("order_code") or {}                                                          # built; the symbol
+            other = (f"footprint: the BOM names {bom_fp} but " + (                                   # says another
+                f"the letters '{by['code']}' in its part number mean" if by.get("land") else "the symbol's Footprint property is")
+                + f" {st['hint_fp']}: check which package the part has")
             if other not in st["verify"]:
                 st["verify"].append(other)
         # review 2026-11-25 (r1 F1): a maker land read in this pass (maker_land) replaced a standard land; the clash
@@ -4036,6 +4070,8 @@ class Run:
                 pass                               # MPN + the package tag of its own land, which the case names
             elif "(check the case)" in how and self.case_agrees(st, item, ln, row, kind, mpn, sym_ref):
                 pass                               # the part search's case for this exact MPN is the symbol's land
+            elif self.order_code_agrees(st, item, ln, row, kind, mpn, sym_ref, chain, how):
+                pass                               # its maker's letters for the very part, or the very land, KiCad draws
             elif "check" in how and "(check the maker)" not in how and \
                     self.variant_agrees(st, item, ln, row, kind, mpn, sym_ref, chain):   # (another maker: a person looks)
                 pass                               # the case and the datasheet's pin table confirm this variant
@@ -4060,7 +4096,8 @@ class Run:
         for cand, why in ((fp_ref, fp_how), (lib.footprint(bom_fp), "BOM footprint name"),     # the BOM's land first (R-BF-5)
                           (lambda: self.listed_diode_land(st, item, ln, row, mpn, sym_ref, chain),
                            "the land the part search's case names for this exact part"),
-                          (lib.footprint(st["hint_fp"]), "symbol's Footprint property"),
+                          (lib.footprint(st["hint_fp"]), "the package its part number names" if (st.get("order_code") or {}).get("land")
+                           else "symbol's Footprint property"),
                           (None if kind else lib.footprint_by_mpn(mpn), "footprint named after the MPN"),
                           (None if kind not in (None, "L") else lib.footprint_by_series(mpn, stem_ok=kind == "L"),
                            "footprint named after the MPN's series"),
@@ -4472,6 +4509,9 @@ class Run:
         ours = str(ln.get("manufacturer") or row.get("src_manufacturer") or "").strip()
         if not theirs or (ours and P.same_maker(theirs, ours)):
             return ""      # KiCad's maker unknown (no maker claim to test), or this part is that maker's
+        case = re.match(r"SM([ABC])J\d", norm_mpn(mpn))
+        if case and str(land_ref).split(":")[-1].startswith(f"D_SM{case[1]}"):
+            return ""      # a TVS whose type names its case: SMAJ is the SMA of every maker, SMBJ the SMB, SMCJ the SMC
         if not ours:       # no maker on the line, and no one-maker listing filled one
             listed = [m.strip() for m in str(row.get("src_makers") or "").split(";") if m.strip()]
             if not row.get("src_several") or any(P.same_maker(theirs, m) and not P.other_makers(theirs, m)
@@ -4665,6 +4705,49 @@ class Run:
                 return False                                  # the BOM (or a source's text) names another case
         st["tried"].append(f"kicad: {sym_ref}'s land {land} is the case of onsemi code {code} and of "
                            f"{row.get('src_package_from') or 'the part search'}'s case for {mpn} ({row.get('src_package')})")
+        return True
+
+    def order_code_agrees(self, st, item, ln, row, kind, mpn, sym_ref, chain, how):
+        """MPN = a KiCad symbol's name + letters that order that very part (AP2112K-3.3TRG1), or the package KiCad draws it in
+        (SN65HVD230DR), by what each maker's ordering table says of them (order_codes). Its name needs no look then; what is
+        asked is what a part KiCad names in full is asked, and every line's own words (order_code_clash, on every run).
+        A symbol with no land of its own (LM358, 74HC595) takes the one the letters name, when its footprint filters accept
+        that or it is a gate's (KiCad's 74xx name only the DIP). A gate's pins are every maker's: there the letters may be
+        another maker's than the one's whose sheet KiCad drew from, nowhere else."""
+        from . import order_codes as OC
+        from .resolve import _filter_hit
+        lib, gate, wild = self.kicad(), sym_ref.split(":")[0] in LOGIC_LIBS, "x wildcards" in how
+        head, code = OC.split(mpn, how)
+        if not code or row.get("src_several") or wild and self._wild_other_pinout(lib, head, sym_ref, chain):
+            return False
+        props, land, theirs = K._props(chain or []), str(st.get("hint_fp") or "").split(":")[-1], st.get("sym_maker") or ""
+        named = next((m for m in (ln.get("manufacturer"), row.get("src_manufacturer")) if RC._filled(m)), "")
+        (maker, says), from_letters = OC.same_part(head, code) or ("", ""), ""
+        if says and maker and theirs and not OC.made_by(maker, theirs) and not OC.every_makers(head):
+            return False                           # (KiCad drew another maker's part of that name: Linear's LM329 for TI's)
+        if not says:
+            whose = OC.letters_of(norm_mpn(mpn), code)
+            maker = whose or (named if gate else "") or theirs
+            if wild or not gate and not P.same_maker(maker, theirs):
+                return False
+            if not land:
+                nums = [int(n) for n, _ in chain_pins(chain, sym_ref) if str(n).isdigit()]
+                land = from_letters = OC.land_of(maker, head, code, [n for n in lib.footprints if gate or _filter_hit(props.get("ki_fp_filters"), n)],
+                                                 max(nums, default=0))
+            if not OC.package_code(maker, head, code, land) or OC.anybodys(code) and not (
+                    whose or OC.made_by(maker, named) or cell_names_land(ln.get("footprint") or "", land, kind)):
+                return False                       # (a D or P with nothing of TI's round it: only when the line says TI, or that package)
+            st["hint_fp"], says = st["hint_fp"] or lib.footprint(land) or "", f"the package {land}"
+        listed = row.get("src_description") if norm_mpn(row.get("src_mpn") or "") == norm_mpn(mpn) else ""
+        st["order_code"] = {"symbol": sym_ref, "mpn": mpn, "code": code, "maker": maker, "land": from_letters, "facts": " ; ".join(filter(None, (
+            sym_ref.split(":")[0].replace("_", " "), props.get("Description"), props.get("ki_keywords"), mpn, head, says,
+            land.replace("_", " "), listed)))}
+        if any(order_code_clash(st, x, r) for x, r in ((ln, row), *(ln.get("other_lines") or ()))) and \
+                self.variant_agrees(st, item, ln, row, kind, mpn, sym_ref, chain):
+            del st["order_code"]                   # (its datasheet's own pin table names this part: nothing left to ask)
+            return True
+        st["tried"].append(f"kicad: {sym_ref} is {mpn} without '{code}', {maker + chr(39) + 's' if maker else 'the'} letters for "
+                           f"{says}: the same part, no look at its name")
         return True
 
     def variant_agrees(self, st, item, ln, row, kind, mpn, sym_ref, chain):
@@ -9339,12 +9422,13 @@ def built_from(st):
                                                  *((k, line.get(k)) for k in ("description", "manufacturer") if line)]}
 
 
-BUILD_REV = 8              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
+BUILD_REV = 9              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
 #                            4: EasyEDA asked last, so a part held on EasyEDA is built again from the other sources;
 #                            5: EasyEDA's land refused for a lead a held read lists, and asked after a batch read;
 #                            6: a choke or array has its own symbol file, not the one plain parts share;
 #                            7: a held part's saved state gets the datasheet read's summary for its Description;
-#                            8: curved, cut and slanted KiCad pads, copper round unplated holes and paste on plated ones, for Altium)
+#                            8: curved, cut and slanted KiCad pads, copper round unplated holes and paste on plated ones, for Altium;
+#                            9: a maker's ordering letters after KiCad's name read from its list, so such a part is no longer held)
 
 
 def _built_now(st, rules):
@@ -10199,6 +10283,9 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
                 st = r.resolve(it, ln, row, keeps[it["name"]])
             if (no := KL.earlier_no(state.get(it["name"]))) and not st.get("land_check"):   # (its look comes after the reads)
                 st["land_before"], noes[it["name"]] = no, state[it["name"]]
+            letters = (state.get(it["name"]) or {}).get("order_code") or {}
+            if not st.get("symbol") and letters.get("mpn") == _par(it).get("Manufacturer Part Number"):      # (KiCad out of reach: the released
+                st["order_code"] = letters                                       # part is still asked by them: change_gate._words_fit)
             st["key"], st["skipped"] = fpr, False
             LK.stamp_state(st, rec.take(it["name"]), rules)
             st["build_rev"], st["searched"] = BUILD_REV, _searched(row)
