@@ -1953,7 +1953,7 @@ def pdf_bars(job, pins):
     if not pins or job.get("data") is None:
         return pins
     from . import pdf_overline as PO, pin_text as PT
-    pages = PO.with_gaps(job.get("offset"))
+    pages = PO.with_gaps(job.get("offset"), job["data"])
     marked, _ = PO.mark([{"num": n, "name": s} for n, s in pins], PO.overlined(job["data"], pages),
                         PT.row_bars(job["data"], pins, pages))
     return [(p["num"], p["name"]) for p in marked]
@@ -2370,7 +2370,17 @@ def run(reader, job, res, model):
             out["uncompared"] = missing
         if unsure:
             out["unresolved"] = unsure
-        if (missing or unsure) and not standard_possible(job, res, first_pins, reader):
+        # a standard land needs no blank of the read's pads filled, but it is picked for the part and the package the read
+        # took: an entry that is more than such a blank ("not sure this drawing is of this part", "pitch: could be 0.65
+        # or 1.27") waits for a person whoever agrees (review 2026-12-23)
+        # so does a part with leads whose read gives no tip-to-tip span: two lands may differ in nothing else (NXP's
+        # SOT505-1 is 4.9 mm across, SOT505-2 4.0 mm, both 3 x 3 mm bodies at 0.65 mm: stress test 2026-12-23)
+        possible = status == "agreed" and not standard and standard_possible(job, res, first_pins, reader)
+        # (KiCad's plain DIP land is built where the text proves the DIP, and brings its pitch and span: dip_possible)
+        dip = possible and dip_possible(reader, job, res.get("spec") or {}, (res.get("symbol") or {}).get("pins") or [])
+        if [u for u in unsure if not DR.spare_blank(u, ("pitch", "lead_span") if dip else ())] or \
+                (missing or unsure) and not possible or \
+                possible and not dip and first.get("package_type") in SPANNED and first.get("lead_span") is None:
             out["status"] = status = "self-checked"
         if doubt and status in ("agreed", "self-checked"):   # (none when a table entry the BOM names agreed)
             out["status"], out["package_doubt"] = "self-checked", doubt
@@ -2455,13 +2465,18 @@ def uncompared(first, checks):
             and not (pads and f not in ("ep_length", "ep_width"))]     # (the land leaves the thermal pad to the package's)
 
 
+SPANNED = ("gullwing", "qfp")        # the lands that also stand on the span over the leads' tips
+
+
 def land_picked_alike(first, checks):
     """Did an agreeing source that is not the read itself give every size a standard land is picked by (stdparts.identify:
-    pin count, pitch, body, exposed pad)? The body always, the others where the read gives them. uncompared() asks only
+    pin count, pitch, body, exposed pad, and the span over the leads of a part that has leads)? The body and that span
+    always, the others where the read gives them. uncompared() asks only
     for what the read's own pads stand on: a SOIC-8's body is not among it, though a body misread picks the 5.3 mm land
     for the 3.9 mm one."""
     seen = {f for c in checks if c["status"] == "agreed" and not c.get("same_pages") and not _self(c) for f in c.get("compared") or ()}
-    return {"body_length", "body_width"} <= seen and \
+    always = {"body_length", "body_width"} | ({"lead_span"} if first.get("package_type") in SPANNED else set())
+    return always <= seen and \
         all(k in seen for k in ("pin_count", "pitch", "ep_length", "ep_width") if first.get(k) is not None)
 
 

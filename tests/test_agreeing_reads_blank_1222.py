@@ -64,3 +64,50 @@ def test_hold_and_a_disagreeing_read_still_hold():
     except CC.Held as e:
         cc = e.record
     assert cc["status"] == "disagreed" and not _released(cc), cc
+
+
+DOUBTS = ("not sure this drawing is of this part", "which of the two packages this part number has", "pitch: could be 0.65 or 1.27",
+          "package: the sheet draws D (SOIC-8) and DGK (VSSOP-8) and does not say which this part number has", "body_length",
+          "the drawing may be of the DW package", "body_width: the drawing gives 3.9 and 5.3 mm", "ep_length: not dimensioned",
+          "pin_count: the outline has 8 leads but the table lists 10", "lead form: gull-wing or flat, the side view is missing",
+          "terminal_length: 0.4 or 0.6", "lead_span", "terminal_width (the drawing may be another part's)", "pad_table: pin 1 not marked")
+
+
+def test_a_doubt_is_no_blank_and_holds_whoever_agrees():
+    """Review 2026-12-23: every one of these was released with a standard land, on two reads by your assistant and, before
+    that branch too, on a second read by another model."""
+    for note in DOUBTS:
+        cc = _cc(note=[note])
+        assert not cc.get("agreeing_reads") and not _released(cc), (note, cc)
+        old = CC._assistant
+        try:
+            with tempfile.TemporaryDirectory() as d:               # the second read is another model's
+                a = _soic()
+                a["package"]["unresolved"] = [note]
+                other = TC.read(d, TC.API(lambda k, m, body: a if k == "read" else _soic_check()), package=None)["sidecar"]["cross_check"]
+        finally:
+            CC._assistant = old
+        assert other["status"] == "self-checked" and other["unresolved"] == [note] and not _released(other), (note, other)
+
+
+def test_what_counts_as_a_blank():
+    from ecadlib import ds_route as DR
+    for u in ("terminal_length", "terminal_length (lead foot length L is not given in Table 9)", "drill (no hole size printed)",
+              "package.terminal_width", "land_diameter: not printed", "pad_table (no recommended land pattern printed)", "drill (finished hole not given; only lead diameter 1.2-1.3 mm)"):
+        assert DR.spare_blank(u), u
+    assert DR.spare_blank("pitch", ("pitch",)) and not DR.spare_blank("pitch: 2.54 or 1.27", ("pitch",))
+    for u in (*DOUBTS, "pins", "exposed_pad.length", "land pattern (outline is in a separate data sheet)", ""):
+        assert not DR.spare_blank(u), u
+
+
+def test_the_span_over_the_leads_is_never_left_open():
+    """MSOP-8 and SOT505-2 differ in nothing but that span (4.9 and 4.0 mm): blank in the first read, another in the second
+    or blank in both, the wider land was released (stress test 2026-12-23)."""
+    first = _soic()
+    first["package"]["lead_span"] = dict(first["package"]["lead_span"], min=None, nom=None, max=None)
+    without = _soic_check()
+    without["package"]["dims"] = [q for q in without["package"]["dims"] if q["name"] != "lead_span"]
+    for note in (["lead_span"], []):
+        for second in (_soic_check(), without):
+            cc = _cc(first=dict(first, package=dict(first["package"])), second=second, note=note)
+            assert not cc.get("agreeing_reads") and not _released(cc), (note, cc)
