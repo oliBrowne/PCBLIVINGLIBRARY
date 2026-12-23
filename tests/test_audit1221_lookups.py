@@ -153,8 +153,10 @@ def test_a_correction_in_the_bom_reaches_a_finished_part(tmp_path, monkeypatch):
     now = [(*first[0][:5], "CAP TANT 10UF 10V 1206", "", C12), (*first[1][:6], "CAP TANT 10UF 10V 1206", C12),
            (*first[2][:5], "FERRITE BEAD 600 OHM 0603", "", C06)]
     got = _run(tmp_path, monkeypatch, now)
-    for mpn in ("XC2", "XL3"):
-        assert (got[mpn].get("change") or {}).get("state") == "held", (mpn, got[mpn]["status"], got[mpn]["symbol"])
+    assert (got["XL3"].get("change") or {}).get("state") == "held", (got["XL3"]["status"], got["XL3"]["symbol"])
+    c2 = got["XC2"]                                          # only the part search says it: held for that, and kept as built,
+    assert c2["status"] == "held" and "'CAP TANT 10UF 10V 1206'" in str(c2["hold_reasons"]), c2["hold_reasons"]
+    assert c2["symbol"]["ref"] == "Capacitor" and not c2.get("change"), c2     # under the Library Ref its file holds
     c1 = got["XC1"]                                          # no land for a tantalum given as a chip: nothing is built, and
     assert c1["status"] == "held" and "the BOM line changed (CAP 10UF" in str(c1["hold_reasons"]), c1["hold_reasons"]
     back = _run(tmp_path, monkeypatch, [first[0], *now[1:]])["XC1"]           # the released part is not lost by it
