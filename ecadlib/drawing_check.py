@@ -453,16 +453,16 @@ def _spacing(row, ax, dims, width):
 
 
 def _slid(rows, ax, width):
-    """Do two opposite rows stand slid along each other? `_spacing` puts each row about its own middle, so it can't see it. Rows
-    with one middle don't. A row with a pin left out at one end has another: no printed number says which end, so it is not
-    proved here (the maker's own land can)."""
+    """Can the leads alone not say how two opposite rows stand along each other? `_spacing` puts each row about its own middle, so it
+    does not see one slid along the other: rows with one middle are not. Nor does it see WHICH pin is left out, and no printed
+    number says it: a row with a gap, or shorter than one of four and more, is not proved here (the maker's own land can)."""
     short, long_ = sorted((sorted(p["c"][ax] for p in r) for r in rows), key=len)
     room = max(min(p["s"][ax] for r in rows for p in r) / 2 + SIDE - (width[1] / 2 if width else 0), .02)
     if abs(short[0] + short[-1] - long_[0] - long_[-1]) / 4 > room:      # (half the slide: the part settles between)
         return True
-    step, gap = (min((b - a for a, b in zip(r, r[1:])), default=0) for r in (long_, short))
-    # 3 pads midway between 4 of the same pitch: a row one pin short, slid
-    return bool(gap) and abs(gap - step) <= SAME and round((long_[-1] - long_[0] - short[-1] + short[0]) / step) % 2 == 1
+    if 1 < len(short) < len(long_) and len(long_) > 3:                   # (a single pad there is the tab)
+        return True
+    return any(max(st) > 1.5 * min(st) for r in (long_, short) if (st := [b - a for a, b in zip(r, r[1:])]))
 
 
 def _leads(pads, dims, turned):
