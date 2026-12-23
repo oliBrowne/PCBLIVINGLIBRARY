@@ -15,9 +15,12 @@ holds the answer a perfect reader would give, in the Messages API shape the read
 So the gate measures the pipeline (reader checks, spec conversion, footprint generator, pad tables, symbol writer,
 librarian, scorer), not a model. A real model's accuracy is `eval run --record` / `--replay` with a key.
 
-Fails when (a) a family's pass rate drops more than --tol (default 0.01) below the baseline, or (b) a case that passes
-in the baseline now fails. New passes are reported; `--update` locks them in."""
-import argparse, copy, datetime, gzip, json, sys, tempfile, time
+Fails when (a) a family's pass rate drops more than --tol (default 0.01) below the baseline, (b) a case that passes
+in the baseline now fails, or (c) a case the baseline lists as held is now released (`ready`): its hold may be lost, and
+the pass rate cannot show that (code audit 2026-12-21: with every hold switched off the gate stayed green). If the
+release is meant, `--update` writes it into the baseline, one line per part, so that it shows in the pull request. New
+passes and parts that are now held are reported; `--update` locks them in."""
+import argparse, copy, gzip, json, sys, tempfile, time
 from pathlib import Path
 
 from .. import rules as RU
@@ -263,11 +266,40 @@ def baseline(rep):
     s = rep["summary"]
     return {"meta": {"set": rep["meta"]["set"], "set_version": rep["meta"]["set_version"], "sources": rep["meta"]["sources"],
                      "replay": f"ecadlib/eval/replay/{rep['meta']['set']}.json.gz (synthetic)",
-                     "updated": datetime.date.today().isoformat(),
                      "how": "python -m ecadlib eval gate --update; review the diff; commit"},
             "overall": {k: s["overall"][k] for k in ("cases", "pass", "rate")},
             "families": {k: {x: f[x] for x in ("cases", "pass", "rate")} for k, f in s["families"].items()},
-            "passing": sorted(c["id"] for c in rep["cases"] if c["pass"])}
+            "passing": sorted(c["id"] for c in rep["cases"] if c["pass"]),
+            "status": {c["id"]: c.get("status") or "" for c in rep["cases"]}}
+
+
+def dumps(base):
+    """The baseline as committed: one line per part under "status", sorted, an empty line after each. git joins two
+    changes only when an unchanged line stands between them, so two pull requests that release different parts merge
+    (and nothing in the file counts the released parts or says when it was written: both would clash)."""
+    head = json.dumps({k: v for k, v in base.items() if k != "status"}, indent=1, sort_keys=True)
+    rows = ",\n\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in sorted(base["status"].items()))
+    return f'{head[:-2]},\n "status": {{\n{rows}\n }}\n}}\n'
+
+
+def now_released(names, command, path, shown=20):
+    """What both checks (this one and the scoreboard) say when parts lost their hold: how many, which, what to do."""
+    n = len(names)
+    return (f"{n} part{'s' if n != 1 else ''} that a person had to check {'are' if n != 1 else 'is'} now released: "
+            + ", ".join(names[:shown]) + (f" and {n - shown} more" if n > shown else "")
+            + f". If that is intended run `python -m ecadlib eval {command} --update` and commit "
+            + f"ecadlib/eval/baselines/{Path(path).name}; if not, a hold was lost")
+
+
+NOW_HELD = ("now held, released in the baseline ({n}): {names}. Run `python -m ecadlib eval gate --update` and commit the "
+            "file, or nobody is told when that hold is lost again")
+
+
+def released_words(rep, base):
+    """"36 released, 295 held (baseline 36 and 295)": how many parts go out with no person's look, and how many wait."""
+    n = lambda st: (sum(v == "ready" for v in st), sum(v != "ready" for v in st))
+    a, b = n([c.get("status") for c in rep["cases"]]), n((base.get("status") or {}).values())
+    return f"{a[0]} released, {a[1]} held ({f'baseline {b[0]} and {b[1]}' if base.get('status') else 'no list in the baseline'})"
 
 
 def check(rep, base, tol=0.01, subset=False, allow_unverified=False):
@@ -321,21 +353,34 @@ def check(rep, base, tol=0.01, subset=False, allow_unverified=False):
             notes.append(line)
         elif i not in {p.split(":", 1)[0] for p in problems}:
             problems.append(line)
+    # the other half of the owner's rule: right, OR a person looks at it. Who is held is compared part by part with the
+    # committed list; a baseline without one (older than 2026-12-22) knows of no released part, so it is not a pass
+    had, status = base.get("status") or {}, {i: c.get("status") or "" for i, c in by.items()}
+    freed = [i for i in sorted(status) if status[i] == "ready" and had.get(i) != "ready"]
+    kept = [i for i in sorted(status) if status[i] != "ready" and had.get(i) == "ready"]
+    if freed:
+        problems.append(now_released([i if i in had or not had else f"{i} (new part)" for i in freed], "gate",
+                                     baseline_path(rep["meta"]["set"])))
+    problems += [f"{i}: in the baseline, missing from this run" for i in sorted(set(had) - set(status) - set(base["passing"]))
+                 if not subset]
     was = set(base["passing"])
     fixed =sorted(c["id"] for c in rep["cases"] if c["pass"] and c["id"] not in was)
     o, bo = rep["summary"]["overall"], base["overall"]
-    head = f"eval gate {rep['meta']['set']}: {o['pass']}/{o['cases']} pass (baseline {bo['pass']}/{bo['cases']}), " \
+    head = f"eval gate {rep['meta']['set']}: {released_words(rep, base)}; {o['pass']}/{o['cases']} pass (baseline {bo['pass']}/{bo['cases']}), " \
            f"{rep['meta']['wall_s']} s, network requests {rep['meta'].get('network_requests', '?')}"
     text = [head] + lines
+    if kept:
+        text.append(NOW_HELD.format(n=len(kept), names=", ".join(kept)))
     if fixed:
         text.append(f"newly passing ({len(fixed)}; `ecadlib eval gate --update` locks them in): " + ", ".join(fixed))
     text.append(f"built wrong {len(wrong)}, unverified {len(unv)}")
     if notes:
         text += [f"UNVERIFIED ({len(notes)}; allowed by --allow-unverified, not proved right):"] + [f"  {p}" for p in notes]
     text += ([f"FAIL ({len(problems)}):"] + [f"  {p}" for p in problems]) if problems else [
-        "OK: no family dropped, no passing case broke, nothing built wrong"
+        "OK: no family dropped, no passing case broke, no hold lost, nothing built wrong"
         + (", nothing unverified" if not unv else f"; {len(unv)} unverified part{'s' if len(unv) != 1 else ''} allowed")]
-    return {"ok": not problems, "problems": problems, "fixed": fixed, "built_wrong": sorted(wrong), "unverified": sorted(unv),
+    return {"ok": not problems, "problems": problems, "fixed": fixed, "newly_released": freed, "newly_held": kept,
+            "built_wrong": sorted(wrong), "unverified": sorted(unv),
             "unverified_allowed": bool(allow_unverified and unv), "text": "\n".join(text)}
 
 
@@ -369,9 +414,10 @@ def main(argv=None):
         rep = run(a.set, a.out, a.replay)
     if a.update or not bp.exists():
         bp.parent.mkdir(parents=True, exist_ok=True)
-        bp.write_text(json.dumps(baseline(rep), indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        new = baseline(rep)
+        bp.write_text(dumps(new), encoding="utf-8")
         o = rep["summary"]["overall"]
-        print(f"baseline written: {bp} ({o['pass']}/{o['cases']} pass, {time.time() - t0:.1f} s)")
+        print(f"baseline written: {bp} ({released_words(rep, new).split(' (')[0]}; {o['pass']}/{o['cases']} pass, {time.time() - t0:.1f} s)")
         return 0
     res = check(rep, json.loads(bp.read_text(encoding="utf-8")), a.tol, allow_unverified=a.allow_unverified)
     if a.json:
@@ -387,7 +433,7 @@ def print_result(rep, base, res, t=None):
     t = t or TM.Term()
     o, bo = rep["summary"]["overall"], base["overall"]
     t.write(t.bold(f"Accuracy gate {rep['meta']['set']}: " + ("passed" if res["ok"] else "FAILED")
-                   + f" - {o['pass']}/{o['cases']} parts right (baseline {bo['pass']}/{bo['cases']}), "
+                   + f" - {released_words(rep, base)}; {o['pass']}/{o['cases']} parts right (baseline {bo['pass']}/{bo['cases']}), "
                    f"built wrong {len(res.get('built_wrong') or [])}, unverified {len(res.get('unverified') or [])}, "
                    f"{rep['meta']['wall_s']} s"))
     rows = []
@@ -400,7 +446,11 @@ def print_result(rep, base, res, t=None):
                      f"{f['pass']}/{f['cases']}", f"{100 * (f['rate'] or 0):.1f} %", t.dim(f"baseline {100 * (b['rate'] or 0):.1f} %")])
     if not t.quiet:
         t.table(rows, right=(2, 3))
+    if R.names_line(rep["summary"]):
+        t.write("  " + R.names_line(rep["summary"]))
     t.detail(f"  network requests (all refused, as they should be): {rep['meta'].get('network_requests', '?')}")
+    if res["newly_held"]:
+        t.write("  " + NOW_HELD.format(n=len(res["newly_held"]), names=", ".join(res["newly_held"])))
     if res["fixed"]:
         t.write(f"  newly passing ({len(res['fixed'])}): " + ", ".join(res["fixed"]))
     for p in res["problems"]:

@@ -43,7 +43,6 @@ from .fsutil import report_file
 TOL = {"position": 0.001, "size": 0.001, "drill": 0.001, "margin": 0.001, "rotation": 0.01, "corner": 1.0,
        "courtyard": 0.005, "window": 0.002, "outline": 0.005, "coverage": 0.5,
        "text": 0.01}
-MODES = ("hold", "warn", "off")
 
 
 # ---------------------------------------------------------------- units and conventions (the one place)
@@ -1434,21 +1433,6 @@ def survey(quick=False, log=None, work=None, kicad_dir=None):
 
 
 # ---------------------------------------------------------------- CLI
-def _print(rep, out):
-    c = rep["counts"]
-    for p in rep["parts"]:
-        print(f"  {p['result']:<9} {p['part']:<28} {', '.join(p['checked']) or p.get('why', '')}", file=out)
-        for d in p["diffs"]:
-            print(f"      {'MISMATCH' if d['level'] == 'error' else 'approx'}  {d['msg']}", file=out)
-    for d in rep["database"]:
-        print(f"  database  {d['msg']}", file=out)
-    print(f"{c['match']} match, {c['mismatch']} mismatch, {c['skipped']} skipped"
-          + (f"; database rows {rep['database_rows']['kicad']} KiCad / {rep['database_rows']['altium']} Altium, "
-             f"{c['database_errors']} differences" if rep.get("database_rows") else ""), file=out)
-    if rep.get("nothing_compared"):
-        print(nothing_compared_text(rep), file=out)
-
-
 def print_result(rep, stem, plan, t=None, kicad=None, name=None, altium=None, rules=None, include_held=False):
     """Terminal view: a row per part (KiCad and Altium match / differ, with the first difference in plain words;
     -v: what was compared and every difference), database rows, then the summary."""

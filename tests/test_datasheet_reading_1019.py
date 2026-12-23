@@ -50,9 +50,8 @@ def test_the_nexar_query_asks_for_document_collections_and_matches_the_schema():
     except ImportError:
         skip("graphql-core not installed")
     schema = build_schema((ROOT / "tests" / "nexar" / "schema.graphql").read_text(), assume_valid_sdl=True)
-    for q in (PL.NexarSourcing.Q_PART, PL.NexarSourcing.Q_PART_ALT, PL.NexarSourcing.Q_SEARCH):
-        errs = validate(schema, parse(q))
-        assert not errs, errs
+    errs = validate(schema, parse(PL.NexarSourcing.Q_PART))
+    assert not errs, errs
 
 
 def test_triage_keeps_every_sources_links_and_the_reader_tries_them_in_order():

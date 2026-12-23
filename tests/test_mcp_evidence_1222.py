@@ -127,7 +127,10 @@ def test_which_links_of_that_bom_are_trusted():
     where = dict(D.datasheet_urls(it, ln, {}, {}))
     assert where[ELSEWHERE] == DA.BOM_LINK, where
     assert list(where)[-1] == ELSEWHERE and len(where) > 1, where      # the maker's own address is tried first
-    assert dict(D.datasheet_urls(it, ln, {"src": "digikey", "src_datasheet": ELSEWHERE}, {}))[ELSEWHERE] == "BOM"
+    assert dict(D.datasheet_urls(it, ln, {"src": "digikey", "src_datasheet": ELSEWHERE}, {}))[ELSEWHERE] == "digikey datasheet link"
+    marked = dict(ln, datasheet_from=DA.BOM_LINK)      # (each line of such a BOM as read_bom gives it: bom_triage.not_the_persons)
+    assert dict(D.datasheet_urls(it, marked, {}, {}))[ELSEWHERE] == DA.BOM_LINK and not D.own_link(DA.BOM_LINK)
+    assert dict(D.datasheet_urls(it, marked, {"src": "digikey", "src_datasheet": ELSEWHERE}, {}))[ELSEWHERE] == "digikey datasheet link"
     assert dict(D.datasheet_urls({}, ln, {}, {}))[ELSEWHERE] == "BOM"
     prov = lambda url, **k: {"where": DA.BOM_LINK, "url": url, "final_url": url, **k}
     assert DA.bom_link(prov(ELSEWHERE), "Texas Instruments") and DA.bom_link(prov(MAKER), "Murata")
@@ -449,3 +452,29 @@ def test_a_table_ecadlib_exported_is_not_the_persons_bom_when_the_assistant_runs
     assert _item(ws, bom).get("bom_from") == "assistant"
     ws.librarian_run(bom, ai=False)                                    # the person runs it on the page
     assert _item(ws, bom).get("bom_from") is None
+
+
+@lite
+def test_a_persons_bom_in_their_own_folder_of_the_workspace_stays_theirs(tmp_path):
+    """Review 6 (A, F1): every sub-folder but uploads/ counted as ecadlib's own, so <workspace>/hardware/board.csv, the
+    person's own BOM, was held for "the BOM your assistant uploaded" when their assistant ran it."""
+    ws = _ws(tmp_path, [ELSEWHERE])
+    for own in ("hardware", "boms/rev B"):
+        f = ws.root / own / "board.csv"
+        f.parent.mkdir(parents=True)
+        f.write_text(_bom(ELSEWHERE))
+        with CF.over_mcp("librarian_run"):
+            assert not DA.assistant_bom(f, ws.root), own
+        _rpc(ws, [("librarian_run", {"bom": ws.rel(f)})])
+        assert _item(ws, ws.rel(f)).get("bom_from") is None, own
+
+
+@lite
+def test_an_assistants_upload_renamed_or_saved_again_in_its_folder_is_still_the_assistants(tmp_path):
+    """Review 6 (A, F4): the mark stays with the old name (board.csv opened in Excel and saved as "board rev B.csv"), so the
+    assistant's link was the person's: the part was released, nobody asked."""
+    ws = _ws(tmp_path, [ELSEWHERE])
+    f = ws.root / _upload(ws, _bom(ELSEWHERE))
+    f.with_name("board rev B.csv").write_bytes(f.read_bytes())
+    it = _read(ws, ws.rel(f.with_name("board rev B.csv")))
+    assert it["status"] == "held" and it["bom_from"] == "assistant" and any(DA.LINK_LINE in r for r in it["hold_reasons"]), it

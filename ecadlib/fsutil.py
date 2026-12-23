@@ -59,6 +59,16 @@ def portable_stem(stem):
     return stem[:i] + "_" + stem[i:] if stem[:i].rstrip(" ").upper() in DEVICE_NAMES else stem
 
 
+def short_stem(stem, most=200):
+    """A name ecadlib makes a folder's or a report's name from, at most `most` bytes long (a file name holds 255, and
+    ecadlib puts words around it): a longer one is cut and ends in a hash of the whole, so two long names stay two."""
+    raw = os.fsencode(str(stem))
+    if len(raw) <= most:
+        return str(stem)
+    import hashlib
+    return raw[:most - 9].decode("utf-8", "ignore") + "_" + hashlib.sha1(raw).hexdigest()[:8]
+
+
 def plain_stem(name):
     """A part / package name -> the stem of the datasheet answer files (datasheet.write, read back by fp-edit and the
     web UI): letters, digits and _.+- only, never a Windows device name ('COM1' -> 'COM1_')."""
@@ -87,6 +97,17 @@ def replace(src, dst):
             time.sleep(delay)
 
 
+def unlink(path):
+    """Path.unlink(), retried on Windows while another process or thread reads the file."""
+    for delay in DELAYS + (None,):
+        try:
+            return Path(path).unlink()
+        except PermissionError:
+            if not RETRY or delay is None:
+                raise
+            time.sleep(delay)
+
+
 def _tmp_for(path):
     """The temp file next to `path`: .NAME.<pid>.<thread>.tmp, with a long NAME cut (and a hash of the whole name
     added) so the temp name stays within the 255 characters a file system allows when the target's own name does."""
@@ -99,10 +120,12 @@ def _tmp_for(path):
 
 
 def require_file(path):
-    """FileNotFoundError (the CLI says "file not found: <path>") unless `path` is a file: a command checks its plan.json
-    first, so a mistyped path leaves no lock, cache or output folder behind."""
+    """FileNotFoundError (the CLI says "file not found: <path>"), or IsADirectoryError for a folder, unless `path` is a
+    file: a command checks its plan.json first, so a mistyped path leaves no lock, cache or output folder behind."""
     if not Path(path).is_file():
         import errno
+        if Path(path).is_dir():
+            raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
 
 

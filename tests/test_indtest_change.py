@@ -177,8 +177,9 @@ def test_t097_review_names_part_show_for_a_change_hold():
     e = M.explain(why)
     assert e["code"] == "change.held" and "part approve" in e["fix"] and "release anyway" not in e["fix"].split("(")[0], e
     cmds = RV.fix_commands("lib/plan.json", {"name": "RES-0402-10k", "hold_reasons": [why]}, [])
-    assert cmds == ["ecadlib part show lib/plan.json RES-0402-10k"], cmds
-    assert RV.fix_commands("p.json", {"name": "X", "hold_reasons": ["verify: check it"]}, []) == ["ecadlib release-check p.json --allow X"]
+    assert cmds == [("to see the change", "ecadlib part show lib/plan.json RES-0402-10k")], cmds
+    assert RV.fix_commands("p.json", {"name": "X", "hold_reasons": ["verify: check it"]}, []) == [
+        ("if it is right", 'ecadlib release-check p.json --allow X --reason "checked by hand"')]
 
 
 # ------------------------------------------------------------------ T098: the table said "ready" for parts waiting for sign-off

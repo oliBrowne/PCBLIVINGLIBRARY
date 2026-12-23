@@ -16,10 +16,10 @@ folders.
   Codex            [mcp_servers.ecadlib] in ~/.codex/config.toml (or $CODEX_HOME), merged as text: the person's other
                    tables, keys and comments stay as they are, and the result is read back with tomllib and compared
                    before anything is written (tomllib cannot write TOML)"""
-import hashlib, json, os, re, shutil, subprocess, sys
+import hashlib, json, os, re, subprocess, sys
 from pathlib import Path
 
-from . import progpath as PP
+from .progpath import find              # on PATH only: Windows (and shutil.which) looks in the current folder first
 
 CLIENTS = ("claude_desktop", "claude_code", "codex")
 LABELS = {"claude_desktop": "Claude Desktop", "claude_code": "Claude Code", "codex": "Codex"}
@@ -321,7 +321,7 @@ def _plan(client, ws_root):
     res = {"client": client, "label": label, "command": cmd, "command_text": _cmdline(cmd), "backup": None,
            "can_write": True, "why": "", "changed": True}
     if client == "claude_code":
-        cli = PP.find("claude")               # PATH only: the page may run in someone else's project folder
+        cli = find("claude")
         cur = _claude_code_entry()
         same = bool(cur) and cur.get("command") == cmd[0] and list(cur.get("args") or []) == cmd[1:]
         add = ["claude", "mcp", "add", "--scope", "user", NAME, "--"] + cmd
@@ -356,7 +356,7 @@ def _plan(client, ws_root):
         missing = "Claude Desktop's settings folder was not found: install Claude Desktop, open it once, then " \
                   "press this again (or install the ecadlib .mcpb extension)"
     else:
-        found = path.parent.is_dir() or bool(shutil.which("codex"))
+        found = path.parent.is_dir() or bool(find("codex"))
         new, snippet = merge_codex(text, cmd)
         keeps = "your other settings, tables and comments stay as they are"
         steps = ["Start Codex again: /mcp lists ecadlib",

@@ -15,7 +15,7 @@ Where it comes from, later wins: CONSERVATIVE (an unknown model: small, text onl
 the built-in table below (best knowledge as of 2026-10; names matched without a vendor prefix such as
 "openai/" or "anthropic/") -> what the endpoint reports (detect(): /models on OpenRouter, vLLM, LM Studio;
 /api/show on Ollama) -> [ai.profiles."<model>"] in ecadlib.toml (always wins)."""
-import json, re
+import re
 
 TIERS = ("frontier", "mid", "small")
 FIELDS = {"tier": str, "pdf": bool, "vision": bool, "json_schema": bool, "context": int, "max_tokens_param": str,
@@ -47,7 +47,7 @@ BUILTIN = [
                         max_tokens_param="max_completion_tokens")),
     (r"gpt-4\.1-nano.*|gpt-4o-mini.*", dict(tier="small", pdf=True, vision=True, json_schema=True, context=128_000)),
     (r"gpt-4\.1.*|gpt-4o.*", dict(tier="mid", pdf=True, vision=True, json_schema=True, context=128_000)),
-    (r"gemini-[\d.]+-(pro|argon).*", dict(tier="frontier", pdf=False, vision=True, json_schema=True, context=1_000_000)),
+    (r"gemini-[\d.]+-(pro|argon|carbon).*", dict(tier="frontier", pdf=False, vision=True, json_schema=True, context=1_000_000)),
     (r"gemini-[\d.]+-flash-lite.*", dict(tier="small", pdf=False, vision=True, json_schema=True, context=1_000_000)),
     (r"gemini-.*flash.*", dict(tier="mid", pdf=False, vision=True, json_schema=True, context=1_000_000)),
     (r"deepseek-(chat|reasoner|v3.*|r1)", dict(tier="mid", pdf=False, vision=False, json_schema=False, context=64_000)),
@@ -55,16 +55,19 @@ BUILTIN = [
     (r"deepseek-v4.*", dict(tier="mid", pdf=False, vision=False, json_schema=False, context=64_000)),
 ]
 # List prices, $ per million tokens (input, output), standard tier, prompts up to 200K, for models called directly
-# (not through OpenRouter, whose /models reports its own). Checked 2026-10-16 against benchlm.ai and promptunit.ai
-# (third-party price trackers); vendors change these, so [ai.profiles."<model>"] price_in / price_out wins.
-# Claude's prices are datasheet.PRICES. Known changes: gemini-4-argon $4/$20 from 2026-12-01, gemini-3.8-flash
-# $1.50/$7.50 from 2027-01-01; DeepSeek bills half these rates off-peak.
+# (not through OpenRouter, whose /models reports its own). Checked 2026-12-21: OpenAI's gpt-6 names against its own
+# price page, Gemini against ai.google.dev and morphllm.com; the older names 2026-10-16 against benchlm.ai and
+# promptunit.ai. Vendors change these, so [ai.profiles."<model>"] price_in / price_out wins. Claude's prices are
+# datasheet.PRICES. gemini-3.8-flash and 3.6-flash cost half of this until 2026-12-31 (a cap must not count too
+# little); DeepSeek bills half these rates off-peak.
 PRICES = {
-    "gpt-6-astra": (10.0, 50.0), "gpt-6.1-sol": (2.0, 10.0), "gpt-6-sol": (2.0, 10.0), "gpt-6-luna": (0.10, 0.50),
+    "gpt-6.3-astra": (8.0, 40.0), "gpt-6-astra": (10.0, 50.0), "gpt-6.2-sol": (2.0, 10.0), "gpt-6.1-sol": (2.0, 10.0),
+    "gpt-6-sol": (2.0, 10.0), "gpt-6.1-terra": (1.0, 5.0), "gpt-6-luna": (0.10, 0.50),
     "gpt-5.6-terra": (2.0, 12.0), "gpt-5.6-luna": (0.20, 1.20), "gpt-5.5": (5.0, 30.0), "gpt-5.4": (2.50, 15.0),
     "gpt-5.4-mini": (0.75, 4.50), "gpt-5.4-nano": (0.20, 1.25), "gpt-5.2": (1.75, 14.0), "gpt-5.1": (1.25, 10.0),
     "gpt-5": (1.25, 10.0), "gpt-5-mini": (0.25, 2.0), "gpt-5-nano": (0.05, 0.40),
-    "gemini-4-argon": (2.0, 10.0), "gemini-3.1-pro-preview": (2.0, 12.0), "gemini-3.8-flash": (0.75, 3.75),
+    "gemini-4-carbon": (4.0, 20.0), "gemini-4-argon": (4.0, 20.0), "gemini-3.1-pro-preview": (2.0, 12.0),
+    "gemini-3.8-flash": (1.50, 7.50), "gemini-3.6-flash": (1.50, 7.50), "gemini-3.5-flash-lite": (0.30, 2.50),
     "gemini-3.5-flash": (1.50, 9.0), "gemini-3-flash-preview": (0.50, 3.0), "gemini-3.1-flash-lite": (0.25, 1.50),
     "gemini-2.5-pro": (1.25, 10.0), "gemini-2.5-flash": (0.30, 2.50), "gemini-2.5-flash-lite": (0.10, 0.40),
     "deepseek-v4-pro": (1.32, 3.96), "deepseek-flash": (0.30, 1.20)}
@@ -265,7 +268,3 @@ def resolve(ep, rules=None, key=None, get=None, post=None):
 def describe(p):
     caps = [c for c in ("pdf", "vision", "json_schema") if p.get(c)]
     return f"{p['tier']} tier; {', '.join(caps) or 'text only'}; context {p['context']:,} tokens ({p['source']})"
-
-
-def dumps(p):
-    return json.dumps(p, sort_keys=True)

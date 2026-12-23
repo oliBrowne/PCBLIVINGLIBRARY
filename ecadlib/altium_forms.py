@@ -16,7 +16,7 @@ allow (Altium-Designer-addons OpenLib calls its libUtils unit the same way).
 
 Event handlers are named in the .dfm (OnClick = PrimaryClick): DelphiScript cannot assign one to a control in code
 (Altium-Designer-addons ReturnViaCheck.pas: "CheckBox.OnClick := ... throws error")."""
-from . import __version__, altium_native as AN
+from . import altium_native as AN
 
 DIALOG_UNIT, DIALOG_FORM = "ecadlib_dialog.pas", "ecadlib_dialog.dfm"
 ROWS = 7

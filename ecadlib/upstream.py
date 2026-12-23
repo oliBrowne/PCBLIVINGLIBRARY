@@ -15,7 +15,7 @@ check-a365 lists the workspace library and compares it with a plan.json: missing
 description, folder, symbol and footprint names, and with --state the component revision and the symbol/footprint
 GUIDs seen last time (Nexar exposes no symbol/footprint revision, so a GUID change is the closest signal).
 Reports: <out>.md and <out>.csv. Exit codes: 0 no changes, 1 changes found, 2 error. GITLAB_TOKEN is optional."""
-import argparse, csv, hashlib, json, os, re, sys
+import argparse, hashlib, json, os, re, sys
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -23,7 +23,7 @@ from urllib.parse import quote
 from . import __version__, kicad_import as K, sexpr
 from . import sheetsafe as SS
 from .httpcache import CachedHTTP, Response
-from . import userconfig as UC
+from . import keyhosts as KH, userconfig as UC
 
 RAW = re.compile(r"https://gitlab\.com/kicad/libraries/([^/]+)/-/raw/([^/]+)/(.+)$")
 API = "https://gitlab.com/api/v4/projects/kicad%2Flibraries%2F{repo}/repository"
@@ -259,11 +259,12 @@ class GitLab:
         self.h = {"PRIVATE-TOKEN": token} if token else {}
 
     def _req(self, method, url, params=None):
-        r = self.s.request(method, url, params=params, headers=self.h, timeout=60)
+        kw = dict(params=params, headers=self.h, timeout=60)
+        r = KH.send(self.s.request, method, url, **kw) if self.h else self.s.request(method, url, **kw)
         if r.status_code == 404:
             return None
         if not 200 <= r.status_code < 300:
-            raise IOError(f"GitLab {method} {url}: HTTP {r.status_code}")
+            raise IOError(f"GitLab {method} {url}: {KH.redirected(r) or f'HTTP {r.status_code}'}")
         return r
 
     def _file(self, repo, path):

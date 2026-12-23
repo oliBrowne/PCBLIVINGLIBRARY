@@ -13,6 +13,8 @@ On this page:
 
 Tests: `python3 -m tests.test_ui` covers the workspace, web server, MCP server and CLI. `python3 -m tests.test_offline` covers the core modules. `python3 -m tests.test_footprints` checks generated footprints by part type against KiCad's library and the KLC rules.
 
+Holds: `tests/test_hold_matrix.py` has a row for each hold code (`ecadlib/messages.py`, `ecadlib/holds.py`), or a line that says why it has none: a good part, which is released, and the same part with one thing wrong, which is held for that reason. `tests/test_hold_lifts.py` runs the checks that lift a hold, with a right and a wrong input each. A new hold needs a row (the test fails until it has one or says why not); the top of the file shows how to write it.
+
 Requirements: Python 3.10 or later (tested on 3.11 and 3.13) with `requests`, `pandas`, `openpyxl`, `jsonschema`, `olefile`, `xlrd`, `pypdf` and `pypdfium2` (and `tomli` on Python 3.10), which pip installs. `pypdf` and `pillow` are optional extras. `easyeda2kicad` was installed only so its source could be read for the endpoints; nothing imports it at runtime.
 
 ```
@@ -192,10 +194,29 @@ python -m ecadlib eval golden --update [--group specs]   # deliberate change: re
 replays REAL recorded reads (your assistant's, the 12 December 30-part BOM, `ecadlib/eval/realparts/e2e-1212/`: the
 BOM, every recorded answer with its pages, each PDF's link and SHA-256; no PDF) offline in two passes (as shipped, and
 the first read alone with the cross-check off), scores every part against KiCad's library (`truth.json`, pinned
-commits; unverified truth where KiCad has none) and fails only when a part released and right in
-`ecadlib/eval/baselines/realparts-e2e-1212.json` is now wrong or a part is newly released and wrong. About 6 s.
+commits; unverified truth where KiCad has none) and fails when a part released and right in
+`ecadlib/eval/baselines/realparts-e2e-1212.json` is now wrong, a part is newly released and wrong, or a part that was
+not released there now is (see "Who is released" below). About 12 s.
 `--pdfs DIR` / `--fetch-pdfs` give it the PDFs (matched by SHA-256; report only, minutes). Results:
 [docs/benchmark.md](benchmark.md#real-part-scoreboard-every-pr-offline-free).
+
+**Who is released.** Both baselines list, part by part, whether it is released or held, and both checks fail when a
+part that was held is now released, right or not: a lost hold raises no pass rate and no "wrong" count, it only makes
+more parts go out with no person's look. If your change means it, run `python -m ecadlib eval gate --update` or
+`python -m ecadlib eval scoreboard --update` and commit the file: the parts are then lines of the pull request that
+somebody reads. Neither list counts the released parts or says when it was written, so two pull requests that release
+different parts merge. A part or a bait of a baseline that a run does not have fails the check. A part
+that is now held passes and is listed; run `--update` for it too, or nobody is told when that hold is lost again.
+
+**Baits** (`ecadlib/eval/bait.py`). The parts of both checks are read right, so with every hold switched off they would
+still pass. The scoreboard therefore also builds 22 made-up parts that are wrong on purpose (a recorded read taken for
+a made-up part number and changed, or a BOM line that contradicts itself), one for each of the main rules that hold a
+part. They are not all the rules: `tests/test_hold_matrix.py` has a row for each reason that can hold a part (or says
+why there is none yet), and only that test sees the others go. The scoreboard's first line says `bait held 22 of 22`; it
+fails when one is released or is held for something else than what is wrong with it, and `--update` does not change that.
+A new hold rule gets its row in the matrix and, when only it stands between a wrong part and the library, its bait: a
+function of a few lines that makes the wrong part and, with `wrong=False`, its right twin, which a test asks to be
+released. Nothing in a bait may say something wrong about a real part.
 
 **Gate** (CI job `accuracy-gate`, and a test in every run of the suite): `eval run` on all 331 cases with sources `standard,datasheet`,
 no network (every request refused and counted) and no keys, the datasheet step answered from the committed replay pack
@@ -208,9 +229,10 @@ pins), so `[datasheet] cross_check = "auto"` runs as shipped (of the 263 reads, 
 compare pin count and pins only and stay "unchecked", 71 are "self-checked" and 23 "skipped": no other source agrees with any, so all 263 are held for a person, 295 of the 331 cases in all; a held part is scored like a released one). So the gate measures the pipeline (reader checks, spec conversion, generators, pad tables, symbol writer,
 librarian, scorer), not a model: the footprint is right when the reader's answer is right. How often ecadlib reads a
 real datasheet correctly is the live benchmark, [docs/benchmark.md](benchmark.md). The gate fails when a family's pass rate drops more than `--tol` (default 0.01) below the
-baseline or when any case that passes in the baseline fails; new passes are listed (`--update` locks them in).
+baseline, when any case that passes in the baseline fails, or when a case held in the baseline is now released; new
+passes are listed (`--update` locks them in). Its first line says how many of the 331 are released and how many held.
 Committed baseline: 328/331 (bga 25/25, chip 36/36, connector 33/35, diode 25/25, power 15/15, qfn 39/40, qfp 25/25,
-soic 30/30, sot 40/40, tht 30/30, tssop 30/30), 20-22 s here. The three failures: footprint_adv's pad-table checks reject
+soic 30/30, sot 40/40, tht 30/30, tssop 30/30), about 45 s. The three failures: footprint_adv's pad-table checks reject
 two Neutrik jacks (no pad 1: pads `G`, `S`, `T`, and `1+`, `1-`) and one `_ThermalVias` package in whose copied
 reference pads of two numbers overlap. (Two TO
 cans failed before `sexpr.courtyard_bbox` counted arc-drawn courtyards; the set's three affected references were

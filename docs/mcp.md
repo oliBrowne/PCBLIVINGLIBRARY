@@ -21,8 +21,9 @@ the installer chose).
   AI assistant", press **Add to Claude Desktop**, **Add to Claude Code** or **Add to Codex**. The page first shows
   what it would add and to which file; nothing is written until you press **Write it** and say yes. The file as it
   was is kept next to it (`<name>.ecadlib-bak`), and your other servers, settings and comments stay as they are. The
-  entry runs this ecadlib's own Python (or `ecadlib.exe` in the Windows app) on the setup page's workspace and
-  library folders, so nothing needs to be on PATH.
+  entry starts the installed `ecadlib` command by its full path (`ecadlib.exe` in the Windows app) on the setup page's
+  workspace and library folders, so nothing needs to be on PATH, and it runs no Python file lying in the folder the
+  assistant was opened in. An entry ecadlib 0.4.2 or older wrote (`python -m ecadlib mcp`, without `-P`) can: press the button once more.
   - Claude Desktop: adds `mcpServers.ecadlib` to `claude_desktop_config.json`. Quit Claude Desktop fully and start
     it again.
   - Claude Code: runs `claude mcp add --scope user ecadlib -- ...` when the `claude` command is on PATH; otherwise
@@ -254,7 +255,8 @@ print(answer.output_text)
 ```
 
 A remote client cannot see your files, so it sends the BOM with `upload_bom` (the CSV text, or an `.xlsx` as base64)
-and uses the path that comes back.
+and uses the path that comes back. A datasheet link in a BOM sent that way may only point to a public site: one into
+your own network is not followed, because nobody at your computer chose it. For such links, open the BOM in ecadlib yourself.
 
 Grok inside a desktop agent (Cursor, Cline, the Grok CLI and others that let you pick the model) uses stdio instead:
 add ecadlib the same way as for Claude Desktop.

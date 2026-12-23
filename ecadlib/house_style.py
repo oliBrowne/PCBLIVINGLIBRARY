@@ -553,7 +553,7 @@ def _sender(inf):
 
 def _parse(msg, schema):
     from .llm import rails as R
-    if (msg or {}).get("stop_reason") in ("refusal", "max_tokens"):
+    if R.unread(msg):
         return None, [], f"the answer stopped early ({msg['stop_reason']})"
     try:
         return R.repair(R.text_of(msg), schema)
@@ -579,9 +579,10 @@ def ask(rules, system, user, schema, model=None, send=None, max_tokens=8000):
     val, fixes, err = _parse(msg, schema)
     if err and ep["feedback_retry"]:
         b2 = copy.deepcopy(body)
-        b2["messages"] += [{"role": "assistant", "content": [{"type": "text", "text": R.text_of(msg) or "(no answer)"}]},
-                           {"role": "user", "content": [{"type": "text", "text": f"That answer does not fit: {err}. "
-                                                                                 "Send the corrected JSON object only."}]}]
+        if R.unread(msg) != R.NO_FORM:                # (that one is no answer to correct: asked again as it was)
+            fix = f"That answer does not fit: {err}. Send the corrected JSON object only."
+            b2["messages"] += [{"role": "assistant", "content": [{"type": "text", "text": R.text_of(msg) or "(no answer)"}]},
+                               {"role": "user", "content": [{"type": "text", "text": fix}]}]
         msg2 = send(b2)
         val, fixes, err = _parse(msg2, schema)
         msg = {**msg2, "usage": R.add_usage((msg or {}).get("usage"), (msg2 or {}).get("usage"))}
@@ -1025,6 +1026,7 @@ def _run(a, rules, pf, send):
         if a.json:
             print(json.dumps(res, indent=1, ensure_ascii=False))
             return 0
+        from .cliutil import shell_word
         n_bad = sum(bool(v) for v in res.values())
         for name, fs in res.items():
             if fs:
@@ -1033,7 +1035,7 @@ def _run(a, rules, pf, send):
                     print(f"  {f['field']:<28} {_clip(f['now'], 40)!r:<44} -> {_clip(f['want'], 40)!r}"
                           f"{'' if f['fix'] else '  (by hand)'}\n  {'':<28} {f['by']}")
         print(f"{len(res) - n_bad} of {len(res)} parts match your house style"
-              + (f"; `ecadlib style apply {plan_f}` fixes what code can" if n_bad else ""))
+              + (f"; `ecadlib style apply {shell_word(plan_f)}` fixes what code can" if n_bad else ""))
         return 0
     work = copy.deepcopy(items)
     done = adapt_items(work, old, rules, only)

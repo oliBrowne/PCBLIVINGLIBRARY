@@ -291,14 +291,14 @@ def test_cli4_a_plugin_source_hit_is_not_called_easyeda():
 def test_cli5_cli6_keys_mistakes_are_user_errors_and_a_damaged_file_is_kept(tmp_path, monkeypatch):
     from ecadlib import userconfig as UC
     monkeypatch.setenv("ECADLIB_HOME", str(tmp_path / "cfg"))
-    code, _, err = _quiet_run(UC.main, ["set", "FOO"], inp=lambda prompt: "")
+    code, _, err = _quiet_run(UC.main, ["set", "FOO", "--own-name"], inp=lambda prompt: "")
     assert code == 2 and "the key is empty" in err and "internal error" not in err, err
     code, _, err = _quiet_run(UC.main, ["set", "bad name"], inp=lambda prompt: "x")
     assert code == 2 and "not an environment variable name" in err, err
 
     def eof(prompt):
         raise EOFError()
-    code, _, err = _quiet_run(UC.main, ["set", "FOO"], inp=eof)
+    code, _, err = _quiet_run(UC.main, ["set", "FOO", "--own-name"], inp=eof)
     assert code == 2 and "no input" in err, err
     UC.set_key("ANTHROPIC_API_KEY", "sk-one")
     UC.set_key("NEXAR_TOKEN", "tok-two")
@@ -391,7 +391,7 @@ def test_cli11_web3_a_damaged_plan_is_named_by_migrate_doctor_and_status(tmp_pat
     code, _, _ = _quiet_run(MG.main, [str(tmp_path), "--check"])
     assert code == 1
     s = WS.status(tmp_path)
-    assert s["problems"] == ["librarian/b/plan.json: unreadable (JSONDecodeError)"], s["problems"]
+    assert s["problems"] == ["librarian/b/plan.json: unreadable (cut short or damaged)"], s["problems"]
 
 
 @lite

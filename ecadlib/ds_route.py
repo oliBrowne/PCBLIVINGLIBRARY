@@ -15,7 +15,7 @@ Used by datasheet.Reader (and so by the librarian, `ecadlib datasheet batch` and
 * usage_usd / Ledger: USD per attempt from the API usage block (or an estimate), appended to
   <out>/datasheet/cost.jsonl; summarize() feeds the librarian review, `ecadlib status` and the estimate.
 
-Prices: datasheet.PRICES (from the claude-api skill's model table, cached 2026-10-06), plus the cache-read prices
+Prices: datasheet.PRICES (from the claude-api skill's model table, cached 2026-12-10), plus the cache-read prices
 and the Haiku 5.5 long-prompt tier listed here."""
 import argparse, copy, datetime, io, json, math, re, sys
 from pathlib import Path
@@ -23,10 +23,10 @@ from pathlib import Path
 from .holds import HARD, NO_EP, TOO_FAR, code_of
 
 # Cache reads where the model table gives a price that is not 0.1x input; Haiku 5.5 is dearer above 100K prompt tokens.
-CACHE_READ = {"claude-opus-5-5": 0.20, "claude-sonnet-5-5": 0.20, "claude-sonnet-5-6": 0.10, "claude-fable-5-1": 0.25}
+CACHE_READ = {"claude-opus-5-6": 0.20, "claude-opus-5-5": 0.20, "claude-sonnet-5-5": 0.20, "claude-sonnet-5-6": 0.10,
+              "claude-fable-5-2": 0.20, "claude-fable-5-1": 0.25}
 LONG_PROMPT = {"claude-haiku-5-5": (100_000, (0.50, 2.50))}
 LADDER = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
-ROUTES = ("single", "ladder")
 
 # ---------------------------------------------------------------- page picking
 _DASH = str.maketrans({"−": "-", "–": "-", "—": "-", " ": " ", "µ": "u", "μ": "u",        # "µTFBGA36" (ST) is uTFBGA

@@ -701,7 +701,7 @@ def task_text(part, package=None, page_list=()):
 def parse(msg):
     """A second read's message -> the reading dict. Raises Unavailable (never a crash) for anything not usable."""
     from . import datasheet as D
-    if (msg or {}).get("stop_reason") in ("refusal", "max_tokens"):
+    if D.unread(msg):
         raise Unavailable(f"the pin drawing read stopped ({msg['stop_reason']})")
     try:
         r = json.loads(D.message_text(msg))

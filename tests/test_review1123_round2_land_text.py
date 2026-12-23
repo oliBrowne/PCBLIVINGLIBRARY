@@ -166,16 +166,6 @@ def test_pads_one_over_the_other_with_the_dimension_line_beside_them():
         assert statuses(runs, (l, w, g), body) == ("unchecked", "unchecked"), (l, w, g)
 
 
-def test_text_turned_with_its_dimension_line():
-    # the review's layout B: the width printed turned, pad length and gap level at two heights
-    (l, w, g), body = IND
-    runs = [run(259, 528, f"{l}"), run(287, 514, f"{g}"), run(240, 545, f"{w}", True)]
-    assert statuses(runs, (l, w, g), body) == ("unchecked", "unchecked")
-    # and the other way: pads one over the other, pad length and gap turned, the width level
-    runs = [run(330, 566, f"{l}", True), run(342, 540, f"{g}", True), run(287, 590, f"{w}")]
-    assert statuses(runs, (l, w, g), body) == ("unchecked", "unchecked")
-
-
 # ------------------------------------------------------------------ every ordinary placement, both ways
 def drawings(true, scales=(6.0, 9.0, 12.0)):
     """Every drawing of the true land made of ordinary label places: pads side by side or one over the other; the

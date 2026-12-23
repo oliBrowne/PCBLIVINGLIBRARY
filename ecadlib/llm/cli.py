@@ -6,7 +6,7 @@
 show prints the endpoint (provider, base_url, key variable: set or not, never the value), the capability profile
 and where it came from, and the rails a read would run, by layer. --detect asks an openai-compatible server about
 the model (GET /models, Ollama /api/show); without it nothing is sent anywhere."""
-import argparse, json, os, sys
+import argparse, json, sys
 
 from . import AIConfigError, endpoint, key_for, key_refused, NO_KEY, profiles as PR, rails as R
 

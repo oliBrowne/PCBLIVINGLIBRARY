@@ -82,10 +82,7 @@ def make_plan(d):
     return d / "plan.json", R.Sources(d / "cache", http=http)
 
 
-def test_tokens_and_compare():
-    t = R.tokens("PinHeader_2x05_P1.27mm_Vertical", "USB Type-C 16-pin", "Crystal_SMD_3225-4Pin", "Connectors")
-    assert {"pinheader", "header", "2x5", "p1.27mm", "16p", "4p", "3225", "connector"} <= t, t
-    assert R.tokens("1.27mm 2x5") == {"p1.27mm", "2x5"}
+def test_compare():
     pads = [("A1", False), ("B1", False), ("SH", True), ("SH", True), ("", True)]
     assert R.compare(["A1", "B1"], pads)["match"]
     c = R.compare(["A1", "B1", "S1"], pads)

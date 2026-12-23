@@ -37,8 +37,6 @@ from . import change_diff as CD, change_gate as CG, fingerprint as FP, ledger as
 from .holds import CHANGE_HOLD
 from .cliutil import shell_word as q             # a folder with a space, SM04B-SRSS-TB(LF)(SN): one word each
 
-CLASS_MARK = {"identity": "ID", "electrical": "EL", "geometry-major": "G+", "geometry-minor": "g-", "cosmetic": "c "}
-
 
 def _plan_path(p):
     p = Path(p or ".")
@@ -468,11 +466,16 @@ def _put_proposed(plan, items, group, lg, who=""):
     replaced by the released one again and raises ChangeError. A newer edit on disk (neither the released version
     nor the proposal: made after the hold) is replaced too, but never silently: its bytes go to the blob store and an
     `overwritten` ledger line says so. -> [{part, text}] warnings about such edits."""
-    from . import release_check as RC
+    from . import altium_native as AN, release_check as RC
     folder = plan.parent
     byname = {i["name"]: i for i in items}
     heads = {p["part"]: lg.head(p["part"]) for p in group}
     warnings = []
+    for p in group:
+        m = (p.get("manifest") or {}).get("path")
+        if m and not (Path(m).name == "manifest.json" and AN._inside(folder / m, folder)):
+            raise CG.ChangeError(f"{p['part']}: the held change would write {m}, which is no manifest.json of this library: "
+                                 "nothing was approved", "if somebody gave you this library, do not use it")
     for p in group:
         it = byname.get(p["part"])
         if it is None:
@@ -807,11 +810,9 @@ def _adopt_held(g, plan, items, it, old, compared, rev, who, comment):
     name = it["name"]
     files = g.files_from_blobs(it, old) if old is not None else None
     if files:                                  # the stored version is adopted; the disk is a held change against it
-        disk = {}
-        for rel, data in files.items():
-            p = Path(rel) if Path(rel).is_absolute() else folder / rel
-            disk[p] = p.read_bytes() if p.is_file() else None
-            p.write_bytes(data)
+        files = {folder / rel: data for rel, data in files.items()}
+        disk = {p: p.read_bytes() if p.is_file() else None for p in files}
+        LG.write_back(files, folder)
         try:
             g.adopt = {name: f"adopted by {who} from the last stored version in .ecadlib/blobs: {comment.strip()}"}
             g.adopt_changes, g.adopt_revision = {}, {name: rev}

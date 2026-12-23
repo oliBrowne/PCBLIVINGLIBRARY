@@ -31,10 +31,6 @@ DEFAULT_SOURCES = ("kicad", "standard", "datasheet", "easyeda")   # standard: ec
 # easyeda last (Oliver 2026-12-07): every EasyEDA conversion is held for a person's look, so it builds only what no
 # other source could; the librarian asks it last whatever the order (librarian.build_order)
 SOURCES = DEFAULT_SOURCES
-# The shared store of checked parts was removed on 2026-12-15: "store" in an older [sources] order (or --sources) is
-# accepted and left out, and an older [store] section loads and is ignored, each with a one-line note (removed_notes)
-REMOVED_SOURCE = "store"
-STORE_GONE = "the shared store of checked parts was removed from ecadlib on 2026-12-15"
 FIELDS = ("mpn", "manufacturer", "value", "package", "metric", "category", "cat3", "ref", "tolerance", "voltage",
           "dielectric", "power", "description")
 FP_FIELDS = ("kicad", "package", "metric", "ref", "cat3", "density", "pins")
@@ -262,6 +258,11 @@ def parse_text(text, name="ecadlib.toml"):
     try:
         return tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
+        at = re.search(r"line (\d+)", str(e))
+        line = (text.splitlines() + [""] * 2)[int(at[1]) - 1].strip() if at else ""
+        path = re.sub(r"""\"([^"']*\\[^"']*)\"""", r"'\1'", line)        # "C:\Users\me": \U starts an escape in "..."
+        if path != line:
+            raise RulesError(f"{name}: not valid TOML: line {at[1]}: a path with \\ goes in single quotes: {path}") from None
         raise RulesError(f"{name}: not valid TOML ({e})") from None
 
 
@@ -270,6 +271,17 @@ def merge(base, over):
     for k, v in (over or {}).items():
         out[k] = merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else copy.deepcopy(v)
     return out
+
+
+def page_says_no_ai():
+    """"No AI" on the setup page ("Nothing paid is ever started"): [ai] paid_reads = false in the workspace picked there
+    (settings.json). It holds in every folder whose own ecadlib.toml has no [ai] section."""
+    from . import userconfig as UC
+    try:
+        f = Path(str(UC.load_settings().get("workspace") or "")).expanduser() / "ecadlib.toml"
+        return f.is_absolute() and f.is_file() and (parse_text(read_file(f), f.name).get("ai") or {}).get("paid_reads") is False
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def load(path=None, start="."):
@@ -286,7 +298,10 @@ def load(path=None, start="."):
         if path and not f.is_file():
             raise RulesError(f"rules file {path} not found")
         if not f:
-            return dict(copy.deepcopy(DEFAULTS), _file="")
+            out = dict(copy.deepcopy(DEFAULTS), _file="")
+            if page_says_no_ai():
+                out["ai"]["paid_reads"] = False
+            return out
         raw, where = parse_text(read_file(f), f.name), str(f)
     if isinstance(raw, dict) and "schema_version" in raw:      # ecadlib/migrate.py: a file from a newer ecadlib is refused
         from . import migrate as MG
@@ -296,29 +311,13 @@ def load(path=None, start="."):
             raise RulesError(str(e)) from None
     validate(raw, where)
     raw = _drop_browser_way(_drop_publishing(raw, where), where)     # removed: ignored, with a note
-    out = merge(DEFAULTS, {k: v for k, v in raw.items() if not k.startswith("_") and k != "store"})
+    out = merge(DEFAULTS, {k: v for k, v in raw.items() if not k.startswith("_")})
+    if not isinstance(path, dict) and not raw.get("ai") and page_says_no_ai():
+        out["ai"]["paid_reads"] = False
     out["_file"] = "" if isinstance(path, dict) else where
     out["_set"] = sorted(f"{s}.{k}" for s, v in raw.items() if isinstance(v, dict) and not s.startswith("_") for k in v)
-    gone = []                                 # the shared store (cut 2026-12-15): what an older file still says of it
-    if isinstance(raw.get("store"), dict) and raw["store"]:
-        gone.append(f"{STORE_GONE}: the [store] section of {where} is ignored (you can delete it)")
-    if REMOVED_SOURCE in (out["sources"].get("order") or []):
-        out["sources"]["order"] = [s for s in out["sources"]["order"] if s != REMOVED_SOURCE]
-        gone.append(f"{STORE_GONE}: \"store\" in [sources] order of {where} is ignored")
-        if not out["sources"]["order"]:      # it was the whole order: build with the usual sources, not with none
-            out["sources"]["order"] = list(DEFAULT_SOURCES)
-            gone.append(f"{STORE_GONE}: it was the only source in [sources] order of {where}, so the usual sources "
-                        f"({', '.join(DEFAULT_SOURCES)}) are used")
-    if gone:
-        out["_removed"] = gone
     _normalise(out)
     return out
-
-
-def removed_notes(rules):
-    """One line per setting an older ecadlib.toml still holds for a feature that was removed (the shared store's
-    [store] section, "store" in [sources] order): load ignores them; a run says so once."""
-    return list(rules.get("_removed") or []) if isinstance(rules, dict) else []
 
 
 def resolve(rules, start="."):
@@ -349,8 +348,7 @@ REMOVED_KEYS = {("release", "eagle"), ("release", "easyeda"),
                 *(("agent", k) for k in ("watch", "enabled", "interval_minutes", "libs", "library_repo", "library_path",
                                          "base_branch", "pictures_path", "batch_size", "auto_push", "upkeep_schedule",
                                          "datasheet_batch", "manufacturer_aliases"))}
-REMOVED_SECTIONS = {"sim", "hub", "assembly",         # cut on 2026-10-19: an old file with them loads, they are ignored
-                    "store"}                            # the shared store, cut on 2026-12-15 (ignored with a note)
+REMOVED_SECTIONS = {"sim", "hub", "assembly"}         # cut on 2026-10-19: an old file with them loads, they are ignored
 # Cut on 2026-12-15: upkeep's publishing to GitHub / GitLab ([agent] keys) and the [notify] webhooks. An old file with
 # them loads; they are left out of the loaded rules, with a one-line note (once per file) on stderr.
 PUBLISHING_KEYS = {("agent", k) for k in ("github_repo", "github_token_env", "github_api", "git_host", "gitlab_project",
@@ -503,7 +501,7 @@ def validate(raw, where="ecadlib.toml"):
             _err(where, f"layers.{k}", f"= {v!r}: a drawing goes on an overlay or a mechanical layer (TopOverlay, "
                                        "Mechanical1 to Mechanical16), not on copper, paste or solder mask")
     for s in (raw.get("sources") or {}).get("order", []):
-        if s not in SOURCES and s != REMOVED_SOURCE:
+        if s not in SOURCES:
             _err(where, "sources.order", f"has {s!r}: sources are {', '.join(SOURCES)}")
     for f in (raw.get("bom") or {}).get("columns", {}):
         if f not in BOM_FIELDS:
@@ -935,7 +933,6 @@ def _h(spec, default):
 def ipc7351_name(kicad, spec=None, density="N"):
     """KiCad library name -> IPC-7351 land pattern name (RESC1608X55N, SOIC127P600X175-8N, QFN50P300X300X100-17N).
     Heights come from the package spec when there is one, else typical values; None when the family is unknown."""
-    from .kicad_index import METRIC_TO_IMPERIAL
     n = str(kicad).split(":")[-1]
     m = re.match(r"^(R|C|L|LED|D)_(\d{4})_(\d{4})Metric", n)
     if m:
@@ -1108,6 +1105,8 @@ HELP = {
           "key); assist = auto | off | full (guide rails by the model's tier); feedback_retry; detect; [ai.profiles.\"model\"] "
           "tier/pdf/vision/json_schema/context overrides; [ai.endpoints.name] for a mixed ladder (name:model)",
     "ai.assist": "auto: rails by the model's tier (frontier: none beyond support) | off: support only | full: every rail",
+    "ai.paid_reads": "false (the setup's \"No AI for now\"): nothing is sent to a model that costs money, whatever key is stored; "
+                     "the free reads go on (a local server, --read-with-assistant)",
     "ai.feedback_retry": "one more turn with datasheet's exact check errors before a failing answer is kept (every model)",
     "datasheet.provider": "\"\" = [ai] provider; set it to read datasheets with another provider than the rest",
     "symbols": "IC symbols: pins grouped by function (inputs left, outputs right, power top, ground bottom); see `ecadlib symbol -h`",
@@ -1186,8 +1185,6 @@ def main(argv=None):
         print(f"error: {e}", file=sys.stderr)
         return 2
     print(f"# {r['_file'] or 'no rules file found: defaults'}")
-    for n in removed_notes(r):
-        print(f"# note: {n}")
     print(json.dumps(effective(r), indent=2))
     return 0
 

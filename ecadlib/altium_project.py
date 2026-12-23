@@ -55,9 +55,7 @@ except ImportError:                                    # rules.py lands separate
 PROJECT_EXT = (".prjpcb",)
 SCH_EXT = (".schdoc",)
 BOM_EXT = (".bomdoc",)
-INPUT_EXT = PROJECT_EXT + SCH_EXT + BOM_EXT
 NO_BOM_KINDS = {2, 4, 5}       # ComponentKind: 0 standard, 1 mechanical, 2 graphical, 3 net tie (BOM), 4 net tie (no BOM), 5 standard (no BOM)
-KIND_LABEL = {0: "Standard", 1: "Mechanical", 2: "Graphical", 3: "Net Tie", 4: "Net Tie (No BOM)", 5: "Standard (No BOM)", 6: "Jumper"}
 MPN_PARAMS = ["Manufacturer Part Number", "Manufacturer Part Number 1", "MPN", "Mfr Part Number", "ManufacturerPartNumber",
               "Manufacturer Part #", "Mfr. Part Number", "Part Number", "PartNumber"]
 MFR_PARAMS = ["Manufacturer", "Manufacturer 1", "Manufacturer Name", "Mfr", "MFR"]

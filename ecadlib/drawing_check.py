@@ -12,7 +12,6 @@ separate look at the drawing, told nothing of what was read or built, copies eac
 What is taken from the footprint itself, not from the drawing: that it is drawn symmetrically about its middle where its
 own pads are, that evenly spaced pads in a row have one pitch, and that pads of one size have one size in the drawing.
 Which number sits on which pad is a question of its own: `numbers`."""
-import math
 import re
 
 TOL, TOL_IN = 0.015, 0.02   # mm between a printed pad size and the pads: roundings, of a drawing in mm / in inches
@@ -425,6 +424,15 @@ def _pieces_differ(pads, drawing):
     return f"the maker draws the thermal pad as {said(drawn)} of copper, the footprint has {said(ep[0].get('pieces', 1))}"
 
 
+def _holes_only(pads, drawing):
+    """The drawing prints the holes and shows no copper round them (a terminal block's 'Recommended Hole Pattern'): it has no
+    pad whose shape could be told, and the ring round each hole is ours (RING; Oliver 2026-12-22: size it and release). Only for
+    a part whose every pad is drilled, and never when the look saw pads: a count, a size or another shape."""
+    kinds = {d.get("kind") for d in drawing.get("dims") or []}
+    return not drawing.get("pads_drawn") and drawing.get("pad_shape") == "unclear" and "hole" in kinds \
+        and not kinds & {"pad_size", "exposed_size"} and all(any(p["hole"]) for p in pads)
+
+
 def check(pads, drawing, swapped=False):
     """pads (pads_of, or a list like it) against one land drawing {"pads_drawn", "dims": [{"kind", "axis", "value" or
     "min" / "max", in mm}]} -> {"status": "agrees" | "differs" | "unproven", "why": [...]}. The drawing may stand turned
@@ -451,7 +459,8 @@ def check(pads, drawing, swapped=False):
         unsure = ["the maker's pads have a cut-out, these are plain ones"]
     if not differ and not unsure and any(p.get("odd") for p in pads):
         unsure = ["the pads built are not all plain rectangles or circles, and only their size was compared"]
-    if not differ and not unsure and drawing.get("pad_shape", "plain") != "plain":   # (drawing_read.parse always sets it)
+    if not differ and not unsure and drawing.get("pad_shape", "plain") != "plain" \
+            and not _holes_only(pads, drawing):       # (drawing_read.parse always sets pad_shape)
         unsure = ["the maker's pads are not plain rectangles or circles" if drawing["pad_shape"] == "other" else
                   "whether the maker's pads are plain rectangles or circles"]
     if not differ and not unsure and any(p["ep"] for p in pads) and drawing.get("thermal_pieces", 1) is None:
@@ -716,6 +725,17 @@ def _from_lands(outlines, lands):
     return out
 
 
+def _row_said(pads, drawing):
+    """A series' hole pattern that prints this part's own row ("pl = 5" beside a pitch of 5: two holes): the two numbers say how
+    many holes there are, so the break in the drawn row leaves nothing open. One row of drilled pads, one pitch, one length."""
+    kinds = sorted(d.get("kind") for d in drawing.get("dims") or [] if d.get("kind") != "body")
+    if not _holes_only(pads, drawing) or kinds != ["hole", "pitch", "row_length"]:       # (anything else may be a second row or a peg)
+        return False
+    pitch, length = [next(d.get("value") for d in drawing["dims"] if d["kind"] == k) for k in ("pitch", "row_length")]
+    across = min(max(p["c"][ax] for p in pads) - min(p["c"][ax] for p in pads) for ax in (0, 1))
+    return bool(pitch and length and len(pads) > 1 and across < .01 and abs(length - (len(pads) - 1) * pitch) < .01)
+
+
 def _judge(pads, found, one):
     """The best answer the drawings `found` give, its page, and whether it is surely this part's: the drawing says so, shows
     every pad, and every other drawing said to be this part's agrees too (a sheet with two packages of eight pads, both
@@ -724,7 +744,8 @@ def _judge(pads, found, one):
     mine = [d for d in found if d.get("for_part") == "yes"]
     rest = [d for d in found if d.get("for_part") not in ("yes", "no")]
     mine = _whole(mine) if one is check_leads else mine
-    got = [(one(pads, in_mm(d)), d.get("page"), bool(mine) and not d.get("generic")) for d in mine or rest if d.get("dims")]
+    got = [(one(pads, in_mm(d)), d.get("page"), bool(mine) and (not d.get("generic") or _row_said(pads, in_mm(d))))
+           for d in mine or rest if d.get("dims")]
     if not got:                                       # (seen, but none of its numbers could be read)
         if any(d.get("for_part") != "no" for d in found):
             return {"status": "unproven", "why": ["none of the drawing's numbers could be read"]}, None, False

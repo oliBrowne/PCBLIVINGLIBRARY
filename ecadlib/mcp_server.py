@@ -1522,6 +1522,7 @@ def _check_url(k, url):
     service only this computer sees (127.0.0.1, the LAN, cloud metadata). Only https to public addresses."""
     import ipaddress, socket
     from urllib.parse import urlsplit
+    from .datasheet import unsafe_download
     try:
         u = urlsplit(url)
         scheme, host, port = u.scheme.lower(), u.hostname, u.port
@@ -1535,7 +1536,7 @@ def _check_url(k, url):
         raise ValueError(f"{k}: {host} could not be resolved")
     for a in addrs:
         ip = ipaddress.ip_address(a.split("%")[0])
-        if not ip.is_global or ip.is_multicast:
+        if (not ip.is_global or ip.is_multicast) and unsafe_download(url, True):   # (None: a company proxy's address)
             raise ValueError(f"{k}: {host} is a local or private address; this server only fetches public https links")
 
 

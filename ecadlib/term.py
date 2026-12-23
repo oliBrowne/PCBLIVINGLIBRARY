@@ -324,7 +324,7 @@ class Progress:
     """[n/total] name  status - one live line on a terminal, a plain line per finished item when piped."""
 
     def __init__(self, t, total, what="parts"):
-        self.t, self.total, self.what, self.n, self.t0 = t, total, what, 0, time.monotonic()
+        self.t, self.total, self.what, self.n = t, total, what, 0
         self.counts = {}
 
     def __enter__(self):
@@ -353,9 +353,6 @@ class Progress:
             self.t.set_live(text)
         elif not self.t.quiet:
             self.t.write(text)
-
-    def elapsed(self):
-        return time.monotonic() - self.t0
 
 
 def working(what, t=None):
@@ -451,10 +448,3 @@ def set_from_argv(argv):
         out.append(a)
     VERBOSITY = max(-1, min(2, v))
     return out
-
-
-def explain(reason):
-    """A raw hold reason -> (text, fix) in the shared voice (ecadlib.messages)."""
-    from . import messages as M
-    e = M.explain(reason)
-    return e["text"] + (f" {e['note']}" if e.get("note") else ""), e["fix"]

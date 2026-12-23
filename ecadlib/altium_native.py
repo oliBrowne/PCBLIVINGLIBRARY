@@ -259,7 +259,7 @@ def copy_recipe(src_lib, dst_lib):
     earlier copy left at dst_lib is removed (when src_lib is a library), or Altium would rebuild the new file from it."""
     src_lib, dst_lib = Path(src_lib), Path(dst_lib)
     rp = src_lib.with_name(src_lib.name + EXT)
-    if not rp.is_file():
+    if not (rp.is_file() and _inside(rp, src_lib.parent)):    # (a link to any other file is no recipe)
         for ext in (EXT, STATE_EXT):
             stale = dst_lib.with_name(dst_lib.name + ext)
             if src_lib.is_file() and stale.is_file():

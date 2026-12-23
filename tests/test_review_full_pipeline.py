@@ -66,7 +66,7 @@ class _Resp:
 
 def _http(answers):
     http = CachedHTTP(tempfile.mkdtemp(), min_interval=0)
-    http.s.request = lambda method, url, data=None, headers=None, timeout=None: answers.pop(0)
+    http.s.request = lambda method, url, data=None, headers=None, timeout=None, allow_redirects=True: answers.pop(0)
     return http
 
 

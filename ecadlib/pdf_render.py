@@ -3,6 +3,7 @@
   render_png(pdf, page, dpi)  -> PNG bytes of one page (1-based); pdf is bytes or a path
   render_png(..., band=(0, .55)) -> only that horizontal band of the page (fractions of its height, from the top)
   page_size(pdf, page)        -> (width, height) in points
+  shown_dpi(w, h, dpi)        -> the dpi a page of that size is drawn at (less than asked for one larger than any sheet)
   renderer()                  -> "pypdfium2", "pdftoppm" or None (what render_png will use)
 
 pypdfium2 (Apache-2.0 / BSD-3, a pip wheel on Windows, macOS and Linux; pdfplumber already depends on it) renders in
@@ -10,12 +11,14 @@ process, about 4x faster than starting one pdftoppm per page (12 STM32 pages at 
 same pictures (mean pixel difference 2-7 of 255, anti-aliasing). poppler's pdftoppm stays the fallback, so nothing
 that worked before stops working when pypdfium2 is missing.
 """
-import shutil
 import struct
 import subprocess
 import tempfile
 import zlib
 from pathlib import Path
+
+
+MAX_PIXELS = 60_000_000     # one page's picture at most (about 1 GB while it is drawn): B0 at 150 dpi has 49 million
 
 
 class RenderError(Exception):
@@ -49,6 +52,12 @@ def page_size(pdf, page):
     return (h, w) if (r.pages[page - 1].get("/Rotate") or 0) % 180 else (w, h)
 
 
+def shown_dpi(w, h, dpi):
+    """The dpi a page of w x h points is drawn at when `dpi` is asked for: the same up to MAX_PIXELS, less for a larger one.
+    A PDF of 2 KB can name a page of 14,400 x 14,400 points, which took over 6 GB (audit 2026-12-21, DS10)."""
+    return min(dpi, 72 * (MAX_PIXELS / max(w * h, 1)) ** 0.5)
+
+
 def _band(h, band):
     return (0, h) if not band else (max(0, int(h * band[0])), min(h, int(round(h * band[1]))))
 
@@ -59,7 +68,8 @@ def _pdfium(pdf, page, dpi, band=None, cols=None):
     try:
         if not 1 <= page <= len(doc):
             raise RenderError(f"page {page} is not in the PDF ({len(doc)} pages)")
-        bm = doc[page - 1].render(scale=dpi / 72, rev_byteorder=True)   # rev_byteorder: RGB(A), not BGR(A)
+        pg = doc[page - 1]
+        bm = pg.render(scale=shown_dpi(*pg.get_size(), dpi) / 72, rev_byteorder=True)   # rev_byteorder: RGB(A), not BGR(A)
         w, h, stride = bm.width, bm.height, bm.stride
         n = {"RGB": 3, "RGBA": 4, "RGBX": 4}.get(bm.mode)
         if n is None:
@@ -88,6 +98,10 @@ def _poppler(pdf, page, dpi, band=None, cols=None):
     exe = _pdftoppm()
     if not exe:
         raise RenderError("no PDF renderer: pip install pypdfium2 (or install poppler's pdftoppm)")
+    try:
+        dpi = shown_dpi(*page_size(pdf, page), dpi)
+    except Exception:                               # noqa: BLE001 -- a page pypdf can't measure: poppler says what it is
+        pass
     with tempfile.TemporaryDirectory() as d:
         src = Path(d) / "in.pdf"
         if isinstance(pdf, (bytes, bytearray)):

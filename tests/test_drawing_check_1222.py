@@ -439,6 +439,28 @@ def test_a_drawing_of_holes_only_does_not_prove_any_ring():
     assert status(two(4.6), holes) == "unproven" and status(two(1.35), holes) == "unproven"
 
 
+def test_a_drawing_of_holes_only_has_no_pad_shape_to_doubt():
+    """Oliver 2026-12-22: a hole with no pad size is sized and released. The look of a Wuerth hole pattern (691137710002) says no
+    pads drawn and pad shape unclear, and that held the part (2026-12-23)."""
+    look = {"pads_drawn": None, "pad_shape": "unclear", "generic": True, "unit": "mm", "for_part": "yes", "page": 1,
+            "dims": [dim("hole", None, 1.3), dim("pitch", H, 5.0), dim("row_length", H, 5.0)]}
+    two = lambda at=2.5, hole=1.3, ring=2.3: [dict(pad(x, 0, ring, ring), hole=(hole, hole)) for x in (-at, at)]
+    assert status(two(), look) == "agrees"
+    assert status(two(at=2.54), dict(look, dims=look["dims"][:1])) == "unproven"                  # (the places are not printed)
+    assert status(two(at=2.0), look) == "differs" and status(two(hole=1.0, ring=2.0), look) == "differs"
+    assert status(two(ring=4.6), look) == "unproven" and status(two(ring=1.35), look) == "unproven"
+    for seen_copper in ({"pads_drawn": 2}, {"pad_shape": "other"}, {"dims": look["dims"] + [dim("pad_size", "both", 2.3)]}):
+        assert status(two(), dict(look, **seen_copper)) == "unproven", seen_copper
+    own = lambda pads, **new: DC.verdict(pads, {"status": "read", "lands": [dict(look, **new)], "outlines": []}).get("own")
+    assert own(two())                                 # "pl = 5" at a pitch of 5 is two holes, however many the series' row shows
+    assert not own(two(), for_part="unclear") and not own(two(), dims=look["dims"][:2] + [dim("row_length", H, None)])
+    assert not own(two(), dims=look["dims"] + [dim("other", V, 4.05)])                            # (a second row, or a peg)
+    assert not own(two(), pads_drawn=2, pad_shape="plain")
+    assert not own(two(), dims=look["dims"][:2] + [dim("row_length", H, 10.0)])
+    mixed = two() + [pad(0, 6, 2, 2)]                                                             # a pad that is not drilled
+    assert status(mixed, dict(look, dims=look["dims"] + [dim("centres", V, 6.0)])) != "agrees"
+
+
 @lite
 def test_two_packages_or_a_drawing_found_by_web_search_do_not_free_a_read(monkeypatch):
     other = dict(SOIC_LAND, dims=[dim("pad_size", H, 1.4), dim("pad_size", V, .42), dim("pitch", V, .65), dim("centres", H, 4.4)])

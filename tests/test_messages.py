@@ -29,6 +29,7 @@ EXAMPLES = {
     "pins.no_pads": "pins: footprint has no pads",
     "pins.pin_without_pad": "pins: symbol pins without a pad: 5-8",
     "pins.pad_without_pin": "pins: pads without a symbol pin: 9",
+    "pins.linked_footprint": "pins: the symbol links footprint SOT-23_ALT, not the part's SOT-23",
     "pins.shared_number": "pins: pin number 7 is used by 2 different signals: WP, SDA",
     "pins.unnumbered_pad": "pins: 1 unnumbered copper pad(s) on no net (a thermal / exposed pad needs its pin's number; a mounting pad role mount in the pad table)",
     "padtable.no_pin1": "files: datasheet pad table: no pad numbered 1 (or A1) - pads named G, R1, S1, T1",
@@ -45,6 +46,10 @@ EXAMPLES = {
     "footprint.custom_no_outline": "footprint: copper: pad 1 is a custom shape with no outline (no primitives): draw its "
                                    "copper or give the pad a plain shape",
     "footprint.no_pin1": "footprint: pin1: no pad numbered 1",
+    "footprint.not_in_altium": "verify: footprint sma-edge: copper not written to the .PcbLib (B.Cu x2, Edge.Cuts x1); draw it in "
+                               "Altium or choose another footprint",
+    "footprint.bom_disagrees": "footprint: chip size: MPN C0603X104K5RACTU is a 0603 C but the footprint is C_0402_1005Metric "
+                               "(0402): the BOM's footprint and its part number name two sizes; fix the BOM line",
     "footprint.clockwise": "footprint: pin1: pads are numbered clockwise; KiCad and IPC number counter-clockwise from pin 1 (seen from the top)",
     "footprint.ball_rows": "footprint: bga: row letters and rows disagree at balls A1, B2",
     "footprint.silk_on_pad": "footprint: silk: a filled silkscreen shape covers pad 4",
@@ -58,6 +63,38 @@ EXAMPLES = {
     "footprint.other": "footprint: fab: something new",
     "height.missing": "height: no 3D height (no 3D body and no HEIGHT)",
     "height.out_of_range": "height: 3D height 2.10 mm outside 0.8-1.45 mm for ^SOT-23",
+    "bom.unread_column": "verify: BOM line D6: the line has no part number, and the column 'Designation' holds 'SS0840WS', "
+                         "where 'SS0840WS' reads like a part number: that column is not read; if it is the part's number, "
+                         "put it in the MPN column (or name the column in [bom.columns]); if it is not, empty the cell",
+    "bom.header_one_cell": "verify: BOM line C1: row 3 has 6 cells but the header has 1 (an unquoted comma?): its cells after "
+                           "the comma are in the wrong columns; quote the cell or fix the row",
+    "bom.row_shifted": "verify: BOM line C2: row 98 has 10 cells but the header has 8 (an unquoted comma?): its cells after "
+                       "the comma are in the wrong columns; quote the cell or fix the row",
+    "bom.described_differently": "verify: BOM lines L8 and L7 have no part number and are built as one part IND-1210-15u "
+                                 "(same value and footprint), but are described differently ('15uH, 1210 Inductor' vs "
+                                 "'Ferrite Bead, 1K@100MHz'): give them part numbers if they are two parts, or one "
+                                 "description if they are one",
+    "bom.lines_differ": "verify: BOM lines U1 and U2 are one part TPS62130ARGTR but differ (Value 'TPS62130 3.3V Buck' vs "
+                        "'TPS62130 1.2V Buck'): fix the BOM so the lines agree, or give them their own MPNs",
+    "bom.word_unread": "fields: Manufacturer Part Number is empty: the BOM line's Value 'UUD1H101MNL1GS' says "
+                       "'UUD1H101MNL1GS', which is not read as part of a plain two-pad chip capacitor (value, tolerance, "
+                       "rating, dielectric, size): with no part number the part is not released as a generic one; give its "
+                       "part number, or take the word out if it is a plain chip",
+    "bom.not_plain_chip": "fields: Manufacturer Part Number is empty: the BOM line says 'Polarised' ('Capacitor (SMD "
+                          "Polarised Electrolytic)'): a capacitor with a + side is not a generic chip of its value and "
+                          "size; give its part number",
+    "bom.one_of_lines": "verify: BOM line C39 is one of 11 lines with no part number built as one part CAP-TBD (same value and "
+                        "footprint), and the BOM line's Value 'TBD' says the value is not decided; write the one it has",
+    "bom.fix_line": "verify: BOM line R26: Value 3.8k but the part number RC0402FR-073K83L is 3.83k by its Yageo code: "
+                    "check it against the BOM line",
+    "fields.no_part_number": "fields: Manufacturer Part Number is empty",
+    "fields.no_value": "fields: Value is empty: the part's Comment shows it ('=Value'), so the placed part would show no "
+                       "value; add a Value column to the BOM or write the value in the description",
+    "fields.fix_value": "fields: Value 'Cap' has no number, so it names no capacitance: write the value in the BOM",
+    "fields.bad_name": "fields: name '10_µF_≥10_V' has characters Altium libraries can't store ('≥'); rename it: named "
+                       "'10_µF__10_V' instead",
+    "fields.empty_why": "fields: Tolerance is empty: the house rules ask for it",
+    "fields.other": "fields: something new about a field",
     "fields.no_datasheet": "fields: no datasheet link",
     "fields.no_description": "fields: Description is empty",
     "fields.empty": "fields: Manufacturer is empty",
@@ -72,8 +109,6 @@ EXAMPLES = {
     "verify.datasheet_read": "verify: datasheet reader output (footprint, symbol): compare with https://x.example/a.pdf; "
                              "see datasheet/*.review.md (3 items flagged)",
     "verify.sim_pin_map": "verify: sim model BSS138: pin map not verified (by position)",
-    "store.removed": "verify: this part came from the shared store, which ecadlib no longer has (removed on "
-                     "2026-12-15), so nothing can check whether its record was withdrawn: build it again",
     "verify.other": "verify: something a person must look at",
     "crosscheck.disagree": "cross-check disagrees, nothing written: second read: pitch read 0.5, second read 0.65",
     "crosscheck.unchecked": "cross-check unchecked: second read: not checked (refused)",
@@ -176,6 +211,12 @@ EXAMPLES = {
     "datasheet.failed": "datasheet reader: failed (HTTP 500)",
     "librarian.lcsc_mismatch": "LCSC C123 is BSS84, not BSS138: fix the BOM's LCSC number",
     "librarian.footprint_guess": "footprint SOT-23 chosen by name: compare with the datasheet land pattern",
+    "librarian.line_size_clash": "verify: footprint: the land built is PinHeader_1x03_P2.54mm_Vertical (2.54 mm pitch) but the "
+                                 "BOM line says 2.45 mm pitch ('1x3 2.45mm Pitch Pin Header (Male)'): check which part the "
+                                 "line is",
+    "librarian.other_series_land": "verify: footprint: the land built is L_Sunlord_SWPA4030S, made for the SWPA4030S series, "
+                                   "but the part number YNR4030-221M is not of that series: compare with the datasheet land "
+                                   "pattern",
     "librarian.sister_land": "footprint: Package_SO:TSSOP-8_3x3mm_P0.65mm is KiCad's land for PCA9306DP (SOT505-1), but the "
                              "datasheet lists PCA9306DP1,125 as SOT505-2, another package (page 3 of "
                              "https://www.nxp.com/docs/en/data-sheet/PCA9306.pdf): use the land of SOT505-2",

@@ -32,7 +32,7 @@ Outputs: <out>.md, <out>.csv (one row per group member), <out>_map.csv (kind, fr
 part-number mapping for BOMs), and with --bom a copy of the BOM with its LibRef and Footprint columns remapped.
 Config (dedupe.json next to the plan, or --config): {"strip_suffixes": [regex, ...], "default_suffixes": true,
 "symbol_min_pins": 3, "keep": [names], "ignore": [names]}. Exit codes: 0 no duplicates, 1 duplicates found, 2 error."""
-import argparse, configparser, contextlib, csv, datetime, hashlib, json, math, os, re, shutil, sqlite3, sys
+import argparse, contextlib, datetime, hashlib, json, math, os, re, shutil, sqlite3, sys
 from pathlib import Path, PureWindowsPath
 
 from . import altium_lib as AL, sexpr
@@ -708,7 +708,6 @@ def remap_bom(bom, mapping, out, columns=None):
     rules' [bom] columns, as read_bom uses them (None: from the ecadlib.toml found from the BOM's folder). The copy
     keeps a CSV's delimiter, and a workbook's hidden columns under a '<hidden> ' header (read_bom leaves them out)."""
     from . import bom_triage as T
-    import pandas as pd
     p = Path(bom)
     if columns is None:
         from . import rules as RU
@@ -741,10 +740,11 @@ def remap_bom(bom, mapping, out, columns=None):
     for j in raw.attrs.get("hidden_cols") or ():   # a CSV cannot hide a column: '<hidden> MPN', never read as the MPN
         raw.iat[hdr, j] = f"{T.HIDDEN_HEADER} {str(raw.iat[hdr, j]).strip()}".rstrip()
     out = Path(out)
-    if raw.attrs.get("text") and len(widths) == len(raw):   # a CSV: each row as wide as it was. Padded to the widest
-        import csv                                 # row, the header gains an empty cell and read_bom no longer sees a
-        with open(out, "w", newline="", encoding="utf-8-sig") as f:   # row shifted by an unquoted comma as too wide:
-            w = SS.writer(f, delimiter=raw.attrs.get("delimiter") or ",", lineterminator="\n")   # the copy lost its hold
+    if raw.attrs.get("text") and len(widths) == len(raw):
+        # a CSV: each row as wide as it was. Padded to the widest row, the header gains an empty cell and read_bom no
+        # longer sees a row shifted by an unquoted comma as too wide: the copy lost its hold
+        with open(out, "w", newline="", encoding="utf-8-sig") as f:
+            w = SS.writer(f, delimiter=raw.attrs.get("delimiter") or ",", lineterminator="\n")
             for cells, k in zip(raw.values.tolist(), widths):
                 w.writerow(cells[:k])
         return out, n

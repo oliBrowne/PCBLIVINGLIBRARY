@@ -1340,6 +1340,11 @@ def _ep_printed(ep, texts):
     return False
 
 
+# check's doubt about a page whose rows give every pin its number, but in no one column: a symbol that mixes two packages'
+# numbers, or one row whose cells the text layer runs together ('VSS 8444444 4 2Ground', 24LC256), which moves its columns
+MIXED = "the numbers are in different columns of the table (a mix of packages?)"
+
+
 def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), bars=None, blank=False, _ep=True):
     """page_texts: {page number: text}; pins: [(num, name)]; figures: [(page, text)] of pinout drawings
     (figure_lines), each read as a table of its own; bars: bar_rows for these pages, when there is a PDF (the bars
@@ -1432,7 +1437,7 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
         if agreed is not None:
             continue
         if all(cols for cols, _ in per):
-            best = (page, named, "the numbers are in different columns of the table (a mix of packages?)")
+            best = (page, named, MIXED)
             continue
         if len(per) >= 3 and len(miss) * 3 <= len(per):  # most pins right, a few printed with other numbers: a real
             tied = _ep_pin(list(pins), pin_count)            # difference, not a page that only mentions the names
@@ -1504,6 +1509,8 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
     out = {"status": "unchecked", "why": best[2] or f"page {best[0]} names {best[1]} of {len(pins)} pins"}
     if best[2] or conflicts:                           # names printed with other numbers somewhere: a doubt about the
         out["doubt"] = True                            # read, which no other check may settle (pin_drawing)
+    if best[2] == MIXED and not conflicts:             # every pin has its number on its row, and only the columns do not
+        out.update(page=best[0], columns=True)         # line up: the table's ruled lines may tell them (by_lines)
     return out
 
 
@@ -2087,7 +2094,7 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
 def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False, pin_count=None):
     """A text verdict `v` and what the pin table says read by its ruled lines (ecadlib.pin_grid): that reader is asked
     when the text settled nothing and has no doubt, or doubts only which number column is this part's (check's
-    'columns'), or found nothing against the read but the exposed pad's own number, its name being a lead's too ('pad':
+    'columns': two columns answer, or none does on every row, MIXED), or found nothing against the read but the exposed pad's own number, its name being a lead's too ('pad':
     'GND 4, connect the exposed pad to pin 4'): there its agreement counts when it stands on that same table's page.
     Its own doubt is one, whatever the text said."""
     only = v.get("columns") or v.get("pad")

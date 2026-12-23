@@ -13,25 +13,24 @@ and symbol with the datasheet drawing. Without a key those parts stay free, and 
 
 | Model | $ in / MTok | $ out / MTok | Datasheet read | Read as batch | Visual check | 50-line BOM | 50-line BOM + checks | 500-part library | 500-part library, batch | Visual check on all 500 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Claude Fable 5.1 | $10 | $50 | $0.647 | $0.289 | $0.547 | $6.47 | $11.94 | $64.71 | $28.88 | $273.64 |
+| Claude Fable 5.2 | $8 | $40 | $0.518 | $0.231 | $0.438 | $5.18 | $9.56 | $51.77 | $23.11 | $218.91 |
+| Claude Opus 5.6 | $4 | $20 | $0.259 | $0.116 | $0.219 | $2.59 | $4.78 | $25.89 | $11.55 | $109.46 |
 | Claude Opus 5.5 (default) | $4 | $20 | $0.259 | $0.116 | $0.219 | $2.59 | $4.78 | $25.89 | $11.55 | $109.46 |
-| Claude Sonnet 5.5 | $2 | $10 | $0.129 | $0.058 | $0.109 | $1.29 | $2.39 | $12.94 | $5.78 | $54.73 |
+| Claude Sonnet 5.6 | $2 | $10 | $0.129 | $0.058 | $0.109 | $1.29 | $2.39 | $12.94 | $5.78 | $54.73 |
 | Claude Haiku 5.5 | $0.1 | $0.5 | $0.0065 | $0.0029 | $0.0055 | $0.065 | $0.119 | $0.647 | $0.289 | $2.74 |
-| OpenAI GPT-6 Astra | $10 | $50 | $0.578 | n/a | $0.547 | $5.78 | $11.25 | $57.77 | n/a | $273.64 |
-| OpenAI GPT-6.1 Sol | $2 | $10 | $0.116 | n/a | $0.109 | $1.16 | $2.25 | $11.55 | n/a | $54.73 |
-| OpenAI GPT-5.6 Terra | $2 | $12 | $0.128 | n/a | $0.115 | $1.28 | $2.43 | $12.75 | n/a | $57.73 |
-| OpenAI GPT-5.4 mini | $0.75 | $4.5 | $0.048 | n/a | $0.043 | $0.478 | $0.911 | $4.78 | n/a | $21.65 |
+| OpenAI GPT-6.3 Astra | $8 | $40 | $0.462 | n/a | $0.438 | $4.62 | $9.00 | $46.22 | n/a | $218.91 |
+| OpenAI GPT-6.2 Sol | $2 | $10 | $0.116 | n/a | $0.109 | $1.16 | $2.25 | $11.55 | n/a | $54.73 |
+| OpenAI GPT-6.1 Terra | $1 | $5 | $0.058 | n/a | $0.055 | $0.578 | $1.12 | $5.78 | n/a | $27.36 |
 | OpenAI GPT-6 Luna | $0.1 | $0.5 | $0.0058 | n/a | $0.0055 | $0.058 | $0.112 | $0.578 | n/a | $2.74 |
-| OpenAI GPT-5 nano | $0.05 | $0.4 | $0.0038 | n/a | $0.0032 | $0.038 | $0.070 | $0.379 | n/a | $1.59 |
-| Google Gemini 4 Argon | $2 | $10 | $0.116 | n/a | $0.109 | $1.16 | $2.25 | $11.55 | n/a | $54.73 |
+| Google Gemini 4 Carbon | $4 | $20 | $0.231 | n/a | $0.219 | $2.31 | $4.50 | $23.11 | n/a | $109.46 |
 | Google Gemini 3.1 Pro | $2 | $12 | $0.128 | n/a | $0.115 | $1.28 | $2.43 | $12.75 | n/a | $57.73 |
-| Google Gemini 3.8 Flash | $0.75 | $3.75 | $0.043 | n/a | $0.041 | $0.433 | $0.844 | $4.33 | n/a | $20.52 |
+| Google Gemini 3.8 Flash | $1.5 | $7.5 | $0.087 | n/a | $0.082 | $0.867 | $1.69 | $8.67 | n/a | $41.05 |
 | Google Gemini 3.1 Flash-Lite | $0.25 | $1.5 | $0.016 | n/a | $0.014 | $0.159 | $0.304 | $1.59 | n/a | $7.22 |
 | DeepSeek V4 Pro | $1.32 | $3.96 | $0.060 | n/a | n/a | $0.604 | n/a | $6.04 | n/a | n/a |
 | DeepSeek V4.1 Flash | $0.3 | $1.2 | $0.016 | n/a | $0.016 | $0.155 | $0.310 | $1.55 | n/a | $7.76 |
 | Local model (Ollama, LM Studio, vLLM) | $0 | $0 | $0 | n/a | $0 | $0 | $0 | $0 | n/a | $0 |
 
-These are **estimates**, made from the request sizes the code builds and list prices checked on 2026-10-16. They
+These are **estimates**, made from the request sizes the code builds and list prices checked on 2026-12-21 (DeepSeek: 2026-10-16). They
 are not measured bills.
 
 - **Datasheet read:** about 27,770 tokens in (6 picked datasheet pages, the prompt and the output format)
@@ -68,7 +67,7 @@ date, set your own in `ecadlib.toml`:
     price_in = 0.10      # $ per million input tokens
     price_out = 0.50
 
-Prices come from Anthropic's model table for Claude and from public price trackers for the others (benchlm.ai,
-promptunit.ai). Gemini 4 Argon goes to $4/$20 on 2026-12-01 and Gemini 3.8 Flash to $1.50/$7.50 on
-2027-01-01. DeepSeek bills half these rates off-peak. The figures in this page come from `ecadlib costs --all --md
+Prices come from Anthropic's model table for Claude, OpenAI's and Google's own price pages for theirs, and public
+price trackers for the rest (benchlm.ai, promptunit.ai). Gemini 3.8 Flash costs half of this until 2026-12-31.
+DeepSeek bills half these rates off-peak. The figures in this page come from `ecadlib costs --all --md
 docs/costs.md`.

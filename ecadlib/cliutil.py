@@ -82,8 +82,28 @@ def debug_wanted(argv, environ=None):
     return debug or (environ.get(DEBUG_ENV, "").strip().lower() not in ("", "0", "false", "no", "off")), out
 
 
+def bad_json(e, path=None):
+    """(message, hint) for a JSON file json.loads refused: the file, where it breaks, what to do. path: the file, when the
+    caller knows it; the error knows only the text, so else a file named on this command line that holds that text."""
+    import sys
+    from pathlib import Path
+    for f in () if path else (p for w in sys.argv[1:] for p in (Path(w), Path(w) / "plan.json")):
+        try:
+            if f.suffix.lower() == ".json" and f.read_text(encoding="utf-8-sig") == e.doc.lstrip("\ufeff"):
+                path = f
+                break
+        except (OSError, ValueError):
+            pass
+    hint = ("put back an earlier copy of it; if there is none, rename it and run `ecadlib librarian` into that folder again "
+            "(approvals and choices recorded in it have to be made again)"
+            if Path(path or "").name == "plan.json" else "is this the right file? plan.json is written by `ecadlib librarian`")
+    return f"{f'{path}: ' if path else ''}not valid JSON: cut short or damaged at line {e.lineno} column {e.colno}", hint
+
+
 def friendly(e):
     """(one-line message, hint, exit code) for an exception, or None when it is not one we expected (a bug)."""
+    import re
+    from pathlib import Path
     name = getattr(e, "filename", None)
     held = False
     if name and getattr(e, "filename2", None):      # os.replace(temp, target) of fsutil's crash-safe writes: the
@@ -92,6 +112,10 @@ def friendly(e):
             name, held = e.filename2, True
     if getattr(type(e), "plain_error", False):    # change control / ledger refusals: their own words and hint
         return (str(e), getattr(e, "hint", "") or "see the docs", 2)
+    web = re.match(r"(https?|ftp):[/\\]+(.+)", str(name or ""), re.I) if isinstance(e, OSError) else None
+    if web:                                       # (Path turned https:// into https:/, on Windows https:\)
+        return (f"{web[1]}://{web[2]} is a web address, not a file on this computer".replace("\\", "/"),
+                "download the file first, then give its path", 2)
     if isinstance(e, FileNotFoundError):
         return (f"file not found: {name or e}", f"check the path (relative paths start at {os.getcwd()})", 2)
     if isinstance(e, PermissionError):
@@ -100,12 +124,13 @@ def friendly(e):
                     "editor) and run again; else check its permissions or pick another output folder", 2)
         return (f"permission denied: {name or e}", "check the file's owner and permissions, or pick another output folder", 2)
     if isinstance(e, IsADirectoryError):
-        return (f"expected a file but got a folder: {name or e}", "name the file inside that folder", 2)
+        plan = Path(name or "") / "plan.json"
+        return (f"expected a file but got a folder: {name or e}", f"give the plan inside it: {shell_word(plan)}"
+                if name and plan.is_file() else "name the file inside that folder", 2)
     if isinstance(e, NotADirectoryError):
         return (f"expected a folder but got a file: {name or e}", "check the path", 2)
     if isinstance(e, json.JSONDecodeError):
-        return (f"not valid JSON: {e.msg} at line {e.lineno} column {e.colno}",
-                "is this the right file? plan.json is written by `ecadlib librarian`", 2)
+        return (*bad_json(e), 2)
     if isinstance(e, UnicodeDecodeError):
         return (f"file is not readable text ({e.encoding}: {e.reason})", "save the file as UTF-8 (CSV UTF-8 in Excel)", 2)
     if isinstance(e, ModuleNotFoundError) and e.name and not e.name.startswith("ecadlib"):
