@@ -1,8 +1,10 @@
 """A parts list line that contradicts itself is never released (Oliver 2026-12-23: "0 should be wrong"). An independent stress test planted
-488 lines whose part number is right and one other cell names something else; 177 came out ready. Four causes: the schematic symbol named another
-part, a remark did ('use BSS84'), French and German titles were not read, and 'Zener', 'TVS' or 'NPN' stood beside a part of another kind.
+488 lines whose part number is right and one other cell names something else; 177 came out ready. Five causes: the schematic symbol named another
+part, a remark did ('use BSS84'), the designator was another kind of part's (an LM393 on Q1), French and German titles were not read, and 'Zener',
+'TVS' or 'NPN' stood beside a part of another kind. What right lines say is from 589 real lists.
 Plain functions, no pytest needed: python3 -m tests.run_all test_contradictions_1223"""
 from ecadlib import bom_triage as BT
+from tests import test_librarian as TL
 from tests.fixtures_lite import lite
 
 
@@ -108,3 +110,122 @@ def test_which_cells_say_what_the_part_is():
             "other_cells": "Type: TVS | Subsystem: MCU | Populate FPGA spin: Yes | Alternative part: LM358 op amp | Role: op amp stage | Supplier: LCSC"}
     assert PK.what_cells(line) == ["1N4148W", "D Zener", "TVS"]
     assert PK.symbol_words("Q_NPN_BEC") == "Q NPN BEC" and PK.symbol_words("Amplifier_Operational:LM358") == "" and PK.symbol_words("MOTO_GPS_LIS2MDL", "LIS2MDLTR") == ""
+
+
+# ------------------------------------------------------------------ whole lines
+SO8 = "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
+_chip = lambda name, desc, pins=8: TL.ksym(name, [str(i) for i in range(1, pins + 1)], footprint=SO8, datasheet="https://www.ti.com/lit/ds/symlink/x.pdf", desc=desc)
+SYMS = {"Comparator:LM393": _chip("LM393", "Low-Power, Low-Offset Voltage, Dual Comparators, SOIC-8"), "Comparator:LM339": _chip("LM339", "Quad comparators, SOIC-14", 14),
+        "Comparator:LM2903": _chip("LM2903", "Low-Power, Low-Offset Voltage, Dual Comparators, SOIC-8"),
+        "Device:C": TL.ksym("C", ["1", "2"], "C", desc="Unpolarized capacitor")}
+HEAD = "Designator,Qty,Value,Footprint,Manufacturer,MPN,Description,LibRef,Remark"
+RIGHT = "U1,1,LM393,SOIC-8_3.9x4.9mm_P1.27mm,Texas Instruments,LM393,Dual comparator,{},{}"
+
+
+def _built(tmp_path, *rows, head=HEAD):
+    """[(status, what held it)] of the lines, each built alone with the made-up KiCad library."""
+    out = []
+    for i, row in enumerate(rows):
+        (tmp_path / str(i)).mkdir()
+        item, = TL.run(tmp_path / str(i), TL.FakeHTTP(syms=SYMS), f"{head}\n{row}\n", sources=["kicad"])[0].values()
+        out.append((item["status"], " | ".join(map(str, item.get("hold_reasons") or []))))
+    return out
+
+
+@lite
+def test_a_line_drawn_with_the_symbol_of_another_part_is_held(tmp_path):
+    """LM339 has 14 pins and four comparators; an LM2903 is an LM393 with other limits: a stand-in, as every such line of real lists but three."""
+    (own, _), (other, why), (standin, more), (unknown, _), (ending, end) = _built(
+        tmp_path, *(RIGHT.format(name, "") for name in ("LM393", "LM339", "LM2903", "MY_COMPARATOR_8", "LM393DR2G")))
+    assert (own, standin, unknown, ending) == ("ready",) * 4, (more, end)
+    assert other == "held" and "was drawn with the symbol LM339, another part than its number LM393:" in why, why
+
+
+@lite
+def test_a_passive_drawn_as_another_kind_is_held(tmp_path):
+    row = "R1,1,10k,R_0603_1608Metric,Yageo,RC0603FR-0710KL,Resistor 10k 1% 0603,{},"
+    held, *right = _built(tmp_path, *(row.format(name) for name in ("C_Small", "R_US", "R-EU_R0603", "RES_0603", "Basic")))
+    assert held[0] == "held" and "drawn with the symbol C_Small, a capacitor's, but the part built is a resistor" in held[1], held
+    assert not any("drawn with" in why for _, why in right), right
+
+
+@lite
+def test_a_remark_that_names_another_part_or_package_holds_the_line(tmp_path):
+    held = ("use LM339 instead", "LM311", "replace by LP2903", "TSSOP", "→ now LM358")
+    for (status, why), remark in zip(_built(tmp_path, *(RIGHT.format("", r) for r in held)), held):
+        assert status == "held", (remark, status)
+        assert "remark" in why, (remark, why)
+    (tmp_path / "vendor").mkdir()
+    (status, why), = _built(tmp_path / "vendor", "U1,1,LM393,SOIC-8_3.9x4.9mm_P1.27mm,use LM339,LM393,Dual comparator", head="Ref,Qnty,Value,Footprint,Vendor,MPN,Description")
+    assert status == "held" and "remark 'use LM339' names LM339" in why, why
+
+
+@lite
+def test_a_remark_about_anything_else_holds_nothing(tmp_path):
+    right = ("LM311 if out of stock", "works only with the 2N7002 fitted", "SOIC-8", "do not use LM339", "see page 3", "LM393", "dual", "2.5 V reference from U4, R7 sets the hysteresis")
+    for (status, why), remark in zip(_built(tmp_path, *(RIGHT.format("", f'"{r}"') for r in right)), right):
+        assert status == "ready", (remark, why)
+
+
+@lite
+def test_a_designator_of_another_kind_of_part_holds_the_line(tmp_path):
+    """An LM393 on R7 came out ready as well, filed as a resistor (RES-SOIC8-LM393)."""
+    line = "{},1,LM393,SOIC-8_3.9x4.9mm_P1.27mm,Texas Instruments,LM393,Dual comparator,,"
+    for (status, why), ref in zip(_built(tmp_path, *(line.format(r) for r in ("Q1", "R7", "D4", '"U1, SW2"', "U1", "IC3", "A2", "X1"))), ("Q1", "R7", "D4", "SW2", "", "", "", "")):
+        assert (status == "held") == bool(ref) and (not ref or f"the designator {ref} is " in why), (ref, status, why)
+
+
+@lite
+def test_a_description_that_is_only_another_parts_name_holds_the_line(tmp_path):
+    line = "U1,1,LM393,SOIC-8_3.9x4.9mm_P1.27mm,Texas Instruments,LM393,{},,"
+    said = ("LM311 comparator", "TLV3202 dual comparator SOIC-8", "LM393 comparator", "replaces the LM311", "LM2903 or LM393")
+    for (status, why), text in zip(_built(tmp_path, *(line.format(t) for t in said)), said):
+        assert (status == "held") == (text in said[:2]), (text, status, why)
+
+
+# ------------------------------------------------------------------ the rules alone
+def test_which_remarks_order_a_part_and_which_only_say_what_it_is():
+    from ecadlib import part_kinds as PK
+    for text, code in (("use BSS84", "BSS84"), ("replaced by AO3400A in rev B", "AO3400A"), ("改用AO3400A", "AO3400A"), ("ersetzt durch BC817-25", "BC817-25"), ("changed to the TPS62160", "TPS62160"),
+                       ("BSS84 if out of stock", ""), ("works only with a 2N7002", ""), ("do not use BSS84", ""), ("use 10k", ""), ("Surface Mount SLP1006P2T", ""), ("use two vias", "")):
+        assert PK.asks_for(text) == code, (text, PK.asks_for(text))
+    for text, said in (("P-channel", ("P-channel", "")), ("5V version", ("5V version", "")), ("TSSOP-16", ("TSSOP-16", "")), ("BAT54C", ("BAT54C", "BAT54C")), ("SOT-666", ("SOT-666", "")),
+                       ("EPSON", None), ("A 2N7002 works only with JP4 fitted", None), ("place near U3", None), ("5V", None), ("LED", None), ("", None)):
+        assert PK.statement(text) == said, (text, PK.statement(text))
+
+
+def test_which_descriptions_are_only_a_parts_name():
+    from ecadlib import part_kinds as PK
+    for text, code in (("GD32F103C8T6 MCU", "GD32F103C8T6"), ("TJA1050 CAN", "TJA1050"), ("25LC256 SPI EEPROM", "25LC256"), ("LM358 dual op amp SOIC-8", "LM358"), ("USB to SERIAL IC CH340C SMD", "CH340C"),
+                       ("RS232 Transceiver", ""), ("MP2359 freewheeling Schottky diode", ""), ("BQ24074 (4.4 V OUT) sibling", ""), ("5GHz WiFi Module RTL8812EU 800mW", ""),
+                       ("IC REG BUCK 3.3V 1A TSOT25", ""), ("Crystal 16Mhz 20pF HC49-US", ""), ("10k 1% 0603", ""), ("100nF 50V X7R 0603", "")):
+        assert PK.names_only(text) == code, (text, PK.names_only(text))
+
+
+def test_the_letters_of_a_designator():
+    """3 of 3,343 real lines do otherwise, each a single transistor on U."""
+    from ecadlib import part_kinds as PK
+    for refs, library in (("Q1", "Comparator"), ("D4", "Amplifier_Operational"), ("R7", "Comparator"), ("C7", "Diode"), ("Q8", "Power_Protection"), ("U4", "Transistor_FET"), ("U1", "Diode"),
+                          ("Y1", "Timer_X"), ("J3", "Transistor_BJT"), ("U1, U2, Q9", "Timer"), ("VT3", "Diode"), ("SW1", "MCU_ST_STM32F1")):
+        assert bool(PK.other_letters(refs, {library})) == (refs != "Y1"), (refs, library)
+    for refs, library in (("U1", "Comparator"), ("D3", "Power_Protection"), ("D1-D4", "LED"), ("T1", "Transformer"), ("T2", "Transistor_BJT"), ("Q1", "Reference_Voltage"), ("Q2", "Oscillator"), ("CR1", "Diode"),
+                          ("DA1", "Amplifier_Operational"), ("X1", "Comparator"), ("A3", "MCU_ST_STM32F1"), ("J2", "Sensor"), ("L4", "RF"), ("MAIN", "Diode"), ("", "Diode"), ("IC1", "Transistor_FET_Other")):
+        assert not PK.other_letters(refs, {library}), (refs, library)
+    assert PK.other_letters("U3", {"Transistor_FET"}) == ("U3", "a chip") and not PK.other_letters("U3", {"Transistor_FET"}, several=True)          # (two in one package)
+
+
+def test_the_kind_a_schematic_symbols_name_shows():
+    from ecadlib import mpn_decode as MD, part_kinds as PK
+    for name, built in (("C_Small", "R"), ("R-US_0207/10", "C"), ("MOTO_GPS_CAPACITOR", "R_US"), ("LED", "D_Schottky"), ("D_Zener", "LED"), ("L", "Crystal"), ("Q_NPN_BEC", "D"), ("Res3", "C")):
+        assert PK.drawn_apart(name, built), (name, built)
+    for name, built in (("R_US", "R"), ("Cap Semi", "C"), ("C_Polarized", "C"), ("D", "LED"), ("LED_ARGB", "LED"), ("R", "FerriteBead"), ("L_Small", "FerriteBead"), ("CMP-1591-00004-1", "R"),
+                        ("CRCW060310R0FKEA", "R"), ("Basic", "C"), ("LM358", "R"), ("C", "LM393"), ("CAP1203", "R")):
+        assert not PK.drawn_apart(name, built), (name, built)
+    assert MD._other_ending("FT232RQ", "FT232RL") and MD._other_ending("CH340G", "CH340C")
+    assert not any(MD._other_ending(a, b) for a, b in (("LM393", "LM393DR"), ("TPS62130RGTT", "TPS62130RGTR"), ("MMBT3904-7-F", "MMBT3904LT1G"), ("AO3400A", "AO3401A")))
+
+
+def test_a_package_named_without_its_pin_count():
+    from ecadlib import librarian as L
+    assert L._bare_families("TSSOP") == {"TSSOP", "MSOP"} and L._bare_families("16-pin SOIC") == {"SO"} and "QSOP" in L._bare_families("Dual sensor interface, 16-Pin SOP")
+    assert not any(L._bare_families(t) for t in ("TSSOP-8", "8-SOIC", "so the driver stays off", "https://example.com/USON", "SOT-23", "DIPLEXER"))

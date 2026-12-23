@@ -700,6 +700,7 @@ def _last_checks(it, st, was, halves, approve, src, base):
     now = ask(dict(copy.deepcopy(st), **{k: dict(st[k], chosen_by="assistant") for k in halves if not approve}))
     said = [v for v in now if v not in st["verify"]]
     item, ln = L.given_before(it, st)[:2]
+    run.drawn_as(st, ln)
     own = L.line_clashes(dict(copy.deepcopy(st), verify=[]), item, ln, {}, L.passive_kind(item, ln))
     st["rerun_clashes"] = [v for v in said if v in own]    # the BOM line's own words against the pick: every run asks
     #                          them again, with or without a part search, so putting the line right ends the hold

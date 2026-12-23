@@ -849,6 +849,13 @@ def _one_or_two(a, b):
     return False
 
 
+def _other_ending(a, b):
+    """True when two part numbers are one type with other letters at the end, those of its package or grade (FT232RL / FT232RQ)."""
+    a, b = (re.sub(r"[^A-Z0-9]", "", str(t).upper()) for t in (a, b))
+    k = next((i for i, (c, d) in enumerate(zip(a, b)) if c != d), min(len(a), len(b)))
+    return sum(map(str.isdigit, a[:k])) >= 3 and all(re.fullmatch(r"[A-Z]{1,3}", t[k:]) for t in (a, b)) and part_relation(a, b) != "same"
+
+
 def _short_name_clash(line):
     """True when a line's Value is the short name of another part than its number, which two_parts() cannot tell: the bare digits of
     another type ('3906' on MMBT3904, '7805' on AMS1117-3.3), the single part's name on the double one's number or the other way

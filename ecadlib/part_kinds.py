@@ -164,10 +164,25 @@ _WHAT_IT_IS = re.compile(r"(?<![a-z])(?:desc\w*|types?|categor\w*|class\w*|kinds
 
 def symbol_words(name, own=""):
     """What the name of a schematic symbol says the part is: 'Device:D_Zener' -> 'D Zener', 'Q_NPN_BEC' -> 'Q NPN BEC'; '' for one that holds a part's
-    number (LM358; MOTO_GPS_LIS2MDL of the line's own number LIS2MDLTR): its other words are the list's, and Run.drawn_symbol compares that part's pins."""
+    number (LM358; MOTO_GPS_LIS2MDL of the line's own number LIS2MDLTR): its other words are the list's, and Run.drawn_as compares that part's pins."""
     from .mpn_decode import _part_code
     words, own = re.split(r"[_\s]+", str(name or "").split(":")[-1]), re.sub(r"\W", "", str(own or "")).upper()
     return "" if any(_part_code(w) or len(w) > 3 and re.search(r"\d", w) and own.startswith(re.sub(r"\W", "", w).upper()) for w in words) else " ".join(words)
+
+
+# the passive, diode or transistor a schematic symbol's name shows: KiCad's R_US and C_Small, Eagle's R-EU_0603, 'Res3', a library's own 'MY_CAPACITOR'
+_SHOWS = [(kind, re.compile(rf"(?i)^(?:{short})(?![a-z\d])|(?<![a-z])(?:{word})(?![a-z])")) for kind, short, word in (
+    ("a resistor", r"r|res\d?", "resistors?"), ("a capacitor", r"cp?\d?|cap\d?|cpol", "capacitors?"), ("an inductor", r"l|ind\d?", "inductors?"),
+    ("an LED", r"led\d?", "leds?"), ("a diode", "d", "diodes?"), ("a transistor", "q", "mosfets?|transistors?"), ("a crystal", "xtal", "crystal"),
+    ("a ferrite bead", "fb", "ferrite[ _]?bead"))]
+
+
+def drawn_apart(name, built):
+    """(what a schematic symbol's name shows, what the symbol built shows) when they are two kinds of part: ('a capacitor', 'a resistor') for C and R_US;
+    None for one kind, a name that shows none, an LED drawn as a plain diode, a ferrite bead drawn as an inductor or a resistor."""
+    a, b = (next((kind for kind, rx in _SHOWS if rx.search(str(n or ""))), "") for n in (name, built))
+    like = (a, b) == ("a diode", "an LED") and not re.search("(?i)zener|schottky|tvs", name) or "a ferrite bead" in (a, b) and {a, b} & {"an inductor", "a resistor"}
+    return (a, b) if a and b and a != b and not like else None
 
 
 def what_cells(line):
@@ -182,3 +197,90 @@ def what_cells(line):
         elif role == "said" and _WHAT_IT_IS.search(title) and not _ALTERNATE_HEADER.search(title) and not admin_header(head):
             cells.append(cell)
     return [c for c in cells if c.strip()]
+
+
+# the letters of a designator, what they stand for, and the KiCad libraries (beside the general ones) whose parts real lists put there: of 3,343
+# lines on 476 lists 3 do otherwise, each a single transistor on U
+_LETTERS = [(letters, what, re.compile(rf"(?:Device|power|Connector|Mechanical|Simulation|{libraries})")) for letters, what, libraries in (
+    ("R", "a resistor", "Sensor|Potentiometer"), ("C", "a capacitor", "Battery$"), ("L", "an inductor", "RF|Transformer|Filter"), ("FB", "a ferrite bead", "Filter"),
+    ("D|VD|CR|ZD|DZ|LED|TVS", "a diode", "Diode|LED|Power_(?:Protection|Management)|Reference|Triac|Sensor_(?:Optical|Proximity)|Display|Filter"),
+    ("Q|VT", "a transistor", "Transistor|Triac|Reference|Power_Management|Relay_Solid|Oscillator|Sensor_(?:Optical|Proximity)"),     # (Q: a quartz too)
+    ("T|TR", "a transistor or transformer", "Transistor|Transformer|Triac|Reference|Power_Management|Relay|Sensor|Filter"),
+    ("U|IC|DA|DD", "a chip", r"(?!Diode$|Transistor_(?:BJT|FET|IGBT)$|Triac)"), ("Y|XTAL|OSC", "a crystal", "Oscillator|Timer"), ("F|FU", "a fuse", "Fuse|Power_|Filter|RF_Filter"),
+    ("K|RL|RLY", "a relay", "Relay"), ("SW|BTN", "a switch", "Switch|Sensor|Relay|Jumper"), ("JP|SJ|TP", "a jumper or test point", "Jumper"),
+    ("J|P|CN|CON|XS|XP", "a connector", "Jumper|RF|MCU_Module|Sensor|Audio|Switch|Converter|Battery|Relay|Display|Motor|Power_Protection"))]
+
+
+def other_letters(designators, libraries, several=False):
+    """(designator, what its letters stand for) of the first designator on which a part of these KiCad libraries is another kind of part: ('Q1', 'a
+    transistor') for an LM393; None when each may be right. several: more than one transistor in one package, a chip to some."""
+    for d, letters in re.findall(r"(?<![A-Za-z\d])(([A-Za-z]+)_?\d+[A-Za-z]?)(?![A-Za-z\d])", str(designators or "")):
+        what, known = next(((w, k) for rx, w, k in _LETTERS if re.fullmatch(rx, letters.upper())), ("", None))
+        if known and libraries and not any(known.match(library) for library in libraries) and not (several and what == "a chip"):
+            return d, what
+    return None
+
+
+# --------------------------------------------------------------------------------------------- a remark that says what the part is
+_SAY = r"use|using|used|fit(?:ted)?|mount(?:ed)?|take|order|buy|get|need(?:s|ed)?|populated?|install(?:ed)?|assembled?|replaced?|chang(?:e|ed)|swap(?:ped)?|switch(?:ed)?|now|new|must be|should be|shall be|is|was|" \
+       r"correct(?:ed)?|instead|actually|really|only|part|type|version|variant|ver|model|package|pkg|case|the|a|an|it|this|by|with|to|as|in|please|pls|" \
+       r"verwende[nt]?|nehmen|einsetzen|ersetzen|ersetzt|durch|ist|jetzt|bestücken|typ|ausführung|variante|gehäuse|utiliser|remplacer|remplacé|par|monter|boîtier|modèle|usar|reemplazar|sustituir|por|usare|sostituire|con|" \
+       r"使用|改用|换成|替换为|替换|改为|用|版本|型号|封装|版"
+# words of which only one of a pair can be true, and which no list writes for what a part is there for ('LED' and 'ESD' it does)
+_ONLY = r"[np][- ]?ch(?:an(?:nel)?)?(?:[- ]mos(?:fet)?)?|[np][- ]?mos(?:fet)?|mosfet[- ][np]|npn|pnp|zener(?: diode)?|schottky(?: diode)?|tvs(?: diode)?|(?:dual )?common[- ](?:anode|cathode)|adj(?:ustable)?|fixed|" \
+        r"uni-?directional|bi-?directional|\d+(?:[.,]\d+)? ?v(?= (?:version|variante?|type|typ|model|fixed|output|ausführung)|版)|(?<=output )\d+(?:[.,]\d+)? ?v|gemeinsame (?:anode|kathode)|(?:anode|cathode) commune"
+_STATES = re.compile(rf"(?i)(?<![\w-])(?:{_SAY}|output)(?![\w-])|(?<![\w-])(?P<kind>{_ONLY})(?![\w-])|\s+|[()\"'*]+|(?<!\S)[-→=>:.!]+|[-→=>:.!]+(?!\S)")
+# a package's name, known to the tables or not ('SOT-666')
+_CASE = re.compile(r"(?i)(?!epson)(?:\d{1,3}-?)?(?:T?SOT|SOD|SOIC|SOP|SO|H?[TQMV]?S?SOP|[A-Z]{0,2}(?:QFN|DFN|QFP|SON|BGA|LGA|CSP)|P?DIP|SIP|SOJ|PLCC|TO|DO|SC|I?D2?PAK|SM[ABC]F?|(?:mini|micro)?-?melf|HC-?49\S*)(?:-?\d+(?:[a-z]{1,2})?)*")
+_ORDER = re.compile(r"(?i)(?<![\w-])(?:use|fit|(?<!surface )(?<!surface-)mount|populate|order|buy|install|take|replaced? (?:by|with)|substituted? (?:by|with)|chang(?:e|ed) to|swap(?:ped)? (?:for|to|with)|switch(?:ed)? to|"
+                    r"now|should be|must be|corrected to|verwende[nt]?|ersetzen durch|ersetzt durch|utiliser|remplacer par|remplacé par|usar|reemplazar por|usare|sostituire con|改用|换成|替换为|改为|使用|用)"
+                    r"[\s:→=]*(?:(?:a|an|the|only|new|part|type|ein(?:en)?|un|une)\s+)*([A-Za-z\d][\w./-]*[A-Za-z\d])")
+_PERHAPS = re.compile(r"(?i)(?<![\w-])(?:if|when|unless|where|or|either|not|don'?t|do not|never|can|could|may|might|also|alternativ\w*|optional\w*|works?|wenn|falls|oder|nicht|kein\w*|kann|si|ou|pas|sinon|peut|non|puede|或|也可|可用|可以)(?![\w-])|或|也可|可用|可以")
+
+
+def asks_for(text):
+    """The part number a remark tells to use ('use BSS84', 'replaced by AO3400A in rev B'); '' for one that does so on a condition, as a
+    second choice or not at all ('AO3400A if out of stock', 'works only with a 2N7002')."""
+    from .mpn_decode import _part_code
+    for clause in re.split(r"[;\n|]|[.,](?=\s|$)", plain(text)):
+        m = None if _PERHAPS.search(clause) else _ORDER.search(clause)
+        if m and _part_code(m[1]):
+            return m[1]
+    return ""
+
+
+def statement(text):
+    """What a remark says of the part when it says nothing else: (its words, the part number it names or '') for 'P-channel', '5V version',
+    'TSSOP-16', 'BAT54C'; None for any other ('A 2N7002 works only with JP4 fitted')."""
+    from . import stdparts as SP
+    from .mpn_decode import _part_code
+    said, left, codes, known, at = plain(text).strip(), [], [], False, 0
+    if not said or len(said) > 60:
+        return None
+    for m in _STATES.finditer(said):
+        left.append(said[at:m.start()])
+        at, known = m.end(), known or bool(m["kind"])
+    for piece in re.split(r"[\s,;/]+", " ".join([*left, said[at:]])):
+        if piece and (_CASE.fullmatch(piece) or SP.chip_size(piece) or any(SP.named_package(piece)) or any(SP.ic_package(piece, defaults=False))):
+            known = True
+        elif _part_code(piece):
+            codes.append(piece)
+        elif piece:
+            return None
+    return (said, "".join(codes)) if len(codes) < 2 and (codes or known) else None
+
+
+_BUS = re.compile(r"(?i)(?<![\w-])(?:i[2²]c|spi|qspi|uart|usart|usb(?: ?[123](?:\.\d)?)?|can(?:[ -]?(?:fd|bus))?|lin|rs-?(?:232|422|485)|smbus|1-wire|\d+[- ]?(?:bit|ch|channel|pin|lead)s?|single|dual|quad|ic|chip|smd|smt|tht|"
+                  r"[±+-]?\d+(?:[.,]\d+)? ?(?:[munpkMG]?(?:V|A|W|Hz|F|H|bit|b|B|Ω|ohms?)|%|°C|mm|mil))(?![\w-])")
+
+
+def names_only(text):
+    """The part number a description gives when all else it holds is what kind of part that is: 'GD32F103C8T6 MCU', '25LC256 SPI EEPROM'; '' for
+    any other ('MP2359 freewheeling Schottky diode' beside an SS34: the chip it works with)."""
+    said = plain(text)
+    if re.search(r"(?i)module|board|(?<![a-z])kit(?![a-z])", said):                  # ('5GHz WiFi Module RTL8812EU': the chip in it)
+        return ""
+    for _, says, _ in KINDS:
+        said = says.sub(" ", said)
+    said = statement(_BUS.sub(" ", said))
+    return said[1] if said else ""

@@ -291,7 +291,7 @@ CODES = {
                                        "Check which package the part has in its datasheet, then fix the BOM line or "
                                        "pick the right footprint.",
                                        [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the "
-                                        r"(?P<where>BOM footprint|BOM description|BOM value|BOM column '[^']*'|part search package|"
+                                        r"(?P<where>BOM footprint|BOM description|BOM remark|BOM value|BOM column '[^']*'|schematic symbol|part search package|"
                                         r"part search description(?: of the line's LCSC number \S+)?|"
                                         r"datasheet's ordering table \(page \S+\)|part number|read's own package name|footprint's own name|"
                                         r"part number's .+? package code '\w+') (?:names|says) (?P<said>.+?) \("]),
@@ -595,10 +595,22 @@ CODES = {
                             "Put the whole part number in the part number column (AMS1117-3.3, not AMS1117), then run again.",
                             [r"^(?:verify: )?part number: the BOM line gives none, and its (?P<col>.+?) (?P<mpn>\S+) is the name of more than "
                              r"one part \((?P<why>.+)\): put the whole"]),
-    "librarian.other_part": ("The BOM line's description names {other}, but its part number is {mpn}.",
+    "librarian.other_part": ("The BOM line's {cell} names {other}, but its part number is {mpn}.",
                              "Check which of the two the line is, fix the BOM line, then run again.",
-                             [r"^(?:verify: )?part number: the BOM line's description .+ names (?P<other>\S+), another part than its number "
+                             [r"^(?:verify: )?part number: the BOM line's (?P<cell>description|remark) .+ names (?P<other>\S+), another part than its number "
                               r"(?P<mpn>.+?): check which of the two"]),
+    "librarian.drawn_other": ("The schematic symbol on the BOM line, {name}, is another part's than the part number {mpn}: {why}.",
+                              "Check which of the two the line is. Correct the part number, or the symbol in the schematic, then run again.",
+                              [r"^(?:verify: )?part number: the BOM line was drawn with the symbol (?P<name>.+?), another part than its number "
+                               r"(?P<mpn>.+?): (?P<why>.+): check which of the two"]),
+    "librarian.drawn_kind": ("The schematic symbol on the BOM line, {name}, is {drawn}'s, but the part built is {built}.",
+                             "Check which part the line is. Correct its value or part number, or the symbol in the schematic, then run again.",
+                             [r"^(?:verify: )?part kind: the BOM line was drawn with the symbol (?P<name>.+?), (?P<drawn>an? .+?)'s, but the part built is "
+                              r"(?P<built>an? .+?): check which part"]),
+    "librarian.designator_clash": ("{ref} is the designator of {what}, but KiCad has the part number {mpn} in its library {lib}.",
+                                   "Check which part belongs there. Correct the designator or the part number on the BOM line, then run again.",
+                                   [r"^(?:verify: )?part kind: the designator (?P<ref>\S+) is (?P<what>an? .+?)'s but KiCad has the part number (?P<mpn>.+?) in its "
+                                    r"library (?P<lib>\S+): check which part"]),
     "fields.empty": ("{field} is empty.", "Fill in {field} on the BOM line or the part.",
                      [r"^fields: (?P<field>.+?) is empty(?!:)"]),
     "fields.empty_why": ("{field} is empty: {why}.", "Fill in {field} on the BOM line, then run again.",

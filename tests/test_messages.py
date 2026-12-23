@@ -114,6 +114,12 @@ EXAMPLES = {
                            "AMS1117-1.5, AMS1117-1.8, AMS1117-2.5 too, one for each voltage): put the whole part number in the part number column",
     "librarian.other_part": "part number: the BOM line's description 'BSS138 N-channel MOSFET' names BSS138, another part than its number 2N7002: "
                             "check which of the two the line is, then fix the BOM line",
+    "librarian.drawn_other": "part number: the BOM line was drawn with the symbol AMS1117-5.0, another part than its number AMS1117-3.3: 5 V, not 3.3 V: "
+                             "check which of the two the line is",
+    "librarian.drawn_kind": "part kind: the BOM line was drawn with the symbol C_Small, a capacitor's, but the part built is a resistor: check which part "
+                            "the BOM line is",
+    "librarian.designator_clash": "part kind: the designator Q1 is a transistor's but KiCad has the part number LM393DR in its library Comparator: "
+                                  "check which part the BOM line is",
     "bom.connector_word": "fields: Manufacturer Part Number is empty: the Description cell of J2 says 'female', which the footprint's name does not",
     "bom.number_open": "fields: Manufacturer Part Number is empty: the Value says 'STM32G474RBTx': the x stands for what is left open "
                        "(another x is another part): put the whole part number in the part number column",
