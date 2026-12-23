@@ -254,11 +254,10 @@ def _kept(path, old):
 @lite
 def test_planlock_08_state_files_are_written_atomically(tmp_path, monkeypatch):
     """Report and state JSON that other commands read back (a365 plan, check-a365 state, dblib-sync report, the
-    datasheet read's spec / symbol / sidecar, the web UI's a365 plan) were written in place: a crash left half a file.
+    datasheet read's spec / symbol / sidecar) were written in place: a crash left half a file.
     Each writer runs here (offline, the network faked) with a crash at its final rename: the old file stays whole."""
     import copy
     from ecadlib import altium365 as A, altium_dblib_sync as DS, datasheet as D, upstream as U, userconfig as UC
-    from ecadlib.app import Workspace
     from tests import test_datasheet as TD
     from tests.ui_fixture import BOM
     monkeypatch.setenv("ECADLIB_HOME", str(tmp_path / "home"))
@@ -275,19 +274,6 @@ def test_planlock_08_state_files_are_written_atomically(tmp_path, monkeypatch):
     except (_Crash, SystemExit):
         pass
     _kept(out, old)
-    # the web UI's Altium 365 plan (no librarian plan yet: planned from the triage)
-    ws = Workspace(tmp_path / "ws", [], providers=[], offline=True)
-    bom = ws.save_upload("bom.csv", BOM.read_bytes())
-    target = ws.root / "altium365" / f"plan_{ws._key(ws._bom_path(bom))}.json"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(old, encoding="utf-8")
-    _crash_at_rename(monkeypatch, [target])
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            ws.altium365_plan(bom)
-    except _Crash:
-        pass
-    _kept(target, old)
     # the datasheet read's spec / symbol / sidecar / review
     res = D.process(copy.deepcopy(TD.GOOD), "TESTPART", "u")
     names = [p.name for p in D.write(res, tmp_path / "ds1").values()]

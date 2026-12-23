@@ -404,7 +404,7 @@ details summary { cursor: pointer; color: var(--muted); }
       </div>
       <div class="box">
         <h3>Altium 365 workspace</h3>
-        <p class="muted small" id="a365hint">After step 2: plans one managed component per part; held parts are skipped.</p>
+        <p class="muted small" id="a365hint">After step 2: one managed component per ready part; held parts stay out.</p>
         <div class="row">
           <button id="plan">Plan release</button>
           <select id="wsurl" hidden></select>
@@ -693,8 +693,8 @@ async function loadInfo() {
   $("#rerun").disabled = busy || !info.boms.length; sel.disabled = !info.boms.length;
   $("#rerun").title = info.boms.length ? "" : "No BOM in the workspace yet: drop one above";
   $("#a365hint").textContent = info.altium365.token
-    ? "After step 2: plans one managed component per part; held parts are skipped. Dry run shows the requests without sending anything."
-    : "After step 2: plans one managed component per part; held parts are skipped. To push, save your Nexar token on the setup page (Optional keys); Dry run works without it.";
+    ? "After step 2: one managed component per ready part; held parts stay out. Dry run shows the requests without sending anything."
+    : "After step 2: one managed component per ready part; held parts stay out. To push, save your Nexar token on the setup page (Optional keys); Dry run works without it.";
   welcome();
 }
 
@@ -861,10 +861,15 @@ async function action(btn, out, fn) {
   try { out.innerHTML = await fn(); } catch (e) { banner(out, e.message); }
   finally { btn.disabled = false; btn.textContent = old; }
 }
+// held parts: left out, or (delivered by an earlier export) still in the library, which is never said as "left out"
+function heldOut(r) {
+  const still = (r.held_in_library || []).map(p => p.name), out = r.held.filter(n => !still.includes(n));
+  return out.length ? `<div class="muted">Held, left out until a person decides: ${esc(out.join(", "))}</div>` : "";
+}
 $("#dblib").addEventListener("click", e => action(e.target, $("#dblibout"), async () => {
   const r = await api("/api/export/dblib", { bom: current.bom });
   return `${esc(r.written)} part(s) in <span class="mono">${esc(r.folder)}</span>: ` + r.files.map(fileLink).join(" · ") +
-    (r.held.length ? `<div class="muted">Held, left out until a person decides: ${esc(r.held.join(", "))}</div>` : "") +
+    heldOut(r) +
     ((r.failed || []).length ? `<div class="next s-warn"><span>Not written: ${esc(r.failed.map(f => `${f.name}: ${f.reason}`).join("; "))}</span></div>` : "") +
     (r.warning ? `<div class="next s-warn"><span>${esc(r.warning)}</span></div>` : "") +
     `<div class="next s-info"><span>Next: copy the whole folder (with its SchLib and PcbLib folders) next to your Altium libraries and open the .DbLib in Altium Designer. The Excel workbook needs the Access database engine.</span></div>`;
@@ -874,7 +879,8 @@ function kicadOut(r) {
   const vs = inst ? Object.entries(inst.versions) : [];
   const ok = vs.filter(([, st]) => st === "installed" || st === "already installed");
   return `${esc(r.written)} part(s) in <span class="mono">${esc(r.folder)}</span> as <span class="mono">${esc(r.library)}</span>` +
-    (r.held.length ? `<div class="muted">Held, left out until a person decides: ${esc(r.held.join(", "))}</div>` : "") +
+    heldOut(r) +
+    (r.held_in_library || []).map(p => `<div class="next s-warn"><span>${esc(p.name)} is held now (${esc(p.why.join("; "))}), but the version exported before is still in this library. Release it in the review, or take it out: delete ${esc(r.library)}.kicad_sym and export again.</span></div>`).join("") +
     (r.errors.length ? `<div class="next s-warn"><span>${esc(r.errors[0])}</span></div>` : "") +
     (!inst ? `<div class="next s-info"><span>Next: Put it in KiCad, or add the folder in KiCad (Preferences &gt; Manage Symbol / Footprint Libraries).</span></div>`
      : ok.length ? `<div class="next s-ok"><span>In KiCad ${esc(ok.map(([s]) => s).join(", "))} as <span class="mono">${esc(inst.nick)}</span> (path variable <span class="mono">${esc(inst.var)}</span>). Open KiCad again to see it.</span></div>`
@@ -913,7 +919,7 @@ $("#plan").addEventListener("click", e => action(e.target, $("#planout"), async 
     i.status === "duplicate" ? "duplicate of " + (i.duplicate_of || "?") :
     !i.symbol.file && !i.footprint.file ? "needs symbol and footprint" : !i.symbol.file ? `needs symbol ${i.symbol.ref}.SchLib` : `needs footprint ${i.footprint.ref}.PcbLib`;
   const notReady = planned.total - planned.ready;
-  return wsNote + `<strong>${esc(planned.ready)} of ${esc(planned.total)}</strong> parts ready to release${planned.source === "librarian" ? " (from Fill the library, after its release check)" : ""}. ${fileLink(planned.plan)}` +
+  return wsNote + `<strong>${esc(planned.ready)} of ${esc(planned.total)}</strong> parts ready to release (from Fill the library, after its release check). ${fileLink(planned.plan)}` +
     `<div class="next s-info"><span>Next: <i>Dry run</i> lists what would be sent, without sending anything.${notReady ? ` The ${esc(notReady)} part(s) not ready are skipped; step 2 shows why.` : ""}</span></div>` + `
     <table style="margin-top:6px"><tbody>${planned.items.map(i => `<tr><td>${esc(i.name)}<div class="muted">${esc(i.folder)}</div></td>
     <td>${i.status === "ready" ? '<span class="pill s-ok">ready</span>' : `<span class="pill s-warn">${esc(why(i))}</span>`}</td></tr>`).join("")}</tbody></table>`;

@@ -166,7 +166,7 @@ def test_merge_rewrites_plan_never_library():
         for i in lst:
             for k in ("symbol", "footprint"):
                 i[k]["file"] = str((Path(d) / i[k]["file"]).resolve())
-        res = {x["name"]: x for x in A.push(lst, None, "https://ws", dry_run=True)}
+        res = {x["name"]: x for x in A.push(lst, None, "https://ws", dry_run=True, folder=Path(d))}
         assert res["PART1"]["action"] == "release" and res["PART1-TR"]["detail"].startswith("duplicate of PART1")
         r2 = _quiet(DD.run, plan, [lib], do_merge=True)             # idempotent: nothing left to rewrite
         assert not [m for m in r2["mapping"] if m["parts"] and m["kind"] == "footprint"]

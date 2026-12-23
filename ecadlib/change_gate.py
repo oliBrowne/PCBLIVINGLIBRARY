@@ -38,10 +38,10 @@ is on disk when a writer first opens the folder (begin), before anything is rewr
 import json, os, re
 from pathlib import Path
 
-from . import change_diff as CD, fingerprint as FP, ledger as LG
+from . import change_diff as CD, fingerprint as FP, held_out, ledger as LG
 from .holds import CHANGE_HOLD
 from . import __version__
-from .cliutil import shell_word
+from .cliutil import part_cmd, shell_word
 
 ACTIONS = ("pass", "warn", "hold")
 POLICY = {"identity": "hold", "electrical": "hold", "geometry_major": "hold", "geometry_minor": "warn", "cosmetic": "pass",
@@ -83,11 +83,11 @@ WRITERS = {
     "kicad-dblib": {"mode": "publish", "module": "ecadlib.kicad_dblib", "what": "KiCad database library (with or without --export)"},
     "export-parts": {"mode": "publish", "module": "ecadlib.parts_export", "what": "parts table for PLM / ERP (CLI, web UI, MCP)"},
     "plugin-export": {"mode": "publish", "module": "ecadlib.plugins", "what": "exporter plugins (CLI, web UI, MCP)"},
-    # packagers: from a plan through kicad-export / dblib-sync; from a folder only what matches the released revisions
+    # packagers: from a plan through kicad-export / dblib-sync
     "kicad-pcm": {"mode": "publish", "module": "ecadlib.kicad_pcm", "what": "KiCad PCM package (a plan, or a kicad-export folder "
                   "checked against its kicad_export.json)"},
     "altium-pkg": {"mode": "publish", "module": "ecadlib.altium_pkg", "what": "Altium hand-off folder (a plan through dblib-sync, "
-                   "or a folder checked against the library's released revisions)"},
+                   "or a folder of your own libraries)"},
 }
 # Modules that call the Altium / KiCad file writers but never replace a released part: they write new files, the
 # workspace model pool, test material or files a person names on the command line. The coverage test accepts these.
@@ -714,7 +714,7 @@ class Guard:
             if not head:
                 continue
             new = FP.of_item(it, self.base)
-            if new["hashes"]["digest"] == head.get("digest"):
+            if self._is_head(new, head):
                 self._rebuilt_as_head(it, head)
                 self._note_rebuilt(it, head)
                 self._mark_unchanged(it, head)
@@ -1128,8 +1128,8 @@ class Guard:
         rid = (it.get("a365") or {}).get("revision") if self.mode == "observe" else None
         if rid:                                # the workspace revision these files are (project check maps it back)
             entry["a365_revision"] = rid
+        old = self.ledger.proposal(it["name"])     # before the line: a change that is released is not waiting any more
         self.ledger.append(entry)
-        old = self.ledger.proposal(it["name"])
         if old and event == "release" and decision != "approved":
             self.ledger.append({"event": "superseded", "part": it["name"], "digest": old.get("digest"), "revision": rev,
                                 "writer": self.writer, "by": entry["by"]})
@@ -1297,12 +1297,18 @@ def publish_guard(plan, items, target, rules=None, user=None, log=None, base=Non
     plan = Path(plan)
     folder = plan.parent if plan.suffix.lower() == ".json" else plan
     before = json.dumps(items, sort_keys=True, default=str)
+    held_out.check_own_plan(plan, items, base or folder)
     if log is None:
         def log(m, *a, **k):
             import sys
-            held = m.split()[2] if m.startswith("  change hold") and len(m.split()) > 2 else None
-            print(m + (f"\n    held for approval; the released revision is published (ecadlib part show {plan} {held})"
+            held = next((n for n in names if m.startswith(f"  change hold  {n:<28} ")), None)
+            print(m + (f"\n    held for approval; the released revision is published ({part_cmd('show', plan, held)})"
                        if held else ""), file=sys.stderr)
+        names = [it["name"] for it in items]
+    from .kicad_export import unnamed           # a held part without a name (a BOM row that names nothing): in no library
+    for _, said in unnamed(items, plan):
+        log(f"  {said}")
+    named = lambda it: str(it["name"]).strip()
     g = Guard(folder, "hand-edit", rules=rules, user=user, log=log, base=base or folder)
     try:                                       # under the library lock: parallel publishers settle one at a time
         g.hold_lock()
@@ -1320,12 +1326,12 @@ def publish_guard(plan, items, target, rules=None, user=None, log=None, base=Non
             if it["name"] in seen:
                 dups.add(id(it))
             seen.add(it["name"])
-        work = [it for it in items if it["name"] not in damaged]
+        work = [it for it in items if it["name"] not in damaged and named(it)]
         g.finish([it for it in work if id(it) not in dups])
         if save and plan.suffix.lower() == ".json" and json.dumps(items, sort_keys=True, default=str) != before:
             write_plan(plan, items, rules=rules)
         out = {}
-        for it in items:
+        for it in filter(named, items):
             if it["name"] in damaged:
                 out[it["name"]] = f"refused: {damaged[it['name']]}"
                 log(f"  change refuse {it['name']:<28} its ledger history is damaged, so it is not published: "
@@ -1377,8 +1383,8 @@ def settled_plan(plan, target, rules=None, log=None):
     keeps status held."""
     plan = Path(plan)
     items = json.loads(plan.read_text(encoding="utf-8"))
-    if not isinstance(items, list) or not all(isinstance(i, dict) and i.get("name") for i in items):
-        raise ValueError(f"{plan}: not a librarian plan (expected a list of parts, each with a name)")
+    from .kicad_export import check_plan
+    check_plan(items, plan, names_only=True)   # PlanError: some other JSON file, an entry that is no part
     publish_guard(plan, items, target, rules=rules, log=log)
     return items
 
@@ -1585,7 +1591,7 @@ def _guarded_rewrite(g, fn, mpath, mdir, plan, folder, items, extra, old_man):
         it = next(i for i in every if i["name"] == r["part"])
         for p in g._paths(it):
             held[p] = (f"held: change to released {r['part']} r{r['revision']} ({r['summary']}); "
-                       f"ecadlib part show {plan or folder} {r['part']}")
+                       + part_cmd("show", plan or folder, r["part"]))
     if held and mpath.is_file():               # the manifest goes back for the held files: still "changed" upstream
         man = json.loads(mpath.read_text(encoding="utf-8"))
         for r in rows:                         # an approval writes the new entries (ecadlib part approve)
@@ -1781,13 +1787,15 @@ class Claims:
 
     def __init__(self, path, rel_to, section=None):
         self.path, self.rel_to, self.section = Path(path), Path(rel_to), section
-        try:
-            raw = json.loads(self.path.read_text(encoding="utf-8")) if self.path.is_file() else {}
-        except (OSError, ValueError):
-            raw = {}
-        self.raw = raw if isinstance(raw, dict) else {}
-        d = self.raw.get(section) if section else self.raw
-        d = d if isinstance(d, dict) else {}
+        # a file that is there and cannot be read is refused, not read as "nobody wrote anything here" (X9): the next
+        # plan would replace another plan's library
+        from .fsutil import read_record
+        what = "ecadlib's record of which plan folder wrote what here"
+        self.raw = read_record(self.path, what) if self.path.is_file() else {}
+        d = (self.raw.get(section) if section else self.raw) or {}
+        if not isinstance(d, dict) or any(not isinstance(d.get(k) or {}, dict) for k in ("claims", "plans")):
+            from .fsutil import StateError
+            raise StateError(f"{self.path}: not {what} (its claims or plans are not a JSON object)")
         self.claims = {k: list(v) for k, v in (d.get("claims") or {}).items() if isinstance(v, list)}
         self.plans = {k: dict(v) for k, v in (d.get("plans") or {}).items() if isinstance(v, dict)}
 
@@ -1926,13 +1934,14 @@ class OutputTaken(ValueError):
     """Another plan folder's library is in the output folder: not overwritten (R-FX15-4)."""
 
 
-def claim_output(out, key, plan_folder, take_over=False, what="the library", check=None, shared=False, flag="--take-over"):
+def claim_output(out, key, plan_folder, take_over=False, what="the library", check=None, shared=False, flag="--take-over", last=None):
     """Before a publisher writes library `key` (kicad-export:<lib>, kicad-pcm:<package id>, ...) into output folder
     `out` from plan_folder: another plan folder that wrote it there (or, check: any of those keys) keeps it, as one plan's
     export replaces the whole library and the other plan's released parts would change or go without its sign-off
     (R-FX15-4). Raises OutputTaken naming it (and whether its folder is gone), unless take_over. Then records this plan
-    as its writer (shared: as one of several, for a target that keeps each plan's rows apart). A folder written before
-    this was recorded is taken by its next writer."""
+    as its writer (shared: as one of several, for a target that keeps each plan's rows apart). last: the plan folder the
+    target's own report names, for a folder whose record of writers is gone (or was never there): that plan, while it is
+    where it was, keeps it too. Without one, a folder written before this was recorded is taken by its next writer."""
     out = Path(out)
     c = Claims(out / OWNER, out)
     me = c.me(plan_folder)
@@ -1941,6 +1950,11 @@ def claim_output(out, key, plan_folder, take_over=False, what="the library", che
         lv, gn = c.others(k, me, plan_folder)
         live.update(lv)
         gone += [g for g in gn if g not in gone]
+    if last and not any(c.claims.get(k) for k in check or [key]) and plan_at(last) is not None \
+            and Path(last).resolve() != Path(plan_folder).resolve():
+        pid = plan_id(last, create=False) or project_key(out, last)
+        live[pid] = Path(last)
+        c.plans.setdefault(pid, seen_at(last, out))
     if (live or gone) and not take_over:
         named = [c.label(p) for p in sorted(live)] + [c.label(p) for p in gone]
         why = (f"{out}: {what} there was written from another plan folder ({', '.join(named)}): not overwritten, as "

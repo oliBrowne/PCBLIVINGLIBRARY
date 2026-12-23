@@ -206,9 +206,12 @@ def test_approve_footprint_named_con_names_the_drawing_inside_as_the_file(tmp_pa
 
 
 # ---------------------------------------------------------------- review of the cli hunt: hints still unquoted
+@contextlib.contextmanager
 def _marked(mod, name="shell_word"):
     from unittest import mock
-    return mock.patch.object(mod, name, lambda s: f"<{s}>")
+    from ecadlib import cliutil                    # (part_cmd, which writes the `ecadlib part` hints, quotes there)
+    with mock.patch.object(mod, name, lambda s: f"<{s}>"), mock.patch.object(cliutil, "shell_word", lambda s: f"<{s}>"):
+        yield
 
 
 def test_part_show_and_adopt_hints_quote_the_plan_and_part():

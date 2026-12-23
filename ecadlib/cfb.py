@@ -164,6 +164,19 @@ def _dirent(e):
                         b"\0" * 16, 0, 0, 0, start, e.size))
 
 
+def wrote(data):
+    """to_bytes made exactly these bytes. Altium, or any other writer, lays the same streams out in another way."""
+    import olefile
+    try:
+        with olefile.OleFileIO(data) as ole:
+            def tree(e, at):
+                return {k.name: tree(k, [*at, k.name]) if k.entry_type == olefile.STGTY_STORAGE else
+                        ole.openstream([*at, k.name]).read() for k in sorted(e.kids, key=lambda k: k.sid)}
+            return to_bytes(tree(ole.root, [])) == data
+    except Exception:                          # no such file, or a damaged one
+        return False
+
+
 def write_cfb(path, tree):
     data = to_bytes(tree)
     with open(path, "wb") as f:

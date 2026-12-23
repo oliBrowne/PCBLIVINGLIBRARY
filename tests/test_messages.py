@@ -10,6 +10,10 @@ ROOT = Path(__file__).resolve().parents[1] / "ecadlib"
 
 # one raw reason per code, written the way the producing module writes it
 EXAMPLES = {
+    "librarian.run_file": "verify: SOD-323.PcbLib is a file of the librarian run /srv/ws/librarian/board@csv, whose parts "
+                          "leave only through its own plan.json",
+    "librarian.run_unknown": "verify: ecadlib wrote B130LAW.SchLib and SOD-323.PcbLib, but no librarian run of this plan "
+                             "checked the part",
     "files.no_symbol": "files: no symbol model (.SchLib)",
     "files.no_footprint": "files: no footprint model (.PcbLib) (cannot be overridden)",
     "files.datasheet_not_pdf": "files: datasheet download refused by assets.nexperia.com (answered HTTP 403 with a web page): "
@@ -98,12 +102,16 @@ EXAMPLES = {
     "fields.no_datasheet": "fields: no datasheet link",
     "fields.no_description": "fields: Description is empty",
     "fields.empty": "fields: Manufacturer is empty",
+    "parity.copper": "parity: F.Cu copper extent: KiCad nothing more / Altium (-0.81, -0.105, 0.81, 1.525) (copper on one side only, "
+                     "x0, y0, x1, y1 mm; 1.1154 mm2)",
     "parity.pad_count": "parity: footprint pad count: KiCad 8 / Altium 9",
     "parity.pad_missing": "parity: pad 3 missing: KiCad present / Altium missing (at (1, 2))",
     "parity.pin_pad": "parity: pin 4 pad: KiCad pad / Altium no pad (pin -> pad mapping differs)",
     "parity.symbol": "parity: pin 2 name: KiCad GND / Altium VCC",
     "parity.courtyard": "parity: courtyard extent: KiCad (-1, -1, 1, 1) / Altium (-1, -1, 1, 2) (x0, y0, x1, y1 mm)",
     "parity.model3d": "parity: 3D model presence: KiCad SOT-23.step / Altium none",
+    "parity.loose_copper": "parity: pad 1 copper: KiCad one pad / Altium a piece that meets no pad (its shape does not reach its "
+                           "anchor: no net there)",
     "parity.pad": "parity: pad 1 size/rotation: KiCad (1, 0.8, 0) / Altium (1, 0.9, 0) (w, h mm, rotation deg)",
     "parity.other": "parity: exposed pad paste: KiCad 4 windows 50% / Altium 1 windows 80%",
     "verify.datasheet_read": "verify: datasheet reader output (footprint, symbol): compare with https://x.example/a.pdf; "

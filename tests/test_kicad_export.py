@@ -204,9 +204,8 @@ def test_plan_fields_escaping_and_names():
         it["name"] = "RES 10k/0603"
         it["description"] = 'Resistor "10k" C:\\path\nsecond line'
         it["parameters"].append({"name": "Note (int'l)", "value": "a\\b \"c\""})
-        p2 = Path(d) / "out" / "plan2.json"
-        p2.write_text(json.dumps(data))
-        X.export(p2, Path(d) / "k", "x", http=http, log=lambda *a: None)
+        plan.write_text(json.dumps(data))
+        X.export(plan, Path(d) / "k", "x", http=http, log=lambda *a: None)
         syms = _syms(Path(d) / "k" / "x.kicad_sym")
         p = _props(syms["RES_10k_0603"])
         assert p["Description"] == 'Resistor "10k" C:\\path\nsecond line' and p["Note (int'l)"] == 'a\\b "c"', p

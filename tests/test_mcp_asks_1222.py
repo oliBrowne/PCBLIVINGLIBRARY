@@ -604,7 +604,7 @@ def _nexar(monkeypatch):
 
 def _a365(tmp_path, monkeypatch):
     """A workspace with two ready parts and a held one, and altium365.push recorded: -> (ws, [names per real push])."""
-    from ecadlib import altium365 as A
+    from ecadlib import altium365 as A, change_gate as CG
     _nexar(monkeypatch)
     root = tmp_path / "ws"
     root.mkdir()
@@ -616,8 +616,12 @@ def _a365(tmp_path, monkeypatch):
     half = {"file": str(f), "ref": "A1"}
     ws.a365_items = [{"name": n, "parameters": [], "status": s, "symbol": half, "footprint": half, "hold_reasons": ["pin 3 unread"]}
                      for n, s in (("A1", "ready"), ("B2", "ready"), ("C3", "held"))]
+    plan = ws._librarian_dir(ws._bom_path("b.csv")) / "plan.json"          # (the librarian ran: nothing else is pushed)
+    plan.parent.mkdir(parents=True)
+    plan.write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(CG, "publish_guard", lambda *a, **k: None)
     monkeypatch.setattr(Workspace, "altium365_plan", lambda self, bom: {
-        "items": [dict(i) for i in self.a365_items], "ready": 2, "total": 3, "plan": "altium365/plan_b.json", "source": "triage"})
+        "items": [dict(i) for i in self.a365_items], "ready": 2, "total": 3, "plan": self.rel(plan), "source": "librarian"})
     sent = []
 
     def push(items, client, url, dry_run=False, rehearse=None, **k):

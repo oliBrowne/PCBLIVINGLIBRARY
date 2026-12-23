@@ -338,27 +338,26 @@ def test_kicad_pcm_packages_a_folder_only_as_kicad_export_wrote_it():
     raises(PCM.check_export_folder, out, "t", {}, exc=ValueError, contains="no kicad_export.json")
 
 
-def test_altium_pkg_folder_is_checked_against_the_released_revisions():
-    from ecadlib import altium_pkg as AP
+def test_altium_pkg_of_a_models_folder_packs_the_released_revisions():
+    from ecadlib import altium_pkg as AP, held_out
     plan, lib = demo()
     sch = lib / item(items_of(plan), "AO3401A")["symbol"]["file"]
     released = sch.read_bytes()
     # a hand edit in the library's own folder: settled (held, the released file put back) before it is packaged
     write_symbol(lib, item(items_of(plan), "AO3401A"), SGD)
-    AP.check_released(lib / "models", plan)
+    AP.build(lib / "models", lib.parent / "p1", "lib", log=_quiet)
     assert sch.read_bytes() == released and _held(lib, "AO3401A")
-    # an edited copy in another folder that names the library: refused
-    hand = lib.parent / "handoff" / "SchLib"
-    hand.mkdir(parents=True)
-    shutil.copy(sch, hand / sch.name)
-    AP.check_released(hand.parent, plan)                       # the released bytes: fine
-    keep = sch.read_bytes()
+    # an edited copy in another folder: the plan that is named is packed, never the copy
+    hand = lib.parent / "handoff"
+    shutil.copytree(lib / "models", hand)
     write_symbol(lib, item(items_of(plan), "AO3401A"), SGD)
-    shutil.copy(sch, hand / sch.name)
-    sch.write_bytes(keep)
-    raises(AP.check_released, hand.parent, plan, exc=ValueError, contains="AO3401A r1")
+    shutil.copy(sch, hand / "SchLib" / sch.name)
+    sch.write_bytes(released)
+    assert (hand / "SchLib" / sch.name).read_bytes() != released
+    rep = AP.build(hand, lib.parent / "p2", "lib", plan=plan, log=_quiet)
+    assert (lib.parent / "p2" / "SchLib" / sch.name).read_bytes() == released, rep["left_out"]
     # resolved on both sides: a Windows temp folder can be named by its 8.3 short name (C:\Users\RUNNER~1\...)
-    assert AP.library_of(lib / "models") == (lib / "plan.json").resolve()
+    assert held_out.plan_of(lib / "models") == (lib / "plan.json").resolve()
 
 
 # ---------------------------------------------------------------- H4: project check, the Footprint field
@@ -717,10 +716,13 @@ def test_altium_pkg_refuses_a_copy_of_ecadlib_files_whose_library_is_unknown():
     shutil.copytree(lib / "models", own)
     raises(AP.build, own, lib.parent / "p0", log=_quiet, exc=ValueError, contains="--plan PLAN")
     rep = AP.build(own, lib.parent / "p1", log=_quiet, plan=plan)
-    assert rep["checked"] and not rep.get("unchecked")
+    assert Path(rep["source"]).resolve() == Path(plan).resolve() and not rep.get("unchecked"), rep["source"]     # (a temp folder can have two names)
+    name = Path(item(items_of(plan), "AO3401A")["symbol"]["file"]).name
+    released = (lib / "models" / "SchLib" / name).read_bytes()
     write_symbol(lib, item(items_of(plan), "AO3401A"), SGD)
-    shutil.copy(lib / item(items_of(plan), "AO3401A")["symbol"]["file"], own / "SchLib")
-    raises(AP.build, own, lib.parent / "p2", log=_quiet, plan=plan, exc=ValueError, contains="AO3401A")
+    shutil.copy(lib / "models" / "SchLib" / name, own / "SchLib")
+    AP.build(own, lib.parent / "p2", log=_quiet, plan=plan)          # the plan is packed, never the edited copy
+    assert (lib.parent / "p2" / "SchLib" / name).read_bytes() == released
     rep = AP.build(own, lib.parent / "p3", log=_quiet, unchecked=True)
     assert rep["unchecked"] and "NOT CHECKED" in (lib.parent / "p3" / "ALTIUM_README.txt").read_text(encoding="utf-8")
 

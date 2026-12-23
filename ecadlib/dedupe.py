@@ -37,6 +37,7 @@ from pathlib import Path, PureWindowsPath
 
 from . import altium_lib as AL, sexpr
 from . import sheetsafe as SS
+from .cliutil import part_cmd
 from .kicad_index import norm_mpn, parse_value
 from .fsutil import write_text_atomic
 
@@ -879,7 +880,7 @@ def main(argv=None):
     for c in r.get("change") or []:
         if c["action"] == "hold":
             print(f"  held: {c['part']} is released (r{c['revision']}); merging changes it: {c['summary']} "
-                  f"(ecadlib part show {a.plan} {c['part']})")
+                  f"({part_cmd('show', a.plan, c['part'])})")
     acted = [m for m in r["mapping"] if m["parts"]]
     print(f"{len(r['groups'])} groups; {len(acted)} plan rewrites {'applied' if a.merge else 'proposed (use --merge)'}"
           f" -> {r['report']}, {r['map']}" + (f", BOM {r['bom'][0]} ({r['bom'][1]} cells)" if r["bom"] else ""))

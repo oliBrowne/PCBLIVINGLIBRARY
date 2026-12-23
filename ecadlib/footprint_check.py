@@ -25,7 +25,7 @@ fab limits; each finding is (level, rule, message) with level "error" or "warnin
             dual-row zig-zag numbering (1 3 5 / 2 4 6) is accepted; stacked USB-C GND (A1/A12/B1/B12) and VBUS
             (A4/A9/B4/B9) pads may overlap (a warning), as may pads listed in same_net
 """
-import math, re, sys
+import collections, math, re, sys
 from pathlib import Path
 
 from . import sexpr
@@ -517,28 +517,16 @@ def check(text, allow_duplicate_pads=None, same_net=None):
 
     # ---- BGA
     balls = [p for p in sig if BALL.match(p["num"])]
-    row_y = {}
-    for p in balls:
-        row_y.setdefault(BALL.match(p["num"]).group(1), set()).add(round(p["y"], 2))
-    if len(balls) >= 4 and len(balls) >= 0.9 * len(sig) and len(row_y) >= 2 \
-            and len({round(p["x"], 2) for p in balls}) >= 2:      # a ball grid: each row letter is one row of pads
-        ys_of = {}
-        for p in balls:
-            ys_of.setdefault(round(p["y"], 2), set()).add(BALL.match(p["num"]).group(1))
-        one = sum(1 for v in row_y.values() if len(v) == 1) >= 0.8 * len(row_y) and \
-            sum(1 for v in ys_of.values() if len(v) == 1) >= 0.8 * len(ys_of)
-        if one:                                      # mostly one letter per row: a grid with (maybe) a misnamed ball
-            letter = lambda p: BALL.match(p["num"]).group(1)
-            cnt = {}
-            for p in balls:
-                cnt[(letter(p), round(p["y"], 2))] = cnt.get((letter(p), round(p["y"], 2)), 0) + 1
-            y_of = {L: max(row_y[L], key=lambda y: cnt[(L, y)]) for L in row_y}                 # each letter's usual row
-            l_of = {y: max(ys_of[y], key=lambda L: cnt[(L, y)]) for y in ys_of}                 # each row's usual letter
-            mixed = sorted({p["num"] for p in balls if y_of[letter(p)] != round(p["y"], 2) or l_of[round(p["y"], 2)] != letter(p)},
-                           key=lambda t: (len(t), t))
-            if mixed:
-                add("error", "bga", f"row letters and rows disagree at balls {', '.join(mixed[:8])}: a row letter on two "
+    if len(balls) >= 4 and len(balls) >= 0.9 * len(sig):
+        wrong = _ball_map(balls)
+        if wrong is not None:                        # a grid with (maybe) a misnamed ball
+            letters, numbers = (sorted(w, key=lambda t: (len(t), t)) for w in wrong)
+            if letters:
+                add("error", "bga", f"row letters and rows disagree at balls {', '.join(letters[:8])}: a row letter on two "
                                     "rows, or two letters on one row (misnamed balls?)")
+            elif numbers:
+                add("error", "bga", f"ball numbers and columns disagree at balls {', '.join(numbers[:8])}: a number in two "
+                                    "columns, or two numbers in one column (misnamed balls?)")
             _bga_rules(tree, balls, add)
 
     # ---- silk
@@ -777,6 +765,28 @@ def _a1_spot(balls):
     if not row_a or not col_1:
         return None
     return {"num": "A1", "x": col_1[0]["x"], "y": row_a[0]["y"], "w": 0, "h": 0}
+
+
+def _ball_map(balls):
+    """Pads named like balls (A1, B12) -> ({names whose letter}, {names whose number} is not in its usual row / column), or
+    None when they are no ball grid: a connector's A and B side, G1 / S1 / D1 pads. Letters name rows and numbers columns;
+    in a drawing turned by a quarter turn it is the other way round: the way that fits more balls is taken."""
+    names, best = [BALL.match(p["num"]).groups() for p in balls], (0, None)
+    for axes in (("y", "x"), ("x", "y")):
+        off, pure = [], []
+        for part, axis in enumerate(axes):
+            at = [(k[part], round(p[axis], 2)) for k, p in zip(names, balls)]
+            n = collections.Counter(at)
+            home = [{a[i]: max((b for b in sorted(n) if b[i] == a[i]), key=n.get) for a in n} for i in (0, 1)]
+            off.append({p["num"] for a, p in zip(at, balls) if home[0][a[0]] != a or home[1][a[1]] != a})
+            alone = [collections.Counter(a[i] for a in n) for i in (0, 1)]      # letters on one row, rows of one letter
+            pure.append(all(len(c) >= 2 and sum(v == 1 for v in c.values()) >= 0.8 * len(c) for c in alone))
+        fit = len(balls) - len(off[0] | off[1])
+        if fit < 0.75 * len(balls):                  # staggered columns: only the letters can be judged
+            fit, off = len(balls) - len(off[0]) if pure[0] else 0, (off[0], set())
+        if fit > best[0] and all(len({round(p[a], 2) for p in balls}) >= 2 for a in axes):
+            best = fit, tuple(off)
+    return best[1]
 
 
 def _bga_rules(tree, balls, add):

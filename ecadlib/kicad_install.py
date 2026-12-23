@@ -44,6 +44,67 @@ def var_name(lib):
     return "ECADLIB_DIR_" + (re.sub(r"[^A-Z0-9]+", "_", str(lib).upper()).strip("_") or "LIB")
 
 
+def _vars(folder):
+    """KiCad's path variables ({name: folder}) in one version's settings folder; {} when they cannot be read."""
+    try:
+        env = _common(folder)[1].get("environment")
+    except (ValueError, OSError):
+        return {}
+    vs = env.get("vars") if isinstance(env, dict) else None
+    return vs if isinstance(vs, dict) else {}
+
+
+def _same_folder(a, b):
+    norm = lambda p: os.path.normcase(os.path.normpath(str(p)))
+    try:
+        return norm(a) == norm(b) or os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def users_of(var, text, nick):
+    """The names of the other libraries in a KiCad library table whose rows start from the path variable `var`."""
+    return sorted({n for _, _, n, _, uri in _rows(text) if n != nick and uri.startswith(f"${{{var}}}/")})
+
+
+def own_var(nick, folder, kicad=None, environ=None, home=None, platform=None):
+    """The path variable for the library `nick` in `folder`: the one its row in KiCad has for this folder already, else
+    var_name(nick), unless another library in another folder uses that one (acme-parts and acme_parts both give
+    ECADLIB_DIR_ACME_PARTS, X8): then with 6 hex of this folder, the same on every run."""
+    import hashlib
+    folder, var, taken = Path(folder).resolve(), var_name(nick), False
+    for _, d in config_dirs(kicad, environ, home, platform):
+        values = _vars(d)
+        for _, fname, _ in TABLES:
+            try:
+                text = (Path(d) / fname).read_text(encoding="utf-8")
+                rows = _rows(text)
+            except (OSError, ValueError):
+                continue
+            for _, _, name, _, uri in rows:
+                m = re.match(r"\$\{(ECADLIB_DIR_\w+)\}/", uri)
+                if m and name == nick and values.get(m.group(1)) and _same_folder(values[m.group(1)], folder):
+                    return m.group(1)
+            taken |= bool(users_of(var, text, nick)) and bool(values.get(var)) and not _same_folder(values[var], folder)
+    tag = hashlib.sha256(os.path.normcase(folder.as_posix()).encode("utf-8")).hexdigest()[:6].upper()
+    return f"{var}_{tag}" if taken else var
+
+
+def _one_at_a_time(fn):
+    """KiCad's settings are read, changed and written back whole: one ecadlib at a time on this computer, or two installs
+    lose each other's rows (X8)."""
+    import functools, inspect
+    args = inspect.signature(fn)
+
+    @functools.wraps(fn)
+    def run(*a, **k):
+        if args.bind(*a, **k).arguments.get("dry_run"):      # writes nothing, not even the lock's file
+            return fn(*a, **k)
+        with fsutil.computer_lock("kicad-settings"):
+            return fn(*a, **k)
+    return run
+
+
 def check_var(var):
     """ValueError unless `var` can name the library folder: a KiCad variable name that is not KiCad's own
     (KIPRJMOD, KICADn_...) nor one of ecadlib's settings (any other ECADLIB_...)."""
@@ -297,6 +358,18 @@ def library(lib_dir, name=None):
     return d, lib
 
 
+def held_parts(folder, lib):
+    """(the names of the parts of an exported library that kicad-export left in it while they are held: exported
+    before, or written with --include-held; the plan it came from), read from its kicad_export.json; ([], "") without one."""
+    try:
+        rep = json.loads((Path(folder) / "kicad_export.json").read_text(encoding="utf-8"))
+        rec = (rep.get("libraries") or {}).get(lib) or (rep if rep.get("library") == lib else {})
+        names = [p["part"] for p in (rec.get("kept") or []) + [p for p in rec.get("parts") or [] if p.get("held")]]
+        return sorted(set(names)), str(rec.get("plan") or "")
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return [], ""
+
+
 def model_paths(folder, lib):
     """{footprint: [model paths]} of the library's footprints."""
     out = {}
@@ -305,6 +378,7 @@ def model_paths(folder, lib):
     return out
 
 
+@_one_at_a_time
 def install(lib_dir, name=None, kicad=None, var=None, dry_run=False, uninstall=False, environ=None, home=None,
             platform=None, templates=None, log=print, nick=None, expect=None):
     """Add (or with uninstall=True remove) the library's rows and path variable in each KiCad version's user files.
@@ -333,7 +407,7 @@ def _install(lib_dir, name, kicad, var, dry_run, uninstall, environ, home, platf
     nick = nick or lib
     if not re.fullmatch(r"[^\s:\"()]+", nick):
         raise ValueError(f"{nick!r} cannot name a KiCad library (no spaces, ':', quotes or brackets)")
-    var = check_var(var or var_name(nick))
+    var = check_var(var or own_var(nick, folder, kicad, environ, home, platform))
     rep = {"library": lib, "nick": nick, "folder": str(folder), "var": var, "versions": {}, "warnings": [], "backups": [],
            "planned": {}, "expect": dict(expect) if expect is not None else None}
     dirs = config_dirs(kicad, environ, home, platform)
@@ -351,11 +425,21 @@ def _install(lib_dir, name, kicad, var, dry_run, uninstall, environ, home, platf
         except ValueError as e:
             v["status"] = f"not changed: {e}"
     if not uninstall and folder.is_dir():
+        held, plan = held_parts(folder, lib)
+        if held:                               # held now, but in the library KiCad gets: said, as kicad-export says it
+            from .cliutil import shell_word
+            rep["warnings"].append(f"held now, but still in this library from before: {', '.join(held)}. `ecadlib review"
+                                   f"{' ' + shell_word(plan) if plan else ''}` says why each is held and releases it; to "
+                                   f"take them out, delete {lib}.kicad_sym here and run kicad-export again")
         paths = [m for ms in model_paths(folder, lib).values() for m in ms]
         if any(m.startswith("${KIPRJMOD}") for m in paths):
             rep["warnings"].append(f"the footprints' 3D models point at ${{KIPRJMOD}}/..., which only resolves inside the "
                                    f"export folder's own project: re-export with `ecadlib kicad-export ... --install` "
                                    f"(or --models-var {var}) so they use ${{{var}}}")
+        others = {m.group(1) for m in (re.match(r"\$\{(ECADLIB_DIR_\w+)\}/", p) for p in paths) if m} - {var}
+        if others:                             # exported for another variable: KiCad would look in another library's folder
+            rep["warnings"].append(f"the footprints' 3D models point at ${{{'}, ${'.join(sorted(others))}}}/..., and this library's "
+                                   f"folder is {var}: re-export with `ecadlib kicad-export ... --install` (or --models-var {var})")
     rep.pop("expect", None)
     for line in format_result(rep, dry_run):
         log(line)
@@ -444,6 +528,11 @@ def _one(series, d, lib, folder, root, var, v, rep, dry_run, uninstall, environ,
                                  f"at {uris[kind]}")
             new = _set_row(text, table, nick, uris[kind], f"ecadlib library ({root})")
         todo.append((p, new, kind, any(r[2] == nick for r in _rows(text))))
+    others = sorted({n for _, new, _, _ in todo for n in users_of(var, new, nick)})
+    if others and not uninstall and variables.get(var) and not _same_folder(variables[var], folder):
+        raise ValueError(f"the path variable {var} is the folder of your {' and '.join(others)} library ({variables[var]}): "
+                         "pointing it here would break that one. Install this library with another --var (and export it "
+                         "with --models-var of the same name)")
     rep["warnings"] += moved
     for p, new, kind, had in todo:
         if _write(p, new, dry_run, rep["backups"], rep):
@@ -455,7 +544,7 @@ def _one(series, d, lib, folder, root, var, v, rep, dry_run, uninstall, environ,
         raise ValueError(f"{common_p}: unexpected 'environment' setting; set {var} in Configure Paths by hand")
     vs = vars_.get("vars") if isinstance(vars_.get("vars"), dict) else {}
     if uninstall:
-        changed = vs.pop(var, None) is not None
+        changed = not others and vs.pop(var, None) is not None      # (another library's rows still start from it: it stays)
     else:
         changed = vs.get(var) != root
         if changed and vs.get(var):            # said, never silent: what used the library there now gets this one
@@ -520,6 +609,7 @@ def command_line(argv, nt=None):
     return " ".join(q(str(w)) for w in argv)
 
 
+@_one_at_a_time
 def schematic_hooks(command, kicad=None, remove=False, environ=None, home=None, platform=None, nt=None, log=print):
     """The ecadlib entries in each KiCad version's schematic editor, Tools > Generate Legacy Bill of Materials...
     (eeschema.json bom.plugins: name, path, command): "ecadlib: check BOM" and "ecadlib: fill library", each the
@@ -653,6 +743,7 @@ def _enable_api(folder):
     return True
 
 
+@_one_at_a_time
 def api_plugin(command, kicad=None, remove=False, environ=None, home=None, platform=None, log=print):
     """The ecadlib button in each KiCad 9+ version, through KiCad's plugin system: plugins/ecadlib/ in KiCad's
     documents folder (plugin.json, the starter ecadlib_kicad.py, the window ecadlib_window.py, ecadlib_cmd.json,

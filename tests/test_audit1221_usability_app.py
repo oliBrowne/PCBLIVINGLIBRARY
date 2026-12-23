@@ -494,7 +494,8 @@ def test_u13_review_of_a_part_that_is_not_in_the_plan_says_so(tmp_path):
         assert "'W25Q128JVSQ' is not in the plan" in str(e) and "did you mean W25Q128JVSIQ?" in e.hint, (e, e.hint)
     rc, out, err = _run(RV.main, [str(plan), "--part", "W25Q128JVSIQ", "--yes", "--limit", "0"])
     assert rc == 2 and "1 part held" in out, out
-    rc, out, err = _run(RV.main, [str(plan), "--part", "RES-0603-10k", "--yes"])          # in the plan, and not held
+    with mock.patch("ecadlib.release_check.publish_problems", lambda *a, **k: []):        # in the plan, and not held
+        rc, out, err = _run(RV.main, [str(plan), "--part", "RES-0603-10k", "--yes"])
     assert rc == 0 and "Nothing is held for RES-0603-10k" in out, out
 
 

@@ -31,8 +31,8 @@ the broken file, not the .PcbLib.
 | Class | What it means | Default |
 |---|---|---|
 | identity | MPN, manufacturer, or the value: its number, its unit, and a rating or tolerance written after it (100nF = 0.1uF = 100n, but 100nF is not 100nH, 3.3V is not 3.9V, 100nF 50V is not 100nF 6.3V; adding a tolerance, a voltage, power or current rating, a temperature coefficient, a dielectric (X7R, C0G) or a package size to `10k` says more and is cosmetic, dropping one is a change unless the MPN stays the same; any other text after the value (`10k DNF`, `10k NC`, `4.7k||1k`, `10k 0R`) is a change; `25 V` and `25V` are the same; a unit added to a value that had none must be the part's own (`100n` -> `100nF` on a capacitor), so `10` -> `10V` on a resistor, or on a part ecadlib cannot tell the kind of, is a change; an ohm sign (`10k` -> `10k Ohm` or `10kΩ`) is cosmetic unless the part is known to be something other than a resistor); a second MPN or manufacturer field that names another part than the first (a house `Part Number` field next to the MPN is the library's own number, so it is cosmetic); a numbered second source (`Manufacturer Part Number 2`, `Manufacturer 2`) added or changed; an MPN or manufacturer parameter edited inside the released `.SchLib` symbol itself | hold |
-| electrical | a pin's signal name or type, the exact name of a hidden or power pin (it is the net the pin joins, so `VCC` -> `Vcc` or `~{CS}` -> `CS#` on a power pin is a change), pins added / removed / renumbered / swapped, pin to pad map, hidden pins and their nets, units (split, merge, a pin moved to another unit), alternate pin functions; every copy of a pin number counts (stacked pins, power pins repeated in each unit); pins that now share a pin end (they connect: `pin 3 (D) now shares a pin end with pin 2 (S): they connect`), and pins of different names or types that no longer share one; footprint copper besides the pads on any copper layer, inner layers too (a track, arc, fill, region, text string, via or copper zone: copper there can join two pads) | hold |
-| geometry-major | a pad moved, rotated, resized beyond tolerance, changed side, drill, copper offset, copper layers, paste/mask on/off (also an exposed pad whose paste windows were all removed), custom pad copper shape, zone connection; footprint origin; keep-outs (Altium keep-out objects, KiCad keepout zones); board edge (Edge.Cuts) in the footprint; KiCad assembly flags (exclude from BOM or position files, DNP, board only); 3D origin or rotation | hold |
+| electrical | a pin's signal name or type, the exact name of a hidden or power pin (it is the net the pin joins, so `VCC` -> `Vcc` or `~{CS}` -> `CS#` on a power pin is a change), pins added / removed / renumbered / swapped, two or more pins that changed places in a two-pin symbol or in a drawn one (a diode, a capacitor with a plus sign, a transistor, also its three pins moved round: `pins 1 (K) and 2 (A) changed places`; not two pins nobody can tell apart, such as a resistor's), pin to pad map, hidden pins and their nets, units (split, merge, a pin moved to another unit), alternate pin functions; every copy of a pin number counts (stacked pins, power pins repeated in each unit); pins that now share a pin end (they connect: `pin 3 (D) now shares a pin end with pin 2 (S): they connect`), and pins of different names or types that no longer share one; footprint copper besides the pads on any copper layer, inner layers too (a track, arc, fill, region, text string, via or copper zone: copper there can join two pads) | hold |
+| geometry-major | a pad moved, rotated, resized beyond tolerance, changed side, drill, copper offset, copper layers, mask on/off, paste on/off (its own opening and the paste windows over it are one: less than two thirds of the paste left, or half as much again, when one replaces the other), copper round an unplated hole added or gone, custom pad copper shape, zone connection; footprint origin; keep-outs (Altium keep-out objects, KiCad keepout zones); board edge (Edge.Cuts) in the footprint; KiCad assembly flags (exclude from BOM or position files, DNP, board only); 3D origin or rotation | hold |
 | geometry-minor | pad size within tolerance, rect to rounded rect, mask/paste margins (also footprint-wide), courtyard, through-hole copper on the inner layers (`*.Cu` / `F&B.Cu`), footprint type (SMD / through hole), pad fabrication property, pad pin function, 3D model added / removed / height; a pin end moved (where a wire meets the pin: wires in placed schematics may need moving); power pins of one net and type that no longer share a pin end (each now needs its own wire); the number of display modes (body styles, such as a De Morgan view) added or removed; the last two are a warn whatever the policy says | warn |
 | cosmetic | silkscreen, fab drawing, texts, symbol graphics, pin length or position that leaves the pin end where it was, a visible signal pin's name written another way (RESET# = ~{RESET}), the value written another way (only spacing and case when it is not read as a number), other fields; the text a `.SchLib` symbol carries itself (its description, comment, designator prefix, Value and other parameters: they come from the source symbol, and ecadlib changes them itself when you pick another symbol style or refresh a part, so a change there passes and is recorded as a new revision) | pass |
 
@@ -153,7 +153,9 @@ use `ecadlib fp-edit`, which writes both) and run the writer again, reject the c
 
 Messages show characters you cannot see: a zero-width space in a pin name prints as `<U+200B>`, and a name that starts
 or ends with a space is quoted. An approval that was killed while it put the files in place leaves a mix of released
-and approved files. The next approval does not report that as a newer hand edit and writes no `overwritten` line.
+and approved files. The next approval does not report that as a newer hand edit and writes no `overwritten` line. Run
+the same `part approve` again to finish an approval that was stopped at any point: the approvals on record count, so the
+same person may do it.
 
 ## The ledger
 
@@ -162,7 +164,9 @@ reject, revert, publish, retired, overwritten, rebuilt), sorted keys, so it diff
 a library file and recipe that a librarian run wrote for a released part with the same content in other bytes (a new
 description, say): a later run leaves that pair as it is, and still puts back a recipe edited after it. The exact bytes of every released
 file, and of the 3D models its recipe names, are kept in `.ecadlib/blobs`, which is what `part revert` and a hold
-restore. `ecadlib migrate` stamps the ledger's schema version.
+restore. A stored copy that was damaged since (its checksum is no longer its name) is never written over a library
+file: the command stops and names it, so you can restore it from git. `ecadlib migrate` stamps the ledger's schema
+version.
 
 A library may come from somebody else, so what its plan, ledger and recipes name is not trusted: only library files
 (`.SchLib`, `.PcbLib`, `.kicad_mod`, their recipes and 3D models) are copied into `.ecadlib/blobs`, and only those inside
@@ -256,20 +260,25 @@ the change is matched on what its stored fingerprint recorded.
   names. A folder without `kicad_export.json` is refused too. Package the plan.json, or export again. A KiCad folder
   ecadlib did not export is packaged with `--unchecked`. The output and the package's NOTICE.txt then say that it was
   not checked against any released revision. A folder kicad-export wrote is always checked.
-- **altium-pkg from a folder**: when the folder belongs to an ecadlib library (a `plan.json` in it or up to two
-  folders above, or an earlier `altium_pkg.json` naming it), the library is settled first. Every .SchLib or .PcbLib
-  in the folder that is a copy of a released part's file must still be that part (the same bytes, or nothing more
-  than cosmetic changes); otherwise it is refused, naming the part and the change. A folder of ecadlib-made files
-  (a DbLib sync record, `.ecadbuild` or `.ecadstate` files) whose library is not known, such as a plain copy of a
-  library's `models/`, is refused. Name the library with `--plan PLAN`, or pass `--unchecked` to package the files as
-  they are; the output and ALTIUM_README.txt then say that they were not checked.
+- **altium-pkg from a folder**: a librarian run's folder, its `models/` or a package made from it means the run's
+  `plan.json`: that plan is packaged, so a held part's libraries, an edited copy and a library no part uses stay out, and
+  what stayed out is listed with the reason. A folder that has a run's files among others is refused, naming the run's
+  plan. A folder of ecadlib-made files whose library is not known, such as a plain copy of a library's `models/`, is
+  refused too (ecadlib knows a file it wrote, also without the `.ecadbuild` file beside it, until Altium has saved
+  it). Name its plan with `--plan PLAN` (that plan is
+  then packaged), or pass `--unchecked` to package the files as they are; the output and ALTIUM_README.txt then say that
+  they were not checked.
+- **A second plan in a run's folder**: a copy of `plan.json` under another name, or an `altium365 plan` saved there, is
+  refused by every publisher when its parts use the run's files, because only `plan.json` has what was held or rejected
+  since. `altium365 plan -o` and `altium365 push -o` do not write over a librarian's plan.
 - **kicad-export exit code**: 1 while any change is held (the library on disk then differs from what was exported),
   with `ecadlib part status` as the next step. With `--include-held`, a held part with no released revision says
   "--include-held exported the held version anyway".
-- **Altium 365 push without a library ledger** (the web UI or MCP push for a BOM the librarian has not run on): it
-  never changes the MPN, manufacturer or value of a component that is already in the workspace. That part is skipped
-  with the reason; other parameters are still updated. Use another part name for a different part, or run the
-  librarian and approve the change, which releases it as a new component revision.
+- **Altium 365 push without a library ledger** (a plan from `ecadlib altium365 plan` with your own library files; the
+  web UI and MCP push only what the librarian released, and refuse a BOM it has not run on): it never changes the
+  MPN, manufacturer or value of a component that is already in the workspace. That part is skipped with the reason;
+  other parameters are still updated. Use another part name for a different part, or run the librarian and approve the
+  change, which releases it as a new component revision.
 - **Previews**: the web UI and MCP Altium 365 plan and `altium365 push --dry-run` write nothing, so they do not settle
   a hand edit. A released part whose files or fields were edited in a way the policy holds is shown held, with "an
   edit not yet settled" as its reason; the released revision is what a real push sends.
@@ -279,7 +288,9 @@ the change is matched on what its stored fingerprint recorded.
   folder is still the same plan, and a copy of one is another plan. A target keeps where each plan was last seen both
   relative to it and as a full path, so moving the target or the plan folders does not make a plan look gone. A plan
   is named "not found from here" only when neither path finds it; run that plan once from where it is now, and use
-  `--forget-missing-plans` (or `--take-over`) only for a plan folder that no longer exists.
+  `--forget-missing-plans` (or `--take-over`) only for a plan folder that no longer exists. A record of this that is cut
+  or damaged is named and refused. When a KiCad folder's record (`.ecadlib_owner.json`) is gone, the plan that its
+  `kicad_export.json` names keeps the library.
 - **Altium 365 workspaces shared across projects**: a workspace has no record of its own of which plan folder pushed
   each component (ecadlib writes no parameter for it, as parameters reach schematics). The record is kept in the
   project (`ecadlib_publishers.json` beside `ecadlib.toml`) and on this computer (`ecadlib_publishers.json` in the
@@ -291,6 +302,8 @@ the change is matched on what its stored fingerprint recorded.
   folders that share a workspace from one project or one computer.
 - **Upgrading ecadlib**: a revision fingerprinted by an older ecadlib is fingerprinted again from its saved files, so
   an upgrade that reads more detail does not show every released part as changed.
+  A part an older version drew wrongly for Altium (up to 0.4.2: a pad with curves or cut corners as a solid rectangle) is
+  held, and the rest is delivered: `ecadlib librarian BOM --refresh PART`, approve the change, then sync or export again.
 
 ## Projects: drift, freeze and usage
 

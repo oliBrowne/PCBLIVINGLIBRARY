@@ -844,7 +844,8 @@ def demo_main(argv=None):
     t = TM.Term()
     written = [(f"{a.out}/{res['plan']}", "the library plan"), (", ".join(f"{a.out}/{r}" for r in res["review"]), "review: what to check, part by part")]
     if res["altium"] and tool != "kicad":      # the librarian always writes them; --tool kicad does not point at them
-        written.append((f"{a.out}/{Path(res['altium'][0]).parent.parent}/", f"{len(res['altium'])} Altium files (.SchLib, .PcbLib)"))
+        written.append((f"{a.out}/{Path(res['altium'][0]).parent.parent}/", f"{len(res['altium'])} Altium files (.SchLib, .PcbLib)"
+                        + (", held parts' too" if res["held"] else "")))
     if res["kicad"]:
         kd = Path(res["workspace"]) / res["kicad"]["folder"]
         written.append((f"{a.out}/{res['kicad']['folder']}/", "KiCad: " + ", ".join(sorted(p.name + ("/" if p.is_dir() else "")

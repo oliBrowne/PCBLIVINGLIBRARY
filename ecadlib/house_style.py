@@ -31,6 +31,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from . import rules as RU, rules_infer as I
+from .cliutil import part_cmd
 
 SCHEMA_VERSION = 1
 LOCKED = {"Manufacturer", "Manufacturer Part Number", "Supplier 1", "Supplier Part Number 1", "Supplier 2",
@@ -1104,7 +1105,7 @@ def write_restyled(plan_f, start, work, done, rejected, rules=None, held_hint=Tr
                 if r["action"] in ("refused", "hold"):
                     done.pop(r["part"], None)
                     rejected.append(f"{r['part']}: {r['summary']}" + ("" if r["action"] == "refused" or not held_hint else
-                                    f" (held for approval: ecadlib part show {plan_f} {r['part']})"))
+                                    f" (held for approval: {part_cmd('show', plan_f, r['part'])})"))
         if done:
             bak = plan_f.with_name(plan_f.name + ".style.bak")
             if not bak.exists():

@@ -163,7 +163,7 @@ def test_exp17_files_from_a_failed_run_are_still_ecadlibs(tmp_path, monkeypatch)
     except OSError:
         pass
     monkeypatch.undo()
-    assert not (lib / S.STATE).exists() and (lib / "SchLib/Resistor.SchLib").exists()
+    assert not (lib / "ecadlib.xlsx").exists() and (lib / "SchLib/Resistor.SchLib").exists()
     S.sync(plan, lib)
     out = S.sync(_plan(tmp_path, [i for i in _base_items() if i["name"] != "RES-0603-10k"]), lib, prune=True)
     assert _res(out, "SchLib/Resistor.SchLib")["action"] == "removed", out["results"]
@@ -502,7 +502,7 @@ def test_exp8_exp52_parity_reads_the_workbook_the_dblib_names(tmp_path):
 def test_exp49_npth_roundrect_corner_is_not_compared():
     from ecadlib import parity as P
     pad = {"num": "", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0, "rot": 0.0, "side": "NPTH", "offset": None,
-           "drill": (1.0, 1.0, None), "approx": []}
+           "drill": (1.0, 1.0, None), "approx": [], "bare": True}      # only a hole, no copper round it
     out = []
     P.compare_pad(dict(pad, shape="roundrect", corner=50), dict(pad, shape="roundrect", corner=0), out)
     assert not [d for d in out if d["field"] == "corner radius"], out

@@ -39,6 +39,7 @@ import pandas as pd
 from . import __version__
 from . import (altium365 as A365, altium_export as AX, altium_lib as AL, bom_triage as T, datasheet as D, easyeda_3d as E3, easyeda_convert as EC,
                footprint_gen as F, fp_share as FS, kicad_import as K, providers as P, release_check as RC, rules as RU, sexpr)
+from .cliutil import part_cmd
 from .fsutil import write_text_atomic
 from .httpcache import CachedHTTP
 from . import crosscheck as CC, holds as HL, messages as M, sheetsafe as SS
@@ -7999,11 +8000,12 @@ def _fingerprint(item, ln, row):
                        ln.get("footprint"), ln.get("datasheet"), row.get("local_symbol"), row.get("local_footprint")])
 
 
-BUILD_REV = 7              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
+BUILD_REV = 8              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
 #                            4: EasyEDA asked last, so a part held on EasyEDA is built again from the other sources;
 #                            5: EasyEDA's land refused for a lead a held read lists, and asked after a batch read;
 #                            6: a choke or array has its own symbol file, not the one plain parts share;
-#                            7: a held part's saved state gets the datasheet read's summary for its Description)
+#                            7: a held part's saved state gets the datasheet read's summary for its Description;
+#                            8: curved, cut and slanted KiCad pads, copper round unplated holes and paste on plated ones, for Altium)
 
 
 def _built_now(st, rules):
@@ -8457,7 +8459,7 @@ def review_rows(items):
         why += [h for h in it.get("hold_reasons", []) if not re.match(r"files: no (symbol|footprint) model", h)] + it["librarian"]["review"]
         ch = it.get("change") or {}
         if ch.get("state") == "held":              # change control: the released revision stays until a person approves
-            why.append(f"change to released r{ch.get('base')} held ({ch.get('summary')}): ecadlib part show plan.json {it['name']}")
+            why.append(f"change to released r{ch.get('base')} held ({ch.get('summary')}): {part_cmd('show', 'plan.json', it['name'])}")
         rows.append({"part": it["name"], "status": it["status"], "symbol_from": it["source"]["symbol"] or "",
                      "footprint_from": it["source"]["footprint"] or "", "needs_human": "yes" if why else "",
                      "why": "; ".join(dict.fromkeys(why)), "tried": "; ".join(it["librarian"]["tried"]),
@@ -8974,7 +8976,8 @@ def print_result(items, out, why=(), t=None, tool=None):
               + (f"; {M.plural(len(changed), 'change')} to released parts held, the released version is kept "
                  f"({', '.join(changed[:5])}{' ...' if len(changed) > 5 else ''})" if changed else ""),
               written=[(str(plan), "library plan"), (str(out / "review.md"), "review: what to check, part by part"),
-                       (str(out / "models") + "/", "Altium symbol and footprint files")],
+                       (str(out / "models") + "/", "Altium symbol and footprint files" + (
+                           ", held parts' too: hand on the plan, not this folder" if held else ""))],
               next=nxt, notes=[(m, f) for m, f in why])
 
 

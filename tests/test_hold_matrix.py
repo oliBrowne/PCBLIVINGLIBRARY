@@ -291,7 +291,7 @@ SS34 = good("a diode on its maker's own KiCad symbol", sources=["kicad"], bom={
         "SS34", ["1", "2"], "D", "Diode_SMD:D_SMA", "https://www.vishay.com/docs/88751/ss32.pdf", "Schottky diode")})
 EIGHT = [str(i) for i in range(1, 9)]
 
-row("footprint.not_in_altium", SS34, "copper on the back of the land, which the .PcbLib would not have", also=["parity.other"],
+row("footprint.not_in_altium", SS34, "copper on the back of the land, which the .PcbLib would not have", also=["parity.copper"],
     lands={"Diode_SMD:D_SMA": SP.build("D_SMA")[0].rstrip()[:-1] + '(fp_poly (pts (xy -1 1) (xy 1 1) (xy 1 2) (xy -1 2)) '
            '(stroke (width 0) (type solid)) (fill solid) (layer "B.Cu"))\n)\n'})
 row("files.no_footprint", KICAD, "a land no source knows", bom={"Footprint": "MYSTERY-9"},
@@ -390,6 +390,13 @@ row("parity.pad_missing", RES, "Altium's pad 2 is called 3", edit=land(altium=la
     also=["parity.pin_pad", "pins.pin_without_pad", "pins.pad_without_pin"])
 row("parity.pin_pad", RES, "pin 2 has a pad in KiCad only", edit=land(altium=lambda fp: fp["pads"].pop()),
     also=["parity.pad_count", "parity.pad_missing", "pins.pin_without_pad"])
+PAD_2 = r'\(pad "2" smd roundrect[^\n]*'
+DRAWN_PAD = ('(pad "2" smd custom (at 0.825 0) (size 0.8 0.95) (layers "F.Cu" "F.Mask" "F.Paste") (options (clearance outline) '
+             '(anchor rect)) (primitives (gr_poly (pts %s) (width 0) (fill yes))))')
+row("parity.loose_copper", RES, "a piece of pad 2 lies beside its anchor: in Altium it gets no net",
+    edit=land((PAD_2, DRAWN_PAD % "(xy -0.9 -0.2) (xy -0.6 -0.2) (xy -0.6 0.2) (xy -0.9 0.2)")))
+row("parity.copper", RES, "pad 2 has a tongue of copper in KiCad only", also=["parity.pad"],
+    edit=kicad_only(PAD_2, DRAWN_PAD % "(xy -0.9 -0.2) (xy -0.3 -0.2) (xy -0.3 0.2) (xy -0.9 0.2)"))
 
 
 # ================================================================ transistors and diodes: the order of three leads
@@ -732,7 +739,7 @@ NO_ROW_YET = {
     "librarian.edit_left_open": "needs a footprint edit saved in the app: tests/test_audit1221_app_route.py",
     "datasheet.no_bom_line": "needs a plan an older ecadlib made, filled by a read afterwards: tests/test_land_looks_1222.py",
     "change.bom_edited": "needs a released version from an earlier run: tests/test_audit1221_app_route.py",
-    "librarian.run_holds": LATER, "librarian.run_other_files": LATER, "librarian.run_unchecked": LATER, "librarian.run_unknown": LATER,
+    "librarian.run_file": LATER, "librarian.run_unknown": LATER,
     "librarian.read_lead_no_pad": "needs EasyEDA's land after a read: tests/test_easyeda_read_pins_1208.py",
     "datasheet.tab_stub_drawn": NEEDS_SHEET + "tests/test_tab_dip_release_1208.py",
     "datasheet.tab_stub_unnamed": NEEDS_SHEET + "tests/test_tab_dip_release_1208.py",
@@ -775,8 +782,7 @@ NO_ROW_YET = {
 # when they are all in
 COMING = set("""datasheet.other_maker ds.other_maker librarian.symbol_hidden librarian.symbol_pins mpn_decode.line_clash
     librarian.rating_clash bom.value_unclear bom.designators librarian.value_unchecked librarian.lcsc_unread
-    librarian.edit_left_open change.bom_edited librarian.run_holds librarian.run_other_files librarian.run_unchecked
-    librarian.run_unknown bom.not_plain_chip footprint.bom_disagrees librarian.line_size_clash
+    librarian.edit_left_open change.bom_edited bom.not_plain_chip footprint.bom_disagrees librarian.line_size_clash
     librarian.other_series_land""".split())
 
 

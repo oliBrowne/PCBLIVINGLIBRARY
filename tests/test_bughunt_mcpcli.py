@@ -39,9 +39,9 @@ def test_mcp8_dry_run_empty_zero_or_no_is_never_a_real_push(tmp_path):
             r = _call(ws, "altium365_push", {"bom": "b.csv", "dry_run": v})
             assert r["isError"] and "dry_run" in _txt(r), (v, r)
         assert seen == [True, True], seen                     # "" = not given = the safe default
-        for v in (False, "false"):                            # a real push: refused here, no workspace is configured
+        for v in (False, "false"):                            # a real push: refused here, the librarian has not run
             r = _call(ws, "altium365_push", {"bom": "b.csv", "dry_run": v})
-            assert r["isError"] and "nothing was pushed" in _txt(r), (v, r)
+            assert r["isError"] and "nothing pushed" in _txt(r), (v, r)
     assert seen == [True, True], seen
     assert M._normalize(_tool("find_duplicates"), {"bom": "b", "merge": "1"})["merge"] == "1"   # schema refuses it
     assert M._normalize(_tool("triage_bom"), {"bom": "b", "summary_only": "yes"})["summary_only"] is True   # harmless

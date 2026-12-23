@@ -501,6 +501,16 @@ class Workspace:
                 "in_kicad": any(h != "ecadlib's standard package table" for h in homes),
                 "warnings": [f"{c['rule']}: {c['message']}" for c in rep.get("checks", []) if c.get("level") == "error"]}
 
+    def _checked_plan(self, bom_path, nothing, then):
+        """The librarian's plan.json for a BOM: the only list of parts anything leaves the workspace by. A BOM the
+        librarian has not run for is refused: no part in it is built or release-checked, whatever files there are."""
+        plan = self._librarian_dir(bom_path) / "plan.json"
+        if not plan.is_file():
+            raise ValueError(f"{nothing} for {bom_path.name}: the librarian has not run for it, so no part is "
+                             "built or release-checked. Run the librarian first (Fill the library in the web UI, "
+                             f"librarian_run in MCP, `ecadlib librarian` on the command line), then {then}.")
+        return plan
+
     def export_dblib(self, bom):
         """Write the Altium DbLib for a BOM from the librarian's plan through dblib-sync, into altium/<BOM>/ (ready
         parts only, their .SchLib/.PcbLib copied beside the DbLib), as `ecadlib dblib-sync` does. A BOM the librarian
@@ -508,11 +518,7 @@ class Workspace:
         release-checked."""
         bom_path = self._bom_path(bom)
         self._read_bom(bom_path)                      # same friendly error as triage for unreadable files
-        plan = self._librarian_dir(bom_path) / "plan.json"
-        if not plan.is_file():
-            raise ValueError(f"no DbLib written for {bom_path.name}: the librarian has not run for it, so no part is "
-                             "built or release-checked. Run the librarian first (Fill the library in the web UI, "
-                             "librarian_run in MCP, `ecadlib librarian` on the command line), then export the DbLib.")
+        plan = self._checked_plan(bom_path, "no DbLib written", "export the DbLib")
         from . import altium_dblib_sync as DS         # held parts stay out, as in `ecadlib dblib-sync`
         to = self.root / "altium" / self._key(bom_path)
         rep = DS.sync(plan, to)
@@ -523,10 +529,11 @@ class Workspace:
         # not written, with why: a model file or the table open in Altium (Windows), a model that does not read back
         failed = [{"name": r["name"], "reason": r.get("detail") or "not written"} for r in rep["results"]
                   if r.get("action") == "error"]
+        warning = "; ".join(filter(None, [rep.get("warning"), *rep["kept_edits"]]))   # (a library changed in Altium: left)
         return {"files": [self.rel(p) for p in files], "folder": self.rel(to),
                 "from_plan": True, "held": act("held"), "failed": failed, "parts": parts,
-                "written": len(parts),
-                **({"warning": rep["warning"]} if rep.get("warning") else {})}
+                "written": len(parts), "held_in_library": rep.get("held_in_library") or [],
+                **({"warning": warning} if warning else {})}
 
     def export_kicad(self, bom, install=False, for_install=False):
         """Write the KiCad library for a BOM from the librarian's plan (ready parts; held ones stay out), into
@@ -538,10 +545,7 @@ class Workspace:
         from . import kicad_export as KX, kicad_install as KI
         bom_path = self._bom_path(bom)
         self._read_bom(bom_path)
-        plan = self._librarian_dir(bom_path) / "plan.json"
-        if not plan.is_file():
-            raise ValueError(f"no KiCad library written for {bom_path.name}: the librarian has not run for it, so no part "
-                             "is built or release-checked. Fill the library first (step 2), then export it.")
+        plan = self._checked_plan(bom_path, "no KiCad library written", "export it")
         key = self._key(bom_path)
         name = KX.libname("ecadlib_" + (re.sub(r"[^a-z0-9]+", "_", key.lower()).strip("_") or "bom"))
         to = self.root / "kicad" / key
@@ -551,6 +555,7 @@ class Workspace:
         out = {"folder": self.rel(to), "library": name, "written": len(rep["parts"]),
                "parts": [p.get("part") if isinstance(p, dict) else str(p) for p in rep["parts"]],
                "held": [s["part"] for s in rep["skipped"]], "errors": [str(e) for e in rep["errors"]],
+               "held_in_library": KX.kept_parts(rep),   # held now, and still in the library as exported before
                "warnings": rep.get("warnings") or [], "models_at": rep.get("models_at", "")}
         if install and not rep["errors"]:
             inst = KI.install(to, name, var=var, log=lambda *a, **k: None)
@@ -559,31 +564,21 @@ class Workspace:
         return out
 
     def altium365_plan(self, bom):
-        """One workspace component per part. When the librarian has run for this BOM its plan is used, with the
-        release check's ready / held verdicts; otherwise a part is ready when its .SchLib and .PcbLib are in
-        altium_models/."""
-        from . import altium365 as A
+        """One workspace component per part of the librarian's plan, with the release check's ready / held verdicts. A
+        BOM the librarian has not run for is refused: files of the right names in altium_models/ are not a check."""
+        from . import change_gate as CG
         bom_path = self._bom_path(bom)
-        lines, _ = self._read_bom(bom_path)
-        lib_plan = self._librarian_dir(bom_path) / "plan.json"
-        if lib_plan.exists():
-            items = json.loads(lib_plan.read_text(encoding="utf-8"))
-            from . import change_gate as CG    # a preview writes nothing: an unsettled hand edit is shown as held
-            CG.preview_unsettled(lib_plan.parent, items, self.rules())
-            for it in items:                          # librarian paths are relative to its output folder
-                for k in ("symbol", "footprint"):
-                    f = it[k].get("file")
-                    if f and not Path(f).is_absolute():
-                        it[k]["file"] = str(lib_plan.parent / f)
-            src, out = "librarian", lib_plan
-        else:
-            items = A.plan(lines, self._triage_frame(bom_path), self.models, rules=self.rules())
-            out = self.root / "altium365" / f"plan_{self._key(bom_path)}.json"
-            out.parent.mkdir(parents=True, exist_ok=True)
-            write_text_atomic(out, json.dumps(items, indent=2))
-            src = "triage"
+        self._read_bom(bom_path)
+        plan = self._checked_plan(bom_path, "no Altium 365 release planned", "plan the release")
+        items = json.loads(plan.read_text(encoding="utf-8"))
+        CG.preview_unsettled(plan.parent, items, self.rules())   # writes nothing: an unsettled hand edit shows as held
+        for it in items:                              # librarian paths are relative to its output folder
+            for k in ("symbol", "footprint"):
+                f = it[k].get("file")
+                if f and not Path(f).is_absolute():
+                    it[k]["file"] = str(plan.parent / f)
         ready = sum(i["status"] == "ready" for i in items)
-        return {"items": items, "ready": ready, "total": len(items), "plan": self.rel(out), "source": src}
+        return {"items": items, "ready": ready, "total": len(items), "plan": self.rel(plan), "source": "librarian"}
 
     # ------------------------------------------------------------------ librarian
     def _librarian_dir(self, bom_path):
@@ -1558,12 +1553,12 @@ class Workspace:
         is sent when the parts, files, settings or workspace are no longer the ones they saw."""
         import contextlib
         from . import change_gate as CG
-        lib_plan = self._librarian_dir(self._bom_path(bom)) / "plan.json"
+        plan = self._checked_plan(self._bom_path(bom), "nothing pushed to Altium 365", "push")
         # a real push of a librarian library holds the library lock from the settle step to the record (change control)
-        with contextlib.nullcontext() if dry_run or not lib_plan.is_file() else CG.publishing(lib_plan.parent):
+        with contextlib.nullcontext() if dry_run else CG.publishing(plan.parent):
             rules = self.rules()               # read once: settings saved during the push do not change it halfway
             url = self._a365_push_target(workspace_url, dry_run, rules)
-            return self._altium365_push(bom, url, dry_run, lib_plan, rules, agreed)
+            return self._altium365_push(bom, url, dry_run, plan, rules, agreed)
 
     def altium365_question(self, bom, workspace_url):
         """What a real push would do now, for the person to agree to (confirm.ask_push): the push itself, rehearsed
@@ -1571,22 +1566,22 @@ class Workspace:
         since the last writer is settled first, as every export does. -> {"workspace", "parts": [{"name", "action"}],
         "left_out": [{"name", "why"}], "there": [names already up to date there], "transition", "digest"}; the digest
         covers the requests and the model files."""
-        import contextlib
         from . import altium365 as A, change_gate as CG, confirm as CF
-        lib_plan = self._librarian_dir(self._bom_path(bom)) / "plan.json"
-        with CG.publishing(lib_plan.parent) if lib_plan.is_file() else contextlib.nullcontext():
+        lib_plan = self._checked_plan(self._bom_path(bom), "nothing pushed to Altium 365", "push")
+        with CG.publishing(lib_plan.parent):
             rules = self.rules()
             url = self._a365_push_target(workspace_url, False, rules)
             client = A.Nexar(_nexar_token())
-            if lib_plan.is_file():
-                CG.publish_guard(lib_plan, json.loads(lib_plan.read_text(encoding="utf-8")), "altium365", rules=rules)
-            items, policy, folder = self._a365_items(bom, rules)
+            CG.publish_guard(lib_plan, json.loads(lib_plan.read_text(encoding="utf-8")), "altium365", rules=rules)
+            items, policy = self._a365_items(bom, rules)
             odd = [i["name"] for i in items if not CF.askable(i["name"])]
-            rows, digest, _ = self._a365_rehearse(client, [i for i in items if i["name"] not in odd], url, rules, policy, folder)
+            rows, digest, _ = self._a365_rehearse(client, [i for i in items if i["name"] not in odd], url, rules, policy,
+                                                  lib_plan.parent)
         sent = ("release", "new_revision", "update_parameters")
         return {"workspace": url, "parts": [{"name": r["name"], "action": r["action"]} for r in rows if r["action"] in sent],
                 "left_out": [{"name": r["name"], "why": "already there and up to date" if r["action"] == "up_to_date" else
-                              str(r.get("detail") or r["action"])} for r in rows if r["action"] not in sent] +
+                              "; ".join(filter(None, (str(r.get("detail") or r["action"]), r.get("still_there"))))}
+                             for r in rows if r["action"] not in sent] +
                             [{"name": n, "why": "its name holds a hidden character or is too long to show: correct it in the BOM"}
                              for n in odd],
                 "there": [r["name"] for r in rows if r["action"] == "up_to_date"],
@@ -1594,13 +1589,10 @@ class Workspace:
                                     and r["detail"].get("transition")), ""), "digest": digest}
 
     def _a365_items(self, bom, rules):
-        """(items, sign-off policy, library folder or None) of a push."""
+        """(items, sign-off policy as it is now, not as at the last check) of a push."""
+        from .approvals import load_policy
         plan = self.altium365_plan(bom)
-        if plan["source"] != "librarian":
-            return plan["items"], None, None
-        from .approvals import load_policy        # the sign-off policy as it is now, not as at the last check
-        folder = self.inside(plan["plan"]).parent
-        return plan["items"], load_policy(folder), folder
+        return plan["items"], load_policy(self.inside(plan["plan"]).parent)
 
     def _a365_rehearse(self, client, items, url, rules, policy, folder):
         """A push of items with nothing sent -> (its results, a hash of the requests it would send and the model files
@@ -1635,28 +1627,27 @@ class Workspace:
         return url
 
     def _altium365_push(self, bom, workspace_url, dry_run, lib_plan, rules, agreed=None):
-        from . import altium365 as A
-        if not dry_run and lib_plan.is_file():        # change control: a hand edit since the last writer settles first
-            from . import change_gate as CG
+        import time
+        from . import altium365 as A, change_gate as CG
+        if not dry_run:                               # change control: a hand edit since the last writer settles first
             CG.publish_guard(lib_plan, json.loads(lib_plan.read_text(encoding="utf-8")), "altium365", rules=rules)
-        items, policy, folder = self._a365_items(bom, rules)
+        items, policy = self._a365_items(bom, rules)
         client = None if dry_run else A.Nexar(_nexar_token())
         shas = None
         if agreed is not None:
             # the ones up to date there go along: nothing is sent for them, and that this plan uses them is recorded
             names = {x["name"] for x in agreed["parts"]} | set(agreed["there"])
             items = [i for i in items if i["name"] in names]
-            _, now, shas = self._a365_rehearse(client, items, workspace_url, rules, policy, folder)
+            _, now, shas = self._a365_rehearse(client, items, workspace_url, rules, policy, lib_plan.parent)
             if now != agreed["digest"]:
                 raise ValueError("nothing was pushed: a part, a model file or a setting changed while the push started. "
                                  "Call altium365_push again: the person is asked about the parts as they are now")
-        import time
         t0 = time.time()
         results = A.push(items, client, workspace_url or "https://<workspace>", dry_run=dry_run, policy=policy,
-                         rules=rules, folder=folder, **({} if agreed is None else {
+                         rules=rules, folder=lib_plan.parent, **({} if agreed is None else {
                              "shas": shas, "on_send": agreed.get("on_send")}))
-        if not dry_run and folder:
-            A.record_push(folder, t0, results)
+        if not dry_run:
+            A.record_push(lib_plan.parent, t0, results)
         out = self.root / "altium365" / f"push_{'dry_run_' if dry_run else ''}{self._key(self._bom_path(bom))}.json"
         out.write_text(json.dumps(results, indent=2), encoding="utf-8")
         return {"dry_run": dry_run, "results": results, "report": self.rel(out)}
@@ -2049,9 +2040,11 @@ class Workspace:
                    "problems": [str(e).split(": ", 1)[-1] + " (Altium packages carry released parts only)"]}
         return {"folder": self.rel(out),
                 "kicad": {"zip": self.rel(Path(pcm["zip"])), "version": pcm["version"], "nickname": pcm["nickname"],
-                          "symbols": pcm["symbols"], "footprints": pcm["footprints"], "problems": pcm["problems"]},
+                          "symbols": pcm["symbols"], "footprints": pcm["footprints"], "problems": pcm["problems"],
+                          "held_in_library": pcm["held_in_library"]},
                 "altium": {"folder": self.rel(out / "altium"), "libpkg": alt["libpkg"], "script": alt["script"],
-                           "dblibs": alt["dblibs"], "documents": len(alt["documents"]), "problems": alt["problems"]}}
+                           "dblibs": alt["dblibs"], "documents": len(alt["documents"]), "problems": alt["problems"],
+                           "held_in_library": alt.get("held_in_library") or []}}
 
     def altium_menu(self, win_dir=None, name="ecadlib", command="", port=8765):
         """The "ecadlib" menu for Altium (ecadlib.altium_menu) in altium_menu/: a DelphiScript project whose entries

@@ -21,7 +21,7 @@ EXAMPLES = {
     "kicad-menu": ["ecadlib kicad-menu run-job JOB --action add-part --project board.kicad_pcb --mpn LM358DR",
                    "ecadlib kicad-menu check-bom board.kicad_sch --no-open"],
     "altium-pkg": ["ecadlib altium-pkg out/librarian/plan.json --out out/altium_pkg --name mylib",
-                   "ecadlib altium-pkg out/altium_models --out out/altium_pkg"],
+                   "ecadlib altium-pkg my_libs --out out/altium_pkg"],
     "testpack": ["ecadlib testpack --out altium_kicad_testpack"],
     "costs": ["ecadlib costs", "ecadlib costs --model gemini-3.8-flash", "ecadlib costs --all --md docs/costs.md --xlsx costs.xlsx"],
     "ai": ["ecadlib ai show", "ecadlib ai show --model qwen2.5:7b --detect", "ecadlib ai rails"],

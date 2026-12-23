@@ -484,8 +484,10 @@ def footprint_from_kicad(text, height_mm=0.0, description=None, notes=None):
         layers = (sexpr.first(p, "layers") or ["layers"])[1:]
         off = sexpr.first(sexpr.first(p, "drill") or [], "offset")
         if p[2] != "smd" or p[3] == "custom" or any(str(l).startswith("B.") for l in layers) \
-                or (off and any(float(v) for v in off[1:3])):
-            K._pad(fp, p, notes); continue    # (a KiCad library footprint: bottom pads, copper offset from the anchor)
+                or (off and any(float(v) for v in off[1:3])) or K._cut_outline(p, p[3], w, h) \
+                or sexpr.first(p, "solder_paste_margin_ratio"):
+            K._pad(fp, p, notes); continue    # (a KiCad library footprint: bottom pads, copper offset from the anchor,
+                                              # a trapezoid or cut corners, a paste ratio)
         if "F.Cu" not in layers:              # paste-only aperture (EP window) -> Top Paste fill or region; mask-only
             if layers not in (["F.Paste"], ["F.Mask"]) or rot:   # (a mask-defined thermal land's opening) -> Top Solder
                 raise ValueError(f"{fp['name']}: unsupported non-copper pad on {layers}")

@@ -103,7 +103,7 @@ def test_dblib_two_plans_syncing_into_one_library_at_once_keep_both_rows(tmp_pat
     lib = tmp_path / "dblib"
     a = _plan_folder(tmp_path / "A", [_res("RES-0603-10k", "RC0603FR-0710KL")])
     b = _plan_folder(tmp_path / "B", [_res("RES-0603-1k", "RC0603FR-071KL")])
-    real, done = S.read_tables, []
+    real, done = S.open_tables, []
 
     def read(*a_, **k):                        # A has read the state: B's whole sync runs now (in another thread, as
         out = real(*a_, **k)                   # another process would; it waits if the folder is locked)
@@ -112,11 +112,11 @@ def test_dblib_two_plans_syncing_into_one_library_at_once_keep_both_rows(tmp_pat
             done[0].start()
             done[0].join(5)
         return out
-    S.read_tables = read
+    S.open_tables = read
     try:
         assert _acts(S.sync(a, lib)) == {"RES-0603-10k": "added"}
     finally:
-        S.read_tables = real
+        S.open_tables = real
     done[0].join(60)
     assert _acts(done[1]) == {"RES-0603-1k": "added"}, done[1]["results"]
     assert set(_rows(lib)) == {"RES-0603-10k", "RES-0603-1k"}, set(_rows(lib))

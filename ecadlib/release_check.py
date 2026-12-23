@@ -33,6 +33,7 @@ from pathlib import Path
 
 from . import altium_lib as AL, footprint_check as FC, footprint_rules as FR
 from . import holds as HL, sheetsafe as SS
+from .cliutil import part_cmd
 from .fsutil import write_text_atomic
 from .holds import CHANGE_HOLD     # "change control:": a held change no release check or --allow clears (`part approve`)
 
@@ -595,6 +596,15 @@ def _check_item(item, base=".", rules=None):
     item = {**item, "symbol": item.get("symbol") or {}, "footprint": item.get("footprint") or {},   # publishers check a
             "parameters": [p for p in item.get("parameters") or [] if isinstance(p, dict) and p.get("name")]}  # plan as is
     sym_f, fp_f = _path(base, item["symbol"].get("file")), _path(base, item["footprint"].get("file"))
+    from .held_out import not_from_here
+    try:
+        away = not_from_here(item, (sym_f, fp_f), base)
+    except ModuleNotFoundError as e:                   # olefile: the reading of both files below says so
+        if e.name != "olefile":
+            raise
+        away = None
+    if away:                                           # a librarian run's files leave only through its own plan.json
+        add("verify", away)
     syms = fps = None
     pin_names = {}
     lc = (item.get("librarian") or {}).get("land_check") or {}
@@ -915,6 +925,8 @@ def publish_problems(item, base=".", rules=None, policy=None):
     if st not in PUBLISHABLE:                  # a status no writer gives a releasable part ('draft', 'Ready', 'duplicate')
         if st == "duplicate":
             return [f"duplicate of {item.get('duplicate_of') or '?'} (dedupe)"]
+        if st == "awaiting_approval":          # it passed: what it waits for is a person, not another check
+            return ["awaiting approval"]
         return [f"status: {st!r} is not ready: run ecadlib release-check on the plan"]
     fails, _, _ = check_item(item, base, rules)
     covered = set(allow_of(item, base).get("failures", []))   # only a release-anyway the ledger records (2026-11-23)
@@ -1136,6 +1148,7 @@ def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, chan
         looked = {m for m in (ai or {}).get(it.get("name"), ()) if str(m).startswith("verify: ")}
         hard = [m for m in msgs if m.startswith(UNFIXABLE)]
         open_ = [m for m in msgs if m not in covered or m.startswith(UNFIXABLE)]   # never covered, by hand neither
+        open_.sort(key=lambda m: "copper not written to the .PcbLib" not in m)       # what no new build cures is said first
         if not msgs:
             it["status"], result = "ready", "pass"
         elif it.get("allow") and not open_:
@@ -1153,8 +1166,7 @@ def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, chan
         if held_change:                        # waits for `ecadlib part approve`: never ready from here
             it["status"], result = "held", "held"
             it["hold_reasons"] = [h for h in it["hold_reasons"] if not h.startswith(CHANGE_HOLD)] + [
-                f"{CHANGE_HOLD} {held_change}; a person approves it (ecadlib part show {Path(base) / 'plan.json'} "
-                f"{it['name']})"]
+                f"{CHANGE_HOLD} {held_change}; a person approves it ({part_cmd('show', Path(base) / 'plan.json', it['name'])})"]
         it["release_check"] = {"result": result, "failures": msgs, "warnings": warns, **{k: v for k, v in info.items() if k in ("height", "parity")}}
         rows.append({"name": it["name"], "status": it["status"], "result": result,
                      "symbol_source": (it.get("source") or {}).get("symbol") or "", "footprint_source": (it.get("source") or {}).get("footprint") or "",

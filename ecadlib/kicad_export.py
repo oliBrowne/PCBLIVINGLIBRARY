@@ -45,6 +45,7 @@ from pathlib import Path
 
 from . import altium_lib as AL, easyeda_convert as EC, fsutil, kicad_import as K, providers as P, \
     release_check as RC, sexpr
+from .cliutil import part_cmd
 from .httpcache import CachedHTTP
 from .sexpr import Q
 
@@ -121,31 +122,54 @@ def held_if_old(it):
     return it
 
 
+def unnamed(items, plan):
+    """[(entry, a line that says so)]: the plan's entries without a name. The librarian keeps a BOM row that names nothing
+    (a cost line, the bare board) as a held part named "". No library can hold it, and it must not keep the other parts
+    from going out: a publisher leaves it out and says so (change_gate.publish_guard), plan.json keeps it. One that is
+    not held is PlanError: it would go out under no name."""
+    out = []
+    for k, it in enumerate(items, 1):
+        if str(it.get("name") or "").strip():
+            continue
+        if it.get("status") != "held":
+            raise PlanError(f"{plan}: entry #{k} is not a part (a part needs a \"name\")")
+        fp = it.get("footprint") if isinstance(it.get("footprint"), dict) else {}
+        row = [f"{what} {str(v).strip()[:60]!r}" for what, v in (("footprint", fp.get("ref")), ("description", it.get("description")))
+               if str(v or "").strip()]
+        out.append((it, f"plan entry #{k} has no name ({'its BOM row: ' + ', '.join(row) if row else 'its BOM row names nothing'}): "
+                        "held and left out, the other parts are not kept back by it. If it is a part, give that row a part "
+                        "number or a value and run the librarian again"))
+    return out
+
+
 def check_plan(items, plan, names_only=False):
     """A librarian plan: a list of part entries, each with a name and symbol / footprint / parameters of the right
     shape. Raises PlanError naming the entry and field at fault (a hand edit gone wrong), before anything is written.
-    names_only: only that it is a list of parts, each with a "name" (load_plan). A blank name is taken there: the
-    librarian and `altium365 plan` have written held parts named "" (a BOM row that names nothing), and the commands
-    that read a plan back (the re-run, approve status, parity, resolve list) must read what was written. A part with
-    a status only a removed feature wrote is held (held_if_old)."""
+    A blank name is taken on a held part only (unnamed: publishers leave it out).
+    names_only: only that it is a list of parts, each with a "name" (load_plan), blank or not: the librarian and
+    `altium365 plan` have written parts named "" (a BOM row that names nothing), and the commands that read a plan back
+    (the re-run, approve status, parity, resolve list) must read what was written. A part with a status only a
+    removed feature wrote is held (held_if_old)."""
     if not isinstance(items, list):
         raise PlanError(f"{plan}: not a librarian plan (expected a list of parts, got a JSON {type(items).__name__})")
     for k, it in enumerate(items, 1):
-        named = isinstance(it, dict) and isinstance(it.get("name"), (str, int, float)) and not isinstance(it["name"], bool)
-        if not named or not names_only and not str(it["name"]).strip():
+        if not (isinstance(it, dict) and isinstance(it.get("name"), (str, int, float)) and not isinstance(it["name"], bool)):
             raise PlanError(f"{plan}: entry #{k} is not a part (a part needs a \"name\")")
         held_if_old(it)
-        if names_only:
-            continue
+    if names_only:
+        return
+    unnamed(items, plan)
+    for k, it in enumerate(items, 1):
+        name = str(it["name"]).strip() or f"entry #{k}"
         for f in ("symbol", "footprint", "source", "change", "allow", "librarian", "release_check"):
             if (f in ("symbol", "footprint") or it.get(f) is not None) and not isinstance(it.get(f), dict):
-                raise PlanError(f"{plan}: {it['name']}: \"{f}\" must be an object")
+                raise PlanError(f"{plan}: {name}: \"{f}\" must be an object")
         par = it.get("parameters")
         if par is not None and not isinstance(par, list):
-            raise PlanError(f"{plan}: {it['name']}: \"parameters\" must be a list")
+            raise PlanError(f"{plan}: {name}: \"parameters\" must be a list")
         for j, p in enumerate(par or [], 1):
             if not isinstance(p, dict) or not str(p.get("name") or "").strip():
-                raise PlanError(f"{plan}: {it['name']}: parameter #{j} has no name")
+                raise PlanError(f"{plan}: {name}: parameter #{j} has no name")
 
 
 def _num(v):
@@ -265,7 +289,8 @@ def plan_fields(item, lib, fp_name, props, rules=None):
             used |= {f"ComponentLink{n}URL", f"ComponentLink{n}Description"}
     out = [("Reference", props.get("Reference", "U")), ("Value", par.get("Value") or item["name"]),
            ("Footprint", f"{lib}:{fp_name}" if fp_name else ""),
-           ("Datasheet", ds or (props.get("Datasheet", "") if props.get("Datasheet", "") != "~" else "")),
+           # the symbol's own link is its example part's: a part with a part number of its own does not get it (as in Altium)
+           ("Datasheet", ds or ("" if par.get("Manufacturer Part Number") or props.get("Datasheet") == "~" else props.get("Datasheet", ""))),
            ("Description", str(item.get("description") or "").strip() or props.get("Description") or props.get("ki_description", "")),
            ("Manufacturer", par.get("Manufacturer", "")), ("MPN", par.get("Manufacturer Part Number", ""))]
     sup = {}
@@ -819,6 +844,7 @@ def _custom_pads(recs):
     paste) layers around or touching the anchor. -> ({id(pad): [copper outline, ...]}, {id(region) folded into a pad})."""
     side = {AL.TOP: ((AL.TOP,), (AL.TOP_SOLDER, AL.TOP_PASTE)), AL.BOTTOM: ((AL.BOTTOM,), (AL.BOTTOM_SOLDER, AL.BOTTOM_PASTE)),
             AL.MULTI: ((AL.TOP, AL.BOTTOM), (AL.TOP_SOLDER, AL.TOP_PASTE, AL.BOTTOM_SOLDER, AL.BOTTOM_PASTE))}
+    from .parity import _touch
     regs = [r for r in recs if r["type"] == "region" and len(r.get("pts") or ()) >= 3]
     custom, used = {}, set()
     pads = sorted([r for r in recs if r["type"] == "pad" and r["layer"] in side], key=lambda r: r["layer"] == AL.MULTI)
@@ -826,11 +852,28 @@ def _custom_pads(recs):
     box = lambda g: (min(x for x, _ in g["pts"]), min(y for _, y in g["pts"]), max(x for x, _ in g["pts"]), max(y for _, y in g["pts"]))
     covers = lambda h, g: all(a <= b + 400 for a, b in zip(box(h)[:2] + tuple(-v for v in box(h)[2:]),   # h's box holds g's
                                                            box(g)[:2] + tuple(-v for v in box(g)[2:])))
-    opened = lambda p, g: any(h["layer"] in side[p["layer"]][1] and _in_poly(*cen(h), g["pts"]) and covers(h, g)
-                              for h in regs)              # its own mask / paste outline, over all of it
+    mid = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+    near = lambda u, v: abs(u[0] - v[0]) <= 1000 and abs(u[1] - v[1]) <= 1000
+    opened = lambda p, g: any(h["layer"] in side[p["layer"]][1] and covers(h, g)      # its own mask / paste outline, over
+                              and (_in_poly(*cen(h), g["pts"]) or near(mid(box(h)), mid(box(g)))) for h in regs)     # all of
+    # it: the middle of its corners is in the copper, or (a bent shape) the two boxes have one centre
     owner = {}
+    mm = lambda g: [(AL.to_mm(x), AL.to_mm(y)) for x, y in g["pts"]]
+
+    def chained(p, g):                        # g meets a region of p's (the round corners of a Raspberry Pi Pico's ground pads)
+        todo, seen = [g], {id(g)}
+        while todo:
+            at = todo.pop()
+            for h in regs:
+                if id(h) not in seen and h["layer"] == g["layer"] and owner.get(id(h), p) is p and _touch(mm(at), mm(h)):
+                    if id(h) in owner:
+                        return True
+                    seen.add(id(h))
+                    todo.append(h)
+        return False
     tests = (lambda p, g: _in_poly(p["x"], p["y"], g["pts"]),                 # a region around the pad's centre, or one
-             lambda p, g: _touches(p, g["pts"]) and opened(p, g))             # touching it with its own mask / paste
+             lambda p, g: _touches(p, g["pts"]) and opened(p, g),             # touching it with its own mask / paste, or
+             lambda p, g: opened(p, g) and chained(p, g))                     # touching it through another
     for test in tests:                        # SMD anchors first
         for p in pads:                        # regions around a pad's centre first, then regions touching its anchor
             if p["layer"] == AL.MULTI:
@@ -855,8 +898,6 @@ def _custom_pads(recs):
         keep = [g for g in first if g["layer"] == first[0]["layer"]]
         custom[id(p)] = [g["pts"] for g in keep]
         used |= {id(g) for g in hit}
-        mid = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
-        near = lambda u, v: abs(u[0] - v[0]) <= 1000 and abs(u[1] - v[1]) <= 1000
         shut = lambda mode, v: mode == 2 and v is not None and v <= -max(p["w"], p["h"]) // 2    # closed by expansion
         has = {AL.TOP_PASTE: not shut(p.get("paste_mode"), p.get("paste")), AL.BOTTOM_PASTE: not shut(p.get("paste_mode"), p.get("paste")),
                AL.TOP_SOLDER: not shut(p.get("mask_mode"), p.get("mask")), AL.BOTTOM_SOLDER: not shut(p.get("mask_mode"), p.get("mask"))}
@@ -864,6 +905,8 @@ def _custom_pads(recs):
             for c, poly in [(mid(box(g)), g) for g in keep] + [(((t["x1"] + t["x2"]) / 2, (t["y1"] + t["y2"]) / 2), None)
                                                                  for t in strokes]:
                 cand = [g for g in regs if g["layer"] == layer and id(g) not in used and near(mid(box(g)), c)]
+                if poly is not None:             # the one most like it first (a plated hole's anchor has a paste window of its own)
+                    cand.sort(key=lambda g: sum(abs(u - v) for u, v in zip(box(g), box(poly))))
                 g = next((g for g in cand if poly is None or covers(g, poly) or layer in (AL.TOP_PASTE, AL.BOTTOM_PASTE)
                           and covers(poly, g)), cand[0] if cand else None)      # mask grows, paste may shrink
                 if g is not None:
@@ -1188,6 +1231,23 @@ def _keep_aside(out, path, rel):
     return keep
 
 
+def _last_plan(out, lib):
+    """The plan folder the last export of library `lib` in `out` came from, from its kicad_export.json; None: not said."""
+    try:
+        rep = json.loads((Path(out) / "kicad_export.json").read_text(encoding="utf-8"))
+        rec = (rep.get("libraries") or {}).get(lib) or (rep if rep.get("library") == lib else {})
+        return Path(rec["plan"]).parent if rec.get("plan") else None
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
+def kept_parts(rep):
+    """The held parts an export kept as exported before, with why: [{"name", "why"}] (dblib-sync: held_in_library)."""
+    why = {s["part"]: s["why"].removeprefix("held: ") for s in rep.get("skipped") or []}
+    return [{"name": k["part"], "why": [why.get(k["part"], "see its review")]} for k in rep.get("kept") or []
+            if isinstance(k, dict) and k.get("part")]
+
+
 def _lib_record(rep):
     """What a later export (and kicad-dblib) needs of one library's export: the files written with their sha256, the
     parts with their symbol / footprint, the footprints, the plan it came from, whether it holds KiCad library content
@@ -1244,12 +1304,13 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
     rules = resolve(rules, plan_dir)
     items = load_plan(plan)
     check_plan(items, plan)                   # a wrong file ({}) or a broken entry: refused before anything is touched
-    if not items and ((out / f"{lib}.kicad_sym").is_file() or any((out / f"{lib}.pretty").glob("*.kicad_mod"))):
+    left = [said for _, said in unnamed(items, plan)]           # publish_guard takes them out of `items`
+    if len(left) == len(items) and ((out / f"{lib}.kicad_sym").is_file() or any((out / f"{lib}.pretty").glob("*.kicad_mod"))):
         raise PlanError(f"{plan} has no parts: exporting it would empty the library {lib} in {out}; nothing written "
                         f"(delete {lib}.kicad_sym and {lib}.pretty/ by hand if that is what you want)")
     from . import change_gate as CG          # change control (#105): a hand edit since the last writer is settled
     try:                                      # one plan folder's library per name and folder (R-FX15-4)
-        CG.claim_output(out, f"kicad-export:{lib}", plan_dir, take_over, what=f"the KiCad library {lib}")
+        CG.claim_output(out, f"kicad-export:{lib}", plan_dir, take_over, what=f"the KiCad library {lib}", last=_last_plan(out, lib))
     except CG.OutputTaken as e:
         raise PlanError(str(e)) from None
     guarded, _g = CG.publish_guard(plan, items, "kicad", rules=rules, log=log)   # first; a held change exports the
@@ -1259,13 +1320,13 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
     out.mkdir(parents=True, exist_ok=True)
     pretty.mkdir(exist_ok=True)
     rep = {"plan": str(plan), "library": lib, "parts": [], "skipped": [], "footprints": {}, "models": {}, "errors": [], "kicad_content": False}
-    rep.update(warnings=[], written={}, change_control=True, kept=[])   # made with a ledger (a lost one fails closed)
+    rep.update(warnings=left, written={}, change_control=True, kept=[])   # made with a ledger (a lost one fails closed)
     rep["refused"] = sorted(refused)            # a part whose ledger history is damaged: left out (R-FX17-5)
     for k in rep["refused"]:
         why = refused[k][len("refused: "):]
         rep["skipped"].append({"part": k, "why": f"held: change control: {why}",
                                "says": [{"code": "ledger_damaged", "text": f"Its release history is damaged: {why}",
-                                         "fix": f"ecadlib part history {plan} {k}"}]})
+                                         "fix": part_cmd("history", plan, k)}]})
         rep["warnings"].append(f"{k}: not exported, its ledger history is damaged ({why}); the rest of the library is")
     kpins = {}                                 # part -> KiCad-only pin details of a reused symbol (publish line)
     report = out / "kicad_export.json"
@@ -1365,7 +1426,8 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         rep["kicad_content"] |= bool(mine.get("kicad_content")) or any(
             str((it.get("source") or {}).get(k) or "").startswith("kicad:") for k in ("symbol", "footprint"))
         rep["warnings"].append(f"{it['name']}: held ({'; '.join(why)}); the version exported before stays in {lib} "
-                               f"until it passes the check again{note}")
+                               f"until it passes the check again{note} (to take it out, delete {lib}.kicad_sym here and "
+                               "export again)")
         return True
 
     def fp_source(it, fpn, fnotes):
@@ -1716,7 +1778,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
                     "it has no released revision; --include-held exported the held version anyway"
                     if it["name"] in shipped else "it has no released revision, so it is not exported")
             rep["warnings"].append(f"{it['name']}: a change is held for approval ({ch.get('summary')}); {kept} "
-                                   f"(ecadlib part show {plan} {it['name']})")
+                                   f"({part_cmd('show', plan, it['name'])})")
     exported = {r["part"] for r in rep["parts"] if r.get("symbol") or r.get("footprint")}
     CG.record_publish(plan_dir, items, f"kicad:{CG.project_key(plan_dir, out)}", ok=lambda it: it["name"] in exported,
                       detail=lambda it: {"ksym": kpins[it["name"]]} if it["name"] in kpins else {})
@@ -1730,7 +1792,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
 def print_result(rep, out, plan, t=None, installing=False, can_install=True):
     """Terminal view of an export: a row per part (-v: with the conversion notes), skipped parts with the reason in
     plain words, errors, then the summary (what was written, how to add it in KiCad)."""
-    from . import messages as M, term as TM
+    from . import held_out as HO, messages as M, term as TM
     t = t or TM.Term()
     rows = []
     for r in rep["parts"]:
@@ -1752,7 +1814,7 @@ def print_result(rep, out, plan, t=None, installing=False, can_install=True):
         t.err.error("kicad-export", M.clean(str(e)), "run again with -v to see which part; --debug for details")
     steps = sum(1 for v in rep["models"].values() if v)
     lib = rep["library"]
-    waiting = [s for s in rep["skipped"] if str(s["why"]).startswith("awaiting_approval")]
+    waiting = [s for s in rep["skipped"] if HO.status_of(s) == "awaiting_approval"]
     kept = {k.get("part") for k in rep.get("kept") or [] if isinstance(k, dict)}
     held = [s for s in rep["skipped"] if s not in waiting and s["part"] not in kept]
     waiting = [s for s in waiting if s["part"] not in kept]
@@ -1773,7 +1835,7 @@ def print_result(rep, out, plan, t=None, installing=False, can_install=True):
               + ([(f"ecadlib kicad-export {q(plan)} -o {q(out)} --name {q(lib)} --install",   # never while --install
                    "or into KiCad itself, for every project (close KiCad first; add any other options you exported "
                    "with)")] if can_install and not installing else [])                     # would be skipped
-              + ([(f"ecadlib review {q(plan)}", "the held parts")] if rep["skipped"] else [])
+              + HO.next_steps(plan, [HO.status_of(s) for s in rep["skipped"]])
               + ([(f"ecadlib part status {q(plan)}", f"{M.plural(len(rep['held_changes']), 'held change')} waiting for "
                    "a person (exit code 1 until then)")] if rep.get("held_changes") else [])
               + [(f"ecadlib parity {q(plan)} --kicad {q(out)}", "check KiCad and Altium agree, part by part")])
@@ -1808,8 +1870,8 @@ def main(argv=None):
                     "the 3D model paths use that variable. Close KiCad first; see `ecadlib kicad-install --help`")
     a = ap.parse_args(argv)
     if a.install and not a.models_var:
-        from .kicad_install import var_name
-        a.models_var = var_name(libname(a.name))
+        from .kicad_install import own_var
+        a.models_var = own_var(libname(a.name), a.out)
     fsutil.require_file(a.plan)                # before the HTTP cache folder is made
     try:
         rep = export(a.plan, a.out, a.name, a.include_held, a.lib, CachedHTTP(a.cache, offline=a.offline, timeout=60),

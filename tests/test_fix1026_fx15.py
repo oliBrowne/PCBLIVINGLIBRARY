@@ -322,7 +322,8 @@ def test_kicad_dblib_pcm_and_altium_pkg_refuse_another_plans_output(tmp_path):
     pcm(b, "libB")                                      # another package in the same folder: fine
     AP.build(tmp_path / "A/models", tmp_path / "pkg", "lib", plan=a, log=_quiet)
     land = (tmp_path / "pkg/PcbLib/R_0603_1608Metric.PcbLib").read_bytes()
-    _refused(lambda: AP.build(tmp_path / "B/models", tmp_path / "pkg", "lib", plan=b, log=_quiet))
+    rep = AP.build(tmp_path / "B/models", tmp_path / "pkg", "lib", plan=b, log=_quiet)      # its different land of the
+    assert any("which another plan folder released" in p for p in rep["problems"]), rep     # same name: not replaced
     assert (tmp_path / "pkg/PcbLib/R_0603_1608Metric.PcbLib").read_bytes() == land
     assert CG.OWNER in {p.name for p in (tmp_path / "pkg").iterdir()}
 
