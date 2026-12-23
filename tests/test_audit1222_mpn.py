@@ -118,6 +118,33 @@ def test_a_number_that_says_another_value_is_held_and_the_right_lines_stay_ready
     assert "value not checked against the part number" in " ".join(got["885012206071"]["librarian"]["review"])
 
 
+def test_a_value_is_compared_and_filled_whatever_the_designator_is_called():
+    """On CIN1, RSENSE1, 'C7 to C9' or a C? with no number yet a line was neither compared with its part number nor filled from it: a
+    10uF line with a 100 nF number was released (2,037 made-up lines, 2026-12-23)."""
+    from ecadlib import mpn_decode as MD
+    nf100, k10, link = "CL10B104KB8NNNC", "RC0603FR-0710KL", "RC0603JR-070RL"
+    for ref, value, mpn, is_ in (("CIN1", "10uF", nf100, "100nF"), ("COUT1, COUT2", "10uF", "CL21A226MAQNNNE", "22uF"), ("RSENSE1", "10", k10, "10k\u03a9"),
+                                 ("C7 to C9", "1u", nf100, "100nF"), ("R?", "1k", k10, "10k\u03a9"), ("C?A, C?B, C70", "1uF", nf100, "100nF"),
+                                 ("J5", "10uF", nf100, "100nF"), ("RN1", "4k7", k10, "10k\u03a9"), ("CIN", "10uF", nf100, "100nF"), ("R_SENSE", "10k", link, "0\u03a9")):
+        hold = _hold(designator=ref, value=value, mpn=mpn)
+        assert value in hold and mpn in hold and is_ in hold and "fix the BOM line" in hold, (ref, value, mpn, hold)
+    for ref, value, mpn in (("CIN1", "100nF", nf100), ("CIN1", "0.1uF / >=10V", nf100), ("RSENSE1", "10k", k10), ("C7 to C9", "100n", nf100), ("JP1", "2", link),
+                            ("JP1", "solder bridge", link), ("L1", "0R", link), ("RN1", "10k", k10), ("J5", "100nF", nf100), ("RLED1", "RED", "150060RS75000")):
+        assert not _hold(designator=ref, value=value, mpn=mpn), (ref, value, mpn, _hold(designator=ref, value=value, mpn=mpn))
+    for ref, value, land, other, said in (("RSENSE1", "47R", "R_0603_1608Metric", "Digikey PN: 311-10.0KHRCT-ND", "10k\u03a9"),       # what else R1 and C1 are asked
+                                          ("CIN1", "10uF", "C_0603_1608Metric", "Digikey PN: CL10B104KB8NNNC-ND", "100nF"), ("CBULK1", "100uF", "0402", "", "no 0402 capacitor")):
+        hold = _hold(designator=ref, value=value, footprint=land, other_cells=other)
+        assert value in hold and said in hold and "one of the two is wrong" in hold, (ref, value, hold)
+    unread = lambda ref, value: L.value_unchecked({"folder": "Components/Resistors", "parameters": [{"name": "Value", "value": value}, {
+        "name": "Manufacturer Part Number", "value": "CRG0603F10K"}]}, {}, {"designator": ref, "value": value}) or ""
+    assert "47k" in unread("RFB1", "47k") and "one of the two is wrong" in unread("RFB1", "47k") and "not checked" in unread("RV1", "47k")
+    for ref, mpn, value in (("CIN1", nf100, "100nF"), ("RFB1, RFB2", k10, "10k\u03a9"), ("C?A, C?B, C70", nf100, "100nF"), ("C7 to C9, C17", nf100, "100nF"),
+                            ("Frame C2 C23", nf100, "100nF"), ("L1", link, ""), ("FB1", link, ""), ("CN1", nf100, ""), ("RV1", k10, ""), ("", nf100, "")):
+        line = {"designator": ref, "value": "", "mpn": mpn}
+        MD.fill_lines([line])
+        assert line["value"] == value and not line.get("bom_hold"), (ref, mpn, line)
+
+
 # ------------------------------------------------------------------ 3: a series that is never the plain two-pad chip
 
 SPECIAL = (("WSK2512R0100FEA", "R_2512_6332Metric", "R", "four-terminal"), ("LVK12R010DER", "R_1206_3216Metric", "R", "four-terminal"),
