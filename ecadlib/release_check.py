@@ -384,7 +384,7 @@ DOUBTS = (("symbol", "kicad:", re.compile(r"symbol (\S+) matched by .*check")),
           # librarian.package_unconfirmed: the land the BOM named, built with nothing else to confirm it (its source
           # whole, so the note goes once a person picks another footprint)
           ("footprint", "", re.compile(r"package: only this BOM says which package .+? has \(its .+; land built: (.+?)\) and ")),
-          ("footprint", "", re.compile(r"package: the part search's listing of .+? says .+, which is not the land built \((\S+)\):")))
+          ("footprint", "", re.compile(r"package: the part search's listing of .+? says .+, which is not the land built \((.+?)\): compare")))
 
 
 def _doubt(note):
