@@ -454,11 +454,12 @@ def _spacing(row, ax, dims, width):
 
 def _slid(rows, ax, width):
     """Do two opposite rows stand slid along each other? `_spacing` puts each row about its own middle, so it can't see it. Either
-    their middles are the same, or the shorter row has pins left out at an end: its pads stand opposite places of the other's."""
+    their middles are the same, or the shorter row has pins left out at an end: its pads stand opposite places of the other's.
+    Not on a row of three or fewer: a SOT-23's one lead opposite a corner is a wrong land. (Not seen: which end lacks the pin.)"""
     short, long_ = sorted((sorted(p["c"][ax] for p in r) for r in rows), key=len)
     room = max(min(p["s"][ax] for r in rows for p in r) / 2 + SIDE - (width[1] / 2 if width else 0), .02)
     step = min((b - a for a, b in zip(long_, long_[1:])), default=0)
-    places = len(short) < len(long_) and short[0] > long_[0] - 2 * room and short[-1] < long_[-1] + 2 * room and all(
+    places = len(short) < len(long_) > 3 and short[0] > long_[0] - 2 * room and short[-1] < long_[-1] + 2 * room and all(
         abs((x - long_[0]) / step - round((x - long_[0]) / step)) * step <= 2 * room for x in short)
     middle = abs(short[0] + short[-1] - long_[0] - long_[-1]) / 4 <= room    # (half the slide: the part settles between)
     gap = min((b - a for a, b in zip(short, short[1:])), default=0)
