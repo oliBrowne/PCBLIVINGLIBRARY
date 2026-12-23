@@ -1673,6 +1673,24 @@ def _page_of_another(page_text, mine, package, part=None):
                  and (not re.match(r"(?i)\W*(?:fig|table)", ln) or re.search(r"(?i)\bpin|\bview\b|\bpackages?\b", ln))), "")
 
 
+_LEADS_LAST = re.compile(r"(?:[A-Z]{0,4}(?:DFN|QFN|SON|SOP|SOIC|DIP)-?|SOT-?23-)(\d{1,2})$")          # ('DFN5', 'SOT-23-5')
+_FOOTNOTE = re.compile(r"(?m)^\s*\(?\d{1,2}[.)]\s+\S.*\b(?:in|on|for|of) (?:the )?\(?([A-Z][A-Z0-9-]*)\)? packages?\.\s*$")
+
+
+def _without_footnotes(text, pins):
+    """`text` without the footnotes about a package with fewer leads than this drawing numbers: a five-lead DFN5 is not the
+    drawing whose pin 8 agreed ('1. Signal not connected in the DFN5 package.' under ST's 8-pin drawing, M24C02). Only a
+    numbered sentence that ends in that package's name, never a heading: there the number may be the body's size ('QFN-3 x 3').
+    One lead fewer stays: the exposed pad may be numbered as the lead after the last."""
+    most = max([int(n) for n, _ in pins or () if str(n).isdigit()] or [0])
+
+    def small(m):
+        said = _LEADS_LAST.match(m.group(1))
+        alone = _bodies(m.group(0)) == _bodies(m.group(1))        # (a sentence that names a second package says more)
+        return "" if said and alone and int(said.group(1)) < most - 1 else m.group(0)
+    return _FOOTNOTE.sub(small, str(text or ""))
+
+
 def _another_package(v, pins, package, page_text="", part=None):
     """Why an agreeing table (or drawing) is another package's than this part's, or None: its own heading, or the
     header over the column that agreed, names packages (by name, _BODIES, or by a maker's code) and none of them is this
@@ -1684,6 +1702,7 @@ def _another_package(v, pins, package, page_text="", part=None):
     if not mine or "the header names one package per column" in str(v.get("where") or ""):
         return None
     v, page_text = {**v, **{k: _spelled(v[k]) for k in ("above", "head") if v.get(k)}}, _spelled(page_text)
+    page_text = _without_footnotes(page_text, pins)
     why = "page {}'s {} agrees, but it is headed for another package ('{}'), not this part's"
     if v.get("where") == "pin drawing":
         said = _bodies(page_text)

@@ -241,6 +241,11 @@ def test_a_page_that_names_another_package_and_never_this_one_confirms_nothing()
         assert table_says("Pin configuration", to92, "XYZT3904", *sot23, tail="\n" + tail) == "agreed", tail
     assert table_says("Pin configuration", to92, "XYZ3904", "TO-92_Inline", tail="\nTO-92 bottom view") == "agreed"
     assert table_says("Pin configuration", to92, "XYZT3904", tail="\nTO-92 bottom view") == "agreed"       # package not known
+    # a footnote about a package with fewer leads than the table has pins names no other table (#502, there for drawings)
+    many = [(str(k), nm) for k, nm in enumerate("VIN SW GND EN FB SS PG BST".split(), 1)]
+    for note, agreed in (("DFN5", True), ("TSSOP8", False), ("DFN8", False)):
+        said = table_says("Pin configuration", many, "XYZ54331", "SOIC-8", tail=f"\n1. Signal not connected in the {note} package.")
+        assert (said == "agreed") == agreed, (note, said)
 
 
 @lite
