@@ -75,7 +75,7 @@ def _json(p, problems, root=None):
             name = Path(p).resolve().relative_to(Path(root).resolve()).as_posix() if root else Path(p).as_posix()
         except (OSError, ValueError):
             name = Path(p).name
-        problems.append(f"{name}: unreadable ({type(e).__name__})")
+        problems.append(f"{name}: unreadable ({'cut short or damaged' if isinstance(e, ValueError) else e.strerror or e})")
         return None
 
 
@@ -236,7 +236,8 @@ def render(s, styled=False, width=None, shown=None, verbosity=0):
     cnt = {"ready": tot["ready"], "held": tot["held"], "awaiting_approval": tot["awaiting_approval"], "duplicate": tot["duplicates"]}
     t.write(t.bold(f"Workspace {name}") + (t.dim(f"  ({s['workspace']})") if t.verbose and shown else ""))
     head = (f"{M.plural(tot['parts'], 'part')} in {M.plural(len(s['plans']), 'library plan')}: {M.counts(cnt)}"
-            if s["plans"] else "no library yet (no BOM has been through the librarian)")
+            if s["plans"] else "no library plan could be read" if any("plan.json" in p for p in s["problems"])
+            else "no library yet (no BOM has been through the librarian)")
     t.write(f"  {head}")
     if t.quiet:
         return buf.getvalue().rstrip("\n")
@@ -288,16 +289,17 @@ def render(s, styled=False, width=None, shown=None, verbosity=0):
     t.table(kv, indent=0)
     for p in s["problems"]:
         t.note(f"WARN {M.clean(p)}", "the file was skipped; `ecadlib migrate --check` or `ecadlib doctor` says more")
+    from .cliutil import shell_word as q         # a workspace folder with a blank or a shell character: one word
     nxt = []
-    ws = f" --workspace {shown}" if shown else ""
+    ws = f" --workspace {q(shown)}" if shown else ""
     if tot["held"]:
         nxt.append((f"ecadlib review{ws}", f"{M.plural(tot['held'], 'held part')}: why, and pick a fix (or `ecadlib resolve <plan.json> list`)"))
     if tot["awaiting_approval"]:
         nxt.append(("ecadlib approve <plan.json> status", "who still has to sign off"))
     for c in chg[:2]:
-        nxt.append((f"ecadlib part status {Path(shown or s['workspace']) / c['plan']}", "approve or reject the held changes"))
+        nxt.append((f"ecadlib part status {q(Path(shown or s['workspace']) / c['plan'])}", "approve or reject the held changes"))
     if not s["plans"]:
-        nxt.append((f"ecadlib librarian BOM.csv -o {shown or '<workspace>'}/librarian/board", "fill a library from a BOM"))
+        nxt.append((f"ecadlib librarian BOM.csv -o {q(f'{shown}/librarian/board') if shown else '<workspace>/librarian/board'}", "fill a library from a BOM"))
     if nxt:
         t.write("")
         t.write("next:")
@@ -317,7 +319,7 @@ def main(argv=None):
         from . import term as TM
         print(render(s, styled=TM.wants_style(sys.stdout), width=TM.term_width(sys.stdout), shown=a.workspace,
                      verbosity=TM.VERBOSITY))
-    return 0 if s["exists"] else 1
+    return 0 if s["exists"] and not s["problems"] else 1        # a file it could not read: the counts are not the whole
 
 
 if __name__ == "__main__":

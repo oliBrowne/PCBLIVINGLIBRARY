@@ -48,8 +48,8 @@ EMPTY = re.compile(r"^(?:|[-–—]+|N/?A|N/?C|NONE|\*)$", re.I)   # in a packag
 _SPACED_MARK = r"(?:\(\s*(?:notes?\s*)?\d{1,2}(?:\s*[,;]\s*\d{1,2})*\s*\)|\[\d{1,2}(?:\s*[,;]\s*\d{1,2})*\]|\*+)"
 _GLUED_MARK = r"(?:[\u2020\u2021\u00a7]+|[\u00b9\u00b2\u00b3\u2070-\u2079]+(?:,[\u00b9\u00b2\u00b3\u2070-\u2079]+)*)"
 _MARK = r"(?:" + _SPACED_MARK + "|" + _GLUED_MARK + ")"
-NOTE_MARK = re.compile(r"(?:(?:\s+|\s*[,;]\s*)" + _SPACED_MARK + r"|\s*[,;]?\s*" + _GLUED_MARK + r")"
-                       r"(?:\s*[,;]?\s*" + _MARK + r")*\s*$", re.I)     # (the first set apart, the rest after it)
+NOTE_MARK = re.compile(rf"(\s*(?:[,;]\s*)?)(?:({_SPACED_MARK})|{_GLUED_MARK})", re.I)   # one mark, with what sets it apart:
+# _name takes them off one by one (a pattern for any number of them doubled its time with each: 40 marks never ended)
 MARK_LEFT = re.compile(_MARK + r"|\(\s*\d|\bnotes?\s*\d", re.I)   # a mark (or half of one) still in a name: not a name
 LONE_NUMBER = re.compile(r"\s\d{1,4}$")         # a name's last word a number alone ("GCLK0 13"): the next column's
 
@@ -410,7 +410,6 @@ def _pdf_runs(data):
     (NOTE_MARK). None when pdfium can't read the file."""
     import ctypes
     import math
-    from . import land_text as LT
     ox, oy = ctypes.c_double(), ctypes.c_double()
     try:
         import pypdfium2 as pdfium
@@ -1061,7 +1060,7 @@ def _header_at(rows, codes, count, file_named_code, spaced=False):
 
 def _balls(cell):
     """A package cell -> its balls ([] for a pad not bonded in this package), or None when it holds anything else."""
-    cell = NOTE_MARK.sub("", cell or "").strip()
+    cell = _name(cell)
     if EMPTY.match(cell):
         return []
     parts = [_ball_key(p) for p in re.split(r"[\s,;]+", cell.upper()) if p]      # (A01 is ball A1)
@@ -1069,7 +1068,16 @@ def _balls(cell):
 
 
 def _name(cell):
-    return NOTE_MARK.sub("", re.sub(r"\s+", " ", cell or "")).strip()
+    """A cell's text without the footnote marks it ends with."""
+    text = re.sub(r"\s+", " ", cell or "").rstrip()
+    cut = end = None                                  # the marks read last run from `cut` to `end`
+    for m in NOTE_MARK.finditer(text):
+        if m.start() != end:
+            cut = None
+        if cut is None and (m[1] or not m[2]):        # the first one is set apart from the name
+            cut = m.start()
+        end = m.end()
+    return (text[:cut] if cut is not None and end == len(text) else text).strip()
 
 
 SPACED_NAME = re.compile(r"[^\s()]+(?:\s+\([^()]+\))*")       # a name: one word, other names in brackets after it
@@ -1144,7 +1152,7 @@ def pins_of(table, codes, count, file_named_code):
         if not SPACED_NAME.fullmatch(nm) and not NC_WORDS.fullmatch(re.sub(r"\s*\([^()]*\)", "", nm)):
             raise _Refused(f"{why}: ball {balls[0]}'s name {nm[:30]!r} is two words (a column set close to the names "
                            "runs into them)")
-        if len(balls) > 1 and not BALL_LIST.fullmatch(NOTE_MARK.sub("", row[pkg]).strip()):
+        if len(balls) > 1 and not BALL_LIST.fullmatch(_name(row[pkg])):
             raise _Refused(f"{why}: the cell {row[pkg][:30]!r} holds balls with no comma between them (two packages' "
                            "columns run together)")
         o = _name(row[opt]) if opt is not None and opt < len(row) else ""

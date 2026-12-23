@@ -215,7 +215,8 @@ def test_fp_edit_reads_a_parts_latest_spec(tmp_path):
 
 def test_other_json_given_as_an_object_is_read():
     from ecadlib import datasheet as D
-    D.from_wire({"package": {"name": "X", "package_type": "gullwing", "dims": [], "other_json": {"tab": None}}})
+    got = D.from_wire({"package": {"name": "X", "package_type": "gullwing", "dims": [], "other_json": {"tab": None, "pin_count": 5}}})
+    assert got["package"]["pin_count"] == 5 and got["package"]["tab"] is None and "other_json" not in got["package"], got
 
 
 # ------------------------------------------------------------------ AD26 recheck: a library file open in Altium

@@ -40,7 +40,8 @@ def test_a_part_found_without_a_datasheet_is_told_no_read_comes(tmp_path):
                            content=TB.pdf_with(["MMPC0402-1R0MT chip inductor", "Dimensions 1.0 x 0.5 mm"]))
     assert got["saved"] == "pdfs/MMPC0402-1R0MT.pdf" and got["reads"] == [] and got["read"] is False, got
     assert "no read is asked" in got["next"] and "L_0402_1005Metric" in got["next"], got["next"]
-    assert "only this BOM says which package" in got["next"] and "lists the read it needs" not in got["next"], got
+    assert "It is held: Only the BOM says which package MMPC0402-1R0MT has" in got["next"] and "verify:" not in got["next"], got
+    assert "lists the read it needs" not in got["next"], got
 
     other = ws.put_datasheet(bom, part="RM51-3021", content=TB.pdf_with(["RM51-3021 relay", "Dimensions"]))
     assert "read" not in other and "lists the read it needs" in other["next"], other   # a read does come for this one

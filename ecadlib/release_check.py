@@ -28,11 +28,12 @@ is `ready` while its failures stay within that list and the ledger has that reco
 plan.json by hand does not count). altium365 push releases only `ready` items, and every publisher (altium365 push, dblib-sync /
 altium-pkg, kicad-export) runs this check again on the files it sends (publish_problems), so a plan that says
 `ready` without a check, or a file changed after one, is held there too. Exit code 0 when nothing is held, 2 otherwise."""
-import argparse, csv, datetime, json, re, sys, unicodedata
+import argparse, datetime, json, re, sys, unicodedata
 from pathlib import Path
 
 from . import altium_lib as AL, footprint_check as FC, footprint_rules as FR
 from . import holds as HL, sheetsafe as SS
+from .cliutil import part_cmd
 from .fsutil import write_text_atomic
 from .holds import CHANGE_HOLD     # "change control:": a held change no release check or --allow clears (`part approve`)
 
@@ -72,9 +73,7 @@ def chip_size_problem(item):
     tht = not size and SP.mpn_mount(mpn, str(par.get("Manufacturer") or ""))   # not used: round 2 of the 2026-11-23
     if not size and not tht:                                                    # review)
         return None
-    from .legacy_store import item_origin               # an older ecadlib's shared-store record: the land it was made from
-    src = item_origin(item, "footprint")
-    sym = item_origin(item, "symbol")
+    src, sym = (str((item.get("source") or {}).get(k) or "") for k in ("footprint", "symbol"))
     if src.split(":")[0] == "datasheet" and sym in ("standard:Fuse", "standard:Polyfuse"):
         if tht:
             return (f"mount: MPN {mpn} is a through-hole (leaded) part but its footprint was built from the datasheet read "
@@ -83,7 +82,7 @@ def chip_size_problem(item):
         return (f"chip size: MPN {mpn} is a {size} {kind or 'part'} but its footprint was built from the datasheet read "
                 f"(with the generic {sym.split(':')[-1]} symbol), which names no size to compare it with: check the land "
                 f"against a {size} before releasing the part")
-    if src.split(":")[0] in ("datasheet", "easyeda", "store"):   # the part's own land: a URL / an LCSC number, no size
+    if src.split(":")[0] in ("datasheet", "easyeda"):   # the part's own land: a URL / an LCSC number, no size
         return None
     fp = item.get("footprint") or {}
     names = [src.split(":")[-1]] if src else [str(fp.get("kicad") or ""), str(fp.get("ref") or "")]
@@ -398,16 +397,12 @@ def _doubt(note):
 
 def doubts(item):
     """The `verify` notes that hold the item: its own, plus the doubtful-source notes an older ecadlib left in
-    librarian.review (DOUBTS) while that half still comes from that kind of source, plus, for a part an older ecadlib
-    built from the shared store (removed on 2026-12-15) or released because a store record agreed with it, the holds
-    legacy_store.holds gives (nothing can check that record any more). Any other part: its own notes only."""
-    from .legacy_store import holds as store_holds
+    librarian.review (DOUBTS) while that half still comes from that kind of source."""
     src, out = item.get("source") or {}, [str(v) for v in item.get("verify") or []]
     for r in (item.get("librarian") or {}).get("review") or []:
         d = _doubt(r)
         if d and str(r) not in out and any(str(src.get(h) or "").startswith(d[1]) for h in d[0]):
             out.append(str(r))
-    out += [v for v in store_holds(item) if v not in out]
     return out
 
 
@@ -459,10 +454,7 @@ def clear_doubts(entry, src, halves):
 
 
 NUMBERING_WARN = re.compile(r"numbering doubles back|is not the top-left pad")
-GENERATED_FP = ("datasheet:", "standard:",   # ecadlib's own generator (a datasheet read, pad table, standard family),
-                "store:")                    # and an older ecadlib's shared-store record: whatever it was made from,
-#                                              its drawing came from a download, so it gets every check a generated
-#                                              footprint gets
+GENERATED_FP = ("datasheet:", "standard:")   # ecadlib's own generator (a datasheet read, pad table, standard family)
 
 
 def _row_reversed(po):
@@ -604,6 +596,15 @@ def _check_item(item, base=".", rules=None):
     item = {**item, "symbol": item.get("symbol") or {}, "footprint": item.get("footprint") or {},   # publishers check a
             "parameters": [p for p in item.get("parameters") or [] if isinstance(p, dict) and p.get("name")]}  # plan as is
     sym_f, fp_f = _path(base, item["symbol"].get("file")), _path(base, item["footprint"].get("file"))
+    from .held_out import not_from_here
+    try:
+        away = not_from_here(item, (sym_f, fp_f), base)
+    except ModuleNotFoundError as e:                   # olefile: the reading of both files below says so
+        if e.name != "olefile":
+            raise
+        away = None
+    if away:                                           # a librarian run's files leave only through its own plan.json
+        add("verify", away)
     syms = fps = None
     pin_names = {}
     lc = (item.get("librarian") or {}).get("land_check") or {}
@@ -919,12 +920,13 @@ def publish_problems(item, base=".", rules=None, policy=None):
     release check run again now, on the files as they are, less the failures the item's --allow covers. [] = it may
     go. A plan's `status` alone is never enough: `altium365 plan --models`, a triage plan or a hand edit can say
     `ready` for a part nothing checked, and a file can change after its check. rules: loaded (RU.resolve) once by
-    the caller. A part an older ecadlib built from the shared store (removed), or released because a store record
-    agreed with it, does not go unless a person released it (doubts: legacy_store.holds)."""
+    the caller."""
     st = item.get("status", "ready")
     if st not in PUBLISHABLE:                  # a status no writer gives a releasable part ('draft', 'Ready', 'duplicate')
         if st == "duplicate":
             return [f"duplicate of {item.get('duplicate_of') or '?'} (dedupe)"]
+        if st == "awaiting_approval":          # it passed: what it waits for is a person, not another check
+            return ["awaiting approval"]
         return [f"status: {st!r} is not ready: run ecadlib release-check on the plan"]
     fails, _, _ = check_item(item, base, rules)
     covered = set(allow_of(item, base).get("failures", []))   # only a release-anyway the ledger records (2026-11-23)
@@ -1146,6 +1148,7 @@ def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, chan
         looked = {m for m in (ai or {}).get(it.get("name"), ()) if str(m).startswith("verify: ")}
         hard = [m for m in msgs if m.startswith(UNFIXABLE)]
         open_ = [m for m in msgs if m not in covered or m.startswith(UNFIXABLE)]   # never covered, by hand neither
+        open_.sort(key=lambda m: "copper not written to the .PcbLib" not in m)       # what no new build cures is said first
         if not msgs:
             it["status"], result = "ready", "pass"
         elif it.get("allow") and not open_:
@@ -1163,8 +1166,7 @@ def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, chan
         if held_change:                        # waits for `ecadlib part approve`: never ready from here
             it["status"], result = "held", "held"
             it["hold_reasons"] = [h for h in it["hold_reasons"] if not h.startswith(CHANGE_HOLD)] + [
-                f"{CHANGE_HOLD} {held_change}; a person approves it (ecadlib part show {Path(base) / 'plan.json'} "
-                f"{it['name']})"]
+                f"{CHANGE_HOLD} {held_change}; a person approves it ({part_cmd('show', Path(base) / 'plan.json', it['name'])})"]
         it["release_check"] = {"result": result, "failures": msgs, "warnings": warns, **{k: v for k, v in info.items() if k in ("height", "parity")}}
         rows.append({"name": it["name"], "status": it["status"], "result": result,
                      "symbol_source": (it.get("source") or {}).get("symbol") or "", "footprint_source": (it.get("source") or {}).get("footprint") or "",
@@ -1196,16 +1198,21 @@ def allow_missing_3d(rules):
     return (rules.get("release") or {}).get("allow_missing_3d") is True
 
 
-def reader_said(plan):
-    """{part: [the librarian's own lines on why the datasheet reader built nothing]} from the plan file: a cross-check
-    that disagreed, or a read that failed (its checks, a size the datasheet does not print). {} when there is none."""
+def plan_items(plan):
+    """{name: item} of the plan file ({} when it cannot be read)."""
     try:
         items = json.loads(Path(str(plan)).read_text(encoding="utf-8")) if plan else []
     except (OSError, ValueError):
-        return {}
+        items = []
+    return {it.get("name"): it for it in items if isinstance(it, dict)} if isinstance(items, list) else {}
+
+
+def reader_said(plan):
+    """{part: [the librarian's own lines on why the datasheet reader built nothing]} from the plan file: a cross-check
+    that disagreed, or a read that failed (its checks, a size the datasheet does not print). {} when there is none."""
     out = {}
-    for it in items if isinstance(items, list) else []:
-        lib = it.get("librarian") if isinstance(it, dict) and isinstance(it.get("librarian"), dict) else {}
+    for it in plan_items(plan).values():
+        lib = it.get("librarian") if isinstance(it.get("librarian"), dict) else {}
         lines = [str(x) for x in lib.get("review") or [] if str(x).startswith("cross-check disagree")]
         lines += [str(x) for x in lib.get("tried") or [] if re.match(r"datasheet(?: reader)?: failed \(", str(x))]
         if lines:
@@ -1248,10 +1255,10 @@ def write_report(rows, stem, plan=""):
            else "Nothing is held."), ""]
     if held:
         md += [f"## Held ({len(held)})", ""]
-        said = reader_said(plan)
+        said, items = reader_said(plan), plan_items(plan)
         for r in held:
             md += [f"### {r['name']}", ""]
-            for e in with_reader(M.explain_all(_split(r["failures"])), said.get(r["name"])):
+            for e in with_reader(M.explain_all(_split(r["failures"]), items.get(r["name"])), said.get(r["name"])):
                 md.append(f"- {e['text']}" + (f" {e['note']}" if e["note"] else "") + f"  \n  **Next:** {e['fix']}")
             md.append("")
     rest = [r for r in rows if r["status"] != "held"]
@@ -1271,12 +1278,12 @@ def print_result(rows, plan, stem, t=None):
     """The terminal view: one row per part (status, name, the reason in plain words), then the summary."""
     from . import messages as M, term as TM
     t = t or TM.Term()
-    table = []
+    table, items = [], plan_items(plan)
     for r in rows:
         st = r["status"]                    # a pass that waits for sign-off (or is a duplicate) is not ready
         word = "released anyway" if r["result"] == "allowed" and st == "ready" else None
         reasons = _split(r["failures"]) if r["status"] == "held" else []
-        why = M.explain_all(reasons)
+        why = M.explain_all(reasons, items.get(r["name"]))
         first = why[0]["text"] + (f" (+{len(why) - 1} more)" if len(why) > 1 else "") if why else ""
         table.append([t.status(st, word), r["name"], first])
         if t.verbose:                       # -v: every reason, each with its next step

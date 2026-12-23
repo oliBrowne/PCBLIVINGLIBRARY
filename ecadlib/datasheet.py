@@ -26,6 +26,7 @@ from . import altium_lib as AL, footprint_gen as F
 from . import httpcache as H
 from .fsutil import plain_stem as _plain_stem, write_text_atomic
 from .kicad_index import norm_mpn
+from .llm.rails import NO_FORM, unread
 from .pdf_fetch import looks_html
 from . import userconfig as UC
 from .holds import NO_EP, TABLE_OFF, TOO_FAR, coded   # hold words ds_route matches by name, and reason codes (ecadlib.holds)
@@ -34,7 +35,8 @@ API_BASE = "https://api.anthropic.com"
 API_URL = API_BASE + "/v1/messages"
 API_VERSION = "2023-06-01"
 MODEL = "claude-opus-5-5"
-FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-sonnet-5-5"}
+FALLBACK_MODELS = {"claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1",
+                   "claude-sonnet-5-6", "claude-sonnet-5-5"}
 FALLBACK_BETA = "server-side-fallback-2026-07-01"     # fallbacks: "default" (re-run a classifier decline)
 MAX_PDF = 24 * 2 ** 20                                # 32 MB request limit after base64
 TO_MM = {"mm": 1.0, "in": 25.4, "mil": 0.0254}
@@ -55,11 +57,11 @@ MAX_TOKENS = 16000                                    # non-streaming request; t
 MAX_PAGES = 600                                       # PDF page limit per request (1M-context models)
 GRID_PIN = re.compile(r"[A-HJ-NPR-Z]{1,2}\d{1,2}")      # BGA/LGA ball names (A1 .. AY32; no I, O, Q)
 LINEAR_TYPES = ("chip", "molded", "gullwing", "qfp", "qfn")   # families whose pads are numbered 1..N
-# $ per million tokens (input, output), first-party API, from the claude-api skill's model table (cached 2026-10-06;
-# Sonnet 5.6 from platform.claude.com/docs/en/models/sonnet-5-6/overview, 2026-12-21).
+# $ per million tokens (input, output), first-party API, from the claude-api skill's model table (cached 2026-12-10).
 # Batches are half price; a 5-minute cache write costs 1.25x input. Unknown models get no cost, only token counts.
-PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-opus-5": (5.0, 25.0), "claude-fable-5-1": (10.0, 50.0),
-          "claude-fable-5": (10.0, 50.0), "claude-sonnet-5-6": (2.0, 10.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-sonnet-5": (2.0, 10.0),
+PRICES = {"claude-opus-5-6": (4.0, 20.0), "claude-opus-5-5": (4.0, 20.0), "claude-opus-5": (5.0, 25.0),
+          "claude-fable-5-2": (8.0, 40.0), "claude-fable-5-1": (10.0, 50.0), "claude-fable-5": (10.0, 50.0),
+          "claude-sonnet-5-6": (2.0, 10.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-sonnet-5": (2.0, 10.0),
           "claude-haiku-5-5": (0.10, 0.50), "claude-opus-4-8": (5.0, 25.0), "claude-opus-4-7": (5.0, 25.0),
           "claude-opus-4-6": (5.0, 25.0), "claude-sonnet-4-6": (3.0, 15.0),
           "claude-haiku-4-5": (1.0, 5.0)}
@@ -93,8 +95,9 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # for a listed model = it rejects output_config.effort: Haiku 4.5, Sonnet 4.5), and the PDF page limit of
 # 200K-context models. Models not listed (newer ones) get what they are given.
 _ALL = set(EFFORTS)
-EFFORT_LEVELS = {"claude-fable-5-1": _ALL, "claude-fable-5": _ALL, "claude-mythos-5-1": _ALL, "claude-opus-5-5": _ALL,
-                 "claude-opus-5": _ALL, "claude-opus-4-8": _ALL, "claude-opus-4-7": _ALL, "claude-sonnet-5-5": _ALL,
+EFFORT_LEVELS = {"claude-fable-5-2": _ALL, "claude-fable-5-1": _ALL, "claude-fable-5": _ALL, "claude-mythos-5-1": _ALL,
+                 "claude-opus-5-6": _ALL, "claude-opus-5-5": _ALL, "claude-opus-5": _ALL, "claude-opus-4-8": _ALL,
+                 "claude-opus-4-7": _ALL, "claude-sonnet-5-6": _ALL, "claude-sonnet-5-5": _ALL,
                  "claude-sonnet-5": _ALL, "claude-haiku-5-5": _ALL, "claude-opus-4-6": _ALL - {"xhigh"},
                  "claude-sonnet-4-6": _ALL - {"xhigh"}, "claude-opus-4-5": {"low", "medium", "high"},
                  "claude-sonnet-4-5": set(), "claude-haiku-4-5": set()}
@@ -363,6 +366,21 @@ def not_sent(e):
                for c in type(why).__mro__)
 
 
+def no_answer(e, url, clean=str):
+    """(words, may the request have arrived?) for a requests error of a model call: the address that could not be reached
+    or did not answer, and the error's name; any other error keeps its own text. A proxy that refused or could not be
+    reached passed nothing on."""
+    from urllib.parse import urlsplit
+    from .llm import is_local
+    host, name = urlsplit(url).hostname or "the server", type(e).__name__
+    if not_sent(e) or isinstance(e, requests.exceptions.ProxyError):
+        return f"{host} could not be reached ({name}): check " + (
+            "that it is running" if is_local(url) else "your internet connection or proxy"), False
+    if isinstance(e, requests.exceptions.Timeout):
+        return f"{host} did not answer in time ({name})", True
+    return f"{name}: {clean(e)[:200]}", True
+
+
 def safe_url(url):
     """url without user:password@ (a gateway's basic-auth credentials), for logs and messages."""
     from urllib.parse import urlsplit, urlunsplit
@@ -446,8 +464,9 @@ class Client:
                          requests.get(url, **_no_redirects(requests.get, dict(headers=h, timeout=self.timeout))))
             except requests.RequestException as e:
                 again = retry_on is None and (not paid or not_sent(e))
-                err = APIError(f"API request failed: {type(e).__name__}: {self._scrub(e)[:200]}"
-                               + ("" if again or not paid else " (the request may have reached the API and been billed, "
+                why, arrived = no_answer(e, url, self._scrub)
+                err = APIError(f"API request failed: {why}"
+                               + ("" if again or not paid or not arrived else " (the request may have reached the API and been billed, "
                                   "so it is not sent again; run again to retry)"), retryable=again)
                 err.maybe_billed = paid and not not_sent(e)   # the cost cap keeps its hold
                 rec.update(error=str(err), ms=int((time.time() - t0) * 1000))
@@ -538,8 +557,9 @@ class Client:
                     r = requests.post(burl, **_no_redirects(requests.post, dict(headers=h, data=raw, timeout=self.timeout)))
             except requests.RequestException as e:
                 again = retry_on is None and (not paid or not_sent(e))
-                err = APIError(f"Bedrock request failed: {type(e).__name__}: {self._scrub(e)[:200]}"
-                               + ("" if again or not paid else " (the request may have reached Bedrock and been billed, "
+                why, arrived = no_answer(e, burl, self._scrub)
+                err = APIError(f"Bedrock request failed: {why}"
+                               + ("" if again or not paid or not arrived else " (the request may have reached Bedrock and been billed, "
                                   "so it is not sent again; run again to retry)"), retryable=again)
                 err.maybe_billed = paid and not not_sent(e)
                 rec.update(error=str(err), ms=int((time.time() - t0) * 1000))
@@ -1165,6 +1185,9 @@ def require_key(key=None, rules=None, via_rules=True):
     """The API key: explicit, else the key stored under the name [datasheet] api_key_env gives (default
     ANTHROPIC_API_KEY; `ecadlib keys set`, the setup page), else an environment variable of that name, else
     ANTHROPIC_API_KEY. The key itself never goes in a rules file, log, cache or the environment."""
+    from .llm import PAID_OFF, paid_off
+    if paid_off(rules):                               # [ai] paid_reads = false: no key, so no paid request
+        raise DatasheetError(PAID_OFF)
     if via_rules and not (isinstance(key, str) and key and not key.startswith("aws-bedrock:")):
         from . import llm as LL                       # [ai] provider = "bedrock": AWS signs, the "key" names the region
         try:
@@ -1276,6 +1299,8 @@ def parse_message(msg):
         raise DatasheetError(f"model declined (refusal, {(msg.get('stop_details') or {}).get('category')})")
     if sr == "max_tokens":
         raise DatasheetError("response hit max_tokens; the extraction is incomplete")
+    if sr == NO_FORM:                                 # whatever text came back is cut short or wrong: none of it is read
+        raise DatasheetError(f"the model's answer never fitted the form asked for ({NO_FORM}); rejected")
     text = message_text(msg)
     try:
         ext = json.loads(text)
@@ -5156,6 +5181,15 @@ def _copy_label(url, where):
     return f"{where[:-1]}; {note})" if str(where).endswith(")") else f"{where} ({note})"
 
 
+OWN_LINK = ("BOM", "visual_check")     # where a link the person gave comes from: only such a one may point into their own
+#                                      network (PdfStore.fetch). Any other is somebody else's (SEC-13, audit 2026-12-21)
+
+
+def own_link(where):
+    """Did the person give the link that comes from `where` (OWN_LINK, a distributor's copy of it too: _copy_label)?"""
+    return str(where or "").split(" (a distributor's copy, ")[0].removesuffix(OTHER_MAKER) in OWN_LINK
+
+
 OTHER_MAKER = ", another maker's datasheet"            # ends the label of a link other_makers says is not the part's maker's
 
 
@@ -5190,7 +5224,7 @@ def datasheet_urls(item=None, ln=None, row=None, found=None):
     from . import ds_assistant as DA
     par = {p["name"]: p["value"] for p in (item or {}).get("parameters", [])}
     fd = (found or {}).get("datasheet") or ("", "")
-    cands = [((ln or {}).get("datasheet"), "BOM"), ((row or {}).get("src_datasheet"), f"{(row or {}).get('src') or 'part source'} datasheet link"),
+    cands = [((ln or {}).get("datasheet"), (ln or {}).get("datasheet_from") or OWN_LINK[0]), ((row or {}).get("src_datasheet"), f"{(row or {}).get('src') or 'part source'} datasheet link"),
              (fd[0], fd[1]), (par.get("ComponentLink2URL"), "LCSC datasheet link"),
              (par.get("Datasheet"), "plan Datasheet")]
     src = (row or {}).get("src") or "part source"
@@ -5206,14 +5240,14 @@ def datasheet_urls(item=None, ln=None, row=None, found=None):
         makers.append(row["src_makers"])
     from . import maker_links as ML
     uploaded = (item or {}).get("bom_from") == "assistant"     # (the plan's own two parameters hold the BOM's link as well)
-    bom = ("BOM", "LCSC datasheet link", "plan Datasheet")
+    bom = ("BOM", DA.BOM_LINK, "BOM (a table ecadlib wrote)", "LCSC datasheet link", "plan Datasheet")
     # an uploaded BOM's link gives no file name to look for in a maker's folder: that would be its link by another door
     seen_by = [str(u or "").strip() for u, w in cands if not (uploaded and w in bom)]
     cands += maker_urls(mpn, makers, given) + ML.urls(mpn, makers, seen_by)
     cands = [(clean_url(u), w) for u, w in cands]
-    if uploaded:                                       # (a guess that gives the same address vouches for nothing)
-        known = {api_url(u) for u, w in cands if u and w not in bom and not ML.guessed(w)}
-        cands = [(u, DA.BOM_LINK if w in bom and api_url(u) not in known else w) for u, w in cands]
+    if uploaded:                # a link another source gives too has that source's label (not a guess's: it vouches for nothing)
+        known = {api_url(u): w for u, w in reversed(cands) if u and w not in bom and not ML.guessed(w)}
+        cands = [(u, known.get(api_url(u), DA.BOM_LINK) if w in bom else w) for u, w in cands]
     cands = [(u, f"{w}{OTHER_MAKER}" if other_makers(u, makers) else w) for u, w in cands]      # (keeps BOM_LINK in it)
     cands.sort(key=lambda c: 2 if DA.BOM_LINK in str(c[1]) and not DA.vouched_site(c[0], maker) else str(c[1]).endswith(OTHER_MAKER))
     out, seen = [], set()
@@ -5844,11 +5878,42 @@ def _numeric_ipv4(host):
 
 
 def _private(ip):
-    """A private network's address (10.x, 172.16/12, 192.168.x, CGNAT 100.64/10, fc00::/7 ...): not the internet's."""
+    """A private network's address (10.x, 172.16/12, 192.168.x, CGNAT 100.64/10, fc00::/7, the older fec0::/10 ...):
+    not the internet's."""
     import ipaddress
-    if ip.version == 4 and ip in ipaddress.ip_network("198.18.0.0/15"):
-        return False                                  # (a fake-IP proxy, Clash / Surge: every name resolves there)
-    return ip.is_private or (ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10"))
+    return ip.is_private or (ip in ipaddress.ip_network("100.64.0.0/10") if ip.version == 4 else ip.is_site_local)
+
+
+CONTROL_NAME = "www.iana.org"              # a name that is on the internet for certain
+# the addresses a fake-IP proxy (Clash, Surge, sing-box, mihomo) gives every name; no network uses them for itself
+_FAKE_IPS = ("198.18.0.0/15", "fc00::/18", "fdfe:dcba:9876::/48")
+_WARP_IPS = "100.80.0.0/16"                # what Cloudflare WARP gives a name that its egress policy covers
+
+
+def _way_outside(host, ip, port):
+    """Is `ip`, the private address this network gives the name `host`, only its way to a site on the internet? It is a
+    fake-IP proxy's address, or the one a name that is outside for certain has here too (a company's proxy that the
+    resolver names for the sites outside; on a web port only: the rest of that computer is the person's network), or
+    WARP's when such a name has one too. Outside for certain: www.iana.org, and the www name of the known maker whose
+    site host is. Not a distributor's: distributor_host reads any country's lcsc.xx, and those are anyone's to register.
+    A name without a dot is no site's."""
+    import ipaddress
+    from .providers import MAKER_DOMAINS
+    if "." not in host.strip("."):
+        return False
+    if any(ip in ipaddress.ip_network(n) for n in _FAKE_IPS):
+        return True
+    parts, warp = host.strip(".").lower().split("."), ipaddress.ip_network(_WARP_IPS)
+    known = {f"www.{d}" for d in (".".join(parts[k:]) for k in range(len(parts) - 1)) if d in MAKER_DOMAINS}
+    for name in (*known, CONTROL_NAME):
+        for a in _resolve(name):
+            try:
+                a = ipaddress.ip_address(a.split("%")[0])
+            except ValueError:
+                continue
+            if a == ip and port in (None, 80, 443) or a in warp and ip in warp:
+                return True
+    return False
 
 
 def _nat64_ipv4(ip):
@@ -5907,7 +5972,8 @@ def _one_server(url, host, sent=None):
     (review 2026-12-06, S3: "http://127.0.0.1:80\\@datasheets.example.com/x.pdf" is datasheets.example.com to
     urlsplit and 127.0.0.1 to requests, which made the request). host: what urlsplit read; it must be that server.
     An address in a form split_host does not take (an IPv4 address inside an IPv6 one, a zone) is left to the
-    address checks, which refuse what they must; a backslash later in the path names no other server.
+    address checks, which refuse what they must; a backslash later in the path names no other server. An IPv4 one has
+    no zone: curl and a browser read 192.168.7.7%2e as 192.168.7.7.
     sent: the IDNA form of a host name outside ASCII (_idna_host): the link is judged with that name in its place."""
     import ipaddress
     from .keyhosts import _ODD, split_host
@@ -5927,7 +5993,7 @@ def _one_server(url, host, sent=None):
         return False
     try:                                              # a literal address split_host has no form for: judged below
         ipaddress.ip_address(host.split("%")[0])
-        return True
+        return ":" in host
     except ValueError:
         return False
 
@@ -5937,9 +6003,12 @@ def unsafe_download(url, public=False, resolve=True):
     link-local address (cloud metadata at 169.254.169.254) or another non-routable address. A datasheet link comes
     from a BOM or a web page someone else wrote, and the bytes are stored and sent to the model; a datasheet server
     on your own network (10.x, 192.168.x) stays allowed. A host name is looked up and refused when any address it
-    resolves to is one of those (169.254.169.254.nip.io, localtest.me ...); names under .example / .test / .invalid
-    are not looked up. public: a link a web search gave (no person chose it): a private network's address is refused
-    too. resolve=False: the link's text only, no name lookup (a check that must not reach the network, e.g. of a
+    resolves to is one of those (169.254.169.254.nip.io, localtest.me ...); names under .example / .invalid are not
+    looked up (.test ones are: a web developer's computer serves its own sites under it).
+    public: a link the person did not choose (a web or part search's, one in a BOM an assistant uploaded): a private
+    network's address is refused too, unless it is only the way outside (_way_outside), and so is a name that only
+    such a network answers (wiki.corp).
+    resolve=False: the link's text only, no name lookup (a check that must not reach the network, e.g. of a
     link someone else wrote: a lookup would tell their DNS server who reads it).
     Limits (the best a check before the request can do): the lookup here is not the one the HTTP stack makes when it
     connects, so a name whose answer changes between the two (DNS rebinding) is not caught; and behind an HTTP proxy
@@ -5947,9 +6016,10 @@ def unsafe_download(url, public=False, resolve=True):
     where it goes (a name that does not resolve here is let through to the proxy)."""
     import ipaddress
     from urllib.parse import urlsplit
+    own = "only a link in a BOM you gave ecadlib yourself is followed there"
     try:
         u = urlsplit(str(url))
-        host = (u.hostname or "").strip("[]")
+        host, port = (u.hostname or "").strip("[]"), u.port
     except ValueError:
         return "not a valid URL"
     if u.scheme.lower() not in ("http", "https"):
@@ -5966,16 +6036,19 @@ def unsafe_download(url, public=False, resolve=True):
     host = sent or host
     if _NO_FETCH_HOSTS.fullmatch(host):
         return f"{host} is this machine or a cloud metadata service"
-    numeric = _numeric_ipv4(host)
+    numeric, named = _numeric_ipv4(host), False
     if numeric and numeric != host:
         return (f"{host} is the address {numeric} written in another form (the HTTP stack reads it so): "
                 "only a dotted address or a name is downloaded")
     try:
         ips = [ipaddress.ip_address(numeric or host)]
     except ValueError:
-        if re.search(r"\.(example|test|invalid)\.?$", host, re.I):
+        if re.search(r"\.(example|invalid)\.?$", host, re.I):
             return None
-        ips = []
+        from .ds_archive import _INTRANET             # wiki.corp: a proxy finds it also where it does not resolve here
+        if public and _INTRANET.search(host):
+            return f"{host} is a name in a private network: {own}"
+        ips, named = [], True
         for a in (_resolve(host) if resolve else ()):
             try:
                 ips.append(ipaddress.ip_address(a.split("%")[0]))
@@ -5992,8 +6065,11 @@ def unsafe_download(url, public=False, resolve=True):
             return f"{host} is this machine, a link-local or a reserved address"
         if ip in _METADATA_IPS:
             return f"{host} is a cloud metadata service's address"
-        if public and main and _private(ip):
-            return f"{host} is a private network's address (a web search's link: only public sites)"
+        if public and main and _private(ip) and not (named and _way_outside(host, ip, port)):
+            if named:                                 # (which address is not said: an assistant reads this too)
+                return (f"{host} is a private network's address here: {own}. If a company proxy or a VPN answers for the "
+                        "maker's site, put the link in your BOM or save the PDF yourself")
+            return f"{host} is a private network's address: {own}"
     return None
 
 
@@ -6256,8 +6332,9 @@ class PdfStore:
         "only" tries just the hand-off, for a link every other way was refused for this run.
         mpn: the part's MPN: a PDF whose first pages do not name it (mentions_part) is not its datasheet (a press
         release a link redirected to; LTC4060EDHC's link serving the LTC4054 datasheet). Kept in the cache all the same.
-        public: a web search's link: it, its redirect and its page's PDF link must be public (unsafe_download)."""
-        data, meta = self._fetch(url, where, follow, part, handoff, _page, public)
+        public: a link that is not the person's own (a web search's, and any whose `where` is not in OWN_LINK): it, its
+        redirect and its page's PDF link must be public (unsafe_download)."""
+        data, meta = self._fetch(url, where, follow, part, handoff, _page, public or not own_link(where))
         if mpn:
             from . import ds_route as DR
             if not meta.get("page_url"):              # a direct link is refused as a notice or certificate, as a
@@ -6380,6 +6457,9 @@ class PdfStore:
             except (OSError, ValueError):             # a damaged record: downloaded again
                 meta = None
             if isinstance(meta, dict) and hashlib.sha256(data).hexdigest() == meta.get("sha256") and pdf_complete(data):
+                for u in dict.fromkeys((url, meta.get("final_url") or url)) if public and not meta.get("public") else ():
+                    if why := unsafe_download(u, True, resolve=not self.offline):   # a copy kept for the person's own
+                        raise DatasheetError(f"{url}: not downloaded ({why})")      # link: only for that
                 return data, dict(meta, where=where or meta.get("where"), from_cache=True)
         if self.offline:                              # first: the safety check below looks the host name up (DNS)
             raise DatasheetError(f"{url}: offline and not downloaded before")
@@ -6432,7 +6512,8 @@ class PdfStore:
             raise DatasheetError(f"{url}: {cut_off(data)}{also}")
         meta = {"url": url, "final_url": final, "where": where, "status": status, "content_type": ctype,
                 "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data), "pages": pdf_pages(data),
-                "fetched": datetime.datetime.now().isoformat(timespec="seconds")}
+                "fetched": datetime.datetime.now().isoformat(timespec="seconds"),
+                **({"public": True} if public else {})}   # it came from a public site, whoever asks for it next
         if way != "plain":                            # how it got past a refusal (ecadlib.pdf_fetch)
             meta["via"] = way
             got = more[0].get("x-ecadlib-file") if more and hasattr(more[0], "get") else None
@@ -6793,6 +6874,8 @@ class ResultCache:
 
     def _get(self, key):
         rec = self._load(self.dir / f"{key}.json")
+        if rec is not None and unread(rec.get("message")) == NO_FORM:
+            rec = None                                # no answer, and the same request can succeed: asked again
         if (rec is None or "message" not in rec) and not key.startswith("check-"):
             rej = self._load(self.dir / "rejected" / f"{key}.json")
             if rej and isinstance(rej.get("message"), dict):
@@ -6889,7 +6972,13 @@ def _create_in_flight(m):
 
 # A link that is wrong everywhere: not a PDF, too big, or gone. 401 / 403 / 429 are not in it: a maker's site that
 # refuses this machine (bot rules, a corporate proxy) usually serves the API's fetcher, so such a link goes as a URL.
-BROKEN_LINK = r"not a PDF|a guessed link|HTTP 4(?!01|03|29)\d\d|larger than|doesn't mention|the link is gone"
+# One ecadlib must not ask for (unsafe_download: "not downloaded (...)") is not passed on to be asked for either.
+BROKEN_LINK = r"not a PDF|a guessed link|HTTP 4(?!01|03|29)\d\d|larger than|doesn't mention|the link is gone|: not downloaded \("
+
+
+def _same_refused(attempts, url):
+    """Is `url` the https form of the link just refused for where it points (unsafe_download)? Said once is enough."""
+    return bool(attempts) and ": not downloaded (" in attempts[-1]["error"] and api_url(attempts[-1]["url"]) == url
 
 
 HELD_FAILED = "held: the last read still fails its checks, so nothing was built (fix the read or read the datasheet yourself)"
@@ -7417,6 +7506,8 @@ class Reader:
         """A link to another maker's datasheet (other_makers), once neither the part's own links nor their saved copies
         gave one -> (data, prov) or (None, None)."""
         for url, where in late:
+            if _same_refused(attempts, url):
+                continue
             try:
                 return self.store.fetch(url, where, part=part, handoff=False, mpn=mpn)
             except DatasheetError as e:
@@ -7484,6 +7575,8 @@ class Reader:
         tries = [(v, w) for u, w in urls for v in dict.fromkeys((u, api_url(u)))] if data is None else []
         late = [t for t in tries if t[1].endswith(OTHER_MAKER)]   # after the Archive's copies of the part's own links
         for url, where in [t for t in tries if t not in late]:   # http, then https
+            if _same_refused(attempts, url):
+                continue
             try:
                 data, prov = self.store.fetch(url, where, part=part, handoff=False, mpn=mpn)
                 break
@@ -8632,7 +8725,9 @@ class Reader:
             except DatasheetError as e:               # refusal / max_tokens / not schema-shaped: an answer, with usage
                 msg = getattr(e, "api_message", None)
                 if msg is None:                       # no answer came back (API error): nothing to record
-                    if not getattr(e, "maybe_billed", False):
+                    if getattr(e, "first_answer", None) is not None:   # (but the first one did, and was billed)
+                        self._book_first(job, e)
+                    elif not getattr(e, "maybe_billed", False):
                         self._release(job["key"])
                     else:
                         self._maybe_billed(job, job["key"], job.get("model") or self.model, e)
@@ -8766,6 +8861,8 @@ class Reader:
         def allow(msg):
             if "rung" not in job or n_att + 1 > self.router.max_attempts:
                 return False
+            if unread(msg) == NO_FORM:                # the same request can succeed: before more pages or a dearer model
+                return True
             kind = self._judge(job, {"message": msg, "model": job.get("model")})[0]
             return self.router.next_step(job["rung"], job["level"], len(job["levels"]), kind, n_att) is None
         redo = 2 if "split_steps" in inf["plan"]["rails"] else 1   # the steps' redo is one step, with its retry
@@ -8847,7 +8944,7 @@ class Reader:
         from .llm import rails as LRR, run as LR
 
         def route(msg):
-            if (msg or {}).get("stop_reason") in ("refusal", "max_tokens"):
+            if unread(msg):
                 return "failed", ["no usable answer"], None
             return self._judge(job, {"message": msg, "model": job.get("model")})
 
@@ -9118,6 +9215,21 @@ class Reader:
                 return
         if self._holds.get(key):
             self.committed_usd = max(0.0, self.committed_usd - sum(self._holds.pop(key)))
+
+    def _book_first(self, job, e):
+        """The feedback turn got no answer (an HTTP error, a timeout), so the read is asked again next run; its first
+        answer did come back and was billed. Its real cost replaces the hold and gets its line in cost.jsonl (before, the
+        whole hold was given back: with a cap of $2.00, twelve such reads cost $3.49 and counted $0). A turn the API may
+        have run as well (maybe_billed) keeps its own hold, at its worst case."""
+        from . import ds_route as DR
+        key, model, first = job["key"], job.get("model") or self.model, e.first_answer
+        again = bool(getattr(e, "maybe_billed", False))
+        kept = self._settle(key, model, dict(first, ecadlib={"feedback": {"maybe_billed": again}}), "sync")
+        self.ledger.add(DR.attempt_record(job["part"], job.get("name"), model, first, "sync", self._pages_sent(job),
+                                          job.get("n_pages"), "error", None, e))
+        if kept:
+            self._holds[key] = [kept]
+            self._maybe_billed(job, key, model, e, "feedback")
 
     def _maybe_billed(self, job, key, model, e, purpose=None):
         """A request with no answer that the API may still have run and billed (a read timeout, a response cut off):
@@ -9524,7 +9636,10 @@ def open_parts(plan_f, items, state, parts=None):
 
 def _plan_line(it):
     par = {p["name"]: p["value"] for p in it.get("parameters", [])}
-    return {"datasheet": par.get("Datasheet", ""), "lcsc": lcsc_number(it) or ""}, par.get("Manufacturer Part Number", "")
+    src = str((it.get("field_sources") or {}).get("ComponentLink2URL") or "")
+    bom = src if src.startswith("BOM") else ""        # the plan says it is the BOM's link, and whose BOM (OWN_LINK)
+    return {"datasheet": par.get("Datasheet") or (par.get("ComponentLink2URL", "") if bom else ""), "datasheet_from": bom,
+            "lcsc": lcsc_number(it) or ""}, par.get("Manufacturer Part Number", "")
 
 
 def _kept_line(it, st):
@@ -9688,7 +9803,7 @@ def batch_main(argv, estimate=False):
                                  description="Read the datasheet of every part that still needs a symbol or footprint, "
                                              "as one Message Batch; build them, mark them verify, re-run the release check.")
     ap.add_argument("target", help="a librarian plan.json (fills its open parts) or a BOM (runs the librarian with the batch)")
-    ap.add_argument("-o", "--out", help="librarian output folder for a BOM (default out/librarian)")
+    ap.add_argument("-o", "--out", help="librarian output folder for a BOM (default: as `ecadlib librarian`)")
     ap.add_argument("--lib", action="append", default=[], help="local KiCad library dir for a BOM run (repeatable)")
     ap.add_argument("--part", action="append", default=[], help="only these parts (plan mode)")
     ap.add_argument("--no-batch", action="store_true", help="synchronous Messages API calls instead of the Batches API")
@@ -9711,8 +9826,10 @@ def batch_main(argv, estimate=False):
     from .httpcache import CachedHTTP
     target = Path(a.target)
     plan_mode = target.suffix.lower() == ".json"
-    out = target.parent if plan_mode else Path(a.out or "out/librarian")
-    rules = RU.load(a.rules, start=out)
+    from . import firstrun as FR                   # the folder and the rules `ecadlib librarian` takes for this BOM: another
+    out = target.parent if plan_mode else Path(    # BOM's library is not replaced (audit 2026-12-21, U10)
+        a.out or FR.default_out("librarian", str(target), note=lambda m: print(m, file=sys.stderr)))
+    rules = RU.load(a.rules, start=FR.rules_start(out, plan_mode or a.out))
     http = CachedHTTP(a.cache, min_interval=0.5, offline=a.offline, timeout=60)
     rd = Reader(out, a.cache, rules=rules, http=http, model=a.model, effort=a.effort, batch=not a.no_batch,
                 wait=not a.no_wait, poll=a.poll, estimate=estimate or a.estimate, yes=a.yes)
@@ -9724,7 +9841,8 @@ def batch_main(argv, estimate=False):
     #                                                   searched for), whatever the provider or --no-batch
     if not rd.key and not rd.estimate_only and not rd.offline:
         from . import llm as LL
-        why = f"{settings(rules)['api_key_env']} is not set" if rd.ep['provider'] == 'anthropic' else LL.needs_key_message(rd.ep)
+        why = f"{settings(rules)['api_key_env']} is not set" if rd.ep['provider'] == 'anthropic' and not rd.ep["paid_off"] \
+            else LL.needs_key_message(rd.ep)
         print(f"{ap.prog}: {why} (use `ecadlib datasheet estimate` to see the cost without a key)", file=sys.stderr)
         return 1
     try:

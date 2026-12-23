@@ -259,7 +259,7 @@ def copy_recipe(src_lib, dst_lib):
     earlier copy left at dst_lib is removed (when src_lib is a library), or Altium would rebuild the new file from it."""
     src_lib, dst_lib = Path(src_lib), Path(dst_lib)
     rp = src_lib.with_name(src_lib.name + EXT)
-    if not rp.is_file():
+    if not (rp.is_file() and _inside(rp, src_lib.parent)):    # (a link to any other file is no recipe)
         for ext in (EXT, STATE_EXT):
             stale = dst_lib.with_name(dst_lib.name + ext)
             if src_lib.is_file() and stale.is_file():
@@ -308,6 +308,22 @@ def state_of(lib):
     return st if isinstance(st, dict) and st.get("source") else None
 
 
+def synced_sha(lib):
+    """The sha256 of the bytes dblib-sync wrote as this library, from the ecadlib_sync.json of its library folder; None:
+    not recorded. It says whose bytes a library is when its .ecadstate is gone (a folder kept in git or copied by hand)."""
+    lib = Path(lib)
+    try:
+        st = json.loads((lib.parent.parent / "ecadlib_sync.json").read_text(encoding="utf-8"))
+        return st["writers"]["files"][f"{lib.parent.name}/{lib.name}"]["sha256"] or None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def mark_edited(lib):
+    """No record says what this library is, and it is not ecadlib's file: from now on it counts as changed in Altium."""
+    _save_state(lib, {"source": "unknown", "built": "unknown"})
+
+
 def _save_state(lib, st):
     lib = Path(lib)
     p, text = lib.with_name(lib.name + STATE_EXT), json.dumps(st, sort_keys=True) + "\n"
@@ -322,28 +338,37 @@ def record(lib, source):
     _save_state(lib, {"source": source, "built": old.get("built") if old.get("source") == source else None})
 
 
+def is_build(lib, rp=None):
+    """Is the library what Altium builds from its recipe (rp; None: the one beside it)?"""
+    lib = Path(lib)
+    rp = Path(rp) if rp else lib.with_name(lib.name + EXT)
+    try:
+        return rp.is_file() and not compare_one(lib, rp)
+    except (ValueError, OSError, KeyError, IndexError):
+        return False
+
+
 def lib_state(lib, rp=None, save=True):
     """'new' (ecadlib's bytes, not built yet), 'built' (as Altium built it), 'edited' (changed after that) or
-    'unknown' (no .ecadstate: written before ecadlib kept one). rp: its recipe, to recognise Altium's first build."""
+    'unknown' (no .ecadstate: written before ecadlib kept one). Without one, the bytes dblib-sync recorded are the ones
+    ecadlib wrote. rp: its recipe, to recognise Altium's first build."""
     lib = Path(lib)
     st = state_of(lib)
-    if st is None or not lib.is_file():
+    if not lib.is_file():
         return "unknown"
     h = _sha(lib.read_bytes())
+    if st is None:
+        st = {"source": synced_sha(lib)}
+        if st["source"] in (None, h):
+            return "unknown"
     if h == st["source"]:
         return "new"
     if h == st.get("built"):
         return "built"
-    rp = Path(rp) if rp else lib.with_name(lib.name + EXT)
-    if not st.get("built") and rp.is_file():        # the first file after ecadlib's that still matches the recipe:
-        try:                                         # what Altium built. Remember it, so a later edit shows.
-            same = not compare_one(lib, rp)
-        except (ValueError, OSError, KeyError, IndexError):
-            same = False
-        if same:
-            if save:
-                _save_state(lib, dict(st, built=h))
-            return "built"
+    if not st.get("built") and is_build(lib, rp):   # the first file after ecadlib's that still matches the recipe:
+        if save:                                    # what Altium built. Remember it, so a later edit shows.
+            _save_state(lib, dict(st, built=h))
+        return "built"
     return "edited"
 
 
@@ -356,9 +381,15 @@ def replace_action(src_data, dst, overwrite_edits=False, save=True):
     s = lib_state(dst, save=save)
     if s == "edited" and not overwrite_edits:
         return "edited"
-    if s == "built" and state_of(dst)["source"] == _sha(src_data):
+    if s == "built" and (state_of(dst) or {"source": synced_sha(dst)})["source"] == _sha(src_data):
         return "keep"
     return "copy"
+
+
+def keep_copy(lib, today=None):
+    """A dated copy of a library beside it (<file>.<date>.bak, which neither Altium nor ecadlib reads) -> its path."""
+    from .fsutil import dated_copy
+    return dated_copy(lib, lambda day, n: f"{Path(lib).name}.{day}{f'-{n}' if n > 1 else ''}.bak", today)
 
 
 EDITED_NOTE = ("changed in Altium since ecadlib last built it: left as it is (dblib-sync --overwrite-edits, "
@@ -387,12 +418,16 @@ def recipes(folder):
     return out
 
 
-def to_build(folder, rebuild_all=False):
+def to_build(folder, rebuild_all=False, leave=()):
     """-> (recipes to build, {"built": [rel], "edited": [rel]}): what Altium still has to build, and what it leaves
-    alone (already built from ecadlib's current bytes, or changed in Altium since)."""
+    alone (already built from ecadlib's current bytes, or changed in Altium since). leave: library files that are no
+    part of it (held parts', held_out)."""
     folder = Path(folder)
     build, left = [], {"built": [], "edited": []}
+    leave = {Path(p).resolve() for p in leave}
     for rel, rp in recipes(folder):
+        if (folder / rel).resolve() in leave:
+            continue
         s = "new" if rebuild_all else lib_state(folder / rel, rp)
         if s in ("built", "edited"):
             left[s].append(rel.as_posix())
@@ -421,14 +456,14 @@ def build_text(folder, found=None):
     return "\n".join(lines) + "\n"
 
 
-def write(folder, out=None, rebuild_all=False):
+def write(folder, out=None, rebuild_all=False, leave=()):
     """Write ecadlib_build.txt and the script project into out (default: folder). -> report dict. Libraries Altium
     already built from ecadlib's current bytes, and libraries changed in Altium since, are left out (to_build);
-    rebuild_all takes every one."""
+    rebuild_all takes every one. leave: library files to leave out whatever their state."""
     folder = Path(folder)
     out = Path(out) if out else folder
     out.mkdir(parents=True, exist_ok=True)
-    found, left = to_build(folder, rebuild_all)
+    found, left = to_build(folder, rebuild_all, leave)
     text = build_text(folder, found)
     if out.resolve() != folder.resolve():       # the script resolves library paths from its own folder
         import os
@@ -916,11 +951,23 @@ def main(argv=None):
               "library folder dblib-sync or altium-pkg wrote)", file=sys.stderr)
         return 2
     if a.cmd == "write":
-        rep = write(a.folder, a.out, a.rebuild_all)
+        from . import held_out as HO           # a run's folder: Altium builds only what the run released
+        plan = HO.plan_of(a.folder)
+        used = HO.used(plan) if plan else {}
+        stays = {rel: why for rel, _ in recipes(a.folder) for f in [Path(a.folder) / rel]
+                 for why in [used.get(f.name.lower(), ("", HO.UNUSED) if HO.run_at(f) else None)] if why}
+        rep = write(a.folder, a.out, a.rebuild_all, leave=[Path(a.folder) / rel for rel in stays])
         print(f"{len(rep['libraries'])} libraries in {Path(rep['out']) / BUILD}"
               + (f"; {len(rep['up_to_date'])} already built by Altium" if rep["up_to_date"] else ""))
         for rel in rep["edited"]:
             print(f"  kept {rel}: {EDITED_NOTE}")
+        for rel, (_, why) in stays.items():
+            print(f"  left out {rel.as_posix()}: {why}")
+        if not plan and rep["libraries"] and not any(Path(a.folder).glob("*_sync.json")) and not (Path(a.folder) / "altium_pkg.json").is_file():
+            print("  note: no plan.json, DbLib or package says whose files these are (a copy of a librarian run's models/ holds "
+                  "its held parts too), so nothing says which of these parts are released")
+        for cmd, what in HO.next_steps(plan, [st for st, _ in stays.values()]):
+            print(f"  next: {cmd}   {what}")
         print(f"In Altium: File > Open {Path(rep['out']) / PROJECT}, then File > Run Script > BuildLibrariesInAltium")
         return 0 if rep["libraries"] or rep["up_to_date"] or rep["edited"] else 1
     rep = compare(a.folder)

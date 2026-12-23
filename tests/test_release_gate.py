@@ -230,7 +230,8 @@ def test_kicad_export_keeps_a_released_part_it_now_holds():
         assert (sym.read_text(), fp.read_text()) == exported            # the symbol and footprint stay as exported
         assert rep["kept"] == [{"part": "PART2", "symbol_name": "PART2", "symbol": True, "footprint": "SOIC-8_other"}]
         assert rep["warnings"] == ["PART2: held (fields: Description is empty); the version exported before stays in "
-                                   "mylib until it passes the check again"], rep["warnings"]
+                                   "mylib until it passes the check again (to take it out, delete mylib.kicad_sym here "
+                                   "and export again)"], rep["warnings"]
         again = KX.export(d / "plan.json", d / "kicad", "mylib", log=quiet)      # kept on the next run too
         assert again["kept"] == rep["kept"] and (sym.read_text(), fp.read_text()) == exported
         import io

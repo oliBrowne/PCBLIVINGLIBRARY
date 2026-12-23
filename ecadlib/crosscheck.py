@@ -1787,7 +1787,7 @@ def parse(msg):
 
 def _parse(msg):
     from . import datasheet as D
-    if (msg or {}).get("stop_reason") in ("refusal", "max_tokens"):
+    if D.unread(msg):
         raise Unavailable(f"the second read stopped ({msg['stop_reason']})")
     if (msg.get("ecadlib") or {}).get("error"):
         raise Unavailable(msg["ecadlib"]["error"])

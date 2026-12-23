@@ -7,9 +7,10 @@ the web UI's look (light and dark), so both always say the same.
     to_md(doc) / to_html(doc)            -> text
     write_review_files(items, out, bom, details_md) -> writes <out>/review.md and <out>/review.html
 
-A doc is {"title", "lead": [lines], "next": [lines], "sections": [{"title", "intro", "parts": [part], "table":
-(header, rows)}], "details": [markdown lines]}; a part is {"name", "status", "word", "lines": [{"text", "fix",
-"note", "code"}], "meta": [(label, value)]}."""
+A doc is {"title", "lead": [lines], "next": [lines], "sections": [{"title", "intro", "reasons": [reason], "parts": [part],
+"table": (header, rows)}], "details": [markdown lines]}; a part is {"name", "status", "word", "lines": [{"text", "fix",
+"note", "code"}], "same": [numbers of shared reasons], "meta": [(label, value)]}; a reason, which several held parts share,
+is {"n", "text", "fix", "note", "parts": [names]}."""
 import html, re
 from pathlib import Path
 
@@ -21,7 +22,7 @@ CHIP = {"ready": "ok", "held": "bad", "awaiting_approval": "info", "duplicate": 
 def tried_line(t):
     """A librarian "what was tried" entry with its source in words: "standard: footprint ..." -> "standard parts: ..."."""
     t = M.clean(t)
-    m = re.match(r"(store|kicad|standard|easyeda|local|datasheet)( reader)?\b", t)
+    m = re.match(r"(kicad|standard|easyeda|local|datasheet)( reader)?\b", t)
     return M.SOURCES[m.group(1)] + t[m.end():] if m else t
 
 
@@ -36,7 +37,7 @@ def part_view(it):
     st = it.get("status") or ""
     rc = it.get("release_check") or {}
     lib = it.get("librarian") or {}
-    reasons = M.explain_all(it.get("hold_reasons") or []) if st == "held" else []
+    reasons = M.explain_all(it.get("hold_reasons") or [], it) if st == "held" else []
     if st == "awaiting_approval":
         miss = "; ".join((it.get("approval") or {}).get("missing") or [])
         reasons.append(M.explain("awaiting approval" + (f": {miss}" if miss else "")))
@@ -79,6 +80,31 @@ def _lines(view, with_checks=True):
     return out
 
 
+_key = lambda r: (r["text"], r["fix"], r.get("note") or "")
+
+
+def _shared(views):
+    """The hold reasons that three or more held parts give word for word, most parts first: said once at the top of the
+    review, with a number the parts refer to (audit 2026-12-21, U9: 40 lines without a part number said it 40 times)."""
+    got = {}
+    for v in views:
+        for r in v["reasons"]:
+            got.setdefault(_key(r), []).append(v["name"])
+    many = sorted((x for x in got.items() if len(x[1]) > 2), key=lambda x: -len(x[1]))
+    return {k: {"n": n, "text": k[0], "fix": k[1], "note": k[2], "parts": names} for n, (k, names) in enumerate(many, 1)}
+
+
+def _names(names, most=30):
+    return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
+
+
+def _same(p, link=str):
+    """"Held for reasons 1 and 3 above." for a part's shared reasons, '' when it has none."""
+    n = [link(x) for x in p.get("same") or []]
+    return (f"{'Also held' if p['lines'] else 'Held'} for reason{'s' if len(n) > 1 else ''} "
+            f"{' and '.join(x for x in (', '.join(n[:-1]), n[-1]) if x)} above.") if n else ""
+
+
 def review_doc(items, bom=""):
     views = [part_view(it) for it in items]
     by = lambda *s: [v for v in views if v["status"] in s]
@@ -108,9 +134,19 @@ def review_doc(items, bom=""):
         nxt.append("Ask a reviewer to approve the parts waiting for sign-off (`ecadlib ui`, Sign-off).")
     if not held and not waiting:
         nxt.append("Send the library to Altium 365 or KiCad (`ecadlib ui`, step 3), or run `ecadlib status` for the whole workspace.")
-    part = lambda v, wc=True: {"name": v["name"], "status": v["status"], "word": v["word"], "lines": _lines(v, wc),
-                               "meta": v["meta"], "tried": v["tried"], "datasheet": v["datasheet"]}
+    shared = _shared(held)
+
+    def part(v):
+        same = [shared[_key(r)]["n"] for r in v["reasons"] if v["status"] == "held" and _key(r) in shared]
+        files = v["status"] == "held" and any(r.get("code", "").startswith("files.") for r in v["reasons"])
+        return {"name": v["name"], "status": v["status"], "word": v["word"], "same": sorted(same),
+                "lines": [x for x in _lines(v) if x.get("also") or not (same and _key(x) in shared)],
+                "meta": v["meta"], "tried": v["tried"] if files else [], "datasheet": v["datasheet"]}
     sections = []
+    if shared:
+        sections.append({"id": "why", "title": "Reasons shared by three or more parts",
+                         "intro": "Each reason is said once, here. The parts further down name it by its number.",
+                         "reasons": list(shared.values())})
     if held:
         sections.append({"id": "held", "title": f"Held: fix these first ({len(held)})",
                          "intro": "Each held part says what is wrong and what to do. It stays out of the library until it is fixed or released anyway.",
@@ -149,16 +185,23 @@ def to_md(doc):
         md += [f"## {s['title']}", ""]
         if s.get("intro"):
             md += [s["intro"], ""]
+        for r in s.get("reasons") or []:
+            md += [f"{r['n']}. **{M.plural(len(r['parts']), 'part')}:** {r['text']}{' ' + r['note'] if r['note'] else ''}  ",
+                   f"   **Next:** {r['fix']}  ", f"   {_names(r['parts'])}"]
+        if s.get("reasons"):
+            md.append("")
         for p in s.get("parts") or []:
             md += [f"### {p['name']} ({p['word']})", ""]
             for ln in p["lines"]:
                 md.append(f"- {'Also check: ' if ln.get('also') else ''}{ln['text']}"
                           + (f" {ln['note']}" if ln.get("note") else "") + f"  \n  **Next:** {ln['fix']}")
-            if p["lines"]:
+            if _same(p):
+                md.append(f"- {_same(p)}")
+            if p["lines"] or _same(p):
                 md.append("")
             meta = [f"{k}: {v}" for k, v in p["meta"]] + ([f"Datasheet: <{p['datasheet']}>"] if p.get("datasheet") else [])
             md += [" · ".join(meta), ""]
-            if p["status"] == "held" and p.get("tried") and any(ln.get("code", "").startswith("files.") for ln in p["lines"]):
+            if p.get("tried"):
                 md += ["What was tried: " + "; ".join(p["tried"]), ""]
         if s.get("table"):
             md += _table_md(*s["table"]) + [""]
@@ -185,7 +228,7 @@ main{max-width:1100px;margin:0 auto;padding:18px 16px 60px}a{color:var(--accent)
 .chip.ok{background:var(--ok-bg);color:var(--ok)}.chip.bad{background:var(--bad-bg);color:var(--bad)}
 .chip.info{background:var(--info-bg);color:var(--info)}.chip.off{background:var(--off-bg);color:var(--off)}
 .chip.warn{background:var(--warn-bg);color:var(--warn)}
-ul.why{margin:4px 0;padding-left:18px}ul.why li{margin:4px 0}.fix{display:block;color:var(--muted)}
+.why{margin:4px 0;padding-left:18px}.why li{margin:4px 0;overflow-wrap:anywhere}.fix{display:block;color:var(--muted)}
 .fix b{color:var(--text)}.meta{color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:600}
@@ -245,17 +288,24 @@ def to_html(doc):
         body.append(f'<section class="card" id="{e(s.get("id", ""))}"><h2>{e(s["title"])}</h2>')
         if s.get("intro"):
             body.append(f'<p class="muted">{e(s["intro"])}</p>')
+        if s.get("reasons"):
+            body.append('<ol class="why">' + "".join(
+                f'<li id="reason-{r["n"]}"><b>{M.plural(len(r["parts"]), "part")}:</b> {e(r["text"])}{(" " + e(r["note"])) if r["note"] else ""}'
+                f'<span class="fix"><b>Next:</b> {e(r["fix"])}</span><span class="fix">{e(_names(r["parts"]))}</span></li>'
+                for r in s["reasons"]) + "</ol>")
         for p in s.get("parts") or []:
             body.append(f'<div class="part"><h3>{e(p["name"])} <span class="chip {CHIP.get(p["status"], "warn")}">{e(p["word"])}</span></h3>')
-            if p["lines"]:
+            same = _same(p, lambda n: f'<a href="#reason-{n}">{n}</a>')
+            if p["lines"] or same:
                 body.append('<ul class="why">' + "".join(
                     f"<li>{'Also check: ' if ln.get('also') else ''}{e(ln['text'])}{(' ' + e(ln['note'])) if ln.get('note') else ''}"
-                    f'<span class="fix"><b>Next:</b> {e(ln["fix"])}</span></li>' for ln in p["lines"]) + "</ul>")
+                    f'<span class="fix"><b>Next:</b> {e(ln["fix"])}</span></li>' for ln in p["lines"])
+                    + (f"<li>{same}</li>" if same else "") + "</ul>")
             meta = [f"{e(k)}: {e(v)}" for k, v in p["meta"]]
             if p.get("datasheet"):
                 meta.append(f'<a href="{e(p["datasheet"])}">Datasheet</a>')
             body.append(f'<div class="meta">{" · ".join(meta)}</div>')
-            if p["status"] == "held" and p.get("tried") and any(ln.get("code", "").startswith("files.") for ln in p["lines"]):
+            if p.get("tried"):
                 body.append(f'<div class="meta">What was tried: {e("; ".join(p["tried"]))}</div>')
             body.append("</div>")
         if s.get("table"):

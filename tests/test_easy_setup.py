@@ -107,7 +107,8 @@ def test_keys_cli_set_from_stdin_and_the_cli_uses_it():
 
 
 def test_self_command_source_and_frozen():
-    assert UC.self_command() == [sys.executable, "-m", "ecadlib"]
+    assert UC.self_command() == ([sys.executable, "-P", "-m", "ecadlib"] if sys.version_info >= (3, 11) else   # 3.10 has no -P
+                                 [sys.executable, str(Path(UC.__file__).resolve().parent)])
     d = _tmp()
     app = d / ("ecadlib-app.exe" if os.name == "nt" else "ecadlib-app")
     cli = d / ("ecadlib.exe" if os.name == "nt" else "ecadlib")
@@ -167,7 +168,8 @@ def test_save_writes_the_workspace_rules_and_settings():
         assert st["done"] and st["ai"] == {"provider": "openai", "model": "gpt-5-mini"} and st["tool"] == "kicad"
         ES.save(ws, {"provider": "none", "tool": "altium", "workspace": str(ws)})
         rules = RU.load(ws / "ecadlib.toml")
-        assert "datasheet" not in rules["sources"]["order"] and ES.state(ws)["ai"]["provider"] == "none"
+        assert "datasheet" in rules["sources"]["order"] and rules["ai"]["paid_reads"] is False    # the free reads stay on
+        assert ES.state(ws)["ai"]["provider"] == "none"
         ES.save(ws, {"provider": "anthropic", "tool": "both", "workspace": str(ws)})
         assert ES.state(ws)["ai"] == {"provider": "anthropic", "model": "claude-opus-5-5"}
         assert "datasheet" in RU.load(ws / "ecadlib.toml")["sources"]["order"]
@@ -380,6 +382,26 @@ def test_a_restart_keeps_the_key_file_for_the_altium_menu_and_a_second_start():
         finally:
             app.stop()
         assert AC.key_for(port) is None
+
+
+def test_the_key_file_goes_although_a_program_reads_it_at_that_moment():
+    """Windows deletes no file that somebody has open: one read in that moment (the Altium menu asking for the key) left the
+    key file of a page that is gone (seen on Windows CI 2026-12-23)."""
+    from ecadlib import fsutil as FS
+    real, tries = Path.unlink, []
+
+    def busy(self, *a, **k):
+        tries.append(self.name)
+        if len(tries) < 3:
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        return real(self, *a, **k)
+    with _home() as d, mock.patch.object(FS, "RETRY", True), mock.patch.object(FS.time, "sleep", lambda s: None):
+        access = AC.Access()
+        AC.publish(8123, access, d)
+        assert AC.key_for(8123) == access.key
+        with mock.patch.object(Path, "unlink", busy):
+            AC.unpublish(8123, access)
+        assert AC.key_for(8123) is None and len(tries) == 3
 
 
 # ------------------------------------------------------------------ doctor on a fresh install

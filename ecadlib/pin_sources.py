@@ -1649,6 +1649,24 @@ def _pin_rows(rows, col, pins):
                       if col < len(rows[k][1]) and n in PT._numbers(rows[k][1][col][1])] for n, nm in pins}
 
 
+_LEADS_LAST = re.compile(r"(?:[A-Z]{0,4}(?:DFN|QFN|SON|SOP|SOIC|DIP)-?|SOT-?23-)(\d{1,2})$")          # ('DFN5', 'SOT-23-5')
+_FOOTNOTE = re.compile(r"(?m)^\s*\(?\d{1,2}[.)]\s+\S.*\b(?:in|on|for|of) (?:the )?\(?([A-Z][A-Z0-9-]*)\)? packages?\.\s*$")
+
+
+def _without_footnotes(text, pins):
+    """`text` without the footnotes about a package with fewer leads than this drawing numbers: a five-lead DFN5 is not the
+    drawing whose pin 8 agreed ('1. Signal not connected in the DFN5 package.' under ST's 8-pin drawing, M24C02). Only a
+    numbered sentence that ends in that package's name, never a heading: there the number may be the body's size ('QFN-3 x 3').
+    One lead fewer stays: the exposed pad may be numbered as the lead after the last."""
+    most = max([int(n) for n, _ in pins or () if str(n).isdigit()] or [0])
+
+    def small(m):
+        said = _LEADS_LAST.match(m.group(1))
+        alone = _bodies(m.group(0)) == _bodies(m.group(1))        # (a sentence that names a second package says more)
+        return "" if said and alone and int(said.group(1)) < most - 1 else m.group(0)
+    return _FOOTNOTE.sub(small, str(text or ""))
+
+
 def _another_package(v, pins, package, page_text=""):
     """Why an agreeing table (or drawing) is another package's than this part's, or None: its own heading, or the
     header over the column that agreed, names packages and none of them is this part's (_BODIES). A table with no
@@ -1660,6 +1678,7 @@ def _another_package(v, pins, package, page_text=""):
         return None
     why = "page {}'s {} agrees, but it is headed for another package ('{}'), not this part's"
     if v.get("where") == "pin drawing":
+        page_text = _without_footnotes(page_text, pins)
         said = _bodies(page_text)
         return why.format(v.get("page"), "pin drawing", next(ln.strip() for ln in str(page_text).splitlines() if _bodies(ln))[:60]) \
             if said and not said & mine else None

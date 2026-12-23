@@ -132,7 +132,7 @@ def test_review_fix_commands_quote_a_part_number_with_brackets(tmp_path):
     plan = tmp_path / "my lib" / "plan.json"
     cmds = R.fix_commands(plan, item, [("symbol", {"id": "kicad:Connector:Conn_01x04"})])
     assert cmds, cmds
-    for c in cmds:
+    for _, c in cmds:
         words = shlex.split(c)
         assert str(plan) in words and "SM04B-SRSS-TB(LF)(SN)" in words, (c, words)
         assert "'SM04B-SRSS-TB(LF)(SN)'" in c or '"SM04B-SRSS-TB(LF)(SN)"' in c, c     # quoted: bash reads ( as syntax
@@ -206,9 +206,12 @@ def test_approve_footprint_named_con_names_the_drawing_inside_as_the_file(tmp_pa
 
 
 # ---------------------------------------------------------------- review of the cli hunt: hints still unquoted
+@contextlib.contextmanager
 def _marked(mod, name="shell_word"):
     from unittest import mock
-    return mock.patch.object(mod, name, lambda s: f"<{s}>")
+    from ecadlib import cliutil                    # (part_cmd, which writes the `ecadlib part` hints, quotes there)
+    with mock.patch.object(mod, name, lambda s: f"<{s}>"), mock.patch.object(cliutil, "shell_word", lambda s: f"<{s}>"):
+        yield
 
 
 def test_part_show_and_adopt_hints_quote_the_plan_and_part():

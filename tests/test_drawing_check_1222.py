@@ -64,6 +64,21 @@ def test_a_wrong_land_never_agrees():
         assert status(bad, QFN_LAND) == "differs", bad[0]
 
 
+def test_a_pad_larger_than_a_printed_minimum_contradicts_nothing_and_proves_nothing():
+    """Keystone prints its battery holder's land as "7.3 MIN.", KiCad's pads are 7.5: held as not the maker's (2026-12-23)."""
+    least = {"pads_drawn": 2, "unit": "mm", "dims": [dim("outer", H, 86.0, 86.0), dim("pad_size", H, 7.3, 7.3), dim("pad_size", V, 6.4, 6.4)]}
+    two = lambda out, w, h: [pad(s * (out - w) / 2, 0, w, h) for s in (-1, 1)]
+    assert status(two(86.0, 7.3, 6.4), least) == "agrees"
+    assert status(two(86.88, 7.5, 6.5), least) == "unproven"
+    for bad in (two(85.5, 7.3, 6.4), two(86.88, 7.0, 6.5), two(86.88, 7.5, 6.0), two(88, 7.5, 6.5), two(86.88, 8.5, 6.5)):
+        assert status(bad, least) == "differs", bad[0]
+    exact = dict(least, dims=[dict(d, min=None) for d in least["dims"]])
+    small = {"pads_drawn": 2, "unit": "mm", "dims": [dim("pad_size", H, .8, .8), dim("pad_size", V, .95, .95), dim("outer", H, 2.45, 2.45)]}
+    assert status(two(2.45, .8, .95), small) != "differs" and status(two(2.6, .9, 1.0), small) == "unproven"
+    assert status(two(2.85, 1.025, 1.4), small) == "differs"         # the next size up: 0805 pads on an 0603 drawing (stress test of #499)
+    assert status(two(86.88, 7.5, 6.5), exact) == "differs"          # printed without MIN: another size is another land
+
+
 def test_what_no_printed_number_fixes_is_unproven():
     for i in range(4):
         got = DC.check(soic(), DC.in_mm(without(SOIC_LAND, i)))
@@ -323,10 +338,10 @@ def test_the_assistants_request_folder():
 
 
 # ------------------------------------------------------------------------- a read whose pads are all that waits
-def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", via=None, mode="release", prov=None, **cc):
+def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", via=None, mode="release", prov=None, holes="", **cc):
     from ecadlib import librarian as L
     text = "".join(f'(pad "{i + 1}" smd rect (at {p["c"][0]} {p["c"][1]}) (size {p["s"][0]} {p["s"][1]}) (layers "F.Cu"))'
-                   for i, p in enumerate(pads or soic()))
+                   for i, p in enumerate(pads or soic())) + holes
     out = pathlib.Path(tempfile.mkdtemp())
     (out / "land.kicad_mod").write_text(f'(footprint "x" {text})', encoding="utf-8")
     monkeypatch.setattr(L, "read_confirmed", lambda res, *a, **k: res["cross_check"]["status"] == "agreed" and "yes")
@@ -359,6 +374,8 @@ def test_the_makers_printed_land_confirms_a_read(monkeypatch):
     assert land_drawn(monkeypatch, [SOIC_LAND], status="unchecked") == ("agreed", 1)
     assert land_drawn(monkeypatch, [SOIC_LAND], pads=soic(cx=2.5)) == ("self-checked", 1)
     assert land_drawn.drawn["land"]                       # (told to the second model: it settles nothing then)
+    peg = '(pad "" np_thru_hole circle (at 0 0) (size .75 .75) (drill .75) (layers "*.Cu" "*.Mask"))'
+    assert land_drawn(monkeypatch, [SOIC_LAND], holes=peg) == ("self-checked", 1)       # where the peg goes was not compared
     # the read may have taken the same drawing of another package, or the same series without a count
     assert land_drawn(monkeypatch, [dict(SOIC_LAND, for_part="unclear")]) == ("self-checked", 1)
     assert land_drawn(monkeypatch, [dict(SOIC_LAND, generic=True)]) == ("self-checked", 1)
@@ -420,6 +437,28 @@ def test_a_drawing_of_holes_only_does_not_prove_any_ring():
     two = lambda ring: [dict(pad(x, 0, ring, ring), hole=(1.3, 1.3)) for x in (-2.5, 2.5)]
     assert status(two(2.3), holes) == "agrees"
     assert status(two(4.6), holes) == "unproven" and status(two(1.35), holes) == "unproven"
+
+
+def test_a_drawing_of_holes_only_has_no_pad_shape_to_doubt():
+    """Oliver 2026-12-22: a hole with no pad size is sized and released. The look of a Wuerth hole pattern (691137710002) says no
+    pads drawn and pad shape unclear, and that held the part (2026-12-23)."""
+    look = {"pads_drawn": None, "pad_shape": "unclear", "generic": True, "unit": "mm", "for_part": "yes", "page": 1,
+            "dims": [dim("hole", None, 1.3), dim("pitch", H, 5.0), dim("row_length", H, 5.0)]}
+    two = lambda at=2.5, hole=1.3, ring=2.3: [dict(pad(x, 0, ring, ring), hole=(hole, hole)) for x in (-at, at)]
+    assert status(two(), look) == "agrees"
+    assert status(two(at=2.54), dict(look, dims=look["dims"][:1])) == "unproven"                  # (the places are not printed)
+    assert status(two(at=2.0), look) == "differs" and status(two(hole=1.0, ring=2.0), look) == "differs"
+    assert status(two(ring=4.6), look) == "unproven" and status(two(ring=1.35), look) == "unproven"
+    for seen_copper in ({"pads_drawn": 2}, {"pad_shape": "other"}, {"dims": look["dims"] + [dim("pad_size", "both", 2.3)]}):
+        assert status(two(), dict(look, **seen_copper)) == "unproven", seen_copper
+    own = lambda pads, **new: DC.verdict(pads, {"status": "read", "lands": [dict(look, **new)], "outlines": []}).get("own")
+    assert own(two())                                 # "pl = 5" at a pitch of 5 is two holes, however many the series' row shows
+    assert not own(two(), for_part="unclear") and not own(two(), dims=look["dims"][:2] + [dim("row_length", H, None)])
+    assert not own(two(), dims=look["dims"] + [dim("other", V, 4.05)])                            # (a second row, or a peg)
+    assert not own(two(), pads_drawn=2, pad_shape="plain")
+    assert not own(two(), dims=look["dims"][:2] + [dim("row_length", H, 10.0)])
+    mixed = two() + [pad(0, 6, 2, 2)]                                                             # a pad that is not drilled
+    assert status(mixed, dict(look, dims=look["dims"] + [dim("centres", V, 6.0)])) != "agrees"
 
 
 @lite
@@ -640,6 +679,7 @@ def test_what_is_kept_though_the_maker_prints_another_land_says_by_how_much():
     land["lands"][0]["dims"][1] = dim("pad_size", V, .35)
     what, said = KL.judge(DC.verdict(DC.pads_of(_qfn()), land, named=True), "QFN-16")
     assert what == KL.FITS and "KiCad's pads were kept though they are up to 0.05 mm from the maker's printed land" in said, said
+    assert "the standard pads were kept" in KL.judge(DC.verdict(DC.pads_of(_qfn()), land, named=True), "SOIC-8", "standard:X:SOIC-8")[1]
 
 
 def _rows(xs, size, n, pitch, extra=()):
@@ -690,3 +730,108 @@ if __name__ == "__main__":
     import sys
     from tests import run_all
     sys.exit(run_all.main(["test_drawing_check_1222"]))
+
+
+def test_two_leads_on_a_side_and_a_pitch_printed_as_a_range():
+    """Richtek's SOT-23-5 prints e = 0.838 to 1.041 only: the side with two leads stands two pitches apart (RT9013-33GB)."""
+    pads = [pad(-1.14, y, 1.32, .6) for y in (-.95, 0, .95)] + [pad(1.14, y, 1.32, .6) for y in (-.95, .95)]
+    leads = lambda lo, hi: {"pads_drawn": 5, "unit": "mm", "for_part": "yes", "page": 11, "dims": [
+        dim("lead_span", "horizontal", None, 2.591, 2.997), dim("lead_pitch", "vertical", None, lo, hi),
+        dim("lead_width", "vertical", None, .356, .559), dim("lead_length", "horizontal", None, .3, .61)]}
+    assert status(pads, leads(.838, 1.041), DC.check_leads) == "agrees"
+    for lo, hi in ((.6, .7), (1.2, 1.35), (.45, .55), (1.85, 1.95)):
+        assert status(pads, leads(lo, hi), DC.check_leads) == "differs", (lo, hi)
+    pair = [pad(x, y, 1.32, .6) for x in (-1.14, 1.14) for y in (-.95, .95)]
+    assert status(pair, dict(leads(1.85, 1.95), pads_drawn=4), DC.check_leads) == "agrees"
+
+
+# KiCad's own lands, outlines as TI and Nexperia print them
+def tab_land(leads, cx, w, h, tab, tab_c):
+    return [pad(-cx, y, w, h, str(i + 1)) for i, y in enumerate(leads)] + [pad(tab_c, 0, *tab, "9", True)]
+
+
+SOT223 = tab_land((-2.3, 0, 2.3), 3.15, 2.0, 1.5, (2.0, 3.8), 3.15)
+LFPAK = tab_land((-1.905, -.635, .635, 1.905), 2.83, 1.15, .7, (4.62, 4.7), 1.1)
+
+
+def tab_drawing(n, span, pitch, width, foot, tab, wide="exposed_size"):
+    return {"pads_drawn": n, "unit": "mm", "for_part": "yes", "page": 22, "dims": [
+        dim("lead_span", "horizontal", None, *span), dim("lead_pitch", "vertical", pitch), dim("lead_width", "vertical", None, *width),
+        dim("lead_length", "horizontal", None, *foot)] + ([dim(wide, "vertical", None, *tab)] if tab else [])}
+
+
+SOT223_OUT = dict(n=4, span=(6.7, 7.3), pitch=2.3, width=(.66, .84), foot=(.75, 1.1), tab=(2.9, 3.1))
+LFPAK_OUT = dict(n=5, span=(5.8, 6.2), pitch=1.27, width=(.35, .5), foot=(.4, .85), tab=(3.62, 4.41))
+
+
+def test_a_tab_opposite_one_row_of_leads():
+    """SOT-223 and LFPAK56 (TLV1117LV33DCYR, BUK9Y4R4-40E): the big pad is a lead's end on its side, not a pad in the middle."""
+    for land, out in ((SOT223, SOT223_OUT), (LFPAK, LFPAK_OUT)):
+        for pads in (land, turned(land)):
+            assert status(pads, tab_drawing(**out), DC.check_leads) == "agrees", out
+            assert status(pads, tab_drawing(wide="lead_width", **out), DC.check_leads) == "agrees", out
+        assert status(land, tab_drawing(**dict(out, tab=None)), DC.check_leads) != "agrees"      # the tab's width is not printed
+        lo, hi = out["span"]
+        for wrong in (dict(span=(lo + 2.2, hi + 2.2)), dict(span=(lo - 2.2, hi - 2.2)), dict(pitch=out["pitch"] * .8),
+                      dict(pitch=out["pitch"] * 1.2), dict(tab=(out["tab"][0] + 2, out["tab"][1] + 2)), dict(tab=(.9, 1.1)),
+                      dict(width=(1.9, 2.1)), dict(n=out["n"] - 1), dict(n=out["n"] + 1)):
+            assert status(land, tab_drawing(**dict(out, **wrong)), DC.check_leads) == "differs", (out["n"], wrong)
+
+
+def test_a_tab_drawn_too_near_the_leads_or_two_rows_and_no_tab():
+    near = LFPAK[:-1] + [pad(.25, 0, 6.32, 4.7, "9", True)]                      # it runs under the leads' feet
+    assert status(near, tab_drawing(**LFPAK_OUT), DC.check_leads) == "differs"
+    middle = SOT223[:-1] + [pad(0, 0, 2.0, 3.8, "9", True)]                      # a pad in the middle and no lead on the far side
+    assert status(middle, tab_drawing(**SOT223_OUT), DC.check_leads) != "agrees"
+    assert status(soic(), tab_drawing(**dict(SOT223_OUT, n=8)), DC.check_leads) != "agrees"
+
+
+def test_a_tabs_length_is_not_compared_so_it_proves_no_read():
+    seen_ = {"status": "read", "lands": [], "outlines": [tab_drawing(**SOT223_OUT)]}
+    assert DC.verdict(SOT223, seen_, named=True)["own"] is True
+    v = DC.verdict(SOT223, seen_)
+    assert (v["status"], v["own"]) == ("leads", False)
+
+
+def test_a_locating_hole_is_no_pad_and_its_place_was_not_compared():
+    """Panasonic's EVQPUL: four pads and two bare 0.75 mm holes for the switch's pegs. "The footprint has 6" was no difference."""
+    smd = '(pad "%s" smd rect (at %g %g) (size 1.55 1) (layers "F.Cu"))'
+    peg = '(pad "" np_thru_hole circle (at 0 %g) (size .75 .75) (drill .75) (layers "*.Cu" "*.Mask"))'
+    text = "(footprint x " + " ".join([smd % (n, x, y) for n, x, y in ((3, -2.625, -.85), (4, -2.625, .85), (1, 2.625, -.85), (2, 2.625, .85))]
+                                      + [peg % y for y in (-1.375, 1.375)]) + ")"
+    land = {"pads_drawn": 4, "unit": "mm", "for_part": "yes", "page": 1, "pad_shape": "plain", "generic": False, "dims": [
+        dim("outer", H, 6.8), dim("inner", H, 3.7), dim("gap", V, .7), dim("outer", V, 2.7), dim("hole", "both", .75)]}
+    pads = DC.pads_of(text)
+    assert len(pads) == 4 and DC.pegs(text) == 2
+    assert DC.check(pads, DC.in_mm(dict(land, dims=land["dims"][:4])))["status"] == "agrees"
+    ring = text.replace('(pad "" np_thru_hole circle (at 0 -1.375) (size .75 .75)', '(pad "" thru_hole circle (at 0 -1.375) (size 1.2 1.2)')
+    assert len(DC.pads_of(ring)) == 5 and DC.pegs(ring) == 1          # copper round it: a pad like any other
+    from ecadlib import kicad_land_check as KL
+    look = {"status": "read", "lands": [dict(land, dims=land["dims"][:4])], "outlines": []}
+    v = DC.verdict(pads, look, bare=DC.pegs(text))
+    what, why = KL.judge_read(v)
+    assert v["status"] == "maker" and what == KL.HELD and "2 locating holes" in why
+    assert KL.judge_read(dict(v, pegs=0))[0] == KL.FITS
+    assert KL.judge(DC.verdict(pads, look, named=True, bare=2), "SW_x")[0] == KL.FITS
+
+
+def test_a_smaller_package_whose_pitch_is_printed_as_a_wide_range():
+    """SC-70-5 and SC-70-6 with a pitch of "0.55 to 0.75" on the SOT-23 lands (0.95): half of each outer lead was off its pad."""
+    for right in ((-.95, .95), (-.95, 0, .95)):
+        land = [pad(-1.14, y, 1.32, .6) for y in (-.95, 0, .95)] + [pad(1.14, y, 1.32, .6) for y in right]
+        def leads(lo, hi, value=None):
+            return {"pads_drawn": len(land), "unit": "mm", "for_part": "yes", "page": 11, "dims": [
+                dim("lead_span", H, None, 2.2, 2.6), dim("lead_pitch", V, value, lo, hi),
+                dim("lead_width", V, None, .15, .3), dim("lead_length", H, None, .26, .46)]}
+        for lo, hi in ((.55, .75), (.6, .7), (.5, .85)):
+            assert status(land, leads(lo, hi), DC.check_leads) == "differs", (len(land), lo, hi)
+        for lo, hi in ((.838, 1.041), (.9, 1.0), (.95, 1.05), (.85, .93)):
+            assert status(land, leads(lo, hi), DC.check_leads) == "agrees", (len(land), lo, hi)
+        assert status(land, leads(.9, 1.0, .95), DC.check_leads) == "agrees"
+
+
+def test_a_tab_slid_along_its_leads_is_not_proved():
+    for land, out in ((SOT223, SOT223_OUT), (LFPAK, LFPAK_OUT)):
+        slid = land[:-1] + [dict(land[-1], c=(land[-1]["c"][0], .5))]
+        assert status(land, tab_drawing(**out), DC.check_leads) == "agrees"
+        assert status(slid, tab_drawing(**out), DC.check_leads) != "agrees"

@@ -123,7 +123,7 @@ An AI model is needed only for parts that must be drawn from a datasheet. The ch
   ([below](#no-api-key)). Nothing is paid, and ecadlib sends nothing to an AI service.
 
 Parts found in KiCad's libraries, EasyEDA/LCSC or the standard package table need no model and no key. With a key set, the
-model also compares footprints from KiCad's libraries with the maker's drawing: one paid look per part, its price shown
+model also compares footprints from KiCad's libraries and the standard package table with the maker's drawing: one paid look per part, its price shown
 first (`pad_drawing_check = "off"` under `[datasheet]` turns it off).
 
 ### DigiKey, Mouser and Nexar keys (optional, free)
@@ -200,7 +200,7 @@ MOSFET, a SOT-223 regulator and a SOIC-16 chip) from a BOM bundled with ecadlib:
 written:
   ecadlib-demo/librarian/demo_bom_demo/plan.json     the library plan
   ecadlib-demo/librarian/demo_bom_demo/review.md     review: what to check, part by part
-  ecadlib-demo/librarian/demo_bom_demo/models/       11 Altium files (.SchLib, .PcbLib)
+  ecadlib-demo/librarian/demo_bom_demo/models/       11 Altium files (.SchLib, .PcbLib), held parts' too
   ecadlib-demo/kicad/demo_bom_demo/                  KiCad: ecadlib_demo.kicad_dbl, ecadlib_demo.kicad_sym, ecadlib_demo.pretty/
 next:
   ecadlib status --workspace ecadlib-demo  # one-screen summary

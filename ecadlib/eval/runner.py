@@ -513,6 +513,9 @@ class EvalReader(D.Reader):
         kind, what = ("pads", "look at the pad drawing") if purpose == "pad_drawing" else ("pins", "pin drawing read")
         rec = job.get("recording") or {}
         if self.replay:
+            f = self.replay / f"{_safe(job['part'])}.json"
+            if not rec and f.exists():                # (a whole run asks for the look with the PDF and the part's name alone)
+                rec = json.loads(f.read_text(encoding="utf-8"))
             got = rec.get(kind)
             if not got:
                 raise CC.Unavailable(f"no recorded {what}")
@@ -881,8 +884,11 @@ def summarize(rows):
                # of the parts built, the share that is right: unverified ones count against it (not proved right)
                "precision": round(sum(r in right_rows for r in built) / len(built), 4) if built else None,
                "not_run": sum(not_run(r) for r in rows), "cases": len(rows)}
+    # what "right" leaves open about the pin names (score.names_open), {part: how many}
+    names = {k: {r["id"]: len(S.names_open(r["fields"])[i]) for r in right_rows if S.names_open(r["fields"])[i]}
+             for i, k in enumerate(("differ", "not_checked"))}
     return {"cross_check": dict(sorted(cc.items())), "overall": agg(rows), "maker_land": maker, "pad_match": pm, "headline": head,
-            "outcome": outcome,
+            "outcome": outcome, "pin_names": names,
             "failures": dict(sorted(fails.items(), key=lambda kv: -len(kv[1]))), "datasheet_pins": dict(sorted(pins.items())),
             "answer_prompt_versions": pv,
             "errata": {r["id"]: r["errata"] for r in rows if r.get("errata")},
@@ -1181,6 +1187,17 @@ def _usd(x):
     return "-" if x is None else f"${x:.4f}"
 
 
+def names_line(summary):
+    """What the count of right parts leaves open about their pin names, in words, or ""."""
+    said = []
+    for key, what in (("differ", "that differ from KiCad's (up to 20 % of a part's names may)"),
+                      ("not_checked", "on pins KiCad leaves unnamed (not checked)")):
+        got = (summary.get("pin_names") or {}).get(key) or {}
+        if got:
+            said.append(f"Pin names of right parts {what}: {sum(got.values())} in {len(got)} part{'' if len(got) == 1 else 's'}.")
+    return " ".join(said)
+
+
 def report_md(rep):
     """Outcome first (lines 2-5 are what `ecadlib eval run` prints), then the wrong parts, then the breakdowns."""
     m, s = rep["meta"], rep["summary"]
@@ -1214,7 +1231,8 @@ def report_md(rep):
                 + (f" Precision (right of the {oc['built']} built): {_pct(oc['precision'])}." if oc.get("built") else "")
                 + (f" {len(oc['right_held'])} of the right parts were held by the release check for a defect it found "
                    f"({', '.join(oc['right_held'][:6])}{' ...' if len(oc['right_held']) > 6 else ''}): a user gets them "
-                   "only after a person clears it." if oc.get("right_held") else ""))
+                   "only after a person clears it." if oc.get("right_held") else "")
+                + (f" {names_line(s)}" if names_line(s) else ""))
         cost = f"{_usd(o['usd'])} in all, {_usd(o['usd_per_part'])} per part."
     hl = s.get("headline") or {}
     if hl.get("right"):

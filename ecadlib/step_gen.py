@@ -474,7 +474,7 @@ def _header_any(spec, H=None):
             so = posts.get(f"pin {p['num']}")
             if so is None:
                 continue
-            xs, ys = [v[0] for v in so.verts], [v[1] for v in so.verts]
+            xs = [v[0] for v in so.verts]
             a, px, py = max(xs) - min(xs), (min(xs) + max(xs)) / 2, -p["y"]
             end = p["x"] + (p["w"] / 2 - 0.05) * (1 if p["x"] >= px else -1)
             out.append(box(min(px, end), py - a / 2, 0.0, max(px, end), py + a / 2, a / 2, f"foot {p['num']}", COL["gold"]))
@@ -1139,7 +1139,6 @@ def check(text, tol=1e-6):
 
 def _check_breps(E, tol):
     errs = []
-    ref = lambda x: E[x[1]]
     pt = lambda r: tuple(E[r][1][1])           # CARTESIAN_POINT id -> xyz
     vtx = lambda r: pt(E[r][1][1][1])           # VERTEX_POINT id -> xyz
     def dirv(r):

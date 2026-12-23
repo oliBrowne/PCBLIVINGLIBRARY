@@ -17,6 +17,7 @@ def _run(argv):
 @lite
 def test_a_bom_given_to_a_plan_command_says_to_run_the_librarian_first(tmp_path):
     from ecadlib import firstrun as FR
+    from ecadlib.cliutil import shell_word
     bom = tmp_path / "my_board.csv"
     bom.write_text("Designator,MPN\nR1,RC0402FR-0710KL\n")
     for cmd, argv in [("kicad-export", [str(bom), "-o", str(tmp_path / "k"), "--name", "x"]),
@@ -27,7 +28,7 @@ def test_a_bom_given_to_a_plan_command_says_to_run_the_librarian_first(tmp_path)
         bad = FR.preflight(cmd, argv)
         assert bad, cmd
         assert "is a BOM" in bad[0] and "plan.json" in bad[0], (cmd, bad)
-        assert f"ecadlib librarian {bom}" in bad[1] and f"ecadlib {cmd}" in bad[1], (cmd, bad)
+        assert f"ecadlib librarian {shell_word(bom)} " in bad[1] and f"ecadlib {cmd}" in bad[1], (cmd, bad)
 
 
 @lite
@@ -132,7 +133,7 @@ def test_keys_set_reads_a_piped_key_and_still_shows_a_prompt(tmp_path, monkeypat
     monkeypatch.setattr(sys, "stdin", io.StringIO("sk-test-123\n"))
     err = io.StringIO()
     with redirect_stderr(err), redirect_stdout(io.StringIO()):
-        code = UC.main(["set", "MY_TEST_KEY"])
+        code = UC.main(["set", "MY_TEST_KEY", "--own-name"])
     assert code == 0 and UC.get_key("MY_TEST_KEY") == "sk-test-123", code
     assert "MY_TEST_KEY" in err.getvalue() and "echo" not in err.getvalue(), err.getvalue()
 
@@ -144,7 +145,7 @@ def test_keys_set_with_no_stdin_at_all_says_no_input(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "stdin", None)
     err = io.StringIO()
     with redirect_stderr(err), redirect_stdout(io.StringIO()):
-        code = UC.main(["set", "MY_TEST_KEY"])
+        code = UC.main(["set", "MY_TEST_KEY", "--own-name"])
     assert code == 2 and "--stdin" in err.getvalue(), err.getvalue()
 
 

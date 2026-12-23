@@ -18,10 +18,6 @@ from .kicad_index import norm_mpn, package_of, same_mpn
 from . import userconfig as UC
 
 
-def _int(v):
-    return L._int(v)
-
-
 # ------------------------------------------------------------------ numbers and specs
 _SI = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "": 1.0, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9, "R": 1.0}
 
@@ -132,8 +128,6 @@ class PartInfo:
     lifecycle_raw: str = ""
     specs: dict = field(default_factory=dict)
     offers: list = field(default_factory=list)
-    similar: list = field(default_factory=list)     # PartInfo candidates from the source's own alternates
-    lead_days: int | None = None
     url: str = ""
     note: str = ""
     error: str = ""
@@ -147,11 +141,11 @@ class PartInfo:
 
 
 class NexarSourcing(L.NexarSupply):
-    shapes = ("CHECKED against tests/nexar/schema.graphql (validated in tests): supSearchMpn/supSearch(q, country, "
-              "currency, limit, inStockOnly), SupPart.sellers{company{name} isAuthorized offers{sku}} (no prices or "
-              "stock are asked for), estimatedFactoryLeadDays, similarParts, specs{attribute{name shortname} displayValue}. "
+    shapes = ("CHECKED against tests/nexar/schema.graphql (validated in tests): supSearchMpn(q, country, "
+              "currency, limit), SupPart.sellers{company{name} isAuthorized offers{sku}} (no prices or "
+              "stock are asked for), specs{attribute{name shortname} displayValue}. "
               "ASSUMED: attribute names for passives (Resistance, Capacitance, Tolerance, Voltage Rating (DC), Dielectric, "
-              "Power Rating, Case/Package); similarParts may be empty without a plan that includes it.")
+              "Power Rating, Case/Package).")
     FIELDS = """fragment F on SupPart {
   mpn manufacturer { name } octopartUrl shortDescription estimatedFactoryLeadDays bestDatasheet { url }
   documentCollections { name documents { name url mimeType } }
@@ -162,15 +156,6 @@ class NexarSourcing(L.NexarSupply):
     Q_PART = FIELDS + """
 query ($q: String!, $limit: Int, $country: String!, $currency: String!) {
   supSearchMpn(q: $q, limit: $limit, country: $country, currency: $currency) { hits results { part { ...F } } }
-}"""
-    Q_PART_ALT = FIELDS + """
-query ($q: String!, $limit: Int, $country: String!, $currency: String!) {
-  supSearchMpn(q: $q, limit: $limit, country: $country, currency: $currency) {
-    hits results { part { ...F similarParts { ...F } } } }
-}"""
-    Q_SEARCH = FIELDS + """
-query ($q: String!, $limit: Int, $country: String!, $currency: String!) {
-  supSearch(q: $q, limit: $limit, country: $country, currency: $currency, inStockOnly: true) { hits results { part { ...F } } }
 }"""
     country, currency = "US", "USD"
 
@@ -197,13 +182,13 @@ query ($q: String!, $limit: Int, $country: String!, $currency: String!) {
     def _vars(self, q, limit):
         return {"q": q, "limit": limit, "country": self.country, "currency": self.currency}
 
-    def part(self, p, alternates=False):
+    def part(self, p):
         self._need()
         res = PartInfo(self.name, mpn=p["mpn"])
         if not p["mpn"]:
             res.error = "no MPN"
             return res
-        data, err = self._gql(self.Q_PART_ALT if alternates else self.Q_PART, self._vars(p["mpn"], 5))
+        data, err = self._gql(self.Q_PART, self._vars(p["mpn"], 5))
         if err:
             res.error = err
             return res
@@ -228,7 +213,6 @@ def _links(urls):
 def nexar_info(part, provider, currency):
     info = PartInfo(provider, True, part.get("mpn") or "", (part.get("manufacturer") or {}).get("name") or "",
                     part.get("shortDescription") or "", url=part.get("octopartUrl") or "",
-                    lead_days=_int(part.get("estimatedFactoryLeadDays")),
                     datasheet=str((part.get("bestDatasheet") or {}).get("url") or ""))
     info.datasheets = _links([info.datasheet] + [d.get("url") for c in part.get("documentCollections") or [] if isinstance(c, dict)
                                                  and re.search(r"data\s?sheet", str(c.get("name")), re.I)
@@ -249,7 +233,6 @@ def nexar_info(part, provider, currency):
         for o in seller.get("offers") or []:
             if isinstance(o, dict):
                 info.offers.append(Offer(provider, name, o.get("sku") or ""))
-    info.similar = [nexar_info(s, provider, currency) for s in part.get("similarParts") or [] if isinstance(s, dict)]
     return info
 
 
@@ -279,7 +262,6 @@ class DigiKeySourcing(L.DigiKeyLifecycle):
               "Offset} -> {Products: [...]}, substitutions -> {ProductSubstitutes: [{ManufacturerProductNumber, "
               "Manufacturer{Name}, SubstituteType, QuantityAvailable}]}. Digi-Reel variations are skipped (reeling fee).")
     KEYWORD_URL = "https://api.digikey.com/products/v4/search/keyword"
-    SUBS_URL = "https://api.digikey.com/products/v4/search/{}/substitutions"
     country, currency = "US", "USD"
 
     def _headers(self, tok=None):
@@ -418,7 +400,7 @@ class DigiKeySourcing(L.DigiKeyLifecycle):
                 return note
         return ""
 
-    def part(self, p, alternates=False):
+    def part(self, p):
         res = PartInfo(self.name, mpn=p["mpn"])
         if not self._need():
             res.error = self._token_err
@@ -587,10 +569,9 @@ def digikey_info(prod, provider, currency):
     words = [str((st.get("Status") if isinstance(st, dict) else st) or "")] +(["End of Life"] if prod.get("EndOfLife") else []) \
         + (["Discontinued at Digi-Key"] if prod.get("Discontinued") else [])
     known = [s for s in map(L.normalise, [w for w in words if w]) if s != "unknown"]
-    lead = _int(prod.get("ManufacturerLeadWeeks"))
     info = PartInfo(provider, True, prod.get("ManufacturerProductNumber") or "", (m.get("Name") if isinstance(m, dict) else m) or "",
                     desc, max(known, key=L.SEVERITY.get) if known else "unknown", "; ".join(w for w in words if w),
-                    url=prod.get("ProductUrl") or "", lead_days=lead * 7 if lead is not None else None,
+                    url=prod.get("ProductUrl") or "",
                     datasheet=str(prod.get("DatasheetUrl") or ""))
     info.datasheets = _links([info.datasheet] + [x.get("Url") for x in prod.get("MediaLinks") or [] if isinstance(x, dict)
                                                  and re.search(r"data\s?sheet", str(x.get("MediaType")), re.I)])
@@ -633,7 +614,7 @@ class MouserSourcing(L.MouserLifecycle):
                 self._limited = True
         return r
 
-    def part(self, p, alternates=False):
+    def part(self, p):
         res = PartInfo(self.name, mpn=p["mpn"])
         r = self._post(self.URL, {"SearchByPartRequest": {"mouserPartNumber": p["mpn"], "partSearchOptions": "Exact"}}) \
             if p["mpn"] else None
@@ -658,9 +639,6 @@ class MouserSourcing(L.MouserLifecycle):
             info = mouser_info(best, self.name)
             info.makers = L.exact_makers(parts, p["mpn"], lambda x: x.get("ManufacturerPartNumber"),
                                          lambda x: x.get("Manufacturer"))
-            rep = str(best.get("SuggestedReplacement") or "").strip()
-            if rep and norm_mpn(rep) != norm_mpn(p["mpn"]):
-                info.similar.append(PartInfo(self.name, True, rep, note="Mouser suggested replacement"))
             return info
         except (ValueError, AttributeError, TypeError) as e:
             res.error = f"unparseable response: {e}"
@@ -686,19 +664,11 @@ def _mouser_parts(d):
     return [x for x in (d.get("SearchResults") or {}).get("Parts") or [] if isinstance(x, dict)], ""
 
 
-def lead_days(s):
-    """'84 Days' / '18 Weeks' / 12 -> days."""
-    n = _int(s)
-    if n is None:
-        return None
-    return n * 7 if re.search(r"week", str(s), re.I) else n
-
-
 def mouser_info(x, provider):
     status = x.get("LifecycleStatus") or ""
     info = PartInfo(provider, True, x.get("ManufacturerPartNumber") or "", x.get("Manufacturer") or "",
                     x.get("Description") or "", L.normalise(status) if status else "active", status,
-                    url=x.get("ProductDetailUrl") or "", lead_days=lead_days(x.get("LeadTime")),
+                    url=x.get("ProductDetailUrl") or "",
                     datasheet=str(x.get("DataSheetUrl") or ""))
     info.datasheets = _links([info.datasheet])
     info.specs = specs_from_pairs([(a.get("AttributeName"), a.get("AttributeValue")) for a in x.get("ProductAttributes") or []
@@ -714,7 +684,7 @@ class JLCSourcing(L.JLCLifecycle):
               "stock are not read). No lifecycle data. A line with an LCSC number the search refuses or misses is looked "
               "up directly (EasyEDA product endpoint, result.lcsc {number}).")
 
-    def part(self, p, alternates=False):
+    def part(self, p):
         res = PartInfo(self.name, mpn=p["mpn"])
         lcsc, mpn = (p.get("lcsc") or "").upper(), p["mpn"]
         if not (lcsc or mpn):

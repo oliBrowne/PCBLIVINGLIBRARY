@@ -46,12 +46,12 @@ one canonical name; the spelling is cosmetic on a visible signal pin. A hidden o
 joins, so its exact spelling is kept and a change to it is electrical (change_diff). Pin types: Altium's eight
 electrical types; KiCad's finer ones (power_in / power_out, tri_state, free ...) are kept as `ktype` and compared
 KiCad to KiCad."""
-import copy, hashlib, json, math, re
+import copy, hashlib, json, re
 from pathlib import Path
 
 from . import altium_lib as AL, parity as PA, sexpr
 
-SCHEMA = 8                                    # 3: a hidden pin's net as written (case and spelling); 4: pin ends
+SCHEMA = 9                                    # 3: a hidden pin's net as written (case and spelling); 4: pin ends
 #                                               and the pins that share one ("stacks"); 5: a pad at 89.9996 deg is
 #                                               at 90, stacked pads in content order, a pin table's first instance;
 #                                               6: a KiCad pad's own paste ratio, clearance and thermal settings;
@@ -61,7 +61,10 @@ SCHEMA = 8                                    # 3: a hidden pin's net as written
 #                                               inner copper and keep-outs were "other" drawing), and the fields a
 #                                               .SchLib symbol carries itself (symbol "file"). A part with no such
 #                                               copper keeps its eid, gid, mid and cid; only "schema" and the digest
-#                                               move, and the ledger reads an older release again from its snapshot
+#                                               move, and the ledger reads an older release again from its snapshot;
+#                                               9: a curved, cut or slanted pad as the shape it is, paste on plated
+#                                               holes and by a ratio as openings, an Altium pad's regions as one pad,
+#                                               copper round an unplated hole
 ETYPE_NAME = {0: "input", 1: "io", 2: "output", 3: "open_collector", 4: "passive", 5: "hiz", 6: "open_emitter", 7: "power"}
 MPN_KEYS = ("manufacturer part number", "manufacturer part number 1", "mpn", "mfr part number", "manufacturer_part_number",
             "manufacturerpartnumber", "manufacturer part #", "mfr. part number", "mfr part #", "mfr. #", "mpn1", "mfr_pn",
@@ -215,7 +218,7 @@ def _canon_pads(pads):
              "cu": p.get("cu"), **{k: p.get(k) for k in PAD_TOOL_KEYS}}
         if p["rot"] is not None and q["rot"] == 0.0 and float(p["rot"]) % 90.0 > 45.0:   # 89.9996 deg rounds to 90,
             q["w"], q["h"] = q["h"], q["w"]                                           # a quarter turn: w and h swap
-        if q["side"] == "NPTH":                # Altium's NPTH pad is the hole: size, shape and mask follow the drill
+        if p.get("bare"):                      # an unplated hole only: size, shape and mask follow the drill
             q.update(w=None, h=None, rot=0.0, shape="hole", corner=0, mask=None, mask_margin=None, cu=None, cu_in=None)
         if q["shape"] == "round" and q["w"] == q["h"]:
             q["rot"] = 0.0
@@ -235,10 +238,11 @@ _K_PAD_SETTINGS = ("solder_paste_margin_ratio", "solder_paste_ratio", "clearance
                    "thermal_width", "thermal_gap", "thermal_bridge_angle")
 
 
-def _k_cu(kind, layers):
-    """A KiCad pad's copper layers -> (outer layers ["B", "F"], inner layers too); NPTH -> (None, None). *.Cu and F&B.Cu
+def _k_cu(p, layers):
+    """A KiCad pad's copper layers -> (outer layers ["B", "F"], inner layers too); only a hole -> (None, None). *.Cu and F&B.Cu
     are both sides (kicad_import writes either as an Altium multi-layer pad); they differ only on the inner layers."""
-    if kind == "np_thru_hole":
+    from .kicad_import import bare_hole
+    if bare_hole(p):
         return None, None
     s = set()
     for l in layers:
@@ -274,7 +278,7 @@ def _kicad_pad_extras(t):
             continue
         at = sexpr.first(p, "at")
         rot = float(at[3]) if at and len(at) > 3 else 0.0
-        cu, cu_in = _k_cu(kind, layers)
+        cu, cu_in = _k_cu(p, layers)
         zc, prop = sexpr.first(p, "zone_connect"), sexpr.first(p, "property")
         pt, pf = sexpr.first(p, "pintype"), sexpr.first(p, "pinfunction")
         kset = {}
@@ -712,7 +716,7 @@ def _altium_pad_extras(fp):
     out = []
     for r in (x for x in recs if x["type"] == "pad"):
         multi = r["layer"] == AL.MULTI
-        cu = (None if not r["plated"] else ["B", "F"]) if multi else ["F"] if r["layer"] == AL.TOP else \
+        cu = (None if PA._bare_a(r) else ["B", "F"]) if multi else ["F"] if r["layer"] == AL.TOP else \
             ["B"] if r["layer"] == AL.BOTTOM else [f"layer {r['layer']}"]
         prim = None
         if id(r) in custom:
@@ -1178,7 +1182,3 @@ def of_files(*paths, part=None, params=None):
                 props.pop(k, None)
     return build(part or (sym or {}).get("name") or (land or {}).get("name") or "", sym, land, art, model,
                  props if params is None else params, "+".join(sorted(tool)))
-
-
-def short(h, n=10):
-    return (h or "")[:n]

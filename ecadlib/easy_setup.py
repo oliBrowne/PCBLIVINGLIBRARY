@@ -5,8 +5,8 @@
 What the page does (each step also works on its own, later):
   1. AI model: pick a provider and a model, paste the API key. The key is stored for this user (ecadlib.userconfig:
      encrypted for the Windows account on Windows) and checked with a free request (the provider's model list); the
-     workspace's ecadlib.toml gets [ai] provider / model, never the key. "No AI" leaves the datasheet reader out of
-     [sources]: KiCad-library and standard parts need no key.
+     workspace's ecadlib.toml gets [ai] provider / model, never the key. "No AI" writes [ai] paid_reads = false: nothing
+     paid is ever started; KiCad-library and standard parts need no key, and the free datasheet reads stay on.
   2. Tools: which of Altium Designer / KiCad is installed (ecadlib.detect), and which one you make libraries for.
   3. Folders: the workspace (default Documents/ecadlib) and your existing library folders, if any.
   4. Add to Altium: writes the "ecadlib" menu script project (ecadlib.altium_menu) into <workspace>/altium-menu, set to
@@ -35,13 +35,14 @@ RESTART = None          # set by the desktop app (ecadlib.launcher): fn(new work
 # (id, label, ecadlib.toml provider, key variable, models (first = default), where to get a key, note)
 PROVIDERS = [
     ("anthropic", "Claude (Anthropic)", "anthropic", "ANTHROPIC_API_KEY",
-     [("claude-opus-5-5", "most accurate (default)"), ("claude-sonnet-5-5", "balanced"), ("claude-haiku-5-5", "cheapest")],
+     [("claude-opus-5-5", "the default"), ("claude-sonnet-5-6", "half the price"), ("claude-haiku-5-5", "cheapest"),
+      ("claude-opus-5-6", "the newest Opus, same price, not measured yet")],
      "https://console.anthropic.com/settings/keys", "Reads datasheet PDFs directly. The default and the best tested."),
     ("openai", "OpenAI", "openai", "OPENAI_API_KEY",
-     [("gpt-5", "most accurate"), ("gpt-5-mini", "cheaper")],
+     [("gpt-6.2-sol", "balanced"), ("gpt-6.3-astra", "strongest, four times the price"), ("gpt-6-luna", "cheapest")],
      "https://platform.openai.com/api-keys", ""),
     ("gemini", "Google Gemini", "gemini", "GEMINI_API_KEY",
-     [("gemini-2.5-pro", "most accurate"), ("gemini-2.5-flash", "cheaper")],
+     [("gemini-4-carbon", "strongest"), ("gemini-3.8-flash", "cheaper")],
      "https://aistudio.google.com/apikey", "Gemini gets datasheet pages as pictures and text, not the PDF."),
     ("openrouter", "OpenRouter (many models, one key)", "openrouter", "OPENROUTER_API_KEY",
      [("anthropic/claude-opus-5.5", "most accurate (or type any id OpenRouter lists)"),
@@ -56,7 +57,8 @@ PROVIDERS = [
      [("qwen2.5vl:7b", "type the model name you pulled")],
      "https://ollama.com/download", "Free and private; small local models get extra guide rails and are less accurate."),
     ("none", "No AI for now", "", "", [], "",
-     "Parts from KiCad's library, EasyEDA/LCSC and ecadlib's standard packages still work. Add a model any time."),
+     "Nothing paid is ever started. Parts from KiCad's library, EasyEDA/LCSC and ecadlib's standard packages still work, "
+     "and an AI assistant you already use can read the datasheets for free. Add a model any time."),
 ]
 EXTRA_KEYS = [("NEXAR_TOKEN", "Altium 365 (Nexar) token", "send parts to an Altium 365 workspace",
                "https://portal.nexar.com/applications")]
@@ -106,8 +108,8 @@ def current_ai(raw):
     prov = str(ai.get("provider") or "anthropic")
     model = str(ai.get("model") or (raw.get("datasheet") or {}).get("model") or "")
     order = (raw.get("sources") or {}).get("order")
-    if isinstance(order, list) and "datasheet" not in order:
-        return "none", ""
+    if ai.get("paid_reads") is False or isinstance(order, list) and "datasheet" not in order:   # (as "none" was written
+        return "none", ""                                                                    # until 2026-12)
     pid = next((p[0] for p in PROVIDERS if p[2] == prov), "anthropic" if prov == "anthropic" else "openrouter")
     return pid, model or (_provider(pid)[4][0][0] if _provider(pid)[4] else "")
 
@@ -198,15 +200,20 @@ def save(ws_root, b):
                          f"you can write, e.g. {UC.default_workspace()}") from None
     order = (_ws_rules_raw(ws).get("sources") or {}).get("order")   # the person's order: the page only sets the
     order = list(order if isinstance(order, list) else RU.DEFAULTS["sources"]["order"])   # datasheet reader
-    if p[0] == "none":
-        order = [x for x in order if x != "datasheet"]
-    elif "datasheet" not in order:
-        order.append("datasheet")
-    extra = {"setup": {"tool": tool, "libs": libs, "workspace": "."}, "sources": {"order": order}}
-    if p[0] != "none":
-        extra["ai"] = {"provider": p[2], "model": model}
-        old_ai = _ws_rules_raw(ws).get("ai") or {}
-        extra["ai"].update({k: "" for k in ("base_url", "api_key_env") if old_ai.get(k)})   # a preset brings its own
+    old_ai = _ws_rules_raw(ws).get("ai") or {}
+    if p[0] == "none":                          # nothing paid, a setting of its own: the free reads need datasheet in
+        extra_ai = {"paid_reads": False}        # the order (audit 2026-12-21, U4), which stays as the person has it
+        from .llm import server_of, is_local
+        if is_local((server_of({"ai": old_ai}) or {}).get("base_url")):   # a local model costs nothing: named no more
+            extra_ai.update({"provider": "anthropic"}, **{k: "" for k in ("model", "base_url", "api_key_env") if old_ai.get(k)})
+    else:
+        if "datasheet" not in order:
+            order.append("datasheet")
+        extra_ai = {"provider": p[2], "model": model}
+        extra_ai.update({k: "" for k in ("base_url", "api_key_env") if old_ai.get(k)})   # a preset brings its own
+        if old_ai.get("paid_reads") is False:
+            extra_ai["paid_reads"] = True
+    extra = {"setup": {"tool": tool, "libs": libs, "workspace": "."}, "sources": {"order": order}, "ai": extra_ai}
     if "a365_workspace" in b:                   # only when the page sends it: an older page keeps what is there
         extra["altium365"] = {"workspace": a365_address(b["a365_workspace"])}
     out = ws / "ecadlib.toml"
@@ -253,7 +260,7 @@ def store_key(b):
         raise ValueError(f"{name!r} is not a key this page stores; use `ecadlib keys set NAME` for others")
     if not isinstance(value, str):
         raise ValueError("no key given")
-    UC.set_key(name, value)                     # read from the store when needed: never put into the environment
+    UC.set_key(name, UC.typed_key(name, value))   # read from the store when needed: never put into the environment
     return {"stored": name}
 
 

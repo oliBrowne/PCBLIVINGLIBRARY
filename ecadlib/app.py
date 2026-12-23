@@ -3,6 +3,7 @@
 A Workspace is one folder on the user's machine:
 
     <root>/uploads/<stamp>-<rand>/<name>  BOMs dropped into the UI, one folder per upload (never overwritten)
+                                          (<stamp>-<rand>-assistant when an assistant sent it over MCP)
     <root>/footprints/ecadlib.pretty/     footprints the user approved (indexed like any other library)
     <root>/altium_models/PcbLib|SchLib/   Altium binaries of the footprints the user approved and of saved symbols
     <root>/reports/                       triage .md/.csv, plus .json (the full result, for triage_history)
@@ -18,16 +19,13 @@ from pathlib import Path
 import pandas as pd
 
 from . import bom_triage as T, footprint_gen as F, providers as P, rules as RU, sexpr
-from .fsutil import portable_stem, report_file, write_text_atomic
+from .fsutil import portable_stem, report_file, short_stem, write_text_atomic
 from .httpcache import CachedHTTP
 from .kicad_index import KiCadIndex
 from . import userconfig as UC
 
-STATUS_ORDER = ["needs_footprint_generation", "unverified (source unreachable)", "easyeda_footprint_only",
-                "available_easyeda", "in_library (generated footprint)", "in_library"]
 
-
-UPLOAD_DIR = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")      # the folder save_upload makes for each upload
+UPLOAD_DIR = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}(?:-assistant)?")      # the folder save_upload makes for each upload
 WIN_DEVICE = re.compile(r"(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?")   # Windows device names, any suffix
 STYLE_OFFLINE = "--offline: the model is not asked to write the house style guide; run without --offline to have it write it"
 WAITING = "waiting for the librarian run to finish"
@@ -45,9 +43,9 @@ class LibraryBusy(ValueError):
 class Workspace:
     def __init__(self, root="ecadlib_workspace", libs=(), providers=None, offline=False):
         self.root = Path(root).resolve()
-        self.ensure_folders()
         from . import migrate as MG                      # files from a newer ecadlib: one clear error, nothing misread
         MG.guard_tree(self.root)
+        self.ensure_folders()
         self.gen_dir = self.root / "footprints" / "ecadlib.pretty"
         self.models = self.root / "altium_models"
         self.libs = [str(Path(l).resolve()) for l in libs]
@@ -147,7 +145,7 @@ class Workspace:
                     or (self.root / "reports" / f"triage_{old}.csv").is_file()):
                 return old
             return f"{bom_path.stem}@{bom_path.suffix.lstrip('.').lower()}"
-        return f"{bom_path.stem}_{h}"
+        return f"{short_stem(bom_path.stem)}_{h}"
 
     def _triage_csv(self, bom_path):
         return self.root / "reports" / f"triage_{self._key(bom_path)}.csv"
@@ -218,8 +216,9 @@ class Workspace:
         upload gets its own new folder, so the earlier upload's file is never overwritten. Its triage report and
         librarian plan are keyed by the file name (_key): BOM.csv uploaded again continues the same plan, so change
         control holds what changed since the parts were released and the sign-offs stay. The file keeps its
-        (sanitised) name. by = "assistant": it came over MCP, which is kept beside it (ds_assistant.mark_bom), so its
-        datasheet links are not taken for the person's own."""
+        (sanitised) name. by = "assistant": it came over MCP, which is kept beside it (ds_assistant.mark_bom): nobody
+        chose its links, so none is taken for the person's own, nor may one point into their own network
+        (bom_triage.not_the_persons). Its folder ends in -assistant, which is how the page's list tells."""
         if not data:
             raise ValueError(f"{filename} is empty")
         name = self.safe_name(filename)
@@ -231,7 +230,7 @@ class Workspace:
             raise ValueError(f"{filename}: a program or script is not a BOM (upload a .csv, .xlsx or .txt file)")
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
         for _ in range(20):
-            d = self.root / "uploads" / f"{stamp}-{secrets.token_hex(3)}"
+            d = self.root / "uploads" / f"{stamp}-{secrets.token_hex(3)}{'-assistant' if by == 'assistant' else ''}"
             try:
                 d.mkdir()                             # atomic: a folder another upload made is never reused
                 break
@@ -502,6 +501,16 @@ class Workspace:
                 "in_kicad": any(h != "ecadlib's standard package table" for h in homes),
                 "warnings": [f"{c['rule']}: {c['message']}" for c in rep.get("checks", []) if c.get("level") == "error"]}
 
+    def _checked_plan(self, bom_path, nothing, then):
+        """The librarian's plan.json for a BOM: the only list of parts anything leaves the workspace by. A BOM the
+        librarian has not run for is refused: no part in it is built or release-checked, whatever files there are."""
+        plan = self._librarian_dir(bom_path) / "plan.json"
+        if not plan.is_file():
+            raise ValueError(f"{nothing} for {bom_path.name}: the librarian has not run for it, so no part is "
+                             "built or release-checked. Run the librarian first (Fill the library in the web UI, "
+                             f"librarian_run in MCP, `ecadlib librarian` on the command line), then {then}.")
+        return plan
+
     def export_dblib(self, bom):
         """Write the Altium DbLib for a BOM from the librarian's plan through dblib-sync, into altium/<BOM>/ (ready
         parts only, their .SchLib/.PcbLib copied beside the DbLib), as `ecadlib dblib-sync` does. A BOM the librarian
@@ -509,11 +518,7 @@ class Workspace:
         release-checked."""
         bom_path = self._bom_path(bom)
         self._read_bom(bom_path)                      # same friendly error as triage for unreadable files
-        plan = self._librarian_dir(bom_path) / "plan.json"
-        if not plan.is_file():
-            raise ValueError(f"no DbLib written for {bom_path.name}: the librarian has not run for it, so no part is "
-                             "built or release-checked. Run the librarian first (Fill the library in the web UI, "
-                             "librarian_run in MCP, `ecadlib librarian` on the command line), then export the DbLib.")
+        plan = self._checked_plan(bom_path, "no DbLib written", "export the DbLib")
         from . import altium_dblib_sync as DS         # held parts stay out, as in `ecadlib dblib-sync`
         to = self.root / "altium" / self._key(bom_path)
         rep = DS.sync(plan, to)
@@ -524,10 +529,11 @@ class Workspace:
         # not written, with why: a model file or the table open in Altium (Windows), a model that does not read back
         failed = [{"name": r["name"], "reason": r.get("detail") or "not written"} for r in rep["results"]
                   if r.get("action") == "error"]
+        warning = "; ".join(filter(None, [rep.get("warning"), *rep["kept_edits"]]))   # (a library changed in Altium: left)
         return {"files": [self.rel(p) for p in files], "folder": self.rel(to),
                 "from_plan": True, "held": act("held"), "failed": failed, "parts": parts,
-                "written": len(parts),
-                **({"warning": rep["warning"]} if rep.get("warning") else {})}
+                "written": len(parts), "held_in_library": rep.get("held_in_library") or [],
+                **({"warning": warning} if warning else {})}
 
     def export_kicad(self, bom, install=False, for_install=False):
         """Write the KiCad library for a BOM from the librarian's plan (ready parts; held ones stay out), into
@@ -539,10 +545,7 @@ class Workspace:
         from . import kicad_export as KX, kicad_install as KI
         bom_path = self._bom_path(bom)
         self._read_bom(bom_path)
-        plan = self._librarian_dir(bom_path) / "plan.json"
-        if not plan.is_file():
-            raise ValueError(f"no KiCad library written for {bom_path.name}: the librarian has not run for it, so no part "
-                             "is built or release-checked. Fill the library first (step 2), then export it.")
+        plan = self._checked_plan(bom_path, "no KiCad library written", "export it")
         key = self._key(bom_path)
         name = KX.libname("ecadlib_" + (re.sub(r"[^a-z0-9]+", "_", key.lower()).strip("_") or "bom"))
         to = self.root / "kicad" / key
@@ -552,6 +555,7 @@ class Workspace:
         out = {"folder": self.rel(to), "library": name, "written": len(rep["parts"]),
                "parts": [p.get("part") if isinstance(p, dict) else str(p) for p in rep["parts"]],
                "held": [s["part"] for s in rep["skipped"]], "errors": [str(e) for e in rep["errors"]],
+               "held_in_library": KX.kept_parts(rep),   # held now, and still in the library as exported before
                "warnings": rep.get("warnings") or [], "models_at": rep.get("models_at", "")}
         if install and not rep["errors"]:
             inst = KI.install(to, name, var=var, log=lambda *a, **k: None)
@@ -560,31 +564,21 @@ class Workspace:
         return out
 
     def altium365_plan(self, bom):
-        """One workspace component per part. When the librarian has run for this BOM its plan is used, with the
-        release check's ready / held verdicts; otherwise a part is ready when its .SchLib and .PcbLib are in
-        altium_models/."""
-        from . import altium365 as A
+        """One workspace component per part of the librarian's plan, with the release check's ready / held verdicts. A
+        BOM the librarian has not run for is refused: files of the right names in altium_models/ are not a check."""
+        from . import change_gate as CG
         bom_path = self._bom_path(bom)
-        lines, _ = self._read_bom(bom_path)
-        lib_plan = self._librarian_dir(bom_path) / "plan.json"
-        if lib_plan.exists():
-            items = json.loads(lib_plan.read_text(encoding="utf-8"))
-            from . import change_gate as CG    # a preview writes nothing: an unsettled hand edit is shown as held
-            CG.preview_unsettled(lib_plan.parent, items, self.rules())
-            for it in items:                          # librarian paths are relative to its output folder
-                for k in ("symbol", "footprint"):
-                    f = it[k].get("file")
-                    if f and not Path(f).is_absolute():
-                        it[k]["file"] = str(lib_plan.parent / f)
-            src, out = "librarian", lib_plan
-        else:
-            items = A.plan(lines, self._triage_frame(bom_path), self.models, rules=self.rules())
-            out = self.root / "altium365" / f"plan_{self._key(bom_path)}.json"
-            out.parent.mkdir(parents=True, exist_ok=True)
-            write_text_atomic(out, json.dumps(items, indent=2))
-            src = "triage"
+        self._read_bom(bom_path)
+        plan = self._checked_plan(bom_path, "no Altium 365 release planned", "plan the release")
+        items = json.loads(plan.read_text(encoding="utf-8"))
+        CG.preview_unsettled(plan.parent, items, self.rules())   # writes nothing: an unsettled hand edit shows as held
+        for it in items:                              # librarian paths are relative to its output folder
+            for k in ("symbol", "footprint"):
+                f = it[k].get("file")
+                if f and not Path(f).is_absolute():
+                    it[k]["file"] = str(plan.parent / f)
         ready = sum(i["status"] == "ready" for i in items)
-        return {"items": items, "ready": ready, "total": len(items), "plan": self.rel(out), "source": src}
+        return {"items": items, "ready": ready, "total": len(items), "plan": self.rel(plan), "source": "librarian"}
 
     # ------------------------------------------------------------------ librarian
     def _librarian_dir(self, bom_path):
@@ -728,6 +722,10 @@ class Workspace:
                           f"{', ...' if len(nolink) > 8 else ''}): if you find a part's datasheet, save it as "
                           "datasheet/assistant/pdfs/<part number>.pdf or pass it to put_datasheet (part, and url or "
                           "content_base64), then call assistant_reads again; otherwise tell the user which PDFs to find.")
+        from .firstrun import reads_off
+        if reads_off(rules, paid=False):               # nothing was handed over: not "nothing waits" (audit U4)
+            r["next"] = (f"No datasheet was handed to you: {reads_off(rules, paid=False)}. Tell the user; change their "
+                         "settings only when they ask you to.")
         return r
 
     def _assistant_base(self, bom, rid=None):
@@ -897,12 +895,13 @@ class Workspace:
             # that never comes (MCP test 2026-12-15/16: MMPC0402-1R0MT, a 0402 chip inductor built from the BOM's
             # "0402", was told "it reads ... and lists the read it needs" and no read ever appeared)
             src = ((item.get("source") or {}).get("footprint") or "").strip()
-            why = [str(h) for h in item.get("hold_reasons") or () if str(h).strip()]
+            from . import messages as M
+            why = [e["text"] for e in M.explain_all(item.get("hold_reasons") or [], item)]
             r["read"] = False
             r["next"] = (f"{mpn} was found without a datasheet read{f' (its footprint is {src})' if src else ''}, so "
                          "no read is asked for it and assistant_reads will not list one: the PDF is saved for the user "
                          "to compare with. "
-                         + (f"It is held for: {why[0].rstrip('. ')}. " if item.get("status") == "held" and why else "")
+                         + (f"It is held: {why[0]} " if item.get("status") == "held" and why else "")
                          + "Tell the user to compare the part's footprint with this datasheet on ecadlib's page; "
                          "releasing it is theirs")
         ask = DA.unvouched(base, f.name, data, None, DA.own_links([(job.get("url"), job.get("where"))]) if rid else [], mpn)
@@ -928,7 +927,9 @@ class Workspace:
         """ai_cost.approve for every paid step. Review 2026-11-23 (2.3): when the step was asked for over MCP, the
         approval is the person's, not the call's arguments: their grant of this quote (on the ecadlib page) or the cap
         they set themselves on their setup page (confirm.spend, own_cap); without either nothing starts (confirm.NeedsPerson)."""
-        from . import ai_cost as AC, confirm as CF
+        from . import ai_cost as AC, confirm as CF, llm as LL
+        if LL.paid_off(self.rules()):                 # "No AI": nobody is asked to approve money that cannot be spent
+            raise ValueError(LL.PAID_OFF)
         if CF.caller():
             approved_usd, over_limit_ok, price_unknown_ok = CF.spend(self.root, q, approved_usd, what)
         return AC.approve(q, approved_usd, over_limit_ok, price_unknown_ok)
@@ -1162,10 +1163,11 @@ class Workspace:
     def held_parts(self, bom):
         """Held plan items: name, folder, missing halves, hold reasons and where each half came from. No network."""
         from . import resolve as R
-        bom_path, plan_f, _ = self._plan(bom)
+        bom_path, plan_f, items = self._plan(bom)
         from . import messages as M            # each reason also as a plain sentence + next step (code kept)
-        held = [dict(h, reasons=[{k: e[k] for k in ("code", "text", "fix", "note")} for e in M.explain_all(h["hold_reasons"])])
-                for h in R.held(plan_f)]
+        held, by = R.held(plan_f), {i["name"]: i for i in items}
+        held = [dict(h, reasons=[{k: e[k] for k in ("code", "text", "fix", "note")}
+                                 for e in M.explain_all(h["hold_reasons"], by.get(h["name"]))]) for h in held]
         return {"bom": self._bom_label(bom_path), "plan": self.rel(plan_f), "held": held}
 
     def part_candidates(self, bom, part, kind=None, limit=10, progress=None):
@@ -1186,7 +1188,8 @@ class Workspace:
             out[k] = R.candidates(it, k, plan_f.parent, src, limit)
         if progress:
             progress(len(kinds), len(kinds), "done")
-        return {"part": part, "item": R.show(plan_f, part), "candidates": out}
+        return {"part": part, "item": R.show(plan_f, part), "candidates": out,
+                "no_candidate": {k: R.no_candidate(it, k) for k, cs in out.items() if not cs}}
 
     _CID = re.compile(r"(kicad|local):[^:/\\\0]+:[^:/\\\0]+|spec:[^:/\\\0]+")
 
@@ -1392,12 +1395,15 @@ class Workspace:
         check. wait=False submits and returns; call again to collect (the batch id is kept, nothing is paid twice).
         Costs money, so like ai_read it needs approved_usd, the amount the person approved of datasheet_quote()
         (datasheet_estimate's "ai"); the reads are held to it. Needs the librarian's plan first."""
-        from . import ai_cost as AC, datasheet as D
+        from . import datasheet as D
         if self.offline:
             raise ValueError(D.OFFLINE)
         bom_path = self._bom_path(bom)
         out = self._librarian_dir(bom_path)
         rd = self._datasheet_reader(out, batch=not sync, wait=wait, yes=yes)
+        if not rd.key and rd.ep["paid_off"]:
+            from .llm import PAID_OFF
+            raise ValueError(PAID_OFF)
         if not rd.key:
             raise ValueError(f"{D.settings(self.rules())['api_key_env']} is not set: the datasheet reader needs a Claude API key "
                              "(datasheet_estimate works without one)")
@@ -1547,12 +1553,12 @@ class Workspace:
         is sent when the parts, files, settings or workspace are no longer the ones they saw."""
         import contextlib
         from . import change_gate as CG
-        lib_plan = self._librarian_dir(self._bom_path(bom)) / "plan.json"
+        plan = self._checked_plan(self._bom_path(bom), "nothing pushed to Altium 365", "push")
         # a real push of a librarian library holds the library lock from the settle step to the record (change control)
-        with contextlib.nullcontext() if dry_run or not lib_plan.is_file() else CG.publishing(lib_plan.parent):
+        with contextlib.nullcontext() if dry_run else CG.publishing(plan.parent):
             rules = self.rules()               # read once: settings saved during the push do not change it halfway
             url = self._a365_push_target(workspace_url, dry_run, rules)
-            return self._altium365_push(bom, url, dry_run, lib_plan, rules, agreed)
+            return self._altium365_push(bom, url, dry_run, plan, rules, agreed)
 
     def altium365_question(self, bom, workspace_url):
         """What a real push would do now, for the person to agree to (confirm.ask_push): the push itself, rehearsed
@@ -1560,22 +1566,22 @@ class Workspace:
         since the last writer is settled first, as every export does. -> {"workspace", "parts": [{"name", "action"}],
         "left_out": [{"name", "why"}], "there": [names already up to date there], "transition", "digest"}; the digest
         covers the requests and the model files."""
-        import contextlib
         from . import altium365 as A, change_gate as CG, confirm as CF
-        lib_plan = self._librarian_dir(self._bom_path(bom)) / "plan.json"
-        with CG.publishing(lib_plan.parent) if lib_plan.is_file() else contextlib.nullcontext():
+        lib_plan = self._checked_plan(self._bom_path(bom), "nothing pushed to Altium 365", "push")
+        with CG.publishing(lib_plan.parent):
             rules = self.rules()
             url = self._a365_push_target(workspace_url, False, rules)
             client = A.Nexar(_nexar_token())
-            if lib_plan.is_file():
-                CG.publish_guard(lib_plan, json.loads(lib_plan.read_text(encoding="utf-8")), "altium365", rules=rules)
-            items, policy, folder = self._a365_items(bom, rules)
+            CG.publish_guard(lib_plan, json.loads(lib_plan.read_text(encoding="utf-8")), "altium365", rules=rules)
+            items, policy = self._a365_items(bom, rules)
             odd = [i["name"] for i in items if not CF.askable(i["name"])]
-            rows, digest, _ = self._a365_rehearse(client, [i for i in items if i["name"] not in odd], url, rules, policy, folder)
+            rows, digest, _ = self._a365_rehearse(client, [i for i in items if i["name"] not in odd], url, rules, policy,
+                                                  lib_plan.parent)
         sent = ("release", "new_revision", "update_parameters")
         return {"workspace": url, "parts": [{"name": r["name"], "action": r["action"]} for r in rows if r["action"] in sent],
                 "left_out": [{"name": r["name"], "why": "already there and up to date" if r["action"] == "up_to_date" else
-                              str(r.get("detail") or r["action"])} for r in rows if r["action"] not in sent] +
+                              "; ".join(filter(None, (str(r.get("detail") or r["action"]), r.get("still_there"))))}
+                             for r in rows if r["action"] not in sent] +
                             [{"name": n, "why": "its name holds a hidden character or is too long to show: correct it in the BOM"}
                              for n in odd],
                 "there": [r["name"] for r in rows if r["action"] == "up_to_date"],
@@ -1583,13 +1589,10 @@ class Workspace:
                                     and r["detail"].get("transition")), ""), "digest": digest}
 
     def _a365_items(self, bom, rules):
-        """(items, sign-off policy, library folder or None) of a push."""
+        """(items, sign-off policy as it is now, not as at the last check) of a push."""
+        from .approvals import load_policy
         plan = self.altium365_plan(bom)
-        if plan["source"] != "librarian":
-            return plan["items"], None, None
-        from .approvals import load_policy        # the sign-off policy as it is now, not as at the last check
-        folder = self.inside(plan["plan"]).parent
-        return plan["items"], load_policy(folder), folder
+        return plan["items"], load_policy(self.inside(plan["plan"]).parent)
 
     def _a365_rehearse(self, client, items, url, rules, policy, folder):
         """A push of items with nothing sent -> (its results, a hash of the requests it would send and the model files
@@ -1624,28 +1627,27 @@ class Workspace:
         return url
 
     def _altium365_push(self, bom, workspace_url, dry_run, lib_plan, rules, agreed=None):
-        from . import altium365 as A
-        if not dry_run and lib_plan.is_file():        # change control: a hand edit since the last writer settles first
-            from . import change_gate as CG
+        import time
+        from . import altium365 as A, change_gate as CG
+        if not dry_run:                               # change control: a hand edit since the last writer settles first
             CG.publish_guard(lib_plan, json.loads(lib_plan.read_text(encoding="utf-8")), "altium365", rules=rules)
-        items, policy, folder = self._a365_items(bom, rules)
+        items, policy = self._a365_items(bom, rules)
         client = None if dry_run else A.Nexar(_nexar_token())
         shas = None
         if agreed is not None:
             # the ones up to date there go along: nothing is sent for them, and that this plan uses them is recorded
             names = {x["name"] for x in agreed["parts"]} | set(agreed["there"])
             items = [i for i in items if i["name"] in names]
-            _, now, shas = self._a365_rehearse(client, items, workspace_url, rules, policy, folder)
+            _, now, shas = self._a365_rehearse(client, items, workspace_url, rules, policy, lib_plan.parent)
             if now != agreed["digest"]:
                 raise ValueError("nothing was pushed: a part, a model file or a setting changed while the push started. "
                                  "Call altium365_push again: the person is asked about the parts as they are now")
-        import time
         t0 = time.time()
         results = A.push(items, client, workspace_url or "https://<workspace>", dry_run=dry_run, policy=policy,
-                         rules=rules, folder=folder, **({} if agreed is None else {
+                         rules=rules, folder=lib_plan.parent, **({} if agreed is None else {
                              "shas": shas, "on_send": agreed.get("on_send")}))
-        if not dry_run and folder:
-            A.record_push(folder, t0, results)
+        if not dry_run:
+            A.record_push(lib_plan.parent, t0, results)
         out = self.root / "altium365" / f"push_{'dry_run_' if dry_run else ''}{self._key(self._bom_path(bom))}.json"
         out.write_text(json.dumps(results, indent=2), encoding="utf-8")
         return {"dry_run": dry_run, "results": results, "report": self.rel(out)}
@@ -1857,9 +1859,10 @@ class Workspace:
         rejected = []
         quote = None
         if ai:
-            from . import ai_cost as AC
-            if self.offline:
-                raise ValueError("--offline: the model is not asked; run without --offline to reword with it")
+            from . import llm as LL
+            if self.offline or LL.paid_off(self.rules()):
+                raise ValueError("--offline: the model is not asked; run without --offline to reword with it" if self.offline
+                                 else LL.PAID_OFF)
             quote = self.restyle_quote(items, prof, model, only)
             if approved_usd is None and not (price_unknown_ok and not quote["price_known"]):
                 return {"changes": done, "rejected": [], "written": False, "plan": self.rel(plan_f), "ai": quote,
@@ -1916,7 +1919,9 @@ class Workspace:
         The Claude call costs money: it is made only with approved_usd, the amount the person approved of the quote
         a render_only run returns as "ai" (held to it as [agent.proof] max_cost_usd); without it ValueError."""
         from . import visual_check as VC
-        item = {"datasheet": datasheet, "pages": pages, "symbol": None}
+        from .confirm import caller                    # whose link it is: only the person's may point into their network
+        item = {"datasheet": datasheet, "pages": pages, "symbol": None,
+                "datasheet_from": datasheet and ("visual_check (an assistant's link)" if caller() else "visual_check")}
         try:
             p = self.inside(target)
         except ValueError:
@@ -1938,7 +1943,7 @@ class Workspace:
             if isinstance(ds, str) and ds.startswith("http"):
                 from . import datasheet as D
                 try:
-                    D.PdfStore(self.root / "http_cache", offline=True).fetch(ds, "visual_check")
+                    D.PdfStore(self.root / "http_cache", offline=True).fetch(ds, item["datasheet_from"])
                 except D.DatasheetError:
                     raise ValueError(f"offline: the datasheet {ds[:120]} was not downloaded before; run without "
                                      "--offline or pass a datasheet PDF in the workspace")
@@ -1949,7 +1954,10 @@ class Workspace:
         pr = VC.prove(item, self.root, rules, client=client, out_dir=out, render_only=True)
         est = pr.get("estimate")
         q = None
-        if est:
+        from . import llm as LL
+        if est and LL.paid_off(rules):                 # "No AI": the pictures, no price to approve
+            pr["reason"] = f"{LL.PAID_OFF}; no visual proof was run (the pictures are written for a person to compare)"
+        elif est:
             from . import ai_cost as AC
             cfg = VC._settings(rules)
             q = AC.request_quote("visual", pr.get("model") or cfg["model"], est.get("usd"), est.get("usd_max"), rules,
@@ -2032,9 +2040,11 @@ class Workspace:
                    "problems": [str(e).split(": ", 1)[-1] + " (Altium packages carry released parts only)"]}
         return {"folder": self.rel(out),
                 "kicad": {"zip": self.rel(Path(pcm["zip"])), "version": pcm["version"], "nickname": pcm["nickname"],
-                          "symbols": pcm["symbols"], "footprints": pcm["footprints"], "problems": pcm["problems"]},
+                          "symbols": pcm["symbols"], "footprints": pcm["footprints"], "problems": pcm["problems"],
+                          "held_in_library": pcm["held_in_library"]},
                 "altium": {"folder": self.rel(out / "altium"), "libpkg": alt["libpkg"], "script": alt["script"],
-                           "dblibs": alt["dblibs"], "documents": len(alt["documents"]), "problems": alt["problems"]}}
+                           "dblibs": alt["dblibs"], "documents": len(alt["documents"]), "problems": alt["problems"],
+                           "held_in_library": alt.get("held_in_library") or []}}
 
     def altium_menu(self, win_dir=None, name="ecadlib", command="", port=8765):
         """The "ecadlib" menu for Altium (ecadlib.altium_menu) in altium_menu/: a DelphiScript project whose entries

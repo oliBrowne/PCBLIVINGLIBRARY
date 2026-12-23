@@ -14,6 +14,9 @@ def _ws_with_rules(tmp_path, monkeypatch, workspace=None):
     if workspace is not None:
         (root / "ecadlib.toml").write_text(f'[altium365]\nworkspace = "{workspace}"\n', encoding="utf-8")
     ws = Workspace(root)
+    plan = ws._librarian_dir(ws._bom_path("b.csv")) / "plan.json"        # the librarian has run for b.csv
+    plan.parent.mkdir(parents=True)
+    plan.write_text("[]", encoding="utf-8")
     seen = []
     monkeypatch.setattr(Workspace, "_altium365_push",
                         lambda self, bom, url, dry_run, lib_plan, rules, agreed=None: seen.append((url, dry_run)) or {"ok": True})

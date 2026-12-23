@@ -5,7 +5,7 @@
     ecadlib-app.exe COMMAND ...     any ecadlib command, without a console (the Altium menu starts `ui` this way)
 
 A windowed program has no stdout / stderr: they go to %APPDATA%\\ecadlib\\app.log (the last run only)."""
-import multiprocessing, os, sys
+import multiprocessing, sys
 
 
 def _log():

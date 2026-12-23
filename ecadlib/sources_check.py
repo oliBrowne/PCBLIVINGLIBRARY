@@ -16,7 +16,7 @@ be studied and the converter's tests updated from real data. Nothing is cached: 
 
 Exit codes: 0 every check ok, 1 a source changed shape or the converter no longer gives the right counts, 3 every
 source was unreachable (nothing could be checked). .github/workflows/sources-canary.yml runs this every Monday."""
-import argparse, json, re, sys
+import argparse, json, sys
 from pathlib import Path
 
 from . import easyeda_convert as EC, providers as P, sexpr

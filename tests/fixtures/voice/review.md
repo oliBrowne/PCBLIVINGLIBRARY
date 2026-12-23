@@ -16,7 +16,7 @@ Each held part says what is wrong and what to do. It stays out of the library un
 ### CH340C (held)
 
 - There is no symbol for this part yet.  
-  **Next:** Pick a symbol from the candidates, or let the datasheet reader draw one.
+  **Next:** Have ecadlib read its datasheet and draw one, or pick a symbol yourself.
 
 Symbol from: none · Footprint from: standard parts (SOIC-16_3.9x9.9mm_P1.27mm) · KiCad and Altium: match · Height: 0.45 mm · Datasheet: <https://example.com/ds.pdf>
 
@@ -27,9 +27,9 @@ What was tried: standard parts: footprint Package_SO:SOIC-16; symbol: no standar
 - The two datasheet reads disagree on pitch (0.5 mm vs 0.65 mm); nothing was written to the library.  
   **Next:** Check the datasheet and pick one, or release anyway.
 - There is no symbol for this part yet.  
-  **Next:** Pick a symbol from the candidates, or let the datasheet reader draw one.
+  **Next:** Have ecadlib read its datasheet and draw one, or pick a symbol yourself.
 - There is no footprint for this part yet.  
-  **Next:** Pick a footprint from the candidates, or let the datasheet reader build one.
+  **Next:** Have ecadlib read its datasheet and build one, or pick a footprint yourself.
 
 Symbol from: none · Footprint from: none · Cross-check: disagreed (held) · KiCad and Altium: match · Height: 0.45 mm · Datasheet: <https://example.com/ds.pdf>
 
@@ -42,7 +42,7 @@ What was tried: datasheet reader: held, the cross-check disagrees (see datasheet
 - The 3D height is 2.1 mm, outside the usual 1.2-1.85 mm for this package.  
   **Next:** Check the height in the datasheet; fix the 3D model, or release anyway if it is right.
 - Pad 1 size/rotation differs: KiCad (1.95, 0.6, 0), Altium (1.95, 0.65, 0). It is new since the part was released anyway.  
-  **Next:** Fill the library again so both are written from the same footprint; report it if they still differ.
+  **Next:** Build the part again: ecadlib librarian BOM --refresh PART. Report it if the two still differ.
 
 Symbol from: KiCad library (R) · Footprint from: KiCad library (SOIC-8_3.9x4.9mm_P1.27mm) · KiCad and Altium: match · Height: 0.45 mm · Released anyway: Ann 2026-10-16 · Datasheet: <https://example.com/ds.pdf>
 

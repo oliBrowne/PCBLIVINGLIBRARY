@@ -73,7 +73,7 @@ def test_an_approved_read_does_not_skip_the_checks_a_run_ends_with(tmp_path, mon
 @no_scan
 def test_a_kicad_footprint_whose_symbol_an_approved_read_gives_is_looked_up(tmp_path, monkeypatch):
     monkeypatch.setattr(L.Run, "maker_drawings", lambda self, *a: dict(NOTHING))
-    monkeypatch.setattr(KL, "judge", lambda v, land: (KL.HELD, "footprint: a lead stands off its pad"))
+    monkeypatch.setattr(KL, "judge", lambda v, land, source="": (KL.HELD, "footprint: a lead stands off its pad"))
     kicad = lambda st: st["footprint"].update(source="kicad:Package_TO_SOT_SMD:SOT-23-5")
     it, _ = _filled(tmp_path / "a", monkeypatch, kicad, line=RR.LDO)
     assert it["status"] == "held" and it["librarian"]["land_check"]["result"] == KL.HELD, it["hold_reasons"]
@@ -167,7 +167,7 @@ def test_a_look_at_a_library_part_is_priced_first_and_bought_after_the_yes(tmp_p
 @lite
 def test_a_wrong_library_part_is_held_after_the_yes(tmp_path, monkeypatch):
     _, _, http, _ = _chip(tmp_path, monkeypatch, estimate=True)
-    monkeypatch.setattr(KL, "judge", lambda v, land: (KL.HELD, "footprint: a lead stands off its pad"))
+    monkeypatch.setattr(KL, "judge", lambda v, land, source="": (KL.HELD, "footprint: a lead stands off its pad"))
     it = D.fill_plan(tmp_path / "out" / "plan.json", _reader(tmp_path, http), rules={}, log=RR.QUIET)[0]
     assert it["status"] == "held" and "a lead stands off its pad" in str(it["hold_reasons"]), it["hold_reasons"]
 
@@ -283,7 +283,7 @@ def test_the_looks_at_kicads_footprints_are_a_choice_of_their_own(tmp_path, monk
     ask = {"datasheet": {"pad_drawing_check": "reads"}}
     with_, without = AC.quote(est, {}, offer=True), AC.quote(est, ask, offer=True)
     assert with_["offer"]["on"] and with_["names"] == ["A", "K1", "K2"] and not without["offer"]["on"] and without["names"] == ["A"]
-    assert "Also compare 2 KiCad footprints" in with_["offer"]["text"] and "offer" not in AC.quote(est, {})
+    assert "Also compare 2 library footprints" in with_["offer"]["text"] and "offer" not in AC.quote(est, {})
     assert with_["offer"]["other"]["usd"] == without["usd"] == AC.quote(est, {}, looks=False)["usd"] < with_["usd"]
     assert without["offer"]["other"]["usd"] == with_["usd"] == AC.quote(est, ask, looks=True)["usd"]
     assert "pad drawing" in without["text"]                                                # the read's own look stays with the read
@@ -344,6 +344,16 @@ def test_an_older_saved_look_buys_no_new_one(tmp_path, monkeypatch):
 
 
 @lite
+def test_an_approved_read_looks_for_the_sheet_in_the_folder_of_the_run(tmp_path, monkeypatch):
+    """The app keeps its downloads outside the output folder: the look found no PDF there and the pads went out not compared."""
+    items, asked, http, _ = _chip(tmp_path, monkeypatch, estimate=True)
+    dirs, now = [], D.PdfStore.__init__
+    monkeypatch.setattr(D.PdfStore, "__init__", lambda self, cache_dir, *a, **k: (dirs.append(Path(cache_dir)), now(self, cache_dir, *a, **k))[1])
+    D.fill_plan(tmp_path / "out" / "plan.json", _reader(tmp_path, http), rules={}, log=RR.QUIET)
+    assert asked == ["ACM100"] and set(dirs) == {tmp_path / "cache"}, dirs
+
+
+@lite
 @no_scan
 def test_an_approved_read_is_asked_with_what_the_part_search_said(tmp_path, monkeypatch):
     """A MOSFET whose part search names another package than its sheet was held in a run and released through the app: the read
@@ -355,13 +365,13 @@ def test_an_approved_read_is_asked_with_what_the_part_search_said(tmp_path, monk
     assert row["src_package"] == "SOT-23-5" and ln["designator"] == "U1" and ln["footprint"], (ln, row)
     item = {"name": "X", "parameters": [{"name": "Datasheet", "value": "https://new.example/x.pdf"}, {"name": "Manufacturer Part Number", "value": "X"}]}
     ln, row, mpn = D._saved_line(item, {"bom_line": [{"datasheet": "https://old.example/x.pdf", "lcsc": "C1", "footprint": "F"}, {"a": 1}]})
-    assert ln == {"datasheet": "https://new.example/x.pdf", "lcsc": "C1", "footprint": "F"} and row == {"a": 1} and mpn == "X"
+    assert ln == {"datasheet": "https://new.example/x.pdf", "datasheet_from": "", "lcsc": "C1", "footprint": "F"} and row == {"a": 1} and mpn == "X"
     other = {"bom_part": "OLD-PART-A", "bom_line": [{"footprint": "F"}, {"src_mpn": "OLD-PART-A"}]}     # the plan's number was changed
     assert D._saved_line(item, other) == D._saved_line(item, None) and D._saved_line(item, dict(other, bom_part="x"))[1]
     it, st = _filled(tmp_path / "c", monkeypatch, lambda st: st.update(bom_part="OLD-PART-A"), listed=True)
     assert it["status"] == "held" and "with the right part number" in it["hold_reasons"][0] and got[-1][1] == {}, it["hold_reasons"]
     assert "bom_part" not in st and "bom_line" not in st
-    assert D._saved_line(item, None) == ({"datasheet": "https://new.example/x.pdf", "lcsc": ""}, {}, "X")      # an older plan
+    assert D._saved_line(item, None) == ({"datasheet": "https://new.example/x.pdf", "datasheet_from": "", "lcsc": ""}, {}, "X")      # an older plan
 
 
 @lite
@@ -377,13 +387,14 @@ def test_an_approved_read_finds_the_pdf_it_was_made_from(tmp_path, monkeypatch):
     assert seen[-1] == tmp_path / "shared", seen
 
 
-@lite
-def test_a_footprint_a_look_found_wrong_stays_held_when_no_look_can_be_had(tmp_path, monkeypatch):
+def _no_without_a_look(tmp_path, monkeypatch, source):
     """New instructions for the look (an update), and with looks not wanted or no key the part a look had held was ready, only
     "not compared" (stress test 2026-12-23)."""
     from ecadlib import drawing_check as DC
     _, _, http, bom = _chip(tmp_path, monkeypatch, estimate=True)
-    can, says = [True], ["differs"]
+    can, says, now = [True], ["differs"], L.Run.kicad_land_drawn
+    monkeypatch.setattr(L.Run, "kicad_land_drawn", lambda self, st, *a: (
+        st["footprint"].update(source=source + st["footprint"]["source"].partition(":")[2]), now(self, st, *a))[1])
     monkeypatch.setattr(L.Run, "maker_drawings", lambda self, *a: {"lands": []} if can[0] else dict(NOTHING, owed=True))
     monkeypatch.setattr(DC, "verdict", lambda *a, **k: {"status": says[0], "why": ["the pads are 1 mm wider"]})
 
@@ -392,6 +403,7 @@ def test_a_footprint_a_look_found_wrong_stays_held_when_no_look_can_be_had(tmp_p
                       reader=_reader(tmp_path, http, "sk-test"))[0]["ACM100"]
     it = run()
     assert it["status"] == "held" and "does not fit" in it["hold_reasons"][0], it["hold_reasons"]
+    assert ("KiCad's" in it["hold_reasons"][0]) == (source == "kicad:"), it["hold_reasons"]
     can[0] = False
     for _ in range(3):                                               # each time from what the last one left
         it = run(["ACM100"])
@@ -424,6 +436,16 @@ def test_a_footprint_a_look_found_wrong_stays_held_when_no_look_can_be_had(tmp_p
     can[0] = False
     monkeypatch.setattr(KL, "land_print", lambda *a: "other pads")   # another footprint, or another part number
     assert run(["ACM100"])["status"] == "ready"
+
+
+@lite
+def test_a_footprint_a_look_found_wrong_stays_held_when_no_look_can_be_had(tmp_path, monkeypatch):
+    _no_without_a_look(tmp_path, monkeypatch, "kicad:")
+
+
+@lite
+def test_a_standard_footprint_a_look_found_wrong_stays_held_too(tmp_path, monkeypatch):
+    _no_without_a_look(tmp_path, monkeypatch, "standard:")
 
 
 if __name__ == "__main__":

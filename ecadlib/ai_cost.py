@@ -232,10 +232,10 @@ def quote(est, rules=None, key_set=True, looks=None, offer=False):
 
 
 def looks_offer(names, model, rules=None):
-    """The words beside the box that adds the looks at KiCad's own footprints to a read."""
+    """The words beside the box that adds the looks at library footprints (KiCad's, the standard packages) to a read."""
     from . import messages as M
     cost = looks_cost(names, model, rules)
-    return f"Also compare {M.plural(len(names), 'KiCad footprint')} with the maker's drawing (" + \
+    return f"Also compare {M.plural(len(names), 'library footprint')} with the maker's drawing (" + \
         ("price unknown)" if cost is None else f"about {money(cost[0])}, at most {money(up(cost[1]))})")
 
 
@@ -365,8 +365,14 @@ def style_quote(system, user, schema, model, rules=None, max_tokens=8000, retry=
         q["text"] = (f"Writing the style guide asks {_at(q)} once: about {money(usd)}, at most {money(up(worst))}."
                      + (f" That is more than your limit of {money(lim)} ([datasheet] {which})." if q["over_limit"] else ""))
     if not key_set:
-        q["text"] += " No API key is stored for it yet: add one on the setup page or with `ecadlib keys set`."
+        q["text"] += no_key(rules)
     return q
+
+
+def no_key(rules):
+    from .llm import PAID_OFF, paid_off
+    return " P" + PAID_OFF[1:] + "." if paid_off(rules) else \
+        " No API key is stored for it yet: add one on the setup page or with `ecadlib keys set`."
 
 
 def request_quote(step, model, usd, worst, rules=None, key_set=True, what="This asks the model once"):
@@ -385,5 +391,5 @@ def request_quote(step, model, usd, worst, rules=None, key_set=True, what="This 
         q["text"] = (f"{what} ({_at(q)}): about {money(usd)}, at most {money(up(worst))}."
                      + (f" That is more than your limit of {money(lim)} ([datasheet] {which})." if q["over_limit"] else ""))
     if not key_set:
-        q["text"] += " No API key is stored for it yet: add one on the setup page or with `ecadlib keys set`."
+        q["text"] += no_key(rules)
     return q

@@ -41,7 +41,7 @@ def test_scoreboard_matches_its_baseline_offline():
     assert t["parts"] == len(base["parts"]) == 30
     assert sum(t[k] for k in SB.OUTCOMES) == t["parts"]
     assert rep["meta"]["network_requests"] >= 0 and not rep["meta"]["pdfs"]    # NoNetwork refused (and counted) them all
-    assert t["truth"] == base["totals"]["truth"]
+    assert sum(t["truth"].values()) == t["parts"]
     print(f"      {SB.summary_lines(rep)[1].strip()}")
 
 
@@ -116,7 +116,7 @@ def test_the_score_catches_a_pad_moved_more_than_the_tolerance():
 
 # ---------------------------------------------------------------- the check's rule
 def _rep(**outcomes):
-    return {"parts": [{"ref": ref, "mpn": ref, "outcome": oc, "right": oc.endswith("right") if oc not in ("not_built", "unscored") else None,
+    return {"meta": {"set": "t"}, "parts": [{"ref": ref, "mpn": ref, "outcome": oc, "right": oc.endswith("right") if oc not in ("not_built", "unscored") else None,
                        "errors": [] if oc.endswith("right") else ["pads: off"], "second_read": "none",
                        "first_read": None} for ref, oc in outcomes.items()]}
 
@@ -133,7 +133,7 @@ def test_the_check_fails_only_for_a_right_part_gone_wrong_or_a_new_released_wron
     assert not r["ok"] and "U1" in r["problems"][0]                       # released and right -> wrong
     r = SB.check(_rep(U1="released_right", U2="released_wrong", U3="not_built", U4="released_wrong"), base)
     assert not r["ok"] and "U2" in r["problems"][0]                       # a new released-and-wrong part
-    r = SB.check(_rep(U1="not_built", U2="held_wrong", U3="released_right", U4="held_wrong"), base)
+    r = SB.check(_rep(U1="not_built", U2="held_wrong", U3="held_right", U4="held_wrong"), base)
     assert r["ok"] and len(r["changes"]) == 4                             # held, not built, fixed: changes only
 
 

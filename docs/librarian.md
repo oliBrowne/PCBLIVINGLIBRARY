@@ -51,12 +51,12 @@ You don't need to edit `plan.json` by hand. `list --part` ranks candidates for t
 * ecadlib's package specs (`spec:Name`, built by `footprint_gen`)
 * any `alternatives` recorded on the item
 
-Ranking uses shared name tokens (rare ones weigh more), MPN prefix, package, body size, pitch and pin grid, and the usual libraries for the designator class. For connectors it also adds `Conn_` symbols for the pad count. The best names are then opened, and their pins or pads are compared with the item's other half using the release-check rule. A full match ranks first. A near miss gets a suggested `--map`.
+A name is listed only with evidence, and the list says which: the part number or its maker's series is in the name, it is the package the BOM line names (a footprint), or, for a generic part, the line says every word of the name (`D_TVS`, `TestPoint`, a `Conn_` symbol for the pad count). A library of another class of part is never offered (no LED or fuse holder for a TVS diode). Pitch, pin grid, body size and other shared words only rank the list. With no evidence there is no candidate; the answer is then to give the full part number or the datasheet in the BOM and fill the library again. The best names are opened, and their pins or pads are compared with the item's other half using the release-check rule. A full match ranks first and is marked "same pin count": that is true of many wrong parts too, so look at the part before you choose. A near miss gets a suggested `--map`.
 
 `choose` converts the part into `models/` the same way the librarian does. A footprint file another part uses is shared only when the pads are the same; otherwise the chosen footprint gets its own name (`LED_0603_1608Metric_LED_0805_2012Metric`), so the other part keeps its released pads. The part's symbol then links that name (its `.SchLib` is relinked in place, whatever source drew it); parts sharing that symbol file are re-checked with it. A KiCad symbol `choose` writes carries the KiCad libraries' CC-BY-SA credit, as the librarian's do. It then updates the item, recording "chosen by user" in `librarian.tried`, and `librarian_state.json`, so a librarian re-run keeps the choice. Finally it re-runs the release check on that item (and on the parts sharing a file it rewrote). The Python API (`held`, `show`, `candidates`, `choose`) returns plain dicts and lists.
 
 Live run on a copy of the 14-part plan (2026-10-14):
-* TYPE-C-31-M-12: top candidate `Connector:USB_C_Receptacle_USB2.0_16P` (pins match), now **ready**. With a symbol present, the stacked A1/B12 pads are warnings.
+* TYPE-C-31-M-12: top candidate `Connector:USB_C_Receptacle_USB2.0_16P` (same pins), now **ready**. With a symbol present, the stacked A1/B12 pads are warnings.
 * X322512MSB4SI: the four 4-pin `Crystal_GND23/24` symbols match. `Crystal_GND24` was chosen, and it is now **ready**. Which pins are ground still has to be checked against the datasheet.
 * FTSH-105-01-L-DV-K: the top candidates are the `PinHeader_2x05_P1.27mm` footprints (10 pads, match). With `_Vertical_SMD` chosen, the only hold left is the missing datasheet link.
 
@@ -163,11 +163,11 @@ second_release = "show"              # "show" (default) | "release"
 - Workspace `cross_checks(bom)` and MCP tool `cross_checks` list agreed / disagreed / unchecked parts of a librarian plan.
 
 **Pads against the maker's drawing.** Two reads can make the same mistake, and a KiCad footprint picked by its name
-was never compared with the datasheet. So before a part is released, one more look (`ecadlib.drawing_read`) gets pictures
-of the pages that draw the land and the package, the part number and the package name, and nothing about the pads that were
+(or one from the built-in table of standard packages) was never compared with the datasheet. So before a part is
+released, one more look (`ecadlib.drawing_read`) gets pictures of the pages that draw the land and the package, the part number and the package name, and nothing about the pads that were
 built. It copies each printed dimension with what it measures. `ecadlib.drawing_check` then compares them in code.
 
-| The drawing says | Pads built from a read | KiCad footprint picked by name |
+| The drawing says | Pads built from a read | KiCad or standard footprint picked by name |
 |---|---|---|
 | the pads are the maker's printed copper | released | released |
 | every lead lies on its pad, no land printed | released | released |
@@ -178,13 +178,13 @@ built. It copies each printed dimension with what it measures. `ecadlib.drawing_
 
 ```toml
 [datasheet]
-pad_drawing_check = "auto"  # "auto" (default) | "reads": KiCad's own footprints only when you ask | "off"
+pad_drawing_check = "auto"  # "auto" (default) | "reads": library footprints (KiCad's, standard packages) only when you ask | "off"
 ```
 
 - It is one more request for each part it applies to, with up to 5 page pictures. It is cached, and it counts against `max_cost_usd`. A part
-  that something else already holds is not asked about. KiCad's footprints come last, after every part has been read, and
+  that something else already holds is not asked about. Library footprints come last, after every part has been read, and
   use what the cap has left: past it they are released with the warning. A saved look counts without a key too.
-- With a key set, a part whose footprint comes from KiCad's library therefore costs a look as well. The page, Altium, KiCad
+- With a key set, a part whose footprint comes from KiCad's library or the standard packages therefore costs a look as well. The page, Altium, KiCad
   and `ecadlib datasheet estimate` name these looks and their price, and buy them only after your yes; until then the part is
   released with the warning. `ecadlib librarian` prints the price before the first look.
 - On the ecadlib page these looks have a box of their own beside the reads, and the price follows it, so you can buy only the
@@ -200,8 +200,7 @@ pad_drawing_check = "auto"  # "auto" (default) | "reads": KiCad's own footprints
   land is not taken as proof for the pads built here. The same goes for a built pad that is not plain itself, and for a
   printed radius too large for a rounded corner. A shape the look mistakes for a plain one is not noticed.
   A KiCad footprint picked by name is still released when every lead lies on its pad, whatever the shape of the maker's land.
-- It does not cover chip resistor and capacitor sizes, footprints from the built-in tables of standard packages, or leads
-  that go through the board.
+- It does not cover chip sizes such as 0402 or 0603 (resistors, capacitors, LEDs, fuses), or leads that go through the board.
 - The look also says in how many pieces of copper the thermal pad is drawn. A footprint whose thermal pad is in another number
   of pieces is held, KiCad's too: nine squares with bare board between them are not one solid pad. When the look cannot
   tell, pads built from a read wait. The size of the single squares is not compared.
@@ -214,7 +213,7 @@ pad_drawing_check = "auto"  # "auto" (default) | "reads": KiCad's own footprints
 
 **Repeatable runs.** `[ai] temperature = "auto"` (default) sends `temperature 0` (plus a fixed `seed` on
 OpenAI-compatible endpoints) only to models known to accept it. Recent Claude models (Opus 5.x / 4.7+, Sonnet 5.x)
-and reasoning models (gpt-5, o-series, `*reasoner*`) get no sampling parameters, so **a default Claude request is
+and reasoning models (gpt-5 and later, o-series, `*reasoner*`) get no sampling parameters, so **a default Claude request is
 byte-identical to before** (the golden hashes in `tests/test_llm.py` are unchanged). A provider profile can set `sampling =
 true|false`. A number forces that temperature, and `"off"` never sends one. Sampling is not part of the cache key,
 so answers already paid for are kept. Cached answers, sorted output and content-derived GUIDs make repeat runs give the same files.

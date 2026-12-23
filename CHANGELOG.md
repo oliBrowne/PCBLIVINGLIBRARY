@@ -82,6 +82,16 @@ a minor release may change command-line options and file formats.
 - MCP `altium365_push` asks you on the ecadlib page before each real push to Altium 365, showing the workspace, the
   parts it sends and the parts left out. It sends only the parts you saw. It used to push on the assistant's word. The
   ecadlib menu in Altium and the command line work as before.
+- Links and file names hidden in a project, plan or library somebody sent you no longer make ecadlib read, copy or
+  overwrite your own files: the export or the workspace stops and names the file.
+- Python files lying in a project's folder are not run when the Altium or KiCad menu or your assistant starts ecadlib,
+  and Claude Code, Codex and Windows' own `cmd.exe` are never looked up in the current folder.
+- A datasheet link you did not write into a BOM yourself (from a part search, an assistant, a table ecadlib wrote) is
+  refused when it points into your own network, also in the spellings that got past the check before.
+- Your Mouser key, your sign-ins and the page's own key are not sent on to another server by a redirect, and the page's key
+  goes only to a program that proves it is your own ecadlib. `ecadlib keys` never prints a word that may be the key.
+- The commands ecadlib prints for you to copy treat a file or folder name as one word, so a name somebody else gave a
+  folder cannot run in your shell.
 
 ### Added
 
@@ -107,6 +117,34 @@ a minor release may change command-line options and file formats.
   package's name that ecadlib does not know ("SMA, flat leads", "SOIC-8 EIAJ").
 - **The website's opening animation is 30 % shorter**: 6 screens of scrolling on a laptop, not 8.5. The first and last
   screen and the moves between the beats lost the most, the six steps about a fifth.
+- **The advice on a held part works, and is the same everywhere.** The page, the release check, `ecadlib review`, your
+  assistant and the Altium and KiCad windows now give one cause and one next step for a hold, in the same words. A
+  column of values read as part numbers, an order number, a cell that holds the whole line and a package KiCad has under
+  a near name each get their own sentence. "Release it anyway" is offered only where that is a right answer: not for a
+  part without a symbol or footprint, nor where pins and pads do not match.
+- With "No AI" set in ecadlib's settings no folder and no assistant's tool asks for paid reads any more; a folder whose
+  `ecadlib.toml` had no `[ai]` section did.
+- The last traces of the shared store of checked parts are gone. `[store]` in `ecadlib.toml`, or `"store"` in
+  `[sources] order`, is refused like any unknown name (0.4.2 still let it pass with a note). No release ever had the store.
+- The accuracy gate fails when a part that was held is now released, not only when a right part goes wrong, and the
+  scoreboard builds 22 made-up wrong parts and fails when one is released. Every reason that can hold a part has a test
+  with a good part that has just that wrong, or says which other test covers it.
+- **A held part leaves by no way.** The files of a librarian run leave only through the run's own `plan.json`, in every
+  command, on the page and over MCP. `altium-pkg` on a run's folder or its `models/` packs that plan: held parts stay out
+  and are listed with the reason. `altium365 plan --models` is for your own libraries; on a run it names the push command.
+  Library files ecadlib wrote that no run vouches for (older plans, copies) are held until you release the part by name:
+  `ecadlib release-check PLAN --allow PART --reason "why"`. An Altium 365 release needs a librarian run for the BOM.
+  `kicad-pcm` names the parts it leaves out and writes no empty package.
+- A part that is in Altium 365 and fails the release check now gets nothing there any more, no parameter update either,
+  and the push says that the version released before is still there. `ecadlib review` also names ready parts that fail
+  the check as it is now, and parts that wait for sign-off.
+- **`dblib-sync` changes only its own cells in the parts workbook.** Your sheets, columns, notes, pictures, formulas and
+  labels stay as they are (the whole workbook used to be written anew). A part that changes category takes your cells
+  along, and a dated copy is kept before text of yours is written over.
+- A part that was delivered and is held now is named by every sync and package, with what to do about the copy that is
+  still in the library.
+- Libraries from older versions sync again. A part whose Altium copper an older version drew wrongly is held, with the
+  commands that renew it.
 - **Finished pads are compared with the maker's own drawing before a part is released.** This covers pads built from a
   datasheet read and KiCad footprints that were picked by their name. A separate look at the datasheet's drawing pages,
   which is not told what was built, copies the printed dimensions, and ecadlib compares them with the pads in code. Two
@@ -125,12 +163,23 @@ a minor release may change command-line options and file formats.
     ball grid the balls inside are settled by the letters and numbers round them, or by the labels along its sides.
   - Where a datasheet draws one package in several sizes (a 14-pin and a 20-pin SOIC), the look gets the pages of the
     size that is built.
+  - Footprints from the built-in table of standard packages (SOT-23, SOIC-8, SMA) are compared too, by the rule for KiCad
+    footprints.
+  - Two false alarms are gone from that comparison: a SOT-23-5 whose pitch the maker prints only as a range, and
+    packages with a metal tab opposite one row of leads (SOT-223, DPAK, LFPAK56). For pads built from a read of the
+    datasheet the tab's length is not compared, so those still wait.
+  - A pitch printed only as a range (0.55 to 0.75 mm) now has to contain the footprint's own pitch, so a smaller
+    package no longer passes on a larger one's pads (SC-70-5 on a SOT-23-5).
+  - A pad a little larger than a size the maker prints as a minimum no longer counts as wrong (0.3 mm, or 2 % of a large
+    size); it proves nothing either.
+  - A bare locating hole is no longer counted as a pad. Pads built from a read that has such holes wait, because where
+    the holes go is not compared.
   - Two rows of pads that stand shifted along each other are no longer proved by the leads alone: each row was only
     compared about its own middle. Where a row lacks a pin, only the maker's land drawing proves
     the pads: no printed number says which place is empty.
   - A thermal pad the maker draws in several pieces of copper is not one solid pad: a part whose footprint has another
     number of pieces is held, KiCad's footprints too. The nine squares of KiCad's own ESP32 modules count as one pad now.
-  - The looks at KiCad's own footprints can be left out: a box beside the price on the ecadlib page, `looks` over MCP, and
+  - The looks at library footprints can be left out: a box beside the price on the ecadlib page, `looks` over MCP, and
     `pad_drawing_check = "reads"` as the default for every run. Those parts stay ready with the note that nothing was compared.
   - When the AI service gives no answer, or the cost cap is used up, a KiCad part stays ready with its warning and the look
     is offered again. A module's edge terminals may have a longer pad than a lead's, so good KiCad pads are no longer held.
@@ -145,7 +194,7 @@ a minor release may change command-line options and file formats.
     with the warning.
   - `ecadlib eval run` records the look and replays it. A recording made before has none, so its parts built from a read
     are held in a replay with their PDF on hand; `pad_drawing_check = "off"` scores them as before.
-  - Not covered: footprints from the built-in tables of standard packages, and leads that go through the board.
+  - Not covered: chip sizes (0402, 0603), and leads that go through the board.
 
 ### Removed
 
@@ -490,11 +539,9 @@ a minor release may change command-line options and file formats.
   refused (ICM-42688-P). A line that continues a running sentence is no heading. Real change and end-of-life notices
   stay refused.
 
-
 - A gull-wing part with a square body and an exposed pad (TI's 3 x 3 mm PowerPAD HVSSOP) is no longer held because the
   second datasheet read gives the pad's length and width the other way round, when the maker's land can lie only one
   way: its thermal copper fits between the lead pads as read and would reach them turned. Any other difference holds.
-
 
 - **The privacy page and PRIVACY.md (version 1.8) say how datasheets are really fetched and what a connected assistant
   gets.** Every install, not only one with the old `browser` extra, asks a site that refused it again the way a browser
@@ -524,7 +571,6 @@ a minor release may change command-line options and file formats.
   XLR jacks: 2.6 mm pads where KiCad has 3.4) is held as an unresolved pad size instead of passing its checks; the
   note must name pad or copper size and the admission in one clause. 1.3 and 4.58 mm are no longer sent back as "not a
   standard pitch".
-
 
 - **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
   page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
@@ -562,7 +608,7 @@ a minor release may change command-line options and file formats.
     contradicts the symbol's pins, however the datasheet spells anode and cathode;
   - a listing that says formed or bent leads, long body or flat leads, or more leads beside the tab than the land has;
   - pads built from a datasheet read when the listing says formed leads and the read did not take that drawing (a TO-92
-    sheet draws the straight leads too), or when the listing counts more leads beside the tab than the read found;
+    sheet draws the straight leads too), or when the listing counts more or fewer leads beside the tab than the footprint has;
   - a drilled footprint for a part listed as surface mount only, and the other way round, whatever source it came from;
   - a board connector whose listing gives another number of positions or another pitch than the footprint built;
   - a two-lead part whose listed lead spacing is not the distance of its holes;
@@ -639,6 +685,31 @@ a minor release may change command-line options and file formats.
   when nothing could be compared, the part's record says why.
 - CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
   macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
+- Claude Opus 5.6 and Fable 5.2 have a price, so a dollar limit works on them instead of refusing every read. When one
+  of the 5.6 models returns an answer that does not fit the form ("schema_enforcement_failed"), the answer is thrown
+  away and the read is asked once more, not patched up. Such an answer never counts as the second read that agrees.
+- A read whose second request failed with a server error still counts against the dollar limit: its first answer was
+  billed. Before, the limit forgot it (twelve such reads cost $3.49 and counted $0).
+- Prices of the other AI services brought up to date: Google doubled Gemini 4 Argon on 1 December, so a dollar limit
+  let twice as much through. The setup page no longer offers GPT-5 or Gemini 2.5, which Google is retiring; it offers
+  today's models of each service.
+- `ecadlib project check BOARD.PrjPcb` works. It stopped with an internal error since the first day.
+- Makers' datasheets download again on a company network, a VPN or behind a proxy that gives internet sites private
+  addresses. To tell such a network from your own, ecadlib also looks up the address of `www.iana.org`.
+- A second board's datasheet batch no longer replaces the first board's library: it gets a folder of its own.
+- A BOM with a very long file name gets its folder and report instead of an error, and a PDF page of any size is drawn
+  within about 1 GB of memory.
+- A run says when the JLCPCB / LCSC search did not answer, and when part numbers stand in the Value column.
+- Curved, cut and slanted pads reach Altium as the copper they are in KiCad, and so do the copper round an unplated hole,
+  uneven circles, and shifted or smaller mask and paste openings. What cannot be written for Altium (copper text, curves
+  and zones, a pad with another shape on its back, a piece of a pad that does not reach it) holds the part.
+- A drawn symbol whose pins changed places among themselves, or a ball map that is mirrored, turned or has two balls
+  exchanged, is held. A small change of the paste ratio only gives a note. Raspberry Pi Pico footprints are released again.
+- A row of the BOM that names nothing no longer stops the whole library from being delivered.
+- A sync that was stopped midway is finished by the next one. A newer footprint reaches a library Altium built also when
+  its `.ecadstate` file is gone. A column heading with a line break or a `|` no longer damages the `.DbLib`, and a
+  damaged one is repaired.
+- A librarian's `plan.json` is no longer written over by another command, and a second plan in its folder is refused.
 - A pin table or pinout drawing headed only for a sister part ("Pin Functions MCP6001R" in the datasheet of an
   MCP6001T-I/OT, the two supply pins the other way round) no longer confirms a datasheet symbol: the part waits for a
   person. A read that took the sister's pins agreed with the sister's table and was released.
@@ -667,7 +738,8 @@ a minor release may change command-line options and file formats.
   another number of leads ("32 TQFP" beside ATMEGA328P-PU's 28).
 - The pinout drawing check reads chips with a numbered pad in the middle (LT3652, LTC4060, LT8610): the leads are
   compared as before, and the pad only passes when the page itself says in words which net it is.
-
+- A through-hole part whose drawing shows only the holes (Würth terminal blocks) is no longer held because the shape of the
+  maker's pads is not known, or because the drawing stands for a series, when the page prints this part's own row length.
 - Pads built from the maker's recommended land are released only when something compared that land: the drawing's
   printed numbers, or the second read, which is now asked to copy the land drawing too. Before, two reads that agreed
   on the package released it, so a pad centre read at twice its value could go out (code audit of 2026-12-21).
@@ -680,9 +752,13 @@ a minor release may change command-line options and file formats.
 - A three-lead part whose sheet prints a pitch up to 0.08 mm off the standard land's (Diodes' SOT-23, 1.83 mm for
   1.90 mm) is no longer held as another package.
 - A maker's land that prints its outer span and the gap between the pads, and not the pad length, gives the pad length.
+- A pin table with a column for each package is read by its ruled lines when one of its rows runs together in the PDF's
+  text (24LC256). The text alone gave the pins no common column, and the part waited for a person.
 - A crystal's datasheet names its series (ABM8), never one frequency (ABM8-16.000MHZ-B2-T): that no longer reads as a
   datasheet that doesn't mention the part, when the series heads the sheet's first page. A sheet that names it further on is
   another crystal's (ABM8G's says "low cost version of ABM8 crystal").
+- A note under a pinout drawing that names a package with fewer leads ("not connected in the DFN5 package" under ST's
+  8-pin drawing) no longer counts as the drawing's own package, which held the M24C02 in SO-8.
 - With your assistant as the reader, a part that needs only its symbol from the datasheet is released when the pinout
   drawing agrees with it, as a part that needs both already was. The agreement was thrown away before.
 - A single logic gate whose KiCad symbol leaves the gate's pins without names (only VCC and GND named) can be confirmed by the maker's
@@ -722,6 +798,8 @@ a minor release may change command-line options and file formats.
   the second read of the datasheet found no names either.
 - Windows: a key or sign-in stored in the same moment the setup page read the key file could fail to be stored, or be
   taken as missing. Both now try again.
+- Windows: the file with the key to a running ecadlib page goes when that page ends, also when the Altium menu reads it in
+  the same moment (it stayed behind).
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
   (the file with its key was gone before the old server was). The key now stays in place through the move.
 - A KiCad symbol matched by its name and a suffix no longer brings its sister part's footprint: when the datasheet's

@@ -3,7 +3,7 @@
 **1 part matches, 1 differs.** 1 not compared.
 
 Parts whose KiCad and Altium files differ are held until they match.
-**Next:** fill the library again so both are written from the same source; report it if they still differ.
+**Next:** build each one again (`ecadlib librarian BOM --refresh PART`), approve what changed; report it if the two still differ.
 
 ## Differ (1)
 

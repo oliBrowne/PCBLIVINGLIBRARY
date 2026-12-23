@@ -22,7 +22,7 @@ line: "<file> was made by ecadlib X.Y (<kind> schema N; this ecadlib 0.3.0 reads
 
 To change a format: bump KINDS[kind].current and add MIGRATIONS[(kind, old)] = function(folder, files) -> {path: new
 text}; a test that opens a fixture from before the change (tests/fixtures/upgrade/) proves it."""
-import argparse, datetime, json, os, shutil, sys, time
+import argparse, datetime, json, os, re, shutil, sys, time
 from pathlib import Path
 
 from . import __version__
@@ -381,6 +381,39 @@ def _key_version(f):
     return _ver(d.get("schema_version", 1)), str(d.get("ecadlib") or "")
 
 
+# the folders of a workspace that ecadlib writes in by itself, and all of its names there (other things may lie beside them)
+FOLDERS = "reports|librarian|altium|altium365|altium_models|altium_menu|kicad|packages|exports|footprints|upkeep|agent|http_cache"
+OURS = re.compile(rf"(?i){FOLDERS}|uploads|confirm|altium.*|triage.*|\.ecadlib.*|ecadlib[._].*")
+
+
+class LinkOut(ValueError):
+    plain_error = True
+    hint = ("if somebody gave you this project, delete the link (or the whole workspace folder: ecadlib makes a new one); if "
+            "the link is your own, put the real folder here and the link there")
+
+
+def entries(d):
+    try:
+        with os.scandir(d) as it:
+            return list(it)
+    except OSError:
+        return []
+
+
+def guard_links(root):
+    """LinkOut when one of ecadlib's files or folders in the workspace (or library) `root` is a link that leads out of it.
+    ecadlib makes no links, and a workspace that came with somebody's project may hold one to any file of this computer."""
+    root = os.path.realpath(root)
+    todo = [e for e in entries(root) if OURS.fullmatch(e.name)]
+    while todo:
+        e = todo.pop()                              # (a Windows junction is left alone: no zip file and no git brings one)
+        if not e.is_symlink():
+            todo += entries(e.path) if e.is_dir() and not getattr(e, "is_junction", bool)() else []
+        elif not Path(to := os.path.realpath(e.path)).is_relative_to(root):
+            raise LinkOut(f"{e.path} is a link to {to}, outside {root}: ecadlib would read or write over what is there, so "
+                          "nothing was opened")
+
+
 _CHECKED = {}
 
 
@@ -388,6 +421,7 @@ def guard_tree(root):
     """Read-only check of a whole workspace (once per process per folder): raise SchemaTooNew when anything in it was
     written by a newer ecadlib. Used where a workspace is opened (the web UI / MCP Workspace)."""
     root = Path(root).resolve()
+    guard_links(root)
     if root in _CHECKED:
         return
     for r in scan(root, max_depth=4):

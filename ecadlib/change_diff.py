@@ -9,15 +9,17 @@ Classes, most severe first (default policy in brackets, see change_gate.POLICY):
                   or what follows it (100nF 50V -> 100nF 6.3V); a second MPN / manufacturer field names another part;
                   a rating field (Voltage, Tolerance, Power, Current, Dielectric ...) states another quantity;
                   an MPN / manufacturer parameter edited inside the .SchLib symbol itself                       [hold]
-  electrical      a pin's name (as a signal) or type changed, pins swapped names, a pin or pad added or removed,
+  electrical      a pin's name (as a signal) or type changed, pins swapped names, two pins of a two-pin or drawn
+                  symbol (a diode, a capacitor with a plus sign, a transistor) changed places, a pin or pad added or removed,
                   pads renumbered, a pin lost its pad, a pin became hidden, its hidden net, it moved to another unit,
                   the number of units, alternate pin functions; for every copy of a pin number; pins that now share
                   a pin end (they connect), pins of other names or types that no longer share one; footprint
                   copper besides the pads on any copper layer (track, arc, fill, region, text, via, copper zone):
                   it can join two pads                                                                          [hold]
   geometry-major  a pad moved, rotated, changed side, drill, copper offset, copper layers or paste / mask on-off
-                  (also all paste windows over a pad gone); a pad size changed beyond SIZE_MINOR; pad shape changed
-                  (other than square <-> rounded corners); custom pad copper shape; zone connection; keep-outs;
+                  (its own paste opening and the windows over it are one: PASTE_KEEP); a pad size changed beyond
+                  SIZE_MINOR; pad shape changed (other than square <-> rounded corners); copper round an unplated hole
+                  added or gone; custom pad copper shape; zone connection; keep-outs;
                   Edge.Cuts; KiCad assembly flags (exclude_from_bom, dnp ...); the footprint changed
                   to another land pattern; the 3D model's origin or rotation moved                              [hold]
   geometry-minor  pad size within SIZE_MINOR, corner rounding, paste / mask margins and windows, courtyard, inner-layer
@@ -37,7 +39,7 @@ pad-size band that counts as minor (max(50 um, 10 % of that side), the 50 um flo
 pitch to its nearest neighbour: a fine-pitch gap is too small for it), and a size change in the band that leaves less
 than GAP_KEEP (80 %) of the copper gap to any other pad, an exposed pad's gap to its leads too, or closes it, is major;
 3D origin within TOL["model"] (10 um)."""
-import json, re
+import json, math, re
 from collections import Counter
 
 from . import parity as PA
@@ -412,6 +414,14 @@ def _symbol(o, n, out):
         if a.get("shape") != b.get("shape"):
             art.append(c)
     _stacked(so, sn, out)
+    for ring in _traded(pairs, so, len(po) == len(pn) == 2):
+        named = [f"{x} ({po[x]['raw']})" if _own_name(x, po[x]) else x for x in ring]
+        _chg(out, "electrical", "symbol", "pin ends", None, ring,
+             f"pins {', '.join(named[:-1])} and {named[-1]} changed places: the drawing and the wires of placed schematics now meet "
+             + ("the other pin" if len(ring) == 2 else "another pin"))
+        # kicad_export.released_differs: another drawing (or a box, each name beside its pin) is right in itself; the
+        out[-1]["drawing"] = _boxed(so) or so.get("art") != sn.get("art")      # same one with the pins moved is not
+        ends = [e for e in ends if e not in ring]
     ends = list(dict.fromkeys(ends))
     moved, art = [c for c in dict.fromkeys(moved) if c not in ends], list(dict.fromkeys(art))
     if ends:
@@ -434,6 +444,73 @@ def _symbol(o, n, out):
              f"symbol display modes (body styles) {so.get('modes', 1)} -> {sn.get('modes', 1)}")
         out[-1]["least"] = "warn"
     _new_views(po, pn, out)
+
+
+def _boxed(so):
+    """A symbol drawn as a plain box, not as what the part does."""
+    return all(g[0] in ("rectangle", "round_rect", "text", "text_box", "text_frame", "label") for g in so.get("art") or ())
+
+
+def _own_name(c, x):
+    """What pin c's name says besides its number."""
+    return "" if x["name"] == c else x["name"]
+
+
+def _traded(pairs, so, two):
+    """[[pin, pin, ...]] that took each other's places where the drawing says which is which: a diode or a capacitor with a
+    plus sign now stands the other way round, a transistor's emitter is its collector, its three pins moved round, and the wires of
+    placed schematics meet another pin. Looked for in a two-pin symbol (each pin ends on the other's side now) and in a drawn one
+    (each ends where another did). In a box of more pins every name stands beside its pin, so a new order is a new layout (pin end
+    moved). Pins nobody can tell apart (a resistor: no name but the number, a drawing that is the same turned round) do not count."""
+    key = lambda x: (x.get("unit") or 0, x.get("style") or 1, *x["end"])
+    ok = [(c, a, b) for c, a, b, _ in pairs if a.get("end") and b.get("end") and a["name"] == b["name"]]
+    if two and len(ok) == 2 and key(ok[0][1])[:2] == key(ok[1][1])[:2]:
+        (c, a, b), (d, p, q) = ok
+        turned = sum((p["end"][k] - a["end"][k]) * (q["end"][k] - b["end"][k]) for k in (0, 1)) < 0
+        return [[c, d]] if turned and _told(so, [(c, a), (d, p)]) else []
+    if _boxed(so):
+        return []
+    took = {}                                  # a place -> the places its pins stand in now
+    for _, a, b in ok:
+        took.setdefault(key(a), set()).add(key(b))
+
+    def onward(at):
+        seen, todo = set(), [at]
+        while todo:
+            new = took.get(todo.pop(), set()) - seen
+            seen |= new
+            todo += new
+        return seen
+    rings = {}                                 # places whose pins go round among them -> those pins
+    for c, a, b in ok:
+        if key(a) != key(b) and key(a) in onward(key(b)):
+            rings.setdefault(frozenset(x for x in onward(key(a)) if key(a) in onward(x)), []).append((c, a))
+    return [sorted(dict.fromkeys(c for c, _ in ring), key=_natkey) for ring in rings.values()
+            if _told(so, ring, [(c, a, b) for c, a, b in ok if key(a)[:2] == key(ring[0][1])[:2]])]
+
+
+def _told(so, ring, pins=()):
+    """The pins [(number, pin)] can be told apart: by their names or, when they have none, by the drawing (pins: all that must have
+    gone along, for the whole symbol turned round to be the same part)."""
+    names, (_, a), (_, b) = {_own_name(c, x) for c, x in ring}, ring[0], ring[-1]
+    art = [g for g in so.get("art") or () if g[1] in (0, -1, None, a.get("unit") or 0)]
+    return len(names) > 1 or names == {""} and not _same_turned(art, a["end"], b["end"], pins)
+
+
+def _same_turned(art, a, b, pins=()):
+    """The drawing is the same with the ends a and b in each other's place: turned half round, or mirrored."""
+    mx, my, size = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, math.hypot(b[0] - a[0], b[1] - a[1]) or 1
+    ux, uy = (b[0] - a[0]) / size, (b[1] - a[1]) / size
+
+    def shapes(along, across, which=1):
+        got = []
+        for kind, unit, style, pts, *rest in [*art, *(("pin", 0, 0, [p[which]["end"]], p[0]) for p in pins)]:
+            q = [(round(along * ((x - mx) * ux + (y - my) * uy) / 0.03), round(across * ((y - my) * ux - (x - mx) * uy) / 0.03)) for x, y in pts]
+            if kind in ("rectangle", "round_rect") and q:
+                q = [tuple(map(min, zip(*q))), tuple(map(max, zip(*q)))]
+            got.append(repr((kind, unit, style, sorted(set(q)), rest)))      # (a closed line names its first point twice)
+        return sorted(got)
+    return shapes(1, 1, 2) in (shapes(-1, -1), shapes(-1, 1))
 
 
 def _new_views(po, pn, out):
@@ -615,7 +692,7 @@ def _pos_key(p):
 
 
 def _shape_key(p):
-    return (p["w"], p["h"], p["rot"], p["shape"], p["side"], tuple(p["drill"] or ()))
+    return repr((p["w"], p["h"], p["rot"], p["shape"], p["side"], tuple(p["drill"] or ())))     # (text: a hole has no size, None)
 
 
 def _renumbered(po, pn):
@@ -653,7 +730,7 @@ GAP_KEEP = 0.80          # a pad size change that leaves less than this share of
 def _copper_box(p):
     """A pad's copper as an axis-aligned box (x0, y0, x1, y1), or None (no copper, no size). A pad turned by an angle
     that is no quarter turn takes the box around it (more copper: the gap it gives is never too wide)."""
-    if p.get("side") == "NPTH" or p.get("w") is None or p.get("h") is None:
+    if p.get("w") is None or p.get("h") is None:
         return None
     import math
     w, h, r = p["w"], p["h"], math.radians(p.get("rot") or 0.0)
@@ -675,7 +752,7 @@ def _box_gap(a, b):
 
 def _share_copper(p, q):
     sides = {p.get("side"), q.get("side")}
-    return "NPTH" not in sides and (len(sides) == 1 or not sides <= {"F", "B"})
+    return len(sides) == 1 or not sides <= {"F", "B"}
 
 
 def _gap_cut(a, b, peers):
@@ -721,9 +798,11 @@ def _pad(a, b, out, origin=None, pads=None, peers=None):
     if any(abs(p - q) > TOL["noise"] for p, q in zip(a["offset"], b["offset"])):
         _chg(out, "geometry-major", "footprint", what, a["offset"], b["offset"],
              f"{what} copper offset from the hole {_f(a['offset'])} -> {_f(b['offset'])} mm")
-    if a["side"] == "NPTH" and b["side"] == "NPTH":
-        return
     sa, sb = a["shape"], b["shape"]
+    if "hole" in (sa, sb):                    # an unplated hole without copper has no size of its own
+        if sa != sb:
+            _chg(out, "geometry-major", "footprint", what, sa, sb, f"{what} {'lost the' if sb == 'hole' else 'has'} copper round its hole")
+        return
     rounding = {sa, sb} <= {"rect", "roundrect"}
     if sa != sb:
         _chg(out, "geometry-minor" if rounding else "geometry-major", "footprint", what, sa, sb, f"{what} shape {sa} -> {sb}")
@@ -741,14 +820,19 @@ def _pad(a, b, out, origin=None, pads=None, peers=None):
         gap = (f" (the copper gap to pad {cut[0]['num'] or '(unnumbered)'} {_f(round(cut[1], 4))} -> "
                f"{_f(round(cut[2], 4))} mm)" if cut else "")
         _chg(out, "geometry-minor" if minor and not cut else "geometry-major", "footprint", what, [a["w"], a["h"]],
-             [b["w"], b["h"]], f"{what} size {_f(a['w'])} x {_f(a['h'])} -> {_f(b['w'])} x {_f(b['h'])} mm{gap}")
-    for k, label in (("paste", "solder paste"), ("mask", "solder mask opening")):
-        if a.get(k) is not None and b.get(k) is not None and bool(a[k]) != bool(b[k]):
-            _chg(out, "geometry-major", "footprint", what, a[k], b[k], f"{what} {'has' if b[k] else 'lost'} its {label}")
+             [b["w"], b["h"]], f"{what} size {_outer(a)} -> {_outer(b)} mm{gap}")
+    if a.get("mask") is not None and b.get("mask") is not None and bool(a["mask"]) != bool(b["mask"]):
+        _chg(out, "geometry-major", "footprint", what, a["mask"], b["mask"], f"{what} {'has' if b['mask'] else 'lost'} its solder mask opening")
     for k, label in (("paste_margin", "paste margin"), ("mask_margin", "mask margin")):
         if _ne(a.get(k) or 0.0, b.get(k) or 0.0, TOL["noise"]):
             _chg(out, "geometry-minor", "footprint", what, a.get(k), b.get(k), f"{what} {label} {_f(a.get(k))} -> {_f(b.get(k))} mm")
     _pad_more(a, b, out, what)
+
+
+def _outer(p):
+    """A pad's size; of one with a shape of its own the box round that shape: its w x h is only the anchor inside."""
+    x0, y0, x1, y1 = p.get("outline") or (0, 0, p["w"], p["h"])
+    return f"{_f(x1 - x0)} x {_f(y1 - y0)}"
 
 
 def _pad_more(a, b, out, what):
@@ -825,13 +909,34 @@ def _box(p):
     return ((p["x"] or 0) - hw, (p["y"] or 0) - hh, (p["x"] or 0) + hw, (p["y"] or 0) + hh)
 
 
-def _pasted(p, windows):
-    """A surface pad gets solder paste: its own, or a paste window over it (an exposed pad's split paste)."""
-    if p.get("paste"):
-        return True
-    b = _box(p)
-    return bool(b) and any(w == "paste" and box and box[0] < b[2] and box[2] > b[0] and box[1] < b[3] and box[3] > b[1]
-                           for w, box in windows or [])
+PASTE_KEEP = 0.63        # the share of its solder paste a pad must keep: a paste ratio down by 0.1 (_pad_settings) leaves 0.8 x 0.8
+
+
+def _paste_area(p, windows):
+    """The solder paste a surface pad gets, in mm2: its own opening, or the paste windows over it (an exposed pad's split
+    paste, a paste ratio)."""
+    b, m = _box(p), p.get("paste_margin") or 0.0
+    if b and p.get("paste"):
+        windows = [("paste", b := (b[0] - m, b[1] - m, b[2] + m, b[3] + m))]
+    return sum(max(0.0, min(b[2], x[2]) - max(b[0], x[0])) * max(0.0, min(b[3], x[3]) - max(b[1], x[1]))
+               for x in {tuple(x) for w, x in windows or [] if w == "paste" and x}) if b else 0.0
+
+
+def _paste(a, b, wa, wb, out):
+    """A pad's paste taken away, given, or changed from its own opening to windows and back. (Another margin of its own opening,
+    and other windows, are said by themselves.)"""
+    if a["side"] not in ("F", "B") or b["side"] not in ("F", "B") or a.get("paste") and b.get("paste"):
+        return
+    what, u, v = f"pad {a['num'] or '(unnumbered)'}", _paste_area(a, wa), _paste_area(b, wb)
+    if u and not v:
+        text = f"{what} lost its solder paste" if a.get("paste") else f"{what} has no solder paste now (its paste windows were removed)"
+    elif v and not u and b.get("paste"):
+        text = f"{what} has its solder paste"
+    elif u and bool(a.get("paste")) != bool(b.get("paste")) and min(u, v) < PASTE_KEEP * max(u, v):
+        text = f"{what} gets {100 * v / u:.0f} % of the solder paste it had"
+    else:
+        return
+    _chg(out, "geometry-major", "footprint", what, a.get("paste"), b.get("paste"), text)
 
 
 def _footprint(o, n, out):
@@ -863,10 +968,7 @@ def _footprint(o, n, out):
             origin = None
         for a, b in pairs:
             _pad(a, b, sub, origin, po, pairs)
-            if a["side"] in ("F", "B") and b["side"] in ("F", "B") and not a.get("paste") and not b.get("paste") and \
-                    _pasted(a, fo.get("windows")) and not _pasted(b, fn.get("windows")):
-                _chg(sub, "geometry-major", "footprint", f"pad {a['num'] or '(unnumbered)'}", True, False,
-                     f"pad {a['num'] or '(unnumbered)'} has no solder paste now (its paste windows were removed)")
+            _paste(a, b, fo.get("windows"), fn.get("windows"), sub)
     if fo.get("windows") != fn.get("windows"):
         _chg(sub, "geometry-minor", "footprint", "windows", len(fo.get("windows") or []), len(fn.get("windows") or []),
              f"paste / mask windows changed ({len(fo.get('windows') or [])} -> {len(fn.get('windows') or [])})")

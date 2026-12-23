@@ -212,7 +212,7 @@ def test_kicad_export_leaves_out_a_part_whose_footprint_name_another_footprint_h
                       "symbol": {"ref": name, "file": f"{name}/SchLib/{name}.SchLib"},
                       "footprint": {"ref": "MYFP", "file": f"{name}/PcbLib/MYFP.PcbLib", "kicad_mod": f"{name}/KiCad/MYFP.kicad_mod"},
                       "status": "ready", "source": {"symbol": "standard:generic", "footprint": "standard:generic"},
-                      "verify": [], "hold_reasons": []})
+                      "verify": [], "hold_reasons": [], "librarian": {}})
     RC.apply(items, d)
     (d / "plan.json").write_text(json.dumps(items))
     err = io.StringIO()

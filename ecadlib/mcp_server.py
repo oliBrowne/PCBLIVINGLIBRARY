@@ -238,8 +238,8 @@ TOOLS = [
                                     "status": {"type": "string", "description": "only parts with this status (ready, held, "
                                                                                  "awaiting_approval)"}}}},
     {"name": "altium365_plan",
-     "description": "Plan an Altium 365 release for a BOM: one managed component per part, ready when its .SchLib and "
-                    ".PcbLib exist. Sends nothing. Long plans come in pages (offset / limit).",
+     "description": "Plan an Altium 365 release for a BOM: one managed component per part of the librarian's plan, "
+                    "ready when it passed the release check. Sends nothing. Long plans come in pages (offset / limit).",
      "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}}}},
     {"name": "altium365_push",
      "description": "Release a BOM's ready parts into an Altium 365 workspace and update parameters of parts already "
@@ -375,7 +375,7 @@ TOOLS = [
                     "it to the user before ai_read. With no key, or to pay nothing, use assistant_reads instead.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},
-                                    "looks": {"type": "boolean", "description": "also compare KiCad's own footprints with the maker's "
+                                    "looks": {"type": "boolean", "description": "also compare library footprints (KiCad's, standard packages) with the maker's "
                                               "drawing (paid; default: the user's setting)"},
                                     "parts": {"type": "array", "items": {"type": "string"}, "description": "only these parts"}}}},
     {"name": "ai_read",
@@ -386,7 +386,7 @@ TOOLS = [
                     "user's own cap the call asks them on the ecadlib page. May come back as a job.",
      "inputSchema": {"type": "object", "required": ["bom", "approved_usd"],
                      "properties": {"bom": {"type": "string"},
-                                    "looks": {"type": "boolean", "description": "also compare KiCad's own footprints with the maker's "
+                                    "looks": {"type": "boolean", "description": "also compare library footprints (KiCad's, standard packages) with the maker's "
                                               "drawing (paid; default: the user's setting), as in the quote"},
                                     "approved_usd": {"type": "number", "description": "USD the user approved"},
                                     "over_limit_ok": {"type": "boolean", "description": "the user agreed to go over their limit"},
@@ -1522,6 +1522,7 @@ def _check_url(k, url):
     service only this computer sees (127.0.0.1, the LAN, cloud metadata). Only https to public addresses."""
     import ipaddress, socket
     from urllib.parse import urlsplit
+    from .datasheet import unsafe_download
     try:
         u = urlsplit(url)
         scheme, host, port = u.scheme.lower(), u.hostname, u.port
@@ -1535,7 +1536,7 @@ def _check_url(k, url):
         raise ValueError(f"{k}: {host} could not be resolved")
     for a in addrs:
         ip = ipaddress.ip_address(a.split("%")[0])
-        if not ip.is_global or ip.is_multicast:
+        if (not ip.is_global or ip.is_multicast) and unsafe_download(url, True):   # (None: a company proxy's address)
             raise ValueError(f"{k}: {host} is a local or private address; this server only fetches public https links")
 
 

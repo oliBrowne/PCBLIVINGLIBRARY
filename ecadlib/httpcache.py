@@ -10,6 +10,8 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import requests
 
+from . import keyhosts as KH
+
 UA = "ecad-librarian-prototype/0.1 (+https://github.com/; contact: maintainers)"
 
 
@@ -30,6 +32,7 @@ SECRET_Q = re.compile(r"(api[_-]?key|key|token|secret|password|signature|sig|cli
 
 
 VARY_H = re.compile(r"locale|currency|language", re.I)
+SECRET_H = re.compile(r"auth|token|key|secret|client-id|cookie", re.I)        # a header with a key or a sign-in in it
 
 
 _ERRORS = re.compile(r'"[eE]rrors"\s*:\s*[\[{"]')
@@ -212,7 +215,10 @@ class CachedHTTP:
         try:
             from .term import waiting, source_name               # a slow source says so on the terminal
             with waiting(source_name(host)):
-                r = self.s.request(method, url, data=body, headers=headers, timeout=timeout or self.timeout)
+                kw = dict(data=body, headers=headers, timeout=timeout or self.timeout)
+                secret = (not cache or any(SECRET_H.search(k) for k in headers or ())         # (cache=False: in the body)
+                          or any(CRED_Q.fullmatch(k) for k, _ in parse_qsl(urlparse(url).query)))   # (Mouser's ?apiKey=)
+                r = KH.send(self.s.request, method, url, **kw) if secret else self.s.request(method, url, **kw)
         except requests.RequestException as e:
             m = re.search(r"Tunnel connection failed: ([^'\")]+)", str(e))
             text = re.sub(r"([?&])([^=&\s'\"]+)=([^&\s'\")]*)",          # the URL in the message: no ?apiKey= value
@@ -225,7 +231,7 @@ class CachedHTTP:
             tmp = f.with_name(f"{f.stem}.{os.getpid()}.{threading.get_ident()}.tmp")   # own temp file per writer: two
             tmp.write_text(json.dumps({"url": redact(url), "status": r.status_code, "text": r.text}), encoding="utf-8")
             os.replace(tmp, f)                                                       # threads fetching one URL never share one
-        return Response(r.status_code, r.text, error=None if r.ok or r.status_code == 404
+        return Response(r.status_code, r.text, error=(secret and KH.redirected(r) or None) if r.ok or r.status_code == 404
                         else f"HTTP {r.status_code}", headers=dict(getattr(r, "headers", None) or {}))
 
     def get(self, url, **kw):

@@ -41,6 +41,8 @@ required fields and patterns written out below."""
 import argparse, datetime, hashlib, io, json, re, shutil, sys, tempfile, zipfile
 from pathlib import Path
 
+from .cliutil import shell_word
+
 SCHEMA_URL = "https://go.kicad.org/pcm/schemas/v1"
 PKG_DIRS = ("symbols", "footprints", "3dmodels", "plugins", "resources", "colors")     # KiCad's PCM_PACKAGE_DIRECTORIES
 ID_RE = re.compile(r"^[a-zA-Z][-a-zA-Z0-9.]{0,98}[a-zA-Z0-9]$")
@@ -261,7 +263,7 @@ def check_export_folder(src, lib, rep):
     with core.autocrlf) are not an edit, as for kicad-export. Raises ValueError."""
     from .kicad_export import _same
     src = Path(src)
-    how = f"run `ecadlib kicad-export PLAN -o {src}` again (or package the plan.json itself)"
+    how = f"run `ecadlib kicad-export PLAN -o {shell_word(src)}` again (or package the plan.json itself)"
     if not rep or "written" not in rep:
         raise ValueError(f"{src}: no kicad_export.json with the files kicad-export wrote, so nothing can be checked "
                          f"against the released library: {how}; for a KiCad folder ecadlib did not export, pass "
@@ -347,7 +349,7 @@ def _source(src, name, include_held, http, offline, cache, log, unchecked=False,
         if not recs and (name is None or not (src / f"{lib}.kicad_sym").is_file() and not (src / f"{lib}.pretty").is_dir()):
             libs = sorted({p.stem for p in src.glob("*.kicad_sym")} | {p.stem for p in src.glob("*.pretty") if p.is_dir()})
             if not libs:
-                raise FileNotFoundError(f"{src} has no <lib>.kicad_sym or <lib>.pretty: run `ecadlib kicad-export PLAN -o {src}` first")
+                raise FileNotFoundError(f"{src} has no <lib>.kicad_sym or <lib>.pretty: run `ecadlib kicad-export PLAN -o {shell_word(src)}` first")
             if name is not None:                  # never another library than the one named
                 raise FileNotFoundError(f"{src} has no {lib}.kicad_sym or {lib}.pretty (it holds {', '.join(libs)}): "
                                         f"pass --name with one of them")
@@ -462,6 +464,22 @@ def build(src, out, name=None, identifier=None, pkg_version=None, kicad=8, prefi
     finally:
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
+    from .kicad_export import kept_parts
+    still_in = kept_parts(xrep or {})          # held now: the package carries what the last one shipped, and says so
+    for p in still_in:
+        (warn or log)(f"  note: {p['name']}: held ({'; '.join(p['why'])}); the version released before stays in the package "
+                      + (f"(to take it out, delete {exp} and build again)" if Path(src).is_file() else
+                         f"(to take it out, delete {lib}.kicad_sym in {src} and export again)"))
+    kept = {p["name"] for p in still_in}
+    stays = [s for s in (xrep or {}).get("skipped") or [] if isinstance(s, dict) and s.get("part") not in kept]
+    if stays:                                  # held or waiting for sign-off: named by every way out, with the next step
+        from . import held_out as HO
+        plan = src if Path(src).is_file() else (xrep or {}).get("plan") or "PLAN"
+        said = (", ".join(str(s.get("part")) for s in stays[:8]) + (" ..." if stays[8:] else "") + "; next: "
+                + ", ".join(f"`{cmd}`" for cmd, _ in HO.next_steps(plan, [HO.status_of(s) for s in stays])))
+        if not any(b"(symbol " in v if k.endswith(".kicad_sym") else k.endswith(".kicad_mod") for k, v in files.items()):
+            raise ValueError(f"{src}: nothing to package, no part in it is released yet: {said}")
+        (warn or log)(f"  note: left out, not released yet: {said}")
     kicad_content = bool(xrep.get("kicad_content")) if xrep is not None else \
         any(KICAD_MARK in v for k, v in files.items() if k.endswith((".kicad_sym", ".kicad_mod", ".txt")))
     if license_ is None:                       # (an unchecked folder: KiCad's credit or notice in its files says it)
@@ -515,7 +533,7 @@ def build(src, out, name=None, identifier=None, pkg_version=None, kicad=8, prefi
            "symbols": sum(1 for k in files if k.endswith(".kicad_sym")),
            "footprints": sum(1 for k in files if k.endswith(".kicad_mod")),
            "models": sum(1 for k in files if k.startswith("3dmodels/")), "checks": how, "problems": problems,
-           "unchecked": unchecked}
+           "unchecked": unchecked, "held_in_library": still_in, "left_out": [s.get("part") for s in stays]}
     if base_url:
         pkg = json.loads(json.dumps(meta))
         pkg["versions"][0].update({"download_url": f"{base_url.rstrip('/')}/{zname}", "download_sha256": rep["sha256"],

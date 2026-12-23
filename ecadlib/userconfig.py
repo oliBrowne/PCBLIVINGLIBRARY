@@ -20,7 +20,7 @@ UI or written anywhere else.
 
 apply_env() puts KiCad's bin folder on PATH when kicad-cli is not found there but a KiCad install is (the
 Windows installer of KiCad does not add it to PATH)."""
-import argparse, base64, getpass, json, os, re, sys, tempfile, threading, time
+import argparse, base64, difflib, getpass, json, os, re, sys, tempfile, threading, time
 from pathlib import Path
 
 from . import fsutil
@@ -221,9 +221,18 @@ def _decode(stored):
 
 
 def check_name(name):
-    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
-        raise ValueError(f"{name!r} is not an environment variable name (letters, digits and _)")
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name):     # (never printed: it may be the key itself)
+        raise ValueError("that is not an environment variable name (letters, digits and _), such as ANTHROPIC_API_KEY")
     return name
+
+
+def typed_key(name, value):
+    """A key a person typed or pasted, without the blanks around it. One inside it (export NAME=sk-..., a sentence) is
+    refused; the value is never printed."""
+    value = (value or "").strip()
+    if any(c.isspace() for c in value) and not name.upper().endswith("PASSWORD"):
+        raise ValueError("that does not look like an API key (it has a space in it, or more than one line): copy the key alone")
+    return value
 
 
 def stored_names(environ=None):
@@ -341,12 +350,24 @@ def apply_env(environ=None, config_environ=None):
 
 # ------------------------------------------------------------------ how to run ecadlib from another program
 def self_command():
-    """The command line that runs this ecadlib: the bundled ecadlib.exe in the Windows app, else this Python."""
+    """The command line that runs this ecadlib: the bundled ecadlib.exe in the Windows app, else this Python. Whoever
+    starts it picks the folder, which can be a project somebody sent, and plain `python -m ecadlib` imports that
+    folder's json.py (audit 2026-12-21, SEC-14). -P leaves the current folder off Python's path; Python 3.10 has no -P
+    and gets ecadlib's own folder instead of -m (__main__.py), which leaves it off too."""
     if getattr(sys, "frozen", False):
         exe = Path(sys.executable)
         cli = exe.with_name("ecadlib.exe" if os.name == "nt" else "ecadlib")
         return [str(cli if cli.is_file() else exe)]
-    return [sys.executable, "-m", "ecadlib"]
+    if sys.version_info >= (3, 11):
+        return [sys.executable, "-P", "-m", "ecadlib"]
+    return [sys.executable, str(Path(__file__).resolve().parent)]
+
+
+def child_pythonpath(environ=None):
+    """PYTHONPATH for a Python that ecadlib starts ("" for none): only the entries that start at a root. An empty one (a
+    stray ':' in a shell profile) or a relative one is the folder that Python is started in, -P or not (SEC-14)."""
+    v = (os.environ if environ is None else environ).get("PYTHONPATH") or ""
+    return os.pathsep.join(p for p in v.split(os.pathsep) if os.path.isabs(p) or p.startswith(("/", "\\")))
 
 
 def key_hint(name):
@@ -366,12 +387,62 @@ def _stdin_piped():
     return stat.S_ISFIFO(mode) or stat.S_ISREG(mode) or stat.S_ISCHR(mode) and not sys.stdin.isatty()
 
 
+class _Parser(argparse.ArgumentParser):
+    """argparse's errors without the words that were typed: one of them may be the key itself (audit U12)."""
+
+    def error(self, message):
+        if message.startswith("unrecognized arguments"):
+            message = ("more was typed than the command takes. A key is never given on the command line (the shell keeps "
+                       "what is typed there): run `ecadlib keys set NAME` and paste it when asked. Nothing was stored")
+        elif "ignored explicit argument" in message:      # --stdin=sk-...
+            message = "--stdin takes no value: pipe the key in. Nothing was stored"
+        elif "invalid choice" in message:
+            message = "the commands are list, set, remove, allow and check"
+        super().error(message)
+
+
+def known_name(name):
+    """(ecadlib uses a key of this name, the known name it is nearest to or ""): the services' (keyhosts.HOMES), the part
+    lookups', and the names this user stored or allowed, or this workspace's ecadlib.toml names, before."""
+    from . import keyhosts as KH, lookup_keys as LK
+    names = set(KH.HOMES) | LK.NAMES | {"SNAPMAGIC_API_TOKEN", "SAMACSYS_USERNAME", "SAMACSYS_PASSWORD"}
+    own, allowed = set(stored_names()), load_settings().get(KH.SETTING)
+    own |= set(allowed) if isinstance(allowed, dict) else set()
+    try:
+        from . import firstrun as FR, rules as RU
+        own |= set(re.findall(r"""'api_key_env': '(\w+)'""", str(RU.load(None, start=FR.out_workspace(".") or "."))))
+    except (ValueError, OSError):
+        pass
+    if name in names | own:
+        return True, ""
+    up = name.upper()
+    near = [n for n in sorted(names) if len(up) >= 4 and n.startswith(up)] or difflib.get_close_matches(up, names, 1, 0.75)
+    return False, near[0] if near else ""
+
+
+def _ask_name(name, confirm):
+    """The name to store a key under when ecadlib does not know the one typed, or None (said why)."""
+    known, near = known_name(name)
+    if known:
+        return name
+    own = "For a name of your own (a gateway, your own server) add --own-name. Nothing was stored"
+    if not near:
+        raise ValueError("ecadlib uses no key of that name (`ecadlib keys set -h`). " + own)
+    if confirm is None and sys.stdin and sys.stdin.isatty() and sys.stdout and sys.stdout.isatty():
+        confirm = input
+    if confirm and str(confirm(f"ecadlib uses no key of that name. Did you mean {near}? [Y/n] ") or "y").strip().lower() in ("y", "yes"):
+        return near
+    raise ValueError(f"ecadlib uses no key of that name; did you mean {near}? " + own)
+
+
 def main(argv=None, inp=None, out=print, http=None, confirm=None):
-    ap = argparse.ArgumentParser(prog="ecadlib keys", description="API keys stored for this user (names only are shown)")
+    ap = _Parser(prog="ecadlib keys", description="API keys stored for this user (names only are shown)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list", help="stored keys (names only)")
     s = sub.add_parser("set", help="store a key (asked for, hidden); ecadlib uses it before any environment variable")
-    s.add_argument("name", help="the variable name, e.g. ANTHROPIC_API_KEY")
+    s.add_argument("name", help="the variable name, e.g. ANTHROPIC_API_KEY, OPENAI_API_KEY, MOUSER_API_KEY")
+    s.add_argument("--own-name", action="store_true", help="store it under a name ecadlib does not know (the key of a "
+                                                           "gateway or a server of your own)")
     s.add_argument("--stdin", action="store_true", help="read the value from standard input (scripts)")
     r = sub.add_parser("remove", help="forget a stored key")
     r.add_argument("name")
@@ -389,7 +460,7 @@ def main(argv=None, inp=None, out=print, http=None, confirm=None):
             return LK.main(a.lookup, out=out, http=http)
         if a.cmd == "allow":
             return _allow(a, out, confirm)
-        return _keys(a, inp, out)
+        return _keys(a, inp, out, confirm)
     except (ValueError, EOFError) as e:          # an empty key, a bad name, no input: the user's to fix, not a bug
         print(f"ecadlib keys {a.cmd}: {str(e) or 'no input (nothing was typed)'}", file=sys.stderr)
         if a.cmd == "set" and (not str(e) or "is empty" in str(e)):   # nothing came in: say how to give it
@@ -405,9 +476,12 @@ def _allow(a, out, confirm=None):
     shell cannot give it (they have $ECADLIB_KEY_HOSTS, which is theirs to set and shows in the script)."""
     from . import keyhosts as KH
     check_name(a.name)
+    # a word that neither looks like a variable's name nor is known as one may be the key itself: never printed
+    if not (re.fullmatch(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+", a.name) or known_name(a.name)[0] or a.name in os.environ):
+        raise ValueError("ecadlib knows no key of that name; store it first: ecadlib keys set NAME --own-name")
     host = KH.host_of(a.host)
     if not host:
-        raise ValueError(f"{a.host!r} is not a host name (give it as gateway.example.com, or the server's URL)")
+        raise ValueError("that is not a host name (give it as gateway.example.com, or the server's URL)")
     if a.remove:
         gone = KH.forget(a.name, host)
         out(f"{a.name} is no longer sent to {host}" if gone else f"{a.name} was not allowed for {host}")
@@ -432,7 +506,7 @@ def _allow(a, out, confirm=None):
     return 0
 
 
-def _keys(a, inp, out):
+def _keys(a, inp, out, confirm=None):
     if a.cmd == "list":
         names = stored_names()
         out(f"stored in {config_dir() / KEYS}" + (" (encrypted for this Windows account)" if os.name == "nt" else ""))
@@ -454,6 +528,7 @@ def _keys(a, inp, out):
         return 0
     if a.cmd == "set":
         check_name(a.name)
+        a.name = a.name if a.own_name else _ask_name(a.name, confirm)
         if inp is None and sys.stdin is None:              # pythonw: nothing to read from
             raise EOFError()
         if a.stdin:
@@ -463,16 +538,25 @@ def _keys(a, inp, out):
             value = sys.stdin.readline()                                # "input may be echoed" warning
         else:
             value = (inp or getpass.getpass)(f"{a.name} (input hidden): ")
-        set_key(a.name, value)
+        set_key(a.name, typed_key(a.name, value))
         out(f"stored {a.name} for this user; every ecadlib command uses it from now on (only ecadlib reads it)")
         from . import keyhosts as KH
+        from .doctor import AI_KEYS
+        if a.name in AI_KEYS:                         # the workspace says "no AI": the key alone changes nothing
+            from . import firstrun as FR, rules as RU
+            try:
+                off = FR.reads_off(RU.load(None, start=FR.out_workspace(".") or "."))
+            except (RU.RulesError, OSError):
+                off = ""
+            if off:
+                out(f"it is not used yet: {off}")
         if a.name not in KH.HOMES:                    # a name of your own: where it may go (review 2026-11-23, 2.2)
             out(f"for a server of your own (a gateway, a self-hosted GitLab), allow it once: ecadlib keys allow {a.name} HOST")
         return 0
     if remove_key(a.name):
         out(f"removed {a.name}")
         return 0
-    out(f"{a.name} was not stored")
+    out("no key of that name is stored (`ecadlib keys list` shows the names)")      # (never the word typed)
     return 1
 
 

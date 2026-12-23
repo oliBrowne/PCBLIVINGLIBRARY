@@ -117,13 +117,16 @@ def assistant_bom(path, root=None):
     workspace's own folders, uploads/ apart, is a table ecadlib wrote there (altium/<name>/ecadlib.csv, a plan folder's
     triage.csv): what an assistant put into it by other tools is no person's choice (review 2026-12-22)."""
     from . import confirm as CF
+    from .migrate import FOLDERS
     try:
         if _bom_mark(path).is_file():
             return not _bom_mark(path).read_text(encoding="utf-8").startswith("a person's")
+        if re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}-assistant", Path(path).resolve().parent.name.casefold()):
+            return True                                # renamed, or saved again as .xlsx, in the folder save_upload made for it
         inside = Path(path).resolve().relative_to(Path(root).resolve()).parts if root and CF.caller() else ()
     except (OSError, ValueError):
         return False
-    return len(inside) > 1 and inside[0] != "uploads"
+    return len(inside) > 1 and bool(re.fullmatch(FOLDERS, inside[0].casefold()))     # (hardware/board.csv is the person's)
 
 
 def vouched_site(url, maker=None):
@@ -974,6 +977,18 @@ def handout(base, rid, pages=None, max_pages=6, text=True, schema=True, pictures
     return out
 
 
+def _drawn_smaller(d, p, png):
+    """The dpi of page p's picture when it is less than the 150 every page is drawn at (pdf_render.MAX_PIXELS), or None."""
+    from . import pdf_render as PR
+    if len(png) < 24 or int.from_bytes(png[16:20], "big") * int.from_bytes(png[20:24], "big") < PR.MAX_PIXELS * 0.99:
+        return None                                       # (its own size in pixels: the PDF is opened for a huge page only)
+    try:
+        dpi = PR.shown_dpi(*PR.page_size((d / "sent.pdf").read_bytes(), p), 150)
+    except Exception:
+        return None
+    return int(dpi) if dpi < 150 else None
+
+
 def _fit(d, out, send):
     """Keep a handout's pictures within PICTURE_BYTES: six dense 150 dpi pages can pass what a client takes in one
     answer (audit 2026-12-07). Page pictures after the first are left out from the end (out["left_out"], added to
@@ -985,6 +1000,8 @@ def _fit(d, out, send):
         if not f.startswith("page-"):
             continue
         p = int(re.match(r"page-(\d+)", f).group(1))
+        if small := _drawn_smaller(d, p, data):          # a page larger than any sheet: said, as one drawn again is
+            out.setdefault("low_dpi", {"page": p, "dpi": small})
         if not keep and len(data) > room and (d / "sent.pdf").is_file():
             try:
                 from . import pdf_render as PR

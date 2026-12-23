@@ -83,7 +83,8 @@ tbody tr:hover td { background: var(--hover); }
 tbody tr:nth-child(2) { animation-delay: .03s; } tbody tr:nth-child(3) { animation-delay: .06s; } tbody tr:nth-child(4) { animation-delay: .09s; }
 tbody tr:nth-child(5) { animation-delay: .12s; } tbody tr:nth-child(6) { animation-delay: .15s; } tbody tr:nth-child(7) { animation-delay: .18s; }
 tbody tr:nth-child(8) { animation-delay: .21s; } tbody tr:nth-child(9) { animation-delay: .24s; } tbody tr:nth-child(n+10) { animation-delay: .27s; }
-td.notes { color: var(--muted); max-width: 340px; overflow-wrap: anywhere; }
+td.notes { color: var(--muted); min-width: 240px; max-width: 340px; overflow-wrap: anywhere; }
+td.refs { min-width: 110px; max-width: 220px; overflow-wrap: anywhere; }
 td code, .mono { font-family: var(--mono); font-size: 12px; }
 .pill { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px 1px 8px; font-size: 11.5px; white-space: nowrap; color: var(--text) !important; }
 .muted { color: var(--muted); }
@@ -363,7 +364,7 @@ details summary { cursor: pointer; color: var(--muted); }
   <section class="card" id="libcard" hidden>
     <div class="row spread">
       <div><h2><span class="stepno">2</span>Fill the library</h2>
-      <p class="muted small" style="margin:2px 0 0">Finds every missing symbol and footprint (official KiCad libraries, then EasyEDA, then the datasheet), converts them to Altium files and checks each part before release. Parts that fail a check are held back from Altium 365 until you look at them.</p></div>
+      <p class="muted small" style="margin:2px 0 0">Finds every missing symbol and footprint (official KiCad libraries, ecadlib's standard packages, the datasheet, then EasyEDA), converts them to Altium files and checks each part before release. Parts that fail a check are held back from Altium 365 until you look at them.</p></div>
       <div class="row"><button id="librun">Fill missing parts</button><button id="librerun" hidden>Redo all</button></div>
     </div>
     <div id="libbusy" class="busyrow" hidden>
@@ -403,7 +404,7 @@ details summary { cursor: pointer; color: var(--muted); }
       </div>
       <div class="box">
         <h3>Altium 365 workspace</h3>
-        <p class="muted small" id="a365hint">After step 2: plans one managed component per part; held parts are skipped.</p>
+        <p class="muted small" id="a365hint">After step 2: one managed component per ready part; held parts stay out.</p>
         <div class="row">
           <button id="plan">Plan release</button>
           <select id="wsurl" hidden></select>
@@ -673,13 +674,13 @@ const hasBom = () => !!(current && current.bom);
 function navState() { document.querySelectorAll("#steps [data-needs-bom]").forEach(a => { a.classList.toggle("off", !hasBom()); a.title = hasBom() ? "" : "Check a BOM first"; }); }
 const when = ts => esc(String(ts || "").replace("T", " ").replace(/(\+00:00|Z)$/, " UTC"));
 
-// uploads/<YYYYMMDD-HHMMSS>-<rand>/<name> -> "name (uploaded YYYY-MM-DD HH:MM:SS UTC, #rand)"; other paths as they are
-const UPLOAD = /^uploads\/(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)-([0-9a-f]+)\/(.+)$/;
+// uploads/<YYYYMMDD-HHMMSS>-<rand>[-assistant]/<name> -> "name (uploaded YYYY-MM-DD HH:MM:SS UTC, #rand)"; other paths as they are
+const UPLOAD = /^uploads\/(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)-([0-9a-f]+)(-assistant)?\/(.+)$/;
 function uploadNote(b) {
   const m = UPLOAD.exec(b || "");
-  return m ? `uploaded ${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]} UTC, #${m[7]}` : b;
+  return m ? `uploaded ${m[8] ? "by your assistant " : ""}${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]} UTC, #${m[7]}` : b;
 }
-const bomLabel = b => UPLOAD.test(b || "") ? `${UPLOAD.exec(b)[8]} (${uploadNote(b)})` : b;
+const bomLabel = b => UPLOAD.test(b || "") ? `${UPLOAD.exec(b)[9]} (${uploadNote(b)})` : b;
 async function loadInfo() {
   info = await api("/api/info");
   const prov = info.providers.filter(p => p.enabled).map(p => p.name + (p.configured ? "" : " (no key)")).join(", ");
@@ -692,8 +693,8 @@ async function loadInfo() {
   $("#rerun").disabled = busy || !info.boms.length; sel.disabled = !info.boms.length;
   $("#rerun").title = info.boms.length ? "" : "No BOM in the workspace yet: drop one above";
   $("#a365hint").textContent = info.altium365.token
-    ? "After step 2: plans one managed component per part; held parts are skipped. Dry run shows the requests without sending anything."
-    : "After step 2: plans one managed component per part; held parts are skipped. To push, save your Nexar token on the setup page (Optional keys); Dry run works without it.";
+    ? "After step 2: one managed component per ready part; held parts stay out. Dry run shows the requests without sending anything."
+    : "After step 2: one managed component per ready part; held parts stay out. To push, save your Nexar token on the setup page (Optional keys); Dry run works without it.";
   welcome();
 }
 
@@ -750,7 +751,7 @@ function render() {
     const [lab, cls] = STATUS[r.status] || [r.status, "s-info"];
     const src = [r.src_symbol, r.src_footprint, r.src_3d].map(x => x || "–").join(" / ");
     const act = GENERATE.has(r.status) ? `<button data-gen="${esc(r.line)}">Generate…</button>` : "";
-    return `<tr><td>${esc(r.line)}</td><td>${esc(r.designator)}</td><td><code>${esc(r.mpn) || "–"}</code><div class="muted">${esc(r.manufacturer)}</div></td>
+    return `<tr><td>${esc(r.line)}</td><td class="refs">${esc(r.designator).replace(/([,;])(?=\S)/g, "$1<wbr>")}</td><td><code>${esc(r.mpn) || "–"}</code><div class="muted">${esc(r.manufacturer)}</div></td>
       <td>${esc(r.package)}<div class="muted">${esc(r.value)}</div></td><td><span class="pill ${cls}">${esc(lab)}</span></td>
       <td><div>${esc(r.local_symbol) || "<span class=muted>–</span>"}</div><div class="muted mono">${esc(r.local_footprint)}</div></td>
       <td>${r.src ? esc(r.src) + ": " : ""}${esc(src)}</td><td class="notes">${esc(r.notes)}</td><td>${act}</td></tr>`;
@@ -860,10 +861,15 @@ async function action(btn, out, fn) {
   try { out.innerHTML = await fn(); } catch (e) { banner(out, e.message); }
   finally { btn.disabled = false; btn.textContent = old; }
 }
+// held parts: left out, or (delivered by an earlier export) still in the library, which is never said as "left out"
+function heldOut(r) {
+  const still = (r.held_in_library || []).map(p => p.name), out = r.held.filter(n => !still.includes(n));
+  return out.length ? `<div class="muted">Held, left out until a person decides: ${esc(out.join(", "))}</div>` : "";
+}
 $("#dblib").addEventListener("click", e => action(e.target, $("#dblibout"), async () => {
   const r = await api("/api/export/dblib", { bom: current.bom });
   return `${esc(r.written)} part(s) in <span class="mono">${esc(r.folder)}</span>: ` + r.files.map(fileLink).join(" · ") +
-    (r.held.length ? `<div class="muted">Held, left out until a person decides: ${esc(r.held.join(", "))}</div>` : "") +
+    heldOut(r) +
     ((r.failed || []).length ? `<div class="next s-warn"><span>Not written: ${esc(r.failed.map(f => `${f.name}: ${f.reason}`).join("; "))}</span></div>` : "") +
     (r.warning ? `<div class="next s-warn"><span>${esc(r.warning)}</span></div>` : "") +
     `<div class="next s-info"><span>Next: copy the whole folder (with its SchLib and PcbLib folders) next to your Altium libraries and open the .DbLib in Altium Designer. The Excel workbook needs the Access database engine.</span></div>`;
@@ -873,7 +879,8 @@ function kicadOut(r) {
   const vs = inst ? Object.entries(inst.versions) : [];
   const ok = vs.filter(([, st]) => st === "installed" || st === "already installed");
   return `${esc(r.written)} part(s) in <span class="mono">${esc(r.folder)}</span> as <span class="mono">${esc(r.library)}</span>` +
-    (r.held.length ? `<div class="muted">Held, left out until a person decides: ${esc(r.held.join(", "))}</div>` : "") +
+    heldOut(r) +
+    (r.held_in_library || []).map(p => `<div class="next s-warn"><span>${esc(p.name)} is held now (${esc(p.why.join("; "))}), but the version exported before is still in this library. Release it in the review, or take it out: delete ${esc(r.library)}.kicad_sym and export again.</span></div>`).join("") +
     (r.errors.length ? `<div class="next s-warn"><span>${esc(r.errors[0])}</span></div>` : "") +
     (!inst ? `<div class="next s-info"><span>Next: Put it in KiCad, or add the folder in KiCad (Preferences &gt; Manage Symbol / Footprint Libraries).</span></div>`
      : ok.length ? `<div class="next s-ok"><span>In KiCad ${esc(ok.map(([s]) => s).join(", "))} as <span class="mono">${esc(inst.nick)}</span> (path variable <span class="mono">${esc(inst.var)}</span>). Open KiCad again to see it.</span></div>`
@@ -907,12 +914,12 @@ $("#plan").addEventListener("click", e => action(e.target, $("#planout"), async 
       pushable();
     } catch (err) { banner($("#planout"), "Couldn't list Altium 365 workspaces: " + err.message); }
   }
-  const why = i => i.status === "held" ? "held: " + ((i.hold_reasons || [])[0] || "failed the release check") :
+  const why = i => i.status === "held" ? "held: " + (whyHeld(i.name)[0] || "it did not pass the release check") :
     i.status === "awaiting_approval" ? "awaiting approval: " + (((i.approval || {}).missing || [])[0] || "not signed off") :
     i.status === "duplicate" ? "duplicate of " + (i.duplicate_of || "?") :
     !i.symbol.file && !i.footprint.file ? "needs symbol and footprint" : !i.symbol.file ? `needs symbol ${i.symbol.ref}.SchLib` : `needs footprint ${i.footprint.ref}.PcbLib`;
   const notReady = planned.total - planned.ready;
-  return wsNote + `<strong>${esc(planned.ready)} of ${esc(planned.total)}</strong> parts ready to release${planned.source === "librarian" ? " (from Fill the library, after its release check)" : ""}. ${fileLink(planned.plan)}` +
+  return wsNote + `<strong>${esc(planned.ready)} of ${esc(planned.total)}</strong> parts ready to release (from Fill the library, after its release check). ${fileLink(planned.plan)}` +
     `<div class="next s-info"><span>Next: <i>Dry run</i> lists what would be sent, without sending anything.${notReady ? ` The ${esc(notReady)} part(s) not ready are skipped; step 2 shows why.` : ""}</span></div>` + `
     <table style="margin-top:6px"><tbody>${planned.items.map(i => `<tr><td>${esc(i.name)}<div class="muted">${esc(i.folder)}</div></td>
     <td>${i.status === "ready" ? '<span class="pill s-ok">ready</span>' : `<span class="pill s-warn">${esc(why(i))}</span>`}</td></tr>`).join("")}</tbody></table>`;
@@ -1156,7 +1163,7 @@ function showPanel(p, focus = true) {
   const dsLink = (page, txt) => url ? `<a href="${esc(url)}${page ? "#page=" + encodeURIComponent(page) : ""}" target="_blank" rel="noopener noreferrer">${esc(txt)}</a>` : "";
   $("#ptitle").textContent = p.part;
   $("#psub").innerHTML = `<span class="pill ${PILL[st] || "s-info"}">${esc(WORD[st] || st)}</span> ${esc(p.description || "")}`;
-  const reasons = p.reasons.map(r => `<div class="reason"><div>${esc(r.text)}</div><div class="fix"><b>Next:</b> ${esc(r.fix)}</div></div>`).join("");
+  const reasons = p.reasons.map((r, i) => `<div class="reason"><div>${esc(r.text)}</div>${(p.reasons[i + 1] || {}).fix === r.fix ? "" : `<div class="fix"><b>Next:</b> ${esc(r.fix)}</div>`}</div>`).join("");
   const cc = p.cross_check, par = p.parity;
   const ccRows = cc && cc.rows.length ? `<div class="scroll"><table class="vs"><thead><tr><th>What</th><th>Datasheet read</th><th>${cc.rows[0].second_is === "table" ? "Standard table" : "Second read"}</th><th>Page</th></tr></thead><tbody>` +
     cc.rows.map(r => `<tr><td>${esc(r.label)}</td><td class="diff">${esc(r.first)}</td><td class="diff">${esc(r.second)}</td><td>${r.page ? dsLink(r.page, "p. " + r.page) || esc(r.page) : "–"}</td></tr>`).join("") + "</tbody></table></div>" +
@@ -1257,6 +1264,7 @@ function closePanel() {
 }
 $("#pclose").addEventListener("click", closePanel);
 const findPart = n => parts && parts.parts.find(p => p.part === n);
+const whyHeld = n => ((findPart(n) || {}).reasons || []).map(r => r.text);     // in plain words, as step 2 shows them
 // approve / reject: the card changes at once; the decision is sent when the Undo window closes (nothing to take back)
 function decideLater(part, decision, who, role, comment) {
   const label = decision === "approve" ? `approved by ${who}` : "rejected";
@@ -1359,17 +1367,17 @@ function showCandidates(r) {
   $("#pickinfo").innerHTML = `<div><span class="pill s-warn">${esc(it.status)}</span> ${esc(it.description || "")} <span class="muted">(${esc(it.folder)})</span></div>` +
     `<div class="muted" style="margin-top:4px">Symbol: ${esc(it.symbol.source || "none")}${it.symbol.pins ? ` (${esc(it.symbol.pins.length)} pins)` : ""} · Footprint: ${esc(it.footprint.source || "none")}${it.footprint.pads ? ` (${new Set(it.footprint.pads).size} pads)` : ""}` +
     (cmp && !cmp.match ? ` · pins without pad: ${esc(cmp.pins_without_pad.join(", ") || "–")}, pads without pin: ${esc(cmp.pads_without_pin.join(", ") || "–")}` : "") + `</div>` +
-    (it.hold_reasons.length ? `<ul class="why" style="margin-top:4px">${it.hold_reasons.map(h => `<li>${esc(h)}</li>`).join("")}</ul>` : "");
+    (whyHeld(it.name).length ? `<ul class="why" style="margin-top:4px">${whyHeld(it.name).map(h => `<li>${esc(h)}</li>`).join("")}</ul>` : "");
   $("#picklist").innerHTML = Object.entries(r.candidates).map(([kind, cs]) => `<h3 style="font-size:14px;margin:14px 0 4px">${kind === "symbol" ? "Symbols" : "Footprints"}</h3>` +
-    (cs.length ? `<div class="scroll"><table><thead><tr><th>Candidate</th><th>Why</th><th>${kind === "symbol" ? "Pins" : "Pads"}</th><th>Match</th><th>Suggested pin map</th><th></th></tr></thead><tbody>` +
+    (cs.length ? `<div class="scroll"><table><thead><tr><th>Candidate</th><th>Why</th><th>${kind === "symbol" ? "Pins" : "Pads"}</th><th>Pin count</th><th>Suggested pin map</th><th></th></tr></thead><tbody>` +
     cs.map((c, i) => `<tr><td class="mono">${esc(c.id)}${c.current ? ' <span class="pill s-info">current</span>' : ""}<div class="muted sub">score ${esc(c.score)}</div></td>
       <td>${whyList(c.why.join("; "))}${c.error ? `<div class="s-bad sub">${esc(c.error)}</div>` : ""}</td>
       <td>${esc(c.count ?? "?")}</td>
-      <td>${c.match === true ? '<span class="pill s-ok">yes</span>' : c.match === false ? '<span class="pill s-warn">no</span>' +
+      <td>${c.match === true ? "same pin count" : c.match === false ? '<span class="pill s-warn">differs</span>' +
         `<div class="muted sub">${c.pins_without_pad.length ? "pins without pad: " + esc(c.pins_without_pad.join(", ")) : ""}${c.pads_without_pin.length ? " pads without pin: " + esc(c.pads_without_pin.join(", ")) : ""}</div>` : '<span class="muted">?</span>'}</td>
       <td>${c.pin_map ? `<label class="field"><input type="checkbox" data-usemap="${esc(kind)}:${i}" checked> <span class="mono">${esc(pinMapText(c.pin_map))}</span></label>` : '<span class="muted">–</span>'}</td>
-      <td><button class="small${c.match ? " primary" : ""}" data-choose="${esc(kind)}:${i}" ${c.error ? "disabled" : ""}>Choose</button></td></tr>`).join("") +
-    `</tbody></table></div>` : `<div class="muted">No ${esc(kind)} candidates found. Try the other half, or add a library with --lib.</div>`)).join("");
+      <td><button class="small" data-choose="${esc(kind)}:${i}" ${c.error ? "disabled" : ""}>Choose</button></td></tr>`).join("") +
+    `</tbody></table></div>` : `<div class="muted">${esc(r.no_candidate[kind])}</div>`)).join("");
   showCandidates.last = r;
 }
 $("#pickkind").addEventListener("change", loadCandidates);
@@ -1383,8 +1391,8 @@ $("#picklist").addEventListener("click", async e => {
   e.target.disabled = true; banner($("#pickerr"), "");
   try {
     const r = await applied(await api("/api/resolve/choose", { bom: current.bom, part: picking, kind, id: c.id, pin_map }), picking);
-    showLibrarian(r); pickdlg.close();
-    toast(`${r.chosen.name}: ${kind} ← ${c.id}; now ${r.chosen.status}` + (r.chosen.hold_reasons.length ? ` (${r.chosen.hold_reasons[0]})` : ""));
+    await showLibrarian(r); pickdlg.close();
+    toast(`${r.chosen.name}: ${kind} ← ${c.id}; now ${r.chosen.status}` + (whyHeld(r.chosen.name).length ? ` (${whyHeld(r.chosen.name)[0]})` : ""));
   } catch (err) { banner($("#pickerr"), err.message); e.target.disabled = false; }
 });
 

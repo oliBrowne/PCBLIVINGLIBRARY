@@ -759,7 +759,7 @@ def describe(r, root=None):
                 lines.append(f"  {n}: not held any more ({it.get('status')})")
             else:
                 lines.append(f"  {n} is held:")
-                for e in M.explain_all(it.get("hold_reasons") or []):
+                for e in M.explain_all(it.get("hold_reasons") or [], it):
                     lines.append(f"    - {e['text']} {e.get('note') or ''}".rstrip())
         lines.append(f"  plan: {s.get('plan')}")
     elif r["kind"] == "export_held":
@@ -774,7 +774,7 @@ def describe(r, root=None):
             it = items.get(n)
             if it and it.get("status") == "held":
                 lines.append(f"  {n} is held:")
-                for e in M.explain_all(it.get("hold_reasons") or []):
+                for e in M.explain_all(it.get("hold_reasons") or [], it):
                     lines.append(f"    - {e['text']} {e.get('note') or ''}".rstrip())
         if not parts:
             lines.append("  No part is held in the plan now; a part that fails the export's own check would be "

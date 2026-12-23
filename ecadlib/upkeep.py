@@ -31,20 +31,16 @@ and no longer posts [notify] webhooks (--no-notify is still accepted and does no
 CI job can put <REPORT>.md in its summary, as examples/upkeep.yml does.
 
 Rules (ecadlib.toml, optional): [upkeep] checks = [...], schedule = "weekly"; [altium365] workspace = "https://...".
-The price and stock check was cut on 2026-10-19, and the shared store's check on 2026-12-15: a "sourcing" or "store" in
---checks or [upkeep] checks is skipped with a note. A plan that still holds parts an older ecadlib built from the store
-gets the same note (those parts are held by the release check and every publisher)."""
-import argparse, hashlib, json, os, shutil, sys
+The price and stock check was cut on 2026-10-19: a "sourcing" in --checks or [upkeep] checks is skipped with a note."""
+import argparse, hashlib, json, os, sys
 from datetime import datetime, timezone
 from pathlib import Path
 from . import userconfig as UC
+from .cliutil import part_cmd
 
 CHECKS = ("lifecycle", "upstream", "a365", "changes")        # the default list ([upkeep] checks)
 # removed checks: an old list that names one still runs, and the check is reported as skipped with this note
-CUT_CHECKS = {"sourcing": "the price and stock check was removed from ecadlib on 2026-10-19",
-              "store": "the shared store of checked parts was removed from ecadlib on 2026-12-15: parts an older "
-                       "ecadlib built from it are held until you release them or build them again "
-                       "(`ecadlib librarian BOM --refresh PART`)"}
+CUT_CHECKS = {"sourcing": "the price and stock check was removed from ecadlib on 2026-10-19"}
 DEFAULTS = {"schedule": "weekly", "checks": list(CHECKS)}
 LIFECYCLE_ENV = "NEXAR_CLIENT_ID+NEXAR_CLIENT_SECRET (or NEXAR_SUPPLY_TOKEN), DIGIKEY_CLIENT_ID+DIGIKEY_CLIENT_SECRET, MOUSER_API_KEY"
 
@@ -343,7 +339,7 @@ def check_changes(src, state_dir, ctx, cfg, now, rules=None):
     for p in held:
         report(_fp("held", p["part"], p.get("digest")), "held for approval", p["part"], f"r{p.get('base')}",
                "proposed by " + str(p.get("writer") or "?"), CD.summary(p.get("changes") or []) +
-               f" (ecadlib part show {src.path} {p['part']})")
+               f" ({part_cmd('show', src.path, p['part'])})")
     # released parts edited on disk that no writer has settled yet (read only: nothing is held or put back here)
     items = [i for i in CG.read_plan(folder) if isinstance(i, dict) and i.get("name")]
     unsettled = CG.preview_unsettled(folder, json.loads(json.dumps(items)), rules=rules)
@@ -400,18 +396,9 @@ def check_changes(src, state_dir, ctx, cfg, now, rules=None):
     return sec
 
 
-def _owes_store(src):
-    """The plan holds a part an older ecadlib built from the shared store (removed on 2026-12-15), or released because
-    a store record agreed with it (legacy_store.depends)."""
-    from .legacy_store import depends
-    return getattr(src, "kind", "") == "plan" and any(isinstance(it, dict) and depends(it)
-                                                      for it in getattr(src, "items", None) or [])
-
-
 # ------------------------------------------------------------------ run, report, state
 TITLES = {"lifecycle": "Lifecycle (NRND / EOL / stock)", "upstream": "KiCad upstream",
           "a365": "Altium 365 drift", "changes": "Change control (held changes, project drift)",
-          "store": "Shared store (removed)",
           "sourcing": "Price and stock (removed)"}
 
 
@@ -419,7 +406,6 @@ def run(input_path, checks=None, state_dir="out/upkeep_state", out="out/upkeep",
         workspace=None, apply=False, rules=None, ctx=None, now=None, save=True):
     """Run the checks, write <out>.md and <out>.json, save the state (save=False leaves that to save_state)."""
     cfg = upkeep_rules(rules)
-    asked = bool(checks)
     checks = list(checks or cfg["checks"])
     cut = [c for c in checks if c in CUT_CHECKS]
     checks = [c for c in checks if c not in CUT_CHECKS]
@@ -429,8 +415,6 @@ def run(input_path, checks=None, state_dir="out/upkeep_state", out="out/upkeep",
     workspace = workspace or ((rules or {}).get("altium365") or {}).get("workspace") or None
     ctx, now, state_dir = ctx or Ctx(), now or _now(), Path(state_dir)
     src = Source(input_path, manifest, bom, dict(((rules or {}).get("bom") or {}).get("columns") or {}) or None)
-    if "store" not in cut and _owes_store(src):
-        cut.append("store")        # a plan with parts an older ecadlib built from the shared store: said once
     prev = _load(state_dir / "upkeep_last.json", {}).get("date")
     sections = []
     for name in checks:

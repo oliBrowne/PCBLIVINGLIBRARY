@@ -209,3 +209,20 @@ def test_description_fits_sees_the_built_footprint_name():
     t = "300 mA low-noise CMOS LDO regulator, SOT-23-5"
     assert not L.description_fits(t, item, {})
     assert L.description_fits(t, item, {}, st)
+
+
+def test_the_pad_proof_reads_the_cross_check_the_series_land_check_returned():
+    """series_land_agrees returns a new res with KiCad's land as the independent check; the Description's pad-proof must
+    read that record, not the one from before it (SG-210STF stayed held, 12-22)."""
+    import inspect
+    src = inspect.getsource(L.Run.put_datasheet)
+    call = 'st["two_reads_only"] = not pads_proved_elsewhere(st, res.get("cross_check"))'
+    assert call in src
+    assert src.index("res = self.series_land_agrees(st, res, job)") < src.index(call)
+    assert src.index("self.kicad_land_confirmed(st, res)") < src.index(call)
+    # and what that record says decides it: KiCad's land agreeing counts, the second read alone does not
+    own = {"footprint": {"source": "datasheet:x.pdf"}}
+    kicad = {"checks": [{"source": "KiCad land", "status": "agreed", "agreed": ["pads"]},
+                        {"source": "second read", "status": "agreed", "agreed": ["pads"]}]}
+    assert L.pads_proved_elsewhere(own, kicad)
+    assert not L.pads_proved_elsewhere(own, {"checks": kicad["checks"][1:]})

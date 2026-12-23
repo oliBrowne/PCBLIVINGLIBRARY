@@ -25,7 +25,7 @@ def _part(d, i, name, sym, fp, tag="A"):
             "parameters": [dict(p) for p in PARAMS], "cleared": [], "status": "ready",
             "symbol": {"ref": sym, "file": f"models/SchLib/s{i}.SchLib"},
             "footprint": {"ref": fp, "file": f"models/PcbLib/f{i}.PcbLib", "kicad_mod": f"models/KiCad/f{i}.kicad_mod"},
-            "source": {"symbol": "local:x", "footprint": "local:ecadlib:SOIC-8"}}
+            "source": {"symbol": "local:x", "footprint": "local:ecadlib:SOIC-8"}, "librarian": {}}
 
 
 def _plan(d, items):

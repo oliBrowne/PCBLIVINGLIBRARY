@@ -26,13 +26,17 @@ writes nothing.
 * **`init` setup.** Besides the conventions of [library rules](librarian.md#rulespy-and-ecadlib-init-one-file-for-your-library-conventions), `init` asks (or takes from the flags, or with `--yes` uses
   the defaults): the tool (`both`), your library folders (none), the workspace (`ecadlib_workspace`), whether to look
   parts up online (KiCad library on gitlab.com, EasyEDA/LCSC) and whether to use the Claude datasheet reader (default
-  yes only when its key is set). The answers go in `[setup]` (`tool`, `libs`, `workspace`; relative paths start at the
-  file's folder) and, when you changed them, `[sources] order`. Then it creates the workspace, prints which API keys are
+  yes only when its key is set; a no writes `[ai] paid_reads = false`: nothing paid is ever started, and the free reads
+  by an AI assistant you already use, `librarian --read-with-assistant`, stay on). The answers go in `[setup]` (`tool`,
+  `libs`, `workspace`; relative paths start at the file's folder) and, when you changed them, `[sources] order`. Then it creates the workspace, prints which API keys are
   set (names only), runs the doctor and prints the next two or three commands for your tool. Re-running `init` keeps
   the answers as the new defaults.
 * **`[setup]` as defaults.** `libs` and `workspace` fill in `--lib` / `--workspace` for the same commands as
   `ECADLIB_LIB` / `ECADLIB_WORKSPACE` ([command-line conveniences](#command-line-conveniences-doctor-status-completion---json-environment-defaults)), after the command line and the environment. A rules file without
   `[setup]` changes nothing.
+* **Without a workspace** `librarian` writes to `out/librarian`. When that folder already holds the library of another
+  BOM, this one goes to `out/librarian-<BOM name>` and one sentence says so: the first board's library and its releases
+  stay. With `-o` you pick the folder yourself.
 * **`demo`** writes a real workspace (default `./ecadlib-demo`) with its own `ecadlib.toml` (`[sources] order =
   ["standard"]`, so a rules file in a parent folder cannot change it), the bundled BOM in `uploads/demo/`, the librarian
   plan and Altium models in `librarian/`, and for KiCad the `.kicad_sym`, `.pretty`, lib tables and database library in
@@ -47,9 +51,11 @@ writes nothing.
 * **Failure paths** (one line plus `hint:`, exit 2, before anything is written): a `--lib` folder that does not exist
   (also from `ECADLIB_LIB` or `[setup]`), an output that cannot be written (`-o` under a file, or a folder you cannot
   write to), a BOM with no recognised columns (names the columns to use and the `[bom.columns]` fix), an empty BOM or
-  one with a header and no rows. After a librarian run, held parts caused by something outside the part get a `note:` and
-  a `fix:` line: a source that could not be reached (proxy refused, timeout, HTTP 429) and the datasheet reader without
-  its API key.
+  one with a header and no rows, a file that is no BOM (a PDF, an EAGLE file, a `plan.json`, a web address), a folder in
+  place of a file, a `plan.json` that is cut short, and a file in place of a command (`ecadlib my_bom.csv` names
+  `ecadlib librarian my_bom.csv`). After a librarian run, held parts caused by something outside the part get a `note:` and
+  a `fix:` line: a source that could not be reached (proxy refused, timeout, HTTP 429), the JLCPCB / LCSC part search when
+  it gave no answer, part numbers that sit in the BOM's Value column, and the datasheet reader without its API key.
 * **Not done:** `--workspace` still means an Altium 365 URL for `upkeep` and `upstream` (renaming it would break
   scripts); `dblib-sync` keeps `--to` for the library folder (its `-o` is the report); `--json` is not on every command.
 
@@ -62,7 +68,7 @@ ecadlib completion bash|zsh|fish                                  shell completi
 ```
 
 * **doctor** prints one line per check, each OK / WARN / FAIL with a fix: Python version (3.10 warns when neither tomllib nor tomli can read TOML), the core packages (FAIL when missing), the optional packages (WARN; when several are missing the first hint adds `pip install "ecadlib[all]"`, which installs them all), `pdftoppm` and `kicad-cli` (WARN), which API keys are set (variable **names** only, never values; the names follow `[datasheet] api_key_env`), the rules file in use and whether it is valid (an error names `file:line`), the workspace (exists, writable: a temporary probe file is created and removed) and the `--lib` folders, and the Altium menu's `command=` (`--altium-menu INI`, the menu's `ecadlib_menu.ini` or its folder: the program it names must run `ecadlib --version`; the workspace checked is then the ini's `workspace=`). Also `Workspace.doctor()` and the MCP tool `doctor`.
-* **status** summarises a workspace without creating or changing anything: parts per librarian plan (ready, held, waiting for sign-off, duplicates), uploaded BOMs, the last triage, the last upkeep run, how parts fared in review, and what to run next. A damaged file is named under WARN and skipped. Exit 1 when the workspace does not exist. Also `Workspace.status()` and the MCP tool `workspace_status`.
+* **status** summarises a workspace without creating or changing anything: parts per librarian plan (ready, held, waiting for sign-off, duplicates), uploaded BOMs, the last triage, the last upkeep run, how parts fared in review, and what to run next. A damaged file is named under WARN and skipped. Exit 1 when the workspace does not exist or a file in it could not be read. Also `Workspace.status()` and the MCP tool `workspace_status`.
 * **completion** builds the script from each command's own argparse parser (commands, subcommands, options, fixed choices), so it always matches the installed version: `mkdir -p ~/.local/share/bash-completion/completions && ecadlib completion bash > ~/.local/share/bash-completion/completions/ecadlib` (a new account has no such folder yet, and a shell redirect does not make one), `source <(ecadlib completion zsh)` (uses zsh's `bashcompinit`), `mkdir -p ~/.config/fish/completions && ecadlib completion fish > ~/.config/fish/completions/ecadlib.fish`.
 * **Errors:** a missing file, bad JSON, an unreadable table, a missing package, no permission or a bad `ecadlib.toml` print one line and a hint (exit 2) instead of a traceback; anything else prints `internal error (...)` (exit 1). `--debug` anywhere on the line, or `ECADLIB_DEBUG=1`, shows the full traceback.
 * **Bug reports:** ecadlib never sends a report on its own. An `internal error` (and an unexpected error in the web UI, the MCP server or the Altium / KiCad menu) is saved in `crashes/` in ecadlib's config folder (`%APPDATA%\ecadlib` on Windows, `~/.config/ecadlib` on Linux, `~/Library/Application Support/ecadlib` on macOS; the newest 20), with API keys, tokens, e-mail addresses, the user name, the company in an Altium 365 address and the home folder blanked out. `ecadlib report-bug` prints the newest one and offers to open a GitHub issue filled in with it plus the ecadlib, OS and Python versions; nothing is sent until you open that link (the text travels to GitHub inside it, so GitHub can show it to you) and it becomes a public issue only when you press Submit. `--print` only prints the text and the link, `--yes` opens GitHub without asking, `--list` lists the saved errors, `--clear` deletes them. The web UI's **Report a bug** button does the same.
@@ -102,15 +108,17 @@ ecadlib review [PLAN] [--workspace W] [--part P] [--yes] [--offline] [--lib DIR]
 releases anyway (default: `$ECADLIB_USER`, then git config).
 
 `ecadlib review` goes through the held parts one at a time: the reason and the fix in plain words, the datasheet link,
-and for a missing symbol / footprint (or pins that do not match the pads) the best candidates from `resolve`. Then it
-asks: `1-N` use a candidate (converted, written into the plan, re-checked), `a` release anyway (it asks for your reason
-and records it with your name in the library's ledger, like `release-check --allow PART --reason "why"`; not offered
-when a file is missing), `d` open the datasheet (at the page a reason names),
+and for a missing symbol / footprint (or pins that do not match the pads) the best candidates from `resolve`, each with
+its evidence, or that there is no good one (then give the part number or the datasheet). "Same pin count" is no proof
+that it is the part. Then it asks: `1-N` use a candidate (converted, written into the plan, re-checked), `a` release
+anyway (it asks for your reason and records it with your name in the library's ledger, like `release-check --allow PART
+--reason "why"`; not offered when a file is missing), `d` open the datasheet (at the page a reason names),
 `s` skip, `q` quit. A release anyway counts only with that ledger record: an `allow` block typed into plan.json
 releases nothing. `release-check --allow` and `librarian --allow` ask for the reason at a terminal and refuse without
 `--reason` elsewhere. `ecadlib confirm [ID]` shows what an assistant asked for over MCP (a release anyway, a
 sign-off, a paid run) and says where you answer it: on the ecadlib page, which your assistant opens with the MCP tool `open_ecadlib_page`, or `ecadlib start --workspace ...`: see [mcp.md](mcp.md#which-workspace-and-opening-the-page). With `--yes`, or when not on a terminal, it never asks: it prints each part with the commands that
-fix it. Without PLAN it reviews every plan in the workspace. Exit 2 while anything is still held.
+fix it (a release anyway only where the reason's own next step is one, and never where pins and pads disagree), and at
+the end the command that fills the library again once you corrected the BOM. Without PLAN it reviews every plan in the workspace. Exit 2 while anything is still held.
 
 ## Easy setup: the Windows installer, the setup page and stored keys
 
@@ -151,7 +159,9 @@ For people who are used to installers, not terminals. The guide for them is `doc
   doctor` warns about it. A key value is never printed, logged, shown by the web UI or written to `ecadlib.toml`.
   See [docs/api-keys.md](api-keys.md). `ecadlib keys set NAME` asks for the value without echoing it; `--stdin`
   reads it from standard input instead (scripts: `... | ecadlib keys set NAME --stdin`), so it never lands in the
-  shell history.
+  shell history. A name ecadlib does not know is not stored: it asks whether you meant the nearest one it knows
+  (`ANTHROPIC_API_KEY` for `ANTROPIC_API_KEY`). For a name of your own (a gateway, your own server) add `--own-name`;
+  a name your `ecadlib.toml` already gives as an `api_key_env` needs no flag.
   `ecadlib keys allow NAME HOST` lets a key go to a server of your own (a model gateway, for example);
   without it a key is sent only to the service it is for, whatever an `ecadlib.toml` says
   ([docs/models.md](models.md), "Where a key may go"). `--remove` takes it back; `keys list` shows what is allowed.
@@ -202,7 +212,8 @@ names or server paths.
   `status_word()`, `counts()` ("6 ready, 2 held"), `source_word()` and `clean()`. Plans, CSVs and `--json` keep their
   machine strings; the sentence is shown next to the code.
 * `ecadlib/reports.py` builds the library review once and renders it as `review.md` and `review.html` (the web UI's
-  colours, light and dark, readable at phone width): held parts first with each reason and its next step, then parts
+  colours, light and dark, readable at phone width): held parts first with each reason and its next step (a
+  reason that three or more parts share is said once, at the top, with a number the parts refer to), then parts
   waiting for sign-off, ready parts a person should double-check, duplicates, the ready table and the details.
 * Rewritten in the same voice: `release_check.md`, the datasheet reader's `<part>.review.md`, the parity report, the
   eval `report.md`, the test pack's `CHECKLIST.md`, `ecadlib doctor` (outcome,

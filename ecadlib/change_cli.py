@@ -35,9 +35,7 @@ from pathlib import Path
 
 from . import change_diff as CD, change_gate as CG, fingerprint as FP, ledger as LG, term as TM
 from .holds import CHANGE_HOLD
-from .cliutil import shell_word as q             # a folder with a space, SM04B-SRSS-TB(LF)(SN): one word each
-
-CLASS_MARK = {"identity": "ID", "electrical": "EL", "geometry-major": "G+", "geometry-minor": "g-", "cosmetic": "c "}
+from .cliutil import part_cmd, shell_word as q   # a folder with a space, SM04B-SRSS-TB(LF)(SN): one word each
 
 
 def _plan_path(p):
@@ -81,33 +79,38 @@ def _item(items, part):
 
 # ---------------------------------------------------------------- resolving versions
 def version(spec, plan=None):
-    """A version spec -> (label, fingerprint)."""
+    """A version spec -> (label, fingerprint). A part's name can hold + : and @ itself (MAX232CPE+, LM358@NOPB): "+"
+    joins library files only, PLAN ends at the ":" after a library, and "@" is no revision when the name goes on."""
     s = str(spec)
-    if "+" in s and not Path(s).exists():
-        parts = s.split("+")
-        return s, FP.of_files(*parts)
+    files = FP.re.split(r"\+(?=[^+]*\.(?:PcbLib|SchLib|kicad_mod|kicad_sym)(?::|\+|$))", s, flags=FP.re.I)
+    if len(files) > 1 and all(map(FP.spec_file, files)) and not Path(s).exists():
+        return s, FP.of_files(*files)
     f = FP.spec_file(s)                                 # the file, as FP.of_files reads it (a drive letter is no :NAME)
     if f and f[0].exists():
         return s, FP.of_files(s)
-    m = FP.re.match(r"(?:(.+\.json|.+?)[:])?([^:@]+)(?:@(\w+))?$", s)
-    if not m:
+    cut = next((i for i, c in enumerate(s) if i and c == ":" and _is_library(_plan_path(s[:i]))), None)
+    if cut:
+        plan, s = s[:cut], s[cut + 1:]
+    if not s:
         raise CG.ChangeError(f"{spec}: not a file, PLAN:PART, PART@REV or PLAN:PART@REV")
-    pl, part, rev = m.group(1), m.group(2), m.group(3)
-    plan_f = _plan_path(pl or plan) if (pl or plan) else None
+    plan_f = _plan_path(plan) if plan else None
     if not plan_f or not _is_library(plan_f):
         raise CG.ChangeError(f"{spec}: which library? PLAN:PART or --plan PLAN")
     lg = LG.Ledger(plan_f.parent)
-    if rev is None:
+    part, _, rev = s.rpartition("@")
+    is_rev = FP.re.fullmatch(r"head|proposed|[rR]?\d+", rev)
+    if not (part and is_rev and lg.history(part)):
         _, items = _load(plan_f)
-        return f"{part} now", FP.of_item(_item(items, part), plan_f.parent)
+        if not part or any(i["name"] == s for i in items):
+            return f"{s} now", FP.of_item(_item(items, s), plan_f.parent)
     if rev == "proposed":
         prop = lg.proposal(part)
         if not prop:
             raise CG.ChangeError(f"{part}: no held change")
         return f"{part} proposed", lg.get_json(prop["fingerprint"])
-    e = lg.head(part) if rev == "head" else lg.revision(part, rev)
+    e = lg.head(part) if rev == "head" else lg.revision(part, rev) if is_rev else None
     if not e:
-        raise CG.ChangeError(f"{part}: no revision {rev} (see `ecadlib part history {plan_f} {part}`)")
+        raise CG.ChangeError(f"{part}: no revision {rev} (see `{part_cmd('history', plan_f, part)}`)")
     return f"{part}@{e['revision']}", lg.fingerprint(e)
 
 
@@ -160,7 +163,7 @@ def cmd_status(a):
         print(f"      {CD.summary(p['changes'])}")
         if p.get("used_in"):
             print(f"      used in {len(p['used_in'])}: {', '.join(p['used_in'][:4])}")
-    plan = _shown(_plan_path(a.plan))
+    plan = q(_shown(_plan_path(a.plan)))
     print(f"see one: ecadlib part show {plan} PART    decide: ecadlib part approve {plan} --part PART --digest D | "
           f"reject {plan} --part PART -m WHY")
     return 1
@@ -223,7 +226,7 @@ def cmd_show(a):
     print(f"digest {digest}")
     if head:
         print(f"diff again: ecadlib part diff {q(f'{plan}:{a.part}@head')} {q(f'{plan}:{a.part}@proposed')}")
-    print(f"approve this change: ecadlib part approve {q(plan)} --part {q(a.part)} --digest {digest[:12]}")
+    print(f"approve this change: {part_cmd('approve', plan, a.part)} --digest {digest[:12]}")
     return 0
 
 
@@ -308,7 +311,7 @@ def check_digest(lg, group, part, digest):
     d = str(digest or "").strip().lower()
     # the messages never print the current digest: it is handed out only with the diff (`part show`), so nobody can
     # approve a change they have not seen by copying it from an error
-    show = f"`ecadlib part show {lg.folder} {part}`"
+    show = f"`{part_cmd('show', lg.folder, part)}`"
     if not d:
         raise CG.ChangeError(f"{part}: say which held change you approve: --digest D, the digest {show} prints with the "
                              f"diff, so a change made after you looked at it is never approved by mistake")
@@ -378,11 +381,12 @@ def _approve(plan, parts, who, comment, role, digests):
         review = check_digest(lg, g, asked, (digests or {}).get(asked)) if digests is not None else None
         people = _people(g)
         first = next((x for x in people if AP.same_person(who, x)), None)
-        if first is not None:                  # name the approval on record: "Ann" and "Аnn" are one person
+        enough = len(people) >= pol["approvers"]    # an approval that was stopped before its release (X7): finish it
+        if first is not None and not enough:   # name the approval on record: "Ann" and "Аnn" are one person
             same = "" if CD.shown(first) == CD.shown(who) else f" ({CD.shown(who)} is the same person)"
             raise CG.ChangeError(f"{g[0]['part']}: {CD.shown(first)} approved this change already{same}"
                                  + (f"; it needs {pol['approvers']} different people" if pol["approvers"] > 1 else ""))
-        final = len(people) + 1 >= pol["approvers"]
+        final = enough or len(people) + 1 >= pol["approvers"]
         warnings = []
         if final:                              # the last approval: the proposed files must pass the release check first
             try:
@@ -405,8 +409,8 @@ def _approve(plan, parts, who, comment, role, digests):
                 prop.setdefault("approvals", []).append({"who": who, "key": key, "when": LG.now(), "comment": comment or "",
                                                          "digest": prop["digest"], **({"review": review} if review else {}),
                                                          **({"role": role} if role else {})})
-            lg.append({"event": "approve", "part": prop["part"], "digest": prop["digest"], "by": who, "base": prop["base"],
-                       **({"review": review} if review else {}), **({"reason": comment} if comment else {})})
+                lg.append({"event": "approve", "part": prop["part"], "digest": prop["digest"], "by": who, "base": prop["base"],
+                           **({"review": review} if review else {}), **({"reason": comment} if comment else {})})
             lg.save_proposal(prop)
         if not final:
             for prop in g:
@@ -416,7 +420,10 @@ def _approve(plan, parts, who, comment, role, digests):
                 out.append({"part": prop["part"], "result": "approval recorded", "approvals": len(people) + 1,
                             "needed": pol["approvers"]})
             continue
-        rows = _apply_group(plan, items, g, who, comment, lg, people + [who])
+        _save(plan, items)                     # the approved version, before the ledger releases it: a stop in between
+        # leaves the change to finish, never the old value as a new change to approve
+        said = comment or next((a["comment"] for p in g for a in p.get("approvals") or [] if a.get("comment")), "")
+        rows = _apply_group(plan, items, g, who, said, lg, people if first is not None else people + [who])
         for r in rows:
             w = [x for x in warnings if x["part"] == r["part"]]
             if w:
@@ -468,11 +475,16 @@ def _put_proposed(plan, items, group, lg, who=""):
     replaced by the released one again and raises ChangeError. A newer edit on disk (neither the released version
     nor the proposal: made after the hold) is replaced too, but never silently: its bytes go to the blob store and an
     `overwritten` ledger line says so. -> [{part, text}] warnings about such edits."""
-    from . import release_check as RC
+    from . import altium_native as AN, release_check as RC
     folder = plan.parent
     byname = {i["name"]: i for i in items}
     heads = {p["part"]: lg.head(p["part"]) for p in group}
     warnings = []
+    for p in group:
+        m = (p.get("manifest") or {}).get("path")
+        if m and not (Path(m).name == "manifest.json" and AN._inside(folder / m, folder)):
+            raise CG.ChangeError(f"{p['part']}: the held change would write {m}, which is no manifest.json of this library: "
+                                 "nothing was approved", "if somebody gave you this library, do not use it")
     for p in group:
         it = byname.get(p["part"])
         if it is None:
@@ -807,11 +819,9 @@ def _adopt_held(g, plan, items, it, old, compared, rev, who, comment):
     name = it["name"]
     files = g.files_from_blobs(it, old) if old is not None else None
     if files:                                  # the stored version is adopted; the disk is a held change against it
-        disk = {}
-        for rel, data in files.items():
-            p = Path(rel) if Path(rel).is_absolute() else folder / rel
-            disk[p] = p.read_bytes() if p.is_file() else None
-            p.write_bytes(data)
+        files = {folder / rel: data for rel, data in files.items()}
+        disk = {p: p.read_bytes() if p.is_file() else None for p in files}
+        LG.write_back(files, folder)
         try:
             g.adopt = {name: f"adopted by {who} from the last stored version in .ecadlib/blobs: {comment.strip()}"}
             g.adopt_changes, g.adopt_revision = {}, {name: rev}
@@ -844,7 +854,7 @@ def _adopt_held(g, plan, items, it, old, compared, rev, who, comment):
     it["change"] = CG.held_block(prop, g.ledger)
     it["status"] = "held"                      # not released (no revision yet): publishers leave it out
     it["hold_reasons"] = [x for x in it.get("hold_reasons") or [] if not x.startswith(CHANGE_HOLD)] + [
-        f"{CHANGE_HOLD} adopted files wait for approval (ecadlib part show {plan} {name})"]
+        f"{CHANGE_HOLD} adopted files wait for approval ({part_cmd('show', plan, name)})"]
     return [{"part": name, "result": "held for approval", "revision": None, "held": True}]
 
 
@@ -917,8 +927,8 @@ def main(argv=None):
             if len(a.digest) != len(a.part):
                 raise CG.ChangeError("give one --digest per --part (the digest `ecadlib part show PLAN PART` prints for "
                                      "the change you reviewed)" if a.digest else
-                                     "--digest is required: the digest of the held change you reviewed (`ecadlib part show "
-                                     f"{a.plan} {a.part[0]}` prints it), so a change proposed after you looked is never "
+                                     "--digest is required: the digest of the held change you reviewed "
+                                     f"(`{part_cmd('show', a.plan, a.part[0])}` prints it), so a change proposed after you looked is never "
                                      "approved by mistake")
             rows = approve(a.plan, a.part, a.user, a.comment, a.role, dict(zip(a.part, a.digest)))
         elif a.cmd == "adopt":
@@ -955,7 +965,7 @@ def main(argv=None):
             for c in r["changes"]:
                 print(f"      {c}")
             if r.get("held"):
-                print(f"    the files on disk are held as a change: ecadlib part show {q(a.plan)} {q(r['part'])}, then a person "
+                print(f"    the files on disk are held as a change: {part_cmd('show', a.plan, r['part'])}, then a person "
                       f"approves it (ecadlib part approve)")
     if refused:
         print(f"  {len(refused)} part(s) not adopted: restore the ledger and .ecadlib/ from git, put the released files "

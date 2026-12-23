@@ -41,7 +41,7 @@ model = "claude-haiku-5-5"             # sent as us.anthropic.claude-haiku-5-5; 
 
 [ai]                                   # OpenAI
 provider = "openai"                    # ecadlib keys set OPENAI_API_KEY
-model = "gpt-5"
+model = "gpt-6.2-sol"
 
 [ai]                                   # OpenRouter (any model it serves)
 provider = "openrouter"                # ecadlib keys set OPENROUTER_API_KEY
@@ -88,6 +88,15 @@ none of this. The cost dialogs name the server next to the model ("claude-opus-5
 profile and the rails a read runs; `--detect` asks the server about the model; `ecadlib ai rails` lists every rail;
 `ecadlib doctor` has an `ai model` line. `[datasheet]` and `[agent.proof]` may set their own `provider` /
 `base_url` / `model` / `api_key_env` / `assist` (empty = `[ai]`).
+
+**No paid reads.** `[ai] paid_reads = false` (what "No AI for now" on the setup page and a no to `ecadlib init` write)
+sends nothing to a model that costs money, whatever key is stored: datasheet reads, batches, the web search for a
+datasheet, the visual check and the style guide all say so instead. A server on your own machine or network and the
+free reads by your own assistant (`--read-with-assistant`, MCP `assistant_reads`) go on. Set it to `true`, or pick a
+model on the setup page, to switch paid reads on. "No AI" on the setup page also holds in every other folder whose
+`ecadlib.toml` has no `[ai]` section, or that has no `ecadlib.toml`. (Until December 2026 the same answer took `datasheet` out of
+`[sources] order`, which switched the free reads off too: ecadlib now says so when a read is asked for, and adding
+`datasheet` to that list brings them back.)
 
 **Capability profiles** (`ecadlib/llm/profiles.py`): per model, PDF input, image input, JSON-schema output, context
 window and a tier (frontier / mid / small). From a built-in table (Claude, GPT-5 / 4.1 / 4o, o3/o4, Gemini, DeepSeek;

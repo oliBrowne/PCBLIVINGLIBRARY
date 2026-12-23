@@ -568,10 +568,6 @@ def name_template(comp, styles_seen):
     return "".join(out)
 
 
-def _tokens(t):
-    return [x for x in re.split(r"(\{\w+\})", t) if x]
-
-
 def reduces_to(small, big):
     """True when `small` is `big` with some fields (and one neighbouring separator each) left out, i.e. what
     rules.render() makes of `big` when those fields are empty."""
