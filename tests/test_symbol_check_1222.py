@@ -298,6 +298,7 @@ def test_too_few_names_to_compare_is_said(tmp_path, monkeypatch):
     assert not asked and "too few to know its pin table by" in st["tried"][-1], st
 
 
+@lite
 def test_a_three_pin_symbol_drawn_after_another_makers_part_says_so(tmp_path):
     # audit 2026-12-21, P8: Nexperia's 2N7002 went out with the pin order of onsemi's and no word about it
     run = L.Run.__new__(L.Run)
