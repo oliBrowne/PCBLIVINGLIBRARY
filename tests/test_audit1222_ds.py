@@ -129,6 +129,11 @@ def test_a_name_with_two_counts_has_the_leads_of_the_first_and_the_body_of_the_s
     assert fits("SOIC-14-16") == [True] and fits("SOIC-14-16", body=[3.9, 8.65]) == [False] and fits("SOIC-14") == [False]
     assert fits("SOIC-14", body=[3.9, 8.65]) == [True] and fits("SOIC-14-16", pins=16) == [False]
     assert fits("SOIC-14-150mil", body=[3.9, 8.65]) == [True] and fits("SOIC-14-1", body=[3.9, 8.65]) == [True]
+    # the same line's Description says "SOIC-16": those are the places, when another of its cells gives both counts
+    clash = lambda *cells, **k: L._read_clash(dict(read, **k), [(f"BOM {i}", c) for i, c in enumerate(cells)], {}, False, "ic")
+    assert clash("SOIC-14-16", "LLC controller, SOIC-16") is None and clash("SOIC-16", "SOIC-14-16") is None
+    assert "names a 16-pin SO outline" in clash("LLC controller, SOIC-16") and "16-pin" in clash("SOIC-14", "SOIC-16", body=[3.9, 8.65])
+    assert "16-pin TSSOP" in clash("SOIC-14-16", "TSSOP-16") and clash("SOIC-14-16", "SOIC-16", body=[3.9, 8.65]) and clash("SOIC-14-16", "SOIC-16", pins=16)
 
 
 def test_every_doubt_of_a_note_is_heard_not_only_the_first():
