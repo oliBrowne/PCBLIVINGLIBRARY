@@ -839,6 +839,10 @@ a minor release may change command-line options and file formats.
 - The pinout drawing check reads chips with a numbered pad in the middle (LT3652, LTC4060, LT8610): the leads are
   compared as before, and the pad only passes when the page itself says in words which net it is.
 
+- A family datasheet whose page header prints the letters once ("ATtiny1614/1616/1617") is no longer taken for the
+  first member's own sheet, which held the ATtiny1616 and ATtiny1617.
+- Two agreeing reads no longer release a footprint when the BOM, the part search or the maker's ordering code names
+  another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
 - Windows: a key or sign-in stored in the same moment the setup page read the key file could fail to be stored, or be
   taken as missing. Both now try again.
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
