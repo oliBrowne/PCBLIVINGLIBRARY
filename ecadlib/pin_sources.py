@@ -702,7 +702,7 @@ def _one_table(texts, v, pins, part, package=()):
         twice = _second_names(texts.get(p), v.get("column") or 0, pins, part, _column_known(v, texts.get(p), pins, part, package))
         if twice:
             return {"status": "unchecked", "page": p, "doubt": True, "refused": True,
-                    "why": _TWICE.format(p, ", ".join(twice[:4]))}
+                    "twice": True, "why": _TWICE.format(p, ", ".join(twice[:4]))}
     return None
 
 
@@ -1829,7 +1829,7 @@ def _held(pdf_bytes, v, pins, part, plain=False, package=()):
             if twice and not known and all(t.endswith(" NC") for t in twice) and ruled(p):
                 twice = _second_names(texts.get(p), v.get("column") or 0, pins, part, True)
             if twice:
-                return {"status": "unchecked", "page": p, "doubt": True, "refused": True, "why": _TWICE.format(p, ", ".join(twice[:4]))}
+                return {"status": "unchecked", "page": p, "doubt": True, "refused": True, "twice": True, "why": _TWICE.format(p, ", ".join(twice[:4]))}
     low = _said_low(pdf_bytes, v, pins, here)
     if low:
         return {"status": "unchecked", "page": v.get("page"), "refused": True,
@@ -1996,6 +1996,13 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     picture, the bar over a name is not in it, and the reader was given the same words: it may object to a read, but its
     agreement is no second look (stress test 2026-12-22: 21 of 26 reads that followed a wrong OCR text went out)."""
     v = _check_pdf(pdf_bytes, pins, pin_count, part, package, blank, description)
+    if pdf_bytes and part and v.get("status") == "unchecked" and (not v.get("doubt") or v.get("twice")):
+        try:
+            from . import case_style as CS
+            v = _captioned(pdf_bytes, v, pins, part, package) or (None if v.get("doubt") else CS.check(pdf_bytes, pins, part, package)
+                                                                      or _trimmer(pdf_bytes, pins)) or v
+        except Exception:                              # (a drawing that cannot be read so confirms nothing)
+            pass
     if not pdf_bytes or v.get("status") != "agreed":
         return v
     try:
@@ -2031,6 +2038,69 @@ def _check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fal
         return _together(said, bool(lifted)) or v
     except Exception:
         return v
+
+
+def _captioned(pdf_bytes, v, pins, part, package):
+    """The pinout drawing that its caption gives to this part among its sisters' on one page (drawing_caption), every pin's
+    name placed by its printed number in that drawing alone -> 'agreed', or None. It answers one doubt only: the names that
+    `v` found a second time are the sisters', on that very page (_TWICE); any other stands."""
+    from . import drawing_caption as DC, pin_drawing as PD, pdf_overline as PO
+    pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()]
+    package, names = [str(p) for p in package or () if p], [nm for _, nm in pins]
+    if sorted(n for n, _ in pins) != sorted(str(k) for k in range(1, len(pins) + 1)) or not all(names) or _numbers_only(pins) \
+            or not package:
+        return None
+    texts = DC.page_texts(pdf_bytes)
+    pages = DC.pages_with_captions(texts, part, names)
+    own = DC.own_page(pdf_bytes, pages, part, package, len(pins), names, texts=texts) if pages else None
+    if own is None or v.get("twice") and v.get("page") != own.page:
+        return None
+    found, mapping = [], dict(pins)
+    if PD.placed_names(pdf_bytes, [own.page], mapping, dual=PD.dual_row(package) and len(pins) % 2 == 0, quad=PD.quad_row(package),
+                       words_of=lambda d, p: own.words, bars_of=PO.page_bars, pins=pins, packages=package, found=found) or not found:
+        return None
+    look = PD.Pages(pdf_bytes, part, package)
+    if PD.another_name(look, part, package, [own.page], found, names) or PD.said_otherwise(look.texts, part, mapping):
+        return None
+    # (above: the device the caption stands for, for librarian's question whose drawing it is: pin_text.sister_doubt)
+    return {"status": "agreed", "page": own.page, "pins": len(pins), "where": f"pinout drawing captioned {own.caption}",
+            "above": DC.device(own.caption, part)}
+
+
+_TRIMMER = {"CCW": "CCW", "CW": "CW", "WIPER": "WIPER", "W": "WIPER"}
+
+
+def _trimmer(pdf_bytes, pins):
+    """A three-pin potentiometer's symbol against the one schematic of its sheet that prints CCW, WIPER and CW each beside its
+    own circled number (Bourns' trimmers) -> 'agreed', or None. The three words stand once in the whole PDF, on one page;
+    each has one of 1, 2, 3 within three letters' height, no other number nearer than three times as far, and is that
+    number's nearest of the three; and the numbers are of one size, the wiper's between the two ends'."""
+    from . import drawing_caption as DC, pin_drawing as PD
+    want = {str(n).strip(): _TRIMMER.get(str(nm or "").strip().upper()) for n, nm in pins or ()}
+    if len(pins or ()) != 3 or set(want) != {"1", "2", "3"} or set(want.values()) != {"CCW", "WIPER", "CW"}:
+        return None
+    texts = DC.page_texts(pdf_bytes)
+    said = [(p, m.group()) for p, t in enumerate(texts, 1) for m in re.finditer(r"(?i)\b(?:CCW|CW|WIPER)\b", t)]
+    if len(said) != 3 or len({p for p, _ in said}) != 1 or {w.upper() for _, w in said} != {"CCW", "CW", "WIPER"}:
+        return None
+    words = PD.page_words(pdf_bytes, said[0][0])
+    labels = {w[0].upper(): w for w in words if w[0].upper() in ("CCW", "CW", "WIPER")}
+    nums = [w for w in words if re.fullmatch(r"\d+", w[0])]
+    if len(labels) != 3 or len(nums) < 3:
+        return None
+    away = lambda w, q: (max(w[3] - q[4], q[3] - w[4], 0.0) ** 2 + (w[2] - q[2]) ** 2) ** 0.5
+    own = {}
+    for name, w in labels.items():
+        near = sorted(nums, key=lambda q: away(w, q))
+        first = away(w, near[0])
+        if first > 3 * w[5] or away(w, near[1]) < 3 * max(first, w[5]) or min(labels.values(), key=lambda x: away(x, near[0])) is not w:
+            return None
+        own[name] = near[0]
+    high = [q[5] for q in own.values()]
+    a, b, c = (own[k][1] for k in ("CCW", "WIPER", "CW"))
+    if max(high) > 1.1 * min(high) or not min(a, c) < b < max(a, c) or {q[0]: k for k, q in own.items()} != want:
+        return None
+    return {"status": "agreed", "page": said[0][0], "pins": 3, "where": "schematic's numbered terminals"}
 
 
 def _another_devices(v, pins, part):

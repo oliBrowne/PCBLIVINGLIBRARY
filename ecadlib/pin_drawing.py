@@ -2640,6 +2640,15 @@ def own_notes(notes, title, packages, count=None):
     return " ".join(out)
 
 
+def _captioned(data, page_list, part, packages, rd):
+    """The one drawing of the pages captioned as this part's among its sisters' (drawing_caption.own_page), or None."""
+    from . import drawing_caption as DC
+    try:
+        return DC.own_page(data, page_list, part, packages, len(rd["terminals"]), [t["label"] for t in rd["terminals"]])
+    except Exception:                                  # (a page that cannot be read so chooses none)
+        return None
+
+
 def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=None, logic=None, part=None):
     """The verdict on the first read's symbol pins [(num, name)] from a second read's reading. -> dict with status
     agreed | disagreed | unchecked and why; an agreement says where the drawings that agree stand ("placed": placed_names' found)."""
@@ -2648,8 +2657,13 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
                 + "; ".join(rd["instructions"][:2])[:200]}
     if not rd["found"] or not rd["terminals"]:
         return {"status": "unchecked", "why": "the second read found no pinout drawing of this part"}
+    captioned = None                                   # the page's one drawing captioned as this part's (drawing_caption)
     if DOUBT.search(own_notes(rd["notes"], rd["title"], packages, len(rd["terminals"]))):
-        return {"status": "unchecked", "why": f"the second read doubts its reading: {rd['notes'][:200]}"}
+        from . import drawing_caption as DC
+        if kind in ("other", "dual") and data is not None and placed is None and DC.only_choice(rd["notes"]):
+            captioned = _captioned(data, page_list, part, packages, rd)
+        if not captioned:
+            return {"status": "unchecked", "why": f"the second read doubts its reading: {rd['notes'][:200]}"}
     pins = [(str(n), str(s or "")) for n, s in pins]
     mapping, how = numbers(rd, packages)
     if mapping is None:
@@ -2739,9 +2753,18 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
             miss = text_names(texts, page_list, spelt, None if placed else data) if data is not None else \
                 "no PDF to check the names in"
             if not miss:
-                miss = placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0,
-                                    quad=quad_row(packages), pins=pins, packages=packages, found=found, pad=centre) if placed is None \
-                    else placed(mapping)
+                place = lambda **kw: placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0,
+                                                  quad=quad_row(packages), pins=pins, packages=packages, found=found, pad=centre, **kw)
+                miss = (place() if captioned is None else "asked of the captioned drawing") if placed is None else placed(mapping)
+                if miss and placed is None and not centre:     # sisters' drawings on the page: in the one captioned as
+                    captioned = captioned or _captioned(data, page_list, part, packages, rd)      # this part's alone
+                    if captioned:
+                        from . import pdf_overline as PO
+                        del found[:]
+                        miss = place(words_of=lambda d, p: captioned.words if p == captioned.page else page_words(d, p),
+                                     bars_of=PO.page_bars)
+                        if not miss and not any(q[0] == captioned.page for q in found):
+                            miss = "the names were not placed in the drawing captioned as this part's"
         except Exception as e:                         # a page check that breaks confirms nothing
             miss = f"the page's own text could not be checked ({type(e).__name__}: {str(e)[:120]})"
         if miss:
