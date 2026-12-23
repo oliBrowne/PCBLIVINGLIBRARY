@@ -71,10 +71,12 @@ def test_a_t_that_belongs_to_the_package_is_no_reel():
 def test_a_reel_letter_after_a_package_code_is_the_same_part():
     k = _lib([("X", n) for n in ("TVS2200DRV", "TPD4E02B04DQA", "NE555D", "TPS3430WDRC", "SN74LVC1G14DBV", "ADS1115IDGS", "UCC27524D",
                                  "TLV75801PDBV", "DRV8871DDA", "INA219AIDCN", "CSD17577Q3A", "LPS22HH", "LIS2MDL", "ISM330DHCX", "STGAP2SCM",
-                                 "LSM303D", "OPA2333xxD", "INA241A1xDGK", "TPD2E2U06DCK", "TMP1826DGK", "PCA9306DC", "TPS2121RUX", "BAT54A")]).find_symbol
+                                 "LSM303D", "OPA2333xxD", "INA241A1xDGK", "TPD2E2U06DCK", "TMP1826DGK", "PCA9306DC", "TPS2121RUX", "BAT54A",
+                                 "TPS54202DDC", "INA821xDRG")]).find_symbol
     for mpn in ("TVS2200DRVR", "TPD4E02B04DQAR", "NE555DR", "TPS3430WDRCR", "SN74LVC1G14DBVR", "ADS1115IDGST", "UCC27524DR", "TLV75801PDBVR",
                 "DRV8871DDAR", "INA219AIDCNT", "CSD17577Q3AT", "LPS22HHTR", "LIS2MDLTR", "ISM330DHCXTR", "STGAP2SCMTR", "LSM303DTR",
-                "OPA2333AIDR", "INA241A1IDGKR", "TPD2E2U06DCKR", "TMP1826DGKR", "PCA9306DC-TR", "TPS2121RUXR", "BAT54A-TR", "BAT54A/TR"):
+                "OPA2333AIDR", "INA241A1IDGKR", "TPD2E2U06DCKR", "TMP1826DGKR", "PCA9306DC-TR", "TPS2121RUXR", "BAT54A-TR", "BAT54A/TR",
+                "TPS54202DDCT", "INA821IDRGT"):                         # (DDC + T, not D + DCT; DRG + T, not D + RGT)
         ref, how = k(mpn)
         assert ref and "packing suffix" in how and "(check" not in how, (mpn, ref, how)
 

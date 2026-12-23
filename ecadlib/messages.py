@@ -1076,6 +1076,9 @@ def _match_words(code, how):
     """How a KiCad symbol or footprint was found, as librarian writes it -> the same in plain words."""
     also = re.search(r"but the MPN also fits (?P<other>\S+), whose pinout differs", how)
     end = re.search(r"suffix (?P<end>'[^']*')", how)
+    but = re.search(r"\(check the variant\), but (?P<but>the (?:BOM line|part search) .+)", how)
+    if but:
+        return f"was found by the start of the part number, but {but['but']}"
     if code == "librarian.symbol_match":
         return (f"fits this part number, but so does {also['other']}, which has other pins" if also else
                 f"was found by the start of the part number. The ending {end['end']} is not in its name and can mean "
