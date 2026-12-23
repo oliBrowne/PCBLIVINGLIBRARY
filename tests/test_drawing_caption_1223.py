@@ -10,6 +10,7 @@ POT = ["CSB", "SCK", "SDIO", "VSS", "POA", "POW", "POB", "VDD"]
 RHEO = ["CSB", "SCK", "SDIN", "VSS", "POW", "POB", "SDOUT", "VDD"]
 SOIC = ("SOIC-8",)
 TOP = [("Package Types (top view)", 60, 760)]
+LIST = plain("Order: XY4131-103E/SN XY4132-103E/SN XY4151-103E/SN")
 SAYS = [("The XY4131 and the XY4132 are digital potentiometers.", 60, 740)]
 
 
@@ -24,7 +25,7 @@ def drawing(names, x, y, caption=None, package="PDIP, SOIC, MSOP", under=False):
 
 
 def ask(page, names, part="XY4131-103E/SN", package=SOIC):
-    return PS.check_pdf(pdf([TOP + SAYS + page, plain("Notes")]), list(zip("12345678", names)), pin_count=len(names),
+    return PS.check_pdf(pdf([TOP + SAYS + page, LIST]), list(zip("12345678", names)), pin_count=len(names),
                         part=part, package=package, blank=True)
 
 
@@ -123,7 +124,7 @@ def _read(names, notes, title="SOIC"):
 
 @no_scan
 def test_a_second_read_that_doubts_only_the_choice():
-    data = pdf([TOP + SAYS + two(), plain("Notes")])
+    data = pdf([TOP + SAYS + two(), LIST])
     said = "The page covers several variants; which drawing applies is inferred from the part number."
     j = lambda names, notes=said, part="XY4131-103E/SN", read=None: PD.judge(
         _read(read or names, notes), list(zip("12345678", names)), "other", ["SOIC-8"], data, [1], part=part)["status"]
@@ -159,16 +160,99 @@ def test_a_style_list_not_read_whole_proves_nothing():
     assert _order(front=FRONT + " STYLE 6") is None
 
 
-def _trim(a="CCW", b="WIPER", c="CW", extra=(), at=(("1", 254, 90), ("3", 336, 90), ("2", 295, 110))):
-    page = [(a, 230, 90), (b, 303, 110), (c, 345, 90), *at, *extra]
+def _trim(a="CCW", b="WIPER", c="CW", extra=(), at=(("1", 254, 90), ("3", 336, 90), ("2", 295, 110)), title="XY33 Trimming Potentiometer XY33X-2"):
+    page = [(title, 60, 760), (a, 230, 90), (b, 303, 110), (c, 345, 90), *at, *extra]
     return pdf([page, plain("Notes")])
 
 
 @no_scan
 def test_a_trimmers_schematic():
-    ask3 = lambda data, names=("CCW", "WIPER", "CW"): (PS._trimmer(data, list(zip("123", names))) or {}).get("status")
+    ask3 = lambda data, names=("CCW", "WIPER", "CW"), part="XY33X-2-103E": (PS._trimmer(data, list(zip("123", names)), part) or {}).get("status")
     assert ask3(_trim()) == "agreed"
     assert ask3(_trim(), ("CW", "WIPER", "CCW")) is None and ask3(_trim("CW", "WIPER", "CCW")) is None
     assert ask3(_trim(extra=[("CW", 100, 300), ("2", 90, 300)])) is None            # a second schematic
     assert ask3(_trim(at=(("1", 254, 90), ("3", 336, 90), ("2", 295, 110), ("5", 236, 98)))) is None
     assert ask3(_trim(at=(("1", 254, 90), ("3", 336, 90), ("2", 295, 150)))) is None
+    # another part's sheet, another model of the series
+    assert ask3(_trim(), part="PV36W103C01B00") is None and ask3(_trim(), part="XY33Z-2-103E") is None and ask3(_trim(), part="XY331X-2") is None
+    assert ask3(_trim(title="XY33 Trimming Potentiometer"), part="XY33Z-2-103E") == "agreed"
+
+
+# ---------------------------------------------------------------- what an attack on these rules found (2026-12-23)
+REG = ["VIN", "GND", "EN", "ILIM", "PG", "FB", "SS", "VOUT"]
+SIS = ["VIN", "GND", "EN", "ILIM", "SYNC", "NC", "PG", "VOUT"]
+NOTE = [("The XY4131 and the XY4132 are regulators of 3.3 V and 5 V.", 60, 740)]
+PAIR = drawing(REG, 120, 600, "XY4131", "SOIC") + drawing(SIS, 330, 600, "XY4132", "SOIC")
+
+
+def _table(say=None, y=440):
+    rows = [("Pin Functions", 60, y + 30), ("Pin", 60, y + 14), ("Name", 100, y + 14), ("Function", 160, y + 14)]
+    for i, n in enumerate(REG):
+        rows += [(str(i + 1), 60, y - 14 * i), (n, 100, y - 14 * i), ((say or {}).get(n, "Signal of the regulator."), 160, y - 14 * i)]
+    return rows
+
+
+def _reg(*pages, names=REG, part="XY4131-3.3"):
+    return PS.check_pdf(pdf(list(pages)), list(zip("12345678", names)), pin_count=8, part=part, package=SOIC, blank=True)["status"]
+
+
+@no_scan
+def test_a_pin_the_sheet_calls_active_low_does_not_go_out_unmarked():
+    first, notes = TOP + NOTE + PAIR, plain("Notes")
+    assert _reg(first, notes) == "agreed" and _reg(first + _table(), notes) == "agreed" and _reg(first, _table()) == "agreed"
+    for say in ("Enable input, active low.", "Enable. Active-LOW logic input."):
+        assert _reg(first + _table({"EN": say}), notes) != "agreed" and _reg(first, _table({"EN": say})) != "agreed", say
+    for say in ("EN is an active-low enable input.", "Pull EN low to turn on the regulator.", "The enable input is active low.", "EN is asserted low.",
+                "Drive the active low EN pin with a logic signal.", "The /EN input has a pull-up.", "The EN# input has a pull-up.",
+                "The nEN input has a pull-up.", "A logic low on EN enables the output."):
+        assert _reg(first + [(say, 60, 440)], notes) != "agreed" and _reg(first, notes, [(say, 60, 700)]) != "agreed", say
+    for say in ("Enable, active high or active low.", "Pull EN low to shut down the regulator."):
+        assert _reg(first + [(say, 60, 440)], notes) == "agreed", say
+    low = ["~{EN}" if n == "EN" else n for n in REG]
+    assert not PS.low_unmarked(pdf([_table({"EN": "Enable input, active low."})]), list(zip("12345678", low)))
+
+
+@no_scan
+def test_the_captioned_drawing_of_a_second_read_holds_it_too():
+    j = lambda say: PD.judge(_read(REG, ""), list(zip("12345678", REG)), "other", ["SOIC-8"], pdf([TOP + NOTE + PAIR, _table({"EN": say})]),
+                             [1], part="XY4131-3.3")
+    assert j("Enable input.")["status"] == "agreed", j("Enable input.")
+    assert "active low" in j("Enable input, active low.")["why"]
+
+
+@no_scan
+def test_a_plain_caption_is_not_a_variants():
+    order = [("Order: XY4131ES XY4131ES-SD XY4131-SD XY4132ES XY4131T XY4131-1", 60, 440)]
+    first, notes = TOP + NOTE + PAIR + order, plain("Notes")
+    for part in ("XY4131-SD", "XY4131ES-SD", "XY4131ES-SD#TRPBF", "XY4131T", "XY4131-1", "XY4131\u2011SD", "XY4131-2.8", "XY4131-E/SN", "XY4131-103E/SN"):
+        assert _reg(first, notes, part=part) != "agreed", part
+    assert _reg(first, notes, part="XY4131-5") == "agreed" and _reg(first, notes, part="XY4131-3.3-TR") == "agreed"
+    assert _reg(first, [("E = -40\260C to +125\260C", 60, 700)], part="XY4131-E/SN") == "agreed"
+    assert _reg(first + [("The XY4131-3.3 has pins 5 and 6 exchanged.", 60, 420)], notes) != "agreed"
+
+
+@no_scan
+def test_other_pages_drawings_that_fit_the_number_are_compared():
+    other = lambda names, cap, package="SOIC": TOP + drawing(names, 120, 600, cap, package)
+    first = TOP + NOTE + PAIR
+    assert _reg(first, other(REG, "XY4131")) == "agreed"
+    assert _reg(first, other(SIS, "XY4131")) != "agreed" and _reg(first, other(SIS, "XY4131-3.3")) != "agreed"
+    assert _reg(first, other(SIS, "XY4131", "DFN 3 x 3")) == "agreed"                                 # its other package
+    assert _reg(first, other(SIS, "XY4131-SD"), part="XY4131-SD") != "agreed"
+    alone = drawing(SIS, 120, 600, "XY4131 SD", "SOIC") + drawing(SIS, 330, 600, "XY4132", "SOIC")
+    assert _reg(TOP + NOTE + alone + [("Order XY4131ES-SD", 60, 440)], plain("Notes"), names=SIS) != "agreed"
+
+
+@no_scan
+def test_a_fet_whose_number_goes_on_in_another_devices_letter():
+    leads = [("D", 300, 640), ("G", 280, 600), ("S", 320, 600)]
+    def fet(front, part, more="Notes"):
+        data = pdf([[(front, 60, 760), ("SOT-23 CASE 318", 60, 740)] + leads,
+                    [("SOT-23 CASE 318 ISSUE AT", 60, 760), ("STYLE 1: PIN 1. BASE 2. EMITTER 3. COLLECTOR STYLE 2: PIN 1. GATE 2. SOURCE 3. DRAIN", 60, 700)],
+                    plain(more)])
+        return (CS.check(data, list(zip("123", "GSD")), part, ("SOT-23",)) or {}).get("status")
+    front = "ABC301N N-Channel MOSFET"
+    assert fet(front, "ABC301N") == fet(front, "ABC301NT1G") == fet(front, "ABC301NLT1G") == "agreed"
+    for part in ("ABC301NR", "ABC301NRT1G", "ABC301N-R", "ABC301NR2"):
+        assert fet(front, part) is None and fet(front + ". ABC301NR: gate and source exchanged", part) is None, part
+        assert fet(front, part, "Order ABC301NR") is None, part

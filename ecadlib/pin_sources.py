@@ -1779,6 +1779,70 @@ def _said_low(pdf_bytes, v, pins, page_text=""):
     return [] if drawn else out
 
 
+_LOW_TOO = re.compile(_SAID_LOW.pattern + r"|(?i:\basserted\s+(?:when\s+)?low\b|\blow[\s-]+(?:true|asserted)\b|\bnegative[\s-]+(?:true|logic)\b)")
+_EITHER = re.compile(r"(?i)\bactive[\s-]*high\s*(?:\([^)]*\)\s*)?(?:or|/)\s*(?:an?\s+)?active[\s-]*low\b|\bactive[\s-]*low\s*(?:\([^)]*\)\s*)?(?:or|/)\s*(?:an?\s+)?active[\s-]*high\b")
+_DONE_LOW = r"(?:pull(?:ed|ing)?|driv(?:e|en|ing)|set(?:ting)?|br(?:ing|ought)|h(?:old|eld)|tak(?:e|en|ing)|tied?|forc(?:e|ed|ing)|is|logic|a|when)\b[^.;]{0,40}?\blow\b"
+_ON, _OFF = r"(?:enabl|activat|select|turns?\b[^.;]{0,30}\bon\b|start)", r"(?:shut|turns?\b[^.;]{0,30}\boff\b|disabl|power(?:s|ed)?[\s-]+down|standby|sleep)"
+# a function's names, its word, and what a low level on it then does when it is active low
+_WHEN_LOW = [(re.compile(rf"^(?:{a})$"), re.compile(rf"(?i)\b(?:{w})[\s-]+(?:input|pin|output|signal)\b"), re.compile(rf"(?i)\b{_DONE_LOW}[^.;]{{0,30}}?\b{d}"))
+             for a, w, d in (("EN|ENABLE|ON|CE|OE|CS|SS|G", "enable|chip[\\s-]+(?:enable|select)|output[\\s-]+enable|slave[\\s-]+select", _ON),
+                             ("SHDN|SD|SHUTDOWN|PD|STBY|SLEEP|OFF", "shut[\\s-]?down|power[\\s-]?down|standby|sleep", _OFF),
+                             ("RST|RESET|MR|CLR", "reset|clear", r"(?:reset|clear)"))]
+_RAIL = re.compile(r"^(?:[APD]?V?GND\d?|[APDI]?V(?:IN|OUT|DD|CC|SS|EE|BAT|REF|O|I|S)?[A-Z]?\d?|IN|OUT|NC)$")
+
+
+def low_unmarked(pdf_bytes, pins, texts=()):
+    """The pins the symbol gives no active-low mark while the PDF, on any page, calls them active low or prints their name
+    with a mark or a bar, 'pin 3 EN' each. For a drawing that stands on its own where the pin table did not agree
+    (drawing_caption): the bar may be missing in it alone. Words: a sentence, or a table's row, that says active low (or what
+    a low level does: _WHEN_LOW) and names the pin. Several names in it: all of them, or, where one is marked already, the
+    nearest before the words and the one right after them. None in it: the last one before."""
+    pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()]
+    every, bare, low = [nm for _, nm in pins], {}, set()
+    for n, nm in pins:
+        parts = _name_parts(nm, every)
+        if nm and not PT.NC.match(nm) and not nm.endswith("/") and not any(m or _LOW_LETTERS.search(p) for p, m in parts):
+            bare.update({p: n for p, _ in parts if not _RAIL.match(p)})
+    marked = {p for nm in every for p, m in _name_parts(nm, every) if m or nm.endswith("/")}            # ('FAULT/': Micrel's mark)
+    if not bare:
+        return []
+    pages = PT.page_texts(pdf_bytes)
+    token = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]*(?![A-Za-z0-9])")
+    for text in ("\n".join(map(str, pages.values())), "\n".join(map(str, texts or ()))):          # (a row may go on on the next page)
+        last = ""
+        for s in re.split(r"(?<=[.;])\s+", _EITHER.sub(" ", text)):
+            hits = [m.span() for m in _LOW_TOO.finditer(s)]
+            names = [(m.start(), PT.norm_name(m.group())) for m in token.finditer(s)]
+            names = [(at, x) for at, x in names if x in bare or x in marked]
+            if hits and not names:                     # ('EN | Enable. Active-low input.': the row's name stands before the sentence)
+                ago = [PT.norm_name(m.group()) for m in token.finditer(last[-200:])]
+                low |= {x for x in [x for x in ago if x in bare or x in marked][-1:] if x in bare}
+            last = last[-200:] + " " + s
+            for a, b in hits:
+                before, after = [x for at, x in names if at < a], [(at, x) for at, x in names if b <= at <= b + 40]
+                own = bool(before) and before[-1] in marked             # (that one's own row: the next line is another pin's)
+                close = before[-1:] + [x for at, x in after[:1] if not own or "\n" not in s[b:at]]
+                low |= {x for x in (close if len(s) > 300 or any(x in marked for _, x in names) else [x for _, x in names]) if x in bare}
+            for x in bare:
+                for rx, word, done in _WHEN_LOW:
+                    if rx.match(x) and (hits and word.search(s) and not any(y in marked for _, y in names) or done.search(s) and
+                                        (word.search(s) or any(y == x for _, y in names))):
+                        low.add(x)
+    from .eval.score import active_low
+    from .house_style import pin_low
+    written = re.compile(r"[!*\\](\w+)|(\w+)(?:_[LNB]|[-_]?BAR|\\)|n([A-Z]\w+)")       # (marks that active_low does not take for one)
+    has = [p for p, t in pages.items() if any(x in str(t or "").upper().replace("\u0305", "") for x in bare)]
+    for page in bar_words(pdf_bytes, has).values():
+        for ln in page:
+            for _, w, barred, over in ln:
+                w = w.strip(",;:()")
+                own = written.fullmatch(w)
+                low |= {PT.norm_name(x) for x in ([pin_low(w)[0]] if active_low(w) else []) + ([next(filter(None, own.groups()))] if own else [])
+                        + ([w] if "\u0305" in w else [])} & set(bare)
+                low |= {x for x, state in _word_parts(w, barred, over) if state and x in bare}
+    return [f"pin {bare[x]} {x}" for x in sorted(low)]
+
+
 # Off (stress test 2026-12-22): an agreement of the printed lines confirms nothing, only what they object to is heard. Of a
 # table with a number column per device their rows lose the dashes of the empty cells, so a read of the sister device's
 # column was confirmed (MCP6001R's for an MCP6001: the supply pins exchanged). On again when the column is tied to the part.
@@ -1996,12 +2060,13 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     picture, the bar over a name is not in it, and the reader was given the same words: it may object to a read, but its
     agreement is no second look (stress test 2026-12-22: 21 of 26 reads that followed a wrong OCR text went out)."""
     v = _check_pdf(pdf_bytes, pins, pin_count, part, package, blank, description)
-    if pdf_bytes and part and v.get("status") == "unchecked" and (not v.get("doubt") or v.get("twice")):
+    if pdf_bytes and part and v.get("status") == "unchecked" and \
+            (not v.get("doubt") and not v.get("refused") or v.get("twice")):
         try:
             from . import case_style as CS, diode_symbol as DS
             v = _captioned(pdf_bytes, v, pins, part, package) or (None if v.get("doubt") else CS.check(pdf_bytes, pins, part, package)
                                                                       or DS.check(pdf_bytes, pins, part, package)
-                                                                      or _trimmer(pdf_bytes, pins)) or v
+                                                                      or _trimmer(pdf_bytes, pins, part)) or v
         except Exception:                              # (a drawing that cannot be read so confirms nothing)
             pass
     if not pdf_bytes or v.get("status") != "agreed":
@@ -2062,7 +2127,8 @@ def _captioned(pdf_bytes, v, pins, part, package):
                        words_of=lambda d, p: own.words, bars_of=PO.page_bars, pins=pins, packages=package, found=found) or not found:
         return None
     look = PD.Pages(pdf_bytes, part, package)
-    if PD.another_name(look, part, package, [own.page], found, names) or PD.said_otherwise(look.texts, part, mapping):
+    if PD.another_name(look, part, package, [own.page], found, names) or PD.said_otherwise(look.texts, part, mapping) or \
+            low_unmarked(pdf_bytes, pins, texts):
         return None
     # (above: the device the caption stands for, for librarian's question whose drawing it is: pin_text.sister_doubt)
     return {"status": "agreed", "page": own.page, "pins": len(pins), "where": f"pinout drawing captioned {own.caption}",
@@ -2072,16 +2138,31 @@ def _captioned(pdf_bytes, v, pins, part, package):
 _TRIMMER = {"CCW": "CCW", "CW": "CW", "WIPER": "WIPER", "W": "WIPER"}
 
 
-def _trimmer(pdf_bytes, pins):
+def _trimmers_model(texts, part):
+    """Does the sheet print this trimmer's model ('TC33X', the number up to its first hyphen), or its series alone ('TC33',
+    '3214') and no other letter's model of it?"""
+    from . import drawing_caption as DC
+    model = re.split(r"[^A-Z0-9]", DC._HYPHENS.sub("-", str(part or "")).strip().upper())[0]
+    series = re.match(r"[A-Z]{1,5}\d{2,}|\d{4}", model)
+    page = DC._HYPHENS.sub("-", "\n".join(map(str, texts))).upper()
+    if not series or not re.search(rf"(?<![A-Z0-9]){series.group()}", page):
+        return False
+    said = set(re.findall(rf"(?<![A-Z0-9]){series.group()}[A-Z0-9]*", page))
+    return model in said or said == {series.group()}
+
+
+def _trimmer(pdf_bytes, pins, part):
     """A three-pin potentiometer's symbol against the one schematic of its sheet that prints CCW, WIPER and CW each beside its
     own circled number (Bourns' trimmers) -> 'agreed', or None. The three words stand once in the whole PDF, on one page;
     each has one of 1, 2, 3 within three letters' height, no other number nearer than three times as far, and is that
-    number's nearest of the three; and the numbers are of one size, the wiper's between the two ends'."""
+    number's nearest of the three; the sheet is this part's (_trimmers_model); and the numbers are of one size, the wiper's between the two ends'."""
     from . import drawing_caption as DC, pin_drawing as PD
     want = {str(n).strip(): _TRIMMER.get(str(nm or "").strip().upper()) for n, nm in pins or ()}
     if len(pins or ()) != 3 or set(want) != {"1", "2", "3"} or set(want.values()) != {"CCW", "WIPER", "CW"}:
         return None
     texts = DC.page_texts(pdf_bytes)
+    if not _trimmers_model(texts, part):
+        return None
     said = [(p, m.group()) for p, t in enumerate(texts, 1) for m in re.finditer(r"(?i)\b(?:CCW|CW|WIPER)\b", t)]
     if len(said) != 3 or len({p for p, _ in said}) != 1 or {w.upper() for _, w in said} != {"CCW", "CW", "WIPER"}:
         return None

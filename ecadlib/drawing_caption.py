@@ -9,6 +9,7 @@ own_drawing(data, page, part, packages, n, texts) -> Own or None. Everything has
     positively other devices' (an X that would stand for a letter refuses the page);
   - what the part's number says after the caption's name is no variant of its own (variant()): the PDF prints the device
     by that name and no longer one that the part's number also begins with (MIC2009A for MIC2009AYM6 under 'MIC20X9');
+    What follows its hyphen is a reel, a printed voltage or a defined grade (_suffix_told), or the caption prints it too;
   - no other device's name stands as near to the outline as its caption does, in whatever kind of line (a range of
     devices, a sentence): a caption that names_of() cannot read is so no hole;
   - of the caption's outlines exactly one has this part's number of pins and its package printed at it.
@@ -22,6 +23,7 @@ Own = namedtuple("Own", "page caption box words")
 _NAME = re.compile(r"\d{0,2}[A-Z]{1,6}\d[A-Z0-9]*(?:-[A-Z0-9]+(?:\.[A-Z0-9]+)?)?")
 _WORD = re.compile(r"\(?[A-Z][A-Za-z]*\)?|\(?\d{1,3}-(?:Pin|Lead|PIN|LEAD)\)?|and|or|&")
 _VOLTS = re.compile(r"\d{1,2}(?:\.\d{1,2})?")
+_HYPHENS = re.compile("[\u2010-\u2015\u2212\ufe58\ufe63\uff0d\u00ad\ufffe\x02]")      # (pdfium: a hyphen at a line's end)
 LEVEL = 6.0                  # pt: captions this near in height stand in one row
 
 
@@ -32,7 +34,7 @@ def page_texts(data):
     try:
         import pypdfium2 as pdfium
         doc = pdfium.PdfDocument(data)
-        return [doc[i].get_textpage().get_text_range() for i in range(min(len(doc), LOOK_IN))]
+        return [_HYPHENS.sub("-", doc[i].get_textpage().get_text_range()) for i in range(min(len(doc), LOOK_IN))]
     except Exception:
         return []
 
@@ -41,7 +43,7 @@ def names_of(text, part="", labels=()):
     """The device names a caption prints ('MIC20X7/20X8 Family' -> MIC20X7, MIC20X8); [] when the line is none (a
     sentence, a pin's label, a package)."""
     from . import pin_drawing as PD
-    text = re.sub(r"\s+(?=[-.])", "", " ".join(str(text or "").split()))
+    text = re.sub(r"\s+(?=[-.])", "", " ".join(_HYPHENS.sub("-", str(text or "")).split()))
     text = re.sub(PD._NUMBERED, "", text, flags=re.I)
     text = re.sub(r"(?<=[A-Z0-9])x+(?![a-z])", lambda m: m.group().upper(), text)
     head = re.match(r"[A-Z0-9][A-Z0-9.\-]*(?:(?:/|, ?| and | & )[A-Z0-9][A-Z0-9.\-]*)*", text)
@@ -60,7 +62,7 @@ def names_of(text, part="", labels=()):
 
 def _number(part):
     """'LT1761ES5-3.3#TRMPBF' -> ('LT1761ES5', '3.3')."""
-    main = re.split(r"[#/, ]", str(part or "").strip().upper())[0]
+    main = re.split(r"[#/, ]", _HYPHENS.sub("-", str(part or "")).strip().upper())[0]
     core, _, suffix = main.partition("-")
     return core, suffix
 
@@ -116,6 +118,25 @@ def fits(name, part):
     return bool(mine) and said == mine
 
 
+_REEL = {"TR", "TRL", "RL", "RL7", "R7", "REEL", "REEL7"}
+
+
+def _suffix_told(core, mine, page):
+    """Does a number's text after its hyphen name nothing but what no pinout hangs on: a reel, a voltage the PDF prints, a
+    temperature grade the PDF's ordering list defines ('E = -40\u00b0C to +125\u00b0C'), or a value and grade ('103E') it lists for two
+    other devices too? '-SD', '-BYP', '-1' are the maker's names of other devices as often as not."""
+    def told(s):
+        if s in _REEL:
+            return True
+        if re.fullmatch(r"\d{1,2}\.\d{1,2}|5|12|15", s):
+            return bool(re.search(rf"(?<![\d.]){re.escape(s)}\s?V\b", page))
+        if re.fullmatch(r"\d{3}[A-Z]", s):
+            return len(set(re.findall(rf"(?<![A-Z0-9])([A-Z]+\d[A-Z0-9]*)-{s}(?![A-Z0-9])", page)) - {core}) >= 2
+        return bool(re.fullmatch("[EICMH]", s)) and bool(re.search(
+            rf"(?<![A-Z0-9]){s}\s*=\s*[^\n=]{{0,30}}?[-+]?\d+\s?\u00b0\s?C?\s*(?:TO|~)", page))
+    return all(map(told, mine.split("-")))
+
+
 def variant(name, part, texts, packages=(), sisters=()):
     """Why the part's number may be a variant that the caption does not name, else None. sisters: the other captions'."""
     from .pin_sources import _variant_unsaid
@@ -125,7 +146,12 @@ def variant(name, part, texts, packages=(), sisters=()):
     alone = lambda s: re.search(rf"(?<![A-Z0-9]){re.escape(s)}(?![A-Z0-9])", page)
     if not alone(core):
         return f"the PDF does not print {core} by itself"
-    if len(rest) == 1 and rest != "T":                    # (one letter: a grade, a turned pinout ... T is tape and reel)
+    from .pin_drawing import SAID_DIFFERENT
+    if any(SAID_DIFFERENT.search(s) and re.search(rf"(?<![A-Z0-9]){re.escape(core)}(?!\d)", s)
+           for s in re.split(r"(?<=[.;:])\s+(?=[A-Z\u2022])|\n\s*\n", page)):
+        return f"the PDF says that pins of a {core} differ"
+    tape = re.search(r"(?<![A-Z0-9])T\s*=\s*TAPE\b", page)
+    if len(rest) == 1 and not (rest == "T" and tape):     # (one letter: a grade, a turned pinout ... T where the PDF says tape)
         return f"the caption does not say what {rest} after {core} stands for"
     # (a grade the PDF defines by its temperatures is no other pinout: 'The LT1761E is 100% production tested at TA = 25°C')
     grade = lambda s: re.search(rf"(?<![A-Z0-9]){re.escape(s)}\s(?:[A-Z]+\s)?(?:IS|ARE)\s(?:100%\s)?(?:PRODUCTION\s)?(?:GUARANTEED|TESTED|SPECIFIED)\b[^;]{{0,250}}?(?:\bTEMPERATURE|°\s?C)", page)
@@ -139,6 +165,8 @@ def variant(name, part, texts, packages=(), sisters=()):
         return f"the PDF does not say what follows {core} in {part}"
     kin = [s for s in sisters if _core(s, part) != ""]
     if "-" not in name:
+        if mine and not _suffix_told(core, mine, page):
+            return f"the caption does not say what -{mine} after {whole} stands for"
         return f"the page also draws a {kin[0]}" if kin else None
     if "X" in name.partition("-")[2]:                     # a wildcard: this number is listed, and every other suffix is
         if not alone(f"{whole}-{mine}"):                  # one of the maker's own order codes
@@ -194,7 +222,7 @@ def _devices(text, part, labels=()):
     """The words of a line that look like a device's name."""
     from . import pin_drawing as PD
     from .pin_text import package_words
-    text = re.sub(r"\s+(?=[-.])", "", re.sub(r"(?<=[A-Z0-9])x+(?![a-z])", lambda m: m.group().upper(), text))
+    text = re.sub(r"\s+(?=[-.])", "", re.sub(r"(?<=[A-Z0-9])x+(?![a-z])", lambda m: m.group().upper(), _HYPHENS.sub("-", text)))
     lead = re.match(r"\d*[A-Z]*", str(part or "").upper()).group()
     return [w for w in re.findall(r"(?<![A-Za-z0-9])[A-Z0-9][A-Z0-9.\-]{2,}(?![a-z])", text) if re.search(r"[A-WYZ]", w) and w not in labels
             and (len(re.findall(r"[0-9X]", w)) >= 3 or len(lead) > 1 and w.startswith(lead) and re.search(r"\d", w))
@@ -258,6 +286,10 @@ def _chosen(words, part, n, texts, packages, labels, running):
     if len(mine) != 1 or any(None in s for _, s in said):
         return f"{len(mine)} captions fit {part}"
     cap = mine[0]
+    said_too = _HYPHENS.sub("-", "\n".join(map(str, texts))).upper()
+    for w in re.findall(r"[A-Z0-9]+", re.sub(r"\s+(?=[-.])", "", _HYPHENS.sub("-", cap[0][0])).upper().partition(" ")[2]):        # 'XY4131 SD', and an XY4131-SD in the PDF
+        if any(re.search(rf"(?<![A-Z0-9]){re.escape(device(x, part) or x)}[A-Z0-9]*[ \t]*-[ \t]*{w}(?![A-Z0-9])", said_too) for x in cap[1]):
+            return f"'{cap[0][0]}' may name another variant"
     name = [x for x in cap[1] if fits(x, part)]
     sisters = [x for c in used for x in c[1] if x not in name]
     why = "a caption names this part twice" if len(name) != 1 else variant(name[0], part, texts, packages, sisters)
@@ -308,6 +340,8 @@ def own_drawing(data, page, part, packages, n, texts, labels=(), words_of=None, 
             trace.append((page, got))
         return None
     own, name, outs = got
+    if "ADJ" in labels and "-" not in name and _VOLTS.fullmatch(_number(part)[1]):
+        return None                                   # (an adjustable device's drawing for a fixed voltage's number)
     mine, others = _box(own), [_box(g) for g in outs if g is not own]
     at = lambda b, w: PD._from_box(b, (w[0], w[3], w[4], w[2]))
     reach = PD.HEADED / 2                              # (a word farther from every outline stays, and may object)
@@ -335,7 +369,39 @@ def own_page(data, pages, part, packages, n, labels=(), words_of=None, texts=Non
             if not _runs(ln[0], running) and min(PD._from_box(b, ln) for b in boxes) <= PD.HEADED and \
                     any(fits(x, part) is not False and x != got[0].caption for x in names_of(ln[0], part, labels)):
                 return None
+    mine = _at_numbers(got[0].words, [g for g in _outlines(got[0].words, n) if len(g) == n and _box(g) == got[0].box])
+    plain = lambda x: _core(x, part) == device(got[0].caption, part) and "-" not in x
+    for p, text in enumerate(texts, 1):                # any other page with a name that fits this part at an outline
+        if p in pages or not any(fits(x, part) is not False for w in _devices(text, part, labels) for x in names_of(w, part, labels)):
+            continue
+        words = words_of(data, p)
+        outs = _outlines(words, n)
+        for ln in PD._lines(words) if outs else ():
+            if _runs(ln[0], running):
+                continue
+            for x in names_of(ln[0], part, labels):
+                near = [g for g in outs if PD._from_box(_box(g), ln) <= PD.HEADED] if fits(x, part) is not False else []
+                if near and not plain(x):
+                    return None
+                for g in near:
+                    theirs = _at_numbers(words, [g]) if len(g) == n else {}
+                    pack = [_thin(q[0]) for q in PD._lines(words) if PD._from_box(_box(g), q) <= PD.HEADED / 2 and PD._packages_in(_thin(q[0]))]
+                    if any(k in mine and mine[k] != v for k, v in theirs.items()) and \
+                            not (pack and all(PD.another_package(q, [_thin(k) for k in packages or ()]) for q in pack)):
+                        return None
     return got[0]
+
+
+def _at_numbers(words, groups):
+    """{number: the word printed beside it} of outlines' numbers: the nearest on its line that is no number."""
+    out = {}
+    for g in groups:
+        for num, x, y in g:
+            row = [w for w in words if abs(w[2] - y) <= 3 and not w[0].isdecimal() and re.search(r"[A-Za-z]", w[0])]
+            w = min(row, key=lambda w: min(abs(w[3] - x), abs(w[4] - x)), default=None)
+            if w and min(abs(w[3] - x), abs(w[4] - x)) <= 60:
+                out[num] = re.sub(r"[^A-Z0-9]", "", w[0].upper())
+    return out
 
 
 CHOICE = re.compile(r"(?i)\b(?:variants?|differs?|infer(?:red)?|which (?:family )?drawing|two drawings|several drawings)\b")

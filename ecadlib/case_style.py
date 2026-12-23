@@ -18,6 +18,7 @@ LONE_LEAD_3 = {"318", "318D", "419", "463", "463C", "631AA"}       # SOT-23, SC-
 _CASE = re.compile(r"\bCASE\s+(\d{2,4}[A-Z]{0,2})\b(?!\s*,?\s*\w*\s*STYLES)", re.I)
 _STYLE = re.compile(r"\bSTYLE\s+(\d{1,2})(?:\s+THRU\s+(\d{1,2}))?\s*:\s*(CANCELL?ED|(?:PIN\s+1\s*\.\s*(.+?)\s+2\s*\.\s*(.+?)\s+3\s*\.\s*(.+?)"
                     r"(?=\s+STYLE\s+\d|\s+(?:4\s*\.|onsemi\b|ON\s+Semiconductor|DOCUMENT\b|DATE\b|DIM\b|NOTES?\b)|\s*$)))", re.I)
+_REEL = re.compile(r"(?:L?T\d{1,2})?G?")                             # onsemi's: LT1G, T1G, T3, G
 _ROLE = {"GATE": "G", "SOURCE": "S", "DRAIN": "D"}
 
 
@@ -88,7 +89,10 @@ def check(pdf_bytes, pins, part, package=()):
         return None
     texts = PT.page_texts(pdf_bytes)
     number = re.sub(r"[^A-Z0-9]", "", str(part or "").upper())
-    named = [t for t in re.findall(r"(?<![A-Z0-9])[A-Z0-9]*[A-Z][A-Z0-9]*(?![A-Z0-9])", _flat(texts.get(1)).upper()) if len(t) >= 5 and number.startswith(t)]
-    if fet_order(texts, PD.page_words(pdf_bytes, 1)) != want or not named or PT._named_doubt(texts, 1, package, 3):
+    said = lambda t: {x for x in re.findall(r"(?<![A-Z0-9])[A-Z0-9]*[A-Z][A-Z0-9]*(?![A-Z0-9])", _flat(t).upper()) if len(x) >= 5 and number.startswith(x)}
+    # every device the PDF names that this number begins with is this one: what follows it is a reel's code (LT1G), never a
+    # letter of a sister's (ABC301N for an ABC301NR)
+    own = all(_REEL.fullmatch(number[len(t):]) for t in set().union(*map(said, texts.values())))
+    if fet_order(texts, PD.page_words(pdf_bytes, 1)) != want or not said(texts.get(1)) or not own or PT._named_doubt(texts, 1, package, 3):
         return None                                    # (the page is this part's, and names its package alone)
     return {"status": "agreed", "page": 1, "pins": 3, "where": "maker's list of pin styles for this case and the drawing", "above": str(part)}

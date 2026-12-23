@@ -173,8 +173,23 @@ def _headed(words, body, leads, part):
     over = [ln for ln in PD._lines(words) if 0 < ln[3] - top <= 30 and ln[1] <= body[2] and ln[2] >= body[0]]
     if len(over) != 1 or abs((over[0][1] + over[0][2]) / 2 - mid) > 6:
         return False
-    name = over[0][0].strip().upper()
-    return bool(re.fullmatch(r"[A-Z0-9]{4,}", name)) and re.split(r"[^A-Z0-9]", str(part or "").strip().upper())[0] == name
+    name, own = over[0][0].strip().upper(), _plain(part)
+    return bool(re.fullmatch(r"[A-Z0-9]{4,}", name)) and own.startswith(name) and bool(_ORDERED.fullmatch(own[len(name):]))
+
+
+# what may follow the device's name in the number: nothing, or Vishay's grade and reel ('-E3-08', '-HE3_A-08'). '-04' alone
+# is another device (BAS40-04: two diodes in series)
+_ORDERED = re.compile(r"(?:-H?[EGM]3(?:_[A-Z])?-(?:08|18))?")
+
+
+def _plain(text):
+    return re.sub("[\u2010-\u2015\u2212\ufe58\ufe63\uff0d\u00ad\ufffe\x02]", "-", str(text or "")).strip().upper()
+
+
+def _sister(texts, part):
+    """Does the PDF print the name with the number's next hyphen group as a device of its own ('BAS40-04', 'BAS40 -04')?"""
+    m = re.match(r"([A-Z0-9]+)-([A-Z0-9]+)", _plain(part))
+    return bool(m) and any(re.search(rf"(?<![A-Z0-9]){m.group(1)}\s*-\s*{m.group(2)}(?![A-Z0-9_]|\s?-\s?\d)", _plain(t)) for t in texts)
 
 
 def single_diode(paths, words, part):
@@ -197,6 +212,6 @@ def check(data, pins, part, package=()):
         if {"1", "2", "3"} <= {w[0] for w in words}:
             said = single_diode(page_paths(data, page), words, part)
             got += [(page, said)] if said else []
-    if len(got) != 1 or got[0][1] != want or PT._named_doubt(PT.page_texts(data), got[0][0], package, 3):
+    if len(got) != 1 or got[0][1] != want or _sister(PT.page_texts(data).values(), part) or PT._named_doubt(PT.page_texts(data), got[0][0], package, 3):
         return None
     return {"status": "agreed", "page": got[0][0], "pins": 3, "where": f"diode drawn between the numbered leads under {part}'s name"}

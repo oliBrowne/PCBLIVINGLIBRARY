@@ -156,6 +156,10 @@ def test_no_connect_pins_the_maker_orders_grounded_are_named_so():
         assert _asked(_clock(said), tied, "XYT3231", SO8) != "agreed", said
     two = plain.replace("OSC", "AGND")
     assert not PT.nc_orders(_pdf(_clock()), _pins(two))                                           # which ground is not said
+    vss = plain.replace("GND", "VSS")                                                             # a VSS may be a negative supply
+    assert not PT.nc_orders(_pdf(_clock(ground="VSS")), _pins(vss))
+    assert PT.nc_orders(_pdf(_clock("Must be connected to VSS.", ground="VSS")), _pins(vss)) == {n: "VSS/N.C." for n in "345"}
+    assert _asked(_clock(ground="VSS"), vss.replace("N.C.", "VSS/N.C."), "XYT3231", SO8) != "agreed"
     assert "8" not in PT.nc_orders(_pdf(_clock()), _pins(plain.replace("SCL", "N.C.")))           # a pin the table names
 
 
