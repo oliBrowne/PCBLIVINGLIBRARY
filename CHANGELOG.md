@@ -117,6 +117,8 @@ a minor release may change command-line options and file formats.
   - The look also copies the pad numbers the drawings print. Pads built from a read wait when a printed number sits on
     another pad, and pads a read listed one by one also wait when the drawing prints too few numbers to check them. In a
     ball grid the balls inside are settled by the letters and numbers round them, or by the labels along its sides.
+  - Where a datasheet draws one package in several sizes (a 14-pin and a 20-pin SOIC), the look gets the pages of the
+    size that is built.
   - Two rows of pads that stand shifted along each other are no longer proved by the leads alone: each row was only
     compared about its own middle. Where a row lacks a pin, only the maker's land drawing proves
     the pads: no printed number says which place is empty.
