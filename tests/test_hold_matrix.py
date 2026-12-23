@@ -307,6 +307,14 @@ EIGHT = [str(i) for i in range(1, 9)]
 
 row("bom.number_in_value", KICAD, "no part number, and the Value of a connector is one: it may be what is plugged in",
     also=["files.no_symbol"], bom={"Designator": "J1", "MPN": ""})
+PLUG = good("a pin header with no part number, on the KiCad land its line names", sources=["kicad", "standard"], bom={
+    "Designator": "J1", "Value": "UART", "Footprint": "PinHeader_1x04_P2.54mm_Vertical", "MPN": "", "Manufacturer": "", "Description": "", "Datasheet": ""},
+    lands={"Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical": (
+        Path(__file__).parent / "fixtures" / "kicad_golden" / "PinHeader_1x04_P2.54mm_Vertical.kicad_mod").read_text(encoding="utf-8")})
+row("librarian.connector_clash", PLUG, "the line says a socket, its land is a header's", also=["fields.no_part_number"],
+    bom={"Description": "female header 1x4"})
+row("fields.no_part_number", PLUG, "the line gives an LCSC code that nobody has looked up", also=["fields.no_description"],
+    bom={"LCSC Part Number": "C160404"})
 row("bom.name_of_several", SS34, "no part number, and KiCad has the Value's name with each voltage too", bom={"MPN": ""},
     also=["librarian.symbol_match"], kicad={n: TL.ksym(n.split(":")[1], ["1", "2"], "D", "Diode_SMD:D_SMA", "", "Schottky diode")
                                             for n in ("Diode:SS34", "Diode:SS34-3.3")})

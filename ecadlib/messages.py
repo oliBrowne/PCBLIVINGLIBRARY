@@ -445,6 +445,11 @@ CODES = {
                                r"says (?P<other>.+?): check the part number",
                                r"^(?:verify: )?part kind: the BOM's value is (?P<said>.+?) but the (?P<where>(?:part search|text of) .+) "
                                r"says (?P<other>.+?): check the part number"]),
+    "librarian.connector_clash": ("The {where} says {said}, but the footprint named is {have}, another connector.",
+                                  "Check which connector you mean, then fix the BOM line's footprint or its words. With its part number on "
+                                  "the line ecadlib goes by the number.",
+                                  [r"^(?:verify: )?connector: the (?P<where>.+?) says (?P<said>.+?) \((?:'.*'|\".*\")\), the footprint is "
+                                   r"(?P<have>\S+): check which connector it is"]),
     "librarian.chip_other_package": ("The footprint built is {have}, but the BOM's {where} says {said}.",
                                      "Check which package the part has, then fix the BOM line's footprint or part number.",
                                      [r"^(?:verify: )?footprint: the land built is (?P<have>\S+) but the BOM (?P<where>footprint|column '[^']*') says "

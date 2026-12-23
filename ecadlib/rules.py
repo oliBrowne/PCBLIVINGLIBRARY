@@ -70,7 +70,7 @@ DEFAULTS = {
                 "allow_missing_3d": False,     # true: a part with NO 3D height is never held for it (even height = "hold")
                 "manufacturer": "warn",        # hold | warn: an empty Manufacturer holds the part, or is a note
                 "datasheet": "warn",           # hold | warn: no datasheet link holds the part, or is a note
-                "mpn": "warn"},                # hold | warn: a generic resistor / capacitor with no MPN, or is a note
+                "mpn": "warn"},                # hold | warn: a plain resistor / capacitor or a named connector with no MPN, or is a note
     "altium365": {"workspace": ""},
     "upkeep": {"schedule": "weekly", "checks": ["lifecycle", "upstream", "a365", "changes"]},   # ecadlib.upkeep
     "datasheet": {"model": "claude-opus-5-5", "effort": "high",              # ecadlib.datasheet (Claude datasheet reader)
@@ -1087,9 +1087,9 @@ HELP = {
     "review": "The AI hold reviewer: ai_reviewer = off (default) or assistant (your assistant looks at held parts)",
     "release.parity": "hold | warn | off: a part whose KiCad and Altium files differ (pads, drills, courtyard, 3D, pins) is held",
     "release.height": "warn | hold: a missing or out-of-range 3D height is a note to check (warn, the default) or holds the part",
-    "release.mpn": "warn | hold: a generic resistor or capacitor with a value and a size but no Manufacturer Part "
-                   "Number is a note to fill it (warn, the default) or holds the part; other parts (inductors, beads, "
-                   "ICs) are always held without one",
+    "release.mpn": "warn | hold: a generic resistor or capacitor with a value and a size, or a plug, socket or pin header "
+                   "whose BOM line names its KiCad footprint, but no Manufacturer Part Number is a note to fill it (warn, the "
+                   "default) or holds the part; other parts (inductors, beads, ICs) are always held without one",
     "change": "Change control: what a change to a released part needs, per class (hold = a person approves it, warn = "
               "released and listed, pass = released); approvers = people per held change (2 = two-person rule)",
     "change.identity": "hold | warn: the MPN, manufacturer or value changed",
