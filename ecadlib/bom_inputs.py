@@ -77,11 +77,14 @@ def group(parts, columns=None, source="KiCad"):
         ln["libref"] = p.get("libref") or ""
         if ln.get("datasheet") == "~":
             ln["datasheet"] = ""
-        from .bom_triage import dnp_cell, dnp_written
+        from .bom_triage import dnp_cell, dnp_written, only_a_mark
         dnp = p["dnp"]
         house = "dnp" in ln or "fitted" in ln
         if house:                                              # a house "DNP" / "Fitted" field as well as KiCad's flag
             dnp = dnp or dnp_cell(ln.pop("dnp", "")) or dnp_cell(ln.pop("fitted", ""), "fitted")
+            more = {k: str(p["fields"][k]) for f in ("dnp", "fitted") for k in fmap.get(f, ()) if not only_a_mark(p["fields"].get(k, ""))}
+            if more:                                           # ('Mount: SMD', 'Fitted: the female one')
+                ln["marks"] = more
         said = dnp_written(ln)                                 # Value 'DNP' / '10k DNF' (the KiCad 5/6 habit)
         if said and not dnp:
             dnp = True

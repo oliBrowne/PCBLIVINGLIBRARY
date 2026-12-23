@@ -208,6 +208,8 @@ def put_back(item, entry):
     src = {k: v for k, v in (entry.get("source") or {}).items() if k != "ecadlib"}
     if src:
         item["source"] = src
+        if (item.get("librarian") or {}).get("connector"):     # (release_check.named_connector: of the last run's footprint; this
+            item["librarian"]["connector"] = src.get("footprint")      # one waited or was released by the same rule)
     if entry.get("built_from"):
         item["built_from"] = dict(entry["built_from"])
     else:                                      # (released by an older ecadlib: its line is not known)

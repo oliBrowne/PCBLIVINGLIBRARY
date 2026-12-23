@@ -585,8 +585,8 @@ CODES = {
     "bom.connector_word": ("There is no part number, and {where} says {said}, {why}.",
                            "Put the connector's part number on the BOM line. Without one it goes out only when the line names KiCad's "
                            "footprint whole and no cell says anything about the connector that this name does not say.",
-                           [r"^fields: [^:]+ is empty: (?P<where>the .+?) says (?P<said>'.*'|\".*\"), (?P<why>which the footprint's name "
-                            r"does not|not the whole name of KiCad's footprint)$"]),
+                           [r"^fields: [^:]+ is empty: (?P<where>(?:the|row|another) .+?) says (?P<said>'.*'|\".*\"), (?P<why>which (?:the footprint's "
+                            r"name does not|is not the whole name of KiCad's footprint|nobody has looked up))$"]),
     "bom.number_open": ("The part number is empty, and the Value of this BOM line says {typed}, where the x stands for what is left "
                         "open: another x is another part.",
                         "Put the whole part number in the part number column (STM32G474RBT6, not STM32G474RBTx), then run again.",
