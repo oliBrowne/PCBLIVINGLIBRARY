@@ -47,3 +47,12 @@ def test_a_bar_drawn_in_pieces_is_one_bar():
     out = PO._joined(pieces)
     assert (199.2, 262.0, 221.6, 262.0) in out
     assert (240.0, 262.0, 250.0, 262.0) in out and (199.2, 300.0, 209.2, 300.0) in out and len(out) == 3
+
+
+def test_a_line_over_a_pin_number_is_no_bar():
+    """NR3015T2R2M: a pin with no printed name is named by its number, and a drawing's line above the digits made it
+    "~{1}": a pin with a name of its own, whose place matters, so an unpolarized inductor was held."""
+    counts = {"1": [3, 0], "2": [0, 3], "RST": [3, 0], f"1/2{PO.SEG}0": [1, 0]}
+    pins = [{"num": "1", "name": "1"}, {"num": "2", "name": "2"}, {"num": "3", "name": "RST"}, {"num": "4", "name": "1/2"}]
+    out, done = PO.mark(pins, counts, {"1": True})
+    assert [p["name"] for p in out] == ["1", "2", "~{RST}", "1/2"] and done == ["RST"], (out, done)
