@@ -177,6 +177,15 @@ def test_a_guess_must_be_the_parts_own_sheet_not_a_relatives():
             assert not j["prov"].get("unnamed"), (mpn, j["prov"])
 
 
+def test_a_package_letter_is_no_reel_code():
+    """BAT54J,115 (two pins, SOD-323F) took the sheet of BAT54 (three pins, SOT-23) as its own when its own link failed: the J
+    counted as a reel (stress test 2026-12-23)."""
+    for mpn, sheet, own in (("BAT54J,115", "BAT54", False), ("BAT54J", "BAT54", False), ("PMEG3010EJ", "PMEG3010E", False),
+                            ("BC847R,215", "BC847", False), ("BAT54J,115", "BAT54J", True), ("PMV16XN,215", "PMV16XN", True),
+                            ("PMV16XNR", "PMV16XN", True)):
+        assert bool(ML._printed([f"{sheet} product data sheet"], mpn)) is own, (mpn, sheet)
+
+
 if __name__ == "__main__":
     import sys
     from tests import run_all
