@@ -282,6 +282,8 @@ row("fields.no_value|fields.empty", RES, "no value anywhere", also=["librarian.p
     bom={"Value": "", "MPN": "ABC123XY", "Description": "RES 0603"})
 row("bom.not_plain_chip|fields.empty", CAP, "a polarized capacitor with no part number", says="+ side",
     also=["files.no_footprint", "files.no_symbol"], bom={"MPN": "", "Description": "CAP ALUM POLARISED 0603"})
+row("bom.two_ratings|fields.empty", CAP, "no part number, and two voltages on the line", says="50V in its description",
+    also=["files.no_footprint", "files.no_symbol"], bom={"MPN": "", "Value": "100nF 16V", "Description": "CAP CER 100NF 50V X7R 0603"})
 row("bom.word_unread|fields.empty", CAP, "no part number, and a word in the Value that says nothing known", says="UUD1H101MNL1GS",
     also=["files.no_footprint", "files.no_symbol"], bom={"MPN": "", "Value": "100nF UUD1H101MNL1GS"})
 row("fields.fix_value|other", RES, "a part number a spreadsheet would run", says="spreadsheet formula",

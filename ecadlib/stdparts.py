@@ -197,11 +197,12 @@ NOT_POLAR = re.compile(r"(?<![A-Za-z])(?:(non|un|bi)[ _-]?polar|(?:no|without)[ 
 _NOT_POLAR_TOKEN = re.compile(r"(?<![A-Za-z])(?:(?:non|un|bi)[ _-]?polar\w*|(?:no|without)[ _-]polarity)", re.I)   # the word whole
 
 
-def multi_terminal(*texts):
+def multi_terminal(*texts, plain=False):
     """The words in a description that say the part has more than two terminals ('RES ARRAY 4 RES', 'common mode',
-    '4-terminal', 'RGB'), or None. Such a part is never a two-pad chip land or a generic two-pin symbol."""
+    '4-terminal', 'RGB'), or None. Such a part is never a two-pad chip land or a generic two-pin symbol. plain: the texts are
+    of a resistor without a part number, whose 'feedback divider top' says where it sits (a chip divider has a number)."""
     for t in texts:
-        m = MULTI_WORD.search(str(t or ""))
+        m = MULTI_WORD.search(_no_divider(str(t or "")) if plain else str(t or ""))
         if m:
             return m.group(0).strip()
     return None
@@ -344,10 +345,27 @@ _NO_BUILD = set("an the of for to in on at by as is be or and if it its was are 
                 "that than then when not no all any each both use used into onto over out off but so do does has "
                 "have had may must will been also only etc end top new old tbd tba na nil dnp dnf dni dnm nc nf nm "
                 "np pop nop opt fit".split())             # (.. and of fitting: 'DNP', 'NO POP', 'OPT', 'not fitted')
-# what a resistor or capacitor is there for: a bus, a supply, a signal of the chip beside it ('USB-C configuration resistor', 'LDO
-# output capacitor'). A lone 'can' is an electrolytic's, and an LED is named beside the resistor that limits its current
-_CIRCUIT = re.compile(r"(?i)(?<![a-z0-9])(?:usb(?:[ -]?(?:type[ -]?)?c)?|i2[cs]|spi|uart|ldo|mcu|cpu|adc|dac|pwm|vdda?|vcc|gnd|n?rst|gpio\d{0,2}|boot\d?|"
+# where a resistor or capacitor sits: a supply, a pin or a net of the chip beside it ('U9 VDD', '2=GND', 'I2C_SDA', 'USB VBUS')
+_NET = re.compile(r"(?i)(?<![a-z0-9])(?:vdda?|vcc|gnd|n?rst|gpio\d{0,2}|boot\d?|(?:usb|i2[cs]|spi|uart|can|adc|dac|pwm|mcu)(?:_[a-z0-9]+)+|"
+                  r"usb ?d[+\-pmn]|usb(?= ?(?:vbus|5 ?v)))(?![a-z0-9])")
+# .. and a bus or the chip itself, where the text also says what the passive is or does there ('USB-C configuration resistor', 'LDO
+# output'): alone ('LDO', 'USB', 'I2C EEPROM') it is the name of another part, so the line contradicts itself (stress test 2026-12-23).
+# A lone 'can' is an electrolytic's, and an LED is named beside the resistor that limits its current
+_CIRCUIT = re.compile(r"(?i)(?<![a-z0-9])(?:usb(?:[ -]?(?:type[ -]?)?c)?|i2[cs]|spi|uart|ldo|mcu|cpu|adc|dac|pwm|"
                       r"can[ -]?(?:bus|fd)|can(?= (?:term|transceiver)))(?![a-z0-9])")
+_JOB = re.compile(r"(?i)resist|r[\u00e9e]sist|widerst|ohm|[\u03a9\u2126]|capac|condens|kondens|mlcc|(?<![a-z])(?:res|caps?)(?![a-z])|\u7535[\u963b\u5bb9]|\u96fb[\u963b\u5bb9]|"
+                  r"pull|strap|terminat|divid|bias|discharg|bleed|snubb|damp|settling|bypass|de-?coupl|coupling|abblock|entkoppl|bulk|reservoir|smooth|filter|"
+                  r"(?<![a-z])(?:series|load|feedback|support|addr(?:ess)?|config\w*|reset|enable|en)(?![a-z])|soft.?start|compensat|stabil|"
+                  r"(?<![a-z])ldo[ /-]+(?:in|out)put|w[ey]j[s\u015b]cie ldo")
+# a resistor of a divider ('feedback divider top') is a plain one; a divider in one body says two values or a ratio
+_DIVIDER = re.compile(r"(?i)(?<![a-z])(?:(?:voltage |pot(?:ential)? )?sens(?:e|ing) )?(?:(?:voltage|pot(?:ential)?)[ -])?dividers?(?![a-z])")
+_TWO_IN_ONE = re.compile(r"(?i)\d\s*(?:[kmgr\u03a9\u2126]|k?ohms?)?\s*[/:+&x\u00d7]\s*\d")
+
+
+def _no_divider(text):
+    return text if _TWO_IN_ONE.search(text) else _DIVIDER.sub(" ", text)
+
+
 _LED_RESISTOR = re.compile(r"(?i)(?<![a-z0-9])leds?(?=[^.;]*(?<![a-z])(?:resist|current|limit))|(?<=resistor)(?:, | for )leds?(?![a-z0-9])")
 _WORD = re.compile(r"[A-Za-zÀ-ɏ]{4,}")                                  # an ordinary written word (Latin letters)
 _CJK = re.compile(r"[㐀-鿿豈-﫿぀-ヿ]")
@@ -448,8 +466,10 @@ def unread_words(text, kind=None, footprint=False, strict=False):
     if free:
         t = _STANDARD.sub(" ", _URL.sub(" ", t))
         t = embedded_parts(t, kind)[1]
-        t = _CIRCUIT.sub(" ", t) if not footprint else t
-        t = _LED_RESISTOR.sub(" ", t) if kind == "R" else t
+        if not footprint:
+            t = _CIRCUIT.sub(" ", _NET.sub(" ", t)) if _JOB.search(t) else _NET.sub(" ", t)
+        if kind == "R":
+            t = _LED_RESISTOR.sub(" ", _no_divider(t))
         t = re.sub(r"(?<=\d)(mm)?\s+[xX×]\s+(?=\d+\.\d|\d+\s?mm)", r"\1x", t)   # a body '0.6 x 0.3', '2 x 1.25mm'
     if kind in ("C", "CP"):                               # KiCad's own 'Unpolarized capacitor', 'non-polarized': no + side
         t = re.sub(r"(?i)(?<![A-Za-z])(?:non|un)[ _-]?polar(?:i[sz]ed)?(?![a-z])", " ", t)
@@ -901,7 +921,7 @@ def generic_passive_hold(cat, value="", description="", other=(), cells=()):
                         f"the line's Value {str(value).strip()[:40]!r}: the line names two parts; {tail}")
     for text in other:
         t = str(text or "")
-        word = multi_terminal(t) or (polar_word(t) if kind == "C" else None)
+        word = multi_terminal(t, plain=kind == "R") or (polar_word(t) if kind == "C" else None)
         if word:
             return f"the BOM line says {word!r} ({t.strip()[:60]!r}): not a plain two-pad chip {what}; {tail}"
     for role, header, cell in cells:
@@ -1106,7 +1126,7 @@ def cell_hold(kind, role, header, cell, lands=()):
             return (f"{where} says {left[0]!r}, which is not read as part of a plain two-pad chip {what} (value, "
                     "tolerance, rating, dielectric, size)")
     text = _URL.sub(" ", c)                               # (the words of a web address are no words of the part)
-    word = multi_terminal(text) or polar(text)
+    word = multi_terminal(text, plain=kind == "R") or polar(text)
     return f"the BOM line says {word!r} ({header}: {c[:60]!r}): not a plain two-pad chip {what}" if word else None
 
 
@@ -4075,7 +4095,7 @@ def resolve(texts, kind=None, mpn="", description="", value="", maker="", search
                     "sym_how": "polarized capacitor, pin 1 = + as the land marks it"}
         return {"footprint": None, "fp_how": f"polarized capacitor: {how}", "kicad_ref": None, "symbol": None,
                 "sym_how": "polarized capacitor: pin 1 = + only with a footprint that marks it"}
-    multi = multi_terminal(*said) if kind in CHIP_PREFIX else None      # (the listing's 'CMC 370MA 2LN': a choke's 4 pads)
+    multi = multi_terminal(*said, plain=kind == "R" and _no_mpn(mpn)) if kind in CHIP_PREFIX else None      # (the listing's 'CMC 370MA 2LN': a choke's 4 pads)
     if multi:                                             # 'RES ARRAY 4 RES 10K 1206': the size is the array's body
         return {"footprint": None, "fp_how": f"the description says {multi!r}: more than two terminals, not a two-pad "
                 "chip land", "kicad_ref": None, "symbol": None, "sym_how": f"the description says {multi!r}: not a "

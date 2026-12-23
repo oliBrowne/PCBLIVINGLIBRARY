@@ -84,6 +84,8 @@ EXAMPLES = {
                        "'UUD1H101MNL1GS', which is not read as part of a plain two-pad chip capacitor (value, tolerance, "
                        "rating, dielectric, size): with no part number the part is not released as a generic one; give its "
                        "part number, or take the word out if it is a plain chip",
+    "bom.two_ratings": "fields: Manufacturer Part Number is empty: the BOM line says 16V in its description and 25V in the column 'Voltage': "
+                       "with no part number the part is not released as a generic one; correct one of the two, or give its part number",
     "bom.not_plain_chip": "fields: Manufacturer Part Number is empty: the BOM line says 'Polarised' ('Capacitor (SMD "
                           "Polarised Electrolytic)'): a capacitor with a + side is not a generic chip of its value and "
                           "size; give its part number",

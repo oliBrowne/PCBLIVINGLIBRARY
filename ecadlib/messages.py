@@ -534,6 +534,10 @@ CODES = {
                         [_NO_NUMBER + r"the BOM line's (?P<where>[^'\"]+?) (?P<cell>" + _CELL + r") says (?P<word>" + _CELL
                          + r"), which is not read as part of a plain two-pad chip (?P<kind>\w+).*?"
                          r"(?P<out>, or take the word out|$)"]),
+    "bom.two_ratings": ("{line} two ratings for one part: {a} in {where} and {b} in {there}.",
+                        "Correct one of the two (or add the part number, which then decides), then run again.",
+                        [_NO_NUMBER + r"the BOM line says (?P<a>.+?) in (?P<where>its Value|its description|the column " + _CELL + r") and (?P<b>.+?) in "
+                         r"(?P<there>its Value|its description|the column " + _CELL + r"): with no part number"]),
     "bom.not_plain_chip": ("{line} no part number. Only a plain chip resistor or capacitor can do "
                            "without one, and {why}.",
                            "Add the part number to the BOM line, then run again.",
@@ -986,13 +990,13 @@ TRIED = {"files.no_symbol": ("There is no symbol for this part yet: the datashee
 
 # files.no_symbol / files.no_footprint / fields.no_description with their cause, when the part's other reasons or its plan
 # item know it (explain_all): most parts without a symbol have no part number to look one up with (audit 2026-12-21, U9)
-NO_NUMBER = ("fields.no_part_number", "bom.unread_column", "bom.word_unread", "bom.not_plain_chip")
+NO_NUMBER = ("fields.no_part_number", "bom.unread_column", "bom.word_unread", "bom.two_ratings", "bom.not_plain_chip")
 NO_NUMBER_RAW = ("fields: Manufacturer Part Number is empty", "fields: MPN is empty")
 _NAME_IT = "write a standard package (SOT-23, SOIC-8, 0603) or KiCad's name of the footprint on the BOM line"
 ROOT = ("bom.header_one_cell", "bom.row_shifted", "bom.unread_column")     # said first: the others may follow from them
 CHIP_ROOT = ("fields.no_value", "fields.fix_value")     # and these of a resistor, capacitor or inductor: with its value it
 #                                                         needs neither a part number nor a description
-ONE_LINE = ("bom.unread_column", "bom.word_unread", "bom.not_plain_chip", "bom.one_of_lines", "bom.fix_line")   # each is
+ONE_LINE = ("bom.unread_column", "bom.word_unread", "bom.two_ratings", "bom.not_plain_chip", "bom.one_of_lines", "bom.fix_line")   # each is
 #                                                                                 written once per BOM line (explain_all)
 BECAUSE = {"files.no_symbol": ("There is no symbol yet: without a part number there is nothing to look one up with.",
                                "Add the part number to the BOM line, then run again; or pick a symbol yourself."),

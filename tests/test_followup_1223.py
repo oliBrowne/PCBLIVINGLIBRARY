@@ -5,7 +5,7 @@ import csv
 import json
 import tempfile
 
-from ecadlib import change_gate as CG, connectors as CN, librarian as L, mpn_decode as MD, providers as PV, stdparts as SP
+from ecadlib import change_diff as CD, change_gate as CG, connectors as CN, librarian as L, mpn_decode as MD, providers as PV, stdparts as SP
 from tests.fixtures_lite import lite
 from tests.test_audit1221_bom_values import _run, _why
 
@@ -118,6 +118,41 @@ def test_what_a_resistor_is_there_for_says_nothing_against_a_plain_one():
         assert SP.unread_words(said, kind), said
 
 
+def test_a_passive_described_only_as_another_part_is_held():
+    """'5.1k, 0603' described as 'LDO', 'USB' or 'I2C EEPROM' came out as a plain resistor once those words said nothing (stress test 2026-12-23):
+    they are left out only where the text also says what the resistor or capacitor is or does there."""
+    for said, word in (("LDO", "LDO"), ("LDO regulator", "LDO"), ("USB", "USB"), ("USB-C", "USB-C"), ("I2C EEPROM", "I2C"), ("MCU", "MCU"), ("SPI flash", "SPI"), ("ADC", "ADC"),
+                       ("USB current limit switch", "USB"), ("LDO regulator, 5V output", "LDO"), ("DAC, 16 bit", "DAC"), ("CAN bus transceiver", "CAN"), ("USB ESD protection", "USB")):
+        for kind in ("R", "C"):
+            assert any(w.lower().startswith(word.lower()[:3]) for w in SP.unread_words(said, kind)), (kind, said, SP.unread_words(said, kind))
+    for kind, said in (("C", "LDO input"), ("C", "LDO output"), ("C", "Buck input / LDO input / LDO output"), ("C", "LDO input local"), ("C", "Wejscie LDO"), ("C", "Wyj\u015bcie LDO"),
+                       ("C", "MCU & Support"), ("C", "ADC settling filter"), ("C", "MCU analog/reference bulk"), ("C", "LDO caps"), ("C", "USB-C input high-frequency bypass"),
+                       ("R", "Termination, ADC filter, or transceiver idle pull-up"), ("R", "MODE strap: fitted = fixed-frequency PWM (lowest noise)"), ("R", "PWM input damping"),
+                       ("R", "USB VBUS discharge"), ("R", "I2C Pullups"), ("R", "USB series termination"), ("R", "LDO feedback, top"), ("R", "I2C address"), ("R", "ADC divider"),
+                       ("C", "U9 VDD"), ("C", "/VCC_3V3"), ("C", "flash VCC"), ("R", "2=GND"), ("R", "1=ADC_VREF"), ("R", "2=GPIO10_R"), ("R", "USB_DP"), ("R", "USB D+"), ("R", "I2C_SDA"),
+                       ("R", "150 V rating comfortably exceeds USB VBUS.")):
+        assert SP.unread_words(said, kind) == [], (kind, said, SP.unread_words(said, kind))
+
+
+def test_a_resistor_of_a_voltage_divider_is_a_plain_one():
+    """'feedback divider top' held a 10k R_0603: a divider in one body says two values, a ratio or that its halves are matched."""
+    for said in ("feedback divider top", "voltage divider", "divider", "VBUS sense divider", "Battery ADC divider upper (1% for measurement accuracy)", "Voltage-divider low-side resistor",
+                 "15 k, divider top", "Pot divider", "potential divider"):
+        assert SP.unread_words(said, "R") == [], (said, SP.unread_words(said, "R"))
+    for said in ("Voltage divider 10k/10k", "divider 10:1", "Voltage divider, matched", "divider array", "dual divider", "divider network", "current sense divider 4T", "divider 1k + 9k"):
+        assert SP.unread_words(said, "R"), said
+    assert SP.unread_words("divider", "C")
+
+
+@lite
+def test_the_resistors_of_a_divider_come_out_ready(tmp_path, monkeypatch):
+    head = ["Designator", "Value", "Footprint", "Description", "Manufacturer Part Number"]
+    got = {i["name"]: i["status"] for i in _run(tmp_path, head, ["R1", "10k", R0603, "feedback divider top", ""], ["R2", "11k", R0603, "VBUS sense divider", ""],
+                                                ["R3", "12k", R0603, "Voltage divider 10k/2k", ""], ["R4", "13k", R0603, "Voltage divider", "XQ7-13K"])}
+    assert got["RES-0603-10k"] == got["RES-0603-11k"] == "ready" and got["RES-0603-12k"] == "held", got
+    assert all(s == "held" for n, s in got.items() if "13" in n), got          # an unknown number may be a chip divider's
+
+
 # ------------------------------------------------------------------ ratings in columns of their own
 C0603, R0603 = "Capacitor_SMD:C_0603_1608Metric", "Resistor_SMD:R_0603_1608Metric"
 
@@ -157,6 +192,58 @@ def test_two_lines_of_one_part_with_two_voltages_stay_held(tmp_path, monkeypatch
     head = ["Designator", "Value", "Footprint", "Voltage"]
     items = _run(tmp_path, head, ["C1", "4u7", C0603, "16V"], ["C2", "4u7", C0603, "50V"])
     assert all(i["status"] == "held" and "50V" in _why(i) and "16V" in _why(i) for i in items), [(i["name"], _why(i)) for i in items]
+
+
+@lite
+def test_words_and_column_that_say_two_ratings_hold_a_part_without_a_number(tmp_path, monkeypatch):
+    """'ceramic 16V X7R' beside a Voltage of 25V was released with both in its description (stress test 2026-12-23)."""
+    head = ["Designator", "Value", "Footprint", "Description", "Voltage", "Tolerance", "Dielectric"]
+    rows = {"C1": ("4u7", C0603, "Ceramic 16V X7R", "25V", "", ""), "C2": ("1u 10V", C0603, "", "16V", "", ""), "C3": ("2u2", C0603, "Ceramic X5R", "", "", "X7R"),
+            "R1": ("10k 1%", R0603, "", "", "5%", ""), "R2": ("4k7", R0603, "resistor 1%", "", "5%", ""), "C4": ("1u 10V", C0603, "MLCC 0603 16V", "", "", ""),
+            # no contradiction: the same said twice, a circuit's voltage, a lowest one that the other meets, one side silent
+            "C5": ("4n7", C0603, "Ceramic 16V X7R", "16 V", "", "X7R"), "C6": ("10n", C0603, "3.3V rail bypass", "10V", "", ""), "C7": ("22n", C0603, "24V input bulk", "50V", "", ""),
+            "C8": ("33n", C0603, "ceramic >=16V", "25V", "", ""), "C9": ("47n", C0603, "ceramic, min. 16V", "25V", "", ""), "C10": ("68n", C0603, "Ceramic", "50V", "10%", "X7R"),
+            "C11": ("1n 50V", C0603, "decoupling 5V", "", "", ""), "R3": ("22k", R0603, "pull-up to 5V", "", "1%", ""), "C12": ("15n", C0603, "ceramic, 16V or higher", "50V", "", "")}
+    said = {i["name"]: (i["status"], _why(i)) for i in _run(tmp_path, head, *([ref, *cells] for ref, cells in rows.items()))}
+    for name, a, b in (("CAP-0603-4u7", "16V", "25V"), ("CAP-0603-1u10V", "10V", "16V"), ("CAP-0603-2u2", "X5R", "X7R"), ("RES-0603-10k1%", "1%", "5%"), ("RES-0603-4k7", "1%", "5%")):
+        got = next((v for n, v in said.items() if n.split("-MLCC")[0].replace(" ", "").startswith(name)), None)
+        assert got and got[0] == "held" and a in got[1] and b in got[1] and "part number" in got[1], (name, got, sorted(said))
+    for name in ("CAP-0603-4n7", "CAP-0603-10n", "CAP-0603-22n", "CAP-0603-33n", "CAP-0603-47n", "CAP-0603-68n", "CAP-0603-1n50V", "RES-0603-22k", "CAP-0603-15n"):
+        assert said[name][0] == "ready", (name, said[name])
+
+
+def test_a_part_without_a_number_whose_rating_changes_is_another_part():
+    """The Voltage of a released 4u7 went from 16V to 25V and only its description moved, without a word (stress test 2026-12-23)."""
+    def said(a, b, mpn=""):
+        out = []
+        CD._fields({"identity": {"mpn": mpn}, "fields": {"Description": a}}, {"identity": {"mpn": mpn}, "fields": {"Description": b}}, out)
+        return [(c["class"], c["text"]) for c in out]
+    for a, b in (("CAP 4.7uF 16V X7R 0603", "CAP 4.7uF 25V X7R 0603"), ("CAP 4.7uF X7R 0603", "CAP 4.7uF X5R 0603"), ("Ceramic capacitor 10%", "Ceramic capacitor 20%"),
+                 ("RES 10k 0.1W 0603", "RES 10k 0.25W 0603")):
+        (cls, text), = said(a, b)
+        assert cls == "identity" and "another rating" in text, (a, b, cls, text)
+        assert said(a, b, "GRM188R61E475KE11D")[0][0] == "cosmetic"                      # its number says which part it is
+    for a, b in (("CAP 4.7uF 0603", "CAP 4.7uF 16V X7R 0603"), ("CAP 4.7uF 16V 0603", "CAP 4.7uF 0603"), ("Ceramic, 3.3V rail 10V", "Ceramic, 5V rail 10V"),
+                 ("CAP 4.7uF 16V COG 0603", "capacitor 4.7uF 16 VDC NP0")):
+        assert [c for c, _ in said(a, b)] == ["cosmetic"], (a, b, said(a, b))
+
+
+@lite
+def test_a_voltage_changed_after_the_release_waits_and_put_back_it_is_gone(tmp_path, monkeypatch):
+    def once(volts):
+        with open(tmp_path / "bom.csv", "w", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerows([["Designator", "Value", "Footprint", "Voltage"], ["C1", "4u7", C0603, volts]])
+        L.run(tmp_path / "bom.csv", out=tmp_path / "lib", sources=["standard"], offline=True, cache=tmp_path / "cache", log=lambda *a, **k: None)
+        item, = json.loads((tmp_path / "lib" / "plan.json").read_text(encoding="utf-8"))
+        return item["status"], item["description"], (item.get("change") or {}).get("state"), (item.get("change") or {}).get("summary") or ""
+    released = ("ready", "CAP 4.7uF 16V 0603", None, "")
+    assert once("16V") == released
+    for _ in range(2):                                     # the released one stays in the library until a person says yes
+        status, said, state, why = once("25V")
+        assert (status, said, state) == ("ready", "CAP 4.7uF 16V 0603", "held") and "25V" in why and "another rating" in why, (status, said, state, why)
+    assert once("16V") == once("16 V") == released         # the line is as it was: nothing waits
+    assert once("25V")[2] == "held"
+    assert once("")[:3] == ("ready", "CAP 4.7uF 0603", None)      # less said is no other part
 
 
 def test_a_parts_number_says_its_ratings_not_the_column():

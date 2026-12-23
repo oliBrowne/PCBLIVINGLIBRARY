@@ -684,6 +684,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
             # librarian reads one line of the part. Every line is read here (unread: below the loop).
             from . import stdparts as SP
             from .bom_triage import admin_header, line_cells, other_cells, symbol_header, symbol_name_header
+            from .mpn_decode import two_ratings
             from .providers import same_maker
             flat = lambda v: " ".join(str(v or "").split())
             mine = {"Manufacturer": ln.get("manufacturer"), "LibRef": ln.get("libref"), "Datasheet": ln.get("datasheet"),
@@ -700,7 +701,8 @@ def to_rows(lines, triage=None, rules=None, prior=None):
                         and SP.plain_symbol_name(v, sym_kind)):
                     differ.setdefault(odes, []).append(f"{k} {old[:40]!r} vs {v[:40]!r}")
             unread.setdefault(pn, []).append((des, SP.generic_passive_hold(      # (round 3: each cell by what its
-                cat, ln.get("value", ""), ln.get("description", ""), (), line_cells(ln))))   # column is, the maker too)
+                cat, ln.get("value", ""), ln.get("description", ""), (), line_cells(ln))     # column is, the maker too)
+                or sym_kind in ("R", "C") and two_ratings(ln, sym_kind) or None))
             # round 3 (B3): a rating written in a column on what the part is for is still a rating of the part
             # ('Usage: 0.1% reference' and '5% pull-up', 'Function: 16V rail' and '50V rail' are two parts)
             rated = was.setdefault("\0ratings", ({}, des))[0]
