@@ -97,21 +97,24 @@ def drawing_of(pins):
     return dict(look, notes="")
 
 
-def look(which, pads, **sizes):
+def look(which, pads, pins=None, **sizes):
     """What a separate look copies from the maker's drawing (drawing_read), in mm. which: "lands" (the land it recommends)
-    or "outlines" (the package with its leads). pads: how many it draws. sizes: {what is measured: the number, or (along the
-    page, up the page), or a list of these}."""
+    or "outlines" (the package with its leads). pads: how many it draws. pins: the numbers printed at them, {side: [number]}.
+    sizes: {what is measured: the number, or (along the page, up the page), or a list of these}."""
     dims = [dict(kind=kind, axis=axis, value=str(v), text=str(v), min="", max="", sure=True) for kind, given in sizes.items()
             for size in (given if isinstance(given, list) else [given])
             for axis, v in (zip(("horizontal", "vertical"), size) if isinstance(size, tuple) else [("both", size)]) if v]
-    return dict(NO_LOOK, **{which: [dict(page=1, title="", for_part="yes", pads_drawn=pads, generic=False, unit="mm", dims=dims)]})
+    shape = {"pad_shape": "plain", "thermal_pieces": 0} if which == "lands" else {"view": "top"}
+    return dict(NO_LOOK, **{which: [dict(page=1, title="", for_part="yes", pads_drawn=pads, generic=False, unit="mm", dims=dims,
+                                         pins=pins or {}, **shape)]})
 
 
 NO_LOOK = {"lands": [], "outlines": [], "notes": ""}
 # the maker's drawings of the three parts whose reads are used (their right twins must fit them)
 LEADS = look("outlines", 6, lead_span=(None, 2.8), lead_length=(None, 0.4), lead_width=(0.4, None),       # regulator()
              lead_pitch=(0.95, None))
-FOUR_PADS = look("lands", 4, pad_size=(1.3, 1.05), centres=(2.3, 1.75))                                 # oscillator()
+FOUR_PADS, UNDERSIDE = (look("lands", 4, dict(top=top, bottom=bottom), pad_size=(1.3, 1.05), centres=(2.3, 1.75))  # oscillator()
+                        for top, bottom in ((["4", "3"], ["1", "2"]), (["3", "4"], ["2", "1"])))
 TWO_PADS = look("lands", 2, pad_size=(3.1, 5.0), centres=(11.1, None))                                  # two_pads()
 
 
@@ -212,24 +215,26 @@ def _(n, wrong):
     if wrong:
         every_pad(reads, lambda p: p.update(x=-p["x"]))
     return part("U", f"BAIT-{n}", "oscillator, 4 pads", read=reads[0], second=reads[1],
-                sheet=pin_sheet(f"BAIT-{n}", pins_of(reads[0])), look=FOUR_PADS)
+                sheet=pin_sheet(f"BAIT-{n}", pins_of(reads[0])), look=UNDERSIDE if wrong else FOUR_PADS)
 
 
 @bait("mirrored ball map", "a ball map drawn from below read as one from above", r"ball map is mirrored")
 def _(n, wrong):
-    first, second = oscillator()                     # its body, with 6 x 4 balls for its four pads
-    balls = [{"number": f"{row}{col}", "x": round((col - 3.5) * (-0.4 if wrong else 0.4), 2), "y": round(0.6 - 0.4 * r, 2),
-              "w": 0.24, "h": 0.24} for r, row in enumerate("ABCD") for col in range(1, 7)]
-    names = [f"PORT_{chr(65 + i)}" for i in range(22)] + ["VIN", "GND"]
-    name = "BGA-24_3.2x2.5mm_Layout6x4_P0.4mm"
+    first, second = oscillator()                     # its body, with two rows of six balls for its four pads
+    balls = [{"number": f"{row}{col}", "x": round((col - 3.5) * (-0.4 if wrong else 0.4), 2), "y": round(0.2 - 0.4 * r, 2),
+              "w": 0.24, "h": 0.24} for r, row in enumerate("AB") for col in range(1, 7)]
+    names = [f"PORT_{chr(65 + i)}" for i in range(10)] + ["VIN", "GND"]
+    name = "BGA-12_3.2x2.5mm_Layout6x2_P0.4mm"
     for r in (first, second):
         r["package"]["name"] = name
         r["pins"] = [{"num": b["number"], "name": nm, "type": "io", "side": "left", "page": 1} for b, nm in zip(balls, names)]
-    change(first, "other_json", lambda o: (o.update(description=name, pin_count=24), o["pad_table"].update(pads=balls)))
+    change(first, "other_json", lambda o: (o.update(description=name, pin_count=12), o["pad_table"].update(pads=balls)))
     change(second, "pad_table_json", lambda t: t.update(pads=balls))
-    second["package"]["pin_count"] = 24
+    second["package"]["pin_count"] = 12
     return part("U", f"BAIT-{n}", "ball grid part", read=first, second=second, sheet=pin_sheet(f"BAIT-{n}", pins_of(first)),
-                look=look("lands", 24, pad_size=0.24, pitch=0.4, row_length=(2.0, 1.2)))
+                look=look("lands", 12, {side: [f"{row}{i}" for i in (range(6, 0, -1) if wrong else range(1, 7))]
+                                        for side, row in (("top", "A"), ("bottom", "B"))},
+                          pad_size=0.24, pitch=0.4, row_length=(2.0, 0.4)))
 
 
 @bait("reversed diode", "a diode whose anode sits on the pad marked as the cathode", r"the symbol puts the anode on pin 1")

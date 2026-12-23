@@ -5,7 +5,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote
 
-from ecadlib import altium_lib as AL, mcp_server as M
+from ecadlib import mcp_server as M
 from ecadlib.app import Workspace
 from ecadlib.ui.server import make_handler
 
@@ -60,8 +60,6 @@ def test_workspace_flow():
         for step in (ws.altium365_plan, ws.export_dblib, lambda b: ws.altium365_push(b, "")):
             expect(ValueError, step, rel, contains="the librarian has not run for it")
         quiet(ws.librarian_run, rel, ["standard"], offline=True)
-        for sym in (AL.resistor_symbol(), AL.capacitor_symbol()):       # symbols saved in the workspace's own pool
-            AL.write_schlib(ws.models / "SchLib" / f"{sym['name']}.SchLib", [sym])
         p = ws.altium365_plan(rel)
         ready = {i["name"] for i in p["items"] if i["status"] == "ready"}
         assert {"RES-0603-10k", "CAP-0402-100nF"} <= ready and p["total"] == 14, ready

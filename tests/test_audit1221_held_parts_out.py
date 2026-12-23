@@ -107,6 +107,7 @@ def test_sec22_a_bom_the_librarian_never_checked_is_not_pushed(tmp_path, monkeyp
     r = M.handle(ws, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                       "params": {"name": "altium365_push", "arguments": {"bom": bom}}})["result"]
     assert r["isError"] and "the librarian has not run for it" in r["content"][0]["text"], r    # an assistant's too
+    assert "exist" not in next(t for t in M.TOOLS if t["name"] == "altium365_plan")["description"]    # (nor promised one)
     assert not _Nexar.made and not list((ws.root / "altium365").glob("*"))
     assert "exist" not in next(t for t in M.TOOLS if t["name"] == "altium365_plan")["description"]
 

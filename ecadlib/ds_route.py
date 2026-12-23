@@ -17,7 +17,7 @@ Used by datasheet.Reader (and so by the librarian, `ecadlib datasheet batch` and
 
 Prices: datasheet.PRICES (from the claude-api skill's model table, cached 2026-12-10), plus the cache-read prices
 and the Haiku 5.5 long-prompt tier listed here."""
-import argparse, datetime, io, json, math, re, sys
+import argparse, copy, datetime, io, json, math, re, sys
 from pathlib import Path
 
 from .holds import DOUBTED, HARD, NO_EP, TOO_FAR, code_of
@@ -1458,7 +1458,8 @@ def hold_reasons(res, fp_needed=True):
           if isinstance(p, int) and not isinstance(p, bool)]
     land = [f"footprint: the pages read print a recommended land (page {', '.join(map(str, lp[:4]))}) but the read "
             "gives the header's pads no copper size, so KiCad's connector rule would stand in for the maker's land; "
-            "read the pad size from that page"] if lp and rule_sized_copper(res.get("spec") or {}) else []
+            "read the pad size from that page"] if lp and (rule_sized_copper(res.get("spec") or {}) or
+                                                           ring_sized_pads(res.get("spec") or {})) else []
     return hard + unread_copper(res.get("spec")) + land
 
 
@@ -1537,12 +1538,13 @@ HEADER_PITCH_MAX = 2.5 + 0.01
 # only the hole") or the hole's own value, after a diameter sign or with a decimal point ("hole 1" is pin 1's hole),
 # with its tolerance, which must be the read's drill (_holes_are_drill).
 _NOTE_SIZE = r"(?:sizes?|diameters?|dia)"
-_NOTE_COPPER = (r"(?:through[- ]hole )?(?:(?:copper )?pads? (?:\((?:annular rings?|copper)\) )?(?:copper )?" +
-                _NOTE_SIZE + r"(?: and shapes?)?|pads? copper|(?:copper )?(?:pads? )?annular rings?(?: " + _NOTE_SIZE +
+_NOTE_COPPER = (r"(?:through[- ]hole )?(?:(?:copper )?pads? (?:[0-9]{1,3} )?(?:copper )?"
+                r"(?:\((?:annular rings?|copper(?: land)?)\) )?(?:copper )?" + _NOTE_SIZE + r"(?: and shapes?)?|pads? copper|(?:copper )?(?:pads? )?annular rings?(?: " + _NOTE_SIZE +
                 r")?|(?:copper )?lands? " + _NOTE_SIZE + r"(?: and shapes?)?|copper " + _NOTE_SIZE + r")")
 _NOTE_FIELD = r" ?\(pad[_ ]?table(?:[._ ]?(?:w|h|d|sizes?|shape))?(?: ?[/,] ?(?:w|h|d|sizes?|shape))*\)"
 _NOTE_PLACE = (r"(?:the )?(?:drawing|(?:recommended )?(?:pc board |pcb |board )?(?:layout|land pattern|footprint)|"
-               r"page [0-9]+)")
+               r"(?:pc board|pcb|board|hole|mounting hole|drilling) (?:pattern|plan)|page(?: [0-9]+)?|datasheet|"
+               r"[^\W\d_][\w/-]{2,40} \(page [0-9]+\))")        # (a figure by its own name: "Bohrplan (page 7)")
 _NOTE_VERB = r"(?:printed|given|shown|specified|dimensioned|stated|indicated)"
 _NOTE_NUM = r"[0-9]+(?:[.,][0-9]+)?"
 _NOTE_HOLE = (r"(?:(?:\u03c6|\u03d5|\u00f8|\u2300|\u2205|phi|dia\.?|diameter) ?(?P<v>" + _NOTE_NUM +
@@ -1551,12 +1553,14 @@ _NOTE_HOLE = (r"(?:(?:\u03c6|\u03d5|\u00f8|\u2300|\u2205|phi|dia\.?|diameter) ?(
 _NOTE_JOIN = r"(?::|,| -| \u2013| \u2014)?"   # between the copper and what is said of it
 _NOTE_MISS = (r"(?:(?:(?:is|are) )?not|(?:is|are)n['\u2019]t) (?:" + _NOTE_VERB + r"(?: (?:on|in) " + _NOTE_PLACE +
               r")?|(?:on|in) " + _NOTE_PLACE + r")")    # "not printed", "isn't given on the drawing", "not on page 2"
-_NOTE_ONLY = (r"(?:" + _NOTE_PLACE + r" (?:gives|prints|shows) )?only (?:the )?holes?(?: " + _NOTE_SIZE + r")?(?: " +
-              re.sub(r"\(\?P<\w+>", "(?:", _NOTE_HOLE) + r")?(?: (?:(?:is|are) )?" + _NOTE_VERB + r")?")
+_NOTE_ONLY = (r"(?:" + _NOTE_PLACE + r" (?:gives|prints|shows) )?only (?:the )?(?:(?:mounting |mtg\.? )?holes?(?: " +
+              _NOTE_SIZE + r")?(?: " + re.sub(r"\(\?P<\w+>", "(?:", _NOTE_HOLE) + r")?|(?:" +
+              re.sub(r"\(\?P<\w+>", "(?:", _NOTE_HOLE) + r")(?: dia\.?(?:meter)?)? holes?)(?: (?:(?:is|are) )?" +
+              _NOTE_VERB + r")?")                       # "only the hole 1.3 mm", "only the 1.3 mm hole"
 _NOTE_NAMED = _NOTE_COPPER + r"(?:" + _NOTE_FIELD + r")?"
 _NOTE_CLAUSE = (r"(?:" + _NOTE_NAMED + r"(?:" + _NOTE_JOIN + r" " + _NOTE_MISS + r"(?:" + _NOTE_FIELD + r")?| \((?:" +
                 _NOTE_MISS + r"|" + _NOTE_ONLY + r")\)(?:" + _NOTE_FIELD + r")?)"   # "pad size (not printed)"
-                r"|no " + _NOTE_COPPER + r" (?:(?:is|are) )?" + _NOTE_VERB + r"(?: (?:on|in) " + _NOTE_PLACE + r")?"
+                r"|no " + _NOTE_COPPER + r"(?: (?:(?:is|are) )?" + _NOTE_VERB + r"(?: (?:on|in) " + _NOTE_PLACE + r")?)?"
                 r"|(?:" + _NOTE_NAMED + _NOTE_JOIN + r" )?" + _NOTE_ONLY + r"|left (?:null|blank|empty))")
 PAD_COPPER_NOTE = re.compile(r"(?:" + _NOTE_CLAUSE + r")(?:(?: ?[;,:] ?| [-\u2013\u2014] )" + _NOTE_CLAUSE +
                              r"){0,4}\.?", re.I)
@@ -1621,6 +1625,11 @@ def pad_copper_only(u, drill=None):
     note is not the copper alone. Anything else (a second unknown, the copper printed somewhere, a doubt, a mark, a
     second number) holds the read, as a word the shapes do not know."""
     t = re.sub(r"\s+", " ", str(u)).strip()
+    # the pin's own diameter beside the hole ("only hole 1,3 and pin 1,0 given"), and a hole in inches with its mm
+    # ("Mtg. Hole .040 (1.0) Diameter"): both say one hole
+    t = re.sub(r"(?i)(?<=[0-9]) and (?:the )?pin (?:\u00f8 ?)?[0-9]+[.,][0-9]+(?= (?:given|printed|shown)\b|\))", "", t)
+    t = re.sub(r"(?<![0-9])0?(\.[0-9]{2,3}) \(([0-9]+\.[0-9]+)\)(?: dia(?:meter|\.)?)?",
+               lambda m: m[2] if abs(float(m[1]) * 25.4 - float(m[2])) <= 0.05 else m[0], t, flags=re.I)
     if len(t) > NOTE_MAX or not PAD_COPPER_NOTE.fullmatch(t) or not NOTE_COPPER.search(t):
         return False
     holes = note_holes(t)
@@ -1639,13 +1648,64 @@ def table_drill(spec):
         d, label = (a.get("drill", dflt.get("drill")) if isinstance(a, dict) else None), \
             str(a.get("label") or "") if isinstance(a, dict) else ""
         if not isinstance(d, (int, float)) or isinstance(d, bool) or d <= 0 or \
-                not any(abs(float(m) - d) < 0.005 for m in re.findall(r"\d+(?:\.\d+)?", label)):
+                not any(abs(float(m.replace(",", ".")) - d) < 0.005 for m in re.findall(r"\d+(?:[.,]\d+)?", label)):
             return None
         # a label that also prints another diameter ("\u03c60.7 hole, \u03c61.4 land") prints a pad size too: the maker's, not KiCad's rule
-        if any(abs(float(m) - d) > 0.005 for m in re.findall(r"[\u03c6\u00d8\u2300\u00f8]\s*(\d+(?:\.\d+)?)", label)):
+        if any(abs(float(m.replace(",", ".")) - d) > 0.005 for m in
+               re.findall(r"[\u03c6\u00d8\u2300\u00f8]\s*(\d+(?:[.,]\d+)?)", label)):
             return None
         holes.add(round(float(d), 3))
     return {"nom": holes.pop()} if len(holes) == 1 else None
+
+
+def holed_pins(spec):
+    """The pads of a read's pad table when every one is a through-hole pin with a hole and no size of its own, and every
+    hole is the drill the read gives (the hole is the drawing's) with no note that doubts it; else None."""
+    from . import footprint_adv as FA
+    drill = spec.get("drill") or table_drill(spec)
+    if not spec.get("pad_table") or not drill or any(
+            re.match(r"\s*(drill|holes?)\b", str(x), re.I) for x in spec.get("unresolved") or []):
+        return None
+    try:
+        pads = FA.table_layout(spec)[0]
+    except Exception:                                 # noqa: BLE001 -- a table that cannot be laid out: not this rule
+        return None
+    pins = [p for p in pads if p["role"] == "pin"]
+    if not pins or len(pins) != len(pads) or any(p["kind"] != "thru_hole" or not p.get("auto_size") for p in pins):
+        return None
+    # every pin's hole is the drill the read gives (its nominal or min): the pads are sized from the table's own
+    # holes, and a table whose holes are not the read's drill is not that drawing's (review 2026-12-08)
+    printed, lim = _printed_hole(drill), _drill_range(drill)
+    inside = lambda d: "min" in lim and "max" in lim and lim["min"] - 0.005 <= d <= lim["max"] + 0.005 and \
+        lim["max"] - lim["min"] <= 0.2 + 1e-9                 # (drilled 1.0 for a hole printed 0.9 +0.1/0)
+    if not printed or any(not any(abs(d - h) <= 0.005 for h in printed) and not inside(d) for p in pins
+                          for d in p.get("drill") or (None,) if d is not None) or any(not p.get("drill") for p in pins):
+        return None
+    return pins
+
+
+RING_MIN = 0.3        # mm of copper round the hole where close pins leave less than 0.5 (a KiCad 2.54 mm header has 0.35)
+
+
+def ring_sized_pads(spec):
+    """Every pad of the read's pad table is a through-hole pin with one printed round hole and no copper size: the pads
+    are built as the hole with 0.5 mm of copper round it (footprint_adv.tht_pad_size), and the part is released like any
+    read, with a note (Oliver 2026-12-22, "Size it and release": terminal blocks, relays, buzzers and the like, whose
+    drawings print the hole only). Narrower where the pins stand close, never under RING_MIN. Not a table with holes of
+    more than one size, a slot, a mounting lug or a locating peg (Neutrik's XLR jacks: KiCad draws those by hand), nor a
+    DIP or another package a checked table covers (those come before this), nor a hole no wider than the pin the read
+    gives (the pin's size taken for the hole's: the part would not go in; stress test of #484)."""
+    if not isinstance(spec, dict) or spec.get("package_type") not in ("connector", "custom"):
+        return False
+    pins = holed_pins(spec)
+    if not pins or len({round(d, 3) for p in pins for d in p["drill"]}) != 1:
+        return False
+    if max(_drill_range(spec.get("terminal_width")).values(), default=0) >= max(pins[0]["drill"]) - 0.005:
+        return False
+    from . import footprint_adv as FA
+    pads, pitch = copy.deepcopy(pins), _drill_range(spec.get("pitch")).get("nom")
+    FA.tht_pad_size(pads, pitch)
+    return all(min(p["w"], p["h"]) >= max(p["drill"]) + 2 * RING_MIN - 1e-9 for p in pads)
 
 
 def rule_sized_pads(spec):
@@ -1655,25 +1715,8 @@ def rule_sized_pads(spec):
     connector rule, as KiCad's own footprints of such headers are sized. Only a connector read (a TO-92 at 1.27 mm,
     an LED or a DIP drawn as a pad table are not headers: KiCad's lands for them are not that rule's), in one row or
     two rows on one grid (not staggered)."""
-    from . import footprint_adv as FA
-    drill = spec.get("drill") or table_drill(spec)
-    if spec.get("package_type") != "connector" or not spec.get("pad_table") or not drill or any(
-            re.match(r"\s*(drill|holes?)\b", str(x), re.I) for x in spec.get("unresolved") or []):
-        return False
-    try:
-        pads = FA.table_layout(spec)[0]
-    except Exception:                                 # noqa: BLE001 -- a table that cannot be laid out: not this rule
-        return False
-    pins = [p for p in pads if p["role"] == "pin"]
-    if len(pins) < 2 or len(pins) != len(pads) or any(p["kind"] != "thru_hole" or not p.get("auto_size") for p in pins):
-        return False
-    # every pin's hole is the drill the read gives (its nominal or min): the pads are sized from the table's own
-    # holes, and a table whose holes are not the read's drill is not that drawing's (review 2026-12-08)
-    printed, lim = _printed_hole(drill), _drill_range(drill)
-    inside = lambda d: "min" in lim and "max" in lim and lim["min"] - 0.005 <= d <= lim["max"] + 0.005 and \
-        lim["max"] - lim["min"] <= 0.2 + 1e-9                 # (drilled 1.0 for a hole printed 0.9 +0.1/0)
-    if not printed or any(not any(abs(d - h) <= 0.005 for h in printed) and not inside(d) for p in pins
-                          for d in p.get("drill") or (None,) if d is not None) or any(not p.get("drill") for p in pins):
+    pins = holed_pins(spec) if spec.get("package_type") == "connector" else None
+    if not pins or len(pins) < 2:
         return False
     r3 = lambda v: round(v, 3)
     for row_of, along_of in (("y", "x"), ("x", "y")):  # rows along x (one or two y values), else along y
@@ -1698,16 +1741,16 @@ def rule_sized_pads(spec):
 
 
 def rule_sized_copper(spec):
-    """The read's notes that only its pad copper is not printed (pad_copper_only), on a header whose pads KiCad's
-    connector rule sizes (rule_sized_pads): built, with a note, and released like any read (Oliver 2026-12-08, "Yes,
-    and release them"), not held unbuilt as a guess. [] otherwise."""
-    notes = [u for u in (spec or {}).get("unresolved") or [] if named_field(u) == "pad_table" and
+    """The read's notes that only its pad copper is not printed (pad_copper_only), on a part whose pads KiCad's
+    connector rule sizes (rule_sized_pads, ring_sized_pads): built, with a note, and released like any read (Oliver
+    2026-12-08, "Yes, and release them"; 2026-12-22), not held unbuilt as a guess. [] otherwise."""
+    notes = [u for u in (spec or {}).get("unresolved") or [] if named_field(u) in ("pad_table", "land_diameter") and
              pad_copper_only(u, (spec or {}).get("drill"))]
     # a second unknown in a note of its own (an ambiguous hole, another variant's drawing, mounting pegs, row spacing):
     # the read is not sure of more than the copper, so nothing stands in for it (review 2026-12-08)
     if not notes or any(str(u) not in set(map(str, notes)) for u in open_unresolved(spec)):
         return []
-    return notes if rule_sized_pads(spec) else []
+    return notes if rule_sized_pads(spec) or ring_sized_pads(spec) else []
 
 
 # check_pad_table's numbering errors (datasheet.py writes them "pad_table: ..."): no pin 1, a pad listed twice, a count

@@ -105,22 +105,21 @@ def keep_plan(out):
                          "give another file or folder to -o")
 
 
-def used(plan, rules=None):
+def used(plan):
     """{library file name, lower case: None when a released part of the plan uses it, else (status, why it stays)}. By
-    name: the files can be a copy, or built again by Altium. A footprint the rules renamed goes by KiCad's name too."""
+    name: the files can be a copy, or built again by Altium."""
     from . import kicad_export as KE, messages as M, release_check as RC, rules as RU
     base, out = Path(plan).parent, {}
-    rules = RU.resolve(rules, base)
+    rules = RU.resolve(None, base)
     for it in KE.load_plan(plan):
         st = it.get("status")
         why = it.get("hold_reasons") or ["release check"] if st == "held" else RC.publish_problems(it, base, rules)
-        for m, ext in ((it.get("symbol") or {}, ".schlib"), (it.get("footprint") or {}, ".pcblib")):
-            for k in {Path(m.get("file") or "").name.lower(), str(m.get("kicad") or "").split(":")[-1].lower() + ext} - {"", ext}:
-                if not why:
-                    out[k] = None
-                elif out.get(k, True):         # (several held parts: the first is named)
-                    out.setdefault(k, ("awaiting_approval" if st == "awaiting_approval" else "held",
-                                       f"{it['name']} is held: {M.explain(why[0])['text']}"))
+        for k in {Path((it.get(half) or {}).get("file") or "").name.lower() for half in ("symbol", "footprint")} - {""}:
+            if not why:
+                out[k] = None
+            elif out.get(k, True):             # (several held parts: the first is named)
+                out.setdefault(k, ("awaiting_approval" if st == "awaiting_approval" else "held",
+                                   f"{it['name']} is held: {M.explain(why[0])['text']}"))
     return out
 
 

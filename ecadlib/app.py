@@ -586,14 +586,15 @@ class Workspace:
     def _librarian_dir(self, bom_path):
         return self.root / "librarian" / self._key(bom_path)
 
-    def librarian_run(self, bom, sources=None, allow=(), refresh=None, progress=None, ai=True, offline=None):
+    def librarian_run(self, bom, sources=None, allow=(), refresh=None, progress=None, ai=True, offline=None, offer=False):
         """BOM -> library in one go (ecadlib.librarian): triage, fill every missing symbol and footprint from
         the KiCad libraries, EasyEDA or the datasheet, write Altium models and the plan, run the release check.
         refresh: None resumes (finished parts are skipped), [] redoes everything, [names] redoes those.
         ai=False (the Altium dialog, the KiCad window, the web UI): no paid model call; parts only a datasheet read
         can finish are priced instead, and the summary's "ai" is that quote (ecadlib.ai_cost) or None. The person
         then says yes and ai_read() reads them. offline: True looks nothing up online whatever the workspace's
-        setting (the bundled sample in the web UI, as `ecadlib demo`)."""
+        setting (the bundled sample in the web UI, as `ecadlib demo`). offer: the
+        quote offers the looks at KiCad's own footprints as a choice (ai_cost.quote)."""
         from . import librarian as L
         offline = self.offline if offline is None else offline
         bom_path = self._bom_path(bom)
@@ -619,12 +620,13 @@ class Workspace:
         r = self._librarian_summary(bom_path, items, log)
         if not ai:
             from . import ai_cost as AC
-            r["ai"] = self._offline_note(AC.quote(reader.last_estimate, self.rules(), key_set=bool(reader.key)))
+            r["ai"] = self._offline_note(AC.quote(reader.last_estimate, self.rules(), key_set=bool(reader.key), offer=offer))
         return r
 
-    def ai_quote(self, bom, parts=None):
+    def ai_quote(self, bom, parts=None, looks=None, offer=False):
         """The cost of reading the datasheets the librarian plan still needs (ecadlib.ai_cost.quote), sending
-        nothing: model, about, at most, the limit. None when no part needs a read."""
+        nothing: model, about, at most, the limit. None when no part needs a read. looks: with (True) or without (False) the
+        comparison of KiCad's own footprints with the maker's drawing (None: the setting)."""
         from . import ai_cost as AC, datasheet as D
         out = self._librarian_dir(self._bom_path(bom))
         plan_f = out / "plan.json"
@@ -632,7 +634,7 @@ class Workspace:
             raise self._no_plan(bom)
         rd = self._datasheet_reader(out, batch=False, estimate=True)
         return self._offline_note(AC.quote(D.estimate_plan(plan_f, rd, set(parts or []) or None), self.rules(),
-                                           key_set=bool(rd.key)))
+                                           key_set=bool(rd.key), looks=looks, offer=offer))
 
     # ------------------------------------------------------------------ datasheet reads by the calling assistant
     def _assistant_rules(self):
@@ -934,8 +936,8 @@ class Workspace:
             approved_usd, over_limit_ok, price_unknown_ok = CF.spend(self.root, q, approved_usd, what)
         return AC.approve(q, approved_usd, over_limit_ok, price_unknown_ok)
 
-    def ai_read(self, bom, approved_usd=None, over_limit_ok=False, price_unknown_ok=False, parts=None, progress=None):
-        """Read the datasheets of ai_quote() after the person approved its cost: one synchronous request per part,
+    def ai_read(self, bom, approved_usd=None, over_limit_ok=False, price_unknown_ok=False, parts=None, progress=None, looks=None):
+        """Read the datasheets of ai_quote() (looks: as there) after the person approved its cost: one synchronous request per part,
         held to approved_usd (the Reader's max_cost_usd), built, marked verify, release check re-run. The summary's
         "ai_cost" puts the real cost (the cost ledger) next to the estimate. Raises ValueError when the estimate is
         now higher than approved, over the limit without over_limit_ok, or the model has no known price without
@@ -945,7 +947,7 @@ class Workspace:
             raise ValueError(D.OFFLINE)
         bom_path = self._bom_path(bom)
         out = self._librarian_dir(bom_path)
-        q = self.ai_quote(bom, parts)
+        q = self.ai_quote(bom, parts, looks)
         if q is None:
             r = self._librarian_summary(bom_path, json.loads((out / "plan.json").read_text(encoding="utf-8")), [])
             return dict(r, ai=None, ai_cost=None)
@@ -965,7 +967,7 @@ class Workspace:
         if progress:
             progress(0, q["parts"], f"reading {q['parts']} datasheet(s) with {q['model']}")
         since = AC.mark(out)
-        items = D.fill_plan(out / "plan.json", rd, self.rules(), log=note, parts=set(parts or []) or None)
+        items = D.fill_plan(out / "plan.json", rd, self.rules(), log=note, parts=set(parts or []) or None, looks=looks)
         r = self._librarian_summary(bom_path, items, log)
         r["ai_cost"] = AC.after(q, AC.spent(out, since))
         return r

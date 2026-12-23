@@ -149,20 +149,17 @@ def _turn(v, rot):
 
 
 def _custom_parts_k(p, x, y, rot):
-    """[(bounding box, true area or None)], KiCad frame, of what a KiCad custom pad's primitives draw, one each (stroke
-    widths included). The area is a filled polygon's own (its stroke grown onto it as the converter writes it:
-    kicad_import._offset), None for a shape its box stands for. The Altium side sums the polygons' areas, so a paste
-    window with a cut corner read as its box here was a false difference."""
-    from .kicad_import import _offset, _pts, _width
+    """[(bounding box, area)] (KiCad frame) of what a KiCad custom pad's primitives draw, one each (stroke widths
+    included). A filled polygon's own area (its stroke grown onto it as the converter writes it: kicad_import._offset),
+    None for a shape its box stands for. The Altium side sums the polygons' areas, so a paste window with a cut corner
+    read as its box here was a false difference."""
+    from .kicad_import import _offset, _width
     out = []
     for g, polys in _prims_k(p, x, y, rot):
         box = _bbox(c for poly in polys for c in poly)
-        if not box:
-            continue
-        solid = g[0] == "gr_poly" and (_filled(g) or not sexpr.first(g, "fill"))     # no fill token: KiCad 5, filled
-        pts = _pts(sexpr.first(g, "pts") or ["pts"], lambda c: (_f(c[1]), _f(c[2]))) if solid else []
-        w = _width(g) if pts else 0
-        out.append((box, _poly_area(_offset(pts, w / 2) if w else pts) if len(pts) >= 3 else None))
+        own = g[0] == "gr_poly" and polys and (_filled(g) or not sexpr.first(g, "fill")) and len(polys[0]) >= 3
+        if box:
+            out.append((box, _poly_area(_offset(polys[0], _width(g) / 2)) if own else None))
     return out
 
 
@@ -192,11 +189,12 @@ def kicad_footprint(text):
            "pad_paste": []}                   # the windows that are a pad's own paste (a plated hole, a paste ratio)
 
     def window(what, shape, x, y, w, h, rot, cut, p):
-        """An opening of a pad's shape: its box, and its area where that is not the box's (a rounded one: EXP-10)."""
+        """An opening of a pad's shape: its box, and its area where that is not the box's (a rounded one: EXP-10, a disc
+        or a stadium)."""
         b = _bbox(cut[0]) if cut else _shape_box(shape, x, y, w, h, rot)
         rr = sexpr.first(p, "roundrect_rratio")
-        r = min(_f(rr[1]), 0.5) * min(w, h) if rr and shape == "roundrect" else \
-            min(w, h) / 2 if shape in ("circle", "oval") else 0.0        # a disc's or a stadium's round ends
+        r = min(w, h) / 2 if shape in ("circle", "oval") else \
+            min(_f(rr[1]), 0.5) * min(w, h) if rr and shape == "roundrect" else 0.0
         if cut or r > 0:
             out["window_area"][_win_key(what, b)] = _poly_area(cut[0]) if cut else w * h - (4 - math.pi) * r * r
         out["windows"].append((what, b))

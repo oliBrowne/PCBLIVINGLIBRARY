@@ -63,7 +63,8 @@ def _look(span="3.0"):
     """The separate look at the package drawing (ecadlib.drawing_read): the leads the part's pads are built for."""
     dim = lambda kind, axis, v: {"text": v, "value": v, "min": "", "max": "", "axis": axis, "kind": kind, "sure": True}
     return {"lands": [], "notes": "", "outlines": [{
-        "page": 1, "title": "VQFN-16", "for_part": "yes", "pads_drawn": 17, "generic": False, "unit": "mm", "dims": [
+        "page": 1, "title": "VQFN-16", "for_part": "yes", "pads_drawn": 17, "generic": False, "unit": "mm", "view": "bottom",
+        "pins": {"left": [], "right": [], "top": [], "bottom": []}, "dims": [
             dim("lead_span", "both", span), dim("lead_width", "both", "0.24"), dim("lead_length", "both", "0.4"),
             dim("lead_pitch", "both", "0.5"), dim("exposed_size", "both", "1.68")]}]}
 
