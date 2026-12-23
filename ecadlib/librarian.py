@@ -4567,7 +4567,9 @@ def read_land_clash(spec, kicad_text, built):
         # a three-lead package (SOT-23, SC-70) has two leads on one side, two pitches apart: either reading of its
         # pitch ('e' 0.95 or 'e1' 1.9) fits a SOT-23 land, and neither an SC-70's 1.3 mm
         fits = [pitch[0]] + ([2 * pitch[0], pitch[0] / 2] if len(nums) == 3 else [])
-        if all(abs(have - p) > max(0.03, 0.03 * p) for p in fits):
+        # (two leads add up no error along a row: Diodes' SOT-23 prints 1.83, 0.035 mm a lead from the usual 1.9)
+        slack = 0.08 if len(nums) == 3 and have > 1.5 else 0
+        if all(abs(have - p) > max(0.03, 0.03 * p, slack) for p in fits):
             return say(f"a {pitch[0]:g} mm pitch (the land's is {have:g} mm)")
     span, foot = c.get("lead_span"), c.get("terminal_length")
     if c["package_type"] == "gullwing" and span and foot:
@@ -5820,15 +5822,17 @@ NOT_THIS_PART = re.compile(r"does not seem to name|found by a web search|package
 # ...and the pins that came from the maker's pin-out file (datasheet.Reader._pinout_pins): checked against the file
 PINOUT_FILE = re.compile(r"^the pins came from the maker's pin-out file ")
 # ...except the one difference set aside that leaves no doubt about the part: a two-terminal read built from the maker's
-# whole land, called chip on one side and molded on the other, with its pin count and body agreed (crosscheck._label_only);
+# whole land, called chip on one side and molded on the other, with its pin count and body agreed (crosscheck._label_only),
+# or its body measured with and without the metal ends, with its pads, pin count and width agreed (crosscheck._body_ends);
 # or a power package's tab counted as a pin on one side only, with everything else agreed and the land a checked table's
 # that the drawing's leads, tab and body name on their own (crosscheck._settle_tab, stdparts.identify_tab)
 TAB_COUNT = (r"(?:(?:pin count \d vs \d|exposed pad none vs yes): only how the tab is counted differs, and the read "
              r"names the checked tab land [\w.-]+ \([^;()]*\), so the footprint is built from it|pin count read \d, second read "
              r"\d: the second read left the tab \(pin \d\) out of its count, and both reads list the same pin numbers, the "
              r"tab's included)")
-WORD_ONLY = re.compile(r"cross-check agreed once a difference was set aside: (?:" + TAB_COUNT + r"|package type read "
-                       r"(?:chip|molded), other source (?:chip|molded): a word only, the pads are built from the maker's land); "
+WORD_ONLY = re.compile(r"cross-check agreed once a difference was set aside: (?:" + TAB_COUNT + r"|(?:package type read "
+                       r"(?:chip|molded), other source (?:chip|molded): a word only|body length read [\d.]+ mm, other source "
+                       r"[\d.]+ mm: with and without the metal ends), the pads are built from the maker's land); "
                        r"check it on the drawing")
 
 

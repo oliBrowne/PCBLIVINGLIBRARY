@@ -1505,12 +1505,26 @@ LAND_SPANS = (("pad_center", "pad_outer_span", "pad_inner_gap"), ("pad_center_y"
 SPAN_TOL = 0.05                                       # mm: C/2 and a span's (Z - L)/2 as printed to 0.01 .. 0.05
 
 
+# an unresolved entry that says no more than that the pad length is missing
+NOT_PRINTED = re.compile(r"\s*(?:land\.)?pad_length\b[\s:,(-]*(?:(?:is )?not (?:printed|given|shown|stated|dimensioned)"
+                         r"(?: (?:in|on) the (?:drawing|land|datasheet))?)?[\s.)]*", re.I)
+
+
 def land_spans(land, review):
     """land with pad_center (pad_center_y) worked out from pad_outer_span (_y) or pad_inner_gap (_y) and pad_length
     when the read gave no pad_center: (span - pad_length) / 2, (gap + pad_length) / 2. A pad_center given is kept;
-    a span that puts the pads elsewhere is a review line. Nothing is worked out without pad_length."""
+    a span that puts the pads elsewhere is a review line. A pad_length the drawing leaves out is half of what the span has
+    over the gap when it prints both; else nothing is worked out without it."""
     num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
-    if not isinstance(land, dict) or not num(land.get("pad_length")):
+    if not isinstance(land, dict):
+        return land
+    span, gap = land.get("pad_outer_span"), land.get("pad_inner_gap")
+    if land.get("pad_length") is None and land.get("pad_center") is None and num(span) and num(gap) and 0.2 <= span - gap < span:
+        # (Vishay's IHLP lands print the outer span, the gap and the pads' width: the length is what is left, 2026-12-22)
+        land = dict(land, pad_length=round((span - gap) / 2, 4))
+        review.append(f"land: pad_length {land['pad_length']:g} mm worked out from pad_outer_span {span:g} mm and pad_inner_gap "
+                      f"{gap:g} mm ((pad_outer_span - pad_inner_gap) / 2)")
+    if not num(land.get("pad_length")):
         return land
     ll, land = land["pad_length"], dict(land)
     for ck, span, gap in LAND_SPANS:
@@ -1585,6 +1599,9 @@ def to_spec(pkg, part, datasheet, model, offset, review):
             review.append(f"{k}: values were asked for in mm with no per-value unit or page; check them against the drawing")
     if isinstance(spec.get("land"), dict):           # pad_center from a span printed in its place, before any check
         spec["land"] = land_spans(spec["land"], review)
+        if isinstance(spec["land"], dict) and spec["land"].get("pad_length") and not (pkg["land"] or {}).get("pad_length"):
+            unres = [u for u in unres if not NOT_PRINTED.fullmatch(str(u))]    # (worked out: not missing; an
+            #   entry that says more, 'pad_length: the two pads differ', stays)
     numeric = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) if not isinstance(v, (dict, list)) else \
         any(numeric(x) for x in (v.values() if isinstance(v, dict) else v))
     for k in SCHEMA["properties"]:
@@ -4992,6 +5009,34 @@ def _printed_as_token(sub, raw, flat, end=False, digits=False):
     return re.search(head + r"[^A-Z0-9]*".join(map(re.escape, sub)) + tail, raw) is not None
 
 
+def _crystal_titled(main, texts):
+    """Is this the crystal's own sheet? A crystal's number is its series and its frequency (ABM8-16.000MHZ-B2-T): the sheet
+    prints the series and a range of frequencies, never this number. Only the first page's opening lines count, where the
+    series stands on a line of its own ('ABM8', 'ABM3B series') with no other series of that maker beside it, on a page
+    that says crystal. A series named further on is another crystal's sheet: ABM8G's says 'Low cost version of ABM8 crystal'."""
+    xtal = re.match(r"([A-Z]{2,})(\d+[A-Z]?)-\d{1,3}\.\d{1,6}(?:[KM](?:HZ)?)(?![A-Z])", main)
+    if not xtal or len("".join(xtal.groups())) < 4:
+        return False
+    page = str((texts or [""])[0] or "").upper()
+    title = [w for w in (" ".join(x.split()) for x in page.splitlines()) if re.search(r"[A-Z0-9]", w)][:5]
+    series = "".join(xtal.groups())
+    named = set(re.findall(r"(?<![A-Z0-9])" + xtal.group(1) + r"[ -]?\d+[A-Z0-9]*", " \n ".join(title)))
+    if named != {series} or re.search(r"\bCRYSTALS?\b", page) is None:
+        return False
+    # a sister's sheet whose own title is a picture opens in the middle of its text ("Larger version of / ABM8 / crystal"):
+    # before the series only a heading that ends in crystal, or no word at all, and no sentence running on after it
+    # (stress test of #479, 2026-12-22)
+    heads = lambda i: i == 0 or not re.search(r"[A-Z]{2}", title[i - 1]) or re.search(r"\bCRYSTALS?$", title[i - 1])
+    ends = lambda i: i + 1 == len(title) or not re.match(r"[A-Z0-9]{1,2}$|[-/,(]|(?:IS|ARE|HAS|HAVE|AND|OR|BUT|WITH|TO|FROM|IN|BY)\b",
+                                                         title[i + 1])
+    if not any(re.fullmatch(series + r"(?: SERIES)?", w) and heads(i) and ends(i) for i, w in enumerate(title)):
+        return False
+    # ... and it is the series the pages name most
+    said = re.findall(r"(?<![A-Z0-9])" + xtal.group(1) + r"[ -]?\d+[A-Z]*(?![A-Z0-9])", " ".join(t or "" for t in texts).upper())
+    said = [re.sub(r"[ -]", "", x) for x in said]
+    return all(said.count(x) < said.count(series) for x in set(said) - {series})
+
+
 def mentions_part(texts, mpn, short=False, whole=False):
     """Does the text of a PDF's first pages name the part? True: the MPN, or a prefix of it that keeps its whole
     numeric core (AD5274BRM -> AD5274 in "AD5272/AD5274"; LTC4060EDHC -> LTC4060, never LTC40, which LTC4054 has;
@@ -5037,6 +5082,8 @@ def mentions_part(texts, mpn, short=False, whole=False):
         if "X" in t[1:] and re.search(r"\d", t) and n <= len(t) <= len(key) and \
                 re.match(re.escape(t[0]) + "".join("." if c == "X" else c for c in t[1:]), key):
             return True
+    if _crystal_titled(main, texts):
+        return True
     lead = re.match(r"([A-Z]+)(\d+)", key)
     for m in re.finditer(r"\b([A-Z]+)\d+[A-Z]*((?:/[A-Z]*\d*[A-Z]*)+)", raw) if lead else ():
         for w in m.group(2).split("/")[1:]:            # ATMEGA48A/PA/88A/PA/168A/PA/328/P: 328 is ATMEGA328

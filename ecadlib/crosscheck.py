@@ -859,6 +859,30 @@ def _type_only(rec, first=None, second=None):
                                                                if rec["agreed"] else "nothing else to compare")
 
 
+BODY_ENDS = 0.10                # of the length: how much longer a body is with its metal ends than without
+
+
+def _body_ends(rec, first, second):
+    """A power inductor's drawing prints two lengths, over the body and over the metal ends folded round it (Vishay
+    IHLP2525 6.47 and 6.86 mm, IHLP4040 10.16 and 10.80), and two reads may each take another. Nothing copper is built
+    on either: the pads are the maker's whole lead land. Set aside only when this is the one difference, both reads
+    copied the same pads (each one's place and size), pin count and width of that land's part, and the length built
+    is the longer one, so the outline drawn keeps clear of the whole part."""
+    d = rec["disagreed"]
+    if [x["field"] for x in d] != ["body_length"] or not {"pin_count", "body_width", "pads"} <= set(rec["agreed"]) or \
+            first.get("package_type") not in ("chip", "molded") or first.get("pin_count") != 2 or not first.get("lead_land") or \
+            rec.get("turned"):
+        return
+    longer, shorter = first["body_length"][0], second["body_length"][0]
+    if not 0 < longer - shorter <= BODY_ENDS * longer or shorter < 1.55:
+        return
+    d.pop()
+    rec["agreed"].append("body_length")
+    rec.setdefault("tie_breaks", []).append(
+        f"body length read {longer:g} mm, other source {shorter:g} mm: with and without the metal ends, the pads are built "
+        "from the maker's land")
+
+
 def shown(d):
     """The other source's value of a disagreement, with its note."""
     return d["second"] + (f" - {d['note']}" if d.get("note") else "")
@@ -967,6 +991,8 @@ def compare(first, second, kind="read", tab_left_out=False):
             rec["not_compared"].append("pads")
     dims = [f for f in rec["compared"] if f in DIMS]
     _type_only(rec, first, second if kind == "read" else None)
+    if kind == "read":
+        _body_ends(rec, first, second)
     rec["status"] = "disagreed" if rec["disagreed"] else "agreed" if rec["compared"] and (dims or kind == "table") \
         else "unchecked"
     return rec
