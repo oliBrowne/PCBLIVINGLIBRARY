@@ -5169,6 +5169,12 @@ def sibling_sheet(texts, mpn):
         return lead or whole(key) in tok
     ranges = re.compile(r"\b[A-Z]+\d+[A-Z]*(?:\s*[-\u2013\u2014]\s*|\s+(?:THRU|TO)\s+)[A-Z]*\d+")
     toks = [t for ln in lines for t in re.findall(r"[A-Z0-9]+", ln) if re.search(r"[A-Z]", t) and re.search(r"\d{3}", t)]
+    # a family's list that drops the letters after the first ("ATtiny1614/1616/1617"): each number with them put back. Only
+    # the part's own digits, all of them (ATMEGA16/32 is no ATMEGA328's)
+    listed = {m.group(1) + d for ln in lines for m in re.finditer(r"\b([A-Z]+)\d+[A-Z]*((?:\s*/\s*\d+[A-Z]*)+)", ln)
+              for d in re.findall(r"/\s*(\d+)", m.group(2))}
+    if any(len(v) >= 4 and re.match(re.escape(v) + r"(?!\d)", key) for v in listed):
+        return None
     if any(names(t) for t in toks) or any(mentions_part([m.group()], mpn, short=True)
                                           for ln in lines for m in ranges.finditer(ln)):
         return None
