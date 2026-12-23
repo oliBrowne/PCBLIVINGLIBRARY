@@ -166,3 +166,22 @@ def test_nothing_is_sent_offline_or_without_a_key():
 def test_off_by_default_and_the_settings_are_checked():
     assert D.SETTINGS["second_model"] == "" and D.SETTINGS["second_release"] == "show"
     assert RU.DEFAULTS["datasheet"]["second_model"] == "" and RU.DEFAULTS["datasheet"]["second_release"] == "show"
+
+
+def test_a_doubt_the_cross_check_wrote_down_is_not_settled_by_a_second_model():
+    """Two models that read the same pages agree on the same wrong package or drawing (review 2026-12-23)."""
+    run = L.Run.__new__(L.Run)
+    old, L.pins_in_text = L.pins_in_text, lambda r, j: {"status": "agreed"}
+    none, web = {"status": "unchecked"}, {"prov": {"outline": [{"code": "web search"}]}}
+    try:
+        for cc, job, against, want in (
+                (none, {}, False, True), ({"status": "self-checked", "package_doubt": "the BOM says DGK"}, {}, False, False),
+                (dict(none, pins="disagreed"), {}, False, False), (dict(none, checks=[{"status": "disagreed"}]), {}, False, False),
+                (dict(none, checks=[{"status": "agreed", "same_pages": "web search"}]), {}, False, False),
+                (none, web, False, False), (none, {}, True, False)):
+            run.reader = Stub("agreed", "release", land=LAND)
+            st = {"tried": [], "land_text": LAND, "footprint": {"source": "datasheet:x"}}
+            got = run.second_model_agrees(st, {"needs_review": [], "cross_check": cc}, job, ["footprint", "symbol"], None, land_against=against)
+            assert bool(got) is want and run.reader.asked == int(want), (cc, job, against)
+    finally:
+        L.pins_in_text = old

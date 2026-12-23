@@ -325,7 +325,8 @@ def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", 
     st = {"name": "x", "verify": [], "tried": [], "footprint": {"source": "datasheet:u", "kicad_mod": "land.kicad_mod"}}
     land_drawn.st = st
     res = {"spec": spec or {"package_type": "gullwing", "pin_count": 8}, "cross_check": dict({"mode": "auto", "status": status, "checks": []}, **cc)}
-    run.land_drawn(st, res, {"part": "P", **({"prov": prov} if prov else {})}, ["footprint", "symbol"], {})
+    land_drawn.drawn = {}
+    run.land_drawn(st, res, {"part": "P", **({"prov": prov} if prov else {})}, ["footprint", "symbol"], land_drawn.drawn)
     land_drawn.record = res["cross_check"]
     return res["cross_check"]["status"], run.asked
 
@@ -333,8 +334,10 @@ def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", 
 @lite
 def test_the_makers_printed_land_confirms_a_read(monkeypatch):
     assert land_drawn(monkeypatch, [SOIC_LAND]) == ("agreed", 1)
+    assert not land_drawn.drawn.get("land")
     assert land_drawn(monkeypatch, [SOIC_LAND], status="unchecked") == ("agreed", 1)
     assert land_drawn(monkeypatch, [SOIC_LAND], pads=soic(cx=2.5)) == ("self-checked", 1)
+    assert land_drawn.drawn["land"]                       # (told to the second model: it settles nothing then)
     # the read may have taken the same drawing of another package, or the same series without a count
     assert land_drawn(monkeypatch, [dict(SOIC_LAND, for_part="unclear")]) == ("self-checked", 1)
     assert land_drawn(monkeypatch, [dict(SOIC_LAND, generic=True)]) == ("self-checked", 1)

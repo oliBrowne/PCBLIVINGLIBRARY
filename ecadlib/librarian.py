@@ -5182,7 +5182,8 @@ class Run:
                                   CC.none_named((res.get("cross_check") or {}).get("checks")) else None))
         if not checked:                               # held on the read: another model reads the same pages, whole
             checked = self.second_model_agrees(st, res, job, got,
-                                               lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)))
+                                               lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
+                                               land_against=drawn.get("land", False))
         unmarked = polarity_unmarked(st.get("symbol"), res, got, self.symbol_pins(st))
         if unmarked:                                  # (said for a part held anyway too: the person who looks must see it)
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
@@ -5229,7 +5230,7 @@ class Run:
                 st["verify"].append(ASSISTANT_READ + " (your assistant read it, so its own review is not an "
                                     "independent check)")
 
-    def second_model_agrees(self, st, res, job, got, drawn=None):
+    def second_model_agrees(self, st, res, job, got, drawn=None, land_against=False):
         """Why a held read may be released: [datasheet] second_model built the same part from the same pages and neither
         read says it guessed (Reader.second_opinion), and second_release = "release". Else None; what the second model
         said is in the plan's record either way. It stands in for a source that says nothing, never against one: not
@@ -5240,7 +5241,10 @@ class Run:
         if ask is None or not (self.reader.cfg.get("second_model") or "").strip() or \
                 any(unsure_read(r) and not WORD_ONLY.fullmatch(str(r)) for r in res.get("needs_review") or ()):
             return None
-        if (res.get("cross_check") or {}).get("status") == "disagreed":
+        if read_doubted(res.get("cross_check"), job):
+            return None
+        if land_against:
+            st["tried"].append("second model: not asked, the maker's pad drawing does not agree with the read")
             return None
         against = lambda x: x.get("status") in ("disagreed", "waiting") or x.get("doubt") or x.get("sister")
         said = pins_in_text(res, job)
@@ -5280,11 +5284,8 @@ class Run:
         rd = getattr(self, "reader", None)
         st["pads_listed"] = CC.pads_read(res.get("spec"))     # (for kicad_land_drawn too: their numbers are the read's own)
         if "footprint" not in got or not fp.get("kicad_mod") or cc.get("status") not in ("self-checked", "unchecked") or cc.get("agreeing_reads") \
-                or cc.get("package_doubt") or cc.get("pins") == "disagreed" or st.get("verify") or rd is None \
-                or not str(fp.get("source") or "").startswith("datasheet:") or self.drawing_check_off() \
-                or any(c.get("status") == "disagreed" or str(c.get("same_pages") or "").startswith("web search")
-                       for c in cc.get("checks") or ()) \
-                or any(o.get("code") == "web search" for o in (job.get("prov") or {}).get("outline") or ()):
+                or read_doubted(cc, job) or st.get("verify") or rd is None \
+                or not str(fp.get("source") or "").startswith("datasheet:") or self.drawing_check_off():
             return                                    # (a drawing found by web search: the look cannot tell whose it is either)
         first = CC.critical(res["spec"])
         uneven = DC._uneven(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")))   # 6 + 4 pads a side read as 4 + 6 is
@@ -5305,6 +5306,8 @@ class Run:
             st["tried"].append(f"pad drawing: {look['why']}")
             return
         v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), look)
+        if "differs" in (v["status"], v.get("land"), v.get("numbers")) or v["status"] == "maker" and (v.get("turned") or not v["own"]):
+            drawn["land"] = True                      # it speaks against the read: no second model settles that (second_model_agrees)
         if v["status"] == "maker" and not v["own"]:    # the read may have taken the very same wrong drawing, or count
             v = dict(v, status="maker", why=["the pages do not say that this drawing, with this many pads, is this part's alone"])
             st["tried"].append(f"pad drawing: {v['why'][0]}")
@@ -5348,6 +5351,15 @@ class Run:
             return {"status": "waiting", "why": str(e)}
         except Exception as e:                         # a check that breaks never releases a part: it stays held
             return {"status": "unchecked", "why": f"the pinout drawing check failed ({type(e).__name__}: {str(e)[:120]})"}
+
+
+def read_doubted(cc, job=None):
+    """Does something the cross-check knows speak against a read, or against its drawing being this part's? Then nothing read from
+    the same pages again settles it: another package in the BOM, a check that disagreed, a drawing found by web search."""
+    cc = cc or {}
+    return bool(cc.get("status") == "disagreed" or cc.get("package_doubt") or cc.get("pins") == "disagreed"
+                or any(c.get("status") == "disagreed" or str(c.get("same_pages") or "").startswith("web search") for c in cc.get("checks") or ())
+                or any(o.get("code") == "web search" for o in ((job or {}).get("prov") or {}).get("outline") or ()))
 
 
 def two_pad_said(item, ln, row, mpn=""):
