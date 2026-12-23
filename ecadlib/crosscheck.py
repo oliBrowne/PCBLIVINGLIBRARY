@@ -1298,41 +1298,6 @@ def _body_ends(rec, first, second):
         "from the maker's land")
 
 
-OUTLINE_LESS, OUTLINE_PAST = 0.8, 1.1
-
-
-def _outline_only(rec, first, second):
-    """One body size that is all two reads differ in, when the second gave every pad the read builds the same place, size
-    and number: the maker prints the size over the housing and over the terminals too, and each read took another
-    (10051922's 3.15 and 3.75 mm, a can's 10.3 mm base and 12.0 mm over its leads: EEE-FC1V101P). Nothing copper stands
-    on it, so it is a note, but only when the outline drawn is the longer one, no more than a fifth longer, and ends at
-    the pads (a tenth past them at most): then it is that of the whole part on these pads, not another part's."""
-    d = rec["disagreed"]
-    pads, box = first.get("land_pads") or first.get("pad_layout"), first.get("body_drawn")
-    if len(d) != 1 or d[0]["field"] not in ("body_length", "body_width") or not {"pads", "pin_count"} <= set(rec["agreed"]) or \
-            rec.get("turned") or not pads or not box:
-        return
-    k = d[0]["field"]
-    other = "body_width" if k == "body_length" else "body_length"
-    longer, shorter = first[k][0], second[k][0]
-    if other not in rec["agreed"] or not OUTLINE_LESS * longer <= shorter < longer:
-        return
-    if first.get("land_pads") and abs(shorter - first[other][0]) > TOL[k][0]:     # two pads: only a square base with leads
-        return                                        # that stand out of it (an inductor 1 mm shorter is another one: _body_ends)
-    near = lambda i, v: v[1] - 0.1 <= box[i] <= v[2] + 0.1
-    axes = [i for i in (0, 1) if near(i, first[k]) and near(1 - i, first[other])]
-    if len(axes) != 1:                                # which way the outline is drawn is not said
-        return
-    i = axes[0]
-    ends = [f(p[1 + i] + side * p[3 + i] / 2 for p in pads) for f, side in ((min, -1), (max, 1))]
-    if box[i] > OUTLINE_PAST * (ends[1] - ends[0]):
-        return
-    d.pop()
-    rec["agreed"].append(k)
-    rec.setdefault("notes", []).append(
-        f"{LABEL[k]} read {longer:g} mm, second read {shorter:g} mm: only the outline drawn, every pad agrees")
-
-
 def _pad_lettered(rec, first):
     """An exposed pad whose two sizes the second read gives the other way round (as lettered, D2 x E2), when it copied the
     whole land the same, the thermal land included, and the maker's thermal land can lie under the pad only the read's
@@ -1505,7 +1470,6 @@ def compare(first, second, kind="read", tab_left_out=False):
     _type_only(rec, first, second if kind == "read" else None)
     if kind == "read":
         _body_ends(rec, first, second)
-        _outline_only(rec, first, second)
         _pad_lettered(rec, first)
     if kind == "read":                                 # what only the second read says of the leads: no comparison, but
         said = {k: list(second[k]) for k in ("pitch", "lead_span")      # a land that brings these sizes itself must fit it
