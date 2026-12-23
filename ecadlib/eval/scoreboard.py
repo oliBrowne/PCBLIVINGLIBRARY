@@ -106,7 +106,7 @@ def recordings(pack, d, second=True):
         rec = {"part": part, "model": "assistant", "reader": "assistant",
                "job": {"url": p["url"], "where": "BOM", "offset": f["pages"] or 0, "prov": prov}, "message": _message(f["answer"])}
         if second:
-            for kind, key in (("check", "check"), ("pins", "pins")):
+            for kind, key in (("check", "check"), ("pins", "pins"), ("pads", "pads")):
                 got = [r for r in p["reads"] if r["kind"] == kind]
                 if got:
                     rec[key] = {"model": "assistant", "message": _message(got[-1]["answer"])}

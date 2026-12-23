@@ -1,0 +1,816 @@
+"""Is this copper the one the maker's drawing prints? One comparer for every footprint, wherever its pads came from.
+
+Two reads of a datasheet that make the same mistake agree with each other, and a KiCad footprint matched by its name was
+never held against the maker's drawing at all (stress test 2026-12-22: 34 of 98 wrong lands released the first way). So a
+separate look at the drawing, told nothing of what was read or built, copies each printed number *and what it measures*
+(SCHEMA), and `check` compares the finished pads with that:
+
+- a printed land dimension the pads do not have is a difference;
+- the printed dimensions together must fix every pad's size and place (`_solved`): a number that merely occurs somewhere
+  in the drawing proves nothing, and what no printed dimension fixes is named as unproven.
+
+What is taken from the footprint itself, not from the drawing: that it is drawn symmetrically about its middle where its
+own pads are, that evenly spaced pads in a row have one pitch, and that pads of one size have one size in the drawing.
+Which number sits on which pad is a question of its own: `numbers`."""
+import re
+
+TOL, TOL_IN = 0.015, 0.02   # mm between a printed pad size and the pads: roundings, of a drawing in mm / in inches
+PLACE = 0.015         # mm more before a distance between pads is called another (it carries the rounding of both); never to prove one
+NARROW = 0.12         # mm: a size printed as a range this narrow ("7.15 - 7.25") means its middle
+SAME = 0.012          # mm: two pads in one row / of one size
+LAND_KINDS = {
+    "pad_size": "one pad's own extent along this axis",
+    "pitch": "between the centres of two neighbouring pads of one row",
+    "row_length": "between the centres of the first and the last pad of one row",
+    "centres": "between the centres of two pads or two opposite rows (not neighbours in a row)",
+    "outer": "from the outer edge of a pad or row to the outer edge of the opposite one (overall size of the land)",
+    "inner": "the gap between the facing edges of two opposite pads or rows",
+    "half_centres": "from the land's centre line to the centre of a pad or row",
+    "edge_to_centre": "from an edge of a pad to the centre of another pad or of the land",
+    "gap": "the clear space between two neighbouring pads of one row",
+    "exposed_size": "the exposed / thermal pad's or tab's own extent along this axis",
+    "hole": "a drilled hole's diameter",
+}
+LEAD_KINDS = {
+    "lead_width": "one lead's or terminal's width",
+    "lead_length": "the part of one lead or terminal that sits on the board",
+    "lead_pitch": "between two neighbouring leads",
+    "lead_span": "overall, from lead tip to lead tip",
+    "body": "the body's own extent",
+    "exposed_size": LAND_KINDS["exposed_size"],
+    "lead_row_length": "between the centres of the first and the last lead of one row",
+}
+
+
+class _Forms:
+    """One axis of a footprint as unknowns (each distinct column's place, each distinct pad size) and the linear
+    equations that hold between them; `add` takes a measured one."""
+
+    def __init__(self, pads, ax):
+        self.pads = pads
+        self.c = _levels([p["c"][ax] for p in pads])
+        self.s = _levels([p["s"][ax] for p in pads])
+        self.ax, self.n, self.rows = ax, len(self.c) + len(self.s), []
+        cs = self.c
+        self.even = all(abs(a + b - cs[0] - cs[-1]) <= 2 * SAME for a, b in zip(cs, reversed(cs)))
+        if self.even:
+            for i in range((len(cs) + 1) // 2):       # symmetric about its middle, which is the origin
+                self._eq({i: 1, len(cs) - 1 - i: 1} if i != len(cs) - 1 - i else {i: 1})
+        rows = self.lines()
+        mid = [] if self.even else [r for r in rows if abs(r[0] + r[-1]) <= 2 * SAME]
+        for r in mid:                                 # a land with pads of two sizes: its rows still stand about one middle
+            self._eq({self.col(r[0]): 1, self.col(r[-1]): 1})
+        if not self.even and not mid:
+            self._eq({0: 1})
+        self.even = self.even or bool(mid)
+        for row in rows:                              # one pitch, also where a pin is left out
+            steps = [b - a for a, b in zip(row, row[1:])]
+            times = [round(d / min(steps)) for d in steps]
+            if len(row) > 2 and all(k <= 8 and abs(d - k * min(steps)) <= 2 * SAME for d, k in zip(steps, times)):
+                ix = [self.col(x) for x in row]
+                for i in range(len(steps) - 1):       # step i / its count == the next one's
+                    v = {}
+                    for j, sign in ((i, 1), (i + 1, -1)):
+                        v[ix[j + 1]] = v.get(ix[j + 1], 0) + sign / times[j]
+                        v[ix[j]] = v.get(ix[j], 0) - sign / times[j]
+                    self._eq(v)
+
+    def lines(self):
+        """The pads' places along this axis, row by row (a row: pads with one place on the other axis)."""
+        out = {}
+        for p in self.pads:
+            if not p["ep"]:
+                out.setdefault(round(p["c"][1 - self.ax] / (2 * SAME)), set()).add(self.c[self.col(p["c"][self.ax])])
+        return [sorted(v) for v in out.values() if len(v) > 1]
+
+    def col(self, x):
+        return min(range(len(self.c)), key=lambda i: abs(self.c[i] - x))
+
+    def size(self, w):
+        return len(self.c) + min(range(len(self.s)), key=lambda i: abs(self.s[i] - w))
+
+    def _eq(self, plus, minus=None):
+        v = [0.0] * self.n
+        for i, k in plus.items():
+            v[i] += k
+        for i, k in (minus or {}).items():
+            v[i] -= k
+        self.rows.append(v)
+
+    def forms(self, kind):
+        """[(value, equation)] every measure of this kind the pads have along this axis."""
+        ax, out = self.ax, []
+        if kind in ("pad_size", "exposed_size"):
+            for p in self.pads:
+                if p["ep"] == (kind == "exposed_size"):
+                    out.append((p["s"][ax], ({self.size(p["s"][ax]): 1}, None)))
+        elif kind in ("pitch", "row_length"):
+            for row in self._rows_of_pads():
+                for a, b in [(row[0], row[-1])] if kind == "row_length" else zip(row, row[1:]):
+                    out.append(self._pair(a, b, b["c"][ax] - a["c"][ax], 0))
+        elif kind in ("centres", "outer", "inner", "gap"):
+            for i, a in enumerate(self.pads):
+                for b in self.pads[i + 1:]:
+                    lo, hi = (a, b) if a["c"][ax] <= b["c"][ax] else (b, a)
+                    d = hi["c"][ax] - lo["c"][ax]
+                    if d > SAME:
+                        out.append(self._pair(lo, hi, d, {"centres": 0, "inner": 1, "gap": 1, "outer": -1}[kind]))
+            if kind == "outer":                       # a single row's or pad's own overall extent across the row
+                out += [(p["s"][ax], ({self.size(p["s"][ax]): 1}, None)) for p in self.pads
+                        if len(self.c) == 1 and not p["ep"]]
+        elif kind == "half_centres" and self.even:    # (the origin is the middle only of a land symmetric about it)
+            out = [(abs(p["c"][ax]), ({self.col(p["c"][ax]): 1 if p["c"][ax] > 0 else -1}, None)) for p in self.pads]
+        elif kind == "edge_to_centre":
+            for a in self.pads:
+                for side in (-1, 1):
+                    x, e = a["c"][ax] + side * a["s"][ax] / 2, {self.col(a["c"][ax]): 1, self.size(a["s"][ax]): side / 2}
+                    if self.even:
+                        out.append((abs(x), ({k: v if x > 0 else -v for k, v in e.items()}, None)))
+                    for b in self.pads:
+                        if b is not a and self.col(b["c"][ax]) != self.col(a["c"][ax]):
+                            k = {self.col(b["c"][ax]): 1}
+                            out.append((abs(x - b["c"][ax]), (e, k) if x > b["c"][ax] else (k, e)))
+        return [f for f in out if f[0] > 0]
+
+    def _rows_of_pads(self):
+        rows = {}
+        for p in self.pads:
+            if not p["ep"]:
+                rows.setdefault(round(p["c"][1 - self.ax] / (2 * SAME)), []).append(p)
+        return [sorted(r, key=lambda p: p["c"][self.ax]) for r in rows.values() if len(r) > 1]
+
+    def _pair(self, lo, hi, d, edge):
+        ax, v = self.ax, {}
+        v[self.col(hi["c"][ax])] = 1
+        minus = {self.col(lo["c"][ax]): 1}
+        if edge:
+            for p in (lo, hi):
+                (minus if edge > 0 else v)[self.size(p["s"][ax])] = (minus if edge > 0 else v).get(self.size(p["s"][ax]), 0) + .5
+            d -= edge * (lo["s"][ax] + hi["s"][ax]) / 2
+        return d, (v, minus)
+
+    def add(self, kind, value, tol=TOL):
+        """Take a printed measure: None when the pads have none like it, else whether it says one thing only. A value
+        two different measures of this kind share says neither."""
+        near = [f for f in self.forms(kind) if abs(f[0] - value) <= tol + 1e-9]
+        if not near:
+            return None
+        new = []
+        for _, (plus, minus) in near:
+            before = len(self.rows)
+            self._eq(plus, minus)
+            v = self.rows.pop() if len(self.rows) > before else None
+            if not any(_rank(self.rows + new + [v]) == _rank(self.rows + new) for _ in (0,)):
+                new.append(v)
+        if len(new) > 1:
+            return False
+        self.rows += new
+        return True
+
+    def free(self):
+        """What no equation fixes: "pad size 0.3" / "place 1.95"."""
+        r, out = _rank(self.rows), []
+        for i in range(self.n):
+            v = [0.0] * self.n
+            v[i] = 1
+            if _rank(self.rows + [v]) > r:
+                out.append(f"pad size {self.s[i - len(self.c)]:g}" if i >= len(self.c) else f"pad place {self.c[i]:g}")
+        return out
+
+
+def _levels(xs):
+    out = []
+    for x in sorted(xs):
+        if not out or x - out[-1][-1] > SAME:
+            out.append([x])
+        else:
+            out[-1].append(x)
+    return [sum(g) / len(g) for g in out]
+
+
+def _rank(rows):
+    m, r = [list(v) for v in rows], 0
+    for c in range(len(m[0]) if m else 0):
+        p = max(range(r, len(m)), key=lambda i: abs(m[i][c]), default=None)
+        if p is None or abs(m[p][c]) < 1e-7:
+            continue
+        m[r], m[p] = m[p], m[r]
+        for i in range(r + 1, len(m)):
+            k = m[i][c] / m[r][c]
+            if k:
+                m[i] = [a - k * b for a, b in zip(m[i], m[r])]
+        r += 1
+        if r == len(m):
+            break
+    return r
+
+
+def _odd_pads(text):
+    """The places of a .kicad_mod's pads that are no plain rectangle, oval or circle standing square to the axes."""
+    from . import footprint_check as FC, sexpr as SX
+    tree, out = SX.parse(text), []
+    for p, r in zip(SX.find(tree, "pad"), FC._pad_rects(tree)):
+        cut = SX.first(p, "chamfer_ratio")
+        if str(p[3]) not in ("rect", "roundrect", "oval", "circle") or cut and float(cut[1]) > 0 and SX.first(p, "chamfer") \
+                or str(p[3]) != "circle" and abs(r["rot"] / 90 - round(r["rot"] / 90)) > 1e-6:
+            out.append((str(r["num"]), r["x"], r["y"]))
+    return out
+
+
+def _fills(boxes, whole):
+    """Do these boxes together cover the box round them (a thermal pad in tiles does, an L of two rectangles does not)?"""
+    xs, ys = (sorted({v for b in boxes for v in b[i:i + 2]}) for i in (0, 2))
+    area = sum((x1 - x0) * (y1 - y0) for x0, x1 in zip(xs, xs[1:]) for y0, y1 in zip(ys, ys[1:])
+               if any(b[0] <= x0 and x1 <= b[1] and b[2] <= y0 and y1 <= b[3] for b in boxes))
+    return area >= .97 * (whole["x1"] - whole["x0"]) * (whole["y1"] - whole["y0"])
+
+
+def _pieces(rows):
+    """The one group of rows (of pads_of) that is a thermal pad in separate squares, else []: four or more alike under one number in a full
+    grid, apart but no farther than they are wide, with as many other pin numbers round it (DirectFET's source pads and a nut's
+    four lands are pads of their own). Vias between them, their rings touching, change nothing."""
+    by = {}
+    for r in rows:
+        if not any(r["hole"]):
+            by.setdefault(r["num"], []).append(r)
+    for num, g in by.items():
+        size = lambda r, a: r[a + "1"] - r[a + "0"]
+        others = [r for r in rows if r["num"] != num]
+        if not num or len(g) < 4 or len({r["num"] for r in others}) < len(g) or any(
+                abs(size(r, a) - size(g[0], a)) > SAME for r in g for a in "xy"):
+            continue
+        at = {a: _levels([r[a + "0"] for r in g]) for a in "xy"}
+        if min(map(len, at.values())) < 2 or len(at["x"]) * len(at["y"]) != len(g) or any(
+                not size(g[0], a) + SAME < q - p <= 2 * size(g[0], a) + SAME for a in "xy" for p, q in zip(at[a], at[a][1:])):
+            continue
+        if all(min(r[a + "0"] for r in others) < min(r[a + "0"] for r in g) and max(r[a + "1"] for r in g) < max(r[a + "1"] for r in others)
+               for a in "xy"):
+            return g
+    return []
+
+
+def pads_of(text):
+    """The pads of a .kicad_mod text for `check`: [{"num", "c": (x, y), "s": (w, h), "hole": (w, h), "ep", "odd", "pieces"}], centred;
+    pads of one number that touch are one pad (a thermal pad in tiles, its vias), and so are a thermal pad's separate squares
+    (`_pieces`; pieces: how many). odd: the copper is not the plain rectangle, oval or circle its size says."""
+    from . import librarian as L
+    odd = _odd_pads(text)
+    rows = [dict(num=str(p[0]), x0=p[1] - p[3] / 2, x1=p[1] + p[3] / 2, y0=p[2] - p[4] / 2, y1=p[2] + p[4] / 2,
+                 hole=(p[6], p[7]), odd=any(str(p[0]) == n and abs(p[1] - x) < .01 and abs(p[2] - y) < .01 for n, x, y in odd)) for p in L.land_holes(text)]
+    for r in rows:
+        r["of"] = [(r["x0"], r["x1"], r["y0"], r["y1"])]
+    out, split = [], _pieces(rows)
+    if split:
+        whole = dict(split[0], x0=min(r["x0"] for r in split), x1=max(r["x1"] for r in split), y0=min(r["y0"] for r in split),
+                     y1=max(r["y1"] for r in split), odd=True, pieces=len(split))
+        rows = [r for r in rows if r["num"] != whole["num"]] + [whole]
+    for r in sorted(rows, key=lambda r: -(r["x1"] - r["x0"]) * (r["y1"] - r["y0"])):
+        same = next((q for q in out if r["num"] and q["num"] == r["num"] and r["x0"] <= q["x1"] and q["x0"] <= r["x1"]
+                     and r["y0"] <= q["y1"] and q["y0"] <= r["y1"]), None)
+        if same is None:
+            out.append(r)
+        else:
+            same.update(x0=min(same["x0"], r["x0"]), x1=max(same["x1"], r["x1"]), y0=min(same["y0"], r["y0"]),
+                        y1=max(same["y1"], r["y1"]), odd=same["odd"] or r["odd"], of=same["of"] + r["of"], hole=(0.0, 0.0) if not any(same["hole"]) else same["hole"])
+    if not out:
+        return []
+    cx = (min(r["x0"] for r in out) + max(r["x1"] for r in out)) / 2
+    cy = (min(r["y0"] for r in out) + max(r["y1"] for r in out)) / 2
+    pads = [{"num": r["num"], "c": ((r["x0"] + r["x1"]) / 2 - cx, (r["y0"] + r["y1"]) / 2 - cy),
+             "s": (r["x1"] - r["x0"], r["y1"] - r["y0"]), "hole": r["hole"], "ep": False, "pieces": r.get("pieces", 1),
+             "odd": r["odd"] or not _fills(r["of"], r)} for r in out]
+    area = sorted(p["s"][0] * p["s"][1] for p in pads)
+    mid = area[len(area) // 2]
+    for p in pads:                                    # the thermal pad or tab: one pad far bigger than the others
+        p["ep"] = len(pads) > 2 and p["s"][0] * p["s"][1] >= 2.5 * mid and not any(p["hole"]) \
+            and p["s"][0] * p["s"][1] == area[-1] and (len(area) < 2 or area[-2] < area[-1] * .9)
+    return pads
+
+
+def in_mm(drawing):
+    """A read drawing (its dims in "unit" as printed) with every number in mm."""
+    k = {"mm": 1.0, "in": 25.4, "mil": .0254}.get(drawing.get("unit"))
+    if k is None:
+        return dict(drawing, dims=[])
+    return dict(drawing, unit="mm", tol=TOL if k == 1 else TOL_IN, dims=[dict(d, **{f: round(d[f] * k, 4) for f in ("value", "min", "max")
+                                                     if isinstance(d.get(f), (int, float))}) for d in drawing.get("dims") or []])
+
+
+RING = (0.1, 0.8)                     # mm of copper round a printed hole that a drawing with no pad size leaves to us
+
+
+def _near(d, tol):
+    """(value, how far from it the pads do not contradict it, how far they still are proved by it or None): a range printed
+    as min and max is contradicted only outside it, and proves a size only at its middle, when it is narrow."""
+    lo, hi, v = d.get("min"), d.get("max"), d.get("value")
+    if v is None and lo is not None and hi is not None:
+        return (lo + hi) / 2, (hi - lo) / 2 + tol, tol if hi - lo <= NARROW + 1e-9 else None
+    v = v if v is not None else lo if lo is not None else hi
+    return v, tol, tol if d.get("value") is not None else None
+
+
+def _one(pads, dims, turned, tol0=TOL):
+    forms = [_Forms(pads, 0), _Forms(pads, 1)]
+    differ, unsure, holes = [], [], []
+    todo, drilled = [], [p for p in pads if any(p["hole"])]
+    if any(d.get("kind") == "hole" for d in dims) and not any(d.get("kind") == "pad_size" for d in dims):
+        for p in drilled:                             # the drawing gives the holes only: the ring round them is ours,
+            for a in (0, 1):                          # as long as it is one (RING), not a pad of any size
+                if RING[0] <= (p["s"][a] - p["hole"][a]) / 2 <= RING[1]:
+                    forms[a]._eq({forms[a].size(p["s"][a]): 1})
+    for d in dims:
+        kind = d.get("kind")
+        v, tol, exact = _near(d, tol0 + (0 if kind in ("pad_size", "exposed_size", "hole") else PLACE))
+        if kind not in LAND_KINDS or v is None:
+            continue
+        if kind == "hole":
+            holes.append((v, tol))
+            continue
+        exact = exact and tol0
+        axes = {"horizontal": (0,), "vertical": (1,)}.get(d.get("axis"), (0, 1))
+        todo.append((kind, v, tol, exact, tuple(1 - a for a in axes) if turned else axes))
+    again = True
+    while again:                                      # a measure two things share is settled once the others fix one of them
+        again, left = False, []
+        for kind, v, tol, exact, axes in todo:
+            if not any(abs(f[0] - v) <= tol + 1e-9 for a in axes for f in forms[a].forms(kind)):
+                differ.append((kind, v, axes))
+                continue
+            got = exact and [forms[a].add(kind, v, exact) for a in axes]
+            if got and False in got and len(axes) == 1:
+                left.append((kind, v, tol, exact, axes))
+            again = again or bool(got and True in got)
+        again, todo = again and len(left) < len(todo), left
+    unsure = [("across" if a else "along") + " " + w for a in (0, 1) for w in forms[a].free()]
+    bores = {round(h, 3) for p in pads for h in p["hole"] if h}
+    for h in bores:
+        if not any(abs(h - v) <= tol for v, tol in holes):
+            (differ if holes else unsure).append(("hole", h, ()) if holes else f"hole {h:g}")
+    return differ, unsure
+
+
+def _said(d, pads, turned):
+    kind, v, axes = d
+    if kind == "hole":
+        return f"a hole of {v:g} mm the drawing does not print"
+    have = sorted({round(f[0], 2) for a in axes for f in _Forms(pads, a).forms(kind)}, key=lambda x: abs(x - v))[:2]
+    return f"{kind} {v:g} mm in the drawing" + (f", {' / '.join(f'{h:g}' for h in have)} mm in the pads" if have else ", none in the pads")
+
+
+def _off(differ, pads):
+    """The largest distance in mm between a printed land dimension and the pads' nearest one of its kind; None when the pads
+    have none of a kind that is printed."""
+    out = []
+    for kind, v, axes in differ:
+        have = [h for p in pads for h in p["hole"] if h] if kind == "hole" else \
+            [f[0] for a in axes for f in _Forms(pads, a).forms(kind)]
+        out.append(min((abs(h - v) for h in have), default=None))
+    return None if None in out else round(max(out), 3)
+
+
+def _swap_fits(pads, drawing):
+    """Do these pads with length and width swapped, each about its own middle, fit the drawing as well? A four-sided land's
+    pad sizes and centre spans are the same numbers on both axes, so they do not say which is the length (stress test of
+    #488). Not where the swapped pads would touch: nobody prints such a land."""
+    if all(abs(p["s"][0] - p["s"][1]) <= TOL for p in pads if not p["ep"]):
+        return False
+    other = [p if p["ep"] else dict(p, s=(p["s"][1], p["s"][0]), hole=(p["hole"][1], p["hole"][0])) for p in pads]
+    for i, p in enumerate(other):
+        for q in other[:i]:
+            if all(abs(p["c"][a] - q["c"][a]) < (p["s"][a] + q["s"][a]) / 2 for a in (0, 1)):
+                return False
+    return check(other, drawing, swapped=True)["status"] == "agrees"
+
+
+def _cut_out(pads, drawing):
+    """Does the drawing print a radius too large for a rounded corner or a round end of any of these pads (more than half of
+    its short side)? Then the maker's copper is no rectangle, however well its size and place fit."""
+    half = max(min(p["s"]) for p in pads) / 2
+    return any(d.get("radius") and (d.get("value") or 0) > half + TOL for d in drawing.get("dims") or ())
+
+
+def _uneven(pads):
+    """Has a four-sided land more pads on two sides than on the other two (6 + 4 read as 4 + 6 is the same copper turned)?"""
+    across = [p["s"][0] > p["s"][1] for p in pads if not p["ep"]]
+    return any(across) and not all(across) and sum(across) * 2 != len(across)
+
+
+def _pads_counted(pads):
+    """How many pads a drawing of this land may be said to show: a thermal pad in pieces is counted as one, or piece by piece."""
+    return {len(pads), len(pads) + sum(p.get("pieces", 1) - 1 for p in pads)}
+
+
+def _pieces_differ(pads, drawing):
+    """Why the thermal pad is not in as many pieces of copper as the maker's land draws it in, or None (not said counts for nothing)."""
+    ep, drawn = [p for p in pads if p["ep"]], drawing.get("thermal_pieces")
+    if not ep or not drawn or drawn == ep[0].get("pieces", 1):
+        return None
+    said = lambda n: "one solid piece" if n == 1 else f"{n} separate pieces"
+    return f"the maker draws the thermal pad as {said(drawn)} of copper, the footprint has {said(ep[0].get('pieces', 1))}"
+
+
+def check(pads, drawing, swapped=False):
+    """pads (pads_of, or a list like it) against one land drawing {"pads_drawn", "dims": [{"kind", "axis", "value" or
+    "min" / "max", in mm}]} -> {"status": "agrees" | "differs" | "unproven", "why": [...]}. The drawing may stand turned
+    by 90 degrees."""
+    n = drawing.get("pads_drawn")
+    if not pads:
+        return {"status": "unproven", "why": ["the footprint has no pads"]}
+    if n and n not in _pads_counted(pads) and not drawing.get("generic"):
+        return {"status": "differs", "why": [f"the drawing shows {n} pads, the footprint has {len(pads)}"]}
+    if _pieces_differ(pads, drawing):
+        return {"status": "differs", "why": [_pieces_differ(pads, drawing)]}
+    best = None
+    for turned in (False, True):
+        differ, unsure = _one(pads, drawing.get("dims") or [], turned, drawing.get("tol", TOL))
+        got = (len(differ), len(unsure), turned, differ, unsure)
+        best = got if best is None or got[:2] < best[:2] else best
+    _, _, turned, differ, unsure = best
+    if not differ and not unsure and not swapped and _swap_fits(pads, drawing):
+        unsure = ["which way round the pads lie: with length and width swapped they fit the drawing too"]
+    if not differ and _cut_out(pads, drawing):
+        unsure = ["the maker's pads have a cut-out, these are plain ones"]
+    if not differ and not unsure and any(p.get("odd") for p in pads):
+        unsure = ["the pads built are not all plain rectangles or circles, and only their size was compared"]
+    if not differ and not unsure and drawing.get("pad_shape", "plain") != "plain":   # (drawing_read.parse always sets it)
+        unsure = ["the maker's pads are not plain rectangles or circles" if drawing["pad_shape"] == "other" else
+                  "whether the maker's pads are plain rectangles or circles"]
+    if not differ and not unsure and any(p["ep"] for p in pads) and drawing.get("thermal_pieces", 1) is None:
+        unsure = ["whether the maker's thermal pad is one piece of copper"]
+    if differ:
+        return {"status": "differs", "why": [_said(d, pads, turned) for d in differ], "off": _off(differ, pads)}
+    if unsure or not n and not drawing.get("generic"):
+        return {"status": "unproven", "why": unsure or ["how many pads the drawing shows"]}
+    return {"status": "agrees", "why": [], **({"turned": True} if turned else {})}
+
+
+TIP, HEEL, SIDE = 0.05, 0.12, 0.06    # mm a lead at the worst end of its tolerance may stand past its pad's outer end, inner
+                                      # end and side: KiCad's own no-lead lands let the heel stand 0.1 mm out
+# how far a pad runs past the nominal lead at its outer end, inner end and both sides together, at most: a much bigger pad is
+# another package's. Of 72 KiCad lands that fit their maker's leads (2026-12-22) the largest are 0.7 (0.92 for a can's 2.6 mm
+# terminals), 0.79 and 0.95 mm
+TOE, INWARD = 0.25, 1.6               # with no printed foot length: the pad must run this far inward of the shortest lead's tip,
+                                      # and no more than INWARD beyond that
+TOE_MAX, HEEL_MAX, SIDE_MAX = 0.75, 0.85, 1.0
+TOE_FOOT = 0.9                        # mm: ... or, for terminals that end where the body does, as far as they are long, up to this (a module's edge)
+EP_CLEAR = 0.1                        # mm between the board's thermal pad and the nearest lead's inner end
+
+
+def _range(dims, kind, axis=None):
+    """(least, most) of a printed kind along a drawing axis, over every entry; None when it is not printed."""
+    vs = [v for d in dims if d.get("kind") == kind and (axis is None or d.get("axis") in (axis, "both", None))
+          for v in (d.get("min"), d.get("max"), d.get("value")) if isinstance(v, (int, float))]
+    return (min(vs), max(vs)) if vs else None
+
+
+def _spacing(row, ax, dims, width):
+    """Why the leads along one row do not stand on its pads, or None: placed by the printed pitch about the row's middle, the
+    worst lead's side may pass its pad's by SIDE (the ends of a long row add up a small difference in pitch)."""
+    xs = [p["c"][ax] for p in row]
+    if len(xs) < 2:
+        return None
+    room = min(p["s"][ax] for p in row) / 2 + SIDE - (width[1] / 2 if width else 0)
+    tried = []
+    for d in dims:
+        if d.get("kind") not in ("lead_pitch", "lead_row_length"):
+            continue
+        lo, hi = _range([d], d["kind"]) or (None, None)
+        if not lo:
+            continue
+        step, span = min(b - a for a, b in zip(xs, xs[1:])), xs[-1] - xs[0]
+        if d["kind"] == "lead_row_length":
+            off = max(lo - span, span - hi, 0) / 2
+        else:
+            v = d.get("value") or min(max(step, lo), hi)
+            if len(xs) > 2 and round(step / v) != 1:  # (only a left-out pin's step is a multiple)
+                tried.append((abs(step - v), d["kind"], lo, hi))
+                continue
+            if len(xs) == 2 and abs(step - 2 * v) < abs(step - v):
+                v *= 2                                # a SOT-23's pair, its pitch printed to the lead between them
+            at = [0.0]
+            for a, b in zip(xs, xs[1:]):
+                at.append(at[-1] + max(1, round((b - a) / v)) * v)
+            off = max(abs((x - xs[0] - span / 2) - (p - at[-1] / 2)) for x, p in zip(xs, at))
+        tried.append((off, d["kind"], lo, hi))
+    if not tried:
+        return "the leads' pitch"
+    off, kind, lo, hi = min(tried)
+    return None if off <= max(room, .02) else f"the leads stand up to {off:.2f} mm beside their pads ({kind} {hi:g} mm printed)"
+
+
+def _slid(rows, ax, width):
+    """Can the leads alone not say how two opposite rows stand along each other? `_spacing` puts each row about its own middle, so it
+    does not see one slid along the other: rows with one middle are not. Nor does it see WHICH pin is left out, and no printed
+    number says it: a row with a gap, or shorter than one of four and more, is not proved here (the maker's own land can)."""
+    short, long_ = sorted((sorted(p["c"][ax] for p in r) for r in rows), key=len)
+    room = max(min(p["s"][ax] for r in rows for p in r) / 2 + SIDE - (width[1] / 2 if width else 0), .02)
+    if abs(short[0] + short[-1] - long_[0] - long_[-1]) / 4 > room:      # (half the slide: the part settles between)
+        return True
+    if 1 < len(short) < len(long_) and len(long_) > 3:                   # (a single pad there is the tab)
+        return True
+    step, gap = (min((b - a for a, b in zip(r, r[1:])), default=0) for r in (long_, short))
+    if gap and len(short) < len(long_) and abs(gap - step) <= SAME:      # two pads midway between three of the same pitch
+        return True
+    return any(max(st) > 1.5 * min(st) for r in (long_, short) if (st := [b - a for a, b in zip(r, r[1:])]))
+
+
+def _leads(pads, dims, turned):
+    """-> (how many pads a printed span reaches, what is wrong, what is open), the drawing as printed or turned."""
+    bad, open_, names = [], [], ("horizontal", "vertical")
+    leads, eps = [p for p in pads if not p["ep"]], [p for p in pads if p["ep"]]
+    if any(any(p["hole"]) for p in leads):
+        return 0, [], ["leads that go through the board"]
+    dims = [d for d in dims if d.get("kind") != "lead_length" or d.get("value") is not None or d.get("max") is not None]
+    printed = [d["value"] for d in dims if d.get("kind") == "land_pad_size" and isinstance(d.get("value"), (int, float))]
+    any_width, any_foot, seen = _range(dims, "lead_width"), _range(dims, "lead_length"), set()    # ("0.2 MIN": no length)
+    drawn = lambda a: names[1 - a if turned else a]
+    for ax in (0, 1):
+        span = _range(dims, "lead_span", drawn(ax))
+        width = _range(dims, "lead_width", drawn(1 - ax)) or any_width
+        foot = _range(dims, "lead_length", drawn(ax)) or any_foot
+        if span is None:
+            continue
+        out = max(abs(p["c"][ax]) + p["s"][ax] / 2 for p in leads)
+        row = [p for p in leads if abs(p["c"][ax]) + p["s"][ax] / 2 > out - .35 and abs(p["c"][ax]) > p["s"][ax] / 2 - .05]
+        side_out = max(abs(p["c"][1 - ax]) + p["s"][1 - ax] / 2 for p in leads)
+        # the last pads of the rows on the other two sides, lying across: no row of this axis (a module with pads on three sides)
+        across = lambda r: all(p["s"][1 - ax] > p["s"][ax] and abs(p["c"][1 - ax]) + p["s"][1 - ax] / 2 > side_out - .35 for p in r)
+        ends = [[p for p in row if (p["c"][ax] > 0) == s] for s in (False, True)]
+        if not all(ends) or across(ends[0]) != across(ends[1]):
+            open_.append("two opposite rows of pads")
+            continue
+        body = _range(dims, "body", drawn(ax))
+        flush = body is not None and abs(sum(body) - sum(span)) / 2 <= 2 * SAME    # terminals that end where the body does, no leads
+        seen |= {id(p) for p in row}
+        for p in row:
+            end, start = abs(p["c"][ax]) + p["s"][ax] / 2, abs(p["c"][ax]) - p["s"][ax] / 2
+            if span[1] / 2 > end + TIP:
+                bad.append(f"the longest lead ends {span[1] / 2:.2f} mm from the middle, its pad {end:.2f} mm")
+            if not foot and not start + TOE <= span[0] / 2 <= start + TOE + INWARD:
+                open_.append("the length of a lead on the board")
+            if span[0] / 2 < start + min((foot or (.2, .2))[0], .2):
+                bad.append(f"the shortest lead ends {span[0] / 2:.2f} mm from the middle, its pad starts at {start:.2f} mm")
+            elif foot and span[0] / 2 - foot[1] < start - HEEL and span[1] / 2 - foot[0] < start - HEEL:
+                bad.append(f"the lead's foot starts {span[1] / 2 - foot[0]:.2f} mm from the middle, its pad {start:.2f} mm")
+            middle = sum(span) / 4
+            long_foot, makers = sum(foot or (0, 0)) / 2, flush and any(abs(v - p["s"][ax]) <= TOL for v in printed)
+            if not makers and end - middle > max(TOE_MAX, .4 * long_foot, min(long_foot, TOE_FOOT) if flush else 0) or end < middle - TIP:
+                bad.append(f"the pad ends {end - middle:.2f} mm past the lead")
+            if foot and middle - sum(foot) / 2 - start > HEEL_MAX:
+                bad.append(f"the pad starts {middle - sum(foot) / 2 - start:.2f} mm inside the lead's foot")
+            if width and p["s"][1 - ax] - sum(width) / 2 > SIDE_MAX:
+                bad.append(f"the pad is {p['s'][1 - ax]:.2f} mm wide for a lead of {sum(width) / 2:.2f} mm")
+            # (under a body, a pad as wide as the middling terminal is right however wide the tolerance: 0.30 for a balun's 0.30 +/- 0.15)
+            if width and width[1] > p["s"][1 - ax] + 2 * SIDE and not (flush and sum(width) / 2 <= p["s"][1 - ax] + SIDE):
+                bad.append(f"a lead is up to {width[1]:g} mm wide, its pad {p['s'][1 - ax]:.2f} mm")
+        if eps and foot:
+            reach = max(abs(p["c"][ax]) + p["s"][ax] / 2 for p in eps)
+            if span[0] / 2 - foot[1] < reach + EP_CLEAR and span[1] / 2 - foot[0] < reach + EP_CLEAR:
+                bad.append(f"the thermal pad reaches {reach:.2f} mm from the middle, under the leads")
+        by = {}
+        for p in row:
+            by.setdefault(p["c"][ax] > 0, []).append(p)
+        if _slid(list(by.values()), 1 - ax, width):
+            open_.append("how the two rows of leads stand along each other")
+        for r in by.values():
+            if len(r) == 2 and _range(dims, "lead_span", drawn(1 - ax)) and sum(p["c"][1 - ax] for p in r) < SAME:
+                continue                              # a crystal's four corners: the other span places them
+            why = _spacing(sorted(r, key=lambda p: p["c"][1 - ax]), 1 - ax, dims, width)
+            if why:
+                (open_ if why == "the leads' pitch" else bad).append(why)
+    if len(seen) < len(leads):
+        open_.append("the leads' overall span" if not seen else "a span for every row of leads")
+    if not any_width:
+        open_.append("the leads' width")
+    ep = _range(dims, "exposed_size")
+    if eps and not ep:
+        bad.append("the footprint has a thermal pad, the drawing none")
+    if eps and ep:
+        have = sorted(eps[0]["s"])
+        if have[0] < .65 * ep[0]:                     # (bigger is a heat spreader under the mask; EP_CLEAR keeps it off the leads)
+            bad.append(f"the thermal pad is {have[0]:.2f} x {have[1]:.2f} mm, the part's {ep[0]:g} to {ep[1]:g} mm")
+    if ep and not eps:
+        bad.append("the drawing has a thermal pad, the footprint none")
+    return len(seen), list(dict.fromkeys(bad)), list(dict.fromkeys(open_))
+
+
+def check_leads(pads, drawing):
+    """Does every lead of the maker's package drawing lie on its pad, at both ends of the printed tolerances? For a land
+    that is not the maker's own (KiCad's, a standard one): it may draw longer or shorter pads and still be right. Same
+    answers as `check`; "agrees" says the leads fit, not that the copper is the maker's."""
+    n = drawing.get("pads_drawn")
+    if any(any(p["hole"]) for p in pads if not p["ep"]):   # (how many leads: a TO-220's drawn tab is counted with them)
+        return {"status": "unproven", "why": ["leads that go through the board"]}
+    if not pads or not n and not drawing.get("generic"):
+        return {"status": "unproven", "why": ["how many leads the drawing shows" if pads else "the footprint has no pads"]}
+    if n not in _pads_counted(pads) and not drawing.get("generic"):
+        return {"status": "differs", "why": [f"the drawing shows {n} leads and pads, the footprint has {len(pads)}"]}
+    got = [_leads(pads, drawing.get("dims") or [], t) for t in (False, True)]
+    # the way round whose printed spans reach the most pads: the other one has nothing to say, which is not "no fault"
+    _, bad, open_ = min(got, key=lambda g: (bool(g[1] or g[2]), -g[0], len(g[1]), len(g[2])))
+    return {"status": "differs" if bad else "unproven" if open_ else "agrees", "why": bad or open_}
+
+
+def _whole(found):
+    """Outline drawings of one package on several views or sheets (TI draws the thermal pad on a sheet of its own): each
+    gets what only another one of the same unit and number of leads prints, taken for either axis."""
+    out = []
+    for d in found:
+        have, dims = {x.get("kind") for x in d.get("dims") or ()}, list(d.get("dims") or ())
+        for o in found:
+            if o is not d and o.get("unit") == d.get("unit") and o.get("pads_drawn") == d.get("pads_drawn"):
+                dims += [dict(x, axis=None) for x in o.get("dims") or ()
+                         if x.get("kind") in ("exposed_size", "lead_width", "lead_length", "lead_pitch") and x["kind"] not in have]
+        out.append(dict(d, dims=dims))
+    return out
+
+
+def _from_lands(outlines, lands):
+    """This part's outline drawings with the pitch and the thermal pad's size its land drawing prints and they do not (Sensirion
+    gives the centre pad on the land only). Only for a footprint taken by its name, which the land did not make. A land in
+    another unit, a series' land, one not said to be this part's, or one with two pitches gives nothing."""
+    out = []
+    for d in outlines:
+        have, dims = {x.get("kind") for x in d.get("dims") or ()}, list(d.get("dims") or ())
+        for o in lands if d.get("for_part") == "yes" else ():
+            if o.get("for_part") != "yes" or o.get("generic") or o.get("unit") != d.get("unit"):
+                continue
+            pitch = [x for x in o.get("dims") or () if x.get("kind") == "pitch"]
+            if "lead_pitch" not in have and len({(x.get("value"), x.get("min"), x.get("max")) for x in pitch}) == 1:
+                dims.append(dict(pitch[0], kind="lead_pitch", axis=None))
+            if "exposed_size" not in have:
+                dims += [x for x in o.get("dims") or () if x.get("kind") == "exposed_size"]
+            dims += [dict(x, kind="land_pad_size") for x in o.get("dims") or () if x.get("kind") == "pad_size"]    # (a long pad the maker prints)
+        out.append(dict(d, dims=dims))
+    return out
+
+
+def _judge(pads, found, one):
+    """The best answer the drawings `found` give, its page, and whether it is surely this part's: the drawing says so, shows
+    every pad, and every other drawing said to be this part's agrees too (a sheet with two packages of eight pads, both
+    answered "yes": one of them agrees whichever was read, and the other may be hardly readable). A drawing that is for this part settles it; one that does not say whose
+    it is, only when it is the only one there."""
+    mine = [d for d in found if d.get("for_part") == "yes"]
+    rest = [d for d in found if d.get("for_part") not in ("yes", "no")]
+    mine = _whole(mine) if one is check_leads else mine
+    got = [(one(pads, in_mm(d)), d.get("page"), bool(mine) and not d.get("generic")) for d in mine or rest if d.get("dims")]
+    if not got:                                       # (seen, but none of its numbers could be read)
+        if any(d.get("for_part") != "no" for d in found):
+            return {"status": "unproven", "why": ["none of the drawing's numbers could be read"]}, None, False
+        return None, None, False
+    best = min(got, key=lambda g: ("agrees", "differs", "unproven").index(g[0]["status"]))
+    if not mine and (len(rest) > 1 or best[0]["status"] == "differs"):   # another package's, for all it says
+        return {"status": "unproven", "why": ["the page does not say which drawing is this part's"]}, best[1], False
+    return best[0], best[1], best[2] and len(got) == len(mine) and all(g[0]["status"] == "agrees" for g in got)
+
+
+PIN_WORD = re.compile(r"^(?:#|pin|no\.?)\s*(?=\d)", re.I)
+
+
+def _row(pads, side):
+    """The pads along one side, in the drawing's order (left and right from the top, top and bottom from the left): those whose
+    outer edge is the land's on that side."""
+    ax, sign = {"left": (0, -1), "right": (0, 1), "top": (1, -1), "bottom": (1, 1)}[side]
+    edge = [sign * p["c"][ax] + p["s"][ax] / 2 for p in pads]
+    return [p for _, p in sorted(((p["c"][1 - ax], p) for p, e in zip(pads, edge) if e > max(edge) - .35), key=lambda q: q[0])]
+
+
+def _rows_match(have, said):
+    """(the pads the drawing gives a number, how many of them carry another), or None when the row has another count of pads.
+    "...": pads the drawing leaves out. Between two printed numbers that are as far apart as their pads ("1", two pads, "4") the
+    ones between are said too."""
+    if said.count("...") == 1:
+        i = said.index("...")
+        said = said[:i] + [""] * (len(have) - len(said) + 1) + said[i + 1:]
+    if len(said) != len(have) or "..." in said:
+        return None
+    said, at = list(said), [i for i, s in enumerate(said) if s.isdigit()]
+    for i, j in zip(at, at[1:]):
+        step = int(said[j]) - int(said[i])
+        if abs(step) == j - i:
+            for k in range(i + 1, j):
+                said[k] = said[k] or str(int(said[i]) + (k - i) * step // (j - i))
+    return [h for h, s in zip(have, said) if s], sum(h["num"] != s for h, s in zip(have, said) if s)
+
+
+def _numbers_in(pads, drawing, outline):
+    """One drawing's printed numbers against the pads' -> "match", "differs" or "open"."""
+    ours = {p["num"] for p in pads}
+    rows = {k: [PIN_WORD.sub("", str(n).strip()) for n in (drawing.get("pins") or {}).get(k) or ()] for k in ("left", "right", "top", "bottom")}
+    rows = {k: [n if n in ours or n == "..." or n.isdigit() else "" for n in r] for k, r in rows.items()}     # ("N": the last pin)
+    if outline and drawing.get("view") not in ("top", "bottom"):
+        return "open"
+    if outline and drawing["view"] == "bottom":       # seen from below: left and right change places
+        rows = {"left": rows["right"], "right": rows["left"], "top": rows["top"][::-1], "bottom": rows["bottom"][::-1]}
+    printed = {n for r in rows.values() for n in r if n and n != "..."}
+    if len(printed & ours) < 2 or len(printed & ours) * 2 < len(printed):      # (too few, or another numbering)
+        return "open"
+    dims, got, turned = in_mm(drawing), [], pads
+    alike = len({len(_row(pads, s)) for s in rows}) == 1          # as many pads on every side: no row says which way round
+    for k in range(4):
+        fits = (_long_way(turned, dims["dims"], rows, drawing["view"]) if alike else None) if outline else not _one(turned, dims["dims"], False, dims.get("tol", TOL))[0]
+        each = [_rows_match(_row(turned, s), r) for s, r in rows.items() if r]
+        if fits is not False and None not in each:
+            said = {id(p) for e in each for p in e[0]}
+            unsaid = [p["num"] for p in turned if id(p) not in said]
+            got.append((sum(e[1] for e in each), unsaid, turned))
+        turned = [dict(p, c=(-p["c"][1], p["c"][0]), s=(p["s"][1], p["s"][0])) for p in turned]
+    if not got:
+        return "open"
+    good, bad = [g for g in got if not g[0]], [g for g in got if g[0]]
+    if not good:
+        return "differs"
+    if any(not _same_copper(g[2], b[2]) for g in good for b in bad):
+        return "open"      # turned, other copper gets these numbers, and the drawing does not say which of the two it means
+    nums = [p["num"] for p in pads]                          # the last pad left is no question when its number is its own
+    return "match" if any(not u or len(u) == 1 and nums.count(u[0]) == 1 for _, u, _ in good) else "open"
+
+
+def _same_copper(a, b):
+    """Is every pad of a a pad of b, whatever their numbers?"""
+    boxes = [[(*p["c"], *p["s"]) for p in pads] for pads in (a, b)]
+    return all(any(all(abs(x - y) <= TOL for x, y in zip(p, q)) for q in boxes[1]) for p in boxes[0])
+
+
+def _long_way(pads, dims, rows, view):
+    """Do the pads lie the way round the outline is drawn? None when it does not say. Leads that stand out beyond the body
+    come out on the sides that have the numbers, whatever view their span is printed in; terminals under it follow the
+    body's long side. Of four corner pads that has to be seen: the drawing shows them from below, a span it prints is the
+    body's own size, and the land passes the body alike on both axes."""
+    ext = [max(p["c"][ax] + p["s"][ax] / 2 for p in pads) - min(p["c"][ax] - p["s"][ax] / 2 for p in pads) for ax in (0, 1)]
+    body = [_range(dims, "body", a) for a in ("horizontal", "vertical")]
+    spans = [_range(dims, "lead_span", a) for a in ("horizontal", "vertical")]
+    span = [r for r in spans if r]
+    if not all(body):
+        return None
+    if len(span) == 1 and span[0][0] > max(b[1] for b in body) + .5:
+        long = 1 if rows["top"] or rows["bottom"] else 0
+        if (rows["top"] or rows["bottom"]) and (rows["left"] or rows["right"]) or min(ext) > span[0][0] - .2:
+            return None
+        return ext[long] > span[0][0] - .2
+    if len(pads) == 4 and (view != "bottom" or any(r and abs(sum(r) - sum(b)) > .6 for r, b in zip(spans, body))):
+        return None
+    past = [e - sum(b) / 2 for e, b in zip(sorted(ext), sorted(body, key=sum))]
+    if len(pads) == 4 and (min(past) < -.1 or abs(past[0] - past[1]) > .3):
+        return None
+    if any(abs(p) > 1.2 for p in past):
+        return None                                          # the land is not the body's size: leads whose span was not read
+    if abs(sum(body[0]) - sum(body[1])) < .4 or abs(ext[0] - ext[1]) < .2:
+        return None
+    return (ext[0] > ext[1]) == (sum(body[0]) > sum(body[1]))
+
+
+def numbers(pads, drawings):
+    """Do the finished pads carry the numbers the maker's drawings print at them? -> "match" (at least one drawing said to be this
+    part's shows them, none contradicts), "differs", or "open" (nothing that could be compared). The footprint may stand turned by
+    any quarter turn: that is the same footprint. Never mirrored."""
+    said = [_numbers_in(pads, d, which == "outlines") for which in ("lands", "outlines") for d in drawings.get(which) or ()
+            if d.get("for_part") == "yes"]
+    return "differs" if "differs" in said else "match" if "match" in said else "open"
+
+
+def verdict(pads, drawings, named=False):
+    """What the maker's drawings (drawing_read.read) say of these pads -> {"status", "why", "page", "land", "leads"}:
+
+    maker     the pads are the maker's own printed copper
+    leads     every lead of the maker's package drawing lies on its pad (the copper is not the maker's, or none is printed)
+    differs   a lead stands off its pad, or the pads or the thermal pad are not as many
+    unproven  something was drawn, but not enough to show either
+    none      nothing was compared (no key, no PDF, no drawing): never a pass. "waiting": your assistant's answer is due
+
+    "land" and "leads" say what each kind of drawing gave on its own (agrees | differs | unproven | None: none printed);
+    "own" (with maker and leads): the pages say this drawing is this part's, it shows every pad (not a series with a broken
+    row), and every other land or outline said to be this part's agrees too; with maker: no outline
+    differs, and of two or more all agree (a single one that settles nothing is let pass).
+    "numbers" (more than two pads): `numbers`. "pads": how many the footprint has.
+    "turned" (with maker): more pads on two sides than on the others, and they fit only with the drawing turned by 90 degrees.
+    "off" how far in mm the pads are from the printed land, at the dimension they are farthest from (None: not said).
+    named: the footprint was taken by its name, not built from a read of this datasheet (_from_lands)."""
+    if drawings.get("status") != "read":
+        return {"status": "waiting" if drawings.get("status") == "waiting" else "none",
+                "why": [str(drawings.get("why") or "no drawing")], "page": None, "land": None, "leads": None, "off": None}
+    land, lp, own = _judge(pads, drawings.get("lands") or [], check)
+    outlines = drawings.get("outlines") or []
+    leads, ep, own_leads = _judge(pads, _from_lands(outlines, drawings.get("lands") or []) if named else outlines, check_leads)
+    out = {"land": land and land["status"], "leads": leads and leads["status"], "off": (land or {}).get("off"), "pads": len(pads),
+           "numbers": numbers(pads, drawings) if len(pads) > 2 else None}
+    if out["land"] == "agrees":
+        said = [check_leads(pads, in_mm(d))["status"] for d in _whole([d for d in outlines if d.get("for_part") == "yes"])]
+        return dict(out, status="maker", why=[], page=lp, turned=bool(land.get("turned")) and _uneven(pads),
+                    # one outline that settles nothing is common; beside a second one it may be another package's
+                    own=own and "differs" not in (*said, out["leads"]) and (len(said) < 2 or set(said) == {"agrees"}))
+    mine = [d for d in drawings.get("lands") or [] if d.get("for_part") == "yes" and not d.get("generic")]
+    counts = [d.get("pads_drawn") for d in mine]
+    split = [_pieces_differ(pads, d) for d in mine]
+    if split and all(split):                          # nine squares with the board's vias between them are not one solid pad
+        return dict(out, status="differs", why=[split[0]], page=lp)
+    if counts and all(n and n not in _pads_counted(pads) for n in counts):   # the maker solders another number of pads, however the leads fit
+        return dict(out, status="differs", why=land["why"] if land else [f"the maker's land has {counts[0]} pads, the footprint "
+                                                                          f"{len(pads)}"], page=lp)
+    if out["leads"] == "agrees":
+        return dict(out, status="leads", why=land["why"] if land else [], page=ep, own=own_leads)
+    if out["leads"] == "differs":
+        return dict(out, status="differs", why=leads["why"], page=ep)
+    if land or leads:
+        return dict(out, status="unproven", why=(land or leads)["why"], page=lp if land else ep)
+    return dict(out, status="none", why=["the pages show neither the maker's land nor the package's leads"], page=None)

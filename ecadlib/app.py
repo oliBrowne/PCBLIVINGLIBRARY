@@ -5,8 +5,7 @@ A Workspace is one folder on the user's machine:
     <root>/uploads/<stamp>-<rand>/<name>  BOMs dropped into the UI, one folder per upload (never overwritten)
                                           (<stamp>-<rand>-assistant when an assistant sent it over MCP)
     <root>/footprints/ecadlib.pretty/     footprints the user approved (indexed like any other library)
-    <root>/altium_models/PcbLib|SchLib/   Altium binaries: approved footprints, converted library footprints,
-                                          generic R/C symbols (what an Altium 365 release uploads)
+    <root>/altium_models/PcbLib|SchLib/   Altium binaries of the footprints the user approved and of saved symbols
     <root>/reports/                       triage .md/.csv, plus .json (the full result, for triage_history)
     <root>/altium/                        DbLib export
     <root>/altium365/                     release plan + push reports
@@ -512,61 +511,6 @@ class Workspace:
                              f"librarian_run in MCP, `ecadlib librarian` on the command line), then {then}.")
         return plan
 
-    def build_altium_models(self, bom):
-        """Write the Altium files of a BOM's released parts from your KiCad libraries, into altium_models/:
-        footprints in the KiCad libraries are converted to .PcbLib (kicad_import's converter and 3D body, as
-        the librarian and `ecadlib kicad-import` do: a height and a body from the package tables, offline), and generic
-        Resistor/Capacitor symbols are written as .SchLib. IC symbols are not generated here. After the librarian only,
-        and a footprint no released part uses is left out (skipped says why). notes: per footprint, what to check (no
-        3D height known, approximations). next: these are loose files, no parts: how the parts themselves go to Altium."""
-        from . import altium_lib, held_out as HO, kicad_import as K
-        bom_path = self._bom_path(bom)
-        self._read_bom(bom_path)
-        used = HO.used(self._checked_plan(bom_path, "no Altium files built", "build them"), self.rules())
-        tri = self._triage_frame(bom_path)
-        if tri is None:
-            self.triage(bom)
-            tri = self._triage_frame(bom_path)
-        index, done, skipped, layers, notes = self._index(), [], [], RU.layers(self.rules()), []
-        for key in dict.fromkeys(k.split(" ")[0] for k in tri["local_footprint"] if k):
-            ref = key.split(":")[-1]
-            out = self.models / "PcbLib" / f"{ref}.PcbLib"
-            stays = used.get(out.name.lower(), ("", HO.UNUSED))
-            if stays:
-                skipped.append(f"{ref}: {stays[1]}")
-                continue
-            if out.exists():
-                done.append(ref)
-                continue
-            hit = index.footprints.get(key) or index.footprint(key)[1]
-            if not hit:
-                skipped.append(f"{ref}: not found in indexed libraries")
-                continue
-            try:
-                said = []
-                fp, t = K.convert_footprint(Path(hit["path"]).read_text(encoding="utf-8"), None, "", said)
-                held = K.lost_copper_hold(ref, said)
-                if held:                             # held, not written: the .PcbLib would lack copper (R-FX9-1)
-                    skipped.append(held)
-                    continue
-                try:
-                    K.add_body(fp, t, None, None, False, said, gen_step=True)
-                except ValueError as e:              # no height known: the footprint is still right, the body is not
-                    said.append(f"no 3D body: {e}")  # there; say so instead of a silent HEIGHT 0
-                altium_lib.write_pcblib(out, [fp], layers)
-                done.append(ref)
-                notes += [f"{ref}: {n}" for n in said if "no 3D body" in n or "verify" in n]
-            except Exception as e:
-                skipped.append(f"{ref}: {e}")
-        for name, make in (("Resistor", altium_lib.resistor_symbol), ("Capacitor", altium_lib.capacitor_symbol)):
-            out = self.models / "SchLib" / f"{name}.SchLib"
-            if not out.exists():
-                altium_lib.write_schlib(out, [make()])
-        return {"footprints": done, "skipped": skipped, "notes": notes,
-                "symbols": sorted(p.stem for p in (self.models / "SchLib").glob("*.SchLib")),
-                "next": "These are loose files to look at in Altium or to copy from. To place the released parts, export the "
-                        "DbLib or push to Altium 365: both use the files the librarian built and checked, not these."}
-
     def export_dblib(self, bom):
         """Write the Altium DbLib for a BOM from the librarian's plan through dblib-sync, into altium/<BOM>/ (ready
         parts only, their .SchLib/.PcbLib copied beside the DbLib), as `ecadlib dblib-sync` does. A BOM the librarian
@@ -640,14 +584,15 @@ class Workspace:
     def _librarian_dir(self, bom_path):
         return self.root / "librarian" / self._key(bom_path)
 
-    def librarian_run(self, bom, sources=None, allow=(), refresh=None, progress=None, ai=True, offline=None):
+    def librarian_run(self, bom, sources=None, allow=(), refresh=None, progress=None, ai=True, offline=None, offer=False):
         """BOM -> library in one go (ecadlib.librarian): triage, fill every missing symbol and footprint from
         the KiCad libraries, EasyEDA or the datasheet, write Altium models and the plan, run the release check.
         refresh: None resumes (finished parts are skipped), [] redoes everything, [names] redoes those.
         ai=False (the Altium dialog, the KiCad window, the web UI): no paid model call; parts only a datasheet read
         can finish are priced instead, and the summary's "ai" is that quote (ecadlib.ai_cost) or None. The person
         then says yes and ai_read() reads them. offline: True looks nothing up online whatever the workspace's
-        setting (the bundled sample in the web UI, as `ecadlib demo`)."""
+        setting (the bundled sample in the web UI, as `ecadlib demo`). offer: the
+        quote offers the looks at KiCad's own footprints as a choice (ai_cost.quote)."""
         from . import librarian as L
         offline = self.offline if offline is None else offline
         bom_path = self._bom_path(bom)
@@ -673,12 +618,13 @@ class Workspace:
         r = self._librarian_summary(bom_path, items, log)
         if not ai:
             from . import ai_cost as AC
-            r["ai"] = self._offline_note(AC.quote(reader.last_estimate, self.rules(), key_set=bool(reader.key)))
+            r["ai"] = self._offline_note(AC.quote(reader.last_estimate, self.rules(), key_set=bool(reader.key), offer=offer))
         return r
 
-    def ai_quote(self, bom, parts=None):
+    def ai_quote(self, bom, parts=None, looks=None, offer=False):
         """The cost of reading the datasheets the librarian plan still needs (ecadlib.ai_cost.quote), sending
-        nothing: model, about, at most, the limit. None when no part needs a read."""
+        nothing: model, about, at most, the limit. None when no part needs a read. looks: with (True) or without (False) the
+        comparison of KiCad's own footprints with the maker's drawing (None: the setting)."""
         from . import ai_cost as AC, datasheet as D
         out = self._librarian_dir(self._bom_path(bom))
         plan_f = out / "plan.json"
@@ -686,7 +632,7 @@ class Workspace:
             raise self._no_plan(bom)
         rd = self._datasheet_reader(out, batch=False, estimate=True)
         return self._offline_note(AC.quote(D.estimate_plan(plan_f, rd, set(parts or []) or None), self.rules(),
-                                           key_set=bool(rd.key)))
+                                           key_set=bool(rd.key), looks=looks, offer=offer))
 
     # ------------------------------------------------------------------ datasheet reads by the calling assistant
     def _assistant_rules(self):
@@ -988,8 +934,8 @@ class Workspace:
             approved_usd, over_limit_ok, price_unknown_ok = CF.spend(self.root, q, approved_usd, what)
         return AC.approve(q, approved_usd, over_limit_ok, price_unknown_ok)
 
-    def ai_read(self, bom, approved_usd=None, over_limit_ok=False, price_unknown_ok=False, parts=None, progress=None):
-        """Read the datasheets of ai_quote() after the person approved its cost: one synchronous request per part,
+    def ai_read(self, bom, approved_usd=None, over_limit_ok=False, price_unknown_ok=False, parts=None, progress=None, looks=None):
+        """Read the datasheets of ai_quote() (looks: as there) after the person approved its cost: one synchronous request per part,
         held to approved_usd (the Reader's max_cost_usd), built, marked verify, release check re-run. The summary's
         "ai_cost" puts the real cost (the cost ledger) next to the estimate. Raises ValueError when the estimate is
         now higher than approved, over the limit without over_limit_ok, or the model has no known price without
@@ -999,7 +945,7 @@ class Workspace:
             raise ValueError(D.OFFLINE)
         bom_path = self._bom_path(bom)
         out = self._librarian_dir(bom_path)
-        q = self.ai_quote(bom, parts)
+        q = self.ai_quote(bom, parts, looks)
         if q is None:
             r = self._librarian_summary(bom_path, json.loads((out / "plan.json").read_text(encoding="utf-8")), [])
             return dict(r, ai=None, ai_cost=None)
@@ -1019,7 +965,7 @@ class Workspace:
         if progress:
             progress(0, q["parts"], f"reading {q['parts']} datasheet(s) with {q['model']}")
         since = AC.mark(out)
-        items = D.fill_plan(out / "plan.json", rd, self.rules(), log=note, parts=set(parts or []) or None)
+        items = D.fill_plan(out / "plan.json", rd, self.rules(), log=note, parts=set(parts or []) or None, looks=looks)
         r = self._librarian_summary(bom_path, items, log)
         r["ai_cost"] = AC.after(q, AC.spent(out, since))
         return r

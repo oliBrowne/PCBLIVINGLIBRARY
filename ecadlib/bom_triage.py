@@ -2638,7 +2638,7 @@ def triage(lines, index, provs, http, shared=None, progress=None):
                          "mpn": ln.get("mpn", ""), "manufacturer": ln.get("manufacturer", ""), "lcsc": ln.get("lcsc", ""),
                          "value": ln.get("value", ""), "package": "", "status": "dnp (not fitted)",
                          "local_symbol": "", "local_footprint": "", "src": "", "src_symbol": "", "src_footprint": "",
-                         "src_3d": "", "src_mpn": "", "src_description": "", "src_description_from": "", "src_manufacturer": "", "src_manufacturer_from": "", "src_makers": "", "src_datasheet": "", "src_datasheet_from": "", "src_package": "", "src_package_from": "", "src_height": "", "src_package_device": "", "src_dims": "", "src_dims_from": "", "src_several": "", "src_datasheet_more": "", "notes": "marked do-not-populate; not triaged"})
+                         "src_3d": "", "src_mpn": "", "src_description": "", "src_description_from": "", "src_manufacturer": "", "src_manufacturer_from": "", "src_makers": "", "src_datasheet": "", "src_datasheet_from": "", "src_package": "", "src_package_from": "", "src_height": "", "src_package_device": "", "src_package_said": "", "src_dims": "", "src_dims_from": "", "src_several": "", "src_datasheet_more": "", "notes": "marked do-not-populate; not triaged"})
             continue
         pns = part_numbers(ln)
         pkg = package_of(ln.get("footprint"), ln.get("description"), ln.get("value"))
@@ -2665,6 +2665,7 @@ def triage(lines, index, provs, http, shared=None, progress=None):
         fp_key, gen_fp = local_footprint(index, ln, pkg, sym_fp)
         notes, src, errored, work, unconfigured, desc, sheet, desc_from = [], None, False, dict(ln), [], "", "", ""
         sheet_from = ""                                # the source whose link is `sheet`
+        src_said = ""                              # a case text not used that says the part is no plain outline
         src_pkg = src_pkg_from = src_height = src_device = ""       # the package text (and body height) a source gives for this exact MPN
         src_dims = src_dims_from = ""                  # its measurements (search_land.dims_text), from the first source that has them
         limited = {}                                   # source -> its quota / plan-limit answer
@@ -2740,9 +2741,6 @@ def triage(lines, index, provs, http, shared=None, progress=None):
                 except P.NotConfigured:
                     unconfigured.append(prov.name)
                     continue
-                except NotImplementedError as e:
-                    notes.append(str(e)[:80])
-                    continue
                 except Exception as e:                         # a third-party plugin (ecadlib.plugins) never stops triage
                     if not getattr(prov, "_plugin", False):
                         raise
@@ -2789,6 +2787,9 @@ def triage(lines, index, provs, http, shared=None, progress=None):
                     src_pkg, src_pkg_from = case[:80], prov.name                     # near match's (LM358DR != LM358P)
                     src_height = str((r.extra or {}).get("height") or "")[:60] if isinstance(r.extra, dict) else ""
                     src_device = str((r.extra or {}).get("device_package") or "")[:80] if isinstance(r.extra, dict) else ""
+                if not src_pkg and not src_said and not foreign and r.found and not r.error and r.mpn \
+                        and _same(r.mpn, ln.get("mpn") or work.get("mpn", "")):   # its case was dropped (case_text): what
+                    src_said = _case_said(getattr(r, "package", ""))              # it says against the plain land is kept
                 rdims = (r.extra or {}).get("dims") if isinstance(r.extra, dict) else None
                 if not src_dims and not foreign and isinstance(rdims, dict) and rdims and r.found and not r.error and r.mpn \
                         and _same(r.mpn, ln.get("mpn") or work.get("mpn", "")):   # this exact part's, like its case
@@ -2912,7 +2913,7 @@ def triage(lines, index, provs, http, shared=None, progress=None):
             "src_makers": "; ".join(makers_seen),
             "src_datasheet": sheet, "src_datasheet_from": sheet_from if sheet else "",
             "src_package": src_pkg, "src_package_from": src_pkg_from, "src_height": src_height,
-            "src_package_device": src_device, "src_dims": src_dims, "src_dims_from": src_dims_from if src_dims else "",
+            "src_package_device": src_device, "src_package_said": src_said, "src_dims": src_dims, "src_dims_from": src_dims_from if src_dims else "",
             "src_several": "yes" if several and not bom_maker else "",   # makers the BOM does not pick between
             "src_datasheet_more": " ".join(u for u in sheets if u != sheet), "notes": "; ".join(dict.fromkeys(notes)),
         })
@@ -2945,6 +2946,11 @@ def slash_case(desc, mpn):
 def _case_text(text, desc=""):
     from .stdparts import case_text
     return case_text(text, desc or "")
+
+
+def _case_said(text):
+    from .stdparts import case_said
+    return case_said(text)
 
 
 def _n(s):

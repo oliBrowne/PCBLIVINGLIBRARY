@@ -39,6 +39,11 @@ def batch_obj(bid, status, n, ok=0, err=0, exp=0):
             "results_url": f"https://api.anthropic.com/v1/messages/batches/{bid}/results" if status == "ended" else None}
 
 
+# the first read's requests alone: its cross-check's second read (asked since 2026-12-21 also when the read's own name
+# picked the table entry it fits) has its own tests, tests/test_crosscheck.py and tests/test_release_more_1221.py
+NO_CHECK = {"datasheet": {"cross_check": "off"}}
+
+
 class FakeAPI:
     """Messages + count_tokens + Batches. answer(custom_id or part) -> message dict, or ('errored', type, msg) / 'expired'.
     polls: how many retrieves say in_progress before ended. script: queued (status, payload) for /v1/messages."""
@@ -387,13 +392,11 @@ def test_new_families_flow_through_to_spec():
 def test_result_cache_makes_reruns_free():
     api = FakeAPI()
     with tempfile.TemporaryDirectory() as d, patched(api):
-        rd = D.Reader(d, d, key=KEY, http=PdfHTTP({"https://a/ds.pdf": PDF}), log=None)
+        rd = D.Reader(d, d, key=KEY, http=PdfHTTP({"https://a/ds.pdf": PDF}), log=None, rules=NO_CHECK)
         j = rd.job("TESTPART", [("https://a/ds.pdf", "BOM")], "RGT")
         assert rd.cached(j) is None
         res = rd.read_now(j)
-        assert len(api.of("/v1/messages")) == 1                    # DS-13: the only item is the table entry found by
-        assert [r for r in res["needs_review"] if not r.startswith("cross-check: self-checked only")] == [], \
-            res["needs_review"]                                     # the read's own package name (not independent)
+        assert len(api.of("/v1/messages")) == 1 and res["needs_review"] == [], res["needs_review"]
         assert (Path(d) / "datasheet" / "TESTPART.review.md").exists() and (Path(d) / "datasheet" / "api_log.jsonl").exists()
         assert rd.cached(rd.job("TESTPART", [("https://a/ds.pdf", "BOM")], "RGT"))["spec"]["name"] == res["spec"]["name"]
         assert len(api.of("/v1/messages")) == 1
@@ -446,7 +449,7 @@ def test_librarian_batch_one_request_per_part():
         return ("errored", "invalid_request_error", "bad pdf") if cid == "DSPART2" else TD.message(TD.GOOD)
     api = FakeAPI(answer=answer, polls=2)
     with tempfile.TemporaryDirectory() as d:
-        items, rd, http = run2(d, api)
+        items, rd, http = run2(d, api, reader_kw={"rules": NO_CHECK})
         creates = api.of("/v1/messages/batches")
         assert len(creates) == 1 and not api.of("/v1/messages")                     # nothing synchronous
         reqs = creates[0][3]["requests"]
@@ -500,7 +503,7 @@ def test_expired_and_no_key_and_sync_fallback():
         assert any("batch request expired (re-run to submit it again)" in t for t in items["DSPART1"]["librarian"]["tried"])
     api = FakeAPI()
     with tempfile.TemporaryDirectory() as d:
-        items, _, _ = run2(d, api, reader_kw={"batch": False})
+        items, _, _ = run2(d, api, reader_kw={"batch": False, "rules": NO_CHECK})
         assert len(api.of("/v1/messages")) == 3 and not api.of("/batches")      # DSPART1, DSPART2, EEPART1
         assert api.of("/v1/messages")[0][3]["fallbacks"] == "default"            # sync calls keep the refusal fallback
         assert items["DSPART1"]["source"]["footprint"].startswith("datasheet:")
@@ -587,7 +590,7 @@ def test_workspace_and_mcp_tools():
             except ValueError as e:
                 assert "approve the cost first" in str(e) and not api.of("/v1/messages/batches"), e
             q = M.call_tool(ws, "datasheet_estimate", {"bom": bom})["ai"]
-            assert q["parts"] == 2 and q["approve_usd"] > 0, q
+            assert q["parts"] == 3 and q["looks"] == ["TPS1234DSGR"] and q["approve_usd"] > 0, q
             lines = [{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                       "params": {"name": "datasheet_batch", "arguments": {"bom": bom, "approved_usd": q["approve_usd"],
                                                                          "over_limit_ok": True}}}]
@@ -635,7 +638,7 @@ def test_cost_cap_holds_on_sync_path_cumulatively_and_unknown_price():
         one = rd.estimate([rd.job("TESTPART", [("https://a/ds.pdf", "BOM")], "RGT")])["usd_max"]
         real = DR.usage_usd("claude-opus-5-5", TD.message({})["usage"])
         assert real < one * 0.5, (real, one)
-        rd = D.Reader(d, d, key=KEY, http=http, log=None, rules={"datasheet": {"max_cost_usd": one * 1.2}})
+        rd = D.Reader(d, d, key=KEY, http=http, log=None, rules={"datasheet": {"max_cost_usd": one * 1.2, "cross_check": "off"}})
         rd.read_now(rd.job("TESTPART", [("https://a/ds.pdf", "BOM")], "RGT"))      # first part fits
         assert abs(rd.committed_usd - real) < 1e-6, rd.committed_usd               # its worst case gave way to real
         try:                                                    # the second one would take the run over the cap
@@ -643,7 +646,7 @@ def test_cost_cap_holds_on_sync_path_cumulatively_and_unknown_price():
             raise AssertionError("cumulative cap")
         except D.DatasheetError as e:
             assert "already spent or held" in str(e) and len(api.of("/v1/messages")) == 1, e
-        rd = D.Reader(d, d + "/r", key=KEY, http=http, log=None, rules={"datasheet": {"max_cost_usd": one * 1.6}})
+        rd = D.Reader(d, d + "/r", key=KEY, http=http, log=None, rules={"datasheet": {"max_cost_usd": one * 1.6, "cross_check": "off"}})
         rd.read_now(rd.job("TESTPART", [("https://a/ds.pdf", "BOM")], "RGT"))      # a cap counted on worst cases
         rd.read_now(rd.job("OTHERPART", [("https://a/ds.pdf", "BOM")], "RGT"))     # would refuse this one
         assert len(api.of("/v1/messages")) == 3
@@ -656,7 +659,7 @@ def test_cost_cap_holds_on_sync_path_cumulatively_and_unknown_price():
         except D.DatasheetError as e:
             assert "no price known" in str(e) and not api.of("/batches"), e
         rd = D.Reader(d, d + "/y", key=KEY, http=http, log=None, model="claude-unpriced-9", yes=True,
-                      rules={"datasheet": {"max_cost_usd": 0.01}})
+                      rules={"datasheet": {"max_cost_usd": 0.01, "cross_check": "off"}})
         rd.read_now(rd.job("TESTPART", [("https://a/ds.pdf", "BOM")], "RGT"))      # --yes overrides
         assert len(api.of("/v1/messages")) == 4
 
@@ -977,7 +980,7 @@ def test_a_request_refused_with_an_error_gives_back_its_hold():
     api = FakeAPI(script=[(400, err)], tokens=20000)
     with tempfile.TemporaryDirectory() as d, patched(api):
         http = PdfHTTP({"https://a/ds.pdf": PDF})
-        rd = D.Reader(d, d, key=KEY, http=http, log=None, rules={"datasheet": {"max_cost_usd": 50.0}})
+        rd = D.Reader(d, d, key=KEY, http=http, log=None, rules={"datasheet": {"max_cost_usd": 50.0, "cross_check": "off"}})
         try:
             rd.read_now(rd.job("TESTPART", [("https://a/ds.pdf", "BOM")], "RGT"))
             raise AssertionError("400")

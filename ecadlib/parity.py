@@ -149,9 +149,18 @@ def _turn(v, rot):
 
 
 def _custom_parts_k(p, x, y, rot):
-    """Bounding boxes (KiCad frame) of what a KiCad custom pad's primitives draw, one each (stroke widths included)."""
-    boxes = (_bbox(c for poly in polys for c in poly) for _, polys in _prims_k(p, x, y, rot))
-    return [b for b in boxes if b]
+    """[(bounding box, area)] (KiCad frame) of what a KiCad custom pad's primitives draw, one each (stroke widths
+    included). A filled polygon's own area (its stroke grown onto it as the converter writes it: kicad_import._offset),
+    None for a shape its box stands for. The Altium side sums the polygons' areas, so a paste window with a cut corner
+    read as its box here was a false difference."""
+    from .kicad_import import _offset, _width
+    out = []
+    for g, polys in _prims_k(p, x, y, rot):
+        box = _bbox(c for poly in polys for c in poly)
+        own = g[0] == "gr_poly" and polys and (_filled(g) or not sexpr.first(g, "fill")) and len(polys[0]) >= 3
+        if box:
+            out.append((box, _poly_area(_offset(polys[0], _width(g) / 2)) if own else None))
+    return out
 
 
 def _own_windows(p):
@@ -180,10 +189,12 @@ def kicad_footprint(text):
            "pad_paste": []}                   # the windows that are a pad's own paste (a plated hole, a paste ratio)
 
     def window(what, shape, x, y, w, h, rot, cut, p):
-        """An opening of a pad's shape: its box, and its area where that is not the box's (a rounded one: EXP-10)."""
+        """An opening of a pad's shape: its box, and its area where that is not the box's (a rounded one: EXP-10, a disc
+        or a stadium)."""
         b = _bbox(cut[0]) if cut else _shape_box(shape, x, y, w, h, rot)
         rr = sexpr.first(p, "roundrect_rratio")
-        r = min(_f(rr[1]), 0.5) * min(w, h) if rr and shape == "roundrect" else 0.0
+        r = min(w, h) / 2 if shape in ("circle", "oval") else \
+            min(_f(rr[1]), 0.5) * min(w, h) if rr and shape == "roundrect" else 0.0
         if cut or r > 0:
             out["window_area"][_win_key(what, b)] = _poly_area(cut[0]) if cut else w * h - (4 - math.pi) * r * r
         out["windows"].append((what, b))
@@ -207,7 +218,10 @@ def kicad_footprint(text):
             anchor = shape if shape != "custom" else (sexpr.first(sexpr.first(p, "options") or [], "anchor") or [None, "circle"])[1]
             for what in kinds:                              # the anchor, then each primitive (Altium: one region each)
                 window(what, anchor, x, y, w, h, rot, cut, p)
-                out["windows"] += [(what, b) for b in parts]
+                for b, area in parts:
+                    out["windows"].append((what, b))
+                    if area is not None:
+                        out["window_area"][_win_key(what, b)] = area
             continue
         rr = sexpr.first(p, "roundrect_rratio")
         kshape = {"circle": "round", "oval": "round"}.get(shape, shape)

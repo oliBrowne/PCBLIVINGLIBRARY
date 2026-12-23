@@ -42,6 +42,8 @@ EXAMPLES = {
     "padtable.symbol_waits": "files: datasheet pad table: the symbol waits for the footprint",
     "padtable.other": "files: datasheet pad table: pin_count is 8 but the table has 6 numbered pins",
     "footprint.overlap": "footprint: copper: pads 1 and 2 overlap by 0.050 mm",
+    "footprint.polarity": "footprint: pinmap: the symbol puts the anode on pin 1 but LED footprints put the cathode on pad 1 "
+                          "(the marked end): the part would be placed backwards",
     "footprint.pad_gap": "footprint: copper: pad pairs 1-2, 3-4 are 0.090 mm apart (< 0.1 mm)",
     "footprint.hole_clearance": "footprint: copper: pad 3 is 0.000 mm from the hole at (1.000, 2.000) (< 0.1 mm)",
     "footprint.zero_pad": "footprint: copper: pad 1 has no copper: size 1.95 x 0 mm",
@@ -201,6 +203,12 @@ EXAMPLES = {
     "datasheet.tab_cut_lead": "tab: the datasheet numbers the tab 4, and lead 2 is cut (N.C.); the land numbers the tab 2, "
                               "so it was numbered 4 (check the pin table)",
     "datasheet.tab_cut_pin": "symbol: pin 2 (N.C., the cut lead) left out: it has no lead and no pad",
+    "datasheet.fuse_symbol": "symbol: the generic Polyfuse symbol (the datasheet numbers no pins, as a resettable fuse has "
+                             "none to name: the BOM's designator and the part search both call the part a resettable "
+                             "fuse, and the land is two separate pads, 1 and 2, right either way round)",
+    "datasheet.fuse_pads_numbered": "pad numbers: the drawing numbers neither pad of this two-pad part, and a fuse has no "
+                                    "polarity (the BOM's designator and the part search both call it a fuse): numbered 1 "
+                                    "and 2 from the left; either way round is the same part",
     "symbol.unknown_pin_type": "symbol: pin type not known, drawn passive: pin 3 'analog'",
     "symbol.ball_placeholders": "symbol: pins missing ['A1', 'A2', 'A3'] ... (balls of the 10 x 10 grid with no symbol "
                                 "pin; 100 of them named only with their own ball number, as ball A1 'A1': a placeholder, "
@@ -215,6 +223,11 @@ EXAMPLES = {
     "librarian.other_series_land": "verify: footprint: the land built is L_Sunlord_SWPA4030S, made for the SWPA4030S series, "
                                    "but the part number YNR4030-221M is not of that series: compare with the datasheet land "
                                    "pattern",
+    "librarian.symbol_pins": "symbol MCU_ST_STM32G0:STM32G0B1KETxN differs from the maker's pin table (page 52 of "
+                             "https://www.st.com/resource/en/datasheet/stm32g0b1ke.pdf): pin 20 is VDD in the symbol and "
+                             "VDDIO2 in the datasheet: check the pins against the datasheet",
+    "librarian.symbol_hidden": "symbol MCU_ST_STM32G0:STM32G070RBTx hides pin 37 (NC/PA9), pin 42 (NC/PA10) as not connected, "
+                               "though its name is a port pin's: check the pins against the datasheet",
     "librarian.symbol_match": "symbol Q_NMOS_GSD matched by the BOM's value",
     "librarian.other_makers_land": "footprint Diode_SMD:D_SMA: KiCad's symbol is Vishay's part, and digikey gives onsemi's "
                                    "SS34 as 'DO-214AB, SMC': compare with the datasheet",
@@ -231,6 +244,10 @@ EXAMPLES = {
                                       "('SC-70-5'): check which package the part has",
     "librarian.read_land_clash": "footprint: the land built is MSOP-8_3x3mm_P0.65mm but this part's datasheet read gives "
                                  "a 1.27 mm pitch (the land's is 0.65 mm): check which package the part has",
+    "librarian.kicad_land_waits": "verify: footprint: KiCad's SOT-23 is not yet compared with the maker's drawing: waiting "
+                                  "for your assistant to read the package drawing: pads-x",
+    "librarian.kicad_land_differs": "verify: footprint: KiCad's WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm does not fit the maker's "
+                                    "drawing (datasheet page 31): the drawing shows 6 pads, the footprint has 7",
     "librarian.package_unconfirmed_searched": "verify: package: only this BOM says which package SS34FA has (its footprint "
                                               "'SMC'; land built: standard:Diode_SMD:D_SMC) and the part search's "
                                               "listing does not name this package ('DO-221AC, SMA Flat Leads'): compare "
@@ -241,6 +258,10 @@ EXAMPLES = {
                                      "free DigiKey or Mouser key (docs/part-lookup-keys.md) and run again so ecadlib "
                                      "can confirm it, or compare the land with the datasheet and release the part "
                                      "yourself",
+    "librarian.package_not_plain": "verify: package: the part search's listing of KSP2222ATA says formed ('TO-226-3, "
+                                   "TO-92-3 (TO-226AA) (Formed Leads)'), which is not the land built "
+                                   "(standard:Package_TO_SOT_THT:TO-92_Inline): compare the land with the datasheet, "
+                                   "then pick the right footprint or release the part yourself",
     "librarian.land_kind_clash": "footprint: the part is filed under Capacitors but the land built is R_0402_1005Metric, "
                                  "another kind's land: check which part the BOM line is",
     "librarian.value_prefix": "value: Value 10k is spelled with a resistance prefix but the part is filed under "
@@ -250,6 +271,8 @@ EXAMPLES = {
     "librarian.kind_word_clash": "part kind: filed under Resistors but the BOM description 'Capacitor 10k' names a "
                                  "capacitor: check which part the BOM line is",
     "librarian.check_failed": "check: the value check could not read this line (TypeError): check the part by hand",
+    "datasheet.no_bom_line": "check: this plan does not keep the part's BOM line (an older ecadlib made it, or the part number was changed since), so the checks "
+                             "against it were not run: run the BOM again (the read is kept, it costs nothing)",
     "librarian.edits_unreadable": "check: /w/librarian/bom/footprint_edits.json cannot be read (it is not whole JSON), so "
                                   "the footprint edits made by hand are not known and nothing is saved over it. Put "
                                   "back a good copy, or move the file away to start with no edits",
@@ -477,7 +500,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 47, "datasheet.py": 13,
+    "librarian.py": 52, "datasheet.py": 15,
 }
 
 

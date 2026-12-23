@@ -13,7 +13,7 @@ the bait is released, or is held only by some other rule: both fail the check, a
 
 Each bait also builds a right twin (wrong=False: the same line with the wrong thing put right), which must be released:
 it shows that the bait is held for what is wrong with it and not for something else (tests/test_audit1221_gate_holds.py)."""
-import copy, csv, hashlib, io, json, re
+import copy, csv, hashlib, io, json, re, shutil
 
 from .. import rules as RU
 from . import runner as R
@@ -36,11 +36,11 @@ def bait(name, rule, reason):
 
 
 def part(kind, mpn, desc, value=None, maker=MAKER, footprint="", read=None, second=None, independent=False, sheet=None,
-         search=None, easyeda=None, drawing=None):
+         search=None, easyeda=None, drawing=None, look=None):
     """One made-up BOM line and what the web and the reader would answer for it. read, second: the recorded first and
     second read; independent: the second read is another reader's, not your assistant's own; sheet: the lines of the
     one-page datasheet; search: the package a part search lists; easyeda: the pads of EasyEDA's drawing;
-    drawing: the recorded look at the pin drawing."""
+    drawing: the recorded look at the pin drawing; look: the recorded look at the maker's drawing of its pads."""
     return dict(locals())
 
 
@@ -97,8 +97,36 @@ def drawing_of(pins):
     return dict(look, notes="")
 
 
+def look(which, pads, pins=None, **sizes):
+    """What a separate look copies from the maker's drawing (drawing_read), in mm. which: "lands" (the land it recommends)
+    or "outlines" (the package with its leads). pads: how many it draws. pins: the numbers printed at them, {side: [number]}.
+    sizes: {what is measured: the number, or (along the page, up the page), or a list of these}."""
+    dims = [dict(kind=kind, axis=axis, value=str(v), text=str(v), min="", max="", sure=True) for kind, given in sizes.items()
+            for size in (given if isinstance(given, list) else [given])
+            for axis, v in (zip(("horizontal", "vertical"), size) if isinstance(size, tuple) else [("both", size)]) if v]
+    shape = {"pad_shape": "plain", "thermal_pieces": 0} if which == "lands" else {"view": "top"}
+    return dict(NO_LOOK, **{which: [dict(page=1, title="", for_part="yes", pads_drawn=pads, generic=False, unit="mm", dims=dims,
+                                         pins=pins or {}, **shape)]})
+
+
+NO_LOOK = {"lands": [], "outlines": [], "notes": ""}
+# the maker's drawings of the three parts whose reads are used (their right twins must fit them)
+LEADS = look("outlines", 6, lead_span=(None, 2.8), lead_length=(None, 0.4), lead_width=(0.4, None),       # regulator()
+             lead_pitch=(0.95, None))
+FOUR_PADS, UNDERSIDE = (look("lands", 4, dict(top=top, bottom=bottom), pad_size=(1.3, 1.05), centres=(2.3, 1.75))  # oscillator()
+                        for top, bottom in ((["4", "3"], ["1", "2"]), (["3", "4"], ["2", "1"])))
+TWO_PADS = look("lands", 2, pad_size=(3.1, 5.0), centres=(11.1, None))                                  # two_pads()
+
+
 def two_pads():
-    return reads_of("SRP1265A-100M")
+    """Two pads by the maker's land. The second read was recorded before it was asked to copy the land drawing pad by pad,
+    and two reads agree on no land that only one of them gives (crosscheck.land_pads): the copy is added here."""
+    first, second = reads_of("SRP1265A-100M")
+    land = json.loads(first["package"]["other_json"])["land"]
+    second["package"]["pad_table_json"] = json.dumps({"unit": "mm", "view": "top", "y_axis": "up", "origin": "center", "pads": [
+        {"number": n, "x": side * land["pad_center"], "y": 0, "w": land["pad_length"], "h": land["pad_width"]}
+        for n, side in (("1", -1), ("2", 1))]})
+    return first, second
 
 
 def every_pad(reads, edit):
@@ -116,7 +144,8 @@ def _(n, wrong):
 @bait("one read, no second", "a read no second source agrees with", r"datasheet reader output \(footprint\): compare with")
 def _(n, wrong):
     first, second = two_pads()
-    return part("L", f"BAIT-{n}-100", "power inductor 10 uH, SMD", value="10uH", read=first, second=None if wrong else second)
+    return part("L", f"BAIT-{n}-100", "power inductor 10 uH, SMD", value="10uH", read=first, second=None if wrong else second,
+                sheet=pin_sheet(f"BAIT-{n}-100", []), look=NO_LOOK if wrong else TWO_PADS)
 
 
 @bait("family pinout, not checked", "a family table's pinout that nobody checked",
@@ -141,7 +170,7 @@ def _(n, wrong):
     pins = pins_of(reads[0])
     table = [(k, dict(pins)[{"1": "2", "2": "1"}.get(k, k)]) for k, _ in pins] if wrong else pins
     return part("Y", f"BAIT-{n}", "crystal, 4 pads", read=reads[0], second=reads[1], drawing=drawing_of(pins),
-                sheet=pin_sheet(f"BAIT-{n}", table))
+                sheet=pin_sheet(f"BAIT-{n}", table), look=FOUR_PADS)
 
 
 @bait("pins nobody confirmed", "two reads that agree, no pin table in the datasheet's text and no look at its pin drawing",
@@ -149,7 +178,7 @@ def _(n, wrong):
 def _(n, wrong):
     reads = regulator()
     return part("U", f"BAIT-{n}", "buck converter", read=reads[0], second=reads[1],
-                sheet=pin_sheet(f"BAIT-{n}", [] if wrong else pins_of(reads[0])))
+                sheet=pin_sheet(f"BAIT-{n}", [] if wrong else pins_of(reads[0])), look=LEADS)
 
 
 @bait("BOM names another package", "two reads that agree with each other and clash with the BOM's package",
@@ -157,7 +186,7 @@ def _(n, wrong):
 def _(n, wrong):
     reads = regulator()
     return part("U", f"BAIT-{n}", f"buck converter, {'SOT-363' if wrong else 'TSOT-26'}", read=reads[0], second=reads[1],
-                sheet=pin_sheet(f"BAIT-{n}", pins_of(reads[0])))
+                sheet=pin_sheet(f"BAIT-{n}", pins_of(reads[0])), search=None if wrong else "TSOT-26", look=LEADS)
 
 
 @bait("read names another package", "a read whose numbers are not those of the package it names",
@@ -167,7 +196,7 @@ def _(n, wrong):
     if wrong:                                        # (six leads read; the table has SOT-89-3's pin count alone, so
         reads[0]["package"]["name"] = "SOT-89-3"     # the second read is asked too, and it agrees with the first)
     return part("U", f"BAIT-{n}", "buck converter", read=reads[0], second=reads[1], independent=True,
-                sheet=pin_sheet(f"BAIT-{n}", pins_of(reads[0])))
+                sheet=pin_sheet(f"BAIT-{n}", pins_of(reads[0])), look=LEADS)
 
 
 @bait("pads 0.15 mm off", "pads 0.15 mm wider than the second read of the same drawing", r"held, the cross-check disagrees")
@@ -176,7 +205,7 @@ def _(n, wrong):
     if wrong:
         change(reads[0], "other_json", lambda o: [p.update(w=p["w"] + 0.15) for p in o["pad_table"]["pads"]])
     return part("U", f"BAIT-{n}", "oscillator, 4 pads", read=reads[0], second=reads[1],
-                sheet=pin_sheet(f"BAIT-{n}", pins_of(reads[0])))
+                sheet=pin_sheet(f"BAIT-{n}", pins_of(reads[0])), look=FOUR_PADS)
 
 
 @bait("clockwise pads", "pads numbered clockwise: a drawing of the underside read as one from above",
@@ -186,23 +215,26 @@ def _(n, wrong):
     if wrong:
         every_pad(reads, lambda p: p.update(x=-p["x"]))
     return part("U", f"BAIT-{n}", "oscillator, 4 pads", read=reads[0], second=reads[1],
-                sheet=pin_sheet(f"BAIT-{n}", pins_of(reads[0])))
+                sheet=pin_sheet(f"BAIT-{n}", pins_of(reads[0])), look=UNDERSIDE if wrong else FOUR_PADS)
 
 
 @bait("mirrored ball map", "a ball map drawn from below read as one from above", r"ball map is mirrored")
 def _(n, wrong):
-    first, second = oscillator()                     # its body, with 6 x 4 balls for its four pads
-    balls = [{"number": f"{row}{col}", "x": round((col - 3.5) * (-0.4 if wrong else 0.4), 2), "y": round(0.6 - 0.4 * r, 2),
-              "w": 0.24, "h": 0.24} for r, row in enumerate("ABCD") for col in range(1, 7)]
-    names = [f"PORT_{chr(65 + i)}" for i in range(22)] + ["VIN", "GND"]
-    name = "BGA-24_3.2x2.5mm_Layout6x4_P0.4mm"
+    first, second = oscillator()                     # its body, with two rows of six balls for its four pads
+    balls = [{"number": f"{row}{col}", "x": round((col - 3.5) * (-0.4 if wrong else 0.4), 2), "y": round(0.2 - 0.4 * r, 2),
+              "w": 0.24, "h": 0.24} for r, row in enumerate("AB") for col in range(1, 7)]
+    names = [f"PORT_{chr(65 + i)}" for i in range(10)] + ["VIN", "GND"]
+    name = "BGA-12_3.2x2.5mm_Layout6x2_P0.4mm"
     for r in (first, second):
         r["package"]["name"] = name
         r["pins"] = [{"num": b["number"], "name": nm, "type": "io", "side": "left", "page": 1} for b, nm in zip(balls, names)]
-    change(first, "other_json", lambda o: (o.update(description=name, pin_count=24), o["pad_table"].update(pads=balls)))
+    change(first, "other_json", lambda o: (o.update(description=name, pin_count=12), o["pad_table"].update(pads=balls)))
     change(second, "pad_table_json", lambda t: t.update(pads=balls))
-    second["package"]["pin_count"] = 24
-    return part("U", f"BAIT-{n}", "ball grid part", read=first, second=second, sheet=pin_sheet(f"BAIT-{n}", pins_of(first)))
+    second["package"]["pin_count"] = 12
+    return part("U", f"BAIT-{n}", "ball grid part", read=first, second=second, sheet=pin_sheet(f"BAIT-{n}", pins_of(first)),
+                look=look("lands", 12, {side: [f"{row}{i}" for i in (range(6, 0, -1) if wrong else range(1, 7))]
+                                        for side, row in (("top", "A"), ("bottom", "B"))},
+                          pad_size=0.24, pitch=0.4, row_length=(2.0, 0.4)))
 
 
 @bait("reversed diode", "a diode whose anode sits on the pad marked as the cathode", r"the symbol puts the anode on pin 1")
@@ -212,13 +244,13 @@ def _(n, wrong):
     rename(reads, dict(zip("12", names)))
     change(reads[0], "other_json", lambda o: o.update(polarized=True))
     return part("D", f"BAIT-{n}", "power diode, SMD", read=reads[0], second=reads[1],
-                sheet=pin_sheet(f"BAIT-{n}", enumerate(names, 1)))
+                sheet=pin_sheet(f"BAIT-{n}", enumerate(names, 1)), look=TWO_PADS)
 
 
 @bait("EasyEDA conversion", "a part converted from EasyEDA that nobody checked", r"EasyEDA \w+ conversion: check pads and pins")
 def _(n, wrong):
     first, second = regulator()                      # (right: its datasheet was read, so EasyEDA's drawing is not used)
-    made = dict(read=first, second=second, sheet=pin_sheet(f"BAIT-{n}", pins_of(first)))
+    made = dict(read=first, second=second, sheet=pin_sheet(f"BAIT-{n}", pins_of(first)), look=LEADS)
     return part("U", f"BAIT-{n}", "three-pin part", easyeda=PADS, search="", **({} if wrong else made))
 
 
@@ -275,7 +307,8 @@ def _(n, wrong):
     if wrong:
         for r in reads:
             r["pins"].append({"num": "7", "name": "PG", "type": "output", "side": "right", "page": 2})
-    return part("U", f"BAIT-{n}", "buck converter", read=reads[0], second=reads[1], sheet=pin_sheet(f"BAIT-{n}", pins_of(reads[0])))
+    return part("U", f"BAIT-{n}", "buck converter", read=reads[0], second=reads[1], sheet=pin_sheet(f"BAIT-{n}", pins_of(reads[0])),
+                look=LEADS)
 
 
 # ---------------------------------------------------------------- made-up files and web answers
@@ -380,6 +413,8 @@ def write(parts, out):
                     r["check"] = {"model": "assistant", "message": SB._message(p["second"])}
                 if p["drawing"]:
                     r["pins"] = {"model": "assistant", "message": SB._message(p["drawing"])}
+                if p["look"]:
+                    r["pads"] = {"model": "assistant", "message": SB._message(p["look"])}
                 (rec / f"{R._safe(p['mpn'])}.json").write_text(json.dumps(r), encoding="utf-8")
     return out
 
@@ -401,6 +436,8 @@ def run(out, wrong=True):
     from .. import librarian as L
     from . import scoreboard as SB
     parts = parts_of(wrong)
+    if out.exists():                                   # `-o DIR` a second time: afresh, as scoreboard.run_pass
+        shutil.rmtree(out)
     write(parts, out)
     rules = RU.load({})                                # DEFAULTS, as the scoreboard's two passes
     rules["datasheet"] = dict(rules["datasheet"], handoff="off")

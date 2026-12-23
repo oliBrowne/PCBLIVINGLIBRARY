@@ -140,6 +140,56 @@ cross_check_model = ""      # "" = the model that made the first read
 - The single-read CLI (`ecadlib datasheet PDF --part`) is not cross-checked; the librarian and the eval are.
 - Workspace `cross_checks(bom)` and MCP tool `cross_checks` list agreed / disagreed / unchecked parts of a librarian plan.
 
+**Pads against the maker's drawing.** Two reads can make the same mistake, and a KiCad footprint picked by its name
+was never compared with the datasheet. So before a part is released, one more look (`ecadlib.drawing_read`) gets pictures
+of the pages that draw the land and the package, the part number and the package name, and nothing about the pads that were
+built. It copies each printed dimension with what it measures. `ecadlib.drawing_check` then compares them in code.
+
+| The drawing says | Pads built from a read | KiCad footprint picked by name |
+|---|---|---|
+| the pads are the maker's printed copper | released | released |
+| every lead lies on its pad, no land printed | released | released |
+| every lead lies on its pad, the printed land differs or could not all be read | **held** | released |
+| a lead misses its pad, or another number of pads | **held** | **held** |
+| the printed land differs, leads could not be compared | **held** | **held** when more than 0.3 mm away, or when the distance is not known; else released with a warning |
+| nothing to compare (no key, no PDF, no drawing) | **held** | released with a warning |
+
+```toml
+[datasheet]
+pad_drawing_check = "auto"  # "auto" (default) | "reads": KiCad's own footprints only when you ask | "off"
+```
+
+- It is one more request for each part it applies to, with up to 5 page pictures. It is cached, and it counts against `max_cost_usd`. A part
+  that something else already holds is not asked about. KiCad's footprints come last, after every part has been read, and
+  use what the cap has left: past it they are released with the warning. A saved look counts without a key too.
+- With a key set, a part whose footprint comes from KiCad's library therefore costs a look as well. The page, Altium, KiCad
+  and `ecadlib datasheet estimate` name these looks and their price, and buy them only after your yes; until then the part is
+  released with the warning. `ecadlib librarian` prints the price before the first look.
+- On the ecadlib page these looks have a box of their own beside the reads, and the price follows it, so you can buy only the
+  reads. With `pad_drawing_check = "reads"` the box starts empty and the command line leaves these looks out; pads built from
+  a read are still compared.
+- Pads built from a read need a drawing that is surely this part's. The part is held when a page draws two packages, when
+  the drawing does not say whose it is, when the maker's package drawing contradicts the maker's land, or when a printed
+  number of the land was too hard to read. It is also held when pads with length and width swapped would fit as well.
+- When the AI service gives no answer (busy, no credit, a refused key) or the cost cap is used up, that says nothing of
+  the part. KiCad's footprint stays as it was, with the warning; pads built from a read stay held. The next run, and the
+  next price shown, offer the look again.
+- The look also says whether every pad in the maker's land is a plain rectangle or circle. If not, or if it cannot tell, the
+  land is not taken as proof for the pads built here. The same goes for a built pad that is not plain itself, and for a
+  printed radius too large for a rounded corner. A shape the look mistakes for a plain one is not noticed.
+  A KiCad footprint picked by name is still released when every lead lies on its pad, whatever the shape of the maker's land.
+- It does not cover chip resistor and capacitor sizes, footprints from the built-in tables of standard packages, or leads
+  that go through the board.
+- The look also says in how many pieces of copper the thermal pad is drawn. A footprint whose thermal pad is in another number
+  of pieces is held, KiCad's too: nine squares with bare board between them are not one solid pad. When the look cannot
+  tell, pads built from a read wait. The size of the single squares is not compared.
+- A KiCad footprint that is released because every lead lies on its pad, though the maker prints another land, says by how
+  many millimetres its pads differ (`land_check` in `librarian_state.json`, and the part's sources tried).
+- The look also copies the pad numbers the drawings print. Pads built from a read are held when a printed number sits on
+  another pad. When the read listed its pads one by one, the part is also held if the drawing prints too few numbers to
+  check them all ("1" and "4" with two pads between them say what the two are). For a KiCad footprint picked by name the
+  printed numbers are not used.
+
 **Repeatable runs.** `[ai] temperature = "auto"` (default) sends `temperature 0` (plus a fixed `seed` on
 OpenAI-compatible endpoints) only to models known to accept it. Recent Claude models (Opus 5.x / 4.7+, Sonnet 5.x)
 and reasoning models (gpt-5 and later, o-series, `*reasoner*`) get no sampling parameters, so **a default Claude request is
@@ -321,7 +371,7 @@ this. When a BGA read names fewer than half its balls, ecadlib looks for the fil
 - A part makes 12 downloads at most for its pin-out file (product pages, document pages and files together), each of
   16 MB at most (a longer one is cut off there and refused; a product page 8 MB). The product pages leave half of them
   for the links kept from before and the search's links. A download way (`[datasheet] download`: browser headers,
-  curl_cffi, the browser) that gets past a bot check gives the file, read to 16 MB at most as ecadlib's own request
+  curl_cffi) that gets past a bot check gives the file, read to 16 MB at most as ecadlib's own request
   is. The datasheet's own link is never downloaded as a pin-out file. A short message a site serves at a file's link (a rate-limit notice, JSON, XML, a script) is never
   taken for the file; a UTF-16 text file (Excel's "Unicode Text") is read.
 - A file gives pins only when all of this holds: the table's own heading (its title, its PDF page's first lines, its
@@ -476,11 +526,15 @@ something else agrees, never on a confidence score: a second read by your assist
 A source independent of the guess is, for each kind of guess:
 
 * **Datasheet read:** the footprint must agree with the standard package the BOM or the part search (DigiKey / Mouser
-  case text for this exact MPN) names (`crosscheck`); a table entry picked by the read's own package name does not
-  count. The symbol must agree with the pin table printed in the same PDF, read from its text layer with no model
+  case text for this exact MPN) names (`crosscheck`), or with a second read of the same pages; a table entry picked by
+  the read's own package name does not count, so the second read is asked for such a part. Pads built from the maker's
+  recommended land need that land compared as well: with the numbers its drawing prints, or by the second read copying
+  the drawing (every pad, the tab and the thermal pad, and the numbers printed at them). Two agreeing reads do not count
+  when the BOM, the part search or the ordering code names another package than they took. The symbol must agree with the pin table printed in the same PDF, read from its text layer with no model
   (`ecadlib.pin_text`): every named pin on one line with its number, all in one column of one table. A table whose other
   columns number the same pins differently (SOIC and SOT-23 columns, or a variant with swapped supplies) is not an
-  agreement, because the text does not say which column is this part's. A scanned PDF never agrees.
+  agreement, because the text does not say which column is this part's; nor is a table or drawing headed only for a
+  sister part (MCP6001R for an MCP6001). A scanned PDF never agrees.
 * **KiCad symbol matched by name + an ordering suffix**, and **a family-table pinout** (SOT-23 regulators, transistors):
   the part search's case for this exact MPN must name the symbol's own land, and the datasheet's pin table must agree as
   above.

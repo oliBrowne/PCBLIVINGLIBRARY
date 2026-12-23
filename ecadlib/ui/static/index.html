@@ -394,19 +394,13 @@ details summary { cursor: pointer; color: var(--muted); }
 
   <section class="card" id="export" hidden>
     <h2><span class="stepno">3</span>Send to Altium or KiCad</h2>
-    <p class="muted small" style="margin:2px 0 0">Pick one way in: a database library (DbLib) you open in Altium Designer, plain .SchLib / .PcbLib files, managed components in an Altium 365 workspace, or a KiCad library.</p>
+    <p class="muted small" style="margin:2px 0 0">Pick one way in: a database library (DbLib) you open in Altium Designer, with its .SchLib / .PcbLib files next to it, managed components in an Altium 365 workspace, or a KiCad library.</p>
     <div class="grid3" style="margin-top:10px">
       <div class="box">
         <h3>Database library (DbLib)</h3>
         <p class="muted small">After step 2: a .DbLib, its Excel table (.xlsx, also as .csv) and the ready parts' .SchLib / .PcbLib, in altium/&lt;BOM&gt;/; held parts stay out. Open the .DbLib in Altium Designer (it needs the Access database engine). Before step 2 nothing is written: no part is built or checked yet.</p>
         <button id="dblib">Export DbLib</button>
         <div class="out" id="dblibout"></div>
-      </div>
-      <div class="box">
-        <h3>Altium library files</h3>
-        <p class="muted small">After step 2: converts the ready parts' footprints from your KiCad libraries to .PcbLib and writes generic Resistor and Capacitor .SchLib symbols; held parts stay out. These are loose files to look at or to copy from: to place the parts, use Export DbLib or Altium 365, which take the files step 2 built. Footprints you approve here get a .PcbLib automatically.</p>
-        <button id="models">Build .PcbLib / .SchLib</button>
-        <div class="out" id="modelsout"></div>
       </div>
       <div class="box">
         <h3>Altium 365 workspace</h3>
@@ -731,7 +725,7 @@ async function runJob(start, label) {
 
 function showResult(t) {
   current = t; filter = null; $("#q").value = ""; planned = null; parts = null; pfilter = ""; closePanel();
-  ["#dblibout", "#modelsout", "#planout", "#dryout", "#libout", "#liberr", "#aibox", "#approut", "#dedupeout"].forEach(s => $(s).innerHTML = ""); $("#librerun").hidden = true; $("#libtools").hidden = true;
+  ["#dblibout", "#planout", "#dryout", "#libout", "#liberr", "#aibox", "#approut", "#dedupeout"].forEach(s => $(s).innerHTML = ""); $("#librerun").hidden = true; $("#libtools").hidden = true;
   $("#dry").disabled = $("#push").disabled = true; disabledWhy(); render();
   if (t.bom && !libbusy) loadParts(true).catch(() => {});           // a plan from an earlier run: show its parts at once
 }
@@ -897,15 +891,6 @@ $("#kicadlib").addEventListener("click", e => action(e.target, $("#kicadout"), a
   kicadOut(await api("/api/export/kicad", { bom: current.bom }))));
 $("#kicadinst").addEventListener("click", e => action(e.target, $("#kicadout"), async () =>
   kicadOut(await api("/api/export/kicad", { bom: current.bom, install: true }))));
-$("#models").addEventListener("click", e => action(e.target, $("#modelsout"), async () => {
-  const r = await api("/api/altium/models", { bom: current.bom });
-  await loadInfo();
-  return `${esc(r.footprints.length)} footprint(s) as .PcbLib${r.footprints.length ? ": " + esc(r.footprints.join(", ")) : ""}. Symbols: ${esc(r.symbols.join(", ") || "none")}.` +
-    (r.skipped.length ? `<div class="muted">Not converted: ${esc(r.skipped.join("; "))}</div>` : "") +
-    ((r.notes || []).length ? `<div class="muted">Check: ${esc(r.notes.join("; "))}</div>` : "") +
-    `<div class="muted">Files are in the <span class="mono">altium_models</span> folder of the workspace.</div>` +
-    (r.footprints.length ? `<div class="next s-info"><span>${esc(r.next)}</span></div>` : `<div class="next s-warn"><span>No footprint was converted: no ready part of this BOM uses one from your KiCad libraries. Export DbLib writes the ready parts with the files step 2 built.</span></div>`);
-}));
 let planned = null;
 $("#plan").addEventListener("click", e => action(e.target, $("#planout"), async () => {
   planned = await api("/api/altium365/plan", { bom: current.bom });
@@ -1016,7 +1001,7 @@ async function librarian(refresh) {
         `${secs(j)}. Online look-ups take about a second each; the rest of the page keeps working.` });
     if (current && current.bom === bom) { await showLibrarian(j.result); showAi(j.result.ai); }
     toast(`Library filled: ${counts({ ready: j.result.ready, held: j.result.held, waiting: j.result.awaiting_approval })}.` +
-      (j.result.ai ? " Some parts need an AI datasheet read: see its cost below." : ""));
+      (j.result.ai && j.result.ai.parts ? " Some parts need an AI datasheet read: see its cost below." : ""));
   } catch (e) {
     if (e.cancelled) toast("Stopped. The library plan was not changed; Fill missing parts starts again from the top, reusing what was downloaded.");
     else banner($("#liberr"), e.message);
@@ -1035,11 +1020,18 @@ function showAi(q, cost) {
   if (cost) { aiq = null; box.innerHTML = `<div class="next s-ok" role="status"><span><b>AI step done.</b> ${esc(cost.text)}</span></div>`; return; }
   aiq = q || null;
   if (!q) { box.innerHTML = ""; return; }
-  const go = q.key_set
+  const o = q.offer;                     // the looks at KiCad's own footprints: a choice of their own, the price follows it
+  const box2 = o ? `<label class="small" id="ailooksrow"><input type="checkbox" id="ailooks"${o.on ? " checked" : ""}> ${esc(o.text)}</label>` : "";
+  const go = !q.parts ? "" : q.key_set
     ? `<button class="small" id="aigo">${q.price_known ? `Read with AI (about ${esc(usdOr(q.usd))})` : "Read with AI (price unknown)"}</button>` : "";
-  box.innerHTML = `<div class="next ${q.over_limit || !q.key_set ? "s-warn" : "s-info"}" role="status"><span><b>AI step, not started:</b> ${esc(q.text)}` +
-    ` Nothing is sent until you click.</span>${go}<button class="small" id="aino">Not now</button></div>`;
+  box.innerHTML = `<div class="next ${q.over_limit || !q.key_set ? "s-warn" : "s-info"}" role="status"><span>${q.parts ? `<b>AI step, not started:</b> ${esc(q.text)} Nothing is sent until you click.` : "No part needs a datasheet read."}${box2 ? "<br>" + box2 : ""}</span>${go}<button class="small" id="aino">Not now</button></div>`;
 }
+document.addEventListener("change", e => {
+  if (e.target.id !== "ailooks" || !aiq || !aiq.offer) return;
+  const { other, ...o } = aiq.offer, { offer, ...was } = aiq;
+  showAi({ ...other, offer: { ...o, on: !o.on, other: was } });
+  $("#ailooks").focus();
+});
 function aiConfirm(q, what) {
   if (!q.over_limit) return true;
   return confirm(q.price_known
@@ -1054,7 +1046,7 @@ document.addEventListener("click", async e => {
   libbusy = true; $("#librun").disabled = $("#librerun").disabled = true; banner($("#liberr"), ""); $("#aibox").innerHTML = "";
   $("#libbusy").hidden = false; $("#liblines").innerHTML = ""; $("#libbar").style.width = "4%";
   try {
-    const { job } = await api("/api/ai/read", { bom, approved_usd: q.approve_usd, over_limit_ok: q.over_limit, price_unknown_ok: !q.price_known });
+    const { job } = await api("/api/ai/read", { bom, approved_usd: q.approve_usd, over_limit_ok: q.over_limit, price_unknown_ok: !q.price_known, looks: q.offer ? q.offer.on : null });
     const j = await pollJob(job, { text: $("#libbusytext"), bar: $("#libbar"), lines: $("#liblines"), stop: $("#libstop"),
       label: j => `Reading datasheets with ${q.model}${j.total ? `: ${Math.min(j.done + 1, j.total)} of ${j.total}` : ""}${secs(j)}` });
     if (current && current.bom === bom) { await showLibrarian(j.result); showAi(null, j.result.ai_cost); }

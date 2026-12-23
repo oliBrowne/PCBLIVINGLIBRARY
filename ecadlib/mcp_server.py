@@ -237,10 +237,6 @@ TOOLS = [
                      "properties": {"bom": {"type": "string"}, "part": {"type": "string", "description": "only this part"},
                                     "status": {"type": "string", "description": "only parts with this status (ready, held, "
                                                                                  "awaiting_approval)"}}}},
-    {"name": "build_altium_models",
-     "description": "Write Altium .PcbLib files for a BOM's footprints found in the KiCad libraries, plus generic "
-                    "Resistor/Capacitor .SchLib symbols, into altium_models/.",
-     "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}}}},
     {"name": "altium365_plan",
      "description": "Plan an Altium 365 release for a BOM: one managed component per part of the librarian's plan, "
                     "ready when it passed the release check. Sends nothing. Long plans come in pages (offset / limit).",
@@ -379,6 +375,8 @@ TOOLS = [
                     "it to the user before ai_read. With no key, or to pay nothing, use assistant_reads instead.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},
+                                    "looks": {"type": "boolean", "description": "also compare KiCad's own footprints with the maker's "
+                                              "drawing (paid; default: the user's setting)"},
                                     "parts": {"type": "array", "items": {"type": "string"}, "description": "only these parts"}}}},
     {"name": "ai_read",
      "description": "Read the datasheets ai_quote priced, after the user agreed to that cost: builds the parts, marks them "
@@ -388,6 +386,8 @@ TOOLS = [
                     "user's own cap the call asks them on the ecadlib page. May come back as a job.",
      "inputSchema": {"type": "object", "required": ["bom", "approved_usd"],
                      "properties": {"bom": {"type": "string"},
+                                    "looks": {"type": "boolean", "description": "also compare KiCad's own footprints with the maker's "
+                                              "drawing (paid; default: the user's setting), as in the quote"},
                                     "approved_usd": {"type": "number", "description": "USD the user approved"},
                                     "over_limit_ok": {"type": "boolean", "description": "the user agreed to go over their limit"},
                                     "price_unknown_ok": {"type": "boolean",
@@ -957,14 +957,15 @@ def call_tool(ws, name, args, progress=None):
             r.pop("log", None)
             return _slim_review(r)
         if name == "ai_quote":
-            q = ws.ai_quote(args["bom"], args.get("parts") or None) or {
+            q = ws.ai_quote(args["bom"], args.get("parts") or None, args["looks"] if isinstance(args.get("looks"), bool) else None) or {
                 "parts": 0, "text": "no part of this plan needs a datasheet read"}
             if q.get("parts"):
                 q["free"] = "assistant_reads: you read these datasheets yourself, nothing billed"
             return q
         if name == "ai_read":
             r = ws.ai_read(args["bom"], args["approved_usd"], args.get("over_limit_ok") is True,
-                           args.get("price_unknown_ok") is True, args.get("parts") or None, progress)
+                           args.get("price_unknown_ok") is True, args.get("parts") or None, progress,
+                           args["looks"] if isinstance(args.get("looks"), bool) else None)
             r.pop("log", None)
             return r
         if name == "assistant_reads":
@@ -1045,8 +1046,6 @@ def call_tool(ws, name, args, progress=None):
             want = {k: str(args[k]).strip().lower() for k in ("part", "status") if args.get(k)}
             r["parts"] = [p for p in r["parts"] if all(str(p[k]).lower() == v for k, v in want.items())]
             return r
-        if name == "build_altium_models":
-            return ws.build_altium_models(args["bom"])
         if name == "altium365_plan":
             r = ws.altium365_plan(args["bom"])
             r["items"] = [{k: i[k] for k in ("name", "folder", "status", "symbol", "footprint")} for i in r["items"]]

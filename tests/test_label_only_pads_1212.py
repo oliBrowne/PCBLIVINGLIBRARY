@@ -32,7 +32,7 @@ def test_custom_read_with_the_same_pads_settles_a_gullwing_word():
     c = read(spec("custom"), spec("gullwing"))
     assert c["status"] == "agreed", c
     assert "pads" in c["agreed"], c
-    assert any("a word only" in t for t in c.get("tie_breaks", [])), c
+    assert any("a word only" in t for t in c.get("notes", []) + c.get("tie_breaks", [])), c
 
 
 def test_a_second_read_with_no_pads_still_holds():

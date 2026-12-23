@@ -10,7 +10,7 @@ Start here:
 
 Every other command:
     ecadlib rules     check|show                  validate the rules file / print the defaults
-    ecadlib style     learn|show|direct|check|apply|export-dataset   learn your house style from your library + your direction
+    ecadlib style     learn|show|direct|check|apply   learn your house style from your library + your direction
     ecadlib ui        --lib <kicad libs>          local web UI in your browser
     ecadlib mcp       --lib <kicad libs>          MCP server for Claude, Codex, Grok and other agents (stdio, or --http)
     ecadlib triage    BOM --lib ... -o out/x      BOM triage report (.md + .csv)

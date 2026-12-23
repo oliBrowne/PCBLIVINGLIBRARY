@@ -81,6 +81,7 @@ DEFAULTS = {
                   "zoom_drawings": False,               # also send sharper close-ups of the drawing pages (A/B test first)
                   # ecadlib.crosscheck: a second source (standard table / a second read) before a footprint is accepted
                   "cross_check": "auto", "cross_check_model": "", "pin_drawing_check": "auto",
+                  "pad_drawing_check": "auto",
                   # your assistant's own two reads agree (MCP, no key): release the part, flagged as not checked by a
                   # person (Oliver 2026-12-12), or hold it for your look as before
                   "agreeing_reads": "release",
@@ -97,8 +98,8 @@ DEFAULTS = {
                   # gives its own; always
                   "standard_land": "auto",
                   # ecadlib.pdf_fetch: a PDF link the maker's site refuses to ecadlib's own request. "auto": a browser's
-                  # headers, then a Chrome TLS fingerprint, then a headless Edge / Chrome (all
-                  # installed with ecadlib); "plain": ecadlib's own request only; or a list of those ways
+                  # headers, then a Chrome TLS fingerprint (both installed with ecadlib); "plain": ecadlib's own request
+                  # only; or a list of those ways
                   "download": "auto",
                   # ecadlib.ds_search: no link, part source or folder file gave a PDF: ask Claude's web search for the
                   # maker's (else a distributor's) PDF; billed to the person's own key (about $0.03 a part on Haiku), counted in
@@ -309,7 +310,7 @@ def load(path=None, start="."):
         except MG.SchemaTooNew as e:
             raise RulesError(str(e)) from None
     validate(raw, where)
-    raw = _drop_publishing(raw, where)          # removed 2026-12-15: ignored, with a note
+    raw = _drop_browser_way(_drop_publishing(raw, where), where)     # removed: ignored, with a note
     out = merge(DEFAULTS, {k: v for k, v in raw.items() if not k.startswith("_")})
     if not isinstance(path, dict) and not raw.get("ai") and page_says_no_ai():
         out["ai"]["paid_reads"] = False
@@ -355,6 +356,7 @@ PUBLISHING_KEYS = {("agent", k) for k in ("github_repo", "github_token_env", "gi
 PUBLISHING_SECTIONS = {"notify"}
 REMOVED_KEYS |= PUBLISHING_KEYS
 REMOVED_SECTIONS |= PUBLISHING_SECTIONS
+REMOVED_WAY = "browser"                               # of [datasheet] download: _drop_browser_way
 _NOTED = set()
 
 
@@ -373,6 +375,26 @@ def _drop_publishing(raw, where):
     if ag:
         out["agent"] = {k: v for k, v in ag.items() if ("agent", k) not in PUBLISHING_KEYS}
     return out
+
+
+def _drop_browser_way(raw, where):
+    """raw without the "browser" way in [datasheet] download (without_browser_way)."""
+    dl = raw["datasheet"].get("download") if isinstance(raw.get("datasheet"), dict) else None
+    if not isinstance(dl, list) or REMOVED_WAY not in dl:
+        return raw
+    return {**raw, "datasheet": {**raw["datasheet"], "download": without_browser_way(dl, f"{where}: datasheet.download")}}
+
+
+def without_browser_way(ways, where):
+    """A list of download ways without "browser" (the remote-controlled Edge / Chrome, cut on 2026-12-22: 167 MB of the
+    install for one or two datasheets in a hundred); a list that named nothing else is "auto". Says so once per place."""
+    if REMOVED_WAY not in ways:
+        return ways
+    if (where, REMOVED_WAY) not in _NOTED:
+        _NOTED.add((where, REMOVED_WAY))
+        print(f"note: {where}: \"{REMOVED_WAY}\" ignored: ecadlib no longer drives a browser to download a datasheet "
+              "(you can delete the word)", file=sys.stderr)
+    return [w for w in ways if w != REMOVED_WAY] or "auto"
 
 
 def _check_param_names(where, names):
@@ -500,7 +522,8 @@ def validate(raw, where="ecadlib.toml"):
     if "download" in ds:
         from . import pdf_fetch as _PF
         dl = ds["download"]
-        ok = dl in ("auto", "plain") if isinstance(dl, str) else isinstance(dl, list) and all(w in _PF.TIERS for w in dl)
+        ok = dl in ("auto", "plain") if isinstance(dl, str) else (isinstance(dl, list)
+                                                                 and all(w in (*_PF.TIERS, REMOVED_WAY) for w in dl))
         if not ok:
             _err(where, "datasheet.download", f"= {dl!r}: must be \"auto\" (every way, in order), \"plain\" (ecadlib's own "
                                               f"request only) or a list of {', '.join(_PF.TIERS)}")
@@ -512,6 +535,9 @@ def validate(raw, where="ecadlib.toml"):
                                          "you are watching the run) or off")
     if "pin_drawing_check" in ds and ds["pin_drawing_check"] not in ("auto", "off"):
         _err(where, "datasheet.pin_drawing_check", f"= {ds['pin_drawing_check']!r}: must be auto or off")
+    if "pad_drawing_check" in ds and ds["pad_drawing_check"] not in ("auto", "reads", "off"):
+        _err(where, "datasheet.pad_drawing_check", f"= {ds['pad_drawing_check']!r}: must be auto, reads (only pads built from a "
+                                                   "read, KiCad's footprints when you ask) or off")
     if "agreeing_reads" in ds and ds["agreeing_reads"] not in ("release", "hold"):
         _err(where, "datasheet.agreeing_reads", f"= {ds['agreeing_reads']!r}: must be release (two agreeing reads by "
                                                 "your assistant release the part, flagged) or hold (wait for your look)")
@@ -1060,6 +1086,7 @@ HELP = {
     "datasheet.web_search_max_uses": "most searches per part (default 3; 0 = none)",
     "datasheet.cross_check_model": "model for the second read (\"\" = the model whose answer is checked; endpoint:model works)",
     "datasheet.agreeing_reads": "release | hold: a part your assistant read twice with the same answer is released, flagged as not checked by a person (release, the default), or waits for your look (hold)",
+    "datasheet.pad_drawing_check": "auto | reads (KiCad's own footprints only when you ask for it, or an assistant does within a cap you set yourself) | off: before a part is released, its finished pads are compared in code with the numbers a separate look copies from the maker's land and package drawings (ecadlib.drawing_check)",
     "datasheet.pin_drawing_check": "auto | off: a symbol whose pinout the PDF only draws is read again from pictures of the drawing and checked in code (ecadlib.pin_drawing)",
     "ai.temperature": "auto: temperature 0 (+ seed) where the model takes one; Claude 4.7+/5.x reject it and get nothing | "
                       "off | a number 0-2",

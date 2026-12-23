@@ -34,7 +34,7 @@ PCBLIVINGLIBRARY/
 │   ├── altium_menu.py        # the ecadlib menu inside Altium (kicad_menu.py: the KiCad plugin)
 │   ├── kicad_export.py       # plan -> .kicad_sym + .pretty + .3dshapes + lib tables
 │   ├── change_gate.py        # change control for released parts
-│   ├── providers.py          # part sources: EasyEDA, JLCPCB search, DigiKey/Mouser/Nexar (SnapMagic/SamacSys stubs)
+│   ├── providers.py          # part sources: EasyEDA, JLCPCB / LCSC search, DigiKey/Mouser/Nexar
 │   ├── mcp_server.py         # MCP server (stdio; mcp_http.py for HTTP)
 │   ├── ui/                   # local web UI, one static page and a stdlib server
 │   ├── eval/                 # accuracy set, scorer, replay gate and golden snapshots
@@ -288,8 +288,6 @@ for each of 6 footprints:  python3 -m ecadlib.footprint_gen compare out/footprin
       https://gitlab.com/kicad/libraries/kicad-footprints/-/raw/master/<Lib>.pretty/<fp>.kicad_mod   > out/footprints/compare_vs_kicad_official.txt
 python3 -m tests.test_offline                               # 11/11 ok (incl. Altium 365 plan/push, Nexar schema, PcbLib/SchLib writer)
 python3 -m ecadlib.bom_triage examples/sample_bom.csv --lib examples/kicad_lib --lib out/footprints -o out/triage_sample_bom
-python3 -m ecadlib.bom_triage examples/sample_bom.csv --lib examples/kicad_lib --lib out/footprints \
-        --providers digikey,mouser,nexar,snapmagic,samacsys -o out/triage_sample_bom_stub_providers_only
 export SOURCE_DATE_EPOCH=1791936000                         # reproducible PcbLib dates
 python3 -m ecadlib.altium_lib pcblib ecadlib/package_specs/*.json -o out/altium_models/PcbLib
 python3 -m ecadlib.altium_lib schlib examples/symbols/*.json -o out/altium_models/SchLib

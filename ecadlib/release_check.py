@@ -61,7 +61,11 @@ UNFIXABLE = ("files",)                         # rules --allow cannot override
 def chip_size_problem(item):
     """R-BF-1: the built chip land's size vs the size the MPN encodes (stdparts.mpn_size) -> a message, or None.
     The land is the one the footprint source names (standard / kicad / local: ...R_0402_1005Metric); a land read from
-    the part's own datasheet or EasyEDA page has no size in its name and is not compared."""
+    the part's own datasheet or EasyEDA page has no size in its name and is not compared, but for a fuse's land read
+    from its datasheet with the generic two-pin symbol in place of a pin list (librarian.two_pad_symbol): nothing but
+    the read and the PDF's own printed land numbers stands behind it, so a size or a leaded mount its part number
+    encodes holds it, as it cannot be compared (review 2026-12-07: 0468003.NR, a 1206, and MF-R300, a radial PTC,
+    were released on a read's land of another size or mount)."""
     from . import stdparts as SP
     par = {p.get("name"): p.get("value", "") for p in item.get("parameters") or [] if isinstance(p, dict)}
     mpn = str(par.get("Manufacturer Part Number") or "")
@@ -69,7 +73,15 @@ def chip_size_problem(item):
     tht = not size and SP.mpn_mount(mpn, str(par.get("Manufacturer") or ""))   # not used: round 2 of the 2026-11-23
     if not size and not tht:                                                    # review)
         return None
-    src = str((item.get("source") or {}).get("footprint") or "")
+    src, sym = (str((item.get("source") or {}).get(k) or "") for k in ("footprint", "symbol"))
+    if src.split(":")[0] == "datasheet" and sym in ("standard:Fuse", "standard:Polyfuse"):
+        if tht:
+            return (f"mount: MPN {mpn} is a through-hole (leaded) part but its footprint was built from the datasheet read "
+                    f"as two SMD pads (with the generic {sym.split(':')[-1]} symbol): the read and the part number "
+                    "disagree; check the datasheet and the BOM line")
+        return (f"chip size: MPN {mpn} is a {size} {kind or 'part'} but its footprint was built from the datasheet read "
+                f"(with the generic {sym.split(':')[-1]} symbol), which names no size to compare it with: check the land "
+                f"against a {size} before releasing the part")
     if src.split(":")[0] in ("datasheet", "easyeda"):   # the part's own land: a URL / an LCSC number, no size
         return None
     fp = item.get("footprint") or {}
@@ -316,10 +328,22 @@ def _pcblib_minimal(fp, pin_names=None, courtyard=AL.MECH15, pin1=None):
 def _has_pin1(nums, pin1=None):
     """A pad named as pin 1 by the rules ([footprint] pin1), or, with the default names, a connector's first lettered
     contact (C1 of a SIM socket: footprint_adv.pin_one)."""
-    from .footprint_adv import pin_one
+    from .footprint_adv import no_pin_one_needed, pin_one
     if set(pin1 or ("1", "A1")) & set(nums):
         return True
-    return list(pin1 or ("1", "A1")) == ["1", "A1"] and pin_one(nums) is not None
+    return list(pin1 or ("1", "A1")) == ["1", "A1"] and (pin_one(nums) is not None or no_pin_one_needed(nums))
+
+
+def _named_contacts(nums, pin_names):
+    """A connector from KiCad's own library whose contacts are named, not numbered (a 3.5 mm jack's T, TN, S; a 6-pin USB-C's
+    A5, A9, A12, B5 ...): it has no pad 1 to find, and the symbol's pins are the same names, pad for pad. The pins rule above
+    already holds a symbol and a footprint that do not match, so only an exact match with at least one lettered name passes
+    here. A footprint with a numbered pad (a part whose pin 1 is missing, EP beside 2, 3, 4) and a pad the symbol lacks
+    still hold."""
+    from .footprint_adv import MOUNT
+    pads = {str(n) for n in nums if n and not MOUNT.fullmatch(str(n))}
+    pins = {str(n) for n in (pin_names or {}) if n and not MOUNT.fullmatch(str(n))}
+    return bool(pads) and pads == pins and not any(n.isdigit() for n in pads)
 
 
 EMPTY_VALUE = re.compile(r"~|-+|\?+|n/?a|none|null|tbd|tba|tbc", re.I)
@@ -358,7 +382,8 @@ DOUBTS = (("symbol", "kicad:", re.compile(r"symbol (\S+) matched by .*check")),
           ("symbol", "standard:", re.compile(r"symbol pinout (\S+) from the .+ family table")),
           # librarian.package_unconfirmed: the land the BOM named, built with nothing else to confirm it (its source
           # whole, so the note goes once a person picks another footprint)
-          ("footprint", "", re.compile(r"package: only this BOM says which package .+? has \(its .+; land built: (\S+)\) ")))
+          ("footprint", "", re.compile(r"package: only this BOM says which package .+? has \(its .+; land built: (.+?)\) and ")),
+          ("footprint", "", re.compile(r"package: the part search's listing of .+? says .+, which is not the land built \((.+?)\): compare")))
 
 
 def _doubt(note):
@@ -582,6 +607,9 @@ def _check_item(item, base=".", rules=None):
         add("verify", away)
     syms = fps = None
     pin_names = {}
+    lc = (item.get("librarian") or {}).get("land_check") or {}
+    if isinstance(lc, dict) and lc.get("result") == "not compared":   # kicad_land_check: said, not a hold
+        warns.append(str(lc.get("why")))
     for kind, f, reader in (("symbol", sym_f, AL.read_schlib), ("footprint", fp_f, AL.read_pcblib)):
         lib_review = [str(r) for r in (item.get("librarian") or {}).get("review") or []]
         pads_why = [r for r in lib_review if r.startswith("datasheet pad table: ")]
@@ -718,7 +746,8 @@ def _check_item(item, base=".", rules=None):
         for lvl, rule, msg in issues:
             if numbering and rule == "pin1" and NUMBERING_WARN.search(msg):
                 continue                       # said by the hold above
-            if rule == "pin1" and msg == "no pad numbered 1" and (pinless or _has_pin1(nums, pin1)):
+            if rule == "pin1" and msg == "no pad numbered 1" and (pinless or _has_pin1(nums, pin1) or (
+                    kicad_lib and _named_contacts(nums, pin_names))):
                 continue                       # A1 counts as pin 1 (connectors, BGAs)
             if rule == "copper" and "overlap" in msg and _same_net(msg, pin_names):
                 warns.append(f"{lvl} {rule}: {msg} (same pin name '{pin_names[OVERLAP.search(msg).group(1)]}': stacked on purpose)")
@@ -728,7 +757,10 @@ def _check_item(item, base=".", rules=None):
             (add("footprint", f"{rule}: {msg}") if hard else warns.append(f"{lvl} {rule}: {msg}"))
         if kmod and text is not None:          # the rule book (footprint_rules): naming, layers, type, pin map ...
             try:
-                book = FR.check(text, filename=kmod.name, symbol_pins=pin_names if syms else None, geometry=False)
+                # the part's copy of a library land carries the part's name: the land's own name says its convention
+                ref = src.split(":", 1)[1] if src.startswith(("kicad:", "standard:")) else None
+                book = FR.check(text, filename=kmod.name, symbol_pins=pin_names if syms else None, geometry=False, land=ref,
+                                device=FR.polar_device(item.get("description"), item.get("folder")))
             except Exception as e:             # a rule-book crash must not hide the other rules, nor pass the part
                 book = []
                 add("files", unchecked(f"the footprint rule book ({kmod.name})", e))
@@ -737,7 +769,8 @@ def _check_item(item, base=".", rules=None):
                     continue                   # the pins rule above already compares the Altium symbol and footprint
                 if fps and msg.startswith("in the Altium export"):
                     continue                   # the PcbLib itself is checked below
-                hard = lvl == "error" and (rule == "pinmap" or (not kicad_lib and rule in FR.RELEASE_HOLDS))
+                hard = lvl == "error" and (rule == "pinmap" or (not kicad_lib and rule in FR.RELEASE_HOLDS) or
+                                           (msg.startswith(FR.UNMARKED) and not src.startswith("local:")))
                 (add("footprint", f"{rule}: {msg}") if hard else warns.append(f"{lvl} {rule}: {msg}"))
     if not kmod and fps:
         mf, mw = _pcblib_minimal(fps[0], pin_names, RU.layer_id(rules["layers"]["courtyard"]), pin1)

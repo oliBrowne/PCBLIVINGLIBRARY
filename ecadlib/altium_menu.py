@@ -1270,7 +1270,7 @@ def _part_result(cfg, ws, bom, rel, mpn, progress, ai=None, ai_cost=None):
         res["big"] = "Not found" if res.get("reason") in ("not_found", "not_searched", "description") else "Not published"
     if res["status"] == "held":
         offer_release(res, it, rel, mpn)
-    if res["status"] == "held" and ai and nm in ai["names"]:
+    if ai and nm in ai["names"] and (res["status"] == "held" or nm in ai.get("looks", ()) and res["status"] != "error"):
         q = ws.ai_quote(rel, parts=[nm]) if ai["parts"] > 1 else ai      # the menu's list may hold other parts too
         if q:
             offer_ai(res, q, rel, mpn, nm)
