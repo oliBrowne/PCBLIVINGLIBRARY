@@ -441,6 +441,20 @@ a minor release may change command-line options and file formats.
 - The pinout drawing check reads chips with a numbered pad in the middle (LT3652, LTC4060, LT8610): the leads are
   compared as before, and the pad only passes when the page itself says in words which net it is.
 
+- A KiCad symbol matched by its name and a suffix no longer brings its sister part's footprint: when the datasheet's
+  ordering table lists the two part numbers with different outline numbers or drawing codes, the part is held and the line
+  names both (NXP PCA9306DP is SOT505-1, PCA9306DP1 is SOT505-2, 0.9 mm narrower; the part search calls both "8-TSSOP", so
+  PCA9306DP1,125 was released on the wrong one). A suffix that the table gives no other package holds nothing.
+- Two agreeing reads by your assistant now also release a part whose read left a number blank that its footprint does not
+  use, because a checked KiCad land is built in place of the read's pads (GBU4A, KBU4A). That already held for any other
+  second source. Both reads must have given the sizes the land was picked by (body, pitch, pin count, exposed pad), and
+  the release goes when the read's own pads are built after all.
+- A held datasheet read now says what to check: the package, the pads or the pin names, and why nothing separate confirmed
+  them ("the pads: the drawing could not be read in full (lead span)", "the pin names: ... the pinout drawing has not been
+  read yet"). Before, the line only said to compare the read with the PDF. It changes no release and asks no model.
+- A power package whose metal tab one read counts as a pin and the other does not (4 or 3 pins in SOT-223), or that the
+  drawing calls "mb", is built on the land that numbers the tab as the drawing does, and that difference alone no longer
+  asks a person to confirm the datasheet is this part's (LM317DCYR, BUK9Y4R4-40E). The tab's name still has to agree.
 - Pads built from the maker's recommended land are released only when something compared that land: the drawing's
   printed numbers, or the second read, which is now asked to copy the land drawing too. Before, two reads that agreed
   on the package released it, so a pad centre read at twice its value could go out (code audit of 2026-12-21).
@@ -461,20 +475,6 @@ a minor release may change command-line options and file formats.
   taken as missing. Both now try again.
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
   (the file with its key was gone before the old server was). The key now stays in place through the move.
-- A KiCad symbol matched by its name and a suffix no longer brings its sister part's footprint: when the datasheet's
-  ordering table lists the two part numbers with different outline numbers or drawing codes, the part is held and the line
-  names both (NXP PCA9306DP is SOT505-1, PCA9306DP1 is SOT505-2, 0.9 mm narrower; the part search calls both "8-TSSOP", so
-  PCA9306DP1,125 was released on the wrong one). A suffix that the table gives no other package holds nothing.
-- Two agreeing reads by your assistant now also release a part whose read left a number blank that its footprint does not
-  use, because a checked KiCad land is built in place of the read's pads (GBU4A, KBU4A). That already held for any other
-  second source. Both reads must have given the sizes the land was picked by (body, pitch, pin count, exposed pad), and
-  the release goes when the read's own pads are built after all.
-- A held datasheet read now says what to check: the package, the pads or the pin names, and why nothing separate confirmed
-  them ("the pads: the drawing could not be read in full (lead span)", "the pin names: ... the pinout drawing has not been
-  read yet"). Before, the line only said to compare the read with the PDF. It changes no release and asks no model.
-- A power package whose metal tab one read counts as a pin and the other does not (4 or 3 pins in SOT-223), or that the
-  drawing calls "mb", is built on the land that numbers the tab as the drawing does, and that difference alone no longer
-  asks a person to confirm the datasheet is this part's (LM317DCYR, BUK9Y4R4-40E). The tab's name still has to agree.
 
 ## [0.4.2] - 2026-12-21
 
