@@ -94,8 +94,31 @@ a minor release may change command-line options and file formats.
   - A read whose pads were the only open question is released when the drawing says it is this part's and gives exactly
     those pads.
   - It costs one more AI look for each such part. `pad_drawing_check = "off"` under `[datasheet]` turns it off.
-  - Not covered: footprints from the built-in tables of standard packages, leads that go through the board, and which
-    pin is on which pad.
+  - The look also says whether every pad of the maker's land is a plain rectangle or circle. A land with a cut-out, a notch
+    or a cut corner is not taken as proof for plain pads of the same size.
+  - The look also copies the pad numbers the drawings print. Pads built from a read wait when a printed number sits on
+    another pad, and pads a read listed one by one also wait when the drawing prints too few numbers to check them.
+  - Two rows of pads that stand shifted along each other are no longer proved by the leads alone: each row was only
+    compared about its own middle. Where a row lacks a pin, only the maker's land drawing proves
+    the pads: no printed number says which place is empty.
+  - A thermal pad the maker draws in several pieces of copper is not one solid pad: a part whose footprint has another
+    number of pieces is held, KiCad's footprints too. The nine squares of KiCad's own ESP32 modules count as one pad now.
+  - The looks at KiCad's own footprints can be left out: a box beside the price on the ecadlib page, `looks` over MCP, and
+    `pad_drawing_check = "reads"` as the default for every run. Those parts stay ready with the note that nothing was compared.
+  - When the AI service gives no answer, or the cost cap is used up, a KiCad part stays ready with its warning and the look
+    is offered again. A module's edge terminals may have a longer pad than a lead's, so good KiCad pads are no longer held.
+  - A read you approve in the app, or send with `ecadlib datasheet batch`, needs the drawing as well. Such a part now also
+    gets the checks a normal run ends with (a package only the BOM names, clashes with the BOM line, KiCad's symbol
+    against the pin table); until now it was released without them. A plan made by an older version is held until you
+    run the BOM again; the paid read is kept.
+  - With an AI key set, a part whose footprint comes from KiCad's library is no longer free: one paid look compares it
+    with the maker's drawing. The page, Altium, KiCad and `ecadlib datasheet estimate` show the price of these looks
+    first and buy them only after your yes; `ecadlib librarian` prints it before the first look and keeps to the cost cap.
+    They come after the parts to read, with what the cap has left. Without a key such parts are released as before,
+    with the warning.
+  - `ecadlib eval run` records the look and replays it. A recording made before has none, so its parts built from a read
+    are held in a replay with their PDF on hand; `pad_drawing_check = "off"` scores them as before.
+  - Not covered: footprints from the built-in tables of standard packages, and leads that go through the board.
 
 ### Removed
 

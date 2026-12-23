@@ -231,7 +231,10 @@ def _servers(d):
 def test_browser_main_flows():
     node, mods, exe = _browser()
     with tempfile.TemporaryDirectory() as d, _servers(d) as urls:
-        cfg = {**urls, "bom": str(ROOT / "examples" / "sample_bom.csv"), "executable": exe,
+        from ecadlib import ai_cost as AC
+        est = {"rows": [{"part": "A", "model": "claude-opus-5-5", "input_tokens": 30000}], "usd": .3, "usd_max": .9, "looks": ["K1", "K2"]}
+        cfg = {**urls, "quote": AC.quote(est, {}, offer=True),
+               "quote_only": AC.quote(dict(est, rows=[]), {"datasheet": {"pad_drawing_check": "reads"}}, offer=True), "bom": str(ROOT / "examples" / "sample_bom.csv"), "executable": exe,
                "shots": os.environ.get("ECADLIB_UI_SHOTS")}
         p = subprocess.run([node, str(ROOT / "tests" / "ui_browser.js"), json.dumps(cfg)], capture_output=True, text=True, cwd=d,
                            env={**os.environ, "NODE_PATH": mods}, timeout=900)

@@ -189,7 +189,7 @@ def test_librarian_run_never_pays_without_a_yes():
         r = _call(ws, "ai_read", {"bom": "b.csv"})["result"]
         assert r["isError"] and "approved_usd" in r["content"][0]["text"], r
         got = {}
-        ws.ai_read = lambda bom, approved, over, unknown, parts, progress: got.update(usd=approved) or {"ready": 1}
+        ws.ai_read = lambda bom, approved, over, unknown, parts, progress, looks: got.update(usd=approved) or {"ready": 1}
         assert not _call(ws, "ai_read", {"bom": "b.csv", "approved_usd": "0.42"})["result"]["isError"]
         assert got == {"usd": 0.42}, got
         style = {}
