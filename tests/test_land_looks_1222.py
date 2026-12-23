@@ -4,12 +4,13 @@ import json
 
 from ecadlib import ai_cost as AC, datasheet as D, kicad_land_check as KL, librarian as L, pin_text as PT
 from tests import test_datasheet_batch as TB, test_librarian as TL, test_review1206_release as RR
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, no_scan
 
 NOTHING = {"status": "none", "why": ["the pages show neither the maker's land nor the package's leads"]}
 
 
 @lite
+@no_scan
 def test_a_read_approved_in_the_app_or_sent_as_a_batch_needs_the_drawing_too(tmp_path, monkeypatch):
     """fill_plan builds what a person approved the cost of; until this test it released pads no drawing was asked about."""
     monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: {"status": "agreed", "pins": 5, "page": 3, "where": "pin table"})
@@ -49,6 +50,7 @@ def _filled(d, monkeypatch, change=None, line=ODD, listed=False):
 
 
 @lite
+@no_scan
 def test_an_approved_read_does_not_skip_the_checks_a_run_ends_with(tmp_path, monkeypatch):
     it, st = _filled(tmp_path / "a", monkeypatch)
     assert it["status"] == "held" and "only this BOM says" in it["hold_reasons"][0], it["hold_reasons"]
@@ -67,6 +69,7 @@ def test_an_approved_read_does_not_skip_the_checks_a_run_ends_with(tmp_path, mon
 
 
 @lite
+@no_scan
 def test_a_kicad_footprint_whose_symbol_an_approved_read_gives_is_looked_up(tmp_path, monkeypatch):
     monkeypatch.setattr(L.Run, "maker_drawings", lambda self, *a: dict(NOTHING))
     monkeypatch.setattr(KL, "judge", lambda v, land: (KL.HELD, "footprint: a lead stands off its pad"))
