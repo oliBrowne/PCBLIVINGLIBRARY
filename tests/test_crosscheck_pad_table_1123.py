@@ -137,9 +137,9 @@ def test_two_pads_of_one_number_each_need_their_own_match():
     assert read(a, dict(second(bad), pin_count=2))["status"] == "disagreed"
 
 
-def test_a_pad_table_with_an_unnumbered_pad_checks_no_pads():
+def test_a_pad_table_with_unnumbered_pads_checks_no_pads():
     t = copy.deepcopy(SIT)
-    t["pads"][2]["number"] = ""
+    t["pads"][2]["number"] = t["pads"][1]["number"] = ""             # (one alone is the one left: test_cross_1222)
     c = read(first(), second(t))
     assert "pads" in c["not_compared"] and "pads" not in c["agreed"], c
     assert "do not number pads in reading order" in CC.system(pads=True)

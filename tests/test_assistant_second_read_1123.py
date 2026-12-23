@@ -171,3 +171,19 @@ def test_the_first_reads_pad_table_copied_into_a_fresh_answer_is_refused():
             raise AssertionError("not refused")
         except CC.Unavailable as e:
             assert "pad table" in str(e), e
+
+
+def test_a_corrected_second_read_is_built_again():
+    """A second read refused for its form or its part says "answer it afresh from its pages", not "waiting": once its
+    answer is corrected the part has to be built again, or the correction is never read."""
+    with tempfile.TemporaryDirectory() as d:
+        c = Path(d) / "ZQX9001-check-01-ab"
+        c.mkdir()
+        for why in ("is not in the second read's own schema: answer it afresh from its pages (see request.md there)",
+                    "names ZQX9002, not ZQX9001: it is another part's answer; answer it afresh from its pages (see request.md there)"):
+            state = {"ZQX9001": {"cross_check": {"summary": f"second read: not checked ({c.name}/answer.json {why})"}},
+                     "ZQX9003": {"cross_check": {"summary": "agrees"}}}
+            assert DA.answered(d, state) == set()      # nothing answered yet
+            (c / "answer.json").write_text("{}", encoding="utf-8")
+            assert DA.answered(d, state) == {"ZQX9001"}
+            (c / "answer.json").unlink()
