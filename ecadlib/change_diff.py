@@ -286,9 +286,19 @@ SECOND_SOURCE_RE = re.compile(r"(manufacturer part number|manufacturer_part_numb
                               r"mpn|manufacturer|mfr|mfg)[ _#-]*([2-9]|\d\d+)")
 
 
+def _other_ratings(a, b):
+    """Whether two descriptions of a part without a part number state another voltage, tolerance, power or dielectric: a rating that only one
+    of them states is no change, and a voltage that no part is sold for ('3.3V rail') is the circuit's."""
+    from .stdparts import _VOLTS
+    fa, fb = ({unit: {v for v, u in facts if u == unit and (unit != "V" or v in _VOLTS)} for unit in ("V", "%", "W")}
+              | {"dielectric": {v for v, u in facts if u == "dielectric"}} for facts in (electrical_facts(a), electrical_facts(b)))
+    return any(fa[u] and fb[u] and fa[u] != fb[u] for u in fa)
+
+
 def _fields(o, n, out):
     """Other fields are cosmetic, except a second MPN or manufacturer column (MPN next to Manufacturer Part Number)
-    whose new value is another part than the identity says: that is an identity change."""
+    whose new value is another part than the identity says, and another rating (of its own field, or in the description of
+    a part without a number): that is an identity change."""
     from .fingerprint import MFR_KEYS, MPN_KEYS
     from .kicad_index import norm_mpn
     fo, fn = o.get("fields") or {}, n.get("fields") or {}
@@ -314,6 +324,10 @@ def _fields(o, n, out):
         if cls == "cosmetic" and a is not None and b is not None and RATING_RE.fullmatch(kl) and not same_rating(a, b):
             cls = "identity"                   # a rating (16V -> 100V, 1% -> 10%, X7R -> X5R) is another part
             txt += " (another rating)"
+        if cls == "cosmetic" and kl == "description" and not str(inn.get("mpn") or "").strip() and \
+                not str((o.get("identity") or {}).get("mpn") or "").strip() and _other_ratings(a, b):
+            cls = "identity"                   # with no part number the words say which part to buy (stress test 2026-12-23)
+            txt += " (another rating, and no part number says which part it is)"
         _chg(out, cls, "fields", k, a, b, txt)
 
 

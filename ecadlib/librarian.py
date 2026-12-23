@@ -1319,8 +1319,8 @@ def passive_kind(item, ln=None, search=""):
         or not ceramic and SP.says_polarized(desc, value, *cells) or SP.says_polarized(SP.cap_words(search))
         or (mpn and SP.POLAR_CAP.match(SP._norm(mpn))) or (code and code["kind"] == "CP"))
     if ln is not None:                       # decided from the BOM line; a caller with no line keeps what it decided
-        hold = None if mpn or polar else SP.generic_passive_hold(cat, value, desc, own, by_role)   # (round 3: each
-        #                                      cell is read by what its column is: stdparts.cell_hold)
+        hold = None if mpn or polar else SP.generic_passive_hold(cat, value, desc, own, by_role) or (   # (round 3: each
+            cat in ("Resistors", "Capacitors") and MD.two_ratings(ln, cat[0]) or None)      # cell is read by what its column is: stdparts.cell_hold)
         said = next((t for t in (value, desc, *cells) if SP.says_polarized(t)), "") if polar and not mpn else ""
         if said:                             # 'C1, 10uF tantalum, 1206': the word that makes it a polarized part
             hold = (f"the BOM line says {SP.polar_word(said)!r} ({said.strip()[:60]!r}): a "
@@ -1331,7 +1331,8 @@ def passive_kind(item, ln=None, search=""):
             item.pop("generic_hold", None)
     if item.get("generic_hold") and not mpn and not polar:
         return None
-    if cat in ("Resistors", "Capacitors", "Inductors", "Diodes") and SP.multi_terminal(desc, value, *counted, search):
+    if cat in ("Resistors", "Capacitors", "Inductors", "Diodes") and SP.multi_terminal(
+            desc, value, *counted, search, plain=cat == "Resistors" and not mpn):
         return None                          # (search too: 'CMC 370MA 2LN' on a line that says only its part number is a
         #                                      common-mode choke, never KiCad's two-pin inductor on a four-pad land)
     if cat in ("Thermistors", "Varistors"):  # altium_export.sensor_folder filed it: NTC / PTC / VAR, TH (type unsaid)

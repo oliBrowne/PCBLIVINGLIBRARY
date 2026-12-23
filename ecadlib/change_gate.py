@@ -808,6 +808,7 @@ class Guard:
                     continue
             new = FP.of_item(it, self.base)
             if self._is_head(new, head):
+                self._rating_put_back(it, head)
                 self._rebuilt_as_head(it, head)
                 self._note_rebuilt(it, head)
                 self._mark_unchanged(it, head)
@@ -1210,6 +1211,20 @@ class Guard:
         self.ledger.drop_proposal(it["name"])
         self.log(f"  change clear {it['name']:<28} the held change ({CD.summary(prop.get('changes') or [])}) is gone: "
                  f"the BOM line it was built from ({prop['edited']}) is")
+
+    def _rating_put_back(self, it, head):
+        """A waiting change of nothing but the rating a part without a part number is described with (change_diff._fields), once this run read
+        the released one from the BOM line again: the change is of a line that is gone."""
+        prop = self.ledger.proposal(it["name"]) if it["name"] in self.skipped or it["name"] in self.built else None
+        if not prop or prop.get("base") != head.get("revision") or prop.get("writer") not in BUILDERS or not prop.get("changes") or \
+                any((c.get("area"), c.get("what")) != ("fields", "Description") for c in prop["changes"]):
+            return
+        self.ledger.append({"event": "superseded", "part": it["name"], "digest": prop.get("digest"),
+                            "revision": head.get("revision"), "writer": self.writer, "by": self.who(),
+                            "reason": "its BOM line says the released rating again"})
+        self.ledger.drop_proposal(it["name"])
+        self.log(f"  change clear {it['name']:<28} the held change ({CD.summary(prop['changes'])}) is gone: its BOM line says the "
+                 "released rating again")
 
     def _keep_head(self, it, head, lost):
         """A rebuild of a released part that built no symbol / footprint at all: the released revision is kept (its files

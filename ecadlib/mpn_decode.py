@@ -344,6 +344,12 @@ def _rating_cells(line, kind, supply=True):
     return cells
 
 
+def _title(header):
+    """A column's title as the header patterns read it: 'RatedVoltage' -> 'rated voltage'."""
+    from .bom_triage import _camel_header, _fold
+    return _fold(_camel_header(header))
+
+
 def ratings_beside(line, kind):
     """{"tolerance": "10%", "voltage": "16V", "dielectric": "X7R", "power": "0.25W"} of a resistor, capacitor or inductor by the columns beside its
     Value and description, '' where they say nothing; the strictest where two do. A part without a number is built from its line
@@ -352,6 +358,52 @@ def ratings_beside(line, kind):
     volts, tols, watts, diel = ([a[k] for a in asks if a.get(k)] for k in ("volts", "tol", "watts", "diel"))
     return {"tolerance": f"{min(tols):g}%" if tols else "", "voltage": f"{max(volts):g}V" if volts else "",
             "dielectric": max(diel, key=DIELECTRICS.index, default=""), "power": f"{max(watts):g}W" if watts else ""}
+
+
+# a rating that is asked for as a lowest or highest one, which a better part meets: '\u226516V', 'min. 25V', '16V or higher', 'X5R or better', 'max 5%'
+_AT_LEAST = re.compile(r"(?i)[\u2265\u2264<>]|(?<![a-z])(?:min(?:imum|dest\w*)?|max(?:imum)?|at least|up to)(?![a-z])|(?<=[\dv%r])\s?\+(?!\s?/)|"
+                       r"(?<![a-z])(?:or|and|oder|und|ou|o) (?:better|higher|more|greater|above|up|mehr|h\u00f6her|besser)")
+
+
+def _own_volts(text, kind):
+    """The voltages a description states as the ratings of a capacitor or resistor itself: ones such parts are sold for, beside nothing but words and
+    figures of a plain part ('Ceramic 16V X7R', '10uF, 25V'), not the circuit's ('24V input bulk', '10V rail')."""
+    from . import stdparts as SP
+    from .change_diff import unpack
+    plain = SP._PLAIN | SP._PLAIN_KIND.get(kind, set()) | _ASKING
+    toks = [x for x in (t.strip(".,<>=\u2265\u2264!+") for t in SP._SPLIT.split(SP._GLUE_UNIT.sub("", unpack(text)))) if x]
+    known = [bool(x.lower() in plain or SP._UNDERSTOOD.fullmatch(x) or SP._SIZE_TOKEN.fullmatch(x)) for x in toks]
+    volts = [re.fullmatch(r"(?i)(\d+(?:[.,]\d+)?)v(?:dc)?|(\d+)v(\d)", x) for x in toks]
+    said = [(i, float(m.group(1).replace(",", ".") if m.group(1) else f"{m.group(2)}.{m.group(3)}")) for i, m in enumerate(volts) if m]
+    return {v for i, v in said if v in SP._VOLTS and all(known[max(i - 1, 0):i + 2])}
+
+
+def two_ratings(line, kind):
+    """The line of a resistor or capacitor without a part number states a rating twice and not the same one ("the BOM line says 16V in its description
+    and 25V in the column 'Voltage' ..."): it is built from these words alone, and no one can tell which is meant (stress test 2026-12-23). A lowest
+    or highest rating that the other one meets, a list of allowed ones and a voltage of the circuit are no contradiction. -> the sentence, or ''."""
+    from .change_diff import electrical_facts
+    said = {"V": [], "%": [], "W": [], "dielectric": []}
+    beside = [c for c in _rating_cells(line, kind, supply=False) if _RATING_HEADER.search(_title(c[1])) or _only_a_rating(c[2], kind)]
+    for where, head, cell in (("its Value", "", line.get("value")), ("its description", "", line.get("description")), *beside):
+        text = str(cell or "")
+        one, facts = ratings_in(text, head, kind), electrical_facts(text)
+        got = {"V": _own_volts(text, kind) if where == "its description" else {v for v, u in facts if u == "V"} or {one["volts"]} - {None},
+               "%": {v for v, u in facts if u == "%" and v <= 20} or {one["tol"]} - {None}, "W": {one.get("watts")} - {None},
+               "dielectric": {SAME_DIELECTRIC.get(v, v) for v, u in facts if u == "dielectric"}}
+        for unit, values in got.items():
+            if values:
+                said[unit].append((where, values, bool(_AT_LEAST.search(text))))
+    better = {"V": lambda a, b: min(a) >= min(b), "W": lambda a, b: min(a) >= min(b), "%": lambda a, b: max(a) <= max(b),
+              "dielectric": lambda a, b: min(map(DIELECTRICS.index, a)) >= min(map(DIELECTRICS.index, b))}
+    show = lambda unit, values: " / ".join(sorted(v if unit == "dielectric" else f"{v:g}{unit}" for v in values))
+    for unit, each in said.items():
+        for i, (where, a, low) in enumerate(each):
+            for there, b, least in each[i + 1:]:
+                if not a & b and not (unit == "W" and abs(min(a) - min(b)) < 0.03 * min(a)) and not (least and better[unit](a, b) or low and better[unit](b, a)):
+                    return (f"the BOM line says {show(unit, a)} in {where} and {show(unit, b)} in {there}: with no part number the part is not released as a "
+                            "generic one; correct one of the two, or give its part number")
+    return ""
 
 
 def worse_than_line(line, part, kind, who):
