@@ -8316,18 +8316,18 @@ class Reader:
                     f"look at the pad drawing: {d.name} (in datasheet/assistant/)" if purpose == "pad_drawing" else
                     f"read the pinout drawing: {d}"))
             self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": "assistant",
-                                   "via": "assistant", "purpose": purpose, "message": msg,
+                                   "via": "assistant", "purpose": purpose, "message": msg, "look": job.get("look"),
                                    "at": datetime.datetime.now().isoformat(timespec="seconds")})
             return msg
         if self.estimate_only or not self.key:
-            raise CC.Unavailable(f"no answer: no key for the {what}")
+            raise CC.Unavailable(f"no answer: no key for the {what}", later=True)
         try:
             self._guard_cost([{"key": key, "name": job.get("name") or job["part"], "model": model, "body": body, "sync": True,
                                "url": job.get("url", ""), "prov": {"pages": pages_sent, "sent_as": "base64"}}])
         except APIError:
             raise
         except DatasheetError as e:
-            raise CC.Unavailable(f"not sent: {e}")
+            raise CC.Unavailable(f"not sent: {e}", later=True)
         inf = self.info(model)
         p = inf["plan"]
         if p["guided"]:                               # its rails turn the PDF into text or add the main read's worked
@@ -8351,7 +8351,7 @@ class Reader:
         r["purpose"] = purpose
         self.ledger.add(r)
         self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": model, "via": "sync",
-                               "purpose": purpose, "at": datetime.datetime.now().isoformat(timespec="seconds"),
+                               "purpose": purpose, "look": job.get("look"), "at": datetime.datetime.now().isoformat(timespec="seconds"),
                                "message": msg})
         return msg
 
@@ -9334,8 +9334,9 @@ class _Advance:
 
 def format_estimate(est):
     usd = lambda v: f"${v:.2f}" if v is not None else "n/a"
+    looks = [f"  not in these figures: {est['looks_text']}"] if est.get("looks_text") else []
     if not est.get("rows"):
-        return "datasheet estimate: nothing to read (no part needs a datasheet read); $0.00"
+        return "\n".join(["datasheet estimate: nothing to read (no part needs a datasheet read); $0.00", *looks])
     lines = [f"datasheet estimate: {est['parts']} parts, {est['model']}, {est['mode']}, {est['prices']}",
              f"  input {est['input_tokens']:,} tokens ({'counted by count_tokens' if est['exact_input'] else 'rough: not counted, pages x ' + str(PAGE_TOKENS)});"
              f" expected {usd(est['usd'])}, at most {usd(est['usd_max'])} (every answer at max_tokens, plus a fallback re-run on synchronous calls)"]
@@ -9348,7 +9349,7 @@ def format_estimate(est):
         lines.append(f"  if every part also took every further step of its route (more pages, next model): at most {usd(est['usd_max_route'])}")
     lines += [f"  {r['part']:<28} {r['input_tokens']:>9,} in  {usd(r['usd']):>8}  {r.get('model') or est['model']}"
               + (f", {r['pages_sent']}/{r['pages_total']} pages" if r.get("pages_sent") else "") + f"  ({r['how']})" for r in est["rows"]]
-    return "\n".join(lines)
+    return "\n".join(lines + looks)
 
 
 # ---------------------------------------------------------------- whole BOM / plan in one batch
@@ -9369,6 +9370,47 @@ def _plan_line(it):
     return {"datasheet": par.get("Datasheet", ""), "lcsc": lcsc_number(it) or ""}, par.get("Manufacturer Part Number", "")
 
 
+def _kept_line(it, st):
+    """[BOM line, part search row] the part's run saved for a read that comes later, or None: an older plan has none, and those
+    of another part number (changed in the plan since) say nothing of this part."""
+    st = st or {}
+    return None if "bom_part" in st and _mpn_key(st["bom_part"]) != _mpn_key(_plan_line(it)[1]) else st.get("bom_line")
+
+
+def _saved_line(it, st):
+    """(BOM line, part search row, MPN) a read of this part is asked with: those its run saved (what the part search says of the
+    package is a second source the read is held against), with the links and numbers the plan has now."""
+    ln, mpn = _plan_line(it)
+    saved, row = _kept_line(it, st) or (None, None)
+    return {**(saved or {}), **{k: v for k, v in ln.items() if v or not (saved or {}).get(k)}}, row or {}, mpn
+
+
+def owed_looks(state, parts=None):
+    """Names of the finished parts whose KiCad footprint is not yet compared with the maker's drawing, because the AI look
+    costs money (librarian.kicad_land_drawn)."""
+    return [n for n, st in state.items() if isinstance(st, dict) and (st.get("land_check") or {}).get("owed") and st.get("bom_line")
+            and (not parts or n in parts)]
+
+
+def read_looks(state, names):
+    """Of those (owed_looks), the parts built from a read: held until the look got its answer, so no choice of their own."""
+    return {n for n in names if state[n]["land_check"].get("look_job")}
+
+
+def add_looks(est, names, rules=None, asked_again=()):
+    """The looks due (owed_looks), named and priced beside an estimate of the reads: "looks" at KiCad's footprints, "relooks" at
+    a read's (asked_again)."""
+    from . import ai_cost as AC
+    if names and str(settings(rules).get("pad_drawing_check") or "auto") != "off":
+        again = [n for n in names if n in asked_again]
+        kicad = [n for n in names if n not in again]
+        est.update(looks=kicad, relooks=again)
+        paid = again + (kicad if AC.looks_wanted(rules) else [])
+        if paid:
+            est["looks_text"] = AC.looks_text(paid, est.get("model"), rules)
+    return est
+
+
 def estimate_plan(plan, reader, parts=None):
     """Cost of fill_plan before anything is sent: finds and downloads the datasheets (cached), builds the requests,
     counts. Writes nothing next to the plan."""
@@ -9378,8 +9420,8 @@ def estimate_plan(plan, reader, parts=None):
     state = json.loads(sf.read_text(encoding="utf-8")) if sf.exists() else {}
     jobs, skipped = [], []
     for it in open_parts(plan_f, items, state, parts):
-        ln, mpn = _plan_line(it)
-        urls = datasheet_urls(it, ln, {}, (state.get(it["name"]) or {}).get("found"))
+        ln, row, mpn = _saved_line(it, state.get(it["name"]))
+        urls = datasheet_urls(it, ln, row, (state.get(it["name"]) or {}).get("found"))
         try:
             jobs.append(reader.job(mpn or it["name"], urls, it["footprint"].get("ref") or AL.lib_name(it["name"]), name=it["name"],
                                    mpn=mpn or None))
@@ -9388,21 +9430,46 @@ def estimate_plan(plan, reader, parts=None):
     est = reader.estimate([j for j in jobs if not reader.results.get(j["key"])])
     est["cached"] = [j["name"] for j in jobs if reader.results.get(j["key"])]
     est["skipped"] = skipped
-    return est
+    names = {it.get("name") for it in items}
+    due = [n for n in owed_looks(state, parts) if n in names]
+    return add_looks(est, due, reader.rules, read_looks(state, due))
 
 
-def fill_plan(plan, reader, rules=None, log=print, parts=None):
+def finish_filled(r, st, it):
+    """Run.finish_part for a part a read has just filled, with the BOM line and part search row its run saved."""
+    from . import librarian as L
+    if not (st.get("symbol") and st.get("footprint")):
+        return                                        # still open
+    ln, row = _kept_line(it, st) or (None, None)
+    st.pop("bom_line", None), st.pop("bom_part", None)
+    if ln is None:
+        st["build_rev"] = None                        # not built by this ecadlib's rules: the next run builds it again
+        st["verify"].append("check: this plan does not keep the part's BOM line (an older ecadlib made it, or the part number was "
+                            "changed since), so the checks against it were not run: run the BOM again, with the right part number "
+                            "(a read of the same part is kept, it costs nothing)")
+        return
+    try:
+        r.finish_part(st, it, ln, row, L.passive_kind(it, ln, str(row.get("src_description") or "")))
+        st["verify"] = list(dict.fromkeys(st["verify"]))
+    except Exception as e:                            # noqa: BLE001 -- one part's checks must not stop the others
+        st["verify"].append(f"check: the line check could not read this line ({type(e).__name__}): check the part by hand")
+
+
+def fill_plan(plan, reader, rules=None, log=print, parts=None, looks=None):
     """For a librarian plan.json: every part (or the named ones) that still has no symbol or footprint file goes to
     the datasheet reader (one batch), the results are built into .SchLib/.PcbLib through the librarian's writers,
-    marked `verify`, and the release check is re-run. Returns the plan items."""
-    from . import librarian as L, release_check as RC, rules as RU
+    marked `verify`, and the release check is re-run. Returns the plan items. looks: whether KiCad's own footprints are compared
+    with the maker's drawing too (paid; None: as [datasheet] pad_drawing_check says)."""
+    from . import ai_cost as AC, librarian as L, release_check as RC, rules as RU
     plan_f = Path(plan)
     out = plan_f.parent
     rules = RU.resolve(rules, out)
     items = json.loads(plan_f.read_text(encoding="utf-8"))
     state_f = out / "librarian_state.json"
     state = json.loads(state_f.read_text(encoding="utf-8")) if state_f.exists() else {}
-    r = L.Run(out, reader.http, None, [], ["datasheet"], reader.key, rules=rules, reader=reader)
+    r = L.Run(out, reader.http, None, [], ["datasheet"], reader.key, Path(getattr(reader, "cache_dir", None) or out / "cache") /
+              "kicad_library_index.json", rules=rules, reader=reader)     # (the reader's cache: it holds the PDFs just read)
+    r.looks = looks
     for st in state.values():                         # files other parts own are shared, never overwritten
         for k in ("symbol", "footprint"):
             if st.get(k) and st[k].get("file"):
@@ -9417,10 +9484,10 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
         for k in ("symbol", "footprint"):             # a half the plan has but the state lost (hand edit) is kept
             if not st.get(k) and it.get(k, {}).get("file") and RC._path(out, it[k]["file"]).exists():
                 st[k] = {"source": (it.get("source") or {}).get(k) or "plan", "file": it[k]["file"], "notes": [], "by": it["name"]}
-        ln, mpn = _plan_line(it)
+        ln, row, mpn = _saved_line(it, st)
         had = (st.get("symbol"), st.get("footprint"))
         try:
-            r.src_datasheet(st, it, ln, {}, L.passive_kind(it), mpn, it["footprint"].get("ref") or AL.lib_name(it["name"]),
+            r.src_datasheet(st, it, ln, row, L.passive_kind(it, ln, str(row.get("src_description") or "")), mpn, it["footprint"].get("ref") or AL.lib_name(it["name"]),
                             it["symbol"].get("ref") or it["name"])
         except AssistantPending as e:                 # waiting, not failed: said plainly (as the librarian says it)
             st["tried"].append(f"datasheet: {e}")
@@ -9429,6 +9496,19 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
             L.checks_cut_short(st, had, "datasheet", e)       # review 2026-12-06 (R1): as Run.resolve does
         todo.append((it, st, ln))
     r.flush_datasheets(log)
+    for it, st, _ in todo:                            # what a run checks once a part has both halves (review 2026-12-23: a
+        finish_filled(r, st, it)                      # part read here was released with none of it asked)
+    owed, read = set(owed_looks(state, parts)), {it["name"] for it, _, _ in todo}
+    if not AC.looks_wanted(rules, looks):
+        owed = read_looks(state, owed)
+    for it in items:                                  # KiCad's footprints whose look had its price said first (ai_cost.quote)
+        if it["name"] in owed - read:
+            st = state[it["name"]]
+            ln, row = st.pop("bom_line")
+            r.looks_after.append((st, it, ln, row))
+            todo.append((it, st, ln))
+    r.log = log
+    r.land_looks()
     for it, st, ln in todo:
         L.apply_state(it, st, ln)
         state[it["name"]] = st
@@ -9520,6 +9600,8 @@ def batch_main(argv, estimate=False):
         print(f"{ap.prog}: {e}", file=sys.stderr)
         return 1
     if rd.last_estimate and rd.estimate_only:
+        if rd.last_estimate.get("looks_text"):        # (the reads were priced when their batch would have gone out)
+            print(f"  {rd.last_estimate['looks_text']}")
         return 0
     held = sum(i.get("status") == "held" for i in items)
     print(f"{len(items)} parts: {len(items) - held} ready, {held} held -> {out / 'plan.json'}; review {out / 'review.md'}"
