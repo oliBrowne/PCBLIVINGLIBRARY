@@ -193,14 +193,16 @@ def test_the_apps_two_clicks_hold_a_listing_that_names_another_package():
         assert it["status"] == "ready" and str(it["source"]["footprint"]).startswith("datasheet:"), _holds(it)
 
 
-def test_a_state_an_older_ecadlib_saved_is_held_or_released_by_what_it_kept():
-    # an upgrade between the two clicks: librarian_state.json has no line and no row
+def test_a_state_an_older_ecadlib_saved_is_held_until_the_bom_is_run_again():
+    # an upgrade between the two clicks: librarian_state.json has no line and no row, so there is nothing to check the read against
     for listings, status in (({}, "held"), (SOT23, "ready")):
         with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS), listings) as a:
             a.click()
             assert a.state()["given"]["line"]["footprint"] == "SOT-23"
             a.state(lambda st: st.pop("given"))
             it = a.read()
+            assert it["status"] == "held" and "does not keep the part's BOM line" in _holds(it), (listings, _holds(it))
+            it = a.click()                          # what the hold says to do: the read is kept, and the checks are run
             assert it["status"] == status, (listings, _holds(it))
             assert ("only this BOM says which package" in _holds(it)) == (status == "held"), _holds(it)
 
@@ -229,20 +231,27 @@ def test_a_new_finishing_check_is_asked_on_both_routes():
 
 
 def test_the_read_after_the_free_pass_is_the_one_that_was_priced():
-    # the row's own links are not passed on: estimate_plan priced the links the plan has
-    seen = []
-    was = L.Run.src_datasheet
+    # the estimate and the read ask for the same links, the part search's saved ones included (datasheet._saved_line)
+    priced, seen = [], []
+    was, urls = L.Run.src_datasheet, D.datasheet_urls
+
+    def ask(*a, **k):
+        priced.append([u for u, _ in urls(*a, **k)])
+        return urls(*a, **k)
 
     def src(self, st, item, ln, row, *a):
-        seen.append((D.datasheet_urls(item, ln, row, st["found"]), row.get("src_package")))
+        seen.append(([u for u, _ in urls(item, ln, row, st["found"])], row.get("src_package")))
         return was(self, st, item, ln, row, *a)
     with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS), SOT23) as a:
         a.click()
         a.state(lambda st: st["given"]["row"].update(src_datasheet="https://other.example/x.pdf", lcsc="C123",
                                                      src_datasheet_more="https://other.example/y.pdf"))
+        with mock.patch.object(D, "datasheet_urls", ask):
+            D.estimate_plan(a.out / "plan.json", D.Reader(a.out, a.ws.root / "http_cache", rules={}, http=None, key="k"))
         with mock.patch.object(L.Run, "src_datasheet", src):
             a.read()
-    assert [u for u, _ in seen[0][0]] == [URL] and seen[0][1] == SOT23["XYZ99W"]["package"], seen
+    assert priced == [seen[0][0]] and priced[0][:2] == [URL, "https://other.example/x.pdf"] and len(priced[0]) == 4, (priced, seen)
+    assert seen[0][1] == SOT23["XYZ99W"]["package"], seen
 
 
 def test_a_variants_alternate_on_the_base_parts_land_is_still_held_after_the_read():

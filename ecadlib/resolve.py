@@ -25,7 +25,7 @@ choose(plan, part, kind, id, src=..., pin_map=...)."""
 import argparse, copy, difflib, fnmatch, json, os, re, sys
 from pathlib import Path
 
-from . import altium_lib as AL, footprint_gen as F, holds as HL, kicad_import as K, librarian as L, messages as M, release_check as RC, rules as RU, sexpr
+from . import altium_lib as AL, footprint_gen as F, holds as HL, kicad_import as K, kicad_land_check as KL, librarian as L, messages as M, release_check as RC, rules as RU, sexpr
 from .cliutil import shell_word
 from .fsutil import build_record, write_text_atomic
 from .httpcache import CachedHTTP
@@ -811,8 +811,13 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
         else:
             it[k].pop("pin_map", None)
         lib = it.setdefault("librarian", {"tried": [], "review": [], "notes": []})
-        for e in (lib, st) if k == "footprint" else ():         # what a look at the maker's drawing said of the pads replaced
-            e.pop("land_check", None)
+        if k == "footprint":                                    # what a look at the maker's drawing said of the pads replaced
+            no = None if approve else KL.earlier_no(st)         # (a person settles it; else kept for a run that meets those
+            for e in (lib, st):                                 # pads again)
+                e.pop("land_check", None)
+                e.pop("land_before", None)
+            if no:
+                st["land_before"] = no
         if pm or (it.get("source") or {}).get(k) != cid:       # no longer KiCad's own symbol on the land it names
             for e in (lib, st):
                 e.pop("kicad_pair", None)

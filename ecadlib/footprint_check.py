@@ -470,9 +470,9 @@ def check(text, allow_duplicate_pads=None, same_net=None):
                 f"({h['x']:.3f}, {h['y']:.3f}) (< {MIN_WEB} mm)")
 
     # ---- pin 1 / numbering (mounting and shield pads are not pins)
-    from .footprint_adv import pin_one                 # A1: BGA balls, USB-C rows; C1: a SIM socket's lettered contacts
+    from .footprint_adv import pin_one, no_pin_one_needed      # A1: BGA balls, USB-C rows; C1: a SIM socket's lettered contacts
     pin1 = pin_one(nums)
-    if pin1 is None and not _a1_spot([p for p in cu if BALL.match(p["num"])]):
+    if pin1 is None and not _a1_spot([p for p in cu if BALL.match(p["num"])]) and not no_pin_one_needed(nums):
         add("error", "pin1", "no pad numbered 1")           # (a ball grid may leave A1 out: its corner is still pin 1)
     dup = {n for n in nums if nums.count(n) > 1 and not MOUNT.fullmatch(n)} - set(allow_duplicate_pads or ())
     for n in sorted(dup):

@@ -502,32 +502,41 @@ class EvalReader(D.Reader):
         self.used.setdefault(job["part"], {})["check"] = {"model": DR.billed_model(model, msg), "usage": msg.get("usage")}
         if self.replay:
             return msg, via
-        if self.record and not rec:
-            f = self.record / f"{_safe(job['part'])}.json"
-            if f.exists():
-                r = json.loads(f.read_text(encoding="utf-8"))
-                r["check"] = {"model": model, "message": msg}
-                f.write_text(json.dumps(r, indent=1, default=str), encoding="utf-8")
+        self._add_to_record(job, "check", model, msg)
         return msg, via
 
     def pin_drawing_message(self, job, model, headers, body, key, pages_sent=None, purpose="pin_drawing"):
-        """A pin drawing read (ecadlib.pin_drawing), or a look at the drawing of the pads (ecadlib.drawing_read), in a
-        replay: the recording's own ("pins", "pads"), never sent. A recording of your assistant's reads marks it as your
-        assistant's, as reader = "assistant" does."""
-        if not self.replay:
-            return super().pin_drawing_message(job, model, headers, body, key, pages_sent, purpose)
-        from .. import crosscheck as CC
-        rec, pads = job.get("recording") or {}, purpose == "pad_drawing"
-        f = self.replay / f"{_safe(job['part'])}.json"
-        if not rec and f.exists():                    # (a look at the pads is asked for with the PDF and the part's name alone)
-            rec = json.loads(f.read_text(encoding="utf-8"))
-        got = rec.get("pads" if pads else "pins")
-        if not got:
-            raise CC.Unavailable("no recorded look at the drawing of the pads" if pads else "no recorded pin drawing read")
-        self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": got.get("model"),
-                               "via": "assistant" if rec.get("reader") == "assistant" else "replay",
-                               "purpose": purpose, "message": got["message"]})
-        return got["message"]
+        """A pin drawing read (ecadlib.pin_drawing), or a look at the pad drawing (purpose "pad_drawing", ecadlib.drawing_read):
+        in a replay the recording's own ("pins", "pads"), never sent; live, added to the recording. A recording of your
+        assistant's reads marks it as your assistant's, as reader = "assistant" does."""
+        from .. import crosscheck as CC, ds_route as DR
+        kind, what = ("pads", "look at the pad drawing") if purpose == "pad_drawing" else ("pins", "pin drawing read")
+        rec = job.get("recording") or {}
+        if self.replay:
+            f = self.replay / f"{_safe(job['part'])}.json"
+            if not rec and f.exists():                # (a whole run asks for the look with the PDF and the part's name alone)
+                rec = json.loads(f.read_text(encoding="utf-8"))
+            got = rec.get(kind)
+            if not got:
+                raise CC.Unavailable(f"no recorded {what}")
+            model, msg = got.get("model"), got["message"]
+            self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": model,
+                                   "via": "assistant" if rec.get("reader") == "assistant" else "replay",
+                                   "purpose": purpose, "look": job.get("look"), "message": msg})
+        elif self.cached_only and "message" not in (self.results.get_check(key) or {}):
+            raise CC.Unavailable(f"not sent (--cached-only: saved answers only): the {what} was not saved")
+        else:
+            msg = super().pin_drawing_message(job, model, headers, body, key, pages_sent, purpose)
+            self._add_to_record(job, kind, model, msg)
+        self.used.setdefault(job["part"], {})[kind] = {"model": DR.billed_model(model, msg), "usage": msg.get("usage")}
+        return msg
+
+    def _add_to_record(self, job, kind, model, msg):
+        f = self.record / f"{_safe(job['part'])}.json" if self.record and not job.get("recording") else None
+        if f is not None and f.exists():
+            r = json.loads(f.read_text(encoding="utf-8"))
+            r[kind] = {"model": model, "message": msg}
+            f.write_text(json.dumps(r, indent=1, default=str), encoding="utf-8")
 
     def recollect(self, jobs=()):
         return 0 if self.replay else super().recollect(jobs)
@@ -686,14 +695,16 @@ def _cost(case_used, model, live=False):
             cost = None if cost is None or c is None else round(cost + c, 6)
         if earlier:
             how += f" + {len(earlier)} earlier answer{'s' if len(earlier) > 1 else ''}"
-        ck = case_used.get("check") or {}
-        if ck.get("usage"):                                       # the cross-check's second read (ecadlib.crosscheck)
-            cu = ck["usage"]
+        for kind, said in (("check", "cross-check read"), ("pins", "pin drawing read"), ("pads", "look at the pad drawing")):
+            ck = case_used.get(kind) or {}
+            cu = ck.get("usage")
+            if not cu:
+                continue
             tin += cu.get("input_tokens", 0) + cu.get("cache_creation_input_tokens", 0) + cu.get("cache_read_input_tokens", 0)
             tout += cu.get("output_tokens", 0)
             c = usd(ck.get("model") or model, cu)
             cost = None if cost is None or c is None else round(cost + c, 6)
-            how += " + cross-check read"
+            how += f" + {said}"
         return tin, tout, cost, how
     if live:
         return 0, 0, 0.0, "no answer: nothing billed" + (f" (estimate was ${est['usd']:.2f})" if est.get("usd") else "")

@@ -311,6 +311,8 @@ EXAMPLES = {
     "librarian.edit_other_read": "footprint edit: the one saved by hand (rename 1=2 2=1; pat <pat@x.example>, 2026-12-22T09:55:33) "
         "was made on another read of the datasheet (pad 1 was at 2, 0 mm and is at -2, 0 mm now), so it is not used and the land is "
         "built as read: compare it with the datasheet, then make the edit again or drop it (ecadlib fp-edit)",
+    "datasheet.no_bom_line": "check: this plan does not keep the part's BOM line (an older ecadlib made it, or the part number was changed since), so the checks "
+                             "against it were not run: run the BOM again (the read is kept, it costs nothing)",
     "librarian.edits_unreadable": "check: /w/librarian/bom/footprint_edits.json cannot be read (it is not whole JSON), so "
                                   "the footprint edits made by hand are not known and nothing is saved over it. Put "
                                   "back a good copy, or move the file away to start with no edits",
@@ -553,7 +555,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 61, "datasheet.py": 13,
+    "librarian.py": 61, "datasheet.py": 14,
 }
 
 

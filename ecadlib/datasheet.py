@@ -1525,6 +1525,11 @@ def _drop_nulls(v):
     return [_drop_nulls(x) for x in v] if isinstance(v, list) else v
 
 
+# an unresolved entry that says no more than that the pad length is missing
+NOT_PRINTED = re.compile(r"\s*(?:land\.)?pad_length\b[\s:,(-]*(?:(?:is )?not (?:printed|given|shown|stated|dimensioned)"
+                         r"(?: (?:in|on) the (?:drawing|land|datasheet))?)?[\s.)]*", re.I)
+
+
 def to_spec(pkg, part, datasheet, model, offset, review):
     spec, prov, unres = {"name": pkg["name"], "description": pkg["description"] or f"{part} package",
                          "package_type": pkg["package_type"]}, {}, list(pkg.get("unresolved") or [])
@@ -1572,6 +1577,9 @@ def to_spec(pkg, part, datasheet, model, offset, review):
             review.append(f"{k}: values were asked for in mm with no per-value unit or page; check them against the drawing")
     if isinstance(spec.get("land"), dict):           # pad_center from a span printed in its place, before any check
         spec["land"] = land_spans(spec["land"], review)
+        if isinstance(spec["land"], dict) and spec["land"].get("pad_length") and not (pkg["land"] or {}).get("pad_length"):
+            unres = [u for u in unres if not NOT_PRINTED.fullmatch(str(u))]    # (worked out: not missing; an
+            #   entry that says more, 'pad_length: the two pads differ', stays)
     numeric = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) if not isinstance(v, (dict, list)) else \
         any(numeric(x) for x in (v.values() if isinstance(v, dict) else v))
     for k in SCHEMA["properties"]:
@@ -2494,7 +2502,8 @@ def tht_copper_unread(spec):
     (footprint_adv.tht_pad_size would size them by KiCad's connector rule: the hole plus 0.5 mm of copper, narrower
     where pins are close), unless that rule is KiCad's own land for the part: a pin header the rule sizes
     (ds_route.rule_sized_pads, Oliver 2026-12-08: rows at 2.5 mm or less, the read's own drill, nothing else in the
-    table) or a plain DIP whose holes are unread (standard_dip_holes: KiCad's DIP pads). Elsewhere the rule's pads
+    table), any other table whose pins all have the one printed hole (ds_route.ring_sized_pads, Oliver 2026-12-22:
+    size it, say so, release it) or a plain DIP whose holes are unread (standard_dip_holes: KiCad's DIP pads). Elsewhere the rule's pads
     are neither the maker's (the datasheet prints none) nor KiCad's: 110-part stand-in 2026-12-09 with Neutrik's
     drawings, NC3FAAV1-0 and NC3FBH2-DA were built with 2.6 mm pads on 1.6 mm holes where KiCad's are 3.4 mm. Three
     of the five Neutrik reads said the copper was missing (held by ds_route.unread_copper); these two said so only in
@@ -2511,7 +2520,7 @@ def tht_copper_unread(spec):
     except Exception:                                 # noqa: BLE001 -- a table the layout rejects: not this check
         return None
     bare = [p for p in pads if p["kind"] == "thru_hole" and p.get("auto_size")]
-    if not bare or DR.rule_sized_pads(spec) or standard_dip_holes(spec):
+    if not bare or DR.rule_sized_pads(spec) or DR.ring_sized_pads(spec) or standard_dip_holes(spec):
         return None                                   # a header's or a DIP's pads: KiCad's own (above)
     named = lambda ps: sorted({str(p["num"]) or "(unnumbered)" for p in ps},
                               key=lambda n: [int(t) if t.isdecimal() else t for t in re.split(r"(\d+)", n)])
@@ -2521,8 +2530,8 @@ def tht_copper_unread(spec):
     other = named(p for p in bare if p["role"] not in FA.PIN_ROLES)
     which = " and ".join(say(k, ns) for k, ns in (("pin pad", pins), ("mounting pad", other)) if ns)
     return (f"no footprint: the datasheet prints the hole but no pad size for {which}; KiCad's connector rule (the "
-            "hole plus 0.5 mm of copper) is KiCad's own land only for the pins of a pin header in rows at 2.5 mm or "
-            "less whose holes are the drill the read gives, so these pads would be a guess at the maker's land: draw "
+            "hole plus 0.5 mm of copper) is used only where every pin has the one hole size the drawing prints, "
+            "with room for the copper and no lug or peg beside the pins, so these pads would be a guess at the maker's land: draw "
             "them from the maker's recommended land, or pick a footprint")
 
 
@@ -2871,6 +2880,8 @@ def _lead_vs_pitch(spec):
     if not b or b[2] <= 0:
         return []
     lo, hi = min(LEAD_SHARE[0] * e, LEAD_MM[0]), min(LEAD_SHARE[1] * e, LEAD_MM[1])
+    if t == "qfn" and 1.05 <= e <= 1.15 and not spec.get("exposed_pad"):   # a castellated LCC module (TESEO-LIV3R: 1.1 mm
+        hi = LEAD_SHARE[1] * e        # pitch, 0.8 mm castellations): the 0.75 mm cap is for fine-pitch leads (a 1.27 mm WSON keeps it)
     if b[2] < lo - 1e-6:
         return [f"terminal_width max {b[2]:g} mm on a {e:g} mm pitch: the leads of such a row are at least {lo:.2f} mm "
                 "wide, so this is implausible (the width read half, another dimension's row, or a unit? check "
@@ -4637,7 +4648,7 @@ COPPER_ADMITTED = _CopperAdmitted()
 def DR_rule_sized(spec):
     """A header whose copper KiCad's connector rule sizes (ds_route.rule_sized_pads): the note that says so is no admission."""
     from . import ds_route as DR
-    return bool(DR.rule_sized_pads(spec))
+    return bool(DR.rule_sized_pads(spec) or DR.ring_sized_pads(spec))
 
 
 def copper_invented(spec, notes):
@@ -4653,6 +4664,12 @@ def copper_invented(spec, notes):
         [p.get("drill") for p in (pt.get("pads") or []) if isinstance(p, dict)] + [(pt.get("default_pad") or {}).get("drill")]
     if not any(isinstance(h, (int, float)) and not isinstance(h, bool) and h > 0 for h in holes):
         return None
+    from . import footprint_adv as FA
+    try:                                              # ("pad w/h are left out": Molex 22-23-2041, the read chose none)
+        if all(p.get("auto_size") for p in FA.table_layout(spec)[0] if p["kind"] == "thru_hole"):
+            return None
+    except Exception:                                 # noqa: BLE001 -- a table that cannot be laid out: as before
+        pass
     return "pad copper diameter (not printed; the read chose the sizes, see its notes)"
 
 
@@ -8387,18 +8404,18 @@ class Reader:
                     f"look at the pad drawing: {d.name} (in datasheet/assistant/)" if purpose == "pad_drawing" else
                     f"read the pinout drawing: {d}"))
             self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": "assistant",
-                                   "via": "assistant", "purpose": purpose, "message": msg,
+                                   "via": "assistant", "purpose": purpose, "message": msg, "look": job.get("look"),
                                    "at": datetime.datetime.now().isoformat(timespec="seconds")})
             return msg
         if self.estimate_only or not self.key:
-            raise CC.Unavailable(f"no answer: no key for the {what}")
+            raise CC.Unavailable(f"no answer: no key for the {what}", later=True)
         try:
             self._guard_cost([{"key": key, "name": job.get("name") or job["part"], "model": model, "body": body, "sync": True,
                                "url": job.get("url", ""), "prov": {"pages": pages_sent, "sent_as": "base64"}}])
         except APIError:
             raise
         except DatasheetError as e:
-            raise CC.Unavailable(f"not sent: {e}")
+            raise CC.Unavailable(f"not sent: {e}", later=True)
         inf = self.info(model)
         p = inf["plan"]
         if p["guided"]:                               # its rails turn the PDF into text or add the main read's worked
@@ -8422,7 +8439,7 @@ class Reader:
         r["purpose"] = purpose
         self.ledger.add(r)
         self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": model, "via": "sync",
-                               "purpose": purpose, "at": datetime.datetime.now().isoformat(timespec="seconds"),
+                               "purpose": purpose, "look": job.get("look"), "at": datetime.datetime.now().isoformat(timespec="seconds"),
                                "message": msg})
         return msg
 
@@ -9424,8 +9441,9 @@ class _Advance:
 
 def format_estimate(est):
     usd = lambda v: f"${v:.2f}" if v is not None else "n/a"
+    looks = [f"  not in these figures: {est['looks_text']}"] if est.get("looks_text") else []
     if not est.get("rows"):
-        return "datasheet estimate: nothing to read (no part needs a datasheet read); $0.00"
+        return "\n".join(["datasheet estimate: nothing to read (no part needs a datasheet read); $0.00", *looks])
     lines = [f"datasheet estimate: {est['parts']} parts, {est['model']}, {est['mode']}, {est['prices']}",
              f"  input {est['input_tokens']:,} tokens ({'counted by count_tokens' if est['exact_input'] else 'rough: not counted, pages x ' + str(PAGE_TOKENS)});"
              f" expected {usd(est['usd'])}, at most {usd(est['usd_max'])} (every answer at max_tokens, plus a fallback re-run on synchronous calls)"]
@@ -9438,7 +9456,7 @@ def format_estimate(est):
         lines.append(f"  if every part also took every further step of its route (more pages, next model): at most {usd(est['usd_max_route'])}")
     lines += [f"  {r['part']:<28} {r['input_tokens']:>9,} in  {usd(r['usd']):>8}  {r.get('model') or est['model']}"
               + (f", {r['pages_sent']}/{r['pages_total']} pages" if r.get("pages_sent") else "") + f"  ({r['how']})" for r in est["rows"]]
-    return "\n".join(lines)
+    return "\n".join(lines + looks)
 
 
 # ---------------------------------------------------------------- whole BOM / plan in one batch
@@ -9454,16 +9472,55 @@ def open_parts(plan_f, items, state, parts=None):
         yield it
 
 
-# the cells of a part-search row that give a datasheet link (datasheet_urls)
-ROW_LINKS = ("src_datasheet", "src_datasheet_from", "src_datasheet_more", "lcsc", "mpn", "src_mpn", "manufacturer")
-
-
 def _plan_line(it):
     par = {p["name"]: p["value"] for p in it.get("parameters", [])}
     src = str((it.get("field_sources") or {}).get("ComponentLink2URL") or "")
     bom = src if src.startswith("BOM") else ""        # the plan says it is the BOM's link, and whose BOM (OWN_LINK)
     return {"datasheet": par.get("Datasheet") or (par.get("ComponentLink2URL", "") if bom else ""), "datasheet_from": bom,
             "lcsc": lcsc_number(it) or ""}, par.get("Manufacturer Part Number", "")
+
+
+def _kept_line(it, st):
+    """(BOM line, part search row) the part's run saved (librarian.Run.keep_given), or None: an older plan has none, and those
+    of another part number (changed in the plan since) say nothing of this part."""
+    kept = (st or {}).get("given")
+    if not isinstance(kept, dict) or not isinstance(kept.get("line"), dict) or _mpn_key(kept.get("part")) != _mpn_key(_plan_line(it)[1]):
+        return None
+    return kept["line"], kept.get("row") or {}
+
+
+def _saved_line(it, st):
+    """(BOM line, part search row, MPN) a read of this part is asked with: those its run saved (what the part search says of the
+    package is a second source the read is held against), with the links and numbers the plan has now."""
+    ln, mpn = _plan_line(it)
+    saved, row = _kept_line(it, st) or (None, None)
+    return {**(saved or {}), **{k: v for k, v in ln.items() if v or not (saved or {}).get(k)}}, row or {}, mpn
+
+
+def owed_looks(state, parts=None):
+    """Names of the finished parts whose KiCad footprint is not yet compared with the maker's drawing, because the AI look
+    costs money (librarian.kicad_land_drawn)."""
+    return [n for n, st in state.items() if isinstance(st, dict) and (st.get("land_check") or {}).get("owed") and st.get("given")
+            and (not parts or n in parts)]
+
+
+def read_looks(state, names):
+    """Of those (owed_looks), the parts built from a read: held until the look got its answer, so no choice of their own."""
+    return {n for n in names if state[n]["land_check"].get("look_job")}
+
+
+def add_looks(est, names, rules=None, asked_again=()):
+    """The looks due (owed_looks), named and priced beside an estimate of the reads: "looks" at KiCad's footprints, "relooks" at
+    a read's (asked_again)."""
+    from . import ai_cost as AC
+    if names and str(settings(rules).get("pad_drawing_check") or "auto") != "off":
+        again = [n for n in names if n in asked_again]
+        kicad = [n for n in names if n not in again]
+        est.update(looks=kicad, relooks=again)
+        paid = again + (kicad if AC.looks_wanted(rules) else [])
+        if paid:
+            est["looks_text"] = AC.looks_text(paid, est.get("model"), rules)
+    return est
 
 
 def estimate_plan(plan, reader, parts=None):
@@ -9474,8 +9531,8 @@ def estimate_plan(plan, reader, parts=None):
     state = build_record(plan_f.parent)
     jobs, skipped = [], []
     for it in open_parts(plan_f, items, state, parts):
-        ln, mpn = _plan_line(it)
-        urls = datasheet_urls(it, ln, {}, (state.get(it["name"]) or {}).get("found"))
+        ln, row, mpn = _saved_line(it, state.get(it["name"]))
+        urls = datasheet_urls(it, ln, row, (state.get(it["name"]) or {}).get("found"))
         try:
             jobs.append(reader.job(mpn or it["name"], urls, it["footprint"].get("ref") or AL.lib_name(it["name"]), name=it["name"],
                                    mpn=mpn or None))
@@ -9484,21 +9541,36 @@ def estimate_plan(plan, reader, parts=None):
     est = reader.estimate([j for j in jobs if not reader.results.get(j["key"])])
     est["cached"] = [j["name"] for j in jobs if reader.results.get(j["key"])]
     est["skipped"] = skipped
-    return est
+    names = {it.get("name") for it in items}
+    due = [n for n in owed_looks(state, parts) if n in names]
+    return add_looks(est, due, reader.rules, read_looks(state, due))
 
 
-def fill_plan(plan, reader, rules=None, log=print, parts=None):
+def no_line_kept(st):
+    """Holds a part a read has just filled whose run saved no BOM line, or one of another part number (_kept_line): there is
+    nothing here to check it against."""
+    if st.get("symbol") and st.get("footprint"):      # (else still open)
+        st["build_rev"] = None                        # not built by this ecadlib's rules: the next run builds it again
+        st["verify"].append("check: this plan does not keep the part's BOM line (an older ecadlib made it, or the part number was "
+                            "changed since), so the checks against it were not run: run the BOM again, with the right part number "
+                            "(a read of the same part is kept, it costs nothing)")
+
+
+def fill_plan(plan, reader, rules=None, log=print, parts=None, looks=None):
     """For a librarian plan.json: every part (or the named ones) that still has no symbol or footprint file goes to
     the datasheet reader (one batch), the results are built into .SchLib/.PcbLib through the librarian's writers,
-    marked `verify`, and the release check is re-run. Returns the plan items."""
-    from . import librarian as L, release_check as RC, rules as RU
+    marked `verify`, and the release check is re-run. Returns the plan items. looks: whether KiCad's own footprints are compared
+    with the maker's drawing too (paid; None: as [datasheet] pad_drawing_check says)."""
+    from . import ai_cost as AC, librarian as L, release_check as RC, rules as RU
     plan_f = Path(plan)
     out = plan_f.parent
     rules = RU.resolve(rules, out)
     items = json.loads(plan_f.read_text(encoding="utf-8"))
     state_f = out / "librarian_state.json"
     state = build_record(out)
-    r = L.Run(out, reader.http, None, [], ["datasheet"], reader.key, rules=rules, reader=reader)
+    r = L.Run(out, reader.http, None, [], ["datasheet"], reader.key, Path(getattr(reader, "cache_dir", None) or out / "cache") /
+              "kicad_library_index.json", rules=rules, reader=reader)     # (the reader's cache: it holds the PDFs just read)
+    r.looks = looks
     for st in state.values():                         # files other parts own are shared, never overwritten
         for k in ("symbol", "footprint"):
             if st.get(k) and st[k].get("file"):
@@ -9512,27 +9584,43 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
         rec = _plan_half(it, "footprint")
         if rec:
             r.written.setdefault(str(out / rec["file"]), rec)
-    todo = []
+    todo, unkept = [], []
     for it in list(open_parts(plan_f, items, state, parts)):
         st = state.get(it["name"]) or {"name": it["name"], "symbol": None, "footprint": None, "tried": [], "review": [],
                                         "verify": [], "found": {}, "hint_fp": ""}
         for k in ("symbol", "footprint"):             # a half the plan has but the state lost (hand edit) is kept
             if not st.get(k) and it.get(k, {}).get("file") and RC._path(out, it[k]["file"]).exists():
                 st[k] = {"source": (it.get("source") or {}).get(k) or "plan", "file": it[k]["file"], "notes": [], "by": it["name"]}
-        ln, mpn = _plan_line(it)
-        was, line, row, kind = L.given_before(it, st)      # what the first pass was given: the BOM line, the part search
+        ln, row, mpn = _saved_line(it, st)                 # asked as estimate_plan priced it
+        was, line, _, kind = L.given_before(it, st)        # what the first pass was given: the BOM line, the part search
         had = (st.get("symbol"), st.get("footprint"))
-        try:                                               # (its links left out: the PDF read is the one estimate_plan
-            r.src_datasheet(st, was, ln, {k: v for k, v in row.items() if k not in ROW_LINKS}, kind, mpn,    # priced)
-                            it["footprint"].get("ref") or AL.lib_name(it["name"]), it["symbol"].get("ref") or it["name"])
+        try:
+            r.src_datasheet(st, was, ln, row, kind, mpn, it["footprint"].get("ref") or AL.lib_name(it["name"]),
+                            it["symbol"].get("ref") or it["name"])
         except AssistantPending as e:                 # waiting, not failed: said plainly (as the librarian says it)
             st["tried"].append(f"datasheet: {e}")
         except Exception as e:
             st["tried"].append(f"datasheet: failed ({type(e).__name__}: {e})")
             L.checks_cut_short(st, had, "datasheet", e)       # review 2026-12-06 (R1): as Run.resolve does
-        r.sources_done(st, was, line, row, kind)          # the same last step as in one librarian run (audit REL-1)
+        if _kept_line(it, st):
+            r.sources_done(st, was, line, row, kind)      # the same last step as in one librarian run (audit REL-1)
+        else:
+            unkept.append(st)
         todo.append((it, st, {**line, **{k: v for k, v in ln.items() if v}}))
     r.flush_datasheets(log)
+    for st in unkept:
+        no_line_kept(st)
+    owed, read = set(owed_looks(state, parts)), {it["name"] for it, _, _ in todo}
+    if not AC.looks_wanted(rules, looks):
+        owed = read_looks(state, owed)
+    for it in items:                                  # KiCad's footprints whose look had its price said first (ai_cost.quote)
+        if it["name"] in owed - read:
+            st = state[it["name"]]
+            was, ln, row, _ = L.given_before(it, st)
+            r.looks_after.append((st, was, ln, row))
+            todo.append((it, st, ln))
+    r.log = log
+    r.land_looks()
     for it, st, ln in todo:
         L.apply_state(it, st, ln)
         state[it["name"]] = st
@@ -9629,6 +9717,8 @@ def batch_main(argv, estimate=False):
         print(f"{ap.prog}: {e}", file=sys.stderr)
         return 1
     if rd.last_estimate and rd.estimate_only:
+        if rd.last_estimate.get("looks_text"):        # (the reads were priced when their batch would have gone out)
+            print(f"  {rd.last_estimate['looks_text']}")
         return 0
     held = sum(i.get("status") == "held" for i in items)
     print(f"{len(items)} parts: {len(items) - held} ready, {held} held -> {out / 'plan.json'}; review {out / 'review.md'}"
@@ -9789,7 +9879,7 @@ def main(argv=None):
         # a header's pads sized by KiCad's connector rule, said or not by the read; any other hole with no printed
         # copper: the spec is written (a person runs footprint gen on it), saying its pads would be a guess, as the
         # librarian holds it (tht_copper_unread; review 2026-12-09)
-        rule = not held and (DR.rule_sized_copper(res["spec"]) or DR.rule_sized_pads(res["spec"]))
+        rule = not held and (DR.rule_sized_pads(res["spec"]) or DR.ring_sized_pads(res["spec"]))
         guess = None if held or rule else tht_copper_unread(res["spec"])
         # a plain DIP read with no hole or pad size: the library builds it with KiCad's DIP pads, the file written here
         # has none, and footprint gen on it stops with no size (independent review 2026-12-09)

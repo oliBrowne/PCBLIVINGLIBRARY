@@ -764,6 +764,7 @@ NO_ROW_YET = {
     "files.datasheet_not_pdf": "only when the API cannot fetch the link either: tests/test_datasheet_folder.py",
     "files.datasheet_refused": "only when the API cannot fetch the link either: tests/test_datasheet_downloads.py",
     "librarian.edit_left_open": "needs a footprint edit saved in the app: tests/test_audit1221_app_route.py",
+    "datasheet.no_bom_line": "needs a plan an older ecadlib made, filled by a read afterwards: tests/test_land_looks_1222.py",
     "change.bom_edited": "needs a released version from an earlier run: tests/test_audit1221_app_route.py",
     "change.line_waits": "needs a released version from an earlier run: tests/test_audit1221_app_route.py",
     "librarian.run_file": LATER, "librarian.run_unknown": LATER,

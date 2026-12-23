@@ -314,3 +314,22 @@ def test_a_three_pin_symbol_drawn_after_another_makers_part_says_so(tmp_path):
         assert ask("", listed="JSCJ") and not ask("onsemi") and not ask("ON Semiconductor") and not ask("") and not ask("Nexperia", theirs="")
     finally:
         L.K.load_symbol = keep
+def test_a_footnote_mark_is_not_part_of_the_pin_row():
+    """BMI088 prints '1* INT2 ...' and ESP32-S3 'IO47 c 24 I/O/T ...': the star and the lone letter hid pins 1, 12, 13, 16 and
+    24, 25, 28-30, 32-41 from the check (new-chip test 12-22); they are read as pin 1 and as IO47 on pin 24."""
+    assert SC._row("1* INT2 Digital I/O Interrupt pin 2 (accel int #2) INT2 INT2") == ("num", ["1"], "INT2")
+    assert SC._row("12* INT3 Digital I/O Interrupt pin 3 (gyro int #1) INT3 INT3") == ("num", ["12"], "INT3")
+    assert SC._row("IO47 c 24 I/O/T SPICLK_P_DIFF,GPIO47, SUBSPICLK_P_DIFF") == ("name", ["24"], "IO47")
+    assert SC._row("2 NC -- -- GND GND") == ("num", ["2"], "NC")                  # unchanged
+    assert SC._row("IO4 4 I/O/T RTC_GPIO4, GPIO4") == ("name", ["4"], "IO4")
+
+
+def test_a_lone_small_letter_that_is_a_pin_name_is_kept():
+    """Transistors and displays name pins 'e', 'b', 'c', 'g': after a bare number the letter is the pin's name, not a mark;
+    and 'x' in a size ('10 x 10 x 14') is never one (review of #494)."""
+    assert SC._unmark(["1", "e", "10", "g"]) == ["1", "e", "10", "g"]
+    assert SC._unmark(["1", "b", "2", "c", "3", "e"]) == ["1", "b", "2", "c", "3", "e"]
+    assert SC._unmark(["2", "c", "7", "VCC"]) == ["2", "c", "7", "VCC"]
+    assert SC._unmark(["10", "x", "10", "x", "14"]) == ["10", "x", "10", "x", "14"]
+    assert SC._unmark(["IO47", "c", "24", "I/O/T"]) == ["IO47", "24", "I/O/T"]       # a mark after a name is still dropped
+    assert SC._unmark(["1*", "INT2"]) == ["1", "INT2"]

@@ -351,3 +351,127 @@ def test_a_headers_printed_hole_needs_a_source_that_gives_it():
         assert cc["status"] == "self-checked" and not cc.get("agreeing_reads"), cc      # (the true hole is 1.1)
         cc, _ = run({k: v for k, v in head.items() if k != "drill"}, ends, answer, via)
         assert cc["status"] == "agreed" or cc.get("agreeing_reads"), cc                  # sized by the pin: as before
+
+
+def read_built(said, name, at, **row):
+    """listing_clash for a land built from a datasheet read that called its package `name`; at: where its pads are."""
+    text = "(footprint x " + " ".join(f'(pad "{i + 1}" thru_hole circle (at {x} {y}) (size 1.2 1.2) (drill .8) (layers "*.Cu"))'
+                                      for i, (x, y) in enumerate(at)) + ")"
+    st = {"footprint": {"source": "datasheet:https://x.com/a b.pdf"}, "read_package": {"name": name}}
+    item = {"parameters": [{"name": "Manufacturer Part Number", "value": "2N3904TAR"}]}
+    return L.listing_clash(st, item, dict({"src_package_said": said}, **row), text) or ""
+
+
+def test_a_read_of_the_straight_drawing_for_a_part_listed_with_formed_leads():
+    """onsemi's TO-92 sheets draw the straight and the formed leads (holes 1.27 and 2.54 mm apart): a listing that says formed
+    was asked of KiCad's lands only (2026-12-23). The pads show which one was built, and a name is no proof against them."""
+    line = lambda n, step: [(i * step, 0) for i in range(n)]
+    two = lambda n, step: [(i * step, 5 * (i % 2)) for i in range(n)]
+    for name in ("TO-92", "TO-92 formed leads", "TO-92, straight leads (formed leads option)"):
+        assert "says formed" in read_built(FORMED, name, line(3, 1.27)), name
+    for name in ("TO-92", "TO-92 Ammo Pack", "LEADFORMED"):
+        assert not read_built(FORMED, name, line(3, 2.54)) and not read_built(FORMED, name, [(0, 0), (1.27, 1.27), (2.54, 0)])
+    assert not read_built(FORMED, "TO-92", line(3, 1.27), src_several="yes")
+    assert not read_built("", "TO-92", line(3, 1.27))
+    # only the form is drawn, in two rows, whatever the read calls it; a TO-220-5 in one row is the straight one
+    assert not read_built("Multiwatt-15 (Vertical, Bent and Staggered Leads)", "Multiwatt15", two(15, 1.27))
+    assert not read_built("TO-220-11 (Formed Leads)", "NDF0011B", two(11, 1.7))
+    assert "formed" in read_built("TO-220-5 (Formed Leads)", "TO-220-5", line(5, 1.7))
+    long_ = "TO-226-3, TO-92-3 Long Body"
+    assert "long body" in read_built(long_, "TO-92", line(3, 1.27))
+    for name in ("TO-92MOD", "TO-92L", "TO-92 (long body)", "LSTM"):
+        assert not read_built(long_, name, line(3, 1.27)), name
+    both = long_ + " (Formed Leads)"                                                             # every form is answered
+    assert read_built(both, "TO-92 Long Body", line(3, 1.27)) and read_built(both, "TO-92 formed", line(3, 2.54))
+    assert not read_built(both, "TO-92L", line(3, 2.54))
+
+
+def test_more_leads_beside_the_tab_than_the_read_built():
+    five = "TO-263-6, D2PAK (5 Leads + Tab), TO-263BA"
+    assert "5 leads beside the tab" in read_built(five, "TO-263-2", [(0, 0), (5, 0), (2, 9)])
+    assert not read_built("TO-252-3, DPAK (2 Leads + Tab), SC-63", "DPAK", [(0, 0), (5, 0), (2, 9)])
+    # places in the row of leads, not numbers and not the tab's pieces or vias
+    def land(n, extra, number=lambda i: i + 1):
+        return [(number(i), i * 1.27, 0, .8, 2, 0, 0, 0) for i in range(n)] + extra
+    tab = [("T", 2, 8, 10, 9, 0, 0, 0)]
+    vias = [("T", 1 + i, 7 + j, .6, .6, .3, .3, .3) for i in range(3) for j in range(3)]
+    quarters = [("T", 1 + 5 * i, 6 + 5 * j, 4, 4, 0, 0, 0) for i in (0, 1) for j in (0, 1)]
+    for copper in (tab, tab + vias, quarters):
+        assert SP.not_the_form_read(five, "TO-263-2", land(2, copper)) and not SP.not_the_form_read(five, "TO-263", land(5, copper))
+        assert not SP.not_the_form_read("TO-263-8, D2PAK (7 Leads + Tab)", "H2PAK-7", land(7, copper, lambda i: min(i, 1)))
+
+
+def test_a_listing_says_surface_mount_and_the_footprint_is_drilled_or_the_other_way_round():
+    """Many connectors, switches and capacitors are sold in both forms, a letter apart and on one sheet (2026-12-23)."""
+    def fp(*pads):
+        return "(footprint x " + " ".join(
+            f'(pad "{n}" {"thru_hole" if d else "smd"} circle (at {i} 0) (size 1.6 1.6) {"(drill 1)" if d else ""} (layers "{"*.Cu" if d else "F.Cu"}"))'
+            for i, (n, d) in enumerate(pads)) + ' (pad "" np_thru_hole circle (at 0 5) (size 1 1) (drill 1) (layers "*.Cu")))'
+
+    def ask(said, text, **row):
+        st = {"footprint": {"source": "datasheet:https://x.com/a.pdf"}}
+        item = {"parameters": [{"name": "Manufacturer Part Number", "value": "S4B-PH-SM4-TB"}]}
+        return L.listing_clash(st, item, dict({"src_dims": f"size=x | mounting={said}"}, **row), text)
+    smd, tht, both = fp((1, 0), (2, 0)), fp((1, 1), (2, 1)), fp((1, 0), (2, 1))
+    assert "says surface mount" in ask("Surface Mount, Right Angle", tht) and "says through hole" in ask("Through Hole", smd)
+    for said, text in (("Surface Mount", smd), ("Through Hole", tht), ("Surface Mount", both), ("Through Hole", both),
+                       ("Surface Mount, Through Hole", tht), ("Board Edge", smd), ("Chassis Mount", tht), ("", tht)):
+        assert ask(said, text) is None, said
+    pegs = fp((1, 0), (2, 0), ("MP", 1))                       # Molex 43650-0410's drilled pegs do not make it its through-hole sister
+    assert "says through hole" in ask("Through Hole", pegs) and ask("Surface Mount", pegs) is None
+    vias = fp((1, 0), (2, 0), (3, 0), (3, 1), (3, 1))          # a thermal pad and its vias, of one number
+    assert "says through hole" in ask("Through Hole", vias) and ask("Surface Mount", vias) is None
+    odd = tht.replace("(at 0 0)", "(at 0 0 30)", 1).replace("(drill 1)", "(drill oval 1 2)", 1)
+    assert ask("Surface Mount", odd) is None                   # a slot at an odd angle: nothing compared, no hold
+    assert ask("Surface Mount", tht, src_several="yes") is None and L.listing_clash({}, {}, None, tht) is None
+    from ecadlib import release_check as RC
+    note = ask("Surface Mount", tht)
+    assert RC._doubt(note) == (["footprint"], "", "datasheet:https://x.com/a.pdf")
+
+
+def test_a_connectors_listing_counts_its_positions_and_gives_its_pitch():
+    """A series sheet has every size in one table: two reads that take the same wrong row agree with each other (2026-12-23)."""
+    def fp(n, pitch, rows=1, extra="", name=lambda i: i + 1):
+        return "(footprint x " + " ".join(f'(pad "{name(i)}" smd rect (at {i // rows * pitch:g} {i % rows * 3}) (size .3 1) (layers "F.Cu"))'
+                                          for i in range(n)) + extra + ")"
+
+    def ask(text, positions="4", pitch='0.049" (1.25mm)', more=" | connector=Header | contact=Male Pin", **row):
+        st = {"footprint": {"source": "datasheet:https://x.com/a.pdf"}}
+        item = {"parameters": [{"name": "Manufacturer Part Number", "value": "0532610471"}]}
+        return L.listing_clash(st, item, dict({"src_dims": f"positions={positions} | pitch={pitch}{more}"}, **row), text)
+    mp = '(pad "MP" smd rect (at -2 3) (size 2 2) (layers "F.Cu")) (pad "MP" smd rect (at 6 3) (size 2 2) (layers "F.Cu"))'
+    assert ask(fp(4, 1.25)) is None and ask(fp(4, 1.25, extra=mp)) is None
+    assert "4 positions (the footprint has 5)" in ask(fp(5, 1.25)) and "has 3" in ask(fp(3, 1.25, extra=mp))
+    assert "a pitch of 1.25 mm (the footprint has 1)" in ask(fp(4, 1.0)) and "0.625" in ask(fp(4, .625)) and ask(fp(4, 2.5))
+    assert ask(fp(10, .4, rows=2), "10", '0.016" (0.40mm)') is None
+    assert ask(fp(16, .5, name=lambda i: f"A{i}"), "24", '0.020" (0.50mm)') is None                    # USB-C
+    switch = fp(8, 2.54, rows=2)
+    assert ask(switch, "4", '0.100" (2.54mm)', "") is None and ask(switch, "4", '0.100" (2.54mm)')     # a DIP switch; a header
+    assert ask(fp(6, 2.54), "8", '0.100" (2.54mm)', " | connector=Header | loaded=6") is None
+    assert ask(fp(5, 1.25), pitch="") is None and ask(fp(5, 1.25), src_several="yes") is None and ask(fp(5, 1.25), "4 (2 x 2)") is None
+    mm = '0.100" (2.54mm)'
+    assert ask(fp(2, 2.54, rows=2), "2", mm, " | connector=Header | rows=2") is None                   # 2x01: no neighbour along the pitch
+    assert ask(fp(2, 2.0), "2", mm, " | connector=Header | rows=1") and ask(fp(4, 2.5), "4", mm)        # 2.50 is not 2.54
+    vias = ' (pad "4" thru_hole circle (at 3.75 .3) (size .5 .5) (drill .2) (layers "*.Cu"))'
+    assert ask(fp(4, 1.25, extra=vias)) is None                                                        # a power pad's vias
+    assert ask(fp(8, 1.25, rows=2, name=lambda i: i // 2 + 1), "8", more=" | rows=2 | connector=Card Edge") is None       # one number for both sides
+    assert ask(fp(8, 1.27, name=lambda i: i + 1 if i < 2 else i + 3), "10") is None                    # 3 and 4 left out for the key
+    pole = "(footprint x " + " ".join(f'(pad "{i // 3 + 1}" thru_hole circle (at {i * 2.5} 0) (size 2 2) (drill 1) (layers "*.Cu"))'
+                                      for i in range(9)) + ")"
+    assert ask(pole, "3", '0.295" (7.50mm)', " | connector=Terminal Block") is None                    # three pins a pole
+    tabs = ' (pad "5" smd rect (at -2 3) (size 2 2) (layers "F.Cu")) (pad "6" smd rect (at 6 3) (size 2 2) (layers "F.Cu"))'
+    assert ask(fp(4, 1.25, extra=tabs)) is None and "has 5" in ask(fp(3, 1.25, extra=tabs))            # numbered tabs are no positions
+    from ecadlib import release_check as RC
+    assert RC._doubt(ask(fp(5, 1.25))) == (["footprint"], "", "datasheet:https://x.com/a.pdf")
+
+
+def test_a_listings_lead_spacing_is_the_distance_of_the_two_holes():
+    def ask(said, apart, case="", n=2, **row):
+        text = "(footprint x " + " ".join(f'(pad "{i + 1}" thru_hole circle (at {i * apart} 0) (size 1.6 1.6) (drill .8) (layers "*.Cu"))'
+                                          for i in range(n)) + ")"
+        st = {"footprint": {"source": "datasheet:https://x.com/a.pdf"}, "read_package": {"name": "radial can"}}
+        item = {"parameters": [{"name": "Manufacturer Part Number", "value": "ECA-1VM101I"}]}
+        return L.listing_clash(st, item, dict({"src_dims": f"lead_spacing={said}", "src_package_said": case}, **row), text)
+    assert "a lead spacing of 5 mm (the footprint has 2.5)" in ask('0.197" (5.00mm)', 2.5) and ask('0.197" (5.00mm)', 5.08) is None
+    assert ask('0.197" (5.00mm)', 5, "Radial, Can (Formed Leads)") is None and ask("", 5, "Radial, Can (Formed Leads)")
+    assert ask("", 2.5) is None and ask('0.197" (5.00mm)', 2.5, n=3) is None and ask('0.197" (5.00mm)', 2.5, src_several="yes") is None

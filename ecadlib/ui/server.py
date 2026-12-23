@@ -669,7 +669,8 @@ def make_handler(ws: Workspace, access=None):
                 b = self._json()
                 bom = self._bom(b)
                 return self._send(200, jobs.start(self._ai_read, bom, _usd(b.get("approved_usd")), b.get("over_limit_ok") is True,
-                                                  b.get("price_unknown_ok") is True, label=bom, key=self._plan_key(bom)))
+                                                  b.get("price_unknown_ok") is True, b["looks"] if isinstance(b.get("looks"), bool) else None,
+                                                  label=bom, key=self._plan_key(bom)))
             if u.path == "/api/style/guide":                      # the model writes the guide: a job
                 b = self._json()
                 return self._send(200, jobs.start(self._style_guide, _usd(b.get("approved_usd")), b.get("over_limit_ok") is True,
@@ -784,17 +785,17 @@ def make_handler(ws: Workspace, access=None):
         @staticmethod
         def _librarian(bom, sources, refresh, progress=None):
             # never a paid model call here: parts that need a datasheet read come back priced ("ai"), see /api/ai/read
-            return _final_lines(progress, ws.librarian_run(bom, sources, (), refresh, _part_lines(progress), ai=False))
+            return _final_lines(progress, ws.librarian_run(bom, sources, (), refresh, _part_lines(progress), ai=False, offer=True))
 
         @staticmethod
         def _ai_quote(bom, progress=None):
             if progress:
                 progress(0, 0, "pricing the datasheet reads")
-            return {"ai": ws.ai_quote(bom)}
+            return {"ai": ws.ai_quote(bom, offer=True)}
 
         @staticmethod
-        def _ai_read(bom, approved, over_ok, unknown_ok, progress=None):
-            return _final_lines(progress, ws.ai_read(bom, approved, over_ok, unknown_ok, progress=progress))
+        def _ai_read(bom, approved, over_ok, unknown_ok, looks=None, progress=None):
+            return _final_lines(progress, ws.ai_read(bom, approved, over_ok, unknown_ok, progress=progress, looks=looks))
 
         @staticmethod
         def _style_guide(approved, over_ok, unknown_ok, model, progress=None):
