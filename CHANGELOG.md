@@ -944,6 +944,8 @@ a minor release may change command-line options and file formats.
 - A crystal's datasheet names its series (ABM8), never one frequency (ABM8-16.000MHZ-B2-T): that no longer reads as a
   datasheet that doesn't mention the part, when the series heads the sheet's first page. A sheet that names it further on is
   another crystal's (ABM8G's says "low cost version of ABM8 crystal").
+- A note under a pinout drawing that names a package with fewer leads ("not connected in the DFN5 package" under ST's
+  8-pin drawing) no longer counts as the drawing's own package, which held the M24C02 in SO-8.
 - With your assistant as the reader, a part that needs only its symbol from the datasheet is released when the pinout
   drawing agrees with it, as a part that needs both already was. The agreement was thrown away before.
 - A single logic gate whose KiCad symbol leaves the gate's pins without names (only VCC and GND named) can be confirmed by the maker's

@@ -1937,47 +1937,91 @@ _GOES_ON = re.compile(r"(?:its?|they|their|th(?:is|ese|ose)|both|all) (?!(?:data
 _CLAUSE = re.compile(r"(?<!\d),|,(?!\d)|[;:()]|\s-+\s|\b(?:and|but|so|because|since|while)\b", re.I)
 
 
-def read_doubt(text, part=None):
-    """The first sentence of a read's note or unresolved entry that doubts the read itself -> (what it is about: "part",
-    "package", "pins", "pads" or "any"; the sentence), or None. A doubt about this part's sheet, package, pins or pads
-    only: "3D height not given", "pin 5 is not connected", "the tolerance is estimated by the maker", "the drawing for the
-    8-pin variant was not used" and "left out rather than guessed" say none. part: its number, as the notes write it."""
+#   "pins" is a doubt about which pin has which number and nothing else, for a land that brings its own numbers stands under
+#   it (librarian.kicad_land_adopted). A list of what is allowed (review 2026-12-23): any other word, figure or name in the
+#   sentence may be a doubt about the holes ("pin 1 to pin 2 distance guessed at 3.5") or the part ("a similar device's")
+_NUMBERING = frozenset("""a an the this of for in on at to from as by and or so it its they them their all is are was were be been
+    has have not no none only pin pins pinout part number numbers numbered numbering position place order sequence counted taken listed
+    marked mark marking dot indicated shown printed given stated labelled labeled identified drawn pictured drawing drawings view table
+    sheet datasheet page assumed assuming assumption presumed presumably probably possibly guess guessed first last left right leftmost
+    rightmost top bottom upper lower corner end side front clockwise counter counterclockwise anticlockwise""".split())
+_PIN_FIGURES = re.compile(r"\b(pins?|numbers?|numbered|numbering|page) (\d{1,3}(?: ?(?:[-\u2013,/]|to|and|through) ?\d{1,3})*)(?![.,]?\d)", re.I)
+
+
+def _only_numbering(s):
+    """A sentence that doubts nothing but which pin is number one, or in which order the pins are counted (_NUMBERING): not how
+    many there are, where they stand or how far apart."""
+    figures = [m.group(2) for m in _PIN_FIGURES.finditer(s)]
+    rest = " ".join(re.findall(r"[^\W_]+", _PIN_FIGURES.sub(r"\1", s).lower()))
+    one = "1" in figures or "first pin" in rest
+    if set(rest.split()) - _NUMBERING or "number of" in rest or "pin to pin" in rest:
+        return False
+    if {"position", "place"} & set(rest.split()):      # ("the position of pin 2" is a place on the board)
+        return one and set(figures) <= {"1"}
+    return one or bool(re.search(r"\b(?:number\w*|order|sequence|\w*clockwise)\b", rest))
+
+
+def _doubts_in(text, part=None):
+    """Every doubt of a note, in its order, with the place of its words: read_doubt."""
     own = "|".join(re.escape(w) for w in (str(part or ""), re.sub(r"[-/_ ].*$", "", str(part or ""))) if len(w) >= 4)
     own = own and re.compile(r"(?:\b(?:(?:the |this )?(?:requested |exact )?(?:part|device)(?: number)? ))?(?<![A-Za-z0-9])(?:" + own
                              + r")(?![A-Za-z0-9])", re.I)
     apart = [s for s in _SENTENCE.split(" ".join(str(text or "").split())) if s]
     #   ('Pin 1 is not marked; its position is assumed': what goes on about the sentence before is read alone, then with it)
-    for said in [w for i, s in enumerate(apart) for w in (s, *([f"{apart[i - 1]}; {s}"] if i and _GOES_ON.match(s) else ()))]:
-        s = _LAYOUT.sub(r"\1", own.sub("this part", said) if own else said)   # ("the requested part XYZ500 does not": 'this part does not')
-        quote = lambda m: said if len(said) < 240 else "..." + said[max(0, m.start() - 90):m.end() + 140] + "..."
-        unused = _UNUSED.search(s)
-        m = NOT_ITS_SHEET.search(s)
-        if m and not unused and not _TWIN.search(s[m.start():m.end() + 12]):
-            return "part", quote(m)
-        m = WHICH_UNKNOWN.search(s)
-        if m and _CHOICE.search(s) and not unused:
-            return "package", quote(m)
-        cuts = [c.start() for c in _CLAUSE.finditer(s)]
-        for words in (MADE_UP, ASSUMED):
-            for m in words.finditer(s):
-                if _NOT_DONE.search(s[:m.start()]) or _BY_MAKER.match(s[m.end():]):
-                    continue
-                clause = s[max([c for c in cuts if c < m.start()], default=0):min([c for c in cuts if c >= m.end()], default=len(s))]
-                for part_of in (clause, s):           # (what it is about: the clause's own words, else the sentence's)
-                    about = [k for k, rx in _ABOUT if rx.search(re.sub(r"(?i)\bpin (?:electrical )?types?\b", "types", part_of))]
-                    aside = _ASIDE.search(part_of)
-                    if about or aside:
-                        break
-                if words is ASSUMED and (aside or not about) or aside and not {"pads", "pins"} & set(about):
-                    continue
-                return about[0] if about else "any", quote(m)
-    return None
+    before = set()
+    for i, one in enumerate(apart):
+        heard = set()
+        for said in (one, *([f"{apart[i - 1]}; {one}"] if i and _GOES_ON.match(one) else ())):
+            s = _LAYOUT.sub(r"\1", own.sub("this part", said) if own else said)   # ("the requested part XYZ500 does not": 'this part does not')
+            quote = lambda m: said if len(said) < 240 else "..." + said[max(0, m.start() - 90):m.end() + 140] + "..."
+            for about, m in _doubts_of(s):
+                if about not in heard | (before if said != one else set()):      # (one sentence says a thing once)
+                    heard.add(about)
+                    yield about, quote(m)
+        before = heard
+
+
+def _doubts_of(s):
+    """The doubts of one sentence -> (what it is about, the match)."""
+    unused = _UNUSED.search(s)
+    m = NOT_ITS_SHEET.search(s)
+    if m and not unused and not _TWIN.search(s[m.start():m.end() + 12]):
+        yield "part", m
+    m = WHICH_UNKNOWN.search(s)
+    if m and _CHOICE.search(s) and not unused:
+        yield "package", m
+    cuts = [c.start() for c in _CLAUSE.finditer(s)]
+    for words in (MADE_UP, ASSUMED):
+        for m in words.finditer(s):
+            if _NOT_DONE.search(s[:m.start()]) or _BY_MAKER.match(s[m.end():]):
+                continue
+            clause = s[max([c for c in cuts if c < m.start()], default=0):min([c for c in cuts if c >= m.end()], default=len(s))]
+            for part_of in (clause, s):               # (what it is about: the clause's own words, else the sentence's)
+                about = [k for k, rx in _ABOUT if rx.search(re.sub(r"(?i)\bpin (?:electrical )?types?\b", "types", part_of))]
+                aside = _ASIDE.search(part_of)
+                if about or aside:
+                    break
+            if words is ASSUMED and (aside or not about) or aside and not {"pads", "pins"} & set(about):
+                continue
+            about = about[0] if about else "any"
+            yield "package" if about == "pins" and not _only_numbering(s) else about, m
+
+
+def read_doubt(text, part=None):
+    """The first sentence of a read's note or unresolved entry that doubts the read itself -> (what it is about: "part",
+    "package", "pins", "pads" or "any"; the sentence), or None. A doubt about this part's sheet, package, pins or pads
+    only: "3D height not given", "pin 5 is not connected", "the tolerance is estimated by the maker", "the drawing for the
+    8-pin variant was not used" and "left out rather than guessed" say none. part: its number, as the notes write it.
+    What decides anything asks read_doubts: a note may hold more than one."""
+    return next(_doubts_in(text, part), None)
 
 
 def read_doubts(notes, unresolved, part=None):
-    """Every doubt a read's two lists hold (read_doubt) -> [(what it is about, the sentence)], the part's own first."""
+    """Every doubt a read's two lists hold (read_doubt) -> [(what it is about, the sentence)], the part's own first. All of
+    a note's, not its first: "Pad sizes were estimated. The datasheet is for a different part." released a part whose pads
+    came from elsewhere (review 2026-12-23)."""
     said = [d for u in [*(notes if isinstance(notes, list) else [notes]), *(unresolved if isinstance(unresolved, list) else [])]
-            for d in [read_doubt(u, part)] if d]
+            for d in _doubts_in(u, part)]
     return sorted(dict.fromkeys(said), key=lambda d: d[0] != "part")
 
 
