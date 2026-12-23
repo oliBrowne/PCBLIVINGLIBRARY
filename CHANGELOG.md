@@ -10,10 +10,11 @@ a minor release may change command-line options and file formats.
 ### Added
 
 - More makers' own datasheet links are tried when a part search gave none or a dead one: Nexperia, Diodes, onsemi, ST,
-  NXP, Molex, Würth, Bourns, Kingbright, Omron, JST, Nichicon and Same Sky, and a distributor copy's file name in the
+  NXP, Molex, Würth, Bourns, Kingbright, Omron, JST (21 series), Nichicon, Same Sky, Mini-Circuits, Amphenol ICC, GCT,
+  Allegro, Espressif and Samtec, and a distributor copy's file name in the
   folder of Diodes, Bourns, JST, Schurter, NDK or Abracon. At most two guesses a maker, each asked for once (no browser,
   no Internet Archive) and never sent to be read unseen. PRIVACY.md and the
-  privacy page (version 1.9) name the makers' sites asked this way. A PDF found by such a guess is read only when it names the part
+  privacy page (version 1.10) name the makers' sites asked this way. A PDF found by such a guess is read only when it names the part
   (not only as the one it replaces), or when it has no text to tell by and the file served is named for the whole part
   number (or the part's JST series). One that prints only the family's number is read last, and held for a person.
 - Those guesses use the makers' own file names more often, after a first run on 2,248 real BOM lines met many dead links:
@@ -147,6 +148,15 @@ a minor release may change command-line options and file formats.
   `RES-SOIC8-LM393DR`. Also held: a chip whose datasheet reading and whose part search print different body sizes (3x3 mm and
   `16-QFN (4x4)`), and, with no part search, a maker's name beside a number that only another maker has (TI and STM32F103C8T6).
 - `Désignation` beside a column of values is read as the description, and a German `Bauteil` column of `R1, R2` as the designators.
+- A resistor, capacitor or coil without a part number is filed with the ratings its list gives in columns of their own: `4u7` beside
+  Dielectric X7R, Tolerance 10% and Voltage 16V was `CAP 4.7uF 0603`, and nobody could tell from the library which one to buy. Two
+  lines of one part that say two ratings are held.
+- An update no longer holds a released part because ecadlib now reads more of its line (an LCSC number beside an unchanged part number,
+  `1nF` for `1n`), because of a word for the circuit in a resistor's or a capacitor's description (`USB-C configuration resistor`), or
+  because a maker has two names (Royal Ohm / Uni-Royal). A part that kept its name when its value was typed another way keeps it on every
+  later run.
+- Two lines that went out wrong are held: a 1N4001 (50 V) beside `1000V 1A`, and a coil's part number beside `ferrite bead`, which was
+  drawn as a bead.
 - More resistors whose Value is a plain number are read as ohms. A price or stock column (`Unit Price (USD)`) no longer
   stops it, a part number that says the same resistance settles it, `220R`, `49.9` and `22` on other lines count as much
   as `10k` does, and an odd value (`400`) no longer makes the whole list one of chip codes; `472` still does. Where
@@ -1059,6 +1069,9 @@ a minor release may change command-line options and file formats.
   asks a person to confirm the datasheet is this part's (LM317DCYR, BUK9Y4R4-40E). The tab's name still has to agree.
   A pin table that says "TAB" in every column, with the same numbers in each, no longer waits for which column is this
   part's (LM317 in SOT-223, whose drawing calls the tab 4).
+- When KiCad's library server answers "too many requests" or drops the connection, ecadlib waits and asks again (twice).
+  One such answer used to leave the part without the symbol and footprint KiCad has. If the server still does not answer,
+  the held part says so and to run again, not that there is no symbol for it.
 
 ## [0.4.2] - 2026-12-21
 
