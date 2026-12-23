@@ -166,7 +166,9 @@ def test_sign_out_while_a_signin_waits_cancels_it():
             _signins_done()                                      # the cancelled sign-in has dropped its tokens
             st = ES.state(d)["altium365"]
             assert not st["signed_in"] and st["signin"]["state"] == "cancelled", st
+            release.clear()                                      # (or the new one can be done before it is looked at)
             assert ES.start_nexar_signin({"client_id": "c", "client_secret": "s"})["waiting"]   # a new one may start
+            release.set()
             ES.nexar_signout({})                                 # and ends here, in this home and under the fake:
             _signins_done()                                      # left running it wrote another test's keys.json
 
