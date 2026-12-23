@@ -2558,6 +2558,8 @@ class Run:
         from . import kicad_land_check as KL, drawing_check as DC
         was, job = st.pop("land_check", None) or {}, self.__dict__.get("_read_job", {}).pop(st.get("name"), None)   # (the read's own PDF)
         before = KL.earlier_no(dict(st, land_check=was))
+        if before:                                   # kept until a look answers, whatever happens below
+            st["land_before"] = before
         if was.get("owed") and (was.get("look_job") or was.get("land")) and was["why"] in st["verify"]:    # held only for want of an answer to this
             if [v for v in st["verify"] if v != was["why"]]:                          # very question: asked again, unless
                 st["land_check"], st["bom_line"] = was, [ln, row]                     # something else holds the part too
@@ -2590,7 +2592,7 @@ class Run:
         if mark and before and before["land"] == mark and v.get("status") == "none":     # no answer now, and a no before
             what, said, v = KL.HELD, before["why"], dict(v, status="differs")
         st["land_check"] = {"result": what, "status": v.get("status"), "why": said, **({"land": mark} if mark and what == KL.HELD else {})}
-        if v.get("status") not in ("waiting", "failed"):
+        if mark and v.get("status") not in ("waiting", "failed"):
             st.pop("land_before", None)              # (answered, or carried on in land_check itself)
         if v.get("owed"):                            # a price comes first (ai_cost.quote): datasheet.fill_plan asks then
             st["land_check"]["owed"], st["bom_line"] = True, [ln, row]
