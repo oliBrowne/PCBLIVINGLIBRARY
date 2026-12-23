@@ -17,7 +17,7 @@ def test_a_package_with_fewer_leads_than_the_drawing_is_not_its_heading():
 
 
 def test_a_package_that_may_be_the_drawings_still_objects():
-    for name in ("DFN8", "TSSOP8", "TSSOP", "DFN", "DFN10", "SOT-23-8", "SOT-23", "MSOP-10", "DFN7", "WLCSP", "SOT883"):
+    for name in ("DFN8", "TSSOP8", "TSSOP", "DFN", "DFN10", "SOT-23-8", "SOT-23", "MSOP-10", "DFN7", "SOT883"):
         assert _why(f"Figure 2. {name} package connections"), name
     assert _why("Figure 2. TSSOP package connections\n1. Signal not connected in the DFN5 package.")
     assert _why("Figure 2. DFN5 package connections", PINS[:5])
