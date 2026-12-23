@@ -439,6 +439,7 @@ C_B_E = good("an NPN in TO-92 (C B E)", **leads("BC547B", "TRANS NPN 45V 0.1A TO
 S_G_D = good("a FET in TO-92 (S G D)", **leads("2N7000", "MOSFET N-CH 60V 200MA TO92-3", "TO-92", TO92, "S", "G", "D"))
 D_G_S = good("a FET in TO-92 (D G S)", **leads("BS170", "MOSFET N-CH 60V 500MA TO92-3", "TO-92", TO92, "D", "G", "S"))
 row("librarian.words_clash", NPN, "the Value says PNP, the part search NPN", bom={"Value": "PNP"})
+row("librarian.other_part", NPN, "the description names another transistor", bom={"Description": "BC847B NPN 45V 0.1A SOT-23"})
 SOT23_DIODE = [(396, 589, "3"), (396, 579, "CATHODE"), (480, 589, "1"), (480, 579, "ANODE"), (434, 673, "1"), (453, 663, "2"),
                (474, 696, "3")]                                  # the drawing beside the title: pin 1 anode, pin 3 cathode
 BAS16 = good("a diode in SOT-23", leads("BAS16LT1G", "DIODE STANDARD 100V 200MA SOT23-3", "SOT-23", SOT23),

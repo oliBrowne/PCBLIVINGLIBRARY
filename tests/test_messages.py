@@ -112,6 +112,8 @@ EXAMPLES = {
                             "one; give its part number",
     "bom.name_of_several": "part number: the BOM line gives none, and its Value AMS1117 is the name of more than one part (KiCad has "
                            "AMS1117-1.5, AMS1117-1.8, AMS1117-2.5 too, one for each voltage): put the whole part number in the part number column",
+    "librarian.other_part": "part number: the BOM line's description 'BSS138 N-channel MOSFET' names BSS138, another part than its number 2N7002: "
+                            "check which of the two the line is, then fix the BOM line",
     "bom.number_open": "fields: Manufacturer Part Number is empty: the Value says 'STM32G474RBTx': the x stands for what is left open "
                        "(another x is another part): put the whole part number in the part number column",
     "bom.number_in_value": "fields: Manufacturer Part Number is empty: the Value says 'LM358DR': if that is the part's number, "

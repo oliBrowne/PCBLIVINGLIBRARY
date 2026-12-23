@@ -31,7 +31,7 @@ and the release-check result), <out>/review.{md,csv}, <out>/release_check.{md,cs
 Resumable: <out>/librarian_state.json remembers finished parts (saved as the run goes, so a stopped or killed run
 keeps them too); a re-run skips them unless --refresh (all, or the named parts) or their BOM line changed. --allow
 PART is recorded in plan.json and survives re-runs, and so does a symbol or footprint chosen with `ecadlib resolve` (held parts: see ecadlib/resolve.py)."""
-import argparse, json, math, os, re, sys, time, unicodedata
+import argparse, functools, gzip, json, math, os, re, sys, time, unicodedata
 from pathlib import Path
 
 import pandas as pd
@@ -2153,7 +2153,7 @@ def _clashes(st, item, ln, row, kind):
     for name, f, args in (("package", package_clash, (st, item, ln, row, kind)),
                           ("land kind", land_kind_clash, (st, item)), ("part kind", kind_clash, (item, ln, row)),
                           ("symbol kind", symbol_clash, (st, row, ln)),
-                          ("part words", words_clash, (st, item, ln, row)),
+                          ("part words", words_clash, (st, item, ln, row)), ("part name", other_part_clash, (st, ln)),
                           ("land size", land_text_clash, (st, item, ln)),
                           ("mounting", mounting_clash, (st, item, ln, row)),
                           ("value", value_clash, (item, ln, row)), ("rating", rating_clash, (item, ln, row, st)),
@@ -2787,6 +2787,69 @@ _ONE_NUMBER = {u: re.compile(rf"(?<![A-Za-z0-9.,/])(\d+(?:[.,]\d+)?) ?([{p}]?){u
 def _numbers_of(unit, text):
     scale = {"m": 1e-3, "u": 1e-6, "\u00b5": 1e-6} if unit == "A" else {"k": 1e3, "m": 1e6}
     return [float(n.replace(",", ".")) * scale.get(p.lower(), 1) for n, p in _ONE_NUMBER[unit].findall(str(text or ""))]
+
+
+@functools.lru_cache(maxsize=1)
+def _kicad_parts():
+    """{a part number as KiCad names its symbol, normalised: its libraries}, from the index shipped with ecadlib: what tells a
+    USB bridge from a regulator in a BOM's words. A name with x's stands under what is before the first one."""
+    out = {}
+    try:
+        names = json.loads(gzip.decompress(KiCadLibrary.SNAPSHOT.read_bytes()).decode("utf-8"))["symbols"]
+    except (OSError, ValueError, KeyError, EOFError):
+        return out
+    for name, libs in names.items():
+        libs = {b for b in libs if not re.match(r"Connector|Device$|power$|Graphic|Mechanical|Simulation|Jumper|Switch$", b)}
+        key = norm_mpn(re.split(r"(?<=.{4})x", name)[0])
+        if libs and len(key) >= 4 and re.search(r"\d", key) and not re.fullmatch(r"PT\d{3,4}", key):          # (PT100: a kind of sensor)
+            out.setdefault(key, set()).update(libs)
+    return out
+
+
+def _kicad_kind(number):
+    """({KiCad's names for a part number, or for the parts a shorter name stands for}, {their libraries}): FT232RL -> ({FT232RL},
+    {Interface_USB}), BSS138LT1G -> ({BSS138}, {Transistor_FET}). A common transistor or regulator KiCad has no symbol for is one of its
+    family (stdparts.FAMILY: SI2302). Two empty sets when neither knows it."""
+    from . import stdparts as SP
+    parts, n = _kicad_parts(), norm_mpn(re.sub(r"(?i)^(?:SN|MC|CD|HEF|NLV)(?=74[A-Z]{1,5}\d)", "", str(number)))
+    cut = next((n[:k] for k in range(len(n), 3, -1) if n[:k] in parts and not n[k - 1:k + 1].isdigit() or n[:k] in parts and k == len(n)), None)
+    names = {cut} if cut else {p for p in parts if len(n) >= 4 and p.startswith(n) and not (n[-1] + p[len(n)]).isdigit()}
+    libs = set().union(*(parts[p] for p in names)) if names else set()
+    kind = next((what[0] for rx, _, what in SP.FAMILY if re.match(rx, n)), "")
+    return names or {n} if kind else names, libs | {"regulator" if kind == "REG" else "transistor"} if kind else libs
+
+
+# what a description says of another part it does not mean: that this one replaces it, is like it, works for it
+_BESIDE = re.compile(r"(?i)replac|instead|compat|equiv|alternat|similar|sibling|substitut|complement|second source|identical|interchang|drop-?in|clone|"
+                     r"\b(?:like|or|vs|was|old|ex|not)\b")
+_BEFORE = re.compile(r"(?i)\b(?:for|with|and|to|of|than|from|by|on|at|via|the)$|[+&/]$")
+
+
+def other_part_clash(st, ln):
+    """'part number: ...' when the BOM line's description names another part than its number and that is one of the same kind: an
+    FT232RL beside a CH340G, a BSS138 beside a 2N7002 (review 2026-12-23: with the number read from the Value nothing else on the
+    line says which part it is). The same kind: KiCad has both in one library, or they are two types of one maker's series
+    (LM358 / LM393). A description often names a part this one belongs to, replaces or is like ('TMC2209 VS bulk', 'LDO for
+    ESP32-S3', 'Replaces AMS1117-3.3', another maker's number of the same type: LM555 / NE555), and KiCad's own text on the
+    symbol may name another: no clash. On 5,876 lines of 589 real lists it holds none that is right."""
+    from . import mpn_decode as MD
+    mpn, desc = (str((ln or {}).get(k) or "").strip() for k in ("mpn", "description"))
+    words = [w.strip(".:'\"") for w in re.split(r"[\s,;()\[\]]+", desc)]
+    if not mpn or not desc or not MD._part_code(mpn) or _BESIDE.search(desc):
+        return None
+    kicads = " ".join(str(t) for t, src in ((st.get("found") or {}).get(k) or ("", "") for k in ("description", "kicad_description")) if str(src).startswith("KiCad symbol "))
+    for i, w in enumerate(words[:10]):
+        if not MD._part_code(w) or not MD._apart(w, mpn) or MD.part_relation(w, mpn) in ("same", "similar") or w in kicads or _BEFORE.search(" ".join(words[:i])):
+            continue
+        a, b = (re.match(r"(\d{0,2}[A-Z]+?)(\d{2}(?=[A-Z]+\d{2}))?[A-Z]*(\d{2,})", re.sub(r"^SN(?=74)", "", t.upper())) for t in (w, mpn))
+        if a and b and a[3] == b[3] and a[1] != b[1]:
+            continue                                                   # another maker's number of the same type
+        (names, libs), (own, ours) = _kicad_kind(w), _kicad_kind(mpn)
+        series = a and b and a[1] == b[1] and len(a[3]) == len(b[3]) >= 3 and MD._two_types(w, mpn) == "two"
+        if series or libs & ours and not names & own:
+            return (f"part number: the BOM line's description {desc[:60]!r} names {w}, another part than its number {mpn}: check which of the "
+                    "two the line is, then fix the BOM line")
+    return None
 
 
 def words_clash(st, item, ln, row):

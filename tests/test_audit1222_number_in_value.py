@@ -351,3 +351,29 @@ def test_the_project_s_part_list_reads_the_columns_the_library_s_rules_name(tmp_
     (tmp_path / "lib" / "ecadlib.toml").write_text('[bom.columns]\nmpn = "Our name"\n', encoding="utf-8")
     (tmp_path / "used.csv").write_text("Designator,Value,Our name\nD7,x,1N4148W\n", encoding="utf-8")
     assert PJ.scan(tmp_path / "used.csv", tmp_path / "lib")["parts"]["1N4148W"]["designators"] == ["D7"]
+
+
+_NAMED = (                                                             # (number, description) that names another part
+    ("2N7002", "BSS138LT1G onsemi N-channel"), ("2N7002", "BSS138"), ("CH340G", "FT232RL USB UART"), ("CH340G", "USB to UART bridge, FT232RL"),
+    ("CH340G", "CH340C USB UART"), ("STM32F103C8T6", "STM32F103CBT6 128 KB flash"), ("AO3400A", "SI2302 N-MOSFET SOT-23"), ("BC847B", "BC846B NPN"),
+    ("LM358", "LM393 dual comparator"), ("SS34", "1N5819 Schottky"), ("TL072CDR", "TL074 quad op amp"), ("SN74HC595DR", "74HC165 shift register"))
+_SAME_PART = (                                                         # what a right line says
+    ("AMS1117-3.3", "3.3 V LDO for ESP32-S3 and peripherals"), ("AMS1117-3.3", "LM1117 3.3V LDO"), ("MMBT3904", "2N3904 NPN in SOT-23"),
+    ("SS34", "MP2359 freewheeling Schottky diode"), ("TLV75533PDBVR", "Replaces AMS1117-3.3 (SOT-223)"), ("NE555P", "LM555 timer"),
+    ("INA237AIDGSR", "INA237 fitted; INA228AIDGSR is pin-identical and firmware handles both"), ("MAX3232CSE+", "RS232 transceiver"),
+    ("MAX31865AAP+", "Dual ratiometric PT100 AFE with SPI"), ("CH340G", "CH340 USB UART"), ("LM358DR", "LM358 dual op amp, SOIC-8"), ("AO3400A", "SI2302 replacement"),
+    ("SN74HC595DR", "74HC595 shift register"), ("L7805CV", "LM7805 5V regulator"), ("2N7002", "N-MOSFET, compatible with BSS138"), ("ESP32-WROOM-32E", "ESP32-D0WD-V3 module"),
+    ("STM32F103C8T6", "STM32F103 Cortex-M3 64 KB"), ("USB4105-GF-A", "USB2.0 Type-C receptacle, 16P SMD"), ("GRM155R71C104KA88D", "TMC2209 VCC_IO bypass"))
+
+
+@lite
+def test_a_description_that_names_another_part_of_the_same_kind_holds_the_line(tmp_path):
+    """Review of the joined pull requests, 2026-12-23: Value 2N7002, no part number, Description 'BSS138' was released."""
+    for cells in ("{0},,{1}", ",{0},{1}"):                             # read from the Value, and typed
+        for number, desc in _NAMED + _SAME_PART:
+            ln = {"designator": "U1", "description": desc, **({"value": number, "mpn": number, "mpn_from": "Value"} if cells[0] == "{" else {"value": "", "mpn": number})}
+            got = L.other_part_clash({}, ln)
+            assert bool(got) == ((number, desc) in _NAMED), (ln, got)
+    assert L.other_part_clash({}, {"designator": "U1", "mpn": "2N7002", "description": "BSS138"}) == (
+        "part number: the BOM line's description 'BSS138' names BSS138, another part than its number 2N7002: check which of the two the line is, "
+        "then fix the BOM line")

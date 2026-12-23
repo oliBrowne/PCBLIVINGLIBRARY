@@ -578,6 +578,10 @@ CODES = {
                             "Put the whole part number in the part number column (AMS1117-3.3, not AMS1117), then run again.",
                             [r"^(?:verify: )?part number: the BOM line gives none, and its (?P<col>.+?) (?P<mpn>\S+) is the name of more than "
                              r"one part \((?P<why>.+)\): put the whole"]),
+    "librarian.other_part": ("The BOM line's description names {other}, but its part number is {mpn}.",
+                             "Check which of the two the line is, fix the BOM line, then run again.",
+                             [r"^(?:verify: )?part number: the BOM line's description .+ names (?P<other>\S+), another part than its number "
+                              r"(?P<mpn>.+?): check which of the two"]),
     "fields.empty": ("{field} is empty.", "Fill in {field} on the BOM line or the part.",
                      [r"^fields: (?P<field>.+?) is empty(?!:)"]),
     "fields.empty_why": ("{field} is empty: {why}.", "Fill in {field} on the BOM line, then run again.",
