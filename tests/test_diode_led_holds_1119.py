@@ -28,11 +28,12 @@ def test_an_axial_outline_keeps_its_case_text():
     assert SP.case_text("0207, Axial") == ""                   # a resistor's body code is not an axial diode outline
 
 
-def test_do201aa_do27_is_not_kicads_do201ad():
-    """onsemi's 1N5822RLG: DigiKey 'DO-201AA, DO-27, Axial'; KiCad's 1N5822 is Vishay's DO-201AD land (1.6 mm holes,
-    KiCad's DO-27 land has 1.2 mm): the case is read but names neither, so the part stays held for a look."""
+def test_do201aa_do27_is_built_on_the_do201ad_land_never_kicads_do27():
+    """onsemi's 1N5822RLG: DigiKey 'DO-201AA, DO-27, Axial'. Held until 2026-12-22 as naming neither land. Its sheet's
+    case 267-05 is the DO-201AD outline (body 7.3-9.5 x 4.8-5.3 mm, lead 1.2-1.3 mm): KiCad's DO-201AD land has the
+    1.6 mm hole that lead needs, its DO-27 land a 1.2 mm one it does not enter."""
     assert SP.case_text("DO-201AA, DO-27, Axial") == "DO-201AA, DO-27"
-    assert _fp("DO-201AA, DO-27, Axial") is None
+    assert _fp("DO-201AA, DO-27, Axial") == "D_DO-201AD_P15.24mm_Horizontal"
 
 
 def test_do15_powerdi123_and_sod882_lands():

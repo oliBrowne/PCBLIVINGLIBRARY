@@ -509,7 +509,7 @@ def check(text, allow_duplicate_pads=None, same_net=None):
             ang = [math.atan2(y, x) for x, y in pts]
             steps = [(b - a + math.pi) % (2 * math.pi) - math.pi for a, b in zip(ang, ang[1:])]
             if sum(1 for d in steps if d > 1e-6) > len(steps) // 2:      # y points down: counter-clockwise is negative
-                add("error", "pin1", "pads are numbered clockwise; KiCad and IPC number counter-clockwise from pin 1 "
+                add("error", "pin1", CLOCKWISE + "; KiCad and IPC number counter-clockwise from pin 1 "
                                      "(seen from the top)")
             elif any(d > 1e-6 for d in steps):
                 bad = next(order[i + 1] for i, d in enumerate(steps) if d > 1e-6)
@@ -708,6 +708,41 @@ def perimeter_order(text):
     rot = [order[(i + best) % n] for i in range(n)]
     return {"order": order, "want": want, "shift": best,
             "misplaced": [(w, g) for w, g in zip(want, rot) if w != g]}
+
+
+CLOCKWISE = "pads are numbered clockwise"
+
+
+def row_and_tab_turn(text, same=()):
+    """Which way round a power part's land is numbered: two or more small leads in one straight row, numbered along it,
+    and one big pad (over 3 times the smallest lead) beside the row, with a number past theirs or one of theirs (a tab).
+    -> True counter-clockwise seen from the top (gate, source, then the drain across from them), False clockwise (a
+    mirrored land), None when the land is not of that shape or the leads are one net (same: groups of pad numbers), so
+    that either way round is the same part. check() leaves big pads out and so sees one row, which has no direction
+    (audit REL-18). For a land copied from a datasheet: KiCad's own TO-277 numbers its two anodes the other way."""
+    tree = sexpr.parse(text) if isinstance(text, str) else text
+    cu = [p for p in _pad_rects(tree) if p["copper"] and p["num"]]
+    rx = mount_rx([p["num"] for p in cu])
+    sig = [p for p in cu if not rx.fullmatch(p["num"])]
+    if len(sig) < 3 or not all(str(p["num"]).isdecimal() for p in sig):
+        return None
+    least = min(p["w"] * p["h"] for p in sig)
+    big = [p for p in sig if p["w"] * p["h"] > 3 * least]
+    leads = {p["num"]: p for p in sig if p not in big}
+    nums = sorted(leads, key=int)
+    if len(big) != 1 or len(nums) < 2 or len(leads) + 1 != len(sig) or \
+            not (big[0]["num"] in leads or int(big[0]["num"]) > int(nums[-1])) or \
+            any(set(nums) <= {str(n) for n in g} for g in same or ()):
+        return None
+    row, tab = [leads[n] for n in nums], big[0]
+    for k, o in (("x", "y"), ("y", "x")):
+        steps = [b[k] - a[k] for a, b in zip(row, row[1:])]
+        side = tab[o] - row[0][o]
+        if max(p[o] for p in row) - min(p[o] for p in row) <= 0.05 and abs(side) > max(p["h" if o == "y" else "w"]
+                                                                                       for p in row) / 2 \
+                and (all(d > EPS for d in steps) or all(d < -EPS for d in steps)):
+            return (steps[0] > 0) == (side < 0) if k == "x" else (steps[0] > 0) == (side > 0)      # (y points down)
+    return None
 
 
 def _zigzag(order, uniq):

@@ -38,19 +38,33 @@ def judge(rd, pins, kind, packages=("SOT-23",), names=None):
                     texts={1: pages}, placed=lambda mapping: None)
 
 
-def test_a_sot23_mosfet_drawn_with_letters_only_is_numbered_from_its_outline():
+def numbered_by(rd, nums):
+    """The same drawing with a number printed by each terminal (nums in the order of its terminals)."""
+    return dict(rd, printed=True, terminals=[dict(x, number=n) for x, n in zip(rd["terminals"], nums)])
+
+
+SOT23_NUM = numbered_by(SOT23_GSD, "312")
+
+
+def test_a_sot23_mosfet_drawn_with_letters_only_is_numbered_but_held():
+    """2026-12-22: a drawing with no pin numbers confirms no symbol; the numbers its outline gives are shown only."""
     v = judge(SOT23_GSD, MOSFET, "mosfet")
-    assert v["status"] == "agreed", v
+    assert v["status"] == "unchecked" and "no pin numbers" in v["why"], v
     assert v["drawing"] == {"1": "G", "2": "S", "3": "D"}, v
+    assert judge(SOT23_NUM, MOSFET, "mosfet")["status"] == "agreed"
 
 
 def test_the_same_outline_turned_or_seen_from_below_numbers_the_same_leads():
+    want = {"1": "G", "2": "S", "3": "D"}
     turned = reading([t("", "D", "bottom", 1), t("", "S", "top", 1), t("", "G", "top", 2)], title="SOT23")   # upside down
-    assert judge(turned, MOSFET, "mosfet")["status"] == "agreed"
+    assert judge(turned, MOSFET, "mosfet")["drawing"] == want
     side = reading([t("", "D", "left", 1), t("", "S", "right", 1), t("", "G", "right", 2)], title="SOT23")   # pin 3 left
-    assert judge(side, MOSFET, "mosfet")["status"] == "agreed"
+    assert judge(side, MOSFET, "mosfet")["drawing"] == want
     below = reading([t("", "D", "top", 1), t("", "S", "bottom", 1), t("", "G", "bottom", 2)], view="bottom", title="SOT23")
-    assert judge(below, MOSFET, "mosfet")["status"] == "agreed"
+    assert judge(below, MOSFET, "mosfet")["drawing"] == want
+    for rd in (turned, side, below):
+        assert judge(rd, MOSFET, "mosfet")["status"] == "unchecked"
+        assert judge(numbered_by(rd, "321"), MOSFET, "mosfet")["status"] == "agreed"
 
 
 def test_no_view_or_six_leads_with_letters_only_are_never_numbered():
@@ -64,7 +78,7 @@ def test_no_view_or_six_leads_with_letters_only_are_never_numbered():
 def test_every_wrong_mosfet_pinout_is_held():
     for perm in itertools.permutations("GSD"):
         pins = list(zip("123", perm))
-        v = judge(SOT23_GSD, pins, "mosfet")
+        v = judge(SOT23_NUM, pins, "mosfet")
         assert (v["status"] == "agreed") == (perm == ("G", "S", "D")), (perm, v)
 
 
@@ -75,21 +89,21 @@ def test_both_reads_wrong_alike_is_still_held_by_the_standard_pattern():
         if perm == ("G", "S", "D"):
             continue
         lone = perm[2]                                     # pin 3 drawn alone on top
-        rd = reading([t("", lone, "top", 1), t("", perm[0], "bottom", 1), t("", perm[1], "bottom", 2)], title="SOT23")
+        rd = reading([t("3", lone, "top", 1), t("1", perm[0], "bottom", 1), t("2", perm[1], "bottom", 2)], title="SOT23")
         v = judge(rd, list(zip("123", perm)), "mosfet")
         assert v["status"] != "agreed", (perm, v)
 
 
 def test_to220_front_view():
-    rd = reading([t("", "G", "bottom", 1), t("", "D", "bottom", 2), t("", "S", "bottom", 3)], view="front", title="TO-220")
+    rd = reading([t("1", "G", "bottom", 1), t("2", "D", "bottom", 2), t("3", "S", "bottom", 3)], view="front", title="TO-220")
     assert judge(rd, [("1", "G"), ("2", "D"), ("3", "S")], "mosfet", ("TO-220-3_Vertical",))["status"] == "agreed"
     assert judge(rd, [("1", "G"), ("2", "S"), ("3", "D")], "mosfet", ("TO-220-3_Vertical",))["status"] != "agreed"
-    top = reading(rd["terminals"], view="top", title="TO-220")
+    top = reading([dict(x, number="") for x in rd["terminals"]], view="top", title="TO-220")
     assert judge(top, [("1", "G"), ("2", "D"), ("3", "S")], "mosfet", ("TO-220-3_Vertical",))["status"] != "agreed"
 
 
 def test_sot23_diode_anode_one_cathode_three():
-    rd = reading([t("", "K", "top", 1), t("", "A", "bottom", 1), t("", "NC", "bottom", 2)], title="SOT-23")
+    rd = reading([t("3", "K", "top", 1), t("1", "A", "bottom", 1), t("2", "NC", "bottom", 2)], title="SOT-23")
     assert judge(rd, [("1", "A"), ("2", "NC"), ("3", "K")], "diode")["status"] == "agreed"
     assert judge(rd, [("1", "K"), ("2", "NC"), ("3", "A")], "diode")["status"] != "agreed"
 
