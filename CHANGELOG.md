@@ -312,7 +312,8 @@ a minor release may change command-line options and file formats.
 - Descriptions that write the unit out are compared with the Value: "10 KILO OHM", "1 Meg", "0.47 microfarad", "4.7
   MFD", and the code in "CAP CER 104 50V" (100 nF).
 - A part is held when the datasheet reader itself says that the sheet is another part's, that the package is unclear,
-  or that pads or pins were guessed or unreadable. The hold quotes the reader's sentence.
+  or that pads or pins were guessed or unreadable, also in its own words ("not printed, so I chose 1.6 mm", "went with the
+  24-lead one"). The hold quotes the reader's sentence.
 - A footprint without a thermal pad or tab is held when the datasheet read's own package name, the BOM's footprint or
   the part search ("Exposed Pad", "PowerPAD", "-EP", "(5 Leads + Tab)") names one.
 - Another part's datasheet that only compares itself with yours ("Replaces XYZ99", "Similar parts: ...") is no longer

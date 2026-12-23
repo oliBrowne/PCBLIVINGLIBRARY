@@ -1685,7 +1685,9 @@ def _packages_said(text, diode, kind):
         if t == "qfn" and body:
             said["bodies"] = [sorted(body)]
         elif t == "gullwing" and not width:               # TSSOP-8: 4.4 mm, or NXP's 3 mm; SSOP-16: 3.9, 4.4 or 5.3
-            said["bodies"] = [sorted(g["body"]) for g, _ in SP._generic() if g["pins"] == n and
+            places = re.search(rf"(?i)[A-Z][-_ ]?{n}-(\d{{1,2}})(?![\d.]|\s?(?:mm|mil|x))", text)      # SOIC-14-16: 14 leads in the
+            places = int(places[1]) if places and n < int(places[1]) <= 2 * n else n                    # 16 places of its body
+            said["bodies"] = [sorted(g["body"]) for g, _ in SP._generic() if g["pins"] == places and
                               (_FAMILY_KIND.get(g["fam"]) == k or {_FAMILY_KIND.get(g["fam"]), k} in
                                ({"TSSOP", "MSOP"}, {"SSOP", "QSOP"}))]
             if out and not said["bodies"]:                # '5-TSSOP, SC-70-5, SOT-353': no outline of its own, the other
