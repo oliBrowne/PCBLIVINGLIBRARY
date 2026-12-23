@@ -101,6 +101,10 @@ a minor release may change command-line options and file formats.
   - Two rows of pads that stand shifted along each other are no longer proved by the leads alone: each row was only
     compared about its own middle. Where a row lacks a pin, only the maker's land drawing proves
     the pads: no printed number says which place is empty.
+  - A thermal pad the maker draws in several pieces of copper is not one solid pad: a part whose footprint has another
+    number of pieces is held, KiCad's footprints too. The nine squares of KiCad's own ESP32 modules count as one pad now.
+  - When the AI service gives no answer, or the cost cap is used up, a KiCad part stays ready with its warning and the look
+    is offered again. A module's edge terminals may have a longer pad than a lead's, so good KiCad pads are no longer held.
   - A read you approve in the app, or send with `ecadlib datasheet batch`, needs the drawing as well. Such a part now also
     gets the checks a normal run ends with (a package only the BOM names, clashes with the BOM line, KiCad's symbol
     against the pin table); until now it was released without them. A plan made by an older version is held until you

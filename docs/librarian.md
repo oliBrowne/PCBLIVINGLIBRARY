@@ -177,6 +177,11 @@ pad_drawing_check = "auto"  # "auto" (default) | "off"
   A KiCad footprint picked by name is still released when every lead lies on its pad, whatever the shape of the maker's land.
 - It does not cover chip resistor and capacitor sizes, footprints from the built-in tables of standard packages, or leads
   that go through the board.
+- The look also says in how many pieces of copper the thermal pad is drawn. A footprint whose thermal pad is in another number
+  of pieces is held, KiCad's too: nine squares with bare board between them are not one solid pad. When the look cannot
+  tell, pads built from a read wait. The size of the single squares is not compared.
+- A KiCad footprint that is released because every lead lies on its pad, though the maker prints another land, says by how
+  many millimetres its pads differ (`land_check` in `librarian_state.json`, and the part's sources tried).
 - The look also copies the pad numbers the drawings print. Pads built from a read are held when a printed number sits on
   another pad. When the read listed its pads one by one, the part is also held if the drawing prints too few numbers to
   check them all ("1" and "4" with two pads between them say what the two are). For a KiCad footprint picked by name the

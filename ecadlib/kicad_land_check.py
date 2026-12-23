@@ -81,7 +81,9 @@ def judge(verdict, land):
     if s == "maker":
         return FITS, f"{land}: its pads are the maker's printed land{page}"
     if s == "leads":
-        return FITS, f"{land}: every lead of the maker's drawing lies on its pad{page}"
+        off = v.get("off")                            # (Oliver's decision 2026-12-22: KiCad's pads stay where the part fits them)
+        kept = f"; KiCad's pads were kept though they are up to {off:.2f} mm from the maker's printed land" if off and v.get("land") == "differs" else ""
+        return FITS, f"{land}: every lead of the maker's drawing lies on its pad{page}{kept}"
     if s == "waiting":
         return HELD, f"footprint: KiCad's {land} is not yet compared with the maker's drawing: {why}"
     off = v.get("off")
