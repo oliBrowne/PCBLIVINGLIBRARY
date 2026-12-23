@@ -8290,7 +8290,7 @@ class Reader:
                     f"look at the pad drawing: {d.name} (in datasheet/assistant/)" if purpose == "pad_drawing" else
                     f"read the pinout drawing: {d}"))
             self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": "assistant",
-                                   "via": "assistant", "purpose": purpose, "message": msg,
+                                   "via": "assistant", "purpose": purpose, "message": msg, "look": job.get("look"),
                                    "at": datetime.datetime.now().isoformat(timespec="seconds")})
             return msg
         if self.estimate_only or not self.key:
@@ -8325,7 +8325,7 @@ class Reader:
         r["purpose"] = purpose
         self.ledger.add(r)
         self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": model, "via": "sync",
-                               "purpose": purpose, "at": datetime.datetime.now().isoformat(timespec="seconds"),
+                               "purpose": purpose, "look": job.get("look"), "at": datetime.datetime.now().isoformat(timespec="seconds"),
                                "message": msg})
         return msg
 

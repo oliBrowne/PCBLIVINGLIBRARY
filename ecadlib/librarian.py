@@ -2623,13 +2623,13 @@ class Run:
                 return none(str(e)[:120])
         rd = self.reader
         from . import ai_cost as AC, drawing_read as DRD
-        if job is None and getattr(rd, "assistant", None) is None and not DRD.saved_look(rd, mpn):   # (a read's PDF is here:
-            if not getattr(rd, "key", None):                                                          # the look says itself)
-                return dict(none("no AI key to read the drawing with"), owed=True)
-            if not AC.looks_wanted(self.rules, getattr(self, "looks", None)):
-                return dict(none("KiCad's own footprints are compared only when you ask for it"), owed=True)
-            if getattr(rd, "estimate_only", False):
-                return dict(none("an AI look at its datasheet costs money and waits for your yes"), owed=True)
+        stop = None
+        if job is None and getattr(rd, "assistant", None) is None:       # (a read's PDF is here: the look says itself)
+            stop = "no AI key to read the drawing with" if not getattr(rd, "key", None) else \
+                "KiCad's own footprints are compared only when you ask for it" if not AC.looks_wanted(self.rules, getattr(self, "looks", None)) else \
+                "an AI look at its datasheet costs money and waits for your yes" if getattr(rd, "estimate_only", False) else None
+            if stop and not DRD.saved_look(rd, mpn):
+                return dict(none(stop), owed=True)
         if job is not None and job.get("sha256") and not job.get("data"):       # (free: asked again at the next run)
             return dict(none("the datasheet the read was made from could not be fetched again"), owed=True)
         if job is not None:                           # never the name the read took: a wrong one would pick the same drawing
@@ -2637,7 +2637,7 @@ class Run:
         data, _ = self.datasheet_pdf(item, ln, row, st, mpn)
         if not data:
             return none("no datasheet PDF could be had")
-        return rd.drawings({"data": data, "part": mpn, "name": item["name"]}, land)
+        return rd.drawings({"data": data, "part": mpn, "name": item["name"], **({"only_saved": stop} if stop else {})}, land)
 
     @staticmethod
     def _finish_found(st, row):

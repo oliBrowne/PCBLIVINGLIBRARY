@@ -189,7 +189,8 @@ def parse(msg, page_list=()):
 
 def read(reader, job, package=None):
     """The maker's drawings of this job's PDF -> {"status": "read" | "waiting" | "none", "why", "lands", "outlines",
-    "pages", "owed" (with none: not sent, no key yet or the cost cap used up: to be asked again), "via" (assistant: your assistant's look, no source independent of its own read)}. job: at least "data" (the PDF) and "part"; "cited_pages" (pages). Raises only when the API gave no answer (retried next run)."""
+    "pages", "owed" (with none: not sent, no key yet or the cost cap used up: to be asked again), "via" (assistant: your assistant's look, no source independent of its own read)}. job: at least "data" (the PDF) and "part"; "cited_pages" (pages);
+    "only_saved" (why nothing may be sent: then a saved answer to this very question, or none). Raises only when the API gave no answer (retried next run)."""
     from . import datasheet as D, pdf_render as PR
     none = lambda why, status="none": {"status": status, "why": why, "lands": [], "outlines": [], "pages": []}
     data, part = job.get("data"), str(job.get("part") or "")
@@ -209,6 +210,10 @@ def read(reader, job, package=None):
         return none("no page of the datasheet looks like a land or package drawing")
     model = (reader.cfg.get("cross_check_model") or "").strip() or getattr(reader, "model", "") or ""
     key = "pads-" + hashlib.sha256(json.dumps([digest, model, part, package, page_list, DPI, version()]).encode()).hexdigest()[:24]
+    saved = getattr(getattr(reader, "results", None), "get_check", None)
+    if job.get("only_saved") and "message" not in (callable(saved) and saved(key) or {}):     # never sent: the reason why
+        return dict(none(job["only_saved"]), owed=True)
+    job = dict(job, look=version())
     try:
         images = [PR.render_png(data, p, DPI) for p in page_list]
     except Exception as e:
@@ -221,17 +226,18 @@ def read(reader, job, package=None):
         return none(str(e), "waiting")
     except Unavailable as e:
         return dict(none(str(e)), **({"owed": True} if getattr(e, "later", False) else {}))
-    saved = getattr(getattr(reader, "results", None), "get_check", None)
     mine = getattr(reader, "assistant", None) is not None or callable(saved) and (saved(key) or {}).get("via") == "assistant"
     return dict(got, status="read", why="", pages=page_list, **({"via": "assistant"} if mine else {}))
 
 
 def saved_look(reader, part):
-    """Is a look at this part's drawing in the reader's result cache? Without a key it is all there can be."""
+    """Is a look at this part's drawing, by the instructions of today, in the reader's result cache? Without a key it is all there
+    can be. (It may be of another PDF, package or model: only `read` can tell.)"""
     d = getattr(getattr(reader, "results", None), "dir", None)
     for f in d.glob("pads-*.json") if d and d.is_dir() else ():
         try:
-            if json.loads(f.read_text(encoding="utf-8")).get("part") == part:
+            rec = json.loads(f.read_text(encoding="utf-8"))
+            if rec.get("part") == part and rec.get("look") == version():
                 return True
         except (OSError, ValueError, AttributeError):
             continue

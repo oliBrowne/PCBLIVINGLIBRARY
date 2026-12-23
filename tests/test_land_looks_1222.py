@@ -308,6 +308,40 @@ def test_the_looks_at_kicads_footprints_are_a_choice_of_their_own(tmp_path, monk
     assert asked == ["ACM100"]
 
 
+@lite
+def test_an_older_saved_look_buys_no_new_one(tmp_path, monkeypatch):
+    """A look saved for another PDF, package, model or by older instructions let a new one be sent with the looks turned off
+    (review 2026-12-23). Its own answer is used, free, whatever the setting."""
+    from ecadlib import drawing_read as DR, pdf_render as PR
+    from tests.test_drawing_check_1222 import answer, message
+    real, ask = D.Reader.drawings, {"datasheet": {"pad_drawing_check": "reads"}}
+    _, _, http, bom = _chip(tmp_path, monkeypatch, estimate=True)
+    monkeypatch.setattr(D.Reader, "drawings", real)
+    monkeypatch.setattr(DR, "pages", lambda *a, **k: [1])
+    monkeypatch.setattr(PR, "render_png", lambda *a: b"png")
+    monkeypatch.setattr(D.Reader, "_page_texts", lambda *a: ["land pattern"])
+    sent = []
+    monkeypatch.setattr(D.Reader, "_send_fn", lambda self, job: (lambda body: (sent.append(job["part"]), dict(
+        message(answer()), usage={"input_tokens": 9000, "output_tokens": 900}))[1], None))
+    run = lambda rules, key="sk-test": TL.run(tmp_path, http=http, bom=bom, sources=["kicad", "standard", "datasheet"], rules=rules,
+                                              reader=_reader(tmp_path, http, key, rules=rules))[0]["ACM100"]["librarian"]["land_check"]
+    old = {"key": "pads-" + "0" * 24, "part": "ACM100", "message": {}}
+    for rec, counts in ((old, False), (dict(old, look=DR.version()), True)):
+        rd = _reader(tmp_path, http)
+        rd.results.put(old["key"], rec)
+        assert DR.saved_look(rd, "ACM100") is counts
+        assert "only when you ask" in run(ask)["why"] and "no AI key" in run({}, None)["why"] and not sent, sent
+    got = run({})
+    assert sent == ["ACM100"] and "owed" not in got, (sent, got)
+    for f in rd.results.dir.glob("pads-0*.json"):
+        f.unlink()
+    st = tmp_path / "out" / "librarian_state.json"
+    state = json.loads(st.read_text(encoding="utf-8"))
+    state["ACM100"]["land_check"]["owed"], state["ACM100"]["bom_line"] = True, [{}, {}]
+    st.write_text(json.dumps(state), encoding="utf-8")
+    assert run(ask)["why"] == got["why"] and sent == ["ACM100"]                      # the saved answer, not sent again
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main
