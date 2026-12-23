@@ -82,21 +82,22 @@ SIDE = {0:"right", 90: "top", 180: "left", 270: "bottom"}
 # ---------------------------------------------------------------- fetching
 def fetch(http, repo, path):
     """One file of the KiCad libraries -> its text, or None when it is not there. "Too many requests", a server error or a
-    dropped connection is asked again (httpcache.RETRIES times, waiting as long as the server says): one such answer left
+    dropped connection is asked again (httpcache.RETRIES times at most, waiting as the server says): one such answer left
     a part without the symbol KiCad has. Once every try failed, the next files are asked once each until one answers, so a
     site that is down does not hold up every part."""
     url = GITLAB.format(repo=repo, path=path)
     r = http.get(url)
     for n in range(0 if getattr(http, "kicad_down", False) else H.RETRIES):
-        if not H.worth_another_try(r):
+        if not H.worth_another_try(r) or n and not r.status:       # (a timeout has taken its 20 s: one more try)
             break
         wait = H.retry_after({str(k).lower(): v for k, v in (getattr(r, "headers", None) or {}).items()}.get("retry-after"))
         time.sleep(H.BACKOFF * 2 ** n if wait is None else wait)
         r = http.get(url)
-    try:
-        http.kicad_down = H.worth_another_try(r)
-    except AttributeError:                    # a client that takes no attribute: asked again for every file
-        pass
+    if not getattr(r, "from_cache", False):   # (a file from the cache says nothing of the server)
+        try:
+            http.kicad_down = H.worth_another_try(r)
+        except AttributeError:                # a client that takes no attribute: asked again for every file
+            pass
     if r.status == 404:
         return None
     if not r.ok:
