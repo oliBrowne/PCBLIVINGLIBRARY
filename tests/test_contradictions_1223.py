@@ -277,3 +277,12 @@ def test_a_line_that_asks_for_more_than_its_part_has():
         assert PK.asks_more(line, text) is None, (line, text)
     held = L.words_clash({}, {}, {"designator": "Q1", "mpn": "AO3400A", "description": "N-MOSFET 60V"}, {"src_description": fet})
     assert held.startswith("rating: the BOM line asks for 60 V but the part search description") and "says 30 V: the part is worse" in held
+
+
+def test_a_word_in_place_of_the_number_is_no_number():
+    """'DNP' under the part number: the fiducials, holes and resistors of a real list were 'another part than its number DNP'."""
+    from ecadlib import librarian as L
+    for number in ("DNP", "N/A", "-"):
+        line = {"designator": "FID1", "value": "Fiducial", "mpn": number, "libref": "Fiducial", "description": "MountingHole", "other_cells": "Note: BSS138"}
+        st = {"symbol": {"source": "kicad:Mechanical:Fiducial", "file": "x"}, "footprint": {"source": "kicad:Fiducial:Fiducial_0.75mm_Mask1.5mm"}}
+        assert L.drawn_clash(st, line) is None and L.designator_clash(st, dict(line, designator="Q1")) is None and L.remark_clash(st, {"name": "Fiducial"}, line, {}, None) is None, number

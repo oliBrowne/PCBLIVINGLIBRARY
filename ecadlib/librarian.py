@@ -3257,10 +3257,16 @@ def order_code_clash(st, ln, row):
     return f"part kind: the BOM line says {said} but the text of KiCad symbol {by['symbol']}{whole} says nothing of it: check the part number" if said else None
 
 
+def _number_of(ln):
+    """The part number of a BOM line, '' for none or a word in its place ('DNP', 'N/A')."""
+    mpn = str(ln.get("mpn") or "").strip()
+    return "" if T.placeholder_mpn(mpn) else mpn
+
+
 def designator_clash(st, ln):
     """'part kind: ...' when a designator of the line stands for another kind of part than its number: an LM393 on Q1, a BAT54S on C7 (part_kinds.other_letters)."""
     from . import part_kinds as PK
-    by, mpn = _kicad_facts(st), str(ln.get("mpn") or "").strip()
+    by, mpn = _kicad_facts(st), _number_of(ln)
     libs = {by["symbol"].split(":")[0]} if by else set()
     if not by and re.search(r"[A-Za-z]", mpn) and re.search(r"\d", mpn):              # (a passive's letter gave the part a passive's symbol: 1N4148W on L7)
         names, kinds = _kicad_kind(mpn)
@@ -3285,7 +3291,7 @@ def remark_clash(st, item, ln, row, kind):
     which is read as if it were the description. What a longer remark says is as often of the circuit, an alternative or another board."""
     from . import mpn_decode as MD, part_kinds as PK
     from .bom_triage import _ALTERNATE_HEADER, _camel_header, _fold, line_cells
-    mpn, silent = str(ln.get("mpn") or "").strip(), None
+    mpn, silent = _number_of(ln), None
 
     def asked(text):
         x = dict(ln, description=text, other_cells="", libref="", mpn_cell="")
@@ -3327,7 +3333,7 @@ def drawn_clash(st, ln):
     A name KiCad does not know says nothing, but for the number's own type with another ending (an FT232RQ beside an FT232RL)."""
     from . import part_kinds as PK
     from .mpn_decode import _one_or_two, _other_ending
-    mpn, own, seen = str(ln.get("mpn") or "").strip(), (st.get("symbol") or {}).get("source"), st.get("drawn") or {}
+    mpn, own, seen = _number_of(ln), (st.get("symbol") or {}).get("source"), st.get("drawn") or {}
     names = (seen.get("names") or {}) if seen.get("symbol") == own else {}
     for name in _drawn_names(ln) if own else ():
         two = PK.drawn_apart(name, own.split(":")[-1])
@@ -5897,7 +5903,7 @@ class Run:
         another part's, '' for a stand-in or a name KiCad does not know}}, for drawn_clash, which asks it of every line on every run. What
         was compared with this very symbol before is not fetched again."""
         own, was = st.get("symbol") or {}, st.pop("drawn", None) or {}
-        lines = [x for x in (ln, *(x for x, _ in ln.get("other_lines") or ())) if x.get("mpn")]
+        lines = [x for x in (ln, *(x for x, _ in ln.get("other_lines") or ())) if _number_of(x)]
         names = dict.fromkeys(n for x in lines for n in _drawn_names(x))
         if names and own.get("source") and own.get("file"):
             before, pins = (was.get("names") or {}) if was.get("symbol") == own["source"] else {}, self.symbol_pins(st)
