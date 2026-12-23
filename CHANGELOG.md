@@ -105,7 +105,8 @@ a minor release may change command-line options and file formats.
     datasheet the tab's length is not compared, so those still wait.
   - A pitch printed only as a range (0.55 to 0.75 mm) now has to contain the footprint's own pitch, so a smaller
     package no longer passes on a larger one's pads (SC-70-5 on a SOT-23-5).
-  - A pad up to 1 mm larger than a size the maker prints as a minimum no longer counts as wrong; it proves nothing either.
+  - A pad a little larger than a size the maker prints as a minimum no longer counts as wrong (0.3 mm, or 2 % of a large
+    size); it proves nothing either.
   - A bare locating hole is no longer counted as a pad. Pads built from a read that has such holes wait, because where
     the holes go is not compared.
   - Two rows of pads that stand shifted along each other are no longer proved by the leads alone: each row was only

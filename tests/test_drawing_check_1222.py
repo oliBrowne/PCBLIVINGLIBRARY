@@ -73,6 +73,9 @@ def test_a_pad_larger_than_a_printed_minimum_contradicts_nothing_and_proves_noth
     for bad in (two(85.5, 7.3, 6.4), two(86.88, 7.0, 6.5), two(86.88, 7.5, 6.0), two(88, 7.5, 6.5), two(86.88, 8.5, 6.5)):
         assert status(bad, least) == "differs", bad[0]
     exact = dict(least, dims=[dict(d, min=None) for d in least["dims"]])
+    small = {"pads_drawn": 2, "unit": "mm", "dims": [dim("pad_size", H, .8, .8), dim("pad_size", V, .95, .95), dim("outer", H, 2.45, 2.45)]}
+    assert status(two(2.45, .8, .95), small) != "differs" and status(two(2.6, .9, 1.0), small) == "unproven"
+    assert status(two(2.85, 1.025, 1.4), small) == "differs"         # the next size up: 0805 pads on an 0603 drawing (stress test of #499)
     assert status(two(86.88, 7.5, 6.5), exact) == "differs"          # printed without MIN: another size is another land
 
 

@@ -309,7 +309,8 @@ def in_mm(drawing):
                                                      if isinstance(d.get(f), (int, float))}) for d in drawing.get("dims") or []])
 
 
-ABOVE_MIN = 1.0                       # mm a pad may be larger than a size the maker prints as a minimum before it contradicts it
+ABOVE_MIN = (0.3, 0.02, 1.0)          # how far a pad may exceed a size the maker prints as a minimum before it contradicts it: at least
+                                      # 0.3 mm, 2 % of a large size, at most 1 mm (the next smaller package is less than 1 mm away)
 RING = (0.1, 0.8)                     # mm of copper round a printed hole that a drawing with no pad size leaves to us
 
 
@@ -343,7 +344,7 @@ def _one(pads, dims, turned, tol0=TOL):
         exact = exact and tol0
         axes = {"horizontal": (0,), "vertical": (1,)}.get(d.get("axis"), (0, 1))
         least = d.get("min") is not None and d.get("max") is None and d["min"] == v and kind in ("pad_size", "outer")
-        todo.append((kind, v, tol, exact, tuple(1 - a for a in axes) if turned else axes, ABOVE_MIN if least else 0))
+        todo.append((kind, v, tol, exact, tuple(1 - a for a in axes) if turned else axes, min(ABOVE_MIN[2], max(ABOVE_MIN[0], ABOVE_MIN[1] * v)) if least else 0))
     again = True
     while again:                                      # a measure two things share is settled once the others fix one of them
         again, left = False, []
