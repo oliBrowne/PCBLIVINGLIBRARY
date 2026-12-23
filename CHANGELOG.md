@@ -676,6 +676,9 @@ a minor release may change command-line options and file formats.
   first member's own sheet, which held the ATtiny1616 and ATtiny1617.
 - Two agreeing reads no longer release a footprint when the BOM, the part search or the maker's ordering code names
   another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
+- Pin labels of two words that share the first one ("SEG D", "SEG E", "DIG 0" on a MAX7219) are placed by their own pin
+  numbers in the pinout drawing's text. They were cut to "SEG" and "DIG", so the drawing never confirmed such a chip, and
+  two of them exchanged were not seen there.
 - A library built before chokes and arrays had their own symbol file: such a released part keeps the shared one and its
   name, unless another part uses the same file. Those are built again, and a released one changes only once you approve it.
   A choke with no Value shows its part number on the schematic.
