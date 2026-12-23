@@ -54,10 +54,10 @@ def test_symexp02_vref_n_is_ground():
     assert _pins(sym)["2"][2] == "bottom" and SL.check(sym) == []
 
 
-# symexp-03: altium_lib.footprint_from_kicad (app.build_altium_models / the MCP tool convert KiCad library footprints
-# with it) dropped every fp_circle / fp_arc (a radial part's courtyard circle, the pin-1 arc), refused a bottom-side
-# pad as "non-copper" (thermal-via QFNs) and put an SMD pad with a (drill (offset ..)) at its anchor instead of where
-# KiCad draws its copper; they now go through kicad_import's converter, as the librarian's footprints do
+# symexp-03: altium_lib.footprint_from_kicad (a KiCad footprint into Altium's) dropped every fp_circle / fp_arc (a radial
+# part's courtyard circle, the pin-1 arc), refused a bottom-side pad as "non-copper" (thermal-via QFNs) and put an SMD pad
+# with a (drill (offset ..)) at its anchor instead of where KiCad draws its copper; they now go through kicad_import's
+# converter, as the librarian's footprints do
 GOLDEN = Path(__file__).parent / "fixtures" / "kicad_golden"
 
 

@@ -78,6 +78,22 @@ a minor release may change command-line options and file formats.
 - **The website's opening animation is 30 % shorter**: 6 screens of scrolling on a laptop, not 8.5. The first and last
   screen and the moves between the beats lost the most, the six steps about a fifth.
 
+### Removed
+
+- ecadlib no longer drives a browser by remote control to download a datasheet. Playwright, the package behind it, was
+  167 MB of the install (364 MB before, 198 MB now, on Linux with Python 3.13) and got 1 of the 71 datasheets of the
+  October benchmark run and 2 in the December one. A link that the two lighter ways are refused for goes on to the
+  Internet Archive, the web search and your own browser, as before. The word `browser` in an old
+  `[datasheet] download` list or in `ECADLIB_DOWNLOAD` is ignored, with a note, and `ECADLIB_BROWSER` does nothing.
+- The **Build .PcbLib / .SchLib** button on the page, and the MCP tool `build_altium_models`. They converted a BOM's
+  footprints from your KiCad libraries and wrote two generic symbols, with no check. **Fill the library** builds the
+  same files, checks them, and **Export DbLib** or Altium 365 takes them from there. Files the button made stay where
+  they are (`altium_models/` in the workspace).
+- The part sources `snapmagic` and `samacsys`. Neither has a public API, and ecadlib never had a lookup behind them: a
+  key you set for one did nothing but add a note to each line. An old `[providers] order`, `--providers` list or
+  `library.lock.json` that names one beside other sources skips it, with a note.
+- `ecadlib style export-dataset`, which wrote your library as training data for a model of your own.
+
 ### Fixed
 
 - A datasheet page that only pictures a circuit board ("Printed Circuit Board for DFN Device") is no longer taken for
@@ -387,6 +403,14 @@ a minor release may change command-line options and file formats.
   file that is a link stays one, and a read-only settings file is left alone.
 - Two libraries installed into KiCad at the same moment (`ecadlib kicad-install`, MCP `kicad_install`) both stay: one
   could overwrite the other's entry and both said installed.
+- A KiCad symbol taken by the part's name is now compared with the maker's pin table whenever its datasheet can be had
+  (the PDF's own text: free, no model, about a second a part and one download). A pin the datasheet clearly names
+  otherwise holds the part and says which: STM32G070RBT6 and STM32G031K8T6 were released with PA9 and PA10 hidden as
+  not connected, STM32G0B1KET6N with VDDIO2 named VDD, ADS1298IPAGR with a negative test pin named positive. Other
+  spellings and extra functions do not hold a part, nor does a name the sheet itself prints for that pin elsewhere
+  (another version's drawing or list). The check waits at most about 20 s a part for a download, asks a dead host or
+  link once a run, follows `[datasheet] download`, and downloads nothing offline or for a part that is held anyway;
+  when nothing could be compared, the part's record says why.
 - CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
   macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
 - A power part is no longer held because the second datasheet read calls its metal tab by its place ("CASE", "TAB",
@@ -415,6 +439,8 @@ a minor release may change command-line options and file formats.
   part missing its pad 1 and a bump grid without A1 still hold.
 - A castellated module on a 1.1 mm pitch (LCC-18, no exposed pad) may have 0.8 mm terminals: the 0.75 mm cap on a lead's
   width is for fine pitches and keeps its place on a 1.27 mm WSON.
+- Windows: a key or sign-in stored in the same moment the setup page read the key file could fail to be stored, or be
+  taken as missing. Both now try again.
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
   (the file with its key was gone before the old server was). The key now stays in place through the move.
 

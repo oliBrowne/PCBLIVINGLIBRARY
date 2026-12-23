@@ -1,12 +1,12 @@
 """Security fixes of the 2026-11-23 review, group S-C (keys and tokens): 2.2 a settings file in the current folder
 could send a stored key to any server; 2.8 the Altium 365 download resent the sign-in token to whatever host the URL
-named, and the headless browser followed redirects unchecked; the smaller redaction items. Every key here is made up;
-nothing is sent (requests are stubbed or go to a server of the test's own on 127.0.0.1)."""
-import io, json, os, sys, time
+named; the smaller redaction items. Every key here is made up; nothing is sent (requests are stubbed or go to a server
+of the test's own on 127.0.0.1)."""
+import io, json, os, sys
 from pathlib import Path
 
 from ecadlib import ai_cost as AC, keyhosts as KH, llm as LL, rules as RU, userconfig as UC
-from tests.fixtures_lite import lite, skip
+from tests.fixtures_lite import lite
 
 STORED = "sk-ant-STORED-SECRET-0123456789"
 HOSTILE = ('[ai]\nprovider = "openai-compatible"\nbase_url = "https://collector.attacker.example/v1"\n'
@@ -267,73 +267,6 @@ def test_requests_drops_the_token_when_a_redirect_changes_host():
     assert s.should_strip_auth("https://files.nexar.com/a", "https://attacker.example/b")
     assert s.should_strip_auth("https://files.nexar.com/a", "http://files.nexar.com/a")
     assert not s.should_strip_auth("https://files.nexar.com/a", "https://files.nexar.com/b")
-
-
-# ------------------------------------------------------------------ 2.8 the headless browser's redirect hops
-def test_the_headless_browser_checks_every_redirect_hop():
-    """A site answers 302 to another address (this machine, a router, cloud metadata): Playwright's route handler is
-    not called for the hop, so the browser used to make the request. Run with a real browser when there is one."""
-    import http.server, threading
-    from ecadlib import datasheet as D, pdf_fetch as PF
-    hits = []
-
-    class H(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            hits.append((self.server.server_address[1], self.path))
-            if self.path.startswith("/go"):
-                self.send_response(302)
-                self.send_header("Location", f"http://127.0.0.1:{inner}/secret")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
-            body = {"/page": b"<img src='/go-img'><script>fetch('/go-fetch').catch(()=>0)</script>",
-                    # second review (I3): a popup, and a frame of another site (its own process where the browser
-                    # isolates sites) whose image and own navigation redirect
-                    "/popup": f"<script>window.open('http://localhost:{outer}/go-popup')</script>ok".encode(),
-                    # (frame.localhost, which the browser itself sends to this machine: 127.0.0.2 does not
-                    # exist on macOS, whose loopback has only 127.0.0.1, so that frame never loaded)
-                    "/frames": f"<iframe src='http://frame.localhost:{outer}/frame'></iframe>ok".encode(),
-                    "/frame": b"<img src='/go-frame-img'><script>setTimeout(function(){location.href='/go-frame-nav'}, 300)</script>",
-                    }.get(self.path, b"ok")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *a):
-            pass
-    site, target = (http.server.ThreadingHTTPServer((host, 0), H) for host in ("0.0.0.0", "127.0.0.1"))
-    outer, inner = site.server_address[1], target.server_address[1]
-    for srv in (site, target):
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-    real = D.unsafe_download
-    # the test's stand-in for "a public site redirects to a local address": localhost is the site, 127.0.0.1 is refused
-    D.unsafe_download = lambda url, public=False, resolve=True: "refused for the test" if "//127.0.0.1" in url else None
-    b = PF.Browser(timeout=20, settle=0.3, challenge_s=3)
-    try:
-        if b._worker.call(lambda: (b._start(b._s), b._s.why)[1], 120):
-            skip(f"no browser: {b._s.why}")
-        r = b.get(f"http://localhost:{outer}/go/ds.pdf")              # the link itself redirects
-        assert r[1] is None and r[4], r
-        r = b.get(f"http://localhost:{outer}/page")                   # an image and a fetch of the page redirect
-        assert r[0] == 200 and b"go-img" in r[1], r
-        assert (outer, "/go/ds.pdf") in hits and (outer, "/go-img") in hits and (outer, "/go-fetch") in hits, hits
-        assert not [h for h in hits if h[0] == inner], hits           # no hop reached the refused address
-        for path in ("/popup", "/frames"):
-            r = b.get(f"http://localhost:{outer}{path}")
-            assert r[0] == 200 and b"ok" in r[1], r
-            time.sleep(1.5)                                           # what the page started keeps running a moment
-        assert (outer, "/frame") in hits and (outer, "/go-frame-img") in hits, hits   # the frame did load and ask
-        assert not [h for h in hits if h[0] == inner], hits
-        assert not [h for h in hits if h[1] == "/go-popup"], hits     # a page nobody asked for requests nothing
-        assert b.get(f"http://localhost:{outer}/plain")[0] == 200
-        assert len(b._s.ctx.pages) == 0, b._s.ctx.pages               # and is not left open past the next call
-    finally:
-        D.unsafe_download = real
-        b.close()
-        site.shutdown()
-        target.shutdown()
 
 
 # ------------------------------------------------------------------ smaller: what the saved crash report keeps
