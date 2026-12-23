@@ -517,6 +517,11 @@ a minor release may change command-line options and file formats.
   - a two-pin LED, diode or polarized capacitor whose footprint has no polarity mark, or whose mark or land convention
     contradicts the symbol's pins, however the datasheet spells anode and cathode;
   - a listing that says formed or bent leads, long body or flat leads, or more leads beside the tab than the land has;
+  - pads built from a datasheet read when the listing says formed leads and the read did not take that drawing (a TO-92
+    sheet draws the straight leads too), or when the listing counts more leads beside the tab than the read found;
+  - a drilled footprint for a part listed as surface mount only, and the other way round, whatever source it came from;
+  - a board connector whose listing gives another number of positions or another pitch than the footprint built;
+  - a two-lead part whose listed lead spacing is not the distance of its holes;
   - a read that mostly disagrees with its own PDF's dimension table says so, and a second read alone does not release it;
   - a common-mode choke never gets the two-pin inductor symbol;
   - a pin list or paragraphs headed for another package ("PIN FUNCTIONS (SC-70)" for a SOT-23 part), or written about a
@@ -636,6 +641,11 @@ a minor release may change command-line options and file formats.
   another crystal's (ABM8G's says "low cost version of ABM8 crystal").
 - With your assistant as the reader, a part that needs only its symbol from the datasheet is released when the pinout
   drawing agrees with it, as a part that needs both already was. The agreement was thrown away before.
+- A single logic gate whose KiCad symbol leaves the gate's pins without names (only VCC and GND named) can be confirmed by the maker's
+  table with one column per package: the pins are called what the gate makes them (output Y, inputs A and B), and every one
+  must stand in this package's own column. Tri-state, inverted-input and larger gates still wait.
+- A distributor's case that lists several packages ("8-TSSOP, 8-MSOP" for a VSSOP part) no longer picks the TSSOP column of
+  a pin table that has no VSSOP column.
 - The second read's copy of the maker's land is compared with every pad built, a power package's tab and the thermal pad
   too, and with the pad numbers the drawing prints. A thermal pad of another size than the one built, or a land that
   fits only a quarter turn round where the body does not bear that out, waits for a person. A land that sizes only the
@@ -667,6 +677,30 @@ a minor release may change command-line options and file formats.
   taken as missing. Both now try again.
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
   (the file with its key was gone before the old server was). The key now stays in place through the move.
+- A KiCad symbol matched by its name and a suffix no longer brings its sister part's footprint: when the datasheet's
+  ordering table lists the two part numbers with different outline numbers or drawing codes, the part is held and the line
+  names both (NXP PCA9306DP is SOT505-1, PCA9306DP1 is SOT505-2, 0.9 mm narrower; the part search calls both "8-TSSOP", so
+  PCA9306DP1,125 was released on the wrong one). A suffix that the table gives no other package holds nothing.
+- A datasheet read that names a doubt ("not sure this drawing is of this part", "pitch: could be 0.65 or 1.27") now waits
+  for a person whatever second read agrees with it. With another model's second read and a standard footprint it was
+  released, and so was a standard footprint picked by a pitch or lead span that only one read gives. Only a plain blank
+  for a size the standard footprint brings itself (terminal length, hole size) may stay open.
+- Altium symbols: a pin name with the datasheet's minus sign (REFIN1(−), IN−) is written with a plain "-". It came out
+  as "REFIN1(?)".
+- The bar over an active-low pin name is also looked for on a page of the pin table that the reader was not sent (AD7124-4:
+  the rows of CS and SYNC were on it, and the part was held because one read had left the bars out).
+- Two agreeing reads by your assistant now also release a part whose read left a number blank that its footprint does not
+  use, because a checked KiCad land is built in place of the read's pads (GBU4A, KBU4A). That already held for any other
+  second source. Both reads must have given the sizes the land was picked by (body, pitch, pin count, exposed pad), and
+  the release goes when the read's own pads are built after all.
+- A held datasheet read now says what to check: the package, the pads or the pin names, and why nothing separate confirmed
+  them ("the pads: the drawing could not be read in full (lead span)", "the pin names: ... the pinout drawing has not been
+  read yet"). Before, the line only said to compare the read with the PDF. It changes no release and asks no model.
+- A power package whose metal tab one read counts as a pin and the other does not (4 or 3 pins in SOT-223), or that the
+  drawing calls "mb", is built on the land that numbers the tab as the drawing does, and that difference alone no longer
+  asks a person to confirm the datasheet is this part's (LM317DCYR, BUK9Y4R4-40E). The tab's name still has to agree.
+  A pin table that says "TAB" in every column, with the same numbers in each, no longer waits for which column is this
+  part's (LM317 in SOT-223, whose drawing calls the tab 4).
 
 ## [0.4.2] - 2026-12-21
 
