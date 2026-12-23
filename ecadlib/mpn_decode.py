@@ -671,6 +671,19 @@ def _on_kind(kind, designator):
     return toks, all(ours(t) for t in toks)
 
 
+# letters that only begin like a resistor's or a capacitor's: RN1 a network, RV1 / RT1 / RP1 a part whose number has other codes, CN1 a plug
+_NO_R_OR_C = re.compile(r"(?i)R(?:N|V|TH?|P|POT|LY?|Y|F|LED)|C(?:N|ONN?|R|B|T|MC?)")
+
+
+def _may_be(kind, designator):
+    """_on_kind for a line whose part number says the kind already: CIN1 and RSENSE1 are places for it too, so is a C? with no number
+    yet, and a word beside the designators says nothing ('C7 to C9')."""
+    toks, ours = _on_kind(kind, designator)
+    refs = [(t, re.match(r"[A-Za-z]+", t)[0]) for t in toks if re.match(r"[A-Za-z]+[\d_?*]", t)]
+    return toks, ours or bool(refs) and all(_on_kind(kind, t)[1] or c[0].upper() == KIND_PREFIX[kind][0] and not _NO_R_OR_C.fullmatch(c)
+                                            for t, c in refs)
+
+
 def bead_clash(line):
     """Why a line with a ferrite bead's part number (its series: stdparts.is_ferrite), a coil's, a fuse's or an LED's
     (stdparts.mpn_size) is not that part: every designator is a resistor's or a capacitor's (1 ohm on R1 with Littelfuse's
@@ -713,9 +726,28 @@ _NO_OUTPUT = re.compile(r"(?i)[\d.]+ ?V? ?(?:to|-|\u2013|~|\.\.+) ?[\d.]+ ?V(?:D
 _VOLTS_NAMED = re.compile(r"(?i)(?<![\d.])(\d{1,2}(?:\.\d+)?)\s?V(?:DC)?(?![a-z\d])|(?<![\d.])(\d{1,2})V(\d)(?!\d)|(?<=[a-z\d])-(\d{1,2}\.\d)(?![\d.])")
 
 
+# a Zener's whole volts behind its type (BZT52C12, BZV55-B10, BZX84C15VLYFHT116, MM3Z16VT1G, ZMM18), and the two JEDEC series, whose
+# numbers only count the voltages (1N4733A, MMSZ5231B; onsemi 1N4728A and Bourns / Vishay 1N5221B sheets)
+_ZENER = re.compile(r"(?:S?Z)?(?:BZ[DGMTVX]\d{2,3}[A-Z]?-?[ABC]|ZMM55-?[ABC]|ZM[MDY](?!55)|ZP[DY]|ZY|MM[135]Z|MMSZ|[PTU]DZ[SV]?|SMAZ|TZM[BC])"
+                    r"(\d{1,3}(?:\.\d)?)(?!\.?\d|V\d)")
+_JEDEC = re.compile(r"(?:S?Z)?(?:1N|LL|DL|ZMM?|MM[SB]Z|TZM)(47|52)(\d\d)(?!\d)")
+_JEDEC_VOLTS = {"47": (28, "3.3 3.6 3.9 4.3 4.7 5.1 5.6 6.2 6.8 7.5 8.2 9.1 10 11 12 13 15 16 18 20 22 24 27 30 33 36 39 43 47 51 56 62 68 75 82 91 100".split()),
+                "52": (21, "2.4 2.5 2.7 2.8 3 3.3 3.6 3.9 4.3 4.7 5.1 5.6 6 6.2 6.8 7.5 8.2 8.7 9.1 10 11 12 13 14 15 16 17 18 19 20 22 24 25 27 28 30 33 "
+                           "36 39 43 47 51 56 60 62 68 75 82 87 91 100".split())}
+_IS_ZENER = re.compile(r"(?:S?Z)?(?:BZ[DGMTVX]\d|ZM[MDY]|ZP[DY]|ZY\d|MM[135]Z|MM[SB]Z|[PTU]DZ|TZM|SMAZ|(?:1N|LL|DL)(?:47|52)\d\d(?!\d))")
+# the volts right beside the word in a description; its test points and leakage are others ('ZENER 12V 500MW', '15V Zener')
+_ZENER_SAID = re.compile(r"(?i)zener\W{0,3}(?:(?:diode|voltage)\w*\W{0,3})?(\d{1,3}(?:\.\d+)?)\s?V(\d?)(?![a-z\d])|(?<![\d.])(\d{1,3}(?:\.\d+)?)\s?V(\d?)\W{0,3}zener")
+
+
 def _fixed_volts(number):
     """The one voltage a regulator's or Zener's number says, or None. A converter's R-78E5.0-0.5 names volts and amperes, and
     PESD5V0 is a protection diode for lines up to 5 V."""
+    whole, jedec = _ZENER.match(number), _JEDEC.match(number)
+    if jedec:
+        first, volts = _JEDEC_VOLTS[jedec[1]]
+        return dict(enumerate(map(float, volts), first)).get(int(jedec[2]))
+    if whole:
+        return float(whole[1])
     said = {a or b.replace("V", ".") for a, b in _SAYS_VOLTS.findall(number)}
     return float(said.pop()) if len(said) == 1 and len(re.findall(r"\d\.\d", number)) <= 1 and not re.search(r"ESD|TVS", number) else None
 
@@ -814,7 +846,8 @@ def words_clash(line):
     number = re.sub(r"\s", "", mpn.upper())
     ntc, tvs, bead = _THERMISTOR.match(number), SP.TVS_SERIES.match(number), SP.is_ferrite(mpn=mpn)
     ohms = [_eia(ntc[1] or ntc[2], low_mult=True)] if ntc else code_values(mpn, "Beads")[1] if bead else []
-    fixed = _fixed_volts(number) if re.match(r"(?i)\W*(?:U|IC|VR|REG|D|Z|ZD)_?\d", str(line.get("designator") or "")) else None
+    regulator = re.match(r"(?i)\W*(?:U|IC|VR|REG|LDO|PS|V?DZ?|ZD?|CR|TVS)_?\d", str(line.get("designator") or ""))
+    fixed, zener = _fixed_volts(number) if regulator else None, _IS_ZENER.match(number)
     for text, named in ((value, f"Value {value}"), (desc, f"the description {desc[:60]!r}")):
         is_ = ""
         if ohms:                                      # ('NTC10K 3950K' is 10k and its B value; a bead's 50 mOhm its DC resistance)
@@ -825,12 +858,19 @@ def words_clash(line):
         elif tvs:
             volts = [float(a or b) for a, b in re.findall(r"(?i)(?<![\w.])(\d+(?:\.\d+)?)\s*V|\bTVS[-_ ]?(\d{1,2}(?:\.\d)?)(?![\w.])", text)]
             is_ = volts and min(volts) > 1.9 * float(tvs[1]) and f"a {tvs[1]}V TVS"
-        elif fixed:                                   # ('12V to 3.3V' names the number's own too)
+        elif fixed and zener and text is not value:
+            volts = [float(f"{a or c}.{b or d}" if b or d else a or c) for a, b, c, d in _ZENER_SAID.findall(re.sub(r"(?<=\d),(?=\d)", ".", text))]
+            is_ = volts and not any(0.945 * fixed <= v <= 1.065 * fixed for v in volts) and f"{fixed:g}V"           # ('19.1V Zener', the most a C18 has)
+        elif fixed:                                   # ('12V to 3.3V' names the number's own too; '5.0' under Value is volts)
             volts = [float(a or c or f"{b}.{d}") for a, b, d, c in _VOLTS_NAMED.findall(text if text is value else _NO_OUTPUT.sub(" ", re.sub(r"(?<=\d),(?=\d)", ".", text)))]
             volts = [v for v in volts if text is value or v <= 5]           # (above that a description gives the most it takes: '1A 15V LDO')
+            volts += [float(text.replace(",", "."))] if text is value and re.fullmatch(r"\d{1,2}[.,]\d{1,2}", text) else []
             is_ = volts and not any(abs(v - fixed) <= 0.05 * fixed for v in volts) and f"{fixed:g}V"
         if is_:
             return f"{named} but the part number {mpn} is {is_} by its series code: one of the two is wrong; fix the BOM line"
+    whole = _fixed_volts(re.sub(r"\s", "", value.upper())) if regulator and not fixed and len(number) > 4 else None
+    if whole and re.sub(r"\s", "", value.upper()).startswith(number + "-"):           # (KiCad's AMS1117 is the adjustable one)
+        return f"Value {value} names the {whole:g}V version, the part number {mpn} none: one of the two is wrong; write the whole number in the BOM line"
     if _short_name_clash(line):
         return f"Value {value} and the part number {mpn} name two different parts: check which of the two the line is, then fix the BOM line"
     own, words = mpn or value, re.split(r"[\s,;()\[\]]+", desc)
@@ -851,7 +891,7 @@ def no_such_chip(line):
     """Why a capacitor of more than its chip size is sold with is not that part ('100uF' on an 0402: 100 nF is far more likely
     meant, or an 0402 was put on KiCad's C_01005_0402Metric). The size is the footprint's, else the description's."""
     from . import stdparts as SP
-    value, land, (toks, ours) = str(line.get("value") or "").strip(), str(line.get("footprint") or ""), _on_kind("C", line.get("designator"))
+    value, land, (toks, ours) = str(line.get("value") or "").strip(), str(line.get("footprint") or ""), _may_be("C", line.get("designator"))
     reads = value_reads(value, "Capacitors") if toks and (ours or re.search(r"(?i)(?:^|:)C(?:AP)?_?0\d{3}", land)) else []     # (Cout4)
     size = SP.chip_size(land or str(line.get("description") or "")) if any(reads) else ""
     return (f"Value {value} reads as {min(reads) * 1e6:g}uF, which no {size} capacitor has: one of the two is wrong; fix the BOM line"
@@ -909,7 +949,7 @@ def order_code_clash(line, own=""):
             core = re.sub(r"(?i)(?:CT|TR|DKR|-\d)?-ND$", "", tok)                              # DigiKey's ending
             core = core if decode(core) else re.sub(r"^\d{2,3}-", "", core)                    # Mouser's 603-...
             d = decode(core)
-            if not d and not second and all(_on_kind("R", line.get("designator"))):
+            if not d and not second and all(_may_be("R", line.get("designator"))):
                 short, reads = _DK_SHORT.fullmatch(tok), value_reads(value, "Resistors")
                 ohms = float(short[1]) * {"K": 1e3, "M": 1e6}.get(short[2].upper(), 1) if short else 0
                 if short and reads and not any(abs(x - ohms) <= 0.01 * max(x, ohms) for x in reads):
@@ -918,7 +958,7 @@ def order_code_clash(line, own=""):
                 clash = code_clash(re.sub(r"^\d{2,3}-", "", tok), value, "Resistors") if re.match(r"\d{2,3}-[A-Z]", tok) and not tok.endswith("-ND") else ""
                 if clash:
                     return clash.replace("the part number", f"under {head!r}", 1)
-            if not d or not all(_on_kind(d["kind"], line.get("designator"))):
+            if not d or not all(_may_be(d["kind"], line.get("designator"))):
                 continue
             reads = value_reads(value, "Resistors" if d["kind"] == "R" else "Capacitors")
             size, says = SP.chip_size(land), []
@@ -960,13 +1000,13 @@ def fill_lines(lines):
                 if other:
                     _hold(ln, other)
             continue
-        toks, ours = _on_kind(d["kind"], ln.get("designator"))
+        toks, ours = _may_be(d["kind"], ln.get("designator"))
         if not ours:                                  # a designator of another kind. '10k' at R1 with a capacitor's number,
             text, value = value_text(d), str(ln.get("value") or "").strip()     # RED at D1 with a resistor's: the part built
             what = {"R": "resistor", "C": "capacitor", "CP": "capacitor"}[d["kind"]]      # is the designator's, the number another's
-            agrees = any(_near(x, d["value"]) for x in value_reads(value, what.capitalize() + "s") or ())
-            if d["value"] and RC._filled(value) and not agrees and all(
-                    _PART_PLACE.match(t) and not _on_kind(d["kind"], t)[1] for t in toks):
+            reads = value_reads(value, what.capitalize() + "s") or ()                     # (10uF at J5; the 2 of a jumper is a count)
+            if d["value"] and RC._filled(value) and not any(_near(x, d["value"]) for x in reads) and (reads and not value.isdigit() or all(
+                    _PART_PLACE.match(t) and not _on_kind(d["kind"], t)[1] for t in toks)):
                 _hold(ln, f"{toks[0]} with Value {value}, but the part number {mpn} is a {text} {what} by its {d['series']} "
                           "code: check which part the line is, then fix the BOM line")
             continue                                  # (a 0 ohm link in place of L1 or D1 is nobody's slip)

@@ -119,7 +119,8 @@ a minor release may change command-line options and file formats.
 - A line whose other cells name another part than its number is held, whether the number was typed or read: a P-channel
   transistor's symbol on a 2N7002, a DigiKey code of an SS8550 beside an SS8050, `5V` in the description of an
   AMS1117-3.3, a coil described with another value than its number's code, a 2N7002 described as `BSS138` or a CH340G as
-  `FT232RL USB UART`. A part of another kind in the description (`3.3 V LDO for ESP32-S3`) or one this part replaces is
+  `FT232RL USB UART`. A Zener's voltage is read from every way its number says it (ZMM18, BZX84C12, 1N4742A, MMSZ5242B), and
+  `5.0` with no unit counts too. A part of another kind in the description (`3.3 V LDO for ESP32-S3`) or one this part replaces is
   no contradiction: none of 5,876 described lines of the 589 real lists is held for it.
 - More resistors whose Value is a plain number are read as ohms. A price or stock column (`Unit Price (USD)`) no longer
   stops it, a part number that says the same resistance settles it, `220R`, `49.9` and `22` on other lines count as much
@@ -128,7 +129,9 @@ a minor release may change command-line options and file formats.
 - **A line of the parts list is checked against its part number, field by field.** Value, chip size, voltage, tolerance and
   dielectric are read from the maker's own order code and from the part search, and a part that is worse than its line (a
   6.3 V capacitor for "50V") or is another part is held with both sides named. So is a line whose words say the opposite of
-  its part ("N-channel" on a P-channel MOSFET, "Zener 3V3" on a 5.1 V one, "common anode" on a common cathode pair).
+  its part ("N-channel" on a P-channel MOSFET, "Zener 3V3" on a 5.1 V one, "common anode" on a common cathode pair). The
+  designator's name makes no difference (CIN1, RSENSE1, "C7 to C9"): before, such a line was neither compared nor filled in
+  from its part number.
 - The LCSC number of a line is looked up on every line. One that is another part holds the line and is named; nothing of
   that other part's listing is used.
 - A value that cannot be read for certain holds its line: several values in one cell, one designator on two lines with
