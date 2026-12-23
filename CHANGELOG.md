@@ -463,6 +463,8 @@ a minor release may change command-line options and file formats.
 - A common-mode choke that only the part search describes ("CMC 330MA 2LN 90 OHM") no longer gets the two-pin inductor
   symbol. A part of the resistor, capacitor or inductor folder that has its own pins now also has its own symbol file:
   it was written into the file that all plain ones share, so the next such part took the first one's pins and link.
+  In a library already built, such a part keeps its symbol, unless another part uses the same file: those are built
+  again, and a released one changes only once you approve it.
 - "T-1 3/4 T/H" in an LED's description is a lamp size, not four terminals.
 - A part built while the API failed on its second read is asked again on the next runs (five at most, then with
   `--refresh`). It counted as finished before and waited for a person for good.

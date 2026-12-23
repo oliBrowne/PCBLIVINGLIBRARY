@@ -767,6 +767,7 @@ def series_name_form(token, raw, flat, at, after_maker, kind_ok, said=None):
 LAND_VARIANT_NAME = re.compile(r"HandSolder|ThermalVias|_Pad\d|Mask", re.I)    # a variant of the plain land
 POLARIZED_SYMBOL = "Capacitor_Polarized"   # the Library Ref of every polarized capacitor (pin 1 = +)
 FERRITE_SYMBOL = "Ferrite_Bead"            # the Library Ref of every ferrite bead (not the inductor's shared one)
+SHARED_REFS = {*AX.GENERIC_SYMBOL.values(), POLARIZED_SYMBOL, FERRITE_SYMBOL}
 SHARED_KINDS = ("R", "C", "CP", "L")       # parts whose Library Ref is the generic symbol (altium_export.GENERIC_SYMBOL)
 PART_PARAMS = {"mpn", "lcsc", "manufacturer", "manufacturer part number", "datasheet", "footprint"}
 
@@ -872,6 +873,21 @@ def own_symbol_ref(item, ln, search=""):
         if str(item.get("comment") or "").strip() == "=Value" and not str(par.get("Value") or "").strip():
             item["comment"] = _mpn_of(item)      # no Value to show, as on any part that is not a plain R / C / L
     return ref
+
+
+def crossed_symbols(items, old, state):
+    """The parts to build again because the symbol file plain parts share (Inductor.SchLib) holds, or is used by, a part
+    with pins of its own (own_symbol_ref) and another part uses it or is about to: before 2026-12-23 the second choke
+    of a list, and any plain inductor after it, had the first one's pins. Such a part alone on its file is kept as it
+    was built."""
+    generic, users = set(AX.GENERIC_SYMBOL.values()), {}
+    for it in items:
+        rec, was = (state.get(it["name"]) or {}).get("symbol") or {}, (old.get(it["name"]) or {}).get("symbol") or {}
+        built = was.get("ref") if rec.get("file") and was.get("file") == rec["file"] else None
+        now = it["symbol"]["ref"]
+        for ref in {built, now} & generic:
+            users.setdefault(ref, []).append((it["name"], built == ref and now not in SHARED_REFS))
+    return {n for u in users.values() if len(u) > 1 and any(own for _, own in u) for n, _ in u}
 
 
 def _mpn_of(item):
@@ -6014,9 +6030,10 @@ def _fingerprint(item, ln, row):
                        ln.get("footprint"), ln.get("datasheet"), row.get("local_symbol"), row.get("local_footprint")])
 
 
-BUILD_REV = 5              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
+BUILD_REV = 6              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
 #                            4: EasyEDA asked last, so a part held on EasyEDA is built again from the other sources;
-#                            5: EasyEDA's land refused for a lead a held read lists, and asked after a batch read)
+#                            5: EasyEDA's land refused for a lead a held read lists, and asked after a batch read;
+#                            6: a choke or array has its own symbol file, not the one plain parts share)
 
 
 def _built_now(st, rules):
@@ -6594,15 +6611,18 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         except D.DatasheetError:                   # no usable key or settings: the read itself says so, if one is needed
             pass
     owed |= second_read_owed(state, old, r.reader)
-    todo = []
+    todo, looked = [], []
     for it in items:
         ln, row = _line_for(it, lines, rows)
         if not it["footprint"]["ref"]:
             it["footprint"]["ref"] = AL.lib_name(it["name"])
-        fpr, st = _fingerprint(it, ln, row), state.get(it["name"])
+        fpr = _fingerprint(it, ln, row)
         own_symbol_ref(it, ln, str(row.get("src_description") or ""))   # before a resumed part is skipped: the same
-        #                                                                 Library Ref as when built
-        redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed
+        looked.append((it, ln, row, fpr))                               # Library Ref as when built
+    crossed = crossed_symbols(items, old, state)
+    for it, ln, row, fpr in looked:
+        st = state.get(it["name"])
+        redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed | crossed
         if st and not theirs and (old.get(it["name"]) or {}).get("status") == "held" and any(
                 DA.LINK_LINE in str(x) for k in ("verify", "review") for x in st.get(k) or ()):
             redo = True                              # held for its link's origin, and a person's BOM now gives the link
@@ -6614,6 +6634,10 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             log(f"  {it['name']}: held, {why}: built again, so its models, fields and release check are this version's")
         if st and st.get("key") == fpr and _done(st, out) and not redo and not stale and not FS.unchecked_share(st.get("footprint")):
             st["skipped"] = True
+            was = old.get(it["name"]) or {}      # kept as built, so under the Library Ref its file holds: not a new one
+            if (was.get("symbol") or {}).get("ref") and was["symbol"].get("file") == st["symbol"]["file"]:   # this run's
+                it["symbol"]["ref"] = was["symbol"]["ref"]          # words would give it (the part search silent today)
+                it["comment"] = was.get("comment", it.get("comment"))
             for k in ("symbol", "footprint"):
                 r.written.setdefault(str(out / st[k]["file"]), st[k])
             # review 2026-12-06 (R3): the fingerprint leaves out the cells only the clash holds read (description,
