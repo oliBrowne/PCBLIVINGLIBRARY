@@ -833,44 +833,12 @@ a minor release may change command-line options and file formats.
   numbers, a header or socket named by its pins ("HDR26", "RJ45"), and connectors with no part number when your rules do
   not ask for one.
 - `parity pair` says which file is the wrong kind when a symbol library is given for a footprint library.
-- CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
-  macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
-- A power part is no longer held because the second datasheet read calls its metal tab by its place ("CASE", "TAB",
-  "mounting base") where the first names its net ("K"). The place is no name, so the pin names count as not checked
-  and wait for a person's look; a different net on the tab, or on any other pin, still holds the part.
-- A power transistor's or regulator's metal tab, which the maker's pin table lists without a number ("mb D", "mounting
-  base", "FIN GND", "TAB"), now confirms the symbol's tab pin, but only when that row prints the very name the symbol
-  gives it. BUK7M10-40E, PSMN5R2-60YL and BUK9Y4R4-40E were held for this.
-- A pinout whose table lists the exposed pad under a ground lead's name (UCC25800, ADM7170) is no longer called a
-  contradiction when every lead agrees and the page itself ties the pad to that ground: the second read of the pinout
-  drawing then decides, as for any part whose text does not settle it.
-- The pinout drawing check no longer reports a difference between two names that are printed letter for letter the same
-  (BCV61), and knows that SOT457 and SC-74 are one package.
 - A figure caption that runs over several lines and names two devices ("SN54AHCT125 J or W Package, SN74AHCT125 D ...")
   no longer holds the second one as another device's drawing. Nor does the caption of a neighbouring drawing with
   another number of leads ("32 TQFP" beside ATMEGA328P-PU's 28).
 - The pinout drawing check reads chips with a numbered pad in the middle (LT3652, LTC4060, LT8610): the leads are
   compared as before, and the pad only passes when the page itself says in words which net it is.
 
-- Pads built from the maker's recommended land are released only when something compared that land: the drawing's
-  printed numbers, or the second read, which is now asked to copy the land drawing too. Before, two reads that agreed
-  on the package released it, so a pad centre read at twice its value could go out (code audit of 2026-12-21).
-- A datasheet part whose own package name picked the standard table entry it was checked against could never be
-  released: no second read was asked. It is asked now, and it decides. With an API key this is one more small read for
-  such a part, and for a part with the maker's land ([datasheet] cross_check = "off" makes none).
-- With your assistant as the reader, a part that needs only its symbol from the datasheet is released when the pinout
-  drawing agrees with it, as a part that needs both already was. The agreement was thrown away before.
-- The second read's copy of the maker's land is compared with every pad built, a power package's tab and the thermal pad
-  too, and with the pad numbers the drawing prints. A thermal pad of another size than the one built, or a land that
-  fits only a quarter turn round where the body does not bear that out, waits for a person. A land that sizes only the
-  tab, or a thermal pad other than the exposed pad's own size, waits too.
-- Two agreeing reads no longer release a footprint when the BOM, the part search or the maker's ordering code names
-  another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
-- A part built while the API failed on its second read is asked again on the next runs (five at most, then with
-  `--refresh`). It counted as finished before and waited for a person for good.
-- A power part is no longer held because the second datasheet read calls its metal tab by its place ("CASE", "TAB",
-  "mounting base") where the first names its net ("K"). The place is no name, so the pin names count as not checked
-  and wait for a person's look; a different net on the tab, or on any other pin, still holds the part.
 - Windows: a key or sign-in stored in the same moment the setup page read the key file could fail to be stored, or be
   taken as missing. Both now try again.
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
