@@ -428,6 +428,9 @@ def _range(dims, kind, axis=None):
     return (min(vs), max(vs)) if vs else None
 
 
+IN_RANGE = 0.03       # mm the pads' pitch may lie outside a pitch printed as a range alone
+
+
 def _spacing(row, ax, dims, width):
     """Why the leads along one row do not stand on its pads, or None: placed by the printed pitch about the row's middle, the
     worst lead's side may pass its pad's by SIDE (the ends of a long row add up a small difference in pitch)."""
@@ -435,7 +438,7 @@ def _spacing(row, ax, dims, width):
     if len(xs) < 2:
         return None
     room = min(p["s"][ax] for p in row) / 2 + SIDE - (width[1] / 2 if width else 0)
-    tried = []
+    tried, outside = [], []
     for d in dims:
         if d.get("kind") not in ("lead_pitch", "lead_row_length"):
             continue
@@ -448,6 +451,9 @@ def _spacing(row, ax, dims, width):
         else:
             near = lambda x: d.get("value") or min(max(x, lo), hi)     # (a range alone: the pitch in it nearest the pads')
             v = near(step)
+            if not d.get("value") and not any(lo - IN_RANGE <= step / k <= hi + IN_RANGE for k in ((1, 2) if len(xs) == 2 else (1,))):
+                outside.append(f"the pads' pitch of {step:g} mm is not in the printed {lo:g} to {hi:g} mm")
+                continue                              # (the range is the whole tolerance: SC-70's 0.55 to 0.75 is no SOT-23)
             if len(xs) > 2 and round(step / v) != 1:  # (only a left-out pin's step is a multiple)
                 tried.append((abs(step - v), d["kind"], lo, hi))
                 continue
@@ -459,7 +465,7 @@ def _spacing(row, ax, dims, width):
             off = max(abs((x - xs[0] - span / 2) - (p - at[-1] / 2)) for x, p in zip(xs, at))
         tried.append((off, d["kind"], lo, hi))
     if not tried:
-        return "the leads' pitch"
+        return outside[0] if outside else "the leads' pitch"
     off, kind, lo, hi = min(tried)
     return None if off <= max(room, .02) else f"the leads stand up to {off:.2f} mm beside their pads ({kind} {hi:g} mm printed)"
 

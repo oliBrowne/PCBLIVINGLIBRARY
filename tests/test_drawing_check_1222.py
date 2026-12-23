@@ -644,3 +644,18 @@ def test_a_locating_hole_is_no_pad_and_its_place_was_not_compared():
     assert v["status"] == "maker" and what == KL.HELD and "2 locating holes" in why
     assert KL.judge_read(dict(v, pegs=0))[0] == KL.FITS
     assert KL.judge(DC.verdict(pads, look, named=True, bare=2), "SW_x")[0] == KL.FITS
+
+
+def test_a_smaller_package_whose_pitch_is_printed_as_a_wide_range():
+    """SC-70-5 and SC-70-6 with a pitch of "0.55 to 0.75" on the SOT-23 lands (0.95): half of each outer lead was off its pad."""
+    for right in ((-.95, .95), (-.95, 0, .95)):
+        land = [pad(-1.14, y, 1.32, .6) for y in (-.95, 0, .95)] + [pad(1.14, y, 1.32, .6) for y in right]
+        def leads(lo, hi, value=None):
+            return {"pads_drawn": len(land), "unit": "mm", "for_part": "yes", "page": 11, "dims": [
+                dim("lead_span", H, None, 2.2, 2.6), dim("lead_pitch", V, value, lo, hi),
+                dim("lead_width", V, None, .15, .3), dim("lead_length", H, None, .26, .46)]}
+        for lo, hi in ((.55, .75), (.6, .7), (.5, .85)):
+            assert status(land, leads(lo, hi), DC.check_leads) == "differs", (len(land), lo, hi)
+        for lo, hi in ((.838, 1.041), (.9, 1.0), (.95, 1.05), (.85, .93)):
+            assert status(land, leads(lo, hi), DC.check_leads) == "agrees", (len(land), lo, hi)
+        assert status(land, leads(.9, 1.0, .95), DC.check_leads) == "agrees"
