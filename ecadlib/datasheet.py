@@ -1507,12 +1507,26 @@ LAND_SPANS = (("pad_center", "pad_outer_span", "pad_inner_gap"), ("pad_center_y"
 SPAN_TOL = 0.05                                       # mm: C/2 and a span's (Z - L)/2 as printed to 0.01 .. 0.05
 
 
+# an unresolved entry that says no more than that the pad length is missing
+NOT_PRINTED = re.compile(r"\s*(?:land\.)?pad_length\b[\s:,(-]*(?:(?:is )?not (?:printed|given|shown|stated|dimensioned)"
+                         r"(?: (?:in|on) the (?:drawing|land|datasheet))?)?[\s.)]*", re.I)
+
+
 def land_spans(land, review):
     """land with pad_center (pad_center_y) worked out from pad_outer_span (_y) or pad_inner_gap (_y) and pad_length
     when the read gave no pad_center: (span - pad_length) / 2, (gap + pad_length) / 2. A pad_center given is kept;
-    a span that puts the pads elsewhere is a review line. Nothing is worked out without pad_length."""
+    a span that puts the pads elsewhere is a review line. A pad_length the drawing leaves out is half of what the span has
+    over the gap when it prints both; else nothing is worked out without it."""
     num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
-    if not isinstance(land, dict) or not num(land.get("pad_length")):
+    if not isinstance(land, dict):
+        return land
+    span, gap = land.get("pad_outer_span"), land.get("pad_inner_gap")
+    if land.get("pad_length") is None and land.get("pad_center") is None and num(span) and num(gap) and 0.2 <= span - gap < span:
+        # (Vishay's IHLP lands print the outer span, the gap and the pads' width: the length is what is left, 2026-12-22)
+        land = dict(land, pad_length=round((span - gap) / 2, 4))
+        review.append(f"land: pad_length {land['pad_length']:g} mm worked out from pad_outer_span {span:g} mm and pad_inner_gap "
+                      f"{gap:g} mm ((pad_outer_span - pad_inner_gap) / 2)")
+    if not num(land.get("pad_length")):
         return land
     ll, land = land["pad_length"], dict(land)
     for ck, span, gap in LAND_SPANS:
@@ -1587,6 +1601,9 @@ def to_spec(pkg, part, datasheet, model, offset, review):
             review.append(f"{k}: values were asked for in mm with no per-value unit or page; check them against the drawing")
     if isinstance(spec.get("land"), dict):           # pad_center from a span printed in its place, before any check
         spec["land"] = land_spans(spec["land"], review)
+        if isinstance(spec["land"], dict) and spec["land"].get("pad_length") and not (pkg["land"] or {}).get("pad_length"):
+            unres = [u for u in unres if not NOT_PRINTED.fullmatch(str(u))]    # (worked out: not missing; an
+            #   entry that says more, 'pad_length: the two pads differ', stays)
     numeric = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) if not isinstance(v, (dict, list)) else \
         any(numeric(x) for x in (v.values() if isinstance(v, dict) else v))
     for k in SCHEMA["properties"]:
@@ -2887,6 +2904,8 @@ def _lead_vs_pitch(spec):
     if not b or b[2] <= 0:
         return []
     lo, hi = min(LEAD_SHARE[0] * e, LEAD_MM[0]), min(LEAD_SHARE[1] * e, LEAD_MM[1])
+    if t == "qfn" and 1.05 <= e <= 1.15 and not spec.get("exposed_pad"):   # a castellated LCC module (TESEO-LIV3R: 1.1 mm
+        hi = LEAD_SHARE[1] * e        # pitch, 0.8 mm castellations): the 0.75 mm cap is for fine-pitch leads (a 1.27 mm WSON keeps it)
     if b[2] < lo - 1e-6:
         return [f"terminal_width max {b[2]:g} mm on a {e:g} mm pitch: the leads of such a row are at least {lo:.2f} mm "
                 "wide, so this is implausible (the width read half, another dimension's row, or a unit? check "
