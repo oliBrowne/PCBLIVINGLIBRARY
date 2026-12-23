@@ -600,3 +600,24 @@ A source independent of the guess is, for each kind of guess:
   maker's own land and it is the same land (every pad within 0.15 mm; the whole footprint may be turned, never mirrored).
 
 Everything else keeps its hold, and the reason says what did not agree.
+
+## A line that contradicts its part number
+
+The part number decides what is built. Every other cell of the line is then held against it, on every run and for every line
+of the part. A cell that says the line is another part holds it, and the hold quotes the cell. A cell ecadlib cannot read, or
+one that says what the part is for, holds nothing.
+
+* **Description, Type, Category:** another kind of part (`Zener` beside a 1N4148W, `op amp` beside a timer; the kinds are in
+  `ecadlib/part_kinds.py`), another voltage, memory size or number of parts in the package, or nothing but another part's
+  number (`BAT54C` beside a BAT54S). `LED driver` and `for ESP32` say what it works with, not what it is.
+* **Schematic symbol** (`LibRef`, `Symbol`): one of another kind (a capacitor's on a resistor), or KiCad's symbol of another
+  part when its kind, voltage, memory size or pins differ from the one built (an LM339 beside an LM393). One with the same
+  pins is a stand-in and holds nothing (a 1N4007 drawn for a 1N4002), and so does a name KiCad does not know.
+* **Any other column:** a cell that tells to use another part (`use BSS84`, `replaced by AO3400A`), or that holds nothing but
+  what the part is (`P-channel`, `5V version`, `TSSOP`). A condition or a second choice (`or BSS138`, `if out of stock`)
+  holds nothing, and columns of alternatives are not read.
+* **Designator:** a part on the letters of another kind, a comparator on `R7` or a diode on `Q1`. A pair of transistors in one
+  package on `U2` is fine.
+
+Not noticed: words copied from another row that fit this part too, a remark that is only `op amp` or `MCU`, a package that
+ecadlib has no name for, and the symbol of another part with the same pins.

@@ -41,7 +41,7 @@ KINDS = [(kind, _word(said), re.compile(rf"(?i)(?:{libraries})\b")) for kind, sa
     ("multiplexer", r"(?:de)?mux(?:es)?|(?:de)?multiplexers?|(?:analog(?:ue)?|bus|i2c|rf|usb|ic|[sd]p[sd]t) switch(?:es)?|[sd]p[sd]t \S+ switch", _GATES + "|Analog|Interface (?:Expansion|USB)|RF Switch|Video"),
     ("level shifter", r"level[ -](?:shift|translat)\w*|voltage[ -](?:level )?translat\w*|xltr|pegelwandler|电平转换", _GATES + "|Logic|Isolator|Interface"),
     ("transceiver", r"transceivers?|txrx|trx", r"Interface|RF(?! Filter)|Logic LevelTranslator|MCU (?:Nordic|Espressif|Dialog|SiliconLabs|Texas SimpleLink|ST STM32W)"),
-    ("RS-485", "rs-?4(?:85|22)", "Interface (?:UART|USB)|Interface(?= ;)"), ("RS-232", "rs-?232", "Interface (?:UART|USB)"),
+    ("RS-485", "rs-?4(?:85|22)", "Interface UART|Interface(?= ;)"), ("RS-232", "rs-?232", "Interface (?:UART|USB)"),
     ("CAN transceiver", r"can(?:[ -]?(?:bus|fd))?[ -](?:transceiver|trx)", "Interface CAN LIN"), ("CAN", r"can(?=[ -](?:bus|transceiver|controller|fd|2\.0))|fdcan", "Interface CAN LIN|MCU"),
     ("Ethernet", r"ethernet(?! (?:jack|port|conn))|100(?:base\S*)? phy", _INSIDE + "|Interface (?:Ethernet|Optical)|Transformer|Isolator"),
     ("USB hub", r"usb\b[^,;]{0,12} hubs?|hub (?:controllers?|usb)", "Interface USB"),

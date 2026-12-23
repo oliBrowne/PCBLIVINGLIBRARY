@@ -138,6 +138,14 @@ a minor release may change command-line options and file formats.
   or amperes than its number has (`60V 2A` beside a B240A, which is a 40 V one). A part whose first line gives no footprint is
   compared with the one a later line names. A KiCad netlist (`.net`) is read with the Description typed on the schematic, not the
   symbol library's.
+- **A line that says it is another part than its number is held, whatever cell says so.** A stress test changed one cell of right lines,
+  and 177 of 488 still came out ready. Held now: `Zener` or `LED` in the description of a 1N4148W and `op amp` beside a timer
+  (`ecadlib/part_kinds.py`: which words name which kind of part); an LM339's schematic symbol beside the number of an LM393, or a
+  capacitor's on a resistor; `use BSS84`, `P-channel`, `5V version` or `TSSOP` under any other column; a comparator on `R7`; a
+  description that is nothing but another part's number. What a part works with (`LED driver`, `for ESP32`), a second choice
+  (`or BSS138`), a symbol with the same pins and a name KiCad does not know hold nothing. An LM393 on `R7` used to be filed as
+  `RES-SOIC8-LM393DR`.
+- `Désignation` beside a column of values is read as the description, and a German `Bauteil` column of `R1, R2` as the designators.
 - More resistors whose Value is a plain number are read as ohms. A price or stock column (`Unit Price (USD)`) no longer
   stops it, a part number that says the same resistance settles it, `220R`, `49.9` and `22` on other lines count as much
   as `10k` does, and an odd value (`400`) no longer makes the whole list one of chip codes; `472` still does. Where

@@ -64,7 +64,7 @@ def test_words_that_cannot_be_true_of_the_part_are_heard():
     """What a line says beside a number KiCad knows: another kind of part, or as many, as wide or as large as it is not."""
     from ecadlib import order_codes as OC
     for facts, texts in ((CAN, ("op amp", "Operationsverstärker", "ampli opérationnel", "IC OPAMP GP 2 CIRCUIT 8SOIC", "RS485 transceiver", "LDO 3.3V", "MOSFET N-CH 60V", "运放")),
-                         (FTDI, ("LDO", "op amp", "Ethernet PHY", "IC REG LINEAR 3.3V 1A")), (NE555, ("op amp", "Dual comparator", "LDO 5V", "NPN transistor", "MCU 32-bit ARM")),
+                         (FTDI, ("LDO", "op amp", "Ethernet PHY", "RS485 transceiver")), (NE555, ("op amp", "Dual comparator", "LDO 5V", "NPN transistor", "MCU 32-bit ARM")),
                          (AMS, ("op amp", "DC-DC converter", "USB hub controller", "Schottky diode 40V", "Dual N-channel MOSFET", "microcontroller")),
                          (CLAMP, ("USB hub controller", "LDO 3.3V", "USB to UART bridge", "op amp")), (SCHMITT, ("shift register 8 bit", "D flip-flop", "op amp", "8:1 multiplexer")),
                          (OPAMP, ("Dual op amp", "LDO", "single op-amp")), (FLASH, ("32Mbit SPI flash", "EEPROM 256Kbit", "SDRAM"))):
@@ -84,7 +84,7 @@ def test_words_that_are_true_of_the_part_or_only_of_its_use_hold_nothing():
             ("Interface Optical ; IR Receiver Modules for Remote Control Systems ; opto IR receiver ; TSOP382xx", ("SENSOR REMOTE REC 38.0KHZ",)),
             ("Transistor FET ; 5.8A Id, 30V Vds, N-Channel MOSFET, SOT-23 ; N-Channel MOSFET ; AO3400A", ("N-MOS gate driver for Pi5 P-MOS pair", "3.3V->5V level shifter", "MOSFET N-CH 30V 5.8A")),
             ("Converter DCDC ; White LED Step-Up Converter ; boost led ; AP3019A", ("White LED Step-UP Converter", "LED backlight driver")),
-            (CAN, ("CAN transceiver for the RS485 board", "3.3V CAN bus transceiver with MCU standby")), (OPAMP, ("Quad op amp", "IC OPAMP GP 4 CIRCUIT 14SOIC", "buffer for the ADC")),
+            (CAN, ("CAN transceiver for the RS485 board", "3.3V CAN bus transceiver with MCU standby")), (FTDI, ("IC USB SERIAL UART RS232/RS485", "USB to UART")), (OPAMP, ("Quad op amp", "IC OPAMP GP 4 CIRCUIT 14SOIC", "buffer for the ADC")),
             (FLASH, ("16MB flash", "128Mbit SPI NOR", "IC FLASH 128MBIT SPI/QUAD 8SOIC")), (SCHMITT, ("Hex Schmitt-trigger inverter", "IC INVERTER SCHMITT 6CH 6-INP 14SOIC", "logic gate")))
     for facts, texts in rows:
         for text in texts:
