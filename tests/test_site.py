@@ -208,6 +208,13 @@ def test_a_page_has_one_address():
     assert conf["cleanUrls"] is True and conf["trailingSlash"] is False
 
 
+def test_only_main_and_site_branches_are_deployed():
+    """Vercel deploys a branch when one of the rules it matches says true. Its free plan stops at 100 deployments a day:
+    with a preview for every push to every branch, the live site itself was refused on 22 December 2026."""
+    conf = json.loads((SITE.parent / "vercel.json").read_text(encoding="utf-8"))
+    assert conf["git"]["deploymentEnabled"] == {"**": False, "main": True, "claude/site-*": True}
+
+
 def test_sitemap_lists_every_page():
     """Search engines find the pages through robots.txt and sitemap.xml: a new page has to be added to it. Each page names
     its own address as the one to show."""

@@ -48,10 +48,13 @@ class App:
         self.thread = threading.Thread(target=self.srv.serve_forever, name="ecadlib-ui", daemon=True)
         self.thread.start()
 
-    def stop(self):
+    def stop(self, moving=False):
+        """moving: the same port and key come back at once (restart), so the key stays on file: the Altium / KiCad menu
+        or a second start that asks the old server in its last moment is not refused."""
         if self.srv:
             from .ui import access as AC
-            AC.unpublish(self.port, self.access)
+            if not moving:
+                AC.unpublish(self.port, self.access)
             self.srv.shutdown()
             self.srv.server_close()
             self.srv = None
@@ -61,14 +64,19 @@ class App:
         def go():
             with self.lock:
                 old = self.workspace
-                self.stop()
+                self.stop(moving=True)
                 self.workspace = str(workspace)
                 try:
                     self.start()
                 except Exception as e:                  # the new folder failed: keep ecadlib running where it was
                     print(f"could not move to {workspace}: {e}", file=sys.stderr)
                     self.workspace = old
-                    self.start()
+                    try:
+                        self.start()
+                    except Exception:                   # nor there: nothing answers on this port any more
+                        from .ui import access as AC
+                        AC.unpublish(self.port, self.access)
+                        raise
             self.on_change()
         threading.Timer(0.4, go).start()
 
