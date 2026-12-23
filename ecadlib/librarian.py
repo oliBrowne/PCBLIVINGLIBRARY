@@ -2250,7 +2250,7 @@ def connector_lines(st, item, ln):
             if len(seen) < 13:
                 which = "is not the whole name of KiCad's footprint" if head == "Footprint" else "nobody has looked up" if head in CN.NUMBERS else \
                     "the footprint's name does not"
-                cell = head + " of the list" if head.startswith("row ") else head if head == "another line" else \
+                cell = head + " of the list" if head.startswith("row ") else head if head == "another line" or head.startswith("the title ") else \
                     f"the {head} cell" + ("" if x is ln else f" of {str(x.get('designator') or '?')[:40]}")
                 said.setdefault(which, {}).setdefault(cell, []).append(repr(word))
     if not seen:

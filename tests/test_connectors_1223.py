@@ -96,7 +96,7 @@ def test_what_a_known_word_says_of_the_connector_is_compared():
             (HEADER, "Generic screw terminal, single row, 01x04, script generated (kicad-library-utils/schlib/autogen/connector/)", None),
             (HEADER, "Generic connectable mounting pin connector, single row, 01x04", None), (HEADER, "Generic shielded connector, single row, 01x04", None),
             (PAIR, "2x1", "2x1"), (idc, "Header 2x5 top", "top"), (fpc, "FPC 10P bottom", "bottom"), (side1, "UART left", "left"), (HEADER, "Header left", "left"),
-            (XT60, "XT60 female", "female"), (XT60, "XT60PW", "XT60PW"), (MOLEX, "43045-0400", "0400"), (USB_C, "USB 3.0 Type C", "3.0"), (USB_C, "USB-C 6P", "6P")):
+            (XT60, "XT60 female", "female"), (XT60, "XT60PW", "XT60PW"), (MOLEX, "43045-0400", "43045-0400"), (USB_C, "USB 3.0 Type C", "3.0"), (USB_C, "USB-C 6P", "6P")):
         assert said(land, text) == (text[:60] if word is None else word), (land, text, said(land, text))
     for land, text in ((HEADER, "Relay"), (HEADER, "Motor left"), (HEADER, "GPIO12"), (HEADER, "UART 1"), (HEADER, '0.1" header 4 pin'), (HEADER, "Pin header 1x4P vert THT"), (XH, "XH2.54-4P"),
                        (XT60, "XT60"), (MOLEX, "0430450200"), (MOLEX, "Molex 43045/0200"), (idc, "IDC box header 2x5"), (BLOCK, "Phoenix MKDS 1,5/2-5,08"), (USB_C, "USB4105"), (JST, "SHSM04B-SRSS-TB"),
@@ -118,6 +118,32 @@ def test_words_are_asked_beside_each_other_and_in_the_designator():
     for ref, said in (("5V_ScrewTerm1", "Screw"), ("1X3SERVO1", "1X3"), ("JST_XH1", "JST"), ("AUDIO_HEADER1", None), ("SERVO1X4", None), ("5V_OUT1", None)):
         found = CN.doubt(row_of({"designator": ref, "footprint": HEADER, "value": "Conn_01x04"}), facts(HEADER))
         assert found == (said and ("Designator", said)), (ref, found)
+
+
+def test_a_makers_number_typed_whole_is_one_word():
+    """'DF3EA-04P-2V' came apart at its hyphens into the series, four contacts and 2 volts, and the upright plug went out on the lying one's
+    footprint (review and stress test, 12-23)."""
+    hirose, counts = "Connector_Hirose:Hirose_", {n: k(f"Connector_Generic:Conn_01x{n:02d}") for n in (2, 4, 10)}
+    for land, symbol, known, others in (
+            (hirose + "DF3EA-04P-2H_1x04-1MP_P2.00mm_Horizontal", counts[4], ("DF3EA-04P-2H", "DF3EA-4P-2H", "Hirose DF3EA 4P", "DF3EA 4P 5V", "DF3EA-4P"), ("DF3EA-04P-2V", "DF3EA-4P-2V", "Hirose DF3EA-04P-2V")),
+            (hirose + "DF3EA-04P-2V_1x04-1MP_P2.00mm_Vertical", counts[4], ("DF3EA-04P-2V", "DF3EA 04P 2V", "DF3EA"), ("DF3EA-04P-2H", "DF3EA-05P-2V")),
+            (hirose + "DF13-04P-1.25DSA_1x04_P1.25mm_Vertical", counts[4], ("DF13-4P-1.25DSA", "DF13 4P 1.25mm", "DF13-4P"), ("DF13-4P-1.25V", "DF13-4P-1.25DS", "DF13-5P")),
+            (hirose + "DF57H-2P-1.2V_1x02_P1.2mm_Socket", counts[2], ("DF57H-2P-1.2V",), ("DF57H-2P-2.4V",)),
+            ("Connector_FFC-FPC:Hirose_FH12-10S-0.5SH_1x10-1MP_P0.50mm_Horizontal", counts[10], ("FH12-10S-0.5SH", "FH12 10P 0.5mm"), ("FH12-10P-0.5",)),
+            ("Connector_JST:JST_VH_B10P-VH-B_1x10_P3.96mm_Vertical", counts[10], ("B10P-VH-B", "JST VH 10P"), ("B10P-VH", "B10P-VH-FB-B")),     # (two more of KiCad's footprints)
+            ("Connector_JST:JST_VH_B10P-VH_1x10_P3.96mm_Vertical", counts[10], ("B10P-VH", "B10P-VH(LF)(SN)"), ("B10P-VH-B", "B10P-VH-5V")),
+            (USB_C, SYMBOLS[USB_C], ("USB4105", "USB4105-GF-A", "USB4105-16P"), ("USB4105-3V", "USB4105-6P")), (UFL, SYMBOLS[UFL], ("73412", "73412-0110"), ("73412-5V",)),
+            ("Connector_Coaxial:SMA_Amphenol_132134-10_Vertical", SYMBOLS[UFL], ("132134-10",), ("132134", "132134-11")),
+            ("Connector_Coaxial:SMA_Amphenol_132134_Vertical", SYMBOLS[UFL], ("132134",), ("132134-10",)),
+            ("Connector_USB:USB_Micro-B_Amphenol_10118194-0001LF_Horizontal", k("Connector:USB_B_Micro"), ("10118194-0001LF",), ("10118194",)),
+            (XT60, counts[2], ("XT60-M", "XT60"), ("XT60-F",)), ("Connector_Harwin:Harwin_LTek-Male_2x02_P2.00mm_Vertical", k("Connector_Generic:Conn_02x02_Odd_Even"), ("LTek-Male 4P",), ("Harwin LTek-Male 04",))):
+        f = CN.pair(symbol, k(land))
+        for text in known:
+            assert CN.strangers(text, f) == [], (land, text, CN.strangers(text, f))
+        for text in others:
+            assert CN.strangers(text, f) == text.split()[-1:], (land, text, CN.strangers(text, f))
+    f = CN.pair(counts[4], k(hirose + "DF3EA-04P-2H_1x04-1MP_P2.00mm_Horizontal"))                      # Hirose writes the pitch and V for one that stands
+    assert CN.strangers("DF3EA 04P 2V", f) == ["2V"] and CN.strangers("Hirose DF3EA, 4 pin, 1.25V", f) == ["1.25V"] and CN.strangers("DF3EA 3.3V", f) == []
 
 
 def test_copper_for_another_boards_connector_is_no_part():
@@ -157,6 +183,25 @@ def test_every_cell_of_the_line_is_asked_whatever_its_column():
     for cell in (("Pins", "4"), ("Price", "0.12"), ("Stock", "6"), ("Unit Price", "$1.5"), ("Cost", "\u20b928.00"), ("Mid X", "12.5"), ("Rotation", "90"), ("Layer", "top"), ("Item", "6"), ("DNP", "0"),
                  ("Fitted", "yes"), ("Gender", "male"), ("Date", "2026-12-23")):
         assert clear(cell) is None, (cell, clear(cell))
+    # a maker's number may be figures alone, and stand under a title for the sheet's own: a row has no such number, a price no such figures
+    for head, text in (("Item", "61300411821"), ("Item", "43045-0200"), ("No.", "0430450200"), ("Line", "282834-2"), ("Stock no", "1725656"), ("Lot no", "12345"), ("Index", "10118194"),
+                       ("Price", "61300411821"), ("Stock", "0430450200"), ("Qty", "43045-0200"), ("Mid X", "282834-2")):
+        assert clear((head, text), qty="") == (head, text), (head, text, clear((head, text), qty=""))
+    for cell in (("Item", "1234"), ("Item", "001"), ("Item", "1.2"), ("Line", "3-4"), ("Index", "12."), ("Stock", "1234567"), ("Price", "1,234.56"), ("Price", "0.000012345678"),
+                 ("Mid X", "-12.70000001"), ("Total cost", "12345.67"), ("Stock", "1,234,567")):
+        assert clear(cell) is None, (cell, clear(cell))
+    molex = CN.pair(k("Connector_Generic:Conn_02x01"), k(MOLEX))
+    assert CN.doubt(row_of({**line, "footprint": MOLEX}, ("Item", "43045-0200")), molex) is None                # (this one's own number)
+    # Excel makes the 6th of January of '1-6': a date is one under a title that says so
+    for head, said in (("Rows - pins", "2026-01-06"), ("Note", "2026-01-06"), ("Date", None), ("Last modified", None), ("Date added", None)):
+        found = clear((head, "2026-01-06 00:00:00"))
+        assert found == (said and (head, said)), (head, found)
+    # a title over a filled cell says something too, where it names another connector
+    for head, said in (("Value (all sockets)", "sockets"), ("Footprint (connectors: female)", "female"), ("Comment, 2.0mm pitch", "2.0mm pitch"), ("Part 1x06", "1x06"), ("ALL_SOCKETS", "SOCKETS"), ("Value", None),
+                       ("Pin header", None), ("Male", None), ("Connector type", None), ("Side", None), ("Position top", None), ("Number of pins", None)):
+        found = clear((head, "4" if "pins" in head else "UART"))
+        assert found == (said and (f"the title {head!r}", said)), (head, found)
+    assert CN.doubt({**line, "row": [["Ref", "J1"], ["Value", "UART"], ["Footprint (connectors: female)", HEADER]]}, facts(HEADER)) == ("the title 'Footprint (connectors: female)'", "female")
     assert CN.doubt(line, facts(HEADER)) == ("", "")                                       # a line of another reader: nobody knows what its row held
     assert CN.doubt(row_of({**line, "designator": "K1", "value": "Relay"}), facts(HEADER)) == ("Value", "Relay") and clear(value="Relay") is None
 
@@ -231,6 +276,21 @@ def test_what_the_reader_joins_leaves_out_or_never_sees_is_asked_or_waits(tmp_pa
         wb.save(tmp_path / "b.xlsx")
         got = {x["designator"]: CN.doubt(x, facts(HEADER)) for x in T.read_bom(tmp_path / "b.xlsx")[0] if CN.named_land(x.get("footprint")) and x["designator"] != "R1"}
         assert got == {"J1": said, "J2": said}, (cells, text, got)
+    # a formula that broke ('#REF!'): Excel's reader leaves the cell empty, and what stood there is gone
+    for broken, said in ((None, None), ("#REF!", ("", "")), ("#N/A", ("", ""))):
+        wb = openpyxl.Workbook()
+        for r in (["Reference", "Value", "Footprint", "Type"], ["R1", "1k", "R_0603_1608Metric", broken], ["J1", "UART", HEADER, None]):
+            wb.active.append(r)
+        wb.save(tmp_path / "b.xlsx")
+        got = {x["designator"]: CN.doubt(x, facts(HEADER)) for x in T.read_bom(tmp_path / "b.xlsx")[0] if x["designator"] == "J1"}
+        assert got == {"J1": said}, (broken, got)
+    (tmp_path / "b.xls").write_bytes(b"\xd0\xcf\x11\xe0")                                 # an old workbook's error cell comes as no number at all
+    import xlrd
+    from ecadlib import bom_inputs as BI
+    for cell, said in ((BI._xls_value(xlrd.XL_CELL_EMPTY, "", 0), None), (BI._xls_value(xlrd.XL_CELL_ERROR, 42, 0), ("", ""))):
+        rows = [["Reference", "Value", "Footprint", "Type"], ["R1", "1k", "R_0603_1608Metric", cell], ["J1", "UART", HEADER, None]]
+        with mock.patch.object(BI, "xls_read", return_value=({"BOM": rows}, {}, {})):
+            assert CN.doubt(T.read_bom(tmp_path / "b.xls")[0][1], facts(HEADER)) == said, cell
 
 
 @lite
@@ -287,6 +347,8 @@ def test_a_dash_is_no_number_and_a_note_is_read(tmp_path):
     got = build(tmp_path, [f"J1,UART,{HEADER},,-,", f"J2,CAN,{HEADER},,,female header", f"J3,SPI,{HEADER},,,Samtec TSW-104-07-F-S", f"J4,I2C,{HEADER},,,vertical"], head=head)
     assert {n: i["status"] for n, i in got.items()} == {"UART": "ready", "CAN": "held", "SPI": "held", "I2C": "ready"}, {n: why(i) for n, i in got.items()}
     assert "the Notes cell says 'female header'" in why(got["CAN"]), why(got["CAN"])
+    (it,) = build(tmp_path, [f"J1,UART,{HEADER}"], head="Designator,Value,Footprint (all female)").values()
+    assert "Manufacturer Part Number is empty: the title 'Footprint (all female)' says 'female', which the footprint's name does not" in why(it), why(it)
 
 
 @lite
@@ -302,6 +364,22 @@ def test_a_line_edited_later_is_asked_again(tmp_path):
     held = build(tmp_path, bad)["UART"]
     assert held["status"] == "held" and "the Description cell says 'female header'" in why(held), why(held)
     assert build(tmp_path, ok)["UART"]["status"] == "ready"
+
+
+@lite
+def test_two_connectors_of_one_value_keep_their_names_in_any_order(tmp_path):
+    """The name 'UART' went to whichever line stood first, so a list sorted anew held the released one as a changed part (stress test, 12-23)."""
+    rows = [f"J1,UART,{HEADER},", f"J2,UART,{JST},"]
+    lands = lambda got: {n: (i["status"], i["source"]["footprint"]) for n, i in got.items()}
+    first = lands(build(tmp_path, rows))
+    assert first == {"UART": ("ready", k(HEADER)), "UART-" + JST.split(":")[1]: ("ready", k(JST))}, first
+    again = build(tmp_path, rows[::-1])
+    assert lands(again) == first, {n: why(i) for n, i in again.items()}
+    alone = build(tmp_path, rows[1:])                                                       # the header is gone: the socket keeps its own name
+    assert lands(alone) == {n: x for n, x in first.items() if n != "UART"}, {n: why(i) for n, i in alone.items()}
+    build(tmp_path, rows)
+    third = build(tmp_path, [f"J3,UART,{XH},", *rows], http=None)                          # a new one above both takes a name of its own
+    assert {n: x for n, x in lands(third).items() if n in first} == first and len(third) == 3, {n: why(i) for n, i in third.items()}
 
 
 @lite

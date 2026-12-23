@@ -2390,7 +2390,7 @@ def _bom_sheet(p, sheets, columns=None, keep_hidden=False, layout=None):
     if n:
         print(f"  note: {Path(p).name}: {n} cell(s) merged down over several rows were read into each of those rows "
               "(one part on several rows)", file=sys.stderr)
-    out.attrs["unread"] = any(t[3].attrs.get("unread") or t[3].attrs.get("sparse") for t in [best] + same)
+    out.attrs["unread"] = any(t[3].attrs.get(k) for t in [best] + same for k in ("unread", "sparse", "broken"))
     if keep_hidden:
         out.attrs["hidden_cols"] = sorted(set().union(*(t[6] for t in [best] + same)))
     return out
@@ -3228,7 +3228,7 @@ def _xlsx_frames(p, shown=False):
             for i in z.infolist():
                 if i.filename.startswith("xl/worksheets/") and i.filename.endswith(".xml"):
                     x = z.read(i)
-                    has_f = has_f or bool(re.search(rb"<(?:\w+:)?f[ >/]", x))
+                    has_f = has_f or bool(re.search(rb"<(?:\w+:)?f[ >/]|\bt=[\"']e[\"']", x))        # (or a formula's error, pasted as a value)
                     rows = [int(r[:10]) for r in re.findall(rb"<(?:\w+:)?row\b[^>]*?\br=\"(\d+)\"", x)] or [0]   # [:10]: int()'s digit limit
                     cols = [_col_no(c) for c in set(re.findall(rb"<(?:\w+:)?c\b[^>]*?\br=\"([A-Z]+)\d+\"", x))] or [0]
                     grid = max(grid, max(rows) * max(cols))
@@ -3264,7 +3264,10 @@ def _xlsx_frames(p, shown=False):
         except Exception:
             pass
         raise ValueError(f"{p}: not a readable Excel workbook ({type(e).__name__}: {e})") from e
-    unc = _uncached_formulas(p) if has_f else {}
+    broken = set()
+    unc = _uncached_formulas(p, broken) if has_f else {}
+    for n, df in frames:
+        df.attrs["broken"] = bool({n, None} & broken)                    # '#REF!' was read as an empty cell: nobody knows what it says (_bom_sheet)
     return [(n, df, unc.get(n, [])) for n, df in frames]
 
 
@@ -3293,14 +3296,15 @@ def _sparse_frames(p, shown=False):
     return out
 
 
-def _uncached_formulas(p):
+def _uncached_formulas(p, broken=None):
     """{sheet name: [cells holding a formula with no saved result]}: pandas / openpyxl read those as empty (and
-    cannot tell them from a saved empty text, so the sheet XML is read)."""
+    cannot tell them from a saved empty text, so the sheet XML is read). broken: as for xlsx_sheets; None in it when they could not be read."""
     out = {}
     try:
-        _BI().xlsx_sheets(p, uncached=out)
+        _BI().xlsx_sheets(p, uncached=out, broken=broken)
     except ValueError:                                    # unreadable for the plain reader: nothing more to say
-        pass
+        if broken is not None:
+            broken.add(None)
     return out
 
 
@@ -3336,6 +3340,7 @@ def _xls_frames(p, shown=False):
             df.attrs["sparse"] = True
         else:
             df = pd.DataFrame([[_xl_text(v) for v in row] + [""] * (width - len(row)) for row in rows], dtype=object)
+        df.attrs["broken"] = any(v != v for row in rows for v in row)    # a formula's error ('#REF!'), as in _xlsx_frames
         out.append((name, df, []))
     return out, hidden, merged
 

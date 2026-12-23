@@ -687,7 +687,7 @@ def _xls_value(t, v, datemode, fmt=None):
             return xlrd.xldate.xldate_as_datetime(v, datemode)
         except Exception:                                      # out of range: keep the number
             return v
-    return None                                                # empty, blank, error (#N/A)
+    return float("nan") if t == xlrd.XL_CELL_ERROR else None   # '#N/A', '#REF!': as pandas gives it for an .xlsx; empty, blank
 
 
 def xls_hidden(path):
@@ -754,10 +754,11 @@ def xlsx_merged(path):
     return out
 
 
-def xlsx_sheets(path, uncached=None):
+def xlsx_sheets(path, uncached=None, broken=None):
     """{sheet name: rows (lists of text)} read with the standard library only. Numbers come back as BOM text the
     way bom_triage writes them (1e-07 -> '100n', 3.0 -> '3'); dates stay as Excel serial numbers. A sheet whose
-    grid would exceed MAX_CELLS is refused. uncached: a dict to fill with {sheet name: [cells holding a formula with no saved value]}."""
+    grid would exceed MAX_CELLS is refused. uncached: a dict to fill with {sheet name: [cells holding a formula with no saved value]};
+    broken: a set to fill with the sheets on which a formula failed ('#REF!')."""
     from .bom_triage import _plain_number, MAX_UNZIPPED
     path = Path(path)
     try:
@@ -810,6 +811,8 @@ def xlsx_sheets(path, uncached=None):
                         text = "TRUE" if v == "1" else "FALSE"
                     elif t in ("str", "e"):
                         text = v or ""
+                        if t == "e" and broken is not None:
+                            broken.add(sheet)
                     elif v is not None:
                         try:
                             text = _plain_number(v)
