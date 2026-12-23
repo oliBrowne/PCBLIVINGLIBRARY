@@ -196,8 +196,8 @@ so you pay your model provider for what you use, and nothing to this project.
 Most parts are found or built for free: KiCad library parts, EasyEDA parts and standard packages (resistors, capacitors,
 SOIC, QFN and the like), and so are lifecycle, stock and KiCad upstream checks. A model is used for three things: to
 **read a datasheet** for a part nothing else covers, for one **look at the maker's pad drawing** when a part was built
-from a read or uses a footprint from KiCad's library, and for the optional **visual check** that compares our footprint
-and symbol with the datasheet drawing. Without a key KiCad library parts stay free, and are not compared.
+from a read or uses a footprint from KiCad's library or the standard packages, and for the optional **visual check** that compares our footprint
+and symbol with the datasheet drawing. Without a key those parts stay free, and are not compared.
 
 ## Estimated cost per job
 

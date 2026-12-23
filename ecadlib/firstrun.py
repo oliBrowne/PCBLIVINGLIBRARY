@@ -111,8 +111,8 @@ def ask_setup(existing=None, given=None, inp=input, out=print, interactive=True,
                 was = bool((existing.get("providers") or {}).get("unofficial", RU.DEFAULTS["providers"]["unofficial"]))
                 ans["unofficial"] = _yes(inp("  Also use EasyEDA/LCSC parts? They come from undocumented endpoints, not an "
                                              f"official API; review them before use [{'Y/n' if was else 'y/N'}]: "), default=was)
-            ds = _yes(inp(f"  Let a model read datasheets: for parts no library has, and to compare KiCad's "
-                          f"footprints with the maker's drawing? ({ds_need}) "
+            ds = _yes(inp(f"  Let a model read datasheets: for parts no library has, and to compare "
+                          f"footprints from KiCad's library or the standard packages with the maker's drawing? ({ds_need}) "
                           f"[{'Y/n' if ds_key else 'y/N'}]: "), default=ds_key)
             want = lambda s: (online or s not in ("kicad", "easyeda")) and (ds or s != "datasheet")
             order = [s for s in cur_sources if want(s)]

@@ -162,7 +162,7 @@ pad_drawing_check = "auto"  # "auto" (default) | "reads": library footprints (Ki
 - It is one more request for each part it applies to, with up to 5 page pictures. It is cached, and it counts against `max_cost_usd`. A part
   that something else already holds is not asked about. Library footprints come last, after every part has been read, and
   use what the cap has left: past it they are released with the warning. A saved look counts without a key too.
-- With a key set, a part whose footprint comes from KiCad's library therefore costs a look as well. The page, Altium, KiCad
+- With a key set, a part whose footprint comes from KiCad's library or the standard packages therefore costs a look as well. The page, Altium, KiCad
   and `ecadlib datasheet estimate` name these looks and their price, and buy them only after your yes; until then the part is
   released with the warning. `ecadlib librarian` prints the price before the first look.
 - On the ecadlib page these looks have a box of their own beside the reads, and the price follows it, so you can buy only the
