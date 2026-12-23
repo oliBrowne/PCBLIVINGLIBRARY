@@ -329,6 +329,8 @@ def _read_net_sexpr(path, text, columns):
             name = _val(f, "name", "")
             v = next((x for x in f[1:] if not isinstance(x, list)), "")
             fields.setdefault(name, str(v).strip())
+            if name in ("Value", "Footprint", "Datasheet", "Description") and str(v).strip():
+                fields[name] = str(v).strip()                  # (what a person filled in, over the symbol library's text)
         parts.append({"ref": ref, "fields": fields, "dnp": "dnp" in props,
                       "libref": _lib_id(_val(lib, "lib", ""), _val(lib, "part", ""))})
     return group(parts, columns, "KiCad netlist")

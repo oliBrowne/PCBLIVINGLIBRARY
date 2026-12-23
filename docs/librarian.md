@@ -594,6 +594,8 @@ A source independent of the guess is, for each kind of guess:
   part, now and on every later run: another voltage for a regulator, a diode or a transistor, another memory size, another
   number of channels or another kind of part holds it. Supply voltages, test conditions and a diode's current do not count
   (of 394 such parts in 589 real lists every number was right), and words copied from another row are not always noticed.
+  A part KiCad has by its whole name is held only by words that cannot be true of it: another kind of chip (`op amp` beside a CAN
+  transceiver), or "dual" beside a single transistor or diode.
 * **KiCad footprint picked by name** (named after the MPN or its series): released when a datasheet read gave the
   maker's own land and it is the same land (every pad within 0.15 mm; the whole footprint may be turned, never mirrored).
 

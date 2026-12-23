@@ -1312,9 +1312,10 @@ def passive_kind(item, ln=None, search=""):
         by_role = [c for c in by_role if c[0] != "footprint"]   # 10k lines, '0603' and '0603 8P4R', each item reads its
         #                                                         own footprint text
     code = MD.decode(mpn) if mpn else None
-    polar = cat == "Capacitors" and bool(
+    ceramic = "C" in ((code or {}).get("kind"), SP.mpn_size(mpn, par.get("Manufacturer"))[0])      # ('4.7uF tant' on a Murata GRM: no
+    polar = cat == "Capacitors" and bool(                                                           # word makes it one: made_of_clash)
         fp.startswith("CP_") or SP.polar_size_prefix(cells[0], *own)     # ('CP1206', 'cp0805': round 3, A1)
-        or SP.says_polarized(desc, value, *cells) or SP.says_polarized(SP.cap_words(search))
+        or not ceramic and SP.says_polarized(desc, value, *cells) or SP.says_polarized(SP.cap_words(search))
         or (mpn and SP.POLAR_CAP.match(SP._norm(mpn))) or (code and code["kind"] == "CP"))
     if ln is not None:                       # decided from the BOM line; a caller with no line keeps what it decided
         hold = None if mpn or polar else SP.generic_passive_hold(cat, value, desc, own, by_role)   # (round 3: each
@@ -3193,30 +3194,38 @@ def maker_clash(ln, row):
             "whose part it is")
 
 
+def _symbol_facts(sym_ref, props, mpn, row, *more):
+    """What is known of a part by its KiCad symbol, as one text: the library, KiCad's description and keywords, the names, and the
+    part search's own text for this very number (order_codes reads a line's words against it)."""
+    listed = row.get("src_description") if norm_mpn(row.get("src_mpn") or "") == norm_mpn(mpn) else ""
+    return " ; ".join(filter(None, (sym_ref.split(":")[0].replace("_", " "), props.get("Description"), props.get("ki_keywords"), mpn, *more, listed)))
+
+
 def order_code_clash(st, ln, row):
     """'maker: ...' or 'part kind: ...' when its maker's letters after KiCad's name said what the part is (Run.order_code_agrees)
     and a line contradicts that: another maker, '5 Volt', 'dual' (order_codes.unknown_words). Nobody has looked at such a part,
-    so each of its lines is asked, and asked again of a finished one."""
+    so each of its lines is asked, and asked again of a finished one. A part KiCad has by its whole name (code '') is held only by the
+    words for another kind of part (order_codes.other_kind)."""
     from . import order_codes as OC
     from .bom_triage import admin_header, other_cells
     by, row = st.get("order_code") or {}, row or {}
     if not by or str((st.get("symbol") or {}).get("source") or "") != f"kicad:{by['symbol']}":
         return None
     bom, listed = str(ln.get("manufacturer") or "").strip(), str(row.get("src_manufacturer") or "").strip()
-    if _names_maker(bom) and not OC.made_by(by["maker"], bom):
+    if by["code"] and _names_maker(bom) and not OC.made_by(by["maker"], bom):
         return (f"maker: the BOM names {bom} but the part number {by['mpn']} ends in {by['maker']}'s letters '{by['code']}': "
                 "check whose part it is")
-    if row.get("src_several"):
+    if by["code"] and row.get("src_several"):
         return f"maker: the part search lists several makers for {by['mpn']} and the BOM names none: check whose part it is"
-    if _names_maker(listed) and not OC.made_by(by["maker"], listed):
+    if by["code"] and _names_maker(listed) and not OC.made_by(by["maker"], listed):
         return (f"maker: the part search lists {listed} for {by['mpn']} but its letters '{by['code']}' are {by['maker']}'s: "
                 "check whose part it is")
     for cell in (str(ln.get("value") or "").replace("_", " "), ln.get("description"),
                  *(f"{h}: {v}" for h, v in other_cells(ln).items() if not admin_header(h))):
-        said = OC.unknown_words(cell, by["facts"])
+        said = by["code"] and OC.unknown_words(cell, by["facts"]) or OC.other_kind(cell, by["facts"])
         if said:
-            return (f"part kind: the BOM line says {said} but the text of KiCad symbol {by['symbol']} ({by['mpn']} without "
-                    f"'{by['code']}') says nothing of it: check the part number")
+            whole = f" ({by['mpn']} without '{by['code']}')" if by["code"] else ""
+            return f"part kind: the BOM line says {said} but the text of KiCad symbol {by['symbol']}{whole} says nothing of it: check the part number"
     return None
 
 
@@ -3316,11 +3325,14 @@ def _other_clashes(st, item, ln, now):
     part stands for every line it was made from, so one that would be held alone holds it (audit 2026-12-22: 'CAP 1uF
     0805' on the second of two 0603 lines, or its Package column, was never read). now: what the first line says
     already."""
-    out = []
+    from .altium_export import lands_differ
+    out, land = [], "" if str(ln.get("footprint") or "").strip() else _named_land(st.get("footprint"))     # (two lines that both name one: altium_export)
     for x, row in ln.get("other_lines") or ():
         try:
-            it = _as_line(item, x)
+            it, cell = _as_line(item, x), str(x.get("footprint") or "").strip()
             said = [chip_size_clash(st, it, x, row), *_clashes(st, it, x, row, passive_kind(it, x, str(row.get("src_description") or "")))]
+            if lands_differ(land, cell) and not any(str(c or "").startswith("footprint:") for c in said):
+                said.append(f"footprint: the land built is {land} but the BOM footprint says {cell[:60]!r}: check which package the part has")
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             said = [f"check: the line check could not read this line ({type(e).__name__}): check the part by hand"]
         out += [_of_line(x, c) for c in said if c and c not in now]
@@ -4121,6 +4133,8 @@ class Run:
                 if other:
                     st["verify"].append(f"symbol {sym_ref} matched by {how}, but the MPN also fits {other}, whose "
                                         f"pinout differs (check the variant)")
+            if own and not st.get("order_code"):   # (a line that calls it another kind of part: order_code_clash)
+                st["order_code"] = {"symbol": sym_ref, "mpn": mpn, "code": "", "facts": _symbol_facts(sym_ref, props, mpn, row)}
             left = lib.left_open(mpn, sym_ref, f"{ln.get('description') or ''} {ln.get('other_cells') or ''}",
                                  props.get("Description") or "") if own and ln.get("mpn_from") else ""
             if left:
@@ -4777,10 +4791,8 @@ class Run:
                     whose or OC.made_by(maker, named) or cell_names_land(ln.get("footprint") or "", land, kind)):
                 return False                       # (a D or P with nothing of TI's round it: only when the line says TI, or that package)
             st["hint_fp"], says = st["hint_fp"] or lib.footprint(land) or "", f"the package {land}"
-        listed = row.get("src_description") if norm_mpn(row.get("src_mpn") or "") == norm_mpn(mpn) else ""
-        st["order_code"] = {"symbol": sym_ref, "mpn": mpn, "code": code, "maker": maker, "land": from_letters, "facts": " ; ".join(filter(None, (
-            sym_ref.split(":")[0].replace("_", " "), props.get("Description"), props.get("ki_keywords"), mpn, head, says,
-            land.replace("_", " "), listed)))}
+        st["order_code"] = {"symbol": sym_ref, "mpn": mpn, "code": code, "maker": maker, "land": from_letters,
+                            "facts": _symbol_facts(sym_ref, props, mpn, row, head, says, land.replace("_", " "))}
         if any(order_code_clash(st, x, r) for x, r in ((ln, row), *(ln.get("other_lines") or ()))) and \
                 self.variant_agrees(st, item, ln, row, kind, mpn, sym_ref, chain):
             del st["order_code"]                   # (its datasheet's own pin table names this part: nothing left to ask)
@@ -9461,13 +9473,14 @@ def built_from(st):
                                                  *((k, line.get(k)) for k in ("description", "manufacturer") if line)]}
 
 
-BUILD_REV = 9              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
+BUILD_REV = 10             # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
 #                            4: EasyEDA asked last, so a part held on EasyEDA is built again from the other sources;
 #                            5: EasyEDA's land refused for a lead a held read lists, and asked after a batch read;
 #                            6: a choke or array has its own symbol file, not the one plain parts share;
 #                            7: a held part's saved state gets the datasheet read's summary for its Description;
 #                            8: curved, cut and slanted KiCad pads, copper round unplated holes and paste on plated ones, for Altium;
-#                            9: a maker's ordering letters after KiCad's name read from its list, so such a part is no longer held)
+#                            9: a maker's ordering letters after KiCad's name read from its list, so such a part is no longer held;
+#                            10: a ceramic's or a coil's own number decides its symbol, not a word on the line)
 
 
 def _built_now(st, rules):

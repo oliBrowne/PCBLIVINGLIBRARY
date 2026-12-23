@@ -128,6 +128,13 @@ a minor release may change command-line options and file formats.
   and nothing the list says of it (any cell of the line, another row with its designator, a heading or a remark) adds to that
   name. The name becomes the description. Any other word holds it and is quoted: `female` on a pin header, `6 pin` on a 1x04,
   `BMP280`, a word nobody listed. `[release] mpn = "hold"` holds all of them as before.
+- A line whose words say another kind of part than its number is held, and the number decides what is drawn. `4.7uF tant` made a
+  Murata GRM, a ceramic, a polarized capacitor and released it; so did `electrolytic`, and "ferrite bead" made a bead of a coil.
+  Also held: `film` beside a ceramic's number, a ceramic's words beside a tantalum's, `RS485 transceiver` or `op amp` beside a CAN chip
+  that KiCad has by its whole name, `dual` beside one transistor, `BSS138W` as the Value of a BSS138, and a diode whose line asks for more volts
+  or amperes than its number has (`60V 2A` beside a B240A, which is a 40 V one). A part whose first line gives no footprint is
+  compared with the one a later line names. A KiCad netlist (`.net`) is read with the Description typed on the schematic, not the
+  symbol library's.
 - More resistors whose Value is a plain number are read as ohms. A price or stock column (`Unit Price (USD)`) no longer
   stops it, a part number that says the same resistance settles it, `220R`, `49.9` and `22` on other lines count as much
   as `10k` does, and an odd value (`400`) no longer makes the whole list one of chip codes; `472` still does. Where
