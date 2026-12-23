@@ -64,6 +64,18 @@ def test_a_wrong_land_never_agrees():
         assert status(bad, QFN_LAND) == "differs", bad[0]
 
 
+def test_a_pad_larger_than_a_printed_minimum_contradicts_nothing_and_proves_nothing():
+    """Keystone prints its battery holder's land as "7.3 MIN.", KiCad's pads are 7.5: held as not the maker's (2026-12-23)."""
+    least = {"pads_drawn": 2, "unit": "mm", "dims": [dim("outer", H, 86.0, 86.0), dim("pad_size", H, 7.3, 7.3), dim("pad_size", V, 6.4, 6.4)]}
+    two = lambda out, w, h: [pad(s * (out - w) / 2, 0, w, h) for s in (-1, 1)]
+    assert status(two(86.0, 7.3, 6.4), least) == "agrees"
+    assert status(two(86.88, 7.5, 6.5), least) == "unproven"
+    for bad in (two(85.5, 7.3, 6.4), two(86.88, 7.0, 6.5), two(86.88, 7.5, 6.0), two(88, 7.5, 6.5), two(86.88, 8.5, 6.5)):
+        assert status(bad, least) == "differs", bad[0]
+    exact = dict(least, dims=[dict(d, min=None) for d in least["dims"]])
+    assert status(two(86.88, 7.5, 6.5), exact) == "differs"          # printed without MIN: another size is another land
+
+
 def test_what_no_printed_number_fixes_is_unproven():
     for i in range(4):
         got = DC.check(soic(), DC.in_mm(without(SOIC_LAND, i)))

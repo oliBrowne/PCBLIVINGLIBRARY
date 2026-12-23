@@ -309,6 +309,7 @@ def in_mm(drawing):
                                                      if isinstance(d.get(f), (int, float))}) for d in drawing.get("dims") or []])
 
 
+ABOVE_MIN = 1.0                       # mm a pad may be larger than a size the maker prints as a minimum before it contradicts it
 RING = (0.1, 0.8)                     # mm of copper round a printed hole that a drawing with no pad size leaves to us
 
 
@@ -341,17 +342,18 @@ def _one(pads, dims, turned, tol0=TOL):
             continue
         exact = exact and tol0
         axes = {"horizontal": (0,), "vertical": (1,)}.get(d.get("axis"), (0, 1))
-        todo.append((kind, v, tol, exact, tuple(1 - a for a in axes) if turned else axes))
+        least = d.get("min") is not None and d.get("max") is None and d["min"] == v and kind in ("pad_size", "outer")
+        todo.append((kind, v, tol, exact, tuple(1 - a for a in axes) if turned else axes, ABOVE_MIN if least else 0))
     again = True
     while again:                                      # a measure two things share is settled once the others fix one of them
         again, left = False, []
-        for kind, v, tol, exact, axes in todo:
-            if not any(abs(f[0] - v) <= tol + 1e-9 for a in axes for f in forms[a].forms(kind)):
+        for kind, v, tol, exact, axes, more in todo:      # (more: larger than a printed minimum is no contradiction and no proof)
+            if not any(-tol - 1e-9 <= f[0] - v <= tol + more + 1e-9 for a in axes for f in forms[a].forms(kind)):
                 differ.append((kind, v, axes))
                 continue
             got = exact and [forms[a].add(kind, v, exact) for a in axes]
             if got and False in got and len(axes) == 1:
-                left.append((kind, v, tol, exact, axes))
+                left.append((kind, v, tol, exact, axes, more))
             again = again or bool(got and True in got)
         again, todo = again and len(left) < len(todo), left
     unsure = [("across" if a else "along") + " " + w for a in (0, 1) for w in forms[a].free()]
