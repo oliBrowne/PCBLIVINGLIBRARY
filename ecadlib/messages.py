@@ -404,9 +404,9 @@ CODES = {
                                "Check which part the BOM line is, then fix its value or description.",
                                [r"^(?:verify: )?value: Value (?P<value>.+?) is spelled with a \w+ prefix but the part "
                                 r"is filed under (?P<cat>\w+)"]),
-    "librarian.value_clash": ("The Value {value} does not match the value in the {where}.",
+    "librarian.value_clash": ("The BOM line's value {value} does not match the value in the {where}.",
                               "Check which value the part is, then fix the BOM's value or description.",
-                              [r"^(?:verify: )?value: Value (?P<value>.+?) but the (?P<where>BOM description|"
+                              [r"^(?:verify: )?value: (?:Value|the BOM description says) (?P<value>.+?) but the (?P<where>BOM description|"
                                r"part search description(?: of the line's LCSC number \S+)?) .* names another value"]),
     "mpn_decode.line_clash": ("The BOM line {refs} contradicts itself: {what}.",
                               "Check which of the two is right, fix the BOM line, then run again.",
@@ -580,6 +580,18 @@ CODES = {
     "bom.number_in_value": ("The part number is empty, and the Value of this BOM line says {typed}.",
                             "If that is the part's number, put it in the part number column, then run again.",
                             [r"^fields: [^:]+ is empty: the Value says (?P<typed>.+?): if that"]),
+    "bom.number_open": ("The part number is empty, and the Value of this BOM line says {typed}, where the x stands for what is left "
+                        "open: another x is another part.",
+                        "Put the whole part number in the part number column (STM32G474RBT6, not STM32G474RBTx), then run again.",
+                        [r"^fields: [^:]+ is empty: the Value says (?P<typed>.+?): the x stands"]),
+    "bom.name_of_several": ("The BOM line gives no part number, and its {col} {mpn} is the name of more than one part: {why}.",
+                            "Put the whole part number in the part number column (AMS1117-3.3, not AMS1117), then run again.",
+                            [r"^(?:verify: )?part number: the BOM line gives none, and its (?P<col>.+?) (?P<mpn>\S+) is the name of more than "
+                             r"one part \((?P<why>.+)\): put the whole"]),
+    "librarian.other_part": ("The BOM line's description names {other}, but its part number is {mpn}.",
+                             "Check which of the two the line is, fix the BOM line, then run again.",
+                             [r"^(?:verify: )?part number: the BOM line's description .+ names (?P<other>\S+), another part than its number "
+                              r"(?P<mpn>.+?): check which of the two"]),
     "fields.empty": ("{field} is empty.", "Fill in {field} on the BOM line or the part.",
                      [r"^fields: (?P<field>.+?) is empty(?!:)"]),
     "fields.empty_why": ("{field} is empty: {why}.", "Fill in {field} on the BOM line, then run again.",
@@ -979,6 +991,8 @@ BECAUSE = {"files.no_symbol": ("There is no symbol yet: without a part number th
                                "Add the part number to the BOM line, then run again; or pick a symbol yourself."),
            "fields.no_description": ("The description is empty: without a part number none can be looked up.",
                                      "Add the part number to the BOM line, then run again; or type a description there."),
+           "a bare number": ("The Value {value} can mean {value} ohm or, as the code printed on a chip resistor, {code} ohm.",
+                             "Write it with its unit in the Value column, {value}R or {written}, then run again."),
            "bom.unread_column": ("{line} no part number and no value, but {its} column {col} holds {cell}. ecadlib does not read "
                                  "that column.",
                                  "If that column holds your values, rename it to Value[ (or put value = {named} under "
@@ -1241,6 +1255,15 @@ KICAD_FILE = {"files.no_symbol": re.compile(_NOT_SENT % "symbols"),
               "files.no_footprint": re.compile(_NOT_SENT % "(?:symbols|footprints)")}
 
 
+def _open_number(item):
+    """(value, ohms by the chip code) of a resistor whose Value is three or four digits and that has no description ('220':
+    220 ohm, or the code for 22 ohm; librarian.mark_plain_ohms); ('', None) for any other part."""
+    from .mpn_decode import _eia
+    value = _field(item, "Value")
+    ohms = _eia(value) if re.fullmatch(r"[1-9]\d{2,3}", value) else None
+    return (value, ohms) if ohms and str((item or {}).get("folder") or "").endswith("Resistors") else ("", None)
+
+
 def _because(e, v, bare, item):
     """An explained reason (v: its values) with the cause that the part's other reasons (bare: it has no part number) or
     its plan item know (BECAUSE, BY_ORDER)."""
@@ -1270,6 +1293,10 @@ def _because(e, v, bare, item):
         values = _derive(code, dict(v))
     elif code == "fields.no_value" and _field(item, "Value"):       # (TBD: the placed part does not show it)
         values = {"value": repr(_field(item, "Value"))}
+    elif code == "fields.no_description" and (n := _open_number(item))[0]:
+        n, ohms = n
+        k = next((f"{ohms / size:g}{u}" for u, size in (("M", 10 ** 6), ("k", 10 ** 3)) if ohms >= size), "")
+        code, values = "a bare number", {"value": n, "code": k or ohms, "written": k or f"{ohms}R"}
     elif code not in ("files.no_symbol", "fields.no_description") or not bare:
         return e
     text, fix = BECAUSE[code]

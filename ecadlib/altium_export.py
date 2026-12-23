@@ -449,6 +449,19 @@ def prior_names(items):
     return out
 
 
+def keep_apart(lines, items):
+    """Two parts of one Value and no number that were released on two lands (1N4148W on SOD-123 and on SOD-323) stay two: the
+    number read from that Value would make their lines one part, so it is taken off again. items: the plan so far."""
+    from .change_gate import released
+    lands = {}
+    for p in prior_names(i for i in items if isinstance(i, dict) and released(i)).values():
+        if p["value"].strip() and not p["mpn"].strip():
+            lands.setdefault(norm_mpn(p["value"]), set()).add(p["land"])
+    for ln in lines:
+        if ln.get("mpn_from") and len(lands.get(norm_mpn(ln["mpn"]), ())) > 1:
+            del ln["mpn"], ln["mpn_from"]
+
+
 def _respelt(prior, key, value, maker, folder, land):
     """The released name of this MPN when this line is that part with its value written another way (R-FL-4: 10k ->
     10K0, 100nF -> 0.1uF): same MPN, maker, folder and land, a value that reads the same but is typed otherwise.
@@ -462,6 +475,22 @@ def _respelt(prior, key, value, maker, folder, land):
                  == str(folder).rstrip("/").split("/")[-1].casefold())
             and not lands_differ(p.get("land"), land)]
     return hits[0] if len(hits) == 1 else None
+
+
+_RATING = re.compile(r"(?<![\w.,])(?:(\d{1,3})V(\d{1,2})|(\d+(?:[.,]\d+)?) ?([kKM]?Hz|V)(?:DC|AC)?)(?![A-Za-z\d])")
+
+
+def _ratings(line):
+    """{"V" / "Hz": {number: as written}}: the voltages and frequencies in a line's Description and the cells that say what the
+    part is ('3.3V', '5V1', '12 MHz')."""
+    from .bom_triage import admin_header, other_cells
+    out = {}
+    for text in (line.get("description"), *(v for k, v in other_cells(line).items() if not admin_header(k))):
+        for m in _RATING.finditer(str(text or "")):
+            whole, part, number, unit = m.groups()
+            n = float(f"{whole}.{part}") if whole else float(number.replace(",", ".")) * {"k": 1e3, "M": 1e6}.get(unit[0].replace("K", "k"), 1)
+            out.setdefault("V" if whole or unit == "V" else "Hz", {})[n] = m[0]
+    return out
 
 
 def to_rows(lines, triage=None, rules=None, prior=None):
@@ -483,6 +512,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
     holds, on, told = {}, {}, {}             # told: {part: {column: (cell, BOM line)}} of its lines with no MPN
     typed = {}                               # {part: what its part number cells hold that is no part number}
     unread = {}                              # {part: [(BOM line, why it is no generic chip or None)]} of the same lines
+    spoken = {}                              # {(part, "V" / "Hz"): (_ratings, BOM line)} of its lines named by their Value
     stated = {}                              # {part: [(header, text)]} (rules.stated)
     out, seen, renamed, same_value, canon, first, notes, unstorable = {}, {}, {}, {}, {}, {}, {}, {}
     made_from = {}                           # {part: [its places in lines]}
@@ -616,6 +646,13 @@ def to_rows(lines, triage=None, rules=None, prior=None):
             why = SP.value_hold(cat, ln.get("value", ""), ln.get("description", ""))
             if why:
                 holds.setdefault(pn, []).append(f"BOM line {des}: {why}")
+        for unit, now in (_ratings(ln) if ln.get("mpn_from") else {}).items():   # a name under Value is one name for the 3.3 V and
+            was, odes = spoken.setdefault((pn, unit), (now, des))                  # the 5 V part (AMS1117)
+            if not was.keys() & now.keys():
+                holds.setdefault(pn, []).append(
+                    f"BOM lines {odes} and {des} have no part number and are built as one part {pn} (same value and footprint), but are "
+                    f"described differently in other columns ({next(iter(was.values()))!r} vs {next(iter(now.values()))!r}): give them part "
+                    "numbers if they are two parts, or the same cells if they are one")
         if not row["Manufacturer Part Number"]:
             if ln.get("mpn_cell"):
                 typed.setdefault(pn, []).append(ln["mpn_cell"])

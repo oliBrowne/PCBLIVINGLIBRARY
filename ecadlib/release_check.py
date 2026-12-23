@@ -915,13 +915,14 @@ def _check_item(item, base=".", rules=None):
                               "is not read as a maker's part number: put the part's number in it; if it is the number, "
                               "check the part and release it yourself")
             else:
-                from .bom_triage import no_part_number
+                from .bom_triage import no_part_number, value_number
                 from .kicad_index import parse_value
-                v = str(par.get("Value") or "").strip()       # 'LM358DR' under Value and no part number: say so
+                v = str(par.get("Value") or "").strip()       # 'USB4105-GF-A' under Value and no part number: say so
                 typed = RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
                     re.fullmatch(r"(?=.*[A-Za-z])(?=.*\d).{5,}", v) and parse_value(v) is None and not no_part_number(v)
-                add("fields", f"{k} is empty" + (f": the Value says {v[:60]!r}: if that is the part's number, put it in the "
-                                                 "part number column" if typed else ""))
+                add("fields", f"{k} is empty" + ("" if not typed else f": the Value says {v[:60]!r}: " + (
+                    "the x stands for what is left open (another x is another part): put the whole part number in the part "
+                    "number column" if value_number(v)[1] else "if that is the part's number, put it in the part number column")))
     link = value_link_empty(item)
     if link:                                          # Comment '=Value' with no Value: the placed part shows nothing
         add("fields", f"{link} is empty: the part's Comment shows it ('={link}'), so the placed part would show no "

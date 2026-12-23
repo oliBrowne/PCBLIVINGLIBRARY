@@ -1,7 +1,7 @@
 """Audit 2026-12-21, usability: what a run, its review and its errors say to an engineer who does not know ecadlib (U6,
 U8, U9, U15, U18, U19). Words only: which parts are released is not touched by anything tested here.
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_usability"""
-import contextlib, io, os, re
+import contextlib, io, json, os, re
 
 from ecadlib import firstrun as F, messages as M
 from tests.fixtures_lite import lite, skip
@@ -485,27 +485,29 @@ def test_u15_nothing_is_said_when_the_search_answered_or_nothing_is_held(tmp_pat
     assert F.search_down(held, tmp_path / "nowhere") == []
 
 
-NUMBERS = "STM32F405RGT6", "TPS54331DR", "AO3401A7", "SN74LVC1G08DBVR"
+NUMBERS = "USB4105-GF-A", "DM3AT-SF-PEJM5", "TYPE-C-31-M-12", "SM04B-SRSS-TB"
 
 
 @lite
 def test_u6_part_numbers_in_the_value_column_are_said_once_with_what_to_do(tmp_path, monkeypatch):
     down = _HTTP("offline: not in cache")
-    rows = "".join(f"U{i},{v},\n" for i, v in enumerate(NUMBERS, 1))
-    # nothing but part numbers in the column: the exact lines to paste, and pasting them works
-    rc, out, _ = _run(tmp_path, monkeypatch, "Ref,Comment,Package\n" + rows, down, "--offline")
-    assert out.count("their Value looks like one") == 1 and "4 held parts have no part number" in out, out
-    assert "    [bom.columns]\n    mpn = \"Comment\"\n" in out, out
-    (tmp_path / "ecadlib.toml").write_text('[bom.columns]\nmpn = "Comment"\n', encoding="utf-8")
-    rc, out, _ = _run(tmp_path, monkeypatch, "Ref,Comment,Package\n" + rows, down, "--offline", "--rules",
-                      str(tmp_path / "ecadlib.toml"))
-    assert "their Value looks like one" not in out and "no manufacturer part number" not in \
-        (tmp_path / "out" / "review.md").read_text(encoding="utf-8"), out
-    (tmp_path / "ecadlib.toml").unlink()
-    # plain values beside them (10k): named as the part number column, those lines would lose their value
+    rows = "".join(f"J{i},{v},\n" for i, v in enumerate(NUMBERS, 1))
+    # a connector's Value may be what is plugged in, so it is not read as its number: the exact lines to paste if it is
     rc, out, _ = _run(tmp_path, monkeypatch, "Ref,Comment,Package\n" + rows + "R1,10k,0603\n", down, "--offline")
-    assert "[bom.columns]" not in out and "add a column named MPN to the BOM and copy the part numbers from the Comment " \
-        "column into it" in out, out
+    assert out.count("their Value looks like one") == 1 and "4 held parts have no part number" in out, out
+    assert "    [bom.columns]\n    mpn = \"Comment\"\n" in out and "stays the Value too" in out, out
+    # pasting them works, and the resistor beside them keeps its value
+    (tmp_path / "ecadlib.toml").write_text('[bom.columns]\nmpn = "Comment"\n', encoding="utf-8")
+    rc, out, _ = _run(tmp_path, monkeypatch, "Ref,Comment,Package\n" + rows + "R1,10k,0603\n", down, "--offline", "--rules",
+                      str(tmp_path / "ecadlib.toml"))
+    assert "their Value looks like one" not in out, out
+    plan = json.loads((tmp_path / "out" / "plan.json").read_text(encoding="utf-8"))
+    got = {p["Value"]: (p.get("Manufacturer Part Number", ""), i["status"]) for i in plan for p in [{x["name"]: x["value"] for x in i["parameters"]}]}
+    assert got.pop("10k") == ("", "ready") and got == {v: (v, "held") for v in NUMBERS}, got
+    (tmp_path / "ecadlib.toml").unlink()
+    # a chip's Value is read as its number with nothing to paste
+    rc, out, _ = _run(tmp_path, monkeypatch, "Ref,Comment,Package\nU1,STM32F405RGT6,\nU2,TPS54331DR,\nQ1,AO3401A7,\n", down, "--offline")
+    assert "their Value looks like one" not in out and "part number from Comment on 3 lines" in out, out
     # the BOM has the column already: its own name
     rc, out, _ = _run(tmp_path, monkeypatch, "Ref,Value,Package,Mfr Part #\n" + rows.replace(",\n", ",,\n"), down, "--offline")
     assert "copy the part numbers into the BOM's Mfr Part # column" in out, out

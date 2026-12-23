@@ -275,7 +275,7 @@ for check in ("chip_size_clash", "package_clash", "land_kind_clash", "kind_clash
     row("librarian.check_failed", DIODE, f"{check} stops on this part", crash=(f"librarian.{check}", BUG))
 row("fields.no_description", DIODE, "no source describes it", bom={"Description": ""}, search={"src_description": ""})
 row("fields.no_part_number|fields.empty", DIODE, "no part number", bom={"MPN": "", "Value": "5V"})
-row("bom.number_in_value", DIODE, "no part number, and the Value is one", bom={"MPN": ""})
+row("bom.number_open", DIODE, "no part number, and the Value leaves a letter of it open", bom={"MPN": "", "Value": "1SMA59xxBT3G"})
 row("bom.part_number_cell", RES, "the part number cell holds another size than the footprint", bom={"MPN": "0805"},
     also=["files.no_footprint", "files.no_symbol"])
 row("fields.no_value|fields.empty", RES, "no value anywhere", also=["librarian.package_unconfirmed"],
@@ -305,6 +305,11 @@ SS34 = good("a diode on its maker's own KiCad symbol", sources=["kicad"], bom={
         "SS34", ["1", "2"], "D", "Diode_SMD:D_SMA", "https://www.vishay.com/docs/88751/ss32.pdf", "Schottky diode")})
 EIGHT = [str(i) for i in range(1, 9)]
 
+row("bom.number_in_value", KICAD, "no part number, and the Value of a connector is one: it may be what is plugged in",
+    also=["files.no_symbol"], bom={"Designator": "J1", "MPN": ""})
+row("bom.name_of_several", SS34, "no part number, and KiCad has the Value's name with each voltage too", bom={"MPN": ""},
+    also=["librarian.symbol_match"], kicad={n: TL.ksym(n.split(":")[1], ["1", "2"], "D", "Diode_SMD:D_SMA", "", "Schottky diode")
+                                            for n in ("Diode:SS34", "Diode:SS34-3.3")})
 row("footprint.not_in_altium", SS34, "copper on the back of the land, which the .PcbLib would not have", also=["parity.copper"],
     lands={"Diode_SMD:D_SMA": SP.build("D_SMA")[0].rstrip()[:-1] + '(fp_poly (pts (xy -1 1) (xy 1 1) (xy 1 2) (xy -1 2)) '
            '(stroke (width 0) (type solid)) (fill solid) (layer "B.Cu"))\n)\n'})
@@ -437,6 +442,7 @@ C_B_E = good("an NPN in TO-92 (C B E)", **leads("BC547B", "TRANS NPN 45V 0.1A TO
 S_G_D = good("a FET in TO-92 (S G D)", **leads("2N7000", "MOSFET N-CH 60V 200MA TO92-3", "TO-92", TO92, "S", "G", "D"))
 D_G_S = good("a FET in TO-92 (D G S)", **leads("BS170", "MOSFET N-CH 60V 500MA TO92-3", "TO-92", TO92, "D", "G", "S"))
 row("librarian.words_clash", NPN, "the Value says PNP, the part search NPN", bom={"Value": "PNP"})
+row("librarian.other_part", NPN, "the description names another transistor", bom={"Description": "BC847B NPN 45V 0.1A SOT-23"})
 SOT23_DIODE = [(396, 589, "3"), (396, 579, "CATHODE"), (480, 589, "1"), (480, 579, "ANODE"), (434, 673, "1"), (453, 663, "2"),
                (474, 696, "3")]                                  # the drawing beside the title: pin 1 anode, pin 3 cathode
 BAS16 = good("a diode in SOT-23", leads("BAS16LT1G", "DIODE STANDARD 100V 200MA SOT23-3", "SOT-23", SOT23),
