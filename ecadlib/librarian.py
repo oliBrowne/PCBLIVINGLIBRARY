@@ -5402,7 +5402,9 @@ def read_land_clash(spec, kicad_text, built, pitch_range=None):
         fits = [pitch[0]] + ([2 * pitch[0], pitch[0] / 2] if len(nums) == 3 else [])
         within = pitch_range and len(nums) == 3 and any(pitch_range[0] * k <= have <= pitch_range[1] * k
                                                         for k in (1, 2, 0.5))
-        if not within and all(abs(have - p) > max(0.03, 0.03 * p) for p in fits):
+        # (two leads add up no error along a row: Diodes' SOT-23 prints 1.83, 0.035 mm a lead from the usual 1.9)
+        slack = 0.08 if len(nums) == 3 and have > 1.5 else 0
+        if not within and all(abs(have - p) > max(0.03, 0.03 * p, slack) for p in fits):
             return say(f"a {pitch[0]:g} mm pitch (the land's is {have:g} mm)")
     span, foot = c.get("lead_span"), c.get("terminal_length")
     if c["package_type"] == "gullwing" and span and foot:
@@ -7211,9 +7213,11 @@ NOT_THIS_PART = re.compile(r"does not seem to name|found by a web search|package
 # ...and the pins that came from the maker's pin-out file (datasheet.Reader._pinout_pins): checked against the file
 PINOUT_FILE = re.compile(r"^the pins came from the maker's pin-out file ")
 # ...except the one difference set aside that leaves no doubt about the part: a two-terminal read built from the maker's
-# whole land, called chip on one side and molded on the other, with its pin count and body agreed (crosscheck._label_only)
-WORD_ONLY = re.compile(r"cross-check agreed once a difference was set aside: package type read (?:chip|molded), other "
-                       r"source (?:chip|molded): a word only, the pads are built from the maker's land; check it on the "
+# whole land, called chip on one side and molded on the other, with its pin count and body agreed (crosscheck._label_only),
+# or its body measured with and without the metal ends, with its pads, pin count and width agreed (crosscheck._body_ends)
+WORD_ONLY = re.compile(r"cross-check agreed once a difference was set aside: (?:package type read (?:chip|molded), other "
+                       r"source (?:chip|molded): a word only|body length read [\d.]+ mm, other source [\d.]+ mm: with and "
+                       r"without the metal ends), the pads are built from the maker's land; check it on the "
                        r"drawing")
 
 

@@ -1121,6 +1121,30 @@ def _type_only(rec, first=None, second=None):
                                                                if rec["agreed"] else "nothing else to compare")
 
 
+BODY_ENDS = 0.10                # of the length: how much longer a body is with its metal ends than without
+
+
+def _body_ends(rec, first, second):
+    """A power inductor's drawing prints two lengths, over the body and over the metal ends folded round it (Vishay
+    IHLP2525 6.47 and 6.86 mm, IHLP4040 10.16 and 10.80), and two reads may each take another. Nothing copper is built
+    on either: the pads are the maker's whole lead land. Set aside only when this is the one difference, both reads
+    copied the same pads (each one's place and size), pin count and width of that land's part, and the length built
+    is the longer one, so the outline drawn keeps clear of the whole part."""
+    d = rec["disagreed"]
+    if [x["field"] for x in d] != ["body_length"] or not {"pin_count", "body_width", "pads"} <= set(rec["agreed"]) or \
+            first.get("package_type") not in ("chip", "molded") or first.get("pin_count") != 2 or not first.get("lead_land") or \
+            rec.get("turned"):
+        return
+    longer, shorter = first["body_length"][0], second["body_length"][0]
+    if not 0 < longer - shorter <= BODY_ENDS * longer or shorter < 1.55:
+        return
+    d.pop()
+    rec["agreed"].append("body_length")
+    rec.setdefault("tie_breaks", []).append(
+        f"body length read {longer:g} mm, other source {shorter:g} mm: with and without the metal ends, the pads are built "
+        "from the maker's land")
+
+
 def shown(d):
     """The other source's value of a disagreement, with its note."""
     return d["second"] + (f" - {d['note']}" if d.get("note") else "")
@@ -1261,36 +1285,28 @@ def compare(first, second, kind="read", tab_left_out=False):
         _pads_settle(rec, first, second)
     dims = [f for f in rec["compared"] if f in DIMS]
     _type_only(rec, first, second if kind == "read" else None)
+    if kind == "read":
+        _body_ends(rec, first, second)
     rec["status"] = "disagreed" if rec["disagreed"] else "agreed" if rec["compared"] and (dims or kind == "table") \
         else "unchecked"
     return rec
 
 
 def _pads_settle(rec, first, second):
-    """Differences that build nothing once the second read's land drawing gives every pad the read builds (compare put
-    "pads" among the agreed fields):
-    - a pin count that is the read's plus its mounting pads (MP, SH: copper with no pin), which the second read
-      counted as terminals (MAL215099906E3, a can on four pads). Only with the pads' numbers settled as well;
-    - a two-terminal part's body length read over its terminals, against the case without them (IHLP2525: 6.86 and
-      6.47): it draws the outline only, and the longer one is the read's. At most a tenth."""
+    """A pin count that is the read's plus its mounting pads (MP, SH: copper with no pin), which the second read counted
+    as terminals (MAL215099906E3, a can on four pads), builds nothing once the second read's land drawing gives every
+    pad the read builds, its number included (compare put "pads" among the agreed fields)."""
     if "pads" not in rec["agreed"]:
         return
     from . import footprint_adv as FA
     mount = [p for p in first.get("pad_layout") or () if FA.MOUNT.fullmatch(p[0])]
-    a, b = first.get("body_length"), second.get("body_length")
-
-    def nothing(d):
-        if d["field"] == "pin_count":
-            return bool(mount) and second["pin_count"] == first["pin_count"] + len(mount)
-        return d["field"] == "body_length" and first.get("package_type") in ("chip", "molded") and \
-            bool(first.get("land_pads")) and a[0] * 0.9 - 1e-9 <= b[0] < a[0]
-    for d in [d for d in rec["disagreed"] if nothing(d)]:
-        rec["disagreed"].remove(d)
-        rec["agreed"].append(d["field"])
-        rec.setdefault("notes", []).append(
-            f"{LABEL[d['field']]} read {d['first']}, second read {d['second']}: " +
-            ("the second read counted the mounting pads" if d["field"] == "pin_count" else
-             "the case without its terminals; the outline takes the longer one") + ", and every pad agrees")
+    for d in [d for d in rec["disagreed"] if d["field"] == "pin_count"]:
+        if mount and second["pin_count"] == first["pin_count"] + len(mount):
+            rec["disagreed"].remove(d)
+            rec["agreed"].append("pin_count")
+            rec.setdefault("notes", []).append(
+                f"{LABEL['pin_count']} read {d['first']}, second read {d['second']}: the second read counted the mounting "
+                "pads, and every pad agrees")
 
 
 NO_PIN = re.compile(r"^\s*(?:missing|removed|omitted|absent|not present|no pin|depopulated|cut)\b(?!.*\bconnect)", re.I)
