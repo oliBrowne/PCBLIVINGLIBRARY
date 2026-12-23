@@ -629,6 +629,10 @@ a minor release may change command-line options and file formats.
   leads, and no longer takes the second read's remark that another drawing on the page is another package for a doubt.
 - A metal tab's row stands for the tab's number only when no line gives a lead that number: "P5 KS", "05 KS" and
   "5 ks Kelvin source" now count as such a line too.
+- The same check now sees a lead's row whatever letters its name is written in ("5 Ks Kelvin source", "5 n.c. Not
+  connected", "5 Vref Reference"). A date, a heading or a value that begins with the number is still no pin.
+- V+ and VS+ are taken for one pin only when no other pin's name holds either of them ("VS+_OUT", "EN[VS+]", "VSP").
+- "D2PAK and I2PAK pictures are other packages" is no doubt about a TO-220 (STP55NF06L); on a TO-263 it still is.
 - A figure caption that runs over several lines and names two devices ("SN54AHCT125 J or W Package, SN74AHCT125 D ...")
   no longer holds the second one as another device's drawing. Nor does the caption of a neighbouring drawing with
   another number of leads ("32 TQFP" beside ATMEGA328P-PU's 28).
@@ -641,6 +645,15 @@ a minor release may change command-line options and file formats.
 - A datasheet part whose own package name picked the standard table entry it was checked against could never be
   released: no second read was asked. It is asked now, and it decides. With an API key this is one more small read for
   such a part, and for a part with the maker's land ([datasheet] cross_check = "off" makes none).
+- Two reads of a power inductor no longer disagree because one took the body with its metal ends and the other without
+  (Vishay IHLP): when the pads, the pin count and the width agree and the longer body is the one built, by 10 % at most,
+  the difference is set aside.
+- A three-lead part whose sheet prints a pitch up to 0.08 mm off the standard land's (Diodes' SOT-23, 1.83 mm for
+  1.90 mm) is no longer held as another package.
+- A maker's land that prints its outer span and the gap between the pads, and not the pad length, gives the pad length.
+- A crystal's datasheet names its series (ABM8), never one frequency (ABM8-16.000MHZ-B2-T): that no longer reads as a
+  datasheet that doesn't mention the part, when the series heads the sheet's first page. A sheet that names it further on is
+  another crystal's (ABM8G's says "low cost version of ABM8 crystal").
 - With your assistant as the reader, a part that needs only its symbol from the datasheet is released when the pinout
   drawing agrees with it, as a part that needs both already was. The agreement was thrown away before.
 - The second read's copy of the maker's land is compared with every pad built, a power package's tab and the thermal pad
@@ -657,6 +670,12 @@ a minor release may change command-line options and file formats.
 - "T-1 3/4 T/H" in an LED's description is a lamp size, not four terminals.
 - A part built while the API failed on its second read is asked again on the next runs (five at most, then with
   `--refresh`). It counted as finished before and waited for a person for good.
+- A KiCad connector whose contacts are named, not numbered (a 3.5 mm jack's T, TN, S; a 6-pin USB-C's A5, A9, A12, B5,
+  B9, B12) is no longer held for "no pad numbered 1" when its symbol's pins are the same names, pad for pad; a datasheet
+  read of the 6-pin USB-C power receptacle (A5, A9, A12, B5, B9, B12) likewise. A jack with no symbol, a numbered
+  part missing its pad 1 and a bump grid without A1 still hold.
+- A castellated module on a 1.1 mm pitch (LCC-18, no exposed pad) may have 0.8 mm terminals: the 0.75 mm cap on a lead's
+  width is for fine pitches and keeps its place on a 1.27 mm WSON.
 - A through-hole part whose drawing prints the hole and no pad size (terminal blocks, board-mount headers, test points)
   is now built and can be released without a person: the maker's hole is kept, 0.5 mm of copper goes round it (less, never
   under 0.3 mm, where pins stand close), and a note says so. It needs a second read that agrees on the place and size of

@@ -221,8 +221,8 @@ def test_another_packages_pitch_is_still_a_clash():
     sc70 = SP.build("SOT-323_SC-70")[0]
     assert "pitch" in _clash(_three(1.78, 1.83, 2.05), sc70, "SOT-323_SC-70")
     assert "pitch" in _clash(_three(1.2, 1.3, 1.4))
-    assert "pitch" in _clash(_three(1.2, 1.83, 2.05))                          # a range too wide to name a package
-    assert "pitch" in _clash(dict(_three(1.78, 1.83, 2.05), sidecar={}))       # the nominal alone, as before
+    assert "pitch" in _clash(_three(1.2, 1.75, 2.05))                          # a range too wide to name a package
+    assert "pitch" in _clash(dict(_three(1.72, 1.75, 2.05), sidecar={}))       # the nominal alone, as before
     r = _three(1.78, 1.83, 2.05)
     r["spec"]["pitch"] = 1.3                                                   # not the pitch the range was printed for
     assert "pitch" in _clash(r)
