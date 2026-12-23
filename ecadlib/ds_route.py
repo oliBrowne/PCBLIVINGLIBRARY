@@ -1920,12 +1920,15 @@ MADE_UP = re.compile(r"\b(?:may|might|could) be (?:mirrored|reversed|swapped)\b|
                      r"|\bscaled (?:from|off)\b|\bmeasured (?:off|from|on|in) the (?:drawing|picture|image|figure|page|scan)\b|\b(?:low|no|little) confidence\b"
                      r"|\bnot (?:confident|certain|sure)\b|\bunsure\b|\buncertain\b|\b(?:not|un)[ -]?(?:clearly )?(?:readable|legible)\b|\billegible\b"
                      r"|\b(?:cannot|can ?not|could not|can['\u2019]t|couldn['\u2019]t) (?:be )?(?:read|made out)\b|\bblurr(?:ed|y)\b"
-                     r"|\b(?:hard|difficult) to (?:read|make out|tell)\b|\bbarely (?:readable|legible)\b|\boff by one\b|\b(?:may|might|could) be (?:off|wrong|incorrect|misread|\d)"
+                     r"|\b(?:hard|difficult) to (?:read|make out|tell)\b|\bbarely (?:readable|legible)\b|\boff by one\b|\b(?:may|might|could) be (?:off(?= by\b|\W*$|[,;.])|wrong|incorrect|misread)\b"
+                     r"|\b\d+[.,]\d+(?: ?mm)? (?:may|might|could) be \d"
                      r"|\bcut[ -]?off\b|\btruncated\b|\bcropped\b|\bpoor (?:scan|copy|quality|resolution)\b|\b(?:scan|copy|quality|resolution) is (?:poor|bad|low)\b|\bapproximate\b|\broughly\b"
                      #   ... or put in the place of one it did not find
-                     r"|\b(?:chose|picked|opted for|went with|going with|settled (?:on|for)|placeholders?|reconstructed|(?:ex|in)trapolated)\b|\bfrom (?:the )?context\b"
+                     #   (not: 'picked the DBV column because the part number ends in DBV')
+                     r"|\b(?:chose|picked|opted for|went with|going with|settled (?:on|for))\b(?![^.;]{0,60}\b(?:because|since|as) (?:the |its )?(?:part number|mpn|suffix|order(?:ing|able)? code) (?:ends|says|reads|has|names) (?!no))"
+                     r"|\b(?:placeholders?|reconstructed|(?:ex|in)trapolated)\b|\bfrom (?:the )?context\b"
                      r"|\b(?:extended|adapted) (?:to|from)\b|\b(?:used|took|taken|using) [^.;]{0,60}?\binstead\b(?! of)|\bin (?:place|lieu) of (?:the |an? )?(?:missing|absent)\b"
-                     r"|\b(?:unclear|not clear|ambiguous),? (?:so )?(?:I )?(?:took|used|read|assumed)\b|\bI (?:mirrored|flipped|rotated|swapped|reversed)\b"
+                     r"|\b(?:unclear|not clear|ambiguous),? (?:so )?(?:I )?(?:took|used|read|assumed)\b|\bI (?:mirrored|flipped|rotated|swapped|reversed)\b(?![^.;]{0,40}\bto (?:the |a )?top[ -]view)"
                      r"|\bfrom (?:(?:an?|some) (?:similar|generic|different|other|related|sibling|sister|equivalent|comparable)\b|another (?:\w+ )?(?:part|package|variant|version|device|chip|type|size|outline|family|series|maker|manufacturer)s?\b)"
                      r"|\bderived (?:the )?(?:pads?|lands?|land pattern|footprint) from (?:the )?(?:leads?|terminals?|body|package)\b|\b(?:treated|regarded|accepted) as (?:an? )?(?:equivalent|equal|identical|the same)\b", re.I)
 ASSUMED = re.compile(r"\bassum(?:ed|es|ing|ption)\b|\bpresum(?:ed|es|ably)\b|\binferred\b|\bdeduced\b|\bby analogy\b|\bprobably\b|\bpossibly\b"
@@ -1994,29 +1997,32 @@ def _only_sizes(s):
     return not words - _SIZES and bool(sized or not words & set("exposed thermal terminal terminals lead leads".split()))
 
 
-def _short_forms(part):
-    """A part number as a note may write it, longest first: whole, without what follows its first dash, and without its ordering letters
-    ('TPS70345PWP' -> 'TPS70345PW', 'TPS70345'): cut where a figure meets a letter, with three figures or more left."""
+def _names_of(part):
+    """[pattern] of a part's number as a note may write it: whole or without what follows its first dash; and besides with only some of the
+    letters behind its figures ('TPS70345PWP' -> 'TPS70345PW' ... 'TPS70345'). Those may be a package's, which a note leaves out, or a
+    version's: the MCP6001 has its supply pins the other way round than the MCP6001R. So a shorter form may make a doubt ('the TPS70345 is
+    never mentioned') and never clear one: 'the pinout is that of the MCP6001' doubts an MCP6001R (review 2026-12-23)."""
     whole = str(part or "")
     short = re.sub(r"[-/_ ].*$", "", whole)
-    cuts = [short[:n] for n in range(len(short) - 1, 4, -1) if short[n - 1].isdigit() and not short[n].isdigit() and sum(map(str.isdigit, short[:n])) >= 3]
-    return [w for w in dict.fromkeys((whole, short, *cuts)) if len(w) >= 4]
+    first = next((n for n in range(5, len(short)) if short[n - 1].isdigit() and not short[n].isdigit() and sum(map(str.isdigit, short[:n])) >= 3), len(short))
+    cuts = [short[:n] for n in range(len(short) - 1, first - 1, -1)]
+    forms = [[re.escape(w) for w in dict.fromkeys(x) if len(w) >= 4] for x in ((whole, short), (whole, short, *cuts))]
+    return [re.compile(r"(?:\b(?:(?:the |this )?(?:requested |exact )?(?:part|device)(?: number)? ))?(?<![A-Za-z0-9])(?:" + "|".join(x)
+                       + r")(?![A-Za-z0-9])", re.I) for x in (forms if forms[0] != forms[1] else forms[:1]) if x]
 
 
 def _doubts_in(text, part=None):
     """Every doubt of a note, in its order, with the place of its words: read_doubt."""
-    own = "|".join(re.escape(w) for w in _short_forms(part))
-    own = own and re.compile(r"(?:\b(?:(?:the |this )?(?:requested |exact )?(?:part|device)(?: number)? ))?(?<![A-Za-z0-9])(?:" + own
-                             + r")(?![A-Za-z0-9])", re.I)
+    own = _names_of(part)
     apart = [s for s in _SENTENCE.split(" ".join(str(text or "").split())) if s]
     #   ('Pin 1 is not marked; its position is assumed': what goes on about the sentence before is read alone, then with it)
     before = set()
     for i, one in enumerate(apart):
         heard = set()
         for said in (one, *([f"{apart[i - 1]}; {one}"] if i and _GOES_ON.match(one) else ())):
-            s = _LAYOUT.sub(r"\1", own.sub("this part", said) if own else said)   # ("the requested part XYZ500 does not": 'this part does not')
-            quote = lambda m: said if len(said) < 240 else "..." + said[max(0, m.start() - 90):m.end() + 140] + "..."
-            for about, m in _doubts_of(s):
+            named = [_LAYOUT.sub(r"\1", o.sub("this part", said)) for o in own] or [_LAYOUT.sub(r"\1", said)]   # ("the requested part XYZ500
+            quote = lambda m: said if len(said) < 240 else "..." + said[max(0, m.start() - 90):m.end() + 140] + "..."      # does not": 'this part does not')
+            for about, m in (d for s in named for d in _doubts_of(s)):
                 if about not in heard | (before if said != one else set()):      # (one sentence says a thing once)
                     heard.add(about)
                     yield about, quote(m)
