@@ -4836,6 +4836,10 @@ def active_low_from_pdf(res, job):
         res["symbol"]["pins"] = pins
         res["needs_review"].append("pin names the datasheet prints with a bar over them, marked active low: "
                                    + ", ".join(done))
+    told = PT.nc_orders(data, [(p.get("num"), p.get("name")) for p in res["symbol"]["pins"]])
+    if told:
+        res["symbol"]["pins"] = [dict(p, name=told.get(str(p.get("num")).strip(), p.get("name"))) for p in res["symbol"]["pins"]]
+        res["needs_review"].append(f"no-connect pins the datasheet orders connected to ground, named so: {', '.join(told)}")
 
 
 def md(v):

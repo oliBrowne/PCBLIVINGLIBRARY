@@ -2015,7 +2015,8 @@ def _check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fal
     reader's, with 'via' saying how the text was read. Every reader is asked; one that breaks was not heard, and
     then nothing is confirmed (the plain verdict stands as it was). A symbol named by numbers only (_numbers_only)
     is not put to the further readers."""
-    kw = dict(pin_count=pin_count, part=part, package=package, blank=blank)
+    pins, ordered = PT.carried_orders(pdf_bytes, pins)
+    kw = dict(pin_count=pin_count, part=part, package=package, blank=blank, **({"ordered": ordered} if ordered else {}))
     lifted = []
     v = _plain(pdf_bytes, pins, kw, lifted)
     if pdf_bytes and v.get("status") == "agreed":

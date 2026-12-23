@@ -1966,7 +1966,8 @@ def pdf_bars(job, pins):
     pages = PO.with_gaps(job.get("offset"), job["data"])
     marked, _ = PO.mark([{"num": n, "name": s} for n, s in pins], PO.overlined(job["data"], pages),
                         PT.row_bars(job["data"], pins, pages))
-    return [(p["num"], p["name"]) for p in marked]
+    told = PT.nc_orders(job["data"], [(p["num"], p["name"]) for p in marked])
+    return [(p["num"], told.get(str(p["num"]).strip(), p["name"])) for p in marked]
 
 
 TWICE = ("the first read was corrected and its new second read disagreed too: a person compares the reads with the "
