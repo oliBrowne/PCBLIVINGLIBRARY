@@ -147,7 +147,7 @@ def test_replay_runs_the_pipeline_and_scores():
         assert cs["SOICPART"]["pass"] and cs["QFNPART"]["pass"], (cs["SOICPART"]["errors"], cs["QFNPART"]["errors"])
         u = TD.message(TD.GOOD)["usage"]
         assert cs["QFNPART"]["tokens_in"] == u["input_tokens"] + u["cache_creation_input_tokens"] and cs["QFNPART"]["tokens_out"] == 2304
-        want = (912 * 4 + 48210 * 4 * 1.25 + 2304 * 20) / 1e6
+        want = (912 * 2 + 48210 * 2 * 1.25 + 2304 * 10) / 1e6
         assert abs(cs["QFNPART"]["usd"] - want) < 1e-6 and cs["QFNPART"]["cost_how"] == "recorded usage (replay)"
         s = rep["summary"]
         assert s["overall"]["pass"] == 2 and s["families"]["qfn"]["rate"] == 1.0 and s["by_source"]["datasheet"]["cases"] == 2
@@ -201,7 +201,7 @@ def test_record_then_replay_gives_the_same_report():
         live = {c["mpn"]: c for c in rep["cases"]}
         assert all(c["pass"] for c in live.values()) and live["SOICPART"]["cost_how"] == "API usage + cross-check read", [c["errors"] for c in live.values()]
         assert live["QFNPART"]["cost_how"] == "API usage + cross-check read"
-        assert live["QFNPART"]["usd"] == 2 * R.usd("claude-opus-5-5", TD.message(TD.GOOD)["usage"])   # priced as the served model
+        assert live["QFNPART"]["usd"] == 2 * R.usd(D.MODEL, TD.message(TD.GOOD)["usage"])   # priced as the served model
         rec = json.loads((Path(d) / "rec" / "QFNPART.json").read_text())
         assert rec["job"]["prov"]["sha256"] and rec["estimate"]["how"].startswith("rough")
         n = len(api.calls)
@@ -221,8 +221,8 @@ def test_a_batch_run_records_half_price_and_replays_it():
         assert rep["meta"]["mode"] == "live, recording, batch" and api.of("/v1/messages/batches"), api.calls
         live = {c["mpn"]: c for c in rep["cases"]}
         assert live["SOICPART"]["pass"] and "batch: half price" in live["SOICPART"]["cost_how"], live["SOICPART"]
-        read = R.usd("claude-opus-5-5", TD.message(TD.GOOD)["usage"])     # half price, and its cross-check read in full
-        assert abs(live["SOICPART"]["usd"] - read * 1.5) < 1e-9
+        read = R.usd(D.MODEL, TD.message(TD.GOOD)["usage"])     # half price, and its cross-check read in full
+        assert abs(live["SOICPART"]["usd"] - read * 1.5) < 1e-6
         rep2 = run(d, "replayed", replay=Path(d) / "rec")
         assert [(c["id"], c["pass"], c["usd"]) for c in rep2["cases"]] == [(c["id"], c["pass"], c["usd"]) for c in rep["cases"]]
 

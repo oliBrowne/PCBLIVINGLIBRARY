@@ -223,7 +223,9 @@ a minor release may change command-line options and file formats.
   the maker's drawing, the visual check and as the first choice on the setup page (OpenRouter's list too). It costs half as much, and the price
   shown before a read is Sonnet's. A model you picked stays picked. Answers Opus gave while it was the default are still
   used and not paid for again. If you set `second_model = "claude-sonnet-5-6"`, set it to `"claude-opus-5-5"`: the second
-  model has to be another one than the first read's.
+  model has to be another one than the first read's. Sonnet named under `[datasheet]` (as in a saved copy of
+  `ecadlib rules show`) wins over an `[ai]` model of Claude's, and is ignored for any other provider: name that one's
+  model under `[ai]`.
 
 ### Removed
 

@@ -188,7 +188,15 @@ def test_settings_files_keep_meaning_what_they_meant():
     assert ep({"datasheet": {"model": OPUS}, "ai": {"model": "claude-haiku-5-5"}}) == "claude-haiku-5-5"
     # Sonnet written there by a person did
     assert ep({"datasheet": {"model": SONNET}, "ai": {"model": OPUS}}) == SONNET
-    assert ep({"ai": {"provider": "openai", "model": "gpt-6.2-sol"}}) == "gpt-6.2-sol"
+    # a copy of `ecadlib rules show` names every setting: Claude's name never goes to another provider
+    for prov, m in (("openai", "gpt-6.2-sol"), ("ollama", "qwen2.5vl:7b")):
+        assert ep({"ai": {"provider": prov, "model": m}}) == m
+        assert ep({"datasheet": {"model": SONNET}, "ai": {"provider": prov, "model": m}}) == m
+    try:
+        ep({"datasheet": {"model": SONNET}, "ai": {"provider": "openai"}})
+        raise AssertionError("sent to OpenAI")
+    except LL.AIConfigError as e:
+        assert "set [ai] model" in str(e)
 
 
 def test_an_accuracy_run_never_scores_opus_answers_as_sonnets():

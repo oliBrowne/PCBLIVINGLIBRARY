@@ -225,10 +225,11 @@ def endpoint(rules=None, section="datasheet", model=None):
         sm = sec.get("model") or ""
         from ..datasheet import EARLIER_MODELS
         # [datasheet] model at its default, or at the default of an earlier ecadlib (settings files name it): [ai] model
-        # decides. The new default written in the file by the person is their choice, as it was before it was the default
+        # decides. The new default written in the file by the person is their choice, as it was before it was the default;
+        # but never for another provider (a copy of `ecadlib rules show` names every setting): it would refuse the name
         named = isinstance(rules, dict) and "datasheet.model" in (rules.get("_set") or ())
         if section in ("datasheet", "proof") and (ai["model"] or provider != "anthropic") and \
-                (sm in EARLIER_MODELS or sm == ANTHROPIC_MODEL and not named):
+                (sm in EARLIER_MODELS or sm == ANTHROPIC_MODEL and (not named or provider != "anthropic")):
             sm = ""
         mref = sm or ai["model"] or (ANTHROPIC_MODEL if provider == "anthropic" else "")
     if not mref:
