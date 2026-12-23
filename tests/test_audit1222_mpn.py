@@ -240,6 +240,18 @@ def test_a_value_the_description_writes_out_is_compared():
         assert not clash(cat, value, desc), (value, desc, clash(cat, value, desc))
 
 
+def test_a_tantalum_number_on_cp1_ends_no_run():
+    """CP1, TC1, EC1 and CT1 are places for a capacitor with a + side, as C1 is: its number is compared there and fills an empty Value
+    (KeyError 'CP' ended the whole run)."""
+    for ref in ("C1", "CP1", "TC1", "EC1", "CT1", "CP1, CP2"):
+        assert not _hold(designator=ref, value="100uF", mpn="T491D107K010AT"), ref
+        assert "100uF" in _hold(designator=ref, value="10uF", mpn="T491D107K010AT"), ref
+        line = {"designator": ref, "value": "", "mpn": "T491D107K010AT"}
+        assert MD.fill_lines([line]) == 1 and line["value"] == "100uF", line
+    for ref, value in (("R1", "10k"), ("LED1", "BLUE")):
+        assert "capacitor" in _hold(designator=ref, value=value, mpn="T491D107K010AT"), ref
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main
