@@ -264,8 +264,10 @@ def test_a_read_whose_look_got_no_answer_is_held_and_asked_again_with_the_same_p
     assert len(asked) == 2 and len(st["verify"]) == 2 and st["land_check"]["owed"] and st["bom_line"]
     st["verify"].pop()
     there[0] = (b"%PDF another", "u")                                                # not the file the read was made from
-    r.kicad_land_drawn(st, item, {}, {})
-    assert asked[-1] == ("X1", False) and st["land_check"]["owed"] and len(st["verify"]) == 1
+    for there[0] in (there[0], (None, None)):                                        # ... or no file at all: nothing is asked,
+        r.kicad_land_drawn(st, item, {}, {})                                         # and the part still waits for its look
+        assert len(asked) == 2 and st["land_check"]["owed"] and "could not be fetched again" in st["verify"][0], st
+        assert len(st["verify"]) == 1 and st["land_check"]["look_job"]["sha256"]
     there[0] = (b"%PDF 1", "u")
     _fails(monkeypatch, {"status": "read", "why": "", "lands": [], "outlines": [], "pages": [3]}, asked)
     monkeypatch.setattr(DC, "verdict", lambda *a, **k: {"status": "maker", "own": True})
