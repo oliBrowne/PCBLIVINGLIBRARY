@@ -694,26 +694,82 @@ def _rows_match(have, said):
     return [h for h, s in zip(have, said) if s], sum(h["num"] != s for h, s in zip(have, said) if s)
 
 
+BALL = re.compile(r"([A-Z]{1,2})(\d{1,2})")
+
+
+def _settled(said, pad):
+    """Is a ball inside the grid named by the matched ones round it? Its letter stands in its own row and its number in its own
+    column on them: every matched ball of one letter lies in one row, of one number in one column, no two letters or numbers
+    share theirs, and both this ball's are among them. (A mirrored map has its edge balls elsewhere already.)"""
+    names, own = [(p, BALL.fullmatch(p["num"])) for p in said], BALL.fullmatch(pad["num"])
+    if not own or not all(m for _, m in names):
+        return False
+    for ax in (0, 1):                                # the letters down the side, or along the top
+        lines = []
+        for part, a in ((1, ax), (2, 1 - ax)):
+            at = {}
+            for p, m in names:
+                at.setdefault(m.group(part), []).append(p["c"][a])
+            mid = sorted(sum(v) / len(v) for v in at.values())
+            if len(at) < 2 or any(max(v) - min(v) > TOL for v in at.values()) or min(y - x for x, y in zip(mid, mid[1:])) < 3 * TOL:
+                break
+            lines.append(at.get(own.group(part), [1e9])[0] - pad["c"][a])
+        if len(lines) == 2:
+            return all(abs(d) <= TOL for d in lines)
+    return False
+
+
+def _map_labels(pads, rows):
+    """How many balls carry another name than a ball map's own labels give them (letters down the side, numbers along the top),
+    or None when the drawing labels no whole map: a letter for every row and a number for every column."""
+    side, top = [rows[k] for k in ("left", "right") if rows[k]], [rows[k] for k in ("top", "bottom") if rows[k]]
+    if not side or not top or any(r != side[0] for r in side) or any(r != top[0] for r in top):
+        return None
+    letters, digits = (side[0], top[0]) if re.fullmatch("[A-Z]{1,2}", side[0][0]) else (top[0], side[0])
+    if not all(re.fullmatch("[A-Z]{1,2}", s) for s in letters) or not all(re.fullmatch(r"\d{1,2}", s) for s in digits) \
+            or len(set(letters)) < max(2, len(letters)) or len(set(digits)) < max(2, len(digits)):
+        return None
+    lines = []
+    for a in (0, 1):                                  # the columns' places from the left, the rows' from the top
+        at = []
+        for c in sorted(p["c"][a] for p in pads):
+            if not at or c - at[-1] > 3 * TOL:
+                at.append(c)
+        lines.append(at)
+    if (len(top[0]), len(side[0])) != tuple(map(len, lines)):
+        return None
+    of = lambda a, p: min(range(len(lines[a])), key=lambda i: abs(lines[a][i] - p["c"][a]))
+    name = lambda p: (lambda t, s: s + t if letters is side[0] else t + s)(top[0][of(0, p)], side[0][of(1, p)])
+    return sum(p["num"] != name(p) for p in pads)
+
+
 def _numbers_in(pads, drawing, outline):
     """One drawing's printed numbers against the pads' -> "match", "differs" or "open"."""
     ours = {p["num"] for p in pads}
     rows = {k: [PIN_WORD.sub("", str(n).strip()) for n in (drawing.get("pins") or {}).get(k) or ()] for k in ("left", "right", "top", "bottom")}
+    ball = len(pads) > 3 and all(BALL.fullmatch(n) for n in ours)
+    labels = {k: list(r) for k, r in rows.items()} if ball and not any(n in ours for r in rows.values() for n in r) else None
     rows = {k: [n if n in ours or n == "..." or n.isdigit() else "" for n in r] for k, r in rows.items()}     # ("N": the last pin)
     if outline and drawing.get("view") not in ("top", "bottom"):
         return "open"
     if outline and drawing["view"] == "bottom":       # seen from below: left and right change places
-        rows = {"left": rows["right"], "right": rows["left"], "top": rows["top"][::-1], "bottom": rows["bottom"][::-1]}
+        above = lambda r: {"left": r["right"], "right": r["left"], "top": r["top"][::-1], "bottom": r["bottom"][::-1]}
+        rows, labels = above(rows), labels and above(labels)
     printed = {n for r in rows.values() for n in r if n and n != "..."}
-    if len(printed & ours) < 2 or len(printed & ours) * 2 < len(printed):      # (too few, or another numbering)
+    if not labels and (len(printed & ours) < 2 or len(printed & ours) * 2 < len(printed)):      # (too few, or another numbering)
         return "open"
     dims, got, turned = in_mm(drawing), [], pads
     alike = len({len(_row(pads, s)) for s in rows}) == 1          # as many pads on every side: no row says which way round
     for k in range(4):
         fits = (_long_way(turned, dims["dims"], rows, drawing["view"]) if alike else None) if outline else not _one(turned, dims["dims"], False, dims.get("tol", TOL))[0]
-        each = [_rows_match(_row(turned, s), r) for s, r in rows.items() if r]
+        if labels:                                    # (the balls themselves carry no name: the map's own labels do)
+            off = _map_labels(turned, labels)
+            got += [(off, [], turned)] if fits is not False and off is not None else []
+        each = [None] if labels else [_rows_match(_row(turned, s), r) for s, r in rows.items() if r]
         if fits is not False and None not in each:
             said = {id(p) for e in each for p in e[0]}
-            unsaid = [p["num"] for p in turned if id(p) not in said]
+            named = [p for p in turned if id(p) in said]
+            unsaid = [p["num"] for p in turned if id(p) not in said and not (ball and _settled(named, p))]
             got.append((sum(e[1] for e in each), unsaid, turned))
         turned = [dict(p, c=(-p["c"][1], p["c"][0]), s=(p["s"][1], p["s"][0])) for p in turned]
     if not got:
@@ -724,7 +780,8 @@ def _numbers_in(pads, drawing, outline):
     if any(not _same_copper(g[2], b[2]) for g in good for b in bad):
         return "open"      # turned, other copper gets these numbers, and the drawing does not say which of the two it means
     nums = [p["num"] for p in pads]                          # the last pad left is no question when its number is its own
-    return "match" if any(not u or len(u) == 1 and nums.count(u[0]) == 1 for _, u, _ in good) else "open"
+    # (never a ball: a grid with balls left out has other names free)
+    return "match" if any(not u or not ball and len(u) == 1 and nums.count(u[0]) == 1 for _, u, _ in good) else "open"
 
 
 def _same_copper(a, b):
