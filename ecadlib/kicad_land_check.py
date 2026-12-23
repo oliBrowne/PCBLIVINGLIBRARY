@@ -1,0 +1,90 @@
+"""A footprint held against the maker's own drawing before its part is released: one of KiCad's or the checked table's
+taken by its name (applies, judge), and one built from a datasheet read (from_read, judge_read).
+
+KiCad's symbol names a footprint, or the BOM or the part search names a package KiCad has one for, and until 2026-12-22
+that name was all that was looked at: the pads themselves were never compared with the datasheet (Oliver 2026-12-22: that
+comparison comes first). The comparison is drawing_check's; this module says which footprints are asked about and what
+an answer means for the release:
+
+- the pads are the maker's printed copper, or every lead of the maker's drawing lies on its pad: released;
+- a lead off its pad, another number of pads, a thermal pad only one of them has: held;
+- the maker prints its own copper, the pads are more than FAR from it (or by how much is not known), and the leads
+  could not be shown to fit: held; nearer than that: released with a warning that names the difference;
+- nothing to compare (no key, no PDF, a datasheet that draws neither): released as before, with a warning that says the
+  pads were not compared. KiCad's footprints were right on 89 of the 92 compared by hand, and a missing drawing is no
+  sign against one.
+
+Pads built from a read have no such record: two reads that make the same mistake agree with each other (stress test
+2026-12-22: 34 of 98 wrong lands released that way). They are released only when the separate look at the drawing shows
+them: the maker's printed copper, or, where the maker prints none, every lead on its pad; and only when that drawing is
+surely this part's."""
+import re
+
+CHIP = re.compile(r"_(?:01005|0201|0402|0603|0805|1008|1206|1210|1808|1812|2010|2512)_\d{4}Metric")
+NO_PART = ("TestPoint", "Fiducial", "MountingHole", "NetTie", "Jumper", "Symbol")   # KiCad libraries of bare copper
+FAR = 0.3        # mm: crystals and can capacitors in KiCad differ from their makers' lands by up to 0.3 (12 of 127, all right)
+HELD, NOTED, FITS = "held", "not compared", "fits"
+
+
+def applies(st):
+    """Is this part's footprint a KiCad one that stands for a maker's package? Not a chip resistor / capacitor land
+    (sized by its EIA code; the maker's sheet gives a range of lands) and not bare copper (a test point). Not a part
+    already held: its drawing is read when nothing else is left to settle."""
+    src = str((st.get("footprint") or {}).get("source") or "")
+    if not src.startswith("kicad:") or not st.get("symbol") or st.get("verify"):
+        return False
+    lib, _, name = src[len("kicad:"):].rpartition(":")
+    return lib not in NO_PART and not CHIP.search(name)
+
+
+def from_read(st):
+    """Were this part's pads built from the numbers of a datasheet read (and is nothing else holding it)?"""
+    return str((st.get("footprint") or {}).get("source") or "").startswith("datasheet:") and bool(st.get("symbol")) \
+        and not st.get("verify")
+
+
+def judge_read(verdict):
+    """drawing_check.verdict's answer for pads built from a read -> (HELD | FITS, what to say)."""
+    v = verdict or {}
+    s, why = v.get("status"), "; ".join(str(w) for w in v.get("why") or ())[:300]
+    page = f" (datasheet page {v['page']})" if v.get("page") else ""
+    if s == "leads" and v.get("land") == "unproven":  # a number too hard to read for one look is so for every look
+        return HELD, (f"footprint: the pads built from the read could not all be compared with the maker's printed land{page}: "
+                      + (why or "not every number of it could be read"))
+    if s == "maker" and v.get("turned"):
+        return HELD, f"footprint: the pads built from the read have the long and the short sides of the maker's land{page} swapped"
+    if s in ("maker", "leads") and v.get("land") != "differs" and not v.get("own"):   # the read may have taken the same one
+        return HELD, (f"footprint: the pads built from the read fit a drawing{page} that is not surely this part's: the pages "
+                      "draw more than one package, or do not say whose the drawing is or how many pads it has")
+    if s == "maker":
+        return FITS, f"the pads built from the read are the maker's printed land, by a separate look at the drawing{page}"
+    if s == "leads" and v.get("land") is None:
+        return FITS, f"every lead of the maker's drawing lies on the pads built from the read, by a separate look at it{page}"
+    if s == "waiting":
+        return HELD, f"footprint: the pads built from the read are not yet compared with the maker's drawing: {why}"
+    if s == "differs" or v.get("land") == "differs":
+        return HELD, f"footprint: the pads built from the read do not fit the maker's drawing{page}: {why or 'its pads differ'}"
+    return HELD, f"footprint: the pads built from the read could not be shown to be the maker's: {why or 'no drawing'}"
+
+
+def judge(verdict, land):
+    """drawing_check.verdict's answer -> (HELD | NOTED | FITS, what to say)."""
+    v = verdict or {}
+    s, why = v.get("status"), "; ".join(str(w) for w in v.get("why") or ())[:300]
+    page = f" (datasheet page {v['page']})" if v.get("page") else ""
+    if s == "maker":
+        return FITS, f"{land}: its pads are the maker's printed land{page}"
+    if s == "leads":
+        return FITS, f"{land}: every lead of the maker's drawing lies on its pad{page}"
+    if s == "waiting":
+        return HELD, f"footprint: KiCad's {land} is not yet compared with the maker's drawing: {why}"
+    off = v.get("off")
+    near = isinstance(off, (int, float)) and off <= FAR
+    if s == "unproven" and v.get("land") == "differs" and near:
+        return NOTED, (f"pads: KiCad's {land} is up to {off:.2f} mm from the maker's printed land{page}, and its leads were "
+                       f"not compared with the maker's drawing: {why}")
+    if s == "differs" or s == "unproven" and v.get("land") == "differs":
+        return HELD, f"footprint: KiCad's {land} does not fit the maker's drawing{page}: {why or 'its pads differ'}"
+    if s in ("unproven", "none"):
+        return NOTED, f"pads: KiCad's {land} was not compared with the maker's drawing: {why or 'no drawing'}"
+    return HELD, f"footprint: KiCad's {land} could not be compared with the maker's drawing: unknown answer {s!r}"

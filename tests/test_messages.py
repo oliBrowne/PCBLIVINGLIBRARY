@@ -195,6 +195,10 @@ EXAMPLES = {
                                       "('SC-70-5'): check which package the part has",
     "librarian.read_land_clash": "footprint: the land built is MSOP-8_3x3mm_P0.65mm but this part's datasheet read gives "
                                  "a 1.27 mm pitch (the land's is 0.65 mm): check which package the part has",
+    "librarian.kicad_land_waits": "verify: footprint: KiCad's SOT-23 is not yet compared with the maker's drawing: waiting "
+                                  "for your assistant to read the package drawing: pads-x",
+    "librarian.kicad_land_differs": "verify: footprint: KiCad's WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm does not fit the maker's "
+                                    "drawing (datasheet page 31): the drawing shows 6 pads, the footprint has 7",
     "librarian.package_unconfirmed_searched": "verify: package: only this BOM says which package SS34FA has (its footprint "
                                               "'SMC'; land built: standard:Diode_SMD:D_SMC) and the part search's "
                                               "listing does not name this package ('DO-221AC, SMA Flat Leads'): compare "
@@ -445,7 +449,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 51, "datasheet.py": 13,
+    "librarian.py": 52, "datasheet.py": 13,
 }
 
 

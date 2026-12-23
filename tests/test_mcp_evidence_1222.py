@@ -59,8 +59,17 @@ def _item(ws, bom, part=PART):
     return next((i for i in plan if i["name"] == part), None)
 
 
-def _read(ws, bom, part=PART):
-    """Both reads answered, agreeing with each other and with the PDF's text -> the part as the plan has it."""
+def _look(span="3.0"):
+    """The separate look at the package drawing (ecadlib.drawing_read): the leads the part's pads are built for."""
+    dim = lambda kind, axis, v: {"text": v, "value": v, "min": "", "max": "", "axis": axis, "kind": kind, "sure": True}
+    return {"lands": [], "notes": "", "outlines": [{
+        "page": 1, "title": "VQFN-16", "for_part": "yes", "pads_drawn": 17, "generic": False, "unit": "mm", "dims": [
+            dim("lead_span", "both", span), dim("lead_width", "both", "0.24"), dim("lead_length", "both", "0.4"),
+            dim("lead_pitch", "both", "0.5"), dim("exposed_size", "both", "1.68")]}]}
+
+
+def _read(ws, bom, part=PART, look=None):
+    """Both reads and the look at the drawing answered, agreeing with each other and with the PDF's text -> the part as the plan has it."""
     first = copy.deepcopy(TC.first())
     for p in first["pins"]:
         if "page" in p:
@@ -72,7 +81,8 @@ def _read(ws, bom, part=PART):
             if not w:
                 break
             got = _rpc(ws, [("assistant_answer", {"bom": bom, "id": w["id"], "answer":
-                                                  D.to_wire(first) if w["kind"] == "first" else check})])[1]
+                                                  D.to_wire(first) if w["kind"] == "first" else
+                                                  look or _look() if w["kind"] == "pads" else check})])[1]
             assert not got["isError"], got
     return _item(ws, bom, part)
 
@@ -101,6 +111,13 @@ def test_a_maker_or_distributor_link_in_that_bom_still_releases(tmp_path):
         ws = _ws(tmp_path / str(n), [link])
         it = _read(ws, _upload(ws, _bom(link)))
         assert it["status"] == "ready", (link, it["hold_reasons"], it["librarian"])
+
+
+@lite
+def test_two_agreeing_reads_wait_for_the_look_at_the_drawing(tmp_path):
+    ws = _ws(tmp_path, [MAKER])
+    it = _read(ws, _upload(ws, _bom(MAKER)), look=_look("4.0"))          # both reads took a package 1 mm too small
+    assert it["status"] == "held" and any("do not fit the maker's drawing" in h for h in it["hold_reasons"]), it["hold_reasons"]
 
 
 def test_which_links_of_that_bom_are_trusted():
