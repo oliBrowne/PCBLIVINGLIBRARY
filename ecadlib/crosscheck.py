@@ -134,6 +134,8 @@ def critical(spec):
     out["pad_layout"] = pad_layout(spec)
     out["blank_pads"] = None if out["pad_layout"] else pad_layout(spec, blank=True)    # pads the drawing gives no number
     out["land_seen"] = pad_layout(spec, blank=True)
+    out["holes_built"], out["holes_seen"] = hole_layout(spec, first=True), hole_layout(spec)
+    out["holes_body"] = body_on_pads(spec) if out["holes_seen"] else None
     out["own_land"] = out["lead_land"] and out["package_type"] in LAND_BUILT
     if out["own_land"]:
         out["land_ep"], out["land_pads"] = land_ep(spec), land_pads(spec)
@@ -429,6 +431,63 @@ def pad_layout(spec, blank=False):
     x0 = (min(p["x"] - p["w"] / 2 for p in pads) + max(p["x"] + p["w"] / 2 for p in pads)) / 2
     y0 = (min(p["y"] - p["h"] / 2 for p in pads) + max(p["y"] + p["h"] / 2 for p in pads)) / 2
     return [(n, x - x0, y - y0, w, h) for n, x, y, w, h in out]
+
+
+def hole_layout(spec, first=False):
+    """The holes of a through-hole pad table that gives no copper size (ds_route.ring_sized_pads: the pads are built as
+    the hole with a ring of copper), as pad_layout gives a land's pads: [(number, x, y, hole, hole)], so the place and
+    the size of every hole are compared. None for any other table, also for one that gives a pad a copper size: where
+    the first read (first) says none is printed and the second finds one, the pads are not agreed on."""
+    from . import ds_route as DR, footprint_adv as FA
+    if not isinstance(spec, dict) or not isinstance(spec.get("pad_table"), dict) or \
+            not 0 < (_table_size(spec["pad_table"]) or 0) <= MAX_TABLE_PADS or first and not DR.ring_sized_pads(spec):
+        return None
+    try:
+        pads = FA.table_layout(spec)[0]
+    except Exception:                                 # noqa: BLE001 -- does not build: there is nothing to compare
+        return None
+    nums = {str(p.get("num") or "").strip() for p in pads}
+    if any(p.get("kind") != "thru_hole" or not p.get("auto_size") for p in pads) or "" in nums and (first or len(nums) > 1):
+        return None                                   # (all blank: the second read says the pages number no hole)
+    return _centred([(str(p["num"]), p["x"], p["y"], *p["drill"]) for p in pads])
+
+
+BODY_SIDE = 0.3    # mm: a housing this far off the middle of its pins shows which way round the part sits on them
+
+
+def body_on_pads(spec):
+    """Where the pad table's body outline stands on its pads -> (x, y), its middle from the middle of the holes in the
+    frame hole_layout gives, or None without an outline."""
+    from . import footprint_adv as FA
+    t = spec.get("pad_table") if isinstance(spec, dict) and isinstance(spec.get("pad_table"), dict) else {}
+    b = t.get("body")
+    if not isinstance(b, dict) or not all(_num(b.get(k)) for k in ("x1", "y1", "x2", "y2")):
+        return None
+    try:
+        pads, body = FA.table_layout(spec)[:2]
+        mid = _centred([("", p["x"], p["y"], *p["drill"]) for p in pads])[0]
+        return (body[0] + body[2]) / 2 - pads[0]["x"] + mid[1], (body[1] + body[3]) / 2 - pads[0]["y"] + mid[2]
+    except Exception:                                 # noqa: BLE001 -- does not build: there is nothing to compare
+        return None
+
+
+def holes_alike(a, b, body_a, body_b, turns):
+    """pads_alike for two reads' holes, and the housing on the same side of them: a terminal block or a header with its
+    pins off the middle of its body, read the other way round, has the same holes (review of the 2026-12-22 rule).
+    A housing drawn over the middle of its pins is compared as well: centring it is the likeliest way to misread it
+    (stress test of #484). -> (agree, first, second); agree is None when either read gives no housing."""
+    got = pads_alike(a, b, turns)
+    if not got[0]:
+        return got
+    if not body_a or not body_b:
+        return None, *("the housing's place" if x else "no housing outline" for x in (body_a, body_b))
+    for q in turns:
+        x, y = body_b
+        for _ in range(q):
+            x, y = -y, x
+        if max(abs(x - body_a[0]), abs(y - body_a[1])) <= BODY_SIDE and pads_alike(a, b, (q,))[0]:
+            return got
+    return False, "the housing %.2f, %.2f mm off the middle of its pins" % body_a, "%.2f, %.2f mm" % body_b
 
 
 LAND_BUILT = ("chip", "molded", "gullwing", "qfn", "qfp")   # the builders that size their pads from a maker's land block
@@ -1178,6 +1237,18 @@ def compare(first, second, kind="read", tab_left_out=False):
                     rec["pads_by_place"] = how
         else:
             rec["not_compared"].append("pads")
+    elif kind == "read" and first.get("holes_built"):  # holes with a ring of copper of KiCad's rule: the holes themselves
+        a, b = first["holes_built"], second.get("holes_seen")
+        if b and not any(p[0] for p in b) and first.get("unmarked"):   # a terminal block with no numbers printed
+            a = [("", *p[1:]) for p in a]
+        ok = None
+        if b and (all(p[0] for p in b) or not any(p[0] for p in a)):
+            ok, mine, theirs = holes_alike(a, b, first.get("holes_body"), second.get("holes_body"),
+                                           quarter_turns(first, second, turned))
+        if ok is not None:
+            put("pads", ok, mine, theirs)
+        else:
+            rec["not_compared"].append("pads")
     if kind == "read" and "body_axes" in (first.get("build") or ()):
         way = land_turn(first, second)
         if way is None:
@@ -1594,6 +1665,12 @@ SYSTEM_PADS = """
 
 Also give pad_table_json: the recommended land pattern (PCB footprint / land pattern / solder pad layout) drawing of this part as a JSON object written as text, with "unit" ("mm", "in" or "mil" as printed), "view" ("top" unless the drawing says bottom view), "y_axis": "up", "origin": "center", and "pads": a list of {"number", "x", "y", "w", "h"}, one entry per pad, the pad's centre and its width (along x) and height (along y) in that unit. Number each pad only as the pages show it: the number printed at the pad, or the pin number a pinout drawing in the same view puts at that place. Where the pages do not show which pad is which pin, give every pad "number": "" (do not number pads in reading order or from a photo). Work every value out from the drawing's own printed dimensions, not from memory; "" if the pages print no land pattern. For a thermal or exposed pad give the metal (copper) area; where the drawing prints a smaller solder mask opening on it as well, that opening is not the pad."""
 
+# asked beside SYSTEM_PADS when the first read's pads are holes with no copper size printed (hole_layout: Oliver
+# 2026-12-22, the hole is the drawing's and the copper round it KiCad's rule), so only those checks have this key
+SYSTEM_HOLES = """
+
+This part has through-hole pins. In pad_table_json give each pad also "drill": the diameter of its hole as the drawing prints it (the nominal value), and "type": "tht". Give "w" and "h" only where the pages print the size of the pad's copper; leave them out where the pages print only the hole. A drawing of the holes in the board (PCB layout, mounting holes, drilling plan) counts as the land pattern drawing here. Beside "pads" give "body": {"x1", "y1", "x2", "y2"}, the outline of the part's housing seen from above in the same unit and coordinates, worked out from the printed distances between the pins and the housing's edges; leave it out where the pages do not print them."""
+
 # asked when the first read placed the pins itself (pin_positions, pin_sides) and for every no-lead package, whose row
 # split places its pads (review 2026-11-23, 1.8)
 SYSTEM_ROWS = """
@@ -1638,13 +1715,13 @@ def output_schema(positions=False, pads=False):
                    "embedded_instructions": {"type": "array", "items": {"type": "string"}}})
 
 
-def system(positions=False, pads=False):
-    return SYSTEM + (SYSTEM_ROWS if positions else "") + (SYSTEM_PADS if pads else "")
+def system(positions=False, pads=False, holes=False):
+    return SYSTEM + (SYSTEM_ROWS if positions else "") + (SYSTEM_PADS if pads else "") + (SYSTEM_HOLES if holes else "")
 
 
-def version(positions=False, pads=False):
+def version(positions=False, pads=False, holes=False):
     return hashlib.sha256((json.dumps(output_schema(positions, pads), sort_keys=True)
-                           + system(positions, pads)).encode()).hexdigest()[:12]
+                           + system(positions, pads, holes)).encode()).hexdigest()[:12]
 
 
 def task_text(part, package=None):
@@ -1652,13 +1729,14 @@ def task_text(part, package=None):
             "Return the critical package numbers and the pin numbers with their names.")
 
 
-def build_request(source, part, package, model, effort, fallback=True, positions=False, pads=False):
+def build_request(source, part, package, model, effort, fallback=True, positions=False, pads=False,
+                  holes=False):
     """A Messages-shaped request for the second read (any provider: ecadlib.llm adapts it like the first read)."""
     from . import datasheet as D
     kind, val = source
     src = ({"type": "base64", "media_type": "application/pdf", "data": base64.b64encode(val).decode()}
            if kind == "base64" else {"type": "url", "url": D.api_url(val)})
-    body = {"model": model, "max_tokens": CHECK_MAX_TOKENS, "system": [{"type": "text", "text": system(positions, pads)}],
+    body = {"model": model, "max_tokens": CHECK_MAX_TOKENS, "system": [{"type": "text", "text": system(positions, pads, holes)}],
             "messages": [{"role": "user", "content": [{"type": "document", "source": src},
                                                       {"type": "text", "text": task_text(part, package)}]}],
             "output_config": D.output_config(model, effort, output_schema(positions, pads))}
@@ -1784,6 +1862,28 @@ def _tab_left_out(first, second, first_pins, pins, extra):
     return tab in {str(n) for n, _ in first_pins} and tab in {str(n) for n, _ in pins}
 
 
+TERMINAL_BLOCK = re.compile(r"\bterm(?:inal)?\.? ?(?:blocks?|blk)\b", re.I)
+
+
+def _unnamed(pins):
+    return all(not str(x or "").strip() or numbered(n, x) for n, x in pins or ())
+
+
+def names_none(first_pins, pins, unnumbered=False):
+    """Neither read found a name for any terminal: every pin of both is called by its own number or nothing, and the
+    second read lists the same numbers as the first. No list at all is no answer to the question, but where the pages
+    print no numbers there is nothing to list (unnumbered: a terminal block whose holes the second read, too, left without one)."""
+    if not first_pins or not _unnamed(first_pins) or not _unnamed(pins):
+        return False
+    return sorted(str(n) for n, _ in pins) == sorted(str(n) for n, _ in first_pins) if pins else unnumbered
+
+
+def none_named(checks):
+    """An agreeing second read found no pin names either, and no read of this part found one."""
+    checks = [c for c in checks or () if isinstance(c, dict)]
+    return any(c.get("names_none") and c.get("status") == "agreed" for c in checks) and not any(c.get("names_found") for c in checks)
+
+
 def against_read(first, second, first_pins, pins):
     """compare() with the second read's numbers, then its pin list -> the check record (no source fields)."""
     ep = ep_numbers(first, second, first_pins, pins) if first_pins and pins else None
@@ -1807,6 +1907,11 @@ def against_read(first, second, first_pins, pins):
             c["status"] = "agreed"
     elif first_pins:
         c["not_compared"].append("pins")
+    if not _unnamed(pins):
+        c["names_found"] = True                       # (one read that names a pin outweighs another that found none)
+    holes = [n for n, *_ in second.get("holes_seen") or ()]
+    if names_none(first_pins, pins, bool(first.get("unmarked") and holes and not any(holes))):
+        c["names_none"] = True                        # (none_named: a plain connector's numbers-only symbol)
     return c
 
 
@@ -1906,11 +2011,12 @@ def second_read(reader, job, first, first_pins, model, own_only=False, scope="re
         source, order, note = _source(job)
         positions = bool(first.get("sides") or first.get("built_sides"))
         pads = bool(first.get("pads_read") or first.get("ask_pads"))
+        holes = bool(first.get("holes_built"))
         headers, body = build_request(source, job["part"], job.get("package"), cm, reader.effort, positions=positions,
-                                      pads=pads)
+                                      pads=pads, holes=holes)
         src_hash = hashlib.sha256(source[1] if source[0] == "base64" else ("url" + source[1]).encode()).hexdigest()
         key = "check-" + D.ResultCache.key(src_hash, cm, job["part"], job.get("package"), order or [0, None],
-                                           f"{reader.effort}|check:{version(positions, pads)}")
+                                           f"{reader.effort}|check:{version(positions, pads, holes)}")
         key = round_key(reader, job, key, scope, lambda m: judge(m)[0].get("status") == "disagreed")
         msg, via = reader.check_message(dict(job, sent_pages=order) if order else job, cm, headers, body, key,
                                         len(order) if order else None)   # (sent_pages: which datasheet page is which)
@@ -2129,6 +2235,8 @@ def run(reader, job, res, model):
         return out                                    # rule was left out for a part that needs only its symbol)
     first = critical(res["spec"])
     first["polar"] = polar_part(job, res)
+    # a terminal block's positions have no function: where the pages print no numbers, any order along the row is right
+    first["unmarked"] = not job.get("search_several") and bool(TERMINAL_BLOCK.search(str(job.get("search_description") or "")))
     checks = [against_table(first, n, where) for where, n in
               standard_matches(job.get("bom_package", job.get("package")), res["spec"].get("name"),
                                                job.get("search_package"))
@@ -2225,7 +2333,9 @@ def run(reader, job, res, model):
         # the same for what the read itself lists as unresolved and is not clearly advisory: a second read can make the
         # same guess, so the read's own pads wait for a person (review 2026-11-23; a standard land needs none of it)
         from . import ds_route as DR
-        unsure = [] if status != "agreed" or standard else DR.open_unresolved(res["spec"])
+        unsure = [] if status != "agreed" or standard else \
+            [u for u in DR.open_unresolved(res["spec"]) if u not in DR.rule_sized_copper(res["spec"])]   # (its pads' copper
+        #                                               is KiCad's rule round the printed hole: Oliver 2026-12-22)
         if missing:
             out["uncompared"] = missing
         if unsure:
