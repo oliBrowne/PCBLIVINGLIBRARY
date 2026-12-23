@@ -1021,10 +1021,13 @@ def same_pin(kind, num, a, b, names=((), ())):
     return names_agree(a, b) or kind in ("other", "dual") and _same_class(a, b, names)
 
 
-def _name_parts(names):
-    """Every name of a list and every part of a combined one ('V+/IN', 'V+(OUT)')."""
-    from . import pin_text as PT
-    return {PT.norm_name(x) for n in names for x in [n, *re.split(r"[/(),;\s]+", str(n or ""))]}
+def _holds_rail(name, rail):
+    """Does a name hold the rail 'V+' / 'VS-' anywhere, alone or in a longer name ('V+/IN', 'EN[VS+]', 'VS+_OUT', '+VS',
+    'VSP')? V+ is not looked for in VS+."""
+    v, sign = rail[:-1], rail[-1]
+    s = re.sub(r"[(\[{]\s*([+-])\s*[)\]}]", r"\1", str(name or "").upper().replace("\u2013", "-").replace("\u2212", "-"))
+    word = {"+": "P", "-": "N"}[sign]
+    return bool(re.search(rf"(?<![A-Z]){v}\d?\s*(?:{re.escape(sign)}|{word}(?![A-Z]))|{re.escape(sign)}{v}(?![A-Z])", s))
 
 
 def _spaced(name):
@@ -1076,8 +1079,9 @@ def _same_class(a, b, names):
     if (na, nb) in (("VS+", "V+"), ("VS-", "V-"), ("V+", "VS+"), ("V-", "VS-")) and drawn:
         # the driver's own rail beside a VCC (MAX3232: KiCad's VS+ is the drawing's V+), so not the only rail: the same
         # pin when neither side has the other's name anywhere and each has its own once
-        return [PT.norm_name(n) for n in sym].count(na) == 1 == [PT.norm_name(n) for n in drawn].count(nb) and \
-            nb not in _name_parts(sym) and na not in _name_parts(drawn)
+        held = lambda names, rail: [n for n in names if _holds_rail(n, rail)]
+        return [PT.norm_name(n) for n in held(sym, na)] == [na] and [PT.norm_name(n) for n in held(drawn, nb)] == [nb] and \
+            not held(sym, nb) and not held(drawn, na)
     loose = PT.loose_names([(str(i), n) for i, n in enumerate(sym)])
     cls = PT.loose_class(a)
     if not (PT.norm_name(a) in loose and cls is not None and cls == PT.loose_class(b)):
@@ -2555,6 +2559,11 @@ _PACKAGE = re.compile(r"(?<![A-Za-z])[A-Z]{0,3}(?:SOT|SOIC|SOP|QFP|QFN|QFPN|DFN|
                       r"|(?<![A-Za-z])(?:D[23]?|I2?)-?PAK(?![A-Za-z\d])")
 
 
+_PAK = re.compile(r"(?<![A-Za-z])(D[23]?-?PAK|I2?-?PAK|SOT-?(?:404|42[678])(?!\d))(?![A-Za-z])", re.I)
+_PAK_TO = {"DPAK": "TO-252", "IPAK": "TO-251", "D2PAK": "TO-263", "I2PAK": "TO-262", "D3PAK": "TO-268",
+           "SOT404": "TO-263", "SOT426": "TO-263", "SOT427": "TO-263", "SOT428": "TO-252"}     # (Nexperia's outline numbers)
+
+
 def own_notes(notes, title, packages, count=None):
     """The second read's notes without the sentences that only say the pages also draw other packages ("the WLCSP ball
     drawing on page 16 is a different package"), which is no doubt about the drawing it did read: only when that
@@ -2571,13 +2580,15 @@ def own_notes(notes, title, packages, count=None):
     kind = lambda f: next((k for k in ("QFN", "DFN", "SON", "QFP", "BGA", "LGA", "CSP") if f.endswith(k)), _family_name(f))
     ours = {kind(f) for f, _ in families([title, *packages])}
     ours |= {"QFN", "DFN", "SON"} if ours & {"QFN", "DFN", "SON"} else set()       # (one maker's SON is another's DFN)
-    paks = lambda x: {"PAK"} if re.search(r"PAK(?![A-Za-z])", x) else set()        # (D2PAK is TO-263: a TO part's own)
-    ours |= paks(" ".join(map(str, [title, *packages]))) or ({"PAK"} if "TO" in ours else set())
+    # D2PAK is TO-263 under another name, so no other package beside one, or beside a TO part that gives no number
+    paks = lambda texts: {_PAK_TO[p.upper().replace("-", "")] for t in texts for p in _PAK.findall(str(t or ""))}
+    tos = {n for t in (title, *packages) for n in re.findall(r"(?<![A-Za-z])TO[-_ ]?(\d{2,3}(?!\d)|)", str(t or ""), re.I)}
+    ours |= paks([title, *packages]) | {"TO-" + n for n in tos} | (set(_PAK_TO.values()) if "" in tos else set())
     out = []
     for t in re.split(r"(?<=[.;])\s+", str(notes or "")):
         said = t.strip().rstrip(".;")
         bare = " ".join(re.sub(r"[(),/]", " ", _PACKAGE.sub(" ", said)).split())
-        others = {kind(f) for f, _ in families(_PACKAGE.findall(said))} | paks(" ".join(_PACKAGE.findall(said)))
+        others = {kind(f) for f, _ in families(_PACKAGE.findall(said))} | paks([said])
         if others and not others & ours and _ONLY_OTHERS.fullmatch(bare.lower()):
             continue
         out.append(t)
