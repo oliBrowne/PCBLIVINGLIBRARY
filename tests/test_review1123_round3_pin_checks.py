@@ -7,6 +7,7 @@ that must hold and the ordinary ones that must stay ready.
 Run:  python3 -m tests.test_review1123_round3_pin_checks"""
 from ecadlib import librarian as L
 from ecadlib import pin_text as PT
+from tests.fixtures_lite import no_scan
 from tests.test_review1123_pin_checks import BUCK, BUCK_PINS, DIODE, OUTLINE, P1, ROW, SO8, SO8_ROW, Run, pdf, read, state
 
 NC3 = [(n, "NC" if n == "3" else s) for n, s in BUCK_PINS]
@@ -90,6 +91,7 @@ def test_ordinary_no_connect_rows_stay_confirmed():
     assert PT.check(BUCK, BUCK_PINS, pin_count=8, blank=True)["status"] == "agreed"
 
 
+@no_scan
 def test_a_read_whose_nc_pin_is_named_by_a_row_is_not_released():
     real = PT.check_pdf
     beside = table(ROWS[:3] + ["NC 3 No connection (fixed)"] + ROWS[3:])

@@ -156,7 +156,7 @@ built. It copies each printed dimension with what it measures. `ecadlib.drawing_
 
 ```toml
 [datasheet]
-pad_drawing_check = "auto"  # "auto" (default) | "off"
+pad_drawing_check = "auto"  # "auto" (default) | "reads": KiCad's own footprints only when you ask | "off"
 ```
 
 - It is one more request for each part it applies to, with up to 5 page pictures. It is cached, and it counts against `max_cost_usd`. A part
@@ -165,6 +165,9 @@ pad_drawing_check = "auto"  # "auto" (default) | "off"
 - With a key set, a part whose footprint comes from KiCad's library therefore costs a look as well. The page, Altium, KiCad
   and `ecadlib datasheet estimate` name these looks and their price, and buy them only after your yes; until then the part is
   released with the warning. `ecadlib librarian` prints the price before the first look.
+- On the ecadlib page these looks have a box of their own beside the reads, and the price follows it, so you can buy only the
+  reads. With `pad_drawing_check = "reads"` the box starts empty and the command line leaves these looks out; pads built from
+  a read are still compared.
 - Pads built from a read need a drawing that is surely this part's. The part is held when a page draws two packages, when
   the drawing does not say whose it is, when the maker's package drawing contradicts the maker's land, or when a printed
   number of the land was too hard to read. It is also held when pads with length and width swapped would fit as well.

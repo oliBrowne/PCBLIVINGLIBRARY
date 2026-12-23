@@ -28,7 +28,7 @@ from .fsutil import plain_stem as _plain_stem, write_text_atomic
 from .kicad_index import norm_mpn
 from .pdf_fetch import looks_html
 from . import userconfig as UC
-from .holds import NO_EP, TOO_FAR, coded   # hold words ds_route matches by name, and reason codes (ecadlib.holds)
+from .holds import NO_EP, TABLE_OFF, TOO_FAR, coded   # hold words ds_route matches by name, and reason codes (ecadlib.holds)
 
 API_BASE = "https://api.anthropic.com"
 API_URL = API_BASE + "/v1/messages"
@@ -2018,6 +2018,22 @@ def _pad_table_pins(spec):
     return list(out.items()) or None
 
 
+def _table_thermal(spec):
+    """Does the read's own pad table draw the package's thermal pad, numbered pin_count + 1 beside pins 1 to pin_count
+    (role thermal, every pad numbered once)? Its pin table row is then the pad's, as exposed_pad's is (Cree XP-E2: cathode
+    1, anode 2, the centre pad 3)."""
+    n, t = spec.get("pin_count"), spec.get("pad_table")
+    if not isinstance(n, int) or not isinstance(t, dict) or spec.get("exposed_pad") or spec.get("tab"):
+        return False
+    try:
+        from . import footprint_adv as FA
+        pads = [(str(q.get("number") or "").strip(), FA._role(q)) for q in FA._expand_table(t)]
+    except Exception:                                 # noqa: BLE001 -- a table too odd to expand names nothing
+        return False
+    pads = [p for p in pads if p[0] and p[1] in FA.PIN_ROLES]
+    return sorted(pads) == sorted([(str(i), "pin") for i in range(1, n + 1)] + [(str(n + 1), "thermal")])
+
+
 def read_pin_groups(res):
     """The leads a read joins with the exposed pad into one pad (joined_pins: a MOSFET's drain leads and its drain pad,
     as footprint_gen.joined lays them out) -> [[the lowest lead's number, the others..., the pad's]], or []. A land may
@@ -2562,13 +2578,22 @@ def body_on_holes(spec):
 NO_NET = re.compile(r"^(|~|-|n\.?\s*c\.?|n/c|d\.?n\.?c\.?|n\.?u\.?|nc\d*|no\s*connect.*|reserved|rsvd)$", re.I)
 
 
+# a name that says what the pin belongs to, not its net: the two ends of a crystal, a coil or a winding, printed alike
+# ("#1, #3: X'tal"), are never one net
+ELEMENT_NAME = re.compile(r"^(?:x['\u2019`]?tal|crystal|quartz|resonator|coil|winding|heater|motor|antenna|speaker|buzzer|piezo|"
+                          r"thermistor|ntc|ptc|resistor|inductor|capacitor|element|terminals?|contacts?|electrodes?|"
+                          r"leads?|pins?|pads?|i/?o|input\s*/\s*output)(?:[\s_-]+(?:terminals?|pins?|units?|connections?|"
+                          r"electrodes?|elements?|ends?))?$", re.I)
+
+
 def same_net_from_pins(pins, groups=None):
     """Pad groups on one net: the given same_net groups plus pins that share a name in the pin table (VIN on 1, 2 and
-    the paddle 26). NC / DNC / reserved pins are never joined. Groups that share a pad are merged."""
+    the paddle 26). NC / DNC / reserved pins are never joined, nor the two ends of one element (ELEMENT_NAME: a
+    crystal's pads both printed "X'tal"). Groups that share a pad are merged."""
     by = {}
     for p in pins or []:
         nm = str(p.get("name") or "").strip()
-        if not NO_NET.match(nm) and nm != str(p.get("num")):
+        if not NO_NET.match(nm) and not ELEMENT_NAME.match(nm) and nm != str(p.get("num")):
             by.setdefault(nm, set()).add(str(p["num"]))
     out = [set(map(str, g)) for g in groups or []] + [g for g in by.values() if len(g) > 1]
     merged = []
@@ -2591,7 +2616,8 @@ def supported_nets(pins, groups):
     kept, dropped = [], []
     for g in groups or []:
         names = {name[str(n)] for n in g if str(n) in name}
-        ok = len(names) == 1 and not NO_NET.match(next(iter(names))) and next(iter(names)) != ""
+        one = next(iter(names)) if len(names) == 1 else ""
+        ok = bool(one) and not NO_NET.match(one) and not ELEMENT_NAME.match(one)
         (kept if ok else dropped).append([str(n) for n in g])
     return kept, dropped
 
@@ -2656,6 +2682,33 @@ def _lead_numbers(spec):
 # passes: a 6.0 header, a 6.5 buzzer, a 7.5 terminal block or 12.7 (0.5 in as mm) stay flagged for a person to check the unit
 WIDE_PITCH = (5.08,)
 
+THT_PITCH_MAX = 30           # mm: the widest lead spacing of a board part's own row (a 7.62 mm relay, a 27.5 mm film cap)
+
+
+def _drilled_pitch(spec):
+    """Is the read's pitch a spacing of its own drilled pads? The 5 mm limit is for a surface part's row: a TO-247's
+    leads are 5.44 mm apart, a buzzer's 6.5, a relay's 7.62. Every numbered pad must be a through-hole one and two of them must
+    stand exactly that far apart in one line with no other between them (pins 1 and 3 of a row are two pitches apart), so
+    a pitch in another unit than its pad table still fails."""
+    e, t = spec.get("pitch"), spec.get("pad_table")
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    if not num(e) or not isinstance(t, dict):
+        return False
+    try:
+        from . import footprint_adv as FA
+        rows = [q for q in FA._expand_table(t) if isinstance(q, dict)]
+    except Exception:                                 # noqa: BLE001 -- a table too odd to expand shows no spacing
+        return False
+    rows = [q for q in rows if q.get("number") not in (None, "")]
+    if len(rows) < 2 or not all(num(q.get("x")) and num(q.get("y")) and (q.get("type") == "tht" or num(q.get("drill"))
+                                                                               and q["drill"] > 0) for q in rows):
+        return False
+    return any(abs(math.hypot(a["x"] - b["x"], a["y"] - b["y"]) - e) < 0.02
+               and min(abs(a["x"] - b["x"]), abs(a["y"] - b["y"])) < 0.02
+               and not any(q is not a and q is not b and abs(math.hypot(a["x"] - q["x"], a["y"] - q["y"])
+                                                             + math.hypot(b["x"] - q["x"], b["y"] - q["y"]) - e) < 0.02 for q in rows)
+               for i, a in enumerate(rows) for b in rows[i + 1:])
+
 
 def sanity(spec, review, evidence=""):
     spec = F.qfp_frame(spec)[0]                       # a QFP's body in footprint_gen's frame, however the read named it
@@ -2691,7 +2744,8 @@ def sanity(spec, review, evidence=""):
     bl = g("body_length")
     if bl and bl[2] < 0.35:
         review.append(f"body_length: {bl[2]} mm is implausibly small (inch values labelled mm?)")
-    if e is not None and not 0.2 <= e <= 5 and not (t in NO_BODY and any(abs(e - b) < 0.006 for b in WIDE_PITCH)):
+    if e is not None and not 0.2 <= e <= (THT_PITCH_MAX if _drilled_pitch(spec) else 5) \
+            and not (t in NO_BODY and not spec.get("pad_table") and any(abs(e - b) < 0.006 for b in WIDE_PITCH)):
         review.append(f"pitch: {e} mm is implausible (unit mislabelled?)")
     b = g("terminal_width")
     review.extend(_body_and_lead(spec, t, bl, g("body_width"), b))
@@ -3414,7 +3468,10 @@ def check_pins(spec, ext, review, no_pin=()):
             listed = set()                            # only where the part says so (DIP-8-N6, DIP-7, "pin 6 removed")
     ep = spec.get("exposed_pad")
     epn = str(ep["number"]) if isinstance(ep, dict) and ep.get("number") not in (None, "") else None
-    want = listed if len(listed) == n and not ep and not spec.get("tab") else \
+    if not ep and not listed and _table_thermal(spec):   # the pad table draws the thermal pad itself, numbered next
+        ep, epn = {}, str(n + 1)
+        listed = {str(i) for i in range(1, n + 1)}
+    want = listed if len(listed) == n and not ep and not epn and not spec.get("tab") else \
         listed | {epn} if epn and len(listed) == n and not spec.get("tab") else \
         {str(i) for i in range(1, n + 1)} | ({str(n + 1)} if ep else set())
     jn = F.joined(spec)
@@ -3423,7 +3480,7 @@ def check_pins(spec, ext, review, no_pin=()):
     key = lambda s: (not s.isdecimal(), int(s) if s.isdecimal() else 0, s)
     miss, extra = sorted(want - set(nums) - set(no_pin), key=key), sorted(set(nums) - want, key=key)
     if miss:
-        review.append(f"symbol: pins missing {miss} (expected 1..{n}{' + EP ' + str(n + 1) if spec.get('exposed_pad') else ''})")
+        review.append(f"symbol: pins missing {miss} (expected 1..{n}{' + EP ' + str(n + 1) if spec.get('exposed_pad') or epn else ''})")
     if extra:
         review.append(f"symbol: pins not on the footprint {extra}")
 
@@ -3434,7 +3491,7 @@ def check_pins(spec, ext, review, no_pin=()):
 # 2.28: the DPAK / D2PAK lead pitch as ST prints it (STD25NF20, e 2.28 typ); 2.29 sits 0.01 away, past the tolerance,
 # so a correct read was sent back for a wider one (free 30-part batch 2026-12-12)
 STD_PITCH = (0.3, 0.35, 0.4, 0.5, 0.635, 0.65, 0.75, 0.8, 0.95, 1.0, 1.1, 1.25, 1.27, 1.5, 1.7, 1.778, 1.9, 2.0, 2.28, 2.29, 2.3,
-             2.5, 2.54, 2.6, 3.0, 3.5, 3.81, 3.96, 4.5, 5.0, 5.08, 6.5)
+             2.5, 2.54, 2.6, 3.0, 3.5, 3.81, 3.96, 4.5, 5.0, 5.08, 6.5, 5.44, 5.45, 7.5, 7.62, 10.0, 10.16)
 # measured on real parts (SC-82AB 1.3, DPAK 4.58): no reading error, but no grid pitch a range may settle on either
 SEEN_PITCH = (1.3, 4.58)
 FAMILY_CODES = re.compile(r"(T?SOT|SSOT|SuperSOT|SOD|TO|DO|SC|SMA|SMB|SMC|D?PAK|DO-?\d+)\d*", re.I)   # first number is the outline, not pins
@@ -3457,10 +3514,19 @@ def name_facts(name):
     if FAMILY_CODES.fullmatch(fam):
         count = int(nums[1]) if len(nums) > 1 else None
     else:
-        # a package name puts its count straight after the family (SOIC-8, QFN-32-1EP, DIP-8-N6, DFN1006-2); a number
-        # further on is a part number's suffix, not a count: ESP32-S3-MINI-1 said 1 pin and ESP32-WROOM-32 32 (the
-        # module has 38) (MCP test 2026-12-15)
-        count = int(toks[1]) if len(toks) > 1 and toks[1].isdecimal() else None
+        count = int(nums[0]) if nums else None
+        # a number after a word that is no package family is a product's variant, not a pin count: the read named
+        # ESP32-C3-MINI-1's land "ESP32-C3-MINI-1_13.2x16.6mm" and was failed for "says 1 pins, pin_count is 53"
+        # (2026-12-06; footprint_rules.parse_name has the same rule for a footprint's name). A number right after
+        # the first word (SOIC-8, PowerDI3333-8, CP-16-23) and one after a family word (PowerPAK-SO-8) still count,
+        # the family word with its outline or body digits too (PG-SOT223-4, U-DFN2020-6) and one word of several
+        # ("14-Terminal LGA (CC-14-1)"): review 2026-12-09, those lost their count and so their self-check
+        at = next(i for i, t in enumerate(toks) if i and t.isdecimal()) if nums else 0
+        if at > 1:
+            from .footprint_rules import PKG_FAMILY
+            if not any(PKG_FAMILY.search(re.sub(r"\d+$", "", x)) for w in toks[:at] for x in re.split(r"[\s(),/]+", w)
+                       if x):
+                count = None
     num = r"(\d+(?:\.\d+)?)"
     pm = re.search(rf"_P{num}mm", name)
     bm = re.search(rf"_{num}x{num}(?:x{num})?mm", name)
@@ -3469,7 +3535,9 @@ def name_facts(name):
     code = _code_mm("".join(x for x in cm.groups() if x)) if cm else None  # 3216Metric, EIA-3528: 3.2 x 1.6, 3.5 x 2.8
     return {"count": count, "ep": bool(re.search(r"-\d*EP$|-\d*EP-", head)) or bool(em), "code_body": code,
             "pitch": float(pm.group(1)) if pm else None,
-            "body": (float(bm.group(1)), float(bm.group(2))) if bm else None,
+            # (BatteryHolder_Keystone_104_1x23mm: one cell of 23 mm, no body)
+            "body": (float(bm.group(1)), float(bm.group(2))) if bm and not (
+                name.startswith("BatteryHolder") and re.fullmatch(r"[1-8]", bm.group(1))) else None,
             "ep_size": (float(em.group(1)), float(em.group(2))) if em else None}
 
 
@@ -3564,6 +3632,39 @@ def _lead_box(pads, tabbed):
     return (max(xs) - min(xs), max(ys) - min(ys)) if xs else None
 
 
+RING_MIN = 0.25              # mm of copper round a hole (KiCad's smallest: TO-92's 0.15 is the lead's side, 0.375 the other)
+
+
+def _same_holes(ref, mine):
+    """Is a read's drilled land the table's by its holes? Every pad of both has a hole, the pads carry the same numbers
+    and, drawn from pad 1 at one of the four turns (never mirrored), every hole stands within 0.15 mm of the table's,
+    is no more than 0.1 mm smaller (the lead must go in) and 0.6 mm larger, and keeps RING_MIN of copper all round. KiCad draws a TO-247's
+    pads as 2.5 x 4.5 mm ovals and the maker as 2.46 mm rings on the same holes: the copper's outline says nothing
+    about the package there, the holes do. The read's own pads must not be far over the table's either (twice)."""
+    ref, mine = list(ref or ()), list(mine or ())
+    if len(ref) < 2 or len(ref) != len(mine) or not all(p.get("drill") for p in ref + mine):
+        return False
+    a, b = {str(p["num"]): p for p in ref}, {str(p["num"]): p for p in mine}
+    if "1" not in a or set(a) != set(b) or len(a) != len(ref):
+        return False
+    for n, p in b.items():
+        hole, want = p["drill"], a[n]["drill"]
+        if not -0.1 - 1e-9 <= min(hole) - min(want) <= 0.6 or max(hole) - max(want) > 0.6 or \
+                min(p["w"], p["h"]) - max(hole) < 2 * RING_MIN - 1e-6 or \
+                max(p["w"], p["h"]) > 2 * max(a[n]["w"], a[n]["h"]):
+            return False
+    for turn in range(4):
+        far = 0.0
+        for n, p in b.items():
+            x, y = p["x"] - b["1"]["x"], p["y"] - b["1"]["y"]
+            for _ in range(turn):
+                x, y = -y, x
+            far = max(far, abs(x - a[n]["x"] + a["1"]["x"]), abs(y - a[n]["y"] + a["1"]["y"]))
+        if far <= 0.15:
+            return True
+    return False
+
+
 def std_copper(spec, rep):
     """(the table land's lead copper box, the read's) when the read names a package of the checked standard table and
     the lead pads built from it are far from that package's: a side of the box around their copper over 0.75 mm and
@@ -3577,6 +3678,8 @@ def std_copper(spec, rep):
         if name not in SP.packages():
             return None
         tabbed = bool(spec.get("tab"))
+        if _same_holes(SP.build(name)[1].get("pads"), rep.get("pads")):
+            return None                               # a drilled land: the same holes, the maker's own rings
         ref, mine = _lead_box(SP.build(name)[1].get("pads") or [], tabbed), _lead_box(rep.get("pads") or [], tabbed)
     except Exception:                                 # no table, or its entry does not build: nothing to compare with
         return None
@@ -3607,9 +3710,16 @@ def std_pads(spec, rep):
     other way round when the box happens to fit (deep-dive open items 2026-11-12). Far is a centre over 0.5 mm off,
     or a side over 0.75 mm and a quarter off. Makers' lands differ from the table's by less: the real reads of
     2026-10-25 that name a table package sit within 0.15 mm in place and 0.6 mm in size, and a true SOD-323 read
-    builds a pad 0.63 mm longer than the table's. Not compared: a land with a tab (_tab_land) and a read whose pad
-    numbers are not the table's."""
+    builds a pad 0.63 mm longer than the table's. A through-hole land KiCad draws from pad 1 (DIP, TO-220, TO-92, an
+    axial diode: the entry's footprint_origin) is compared in its own frame (stdparts.as_drawn), and there a pad of a
+    land of two rows (a DIP) may be longer across the rows, AWAY from its nearest neighbour, up to twice the land's:
+    a maker's oblong DIP pad, 2.4-2.6 mm across the rows on the 1.6 mm along them (review 2026-12-09). Toward the
+    neighbour (across the pitch, where a pad half as big again leaves no copper gap), and on a land of one row (TO-220,
+    TO-92, an axial diode: no maker's pad there is twice KiCad's), it is compared as on any land (second review
+    2026-12-09: a TO-220 pad 6 mm long, or a DIP pad 7 mm across the rows, passed). Not compared: a land with a tab
+    (_tab_land) and a read whose pad numbers are not the table's."""
     try:
+        from collections import Counter
         from . import stdparts as SP
         name = str(spec.get("name") or "")
         if spec.get("tab") or name not in SP.packages():
@@ -3619,13 +3729,27 @@ def std_pads(spec, rep):
         mine = {str(p["num"]): p for p in rep.get("pads") or []}
         if not ref or set(ref) != set(mine) or len(ref) != len(std) or _tab_land(std) or _tab_land(rep.get("pads") or []):
             return None
+        mine = SP.as_drawn(name, mine)                # a through-hole land is KiCad's from pad 1: the read's from there too
+        pin1 = (SP.packages()[name].get("pad_table") or {}).get("footprint_origin") == "pin1" and len(ref) > 1
+        rows = [Counter(round(p[c], 3) for p in std) for c in ("x", "y")]
+        rows = pin1 and any(len(r) == 2 and min(r.values()) >= 2 for r in rows)   # two rows of two pads or more: a DIP
+
+        if not rows and _same_holes(std, rep.get("pads")):    # the maker's rings on the package's holes, in one row
+            return None
+
+        def toward(k):                                # the axis from the land's pad k to its nearest other pad
+            a = ref[k]
+            o = min((q for j, q in ref.items() if j != k), key=lambda q: (q["x"] - a["x"]) ** 2 + (q["y"] - a["y"]) ** 2)
+            return "x" if abs(o["x"] - a["x"]) >= abs(o["y"] - a["y"]) else "y"
         for k, a in ref.items():
             b = mine[k]
             off = max(abs(a["x"] - b["x"]), abs(a["y"] - b["y"]))
             if off > 0.5:
                 return k, f"its centre is {off:.2f} mm from the package's"
-            for u, v in ((a["w"], b["w"]), (a["h"], b["h"])):
-                if abs(u - v) > max(0.75, 0.25 * u):
+            near = toward(k) if rows else None
+            for u, v, axis in ((a["w"], b["w"], "x"), (a["h"], b["h"], "y")):
+                away = near and axis != near and 0 <= v - u <= max(0.75, u) + 1e-6   # longer across the rows, < 2x
+                if (0 if away else abs(u - v)) > max(0.75, 0.25 * u):
                     return k, f"it is {b['w']:.2f} x {b['h']:.2f} mm, the package's is {a['w']:.2f} x {a['h']:.2f} mm"
     except Exception:                                 # no table, or its entry does not build: nothing to compare with
         return None
@@ -3730,6 +3854,25 @@ def _pitch_shift(spec, name_pitch):
     return abs(name_pitch - e) * max(per - 1, 1) / 2
 
 
+def _body_turned(spec, named):
+    """A no-lead body built the other way round than the read's own package name states it: 'LGA-14_3x2.5mm' read with
+    body_length 2.5 and body_width 3.0, the drawing's letters L and W copied as they stand. KiCad's names put the side
+    across the left and right rows (body_length here) first, but a read may copy the maker's own title, which need not
+    ('2mm x 3mm DFN' for a body 3 across its rows: LTC2942-1, read right), so this is said and is no fault of the read:
+    crosscheck.body_axes_open holds a body that would fit its pins turned a quarter until the land drawing or another
+    source settles it. -> the line, or None. A near-square body (under 0.2 mm) moves no pad past its lead."""
+    L, W = _nom(spec.get("body_length")), _nom(spec.get("body_width"))
+    if spec.get("package_type") != "qfn" or not named or not L or not W or spec.get("pad_table") \
+            or F.lead_land(spec):                     # (the maker's land places the pads, not the body)
+        return None
+    near = lambda a, b: abs(a - b) <= max(0.1, 0.03 * max(a, b))
+    if min(abs(L - W), abs(named[0] - named[1])) < 0.2 or not (near(L, named[1]) and near(W, named[0])):
+        return None
+    return (f"name {spec.get('name')} says the body is {named[0]:g} mm across the left and right pads and {named[1]:g} mm "
+            f"along them, the read gives {L:g} across and {W:g} along: check which side the drawing puts the left and right "
+            "pads on")
+
+
 def _placed_pitch(spec, e):
     """True when two leads of the read's own places (pin_positions, one side) are one pitch e apart: the drawing gives
     the pitch twice, so an unusual one (1.14, BTS6143D) is no unit slip."""
@@ -3764,7 +3907,7 @@ def self_check(spec, ext, review, package=None):
         add(f"name {spec['name']} says {f['count']} pins, pin_count is {n}")
     pins = [p["num"] for p in ext.get("pins", [])]
     if n is not None and pins:
-        sig = len(set(pins)) - (1 if spec.get("exposed_pad") and str(n + 1) in pins else 0)
+        sig = len(set(pins)) - (1 if (spec.get("exposed_pad") or _table_thermal(spec)) and str(n + 1) in pins else 0)
         if sig != n and sig != n + tab:
             add(f"pin table lists {sig} signal pins, pin_count is {n}")
     if f["ep"] and not spec.get("exposed_pad"):
@@ -3789,6 +3932,9 @@ def self_check(spec, ext, review, package=None):
         far = any(abs(x - y) > max(0.5, 0.25 * max(x, y)) for x, y in zip(sorted(f["body"]), sorted(body)))
         add(f"name says body {f['body'][0]:g}x{f['body'][1]:g} mm, the drawing gives {body[0]:g}x{body[1]:g} mm"
             + (f": {TOO_FAR} (another row of the table, or a unit?)" if far else ""), "ds.too_far" if far else None)
+    turned = _body_turned(spec, f["body"])
+    if turned:
+        info.append(turned)
     coil = bool(INDUCTOR.search(f"{spec.get('name') or ''} {spec.get('description') or ''} "
                                 f"{ext.get('symbol_description') or ''}"))
     if f["code_body"] and len(body) == 2 and all(f["code_body"]) and _far_body(f["code_body"], body, coil):
@@ -3834,13 +3980,22 @@ def self_check(spec, ext, review, package=None):
     return info
 
 
+def _same_case(table, page):
+    """A neighbour page's table may be this outline's (ST prints it under the figure, on the next page), but not when
+    both pages print their own case number and none is the same: onsemi's CASE 846B page follows CASE 489AA's, and D is
+    a lead there and the body here (NLAS4684 2026-12-22). A page with no case number says nothing."""
+    cases = table.get("cases") or {}
+    here, there = set(cases.get(page) or ()), set(cases.get(table["page"]) or ())
+    return not here or not there or bool(here & there)
+
+
 def table_check(pkg, tables, offset, review):
     """The model's dimensions against the dimension tables read in code (ds_route.dim_tables): matched by the
     drawing's symbol (label) on the page the model cited, else the page after or before it (ST prints the table under
     the figure, on the next page). A number that differs is flagged; a blank the table fills is filled, with a
     review line. Spans ("9.00 BSC" across min/nom/max) are only compared, never filled. A table that disagrees with
-    most of the dimensions matched to it is another package's (a family sheet with an outline per package), so it is
-    left out rather than flagging every number."""
+    most of the dimensions matched to it is another package's (a family sheet with an outline per package) or shows a
+    misread: one line says so (holds.TABLE_OFF) instead of one a number, and nothing is filled from it."""
     if not tables or not isinstance(pkg, dict):
         return
     by_page = {}
@@ -3856,7 +4011,7 @@ def table_check(pkg, tables, offset, review):
         pg = _pg(d.get("page"), offset)
         hit = None
         for q in ((pg, pg + 1, pg - 1) if isinstance(pg, int) else ()):
-            hit = next((t for t in by_page.get(q, []) if lab in t["rows"]), None)
+            hit = next((t for t in by_page.get(q, []) if lab in t["rows"] and (q == pg or _same_case(t, pg))), None)
             if hit:
                 break
         k_mm = TO_MM.get(d.get("unit") or "mm")
@@ -3865,7 +4020,8 @@ def table_check(pkg, tables, offset, review):
         row = hit["rows"][lab]
         tol = 0.006 if k_mm == 1.0 else 0.03          # an inch column is rounded differently from the mm one
         mine = {x: d.get(x) * k_mm for x in ("min", "nom", "max") if isinstance(d.get(x), (int, float))}
-        gross = lambda m, v: abs(m - v) > max(0.05, 0.1 * abs(v))   # not a rounding: another value (pitch x 2)
+        # not a rounding: another value (pitch x 2), or a quarter of a millimetre on a big one (a 6.4 span read 6.85)
+        gross = lambda m, v: abs(m - v) > max(0.05, min(0.1 * abs(v), 0.25))
         if row["span"]:
             v = next(row[x] for x in ("min", "nom", "max") if row[x] is not None)
             off = [f"{x} {m:g}" for x, m in mine.items()] if mine and not any(abs(m - v) <= tol for m in mine.values()) else []
@@ -3888,6 +4044,10 @@ def table_check(pkg, tables, offset, review):
     for t, rows in found.values():
         bad = sum(1 for r in rows if r[4])
         if bad >= 2 and bad * 2 > len(rows):          # most of it disagrees: not this package's table
+            off = [r[0] for r in rows if r[4] and r[6] and r[0] in copper]      # said once, not a line a number, and
+            if off:                                   # only where a number the pads are built from is far off (audit DS6)
+                review.append(f"{bad} of the {len(rows)} dimensions matched to the dimension table on p{t['page']} (read "
+                              f"in code) differ from it ({', '.join(off)}): {TABLE_OFF}: check the read")
             continue
         where = f"the dimension table on p{t['page']} (read in code)"
         for k, lab, d, row, off, fill, big in rows:
@@ -4205,6 +4365,239 @@ def basic_span(spec, review):
                           "taken for the land; check the drawing's lead tip tolerance")
 
 
+# ---------------------------------------------------------------- a two-terminal part with no polarity (a fuse)
+# What a read says when its two terminals are NOT interchangeable: a polarity, an anode or cathode, a + or - terminal,
+# a pin 1 or its mark, a terminal named by a letter (pad K, terminal A, K / A), an input and an output side, a current
+# direction. "non-polarized", "no polarity", a tolerance's +/- and a PTC's "positive temperature coefficient" say
+# none. Wide on purpose: a word too many only keeps the part held as it was (review 2026-12-07 found "pin-1", "first
+# pin", "Pad K", "terminal A", "+ve side", "IN / OUT", "line side and load side", "marked end" taken for no polarity)
+POLARITY_SAID = re.compile(
+    r"(?i)(?<!non-)(?<!non )(?<!non)(?<!un)(?<!not )(?<!bi)polari[sz]ed|(?<!no )(?<!non-)(?<!non )(?<!without )polarity|"
+    r"cathode|anode|\bpositive\b(?!\s+temp)|\bnegative\b(?!\s+temp)|\bplus\b|\bminus\b|"
+    r"\(\s*[+\u2212-]\s*\)|(?<![\w.+/\u00b1\u2212-])\+\s*(?:terminal|side|marks?|pads?|pins?|leads?|poles?|end|sign)\b|"
+    r"\b(?:terminal|side|mark(?:ed)?|pad|pin|lead|pole|end|sign)\s*(?:is\s*)?\+(?![\w.+/\u00b1\u2212-])|"
+    r"(?<![\w.])[+\u2212-]\s?ve\b|"
+    r"\b(?:pin|pad|terminal|lead|side|end)\s*[-_#]?\s*(?:1|one)\b(?![.,]\d)|\bfirst\s+(?:pin|pad|terminal|lead)\b|"
+    r"\b(?:pin|pad|terminal|lead|side|end|pole)s?\s*[-_#]?\s*\(?(?-i:[AKC])\d?\)?(?!\w|[.,]\d)|"
+    r"(?<![\w/])(?-i:[AK])\s*/\s*(?-i:[AK])(?![\w/])|\bin\s*/\s*out\b|\bout\s*/\s*in\b|=\s*(?:input|output|in|out)\b|"
+    r"\b(?:input|output|line|load|supply|source)[\s-]*(?:side|end|terminal|pad|pin|lead)s?\b|"
+    r"\bmark(?:ed|ing)?[\s-]*(?:side|end|terminal|pad|pin|lead)s?\b|\bmarks?\s+the\s+(?:input|output)\b|"
+    r"\b(?:current|flow)\s+direction\b|\bdirection\s+of\s+(?:the\s+)?(?:current|flow)\b|"
+    r"\bindex\b|\bdot\b|\bband\b|\bstripe\b|\bnotch|\bchamfer|\bbevel|\borientation\b|asymmetr|\bkeyed\b")
+# a pad's label that is a polarity or a terminal's name by itself: "A" / "K", "A1" / "K1", "+" / "-", "+V", "IN" /
+# "OUT", "VIN", "GND", "LINE" / "LOAD", "P1"
+POLARITY_LABEL = re.compile(r"(?i)^\s*(?:pad|pin|terminal)?\s*[-_#]?\s*\(?\s*(?:[AKC]\d?|[+\u2212-]\s*v?|v\s*[+\u2212-]|an|ca|"
+                            r"cat|pos|neg|in|out|v_?(?:in|out)|gnd|line|load|vcc|vdd|vss|vee|p\s*1)\s*\)?\s*$")
+# an unresolved entry that only says the pads (or terminals) carry no numbers: every word of it is one of these, and
+# it holds no digit ("pad 1 location", "pad numbering and pad width", "pad 2 position guessed" say more)
+NUMBERING_NOTE = frozenset("pad pads pin pins terminal terminals land lands numbering numbers number numbered unnumbered "
+                           "not no none neither nor on in of by to for the a an this that these are is were was be shown "
+                           "given printed marked labelled labeled indicated assigned defined stated identified drawn "
+                           "drawing datasheet document figure layout pattern anywhere".split())
+# ... and each of its clauses speaks of the numbering, but for a remark in brackets that says only how or where it is
+# missing, after the numbering it qualifies: "pin numbering (not printed)", "pad numbering (not shown on the drawing)"
+NUMBERING_HOW = frozenset("not no none neither is are were was be shown given printed marked labelled labeled indicated "
+                          "assigned defined stated identified drawn anywhere".split())
+NUMBERING_WHERE = re.compile(r"\b(?:on|in|of|by)\s+(?:(?:the|this|that|a|an)\s+)?(?:drawing|datasheet|document|figure)\b")
+# ... and a clause that names the numbering names nothing else (review 2026-12-09, joined with no mark between them:
+# "land pattern not drawn pads not numbered", "terminal not drawn pad numbering not shown", "pads not drawn not
+# numbered", "the unnumbered pads are not drawn in the datasheet"): one kind of pad; no land pattern, layout or
+# drawing but where the numbering is missing (NUMBERING_WHERE); one "not" (none beside "unnumbered"); one verb, after
+# the numbering when a noun names it ("pad numbering not shown"); and "number of" counts the pads
+NUMBERING_OWNER = (frozenset({"pad", "pads"}), frozenset({"pin", "pins"}), frozenset({"terminal", "terminals"}),
+                   frozenset({"land", "lands"}))
+NUMBERING_THING = frozenset("drawing datasheet document figure layout pattern".split())
+NUMBERING_NOT = frozenset("not no none neither".split())
+NUMBERING_DONE = frozenset("shown given printed marked labelled labeled indicated assigned defined stated identified drawn "
+                           "numbered unnumbered".split())
+
+
+def _numbering_only(clause):
+    """A clause of an unresolved entry that names the numbering: does it say nothing else? (numbering_note)"""
+    if re.search(r"\bnumber\s+of\b", clause):          # "number of pads not given": a count, not a numbering
+        return False
+    ws = re.findall(r"[^\W\d_]+", NUMBERING_WHERE.sub(" ", clause))
+    first = next((p for p, w in enumerate(ws) if w.startswith("number") or w == "unnumbered"), None)
+    done = [p for p, w in enumerate(ws) if w in NUMBERING_DONE]
+    return first is not None and not any(w in NUMBERING_THING for w in ws) \
+        and sum(1 for owner in NUMBERING_OWNER if owner.intersection(ws)) <= 1 \
+        and sum(w in NUMBERING_NOT for w in ws) <= ("unnumbered" not in ws) \
+        and len(done) <= 1 and all(p >= first for p in done)
+
+
+def numbering_note(u):
+    """Does an unresolved entry only say that the drawing numbers no pad? ("pad numbering (pads not numbered on the
+    drawing)", "pin numbers not shown".) A word it does not know, or a digit, may be a second unknown: then no. So may
+    a clause of its own (review 2026-12-07: "land pattern not drawn, pads not numbered", "terminal not drawn; pad
+    numbering not shown" were taken whole): split at every mark between words (, ; : / & + . - brackets), at a line
+    break or tab and at "nor", each clause must name the numbering and nothing else (_numbering_only), or be a
+    bracketed remark of how or where only (NUMBERING_HOW) right after the numbering it qualifies."""
+    text = str(u if u is not None else "").lower()
+    words = re.findall(r"[^\W\d_]+", text)
+    if not words or re.search(r"\d", text) or not all(w in NUMBERING_NOTE for w in words):
+        return False
+    numbered = lambda ws: any(w.startswith("number") or w == "unnumbered" for w in ws)
+    before = None                                     # the words of the last clause that named the numbering
+    for m in re.finditer(r"\(([^()]*)\)|[^()]+", text):   # (a bracket left open: its words are a clause of their own)
+        remark = m.group(1) is not None
+        for clause in re.split(r"[^\w\s'-]|_|\s-+\s|-{2,}|\bnor\b|[^\S \xa0]", m.group(1) if remark else m.group(0)):
+            ws = re.findall(r"[^\W\d_]+", clause)
+            if not ws:
+                continue
+            if numbered(ws):
+                if not _numbering_only(clause):
+                    return False
+                before = ws
+            elif not (remark and before and numbered(before[-1:])
+                      and all(w in NUMBERING_HOW for w in re.findall(r"[^\W\d_]+", NUMBERING_WHERE.sub(" ", clause)))):
+                return False
+    return before is not None
+
+
+ROW_END = re.compile(r"(?:pin|pad)[\s-]*(?:no\.?\s*)?1\s+(?:position|location|place|end|side)\b", re.I)
+
+
+def row_end_note(spec, u):
+    """Does an unresolved entry only ask at which END of a single row pin 1 sits, of a land where that is no question of
+    copper? One straight row of pads alike in size and spacing, numbered 1 to N in order, is the same land turned half
+    round when it is numbered from the other end (VEML7700, side view: four 0.7 x 1.4 mm pads 1.27 mm apart). Nothing
+    else may fix a direction: no other pad or hole, no body box in the pad table, and the pads on the row's own line. The entry must
+    name pin 1's position and no other field, place or doubt (a bracketed remark that the pads carry no numbers may
+    follow)."""
+    from . import footprint_adv as FA
+    t = spec.get("pad_table") if isinstance(spec.get("pad_table"), dict) else None
+    text = str(u or "").strip()
+    if not t or t.get("body") or t.get("outline") or not ROW_END.match(text):
+        return False
+    if re.search(r"\b(?:order|sequence|revers|mirror|bottom|which\s+(?:row|side)|spacing|pitch|size|width|length|polarity)", text, re.I):
+        return False                                  # (the order itself, or another number, is not known)
+    try:
+        rows = FA._expand_table(t)
+        num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+        if len(rows) < 3 or len(rows) != spec.get("pin_count") or any(
+                q.get("polygon") or q.get("rotation") or q.get("drill") or FA._role(q) != "pin"
+                or not all(num(q.get(k)) for k in ("x", "y", "w", "h")) for q in rows):
+            return False
+        rows = sorted(rows, key=lambda q: int(str(q["number"])))
+        if [str(q["number"]) for q in rows] != [str(i + 1) for i in range(len(rows))] or \
+                len({(round(q["w"], 4), round(q["h"], 4), str(q.get("shape") or "rect")) for q in rows}) != 1:
+            return False
+    except Exception:                                 # noqa: BLE001 -- a table too odd to read: the entry stands
+        return False
+    steps = {(round(b["x"] - a["x"], 3), round(b["y"] - a["y"], 3)) for a, b in zip(rows, rows[1:])}
+    return len(steps) == 1 and (0.0 in next(iter(steps))) and next(iter(steps)) != (0.0, 0.0)
+
+
+def settle_row_end(spec, review):
+    """Take a single row's 'pin 1 position' entry (row_end_note) out of the read's unresolved list, with a line that
+    says so: held for it, the land could not be built although either answer builds the same copper."""
+    rest = [u for u in spec.get("unresolved") or [] if not row_end_note(spec, u)]
+    if len(rest) == len(spec.get("unresolved") or []):
+        return
+    if rest:
+        spec["unresolved"] = rest
+    else:
+        del spec["unresolved"]
+    review.append("pin 1's end of the row is not marked on the land drawing: the pads are one row alike, numbered in order, "
+                  "so the land is the same turned half round; check which way the part faces on the board")
+
+
+def polarity_marks(spec, ext):
+    """What a read says that makes its two terminals not interchangeable -> the list of what was found ([]: nothing).
+    The read's own polarity fields (polarized, a pin 1 side, a pin 1 pad of its own size), and POLARITY_SAID in its
+    words: the package's name and description, the symbol's description, the notes, the unresolved entries and the
+    pads' labels. A fuse's read has none; a diode's, an LED's or a tantalum's has."""
+    spec, ext = spec if isinstance(spec, dict) else {}, ext if isinstance(ext, dict) else {}
+    pkg = ext.get("package") if isinstance(ext.get("package"), dict) else {}
+    out = []
+    if spec.get("polarized") is True or pkg.get("polarized") is True:
+        out.append("polarized")
+    if spec.get("pin1_side") or pkg.get("pin1_side"):
+        out.append("pin1_side")
+    for src in (spec, pkg):
+        land = src.get("land") if isinstance(src.get("land"), dict) else {}
+        out += [f"land.{k}" for k in ("pin1_length", "pin1_width") if land.get(k) is not None and f"land.{k}" not in out]
+    said = [("name", spec.get("name")), ("description", spec.get("description")), ("name", pkg.get("name")),
+            ("description", pkg.get("description")), ("drawing", pkg.get("drawing")),
+            ("symbol description", ext.get("symbol_description")),
+            ("pin table", (ext.get("pin_table") or {}).get("figure") if isinstance(ext.get("pin_table"), dict) else None)]
+    said += [("note", n) for n in ext.get("notes") or ()]
+    said += [("unresolved", u) for src in (spec, pkg) for u in src.get("unresolved") or () if not numbering_note(u)]
+    labels = []
+    for src in (spec, pkg):
+        t = src.get("pad_table") if isinstance(src.get("pad_table"), dict) else {}
+        rows = [t.get("default_pad")] + list(t.get("pads") or ()) + list(t.get("arrays") or ()) if t else []
+        labels += [q.get("label") for q in rows if isinstance(q, dict) and q.get("label")]
+    for where, text in said + [("pad label", x) for x in labels]:
+        m = POLARITY_SAID.search(str(text or "")) or (where == "pad label" and POLARITY_LABEL.match(str(text or "")))
+        if m and f"{where}: {m.group(0).strip()!r}" not in out:
+            out.append(f"{where}: {m.group(0).strip()!r}")
+    return out
+
+
+def not_two_terminals(spec, ext):
+    """What a read says that makes its part something other than two separate terminals -> the list of what was found
+    ([]: nothing): pads it puts on one net (same_net, asked of the read as given: process() drops a group the pin table
+    does not bear out, and a clip's two pads are one terminal all the same), pins joined to a pad, an exposed pad, a
+    tab, a pin list, a pin count other than two."""
+    spec, ext = spec if isinstance(spec, dict) else {}, ext if isinstance(ext, dict) else {}
+    pkg = ext.get("package") if isinstance(ext.get("package"), dict) else {}
+    out = [k for k in ("same_net", "joined_pins", "exposed_pad", "tab") if spec.get(k) or pkg.get(k)]
+    if any(src.get("pin_count") not in (None, 2) for src in (spec, pkg)):
+        out.append("pin_count")
+    if ext.get("pins"):
+        out.append("pins")
+    return out
+
+
+def number_two_pads(spec, ext, kind, review):
+    """A pad table of two pads that the drawing does not number, of a part with no polarity: numbered 1 and 2 (from
+    the left, or from the first by position), in place. kind: what the BOM's designator and the part search both
+    call the part (stdparts.fuse_part: 'Fuse' / 'Polyfuse'), never the read's word; without it nothing is numbered
+    and the read is held as before ("pad_table: no pad numbered 1").
+    Only when the two pads can be either way round: both unnumbered, plain SMD rectangles of one size on one line,
+    apart from each other, no other pad, array or hole, no pin list, nothing the read joins (same_net), and no polarity
+    or pin 1 anywhere in the read (polarity_marks). An unresolved entry that only says the pads are not numbered
+    (numbering_note) is then settled; every other entry stays and holds as it did."""
+    t = spec.get("pad_table") if isinstance(spec.get("pad_table"), dict) else None
+    if not kind or not isinstance(kind, str) or not t or spec.get("package_type") != "custom":
+        return
+    pads = t.get("pads")
+    if not isinstance(pads, list) or len(pads) != 2 or not all(isinstance(q, dict) for q in pads) or t.get("arrays"):
+        return
+    if not_two_terminals(spec, ext):
+        return
+    base = t.get("default_pad") if isinstance(t.get("default_pad"), dict) else {}
+    rows = [dict(base, **{k: v for k, v in q.items() if v is not None}) for q in pads]
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    for q in rows:
+        if q.get("number") not in (None, "") or q.get("type") not in (None, "smd") or q.get("role") not in (None, "pin") \
+                or any(q.get(k) for k in ("polygon", "drill", "drill_h", "rotation", "thermal_vias", "d")) \
+                or str(q.get("shape") or "rect") not in ("rect", "roundrect") \
+                or not all(num(q.get(k)) for k in ("x", "y", "w", "h")) or q["w"] <= 0 or q["h"] <= 0:
+            return
+    a, b = rows
+    eps = 1e-6
+    if abs(a["w"] - b["w"]) > eps or abs(a["h"] - b["h"]) > eps:
+        return                                        # two pads of other sizes: one of them means something
+    dx, dy = abs(a["x"] - b["x"]), abs(a["y"] - b["y"])
+    if not (dy <= eps and dx - a["w"] > eps or dx <= eps and dy - a["h"] > eps):
+        return                                        # not on one line, or touching / overlapping: one copper
+    if polarity_marks(spec, ext):
+        return
+    first = min((0, 1), key=lambda i: (rows[i]["x"], rows[i]["y"]))
+    pads[first]["number"], pads[1 - first]["number"] = "1", "2"
+    left = [u for u in spec.get("unresolved") or [] if not numbering_note(u)]
+    if left:
+        spec["unresolved"] = left
+    else:
+        spec.pop("unresolved", None)
+    what = "resettable fuse" if kind == "Polyfuse" else "fuse"
+    review.append(f"pad numbers: the drawing numbers neither pad of this two-pad part, and a {what} has no polarity "
+                  f"(the BOM's designator and the part search both call it a {what}): numbered 1 and 2 from the "
+                  f"{'left' if dy <= eps else 'lower y'}; either way round is the same part")
+
+
 DNC_PAD = re.compile(r"\b(?:do\s*not\s*connect|not\s+connected|no\s+connect(?:ion)?|d\.?n\.?c\.?|n/?c)\b", re.I)
 
 
@@ -4277,11 +4670,14 @@ def copper_invented(spec, notes):
     return "pad copper diameter (not printed; the read chose the sizes, see its notes)"
 
 
-def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, facts=None, tables=None, package=None):
+def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, facts=None, tables=None, package=None,
+            two_pad=None):
     """Extraction -> {spec, symbol, sidecar, needs_review}. Never alters a value to make a check pass.
     n_sent: how many pages were sent when offset is an int (--pages A-B), so citations past them are caught too.
     facts / tables: the ordering table and dimension tables read in code (ds_route), checked against the read.
-    package: the BOM's footprint / package for the part (never the model's words): evidence a check may trust."""
+    package: the BOM's footprint / package for the part (never the model's words): evidence a check may trust.
+    two_pad: 'Fuse' / 'Polyfuse' when the BOM's designator and the part search both call the part a fuse
+    (stdparts.fuse_part, never the model's words): its two unnumbered pads are numbered (number_two_pads)."""
     review = [coded("ds.injection", f"{INJECTION}: {q[:200]!r}") for q in ext["embedded_instructions"]]
     n = len(offset) if isinstance(offset, list) else n_sent   # auto page selection: page k sent is offset[k - 1]
     if n:
@@ -4293,6 +4689,8 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
         ordering_check(ext["package"], facts, review)
         table_check(ext["package"], tables, offset, review)
     spec, prov = to_spec(ext["package"], part, datasheet, model, offset, review)
+    number_two_pads(spec, ext, two_pad, review)
+    settle_row_end(spec, review)
     basic_span(spec, review)
     dp = _depop_positions(spec, ext, review)
     if dp:
@@ -4959,7 +5357,8 @@ def _numeric_core(main, key):
     (SN74LVC1G08 of SN74LVC1G08DBVR, ESP32S3WROOM1), not counting a last -segment that starts with digits and goes on
     in letters (ATTINY85 of ATTINY85-20PU: speed and package). Digit runs are counted within -segments."""
     segs = [s for s in re.split(r"[^A-Z0-9]+", main) if s]
-    if len(segs) > 1 and re.fullmatch(r"\d+[A-Z][A-Z0-9]*", segs[-1]) or \
+    # (M24C02-WMN6TP: package letters, one grade digit, packing letters; ESP32-S3 and -WROOM32D stay names)
+    if len(segs) > 1 and re.fullmatch(r"\d+[A-Z][A-Z0-9]*|[A-Z]{2,3}\d[A-Z]{1,2}", segs[-1]) or \
             len(segs) > 2 and re.search(r"[A-Z]", segs[-1]) and re.search(r"\d", segs[-1]):
         if any(re.search(r"\d", s) for s in segs[:-1]):   # (ESP32-S3-WROOM-1-N8R8: flash/PSRAM code, not the name)
             segs = segs[:-1]                          # never the only digits (SS-13D07VG4, MSK-12C02: that is the name)
@@ -4993,6 +5392,34 @@ def _printed_as_token(sub, raw, flat, end=False, digits=False):
     return re.search(head + r"[^A-Z0-9]*".join(map(re.escape, sub)) + tail, raw) is not None
 
 
+def _crystal_titled(main, texts):
+    """Is this the crystal's own sheet? A crystal's number is its series and its frequency (ABM8-16.000MHZ-B2-T): the sheet
+    prints the series and a range of frequencies, never this number. Only the first page's opening lines count, where the
+    series stands on a line of its own ('ABM8', 'ABM3B series') with no other series of that maker beside it, on a page
+    that says crystal. A series named further on is another crystal's sheet: ABM8G's says 'Low cost version of ABM8 crystal'."""
+    xtal = re.match(r"([A-Z]{2,})(\d+[A-Z]?)-\d{1,3}\.\d{1,6}(?:[KM](?:HZ)?)(?![A-Z])", main)
+    if not xtal or len("".join(xtal.groups())) < 4:
+        return False
+    page = str((texts or [""])[0] or "").upper()
+    title = [w for w in (" ".join(x.split()) for x in page.splitlines()) if re.search(r"[A-Z0-9]", w)][:5]
+    series = "".join(xtal.groups())
+    named = set(re.findall(r"(?<![A-Z0-9])" + xtal.group(1) + r"[ -]?\d+[A-Z0-9]*", " \n ".join(title)))
+    if named != {series} or re.search(r"\bCRYSTALS?\b", page) is None:
+        return False
+    # a sister's sheet whose own title is a picture opens in the middle of its text ("Larger version of / ABM8 / crystal"):
+    # before the series only a heading that ends in crystal, or no word at all, and no sentence running on after it
+    # (stress test of #479, 2026-12-22)
+    heads = lambda i: i == 0 or not re.search(r"[A-Z]{2}", title[i - 1]) or re.search(r"\bCRYSTALS?$", title[i - 1])
+    ends = lambda i: i + 1 == len(title) or not re.match(r"[A-Z0-9]{1,2}$|[-/,(]|(?:IS|ARE|HAS|HAVE|AND|OR|BUT|WITH|TO|FROM|IN|BY)\b",
+                                                         title[i + 1])
+    if not any(re.fullmatch(series + r"(?: SERIES)?", w) and heads(i) and ends(i) for i, w in enumerate(title)):
+        return False
+    # ... and it is the series the pages name most
+    said = re.findall(r"(?<![A-Z0-9])" + xtal.group(1) + r"[ -]?\d+[A-Z]*(?![A-Z0-9])", " ".join(t or "" for t in texts).upper())
+    said = [re.sub(r"[ -]", "", x) for x in said]
+    return all(said.count(x) < said.count(series) for x in set(said) - {series})
+
+
 def mentions_part(texts, mpn, short=False, whole=False):
     """Does the text of a PDF's first pages name the part? True: the MPN, or a prefix of it that keeps its whole
     numeric core (AD5274BRM -> AD5274 in "AD5272/AD5274"; LTC4060EDHC -> LTC4060, never LTC40, which LTC4054 has;
@@ -5001,7 +5428,8 @@ def mentions_part(texts, mpn, short=False, whole=False):
     that holds it (MAX22201-MAX22207). False: none of these. None: it can't be told (no text layer, a scanned PDF, a
     text layer in a font that does not read, no part number), never a rejection. short: a few words (a running header), not a page:
     no minimum length of text. whole: the whole MPN only, never a shorter prefix of it (a package document found by
-    search: "S13B" of S13B-EH is in every JST series' S13B-xx part, "KBU4" of KBU4A in a tray table)."""
+    search: "S13B" of S13B-EH is in every JST series' S13B-xx part, "KBU4" of KBU4A in a tray table).
+    Also True (not short, not whole): the document's part-numbering key spells the part (numbering_key)."""
     main = re.split(r"[#/]", str(mpn or "").strip().upper())[0]                         # #PBF, /NOPB tails off
     base = re.sub(r",\s*\d{3}$", "", main)         # Nexperia / NXP packing code (74LVC1G04GW,125; BAS16,215): the
     #   sheet prints 74LVC1G04GW, never the reel; its 3 digits were taken for the part number's numeric core (2026-11-19).
@@ -5038,6 +5466,8 @@ def mentions_part(texts, mpn, short=False, whole=False):
         if "X" in t[1:] and re.search(r"\d", t) and n <= len(t) <= len(key) and \
                 re.match(re.escape(t[0]) + "".join("." if c == "X" else c for c in t[1:]), key):
             return True
+    if _crystal_titled(main, texts):
+        return True
     lead = re.match(r"([A-Z]+)(\d+)", key)
     for m in re.finditer(r"\b([A-Z]+)\d+[A-Z]*((?:/[A-Z]*\d*[A-Z]*)+)", raw) if lead else ():
         for w in m.group(2).split("/")[1:]:            # ATMEGA48A/PA/88A/PA/168A/PA/328/P: 328 is ATMEGA328
@@ -5063,7 +5493,83 @@ def mentions_part(texts, mpn, short=False, whole=False):
         lo, hi = sorted((a, b)) if again else (a, b)  # (MAX22207-MAX22201 written down; LM2596-12 never 2512 to 2596)
         if (x in (a, b)) if listed else (lo < hi and lo <= x <= hi):
             return True
-    return False
+    return not short and numbering_key(texts, main) is not None
+
+
+# a number as one writes it (numbering_key): a sign, no zero padding it, a decimal point ("0.4", "125.", ".5", "-40")
+PLAIN_NUMBER = re.compile(r"[-+\u2212\u00b1]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)")
+
+
+def numbering_key(texts, mpn):
+    """A datasheet that never prints the part number whole can still spell it: its part-numbering key is one line
+    with a sample number set out field by field ("0451 001. M R L": series, ampere code, quantity, packaging,
+    lead-free) and a table lists each rating's code ("002." for 2 A). -> (the key line, the part's code) when a line
+    of 3 to 10 fields is the part number (0451002.MRL) but for ONE field, else None. Kept narrow, as the name check is
+    all that stands between a wrong PDF saved under the part's name and a read of it:
+    - the first field is the part number's own start, 4 letters and digits or more with a digit among them (the
+      series: a key of another series, 0452 or 0154, says nothing), and every other field but one is the part's, in place;
+    - the part's code in that one field has the sample's form (digit for digit, letter for letter, the same
+      punctuation), is 3 characters or more and no plain number or word (002., 2R5, 4K7: "100" or "TR" is in any
+      text; so is a number as one writes it, with no zero to pad it, "0.4" or "125.": review 2026-12-09, the rows
+      "Pad width 0.4" / "Pad pitch 0.5" of a dimension table made a column of them, and named a 0.4 mm pitch part
+      on its 0.5 mm sibling's sheet), and the document prints it as an entry of its list of codes: a word of its own
+      on another line, where a third line of the same shape (as far as the code) holds another code of that form, in
+      the same place ("2.00 002. 125" with "3.00 003. 125 ..."; "2TE3 : ..." with "2WE3 : ..."). A code printed only
+      in a sentence ("Rated up to 125."), as a dimension ("+/- 0.4") or in a run of sizes on one line ("2.0X1.2
+      3.2X1.6") is no entry (review 2026-12-07: a later field that decides the land, named so, would let a sibling's
+      sheet be read);
+    - a sample of another length (0154 001. D R T L for 0154002.DRT) says nothing."""
+    main = str(mpn or "").strip().upper()
+    if not main or re.search(r"\s", main):
+        return None
+    lines = [ln.split() for t in texts or [] for ln in (t or "").upper().splitlines()]
+    form = lambda s: re.sub(r"[A-Z]", "A", re.sub(r"\d", "9", s))
+    index, live = None, {}
+    for i, toks in enumerate(lines):
+        if not 3 <= len(toks) <= 10 or sum(map(len, toks)) != len(main) or "".join(toks) == main:
+            continue
+        first = re.sub(r"[^A-Z0-9]", "", toks[0])
+        if len(first) < 4 or not re.search(r"\d", first) or not main.startswith(toks[0]):
+            continue
+        at, other = 0, []
+        for t in toks:
+            if main[at:at + len(t)] != t:
+                other.append((main[at:at + len(t)], t))
+            at += len(t)
+        if len(other) != 1:
+            continue
+        code, sample = other[0]
+        if form(code) != form(sample) or len(code) < 3 or PLAIN_NUMBER.fullmatch(code) or \
+                not (re.search(r"[^A-Z0-9]", code) or (re.search(r"\d", code) and re.search(r"[A-Z]", code))):
+            continue
+        if index is None:                              # (built once, and only for a text with a key-like line)
+            index = _code_places(lines, form)
+        ids, places, where = index
+        if code not in live:                           # the places where the code stands beside another word
+            live[code] = [(j, ids[j][p]) for j, p in where.get(code, ()) if any(w != code for w in places[ids[j][p]])]
+        for j, place in live[code]:                    # ... on a third line: neither the key's nor the code's own
+            if j != i and any(w != code and (len(on) > 1 or i not in on) for w, on in places[place].items()):
+                return " ".join(toks), code
+    return None
+
+
+def _code_places(lines, form):
+    """numbering_key's index of a text's words, so that its search for a column of codes takes one pass however many
+    lines hold the code (review 2026-12-09: a code on 6000 lines with no other code beside it took 5 s, each line
+    compared with every other): a place for each word of each line, shared by the words of lines of one shape as far
+    as that word (form: digit for digit, letter for letter) -> (each line's places, each place's words with the lines
+    they stand on, each word's (line, position) list)."""
+    tree, ids, places, where, forms = {}, [], {}, {}, {}
+    for j, words in enumerate(lines):
+        place, row = 0, []
+        for p, w in enumerate(words):
+            f = forms[w] if w in forms else forms.setdefault(w, form(w))
+            place = tree.setdefault((place, f), len(tree) + 1)
+            row.append(place)
+            places.setdefault(place, {}).setdefault(w, set()).add(j)
+            where.setdefault(w, []).append((j, p))
+        ids.append(row)
+    return ids, places, where
 
 
 # a status banner on a datasheet ("END OF LIFE", "Last Time Buy: 2027-03-31") or a drawing's title-block field
@@ -5126,19 +5632,37 @@ def a_notice(texts):
     return why and why.replace("not a datasheet", "a notice, not a package drawing")
 
 
+def running_on(before, line):
+    """Does `line` go on with a sentence the line before it began? It starts with a lower-case letter, and `before` is
+    running text cut off mid-sentence: four words or more, 30 characters or more, ending on a lower-case letter (no
+    full stop, colon or comma). ICM-42688-P (2026-12-09): "designated by InvenSense in writing as subject to a" /
+    "specified Product / Process Change Notification Method". A title never starts so; nor does a line after a blank
+    line, a name ("Example Corp"), a salutation ("Dear valued customer") or a sentence that ended."""
+    before, line = str(before or "").strip(), str(line or "").strip()
+    return line[:1].isalpha() and line[:1].islower() and len(before.split()) >= 4 and len(before) >= 30 \
+        and before[-1:].isalpha() and before[-1:].islower()
+
+
 def not_a_datasheet(texts, rx=OTHER_DOC):
     """The reason when a PDF's first page opens as another kind of document (a heading in its first 400 characters: a
     change or discontinuation notice, a letter, a development board's sheet, a user guide or application note), else
     None. A heading is a line that starts with the phrase, or a short line (60 characters or less) that holds it; a
-    datasheet's "Evaluation Kit Available" banner or "see application note" link does not count.
+    datasheet's "Evaluation Kit Available" banner or "see application note" link does not count, nor does a line that
+    goes on with a running sentence (running_on: a datasheet's legal note wrapped as "... subject to a" / "specified
+    Product / Process Change Notification Method") below a line that says "datasheet" ("ICM-42688-P Datasheet"): a
+    letter with no title words its notice in such a sentence too ("... we hereby give" / "notification of the
+    discontinuation ...", review 2026-12-09), and it does not call itself a datasheet first.
     Web searches found these for parts in the 2026-10-23 run: AUIPS6011R an Infineon product discontinuation, DNA40U2200GU
     a Littelfuse order-quantity notification, EPM1270M256 the MAX II development board sheet; none has a drawing."""
     first = (list(texts or []) or [""])[0] or ""
+    before, said = "", False
     for line in first[:400].splitlines():
         line = line.strip()
         m = rx.search(line)
-        if m and len(line) <= 90 and (m.start() == 0 or len(line) <= 60) and not POINTER.search(line):
+        if m and len(line) <= 90 and (m.start() == 0 or len(line) <= 60) and not POINTER.search(line) \
+                and not (said and running_on(before, line)):
             return f"the PDF opens as \"{m.group()}\", not a datasheet"
+        before, said = line, said or bool(re.search(r"\bdata\s?-?\s?sheet\b", line, re.I))
     return None
 
 
@@ -6932,12 +7456,35 @@ class Reader:
                 "facts": facts, "tables": tables, "more_urls": more, "maker": maker, "links": [u for u, _ in urls],
                 "route": {"route": self.router.route, "ladder": self.router.ladder, "start": reason, "picked": why,
                           "attempts": []}}
-        first = self._at(base, rung, 0)
+        first = self._or_whole(self._at(base, rung, 0))
         if len(lv) > 1 and self.results.get(first["key"]) is None:
             whole = self._at(base, rung, len(lv) - 1)  # read whole before page picking existed: keep that answer
             if self.results.get(whole["key"]):
                 first = whole
         return self._walk(first)
+
+    def _or_whole(self, first):
+        """A PDF within [datasheet] page_budget whose first request was still cut (it is over auto_pages: page_budget
+        60 with auto_pages 40 cuts a 41-60 page PDF to the pages select_pages finds by keyword) gets the whole PDF as
+        the wider step of its route -> the first step, with that step added. The first request stays the cut it was
+        (the same pages, the same key: an answer already saved for it is kept), so the whole PDF is read only after an
+        answer that left something out. Before, the cut was the route's only step: USB2514B's pin pages (9-11 of 57),
+        ESP32-C3-MINI-1's drawing (35-37 of 48) and L7805's order codes were never sent, whatever the answer missed
+        (1000-part review 2026-12-06). Unchanged: a PDF sent whole, one over the page budget (its pages are picked,
+        ds_route.levels), pages a person chose, and a PDF too big to send whole.
+        Only where the step is free ([datasheet] reader = "assistant"): a paid read keeps the cut as its only step.
+        Paid, the whole PDF and then the feedback turn on it took a part's worst case from $4.10 to $7.35, and the
+        cost cap refusing that step threw the cut's paid-for answer away (review 2026-12-09)."""
+        n = first.get("n_pages")
+        if self.assistant is None or first["levels"] != [None] or first.get("pages") or \
+                not isinstance(first["offset"], list) or not n or n > (self.page_budget or 0):
+            return first
+        wide = dict(first, levels=[None, None])
+        try:
+            whole = self._at(wide, first["rung"], 1)
+        except DatasheetError:                        # over the request's size limit: the cut is all there is
+            return first
+        return wide if whole["key"] != first["key"] else first
 
     def _next_link(self, job, error):
         """A part sent as a URL the API could not fetch (API_FETCH_FAILED; not billed): the same step of its route with
@@ -7406,7 +7953,10 @@ class Reader:
                              f"{'first try' if level == 0 else 'widened'})", picked_why=why)
         else:
             earlier = [p for L in base["levels"][:level] if isinstance(L, list) for p in L]
-            sent, offset, hint, note = prepare(base["data"], base["pages"], self.auto_pages, page_limit(model), earlier)
+            auto = self.auto_pages
+            if auto and level and lv is None and base["levels"][level - 1] is None:   # the whole PDF after its cut
+                auto = max(auto, self.page_budget or 0)                               # (_or_whole)
+            sent, offset, hint, note = prepare(base["data"], base["pages"], auto, page_limit(model), earlier)
             src = ("base64", sent)
             prov["note"] = note + (" (the picked pages could not be cut from this PDF)" if isinstance(lv, list) else "")
         if src[0] == "base64":
@@ -7568,7 +8118,7 @@ class Reader:
                     package_doc=prov["outline"][-1]["from"], earlier_keys=job.get("earlier_keys", []) + [job["key"]],
                     route=dict(job["route"], picked=why, attempts=done, best=None,
                                package_doc=prov["outline"][-1]["from"]))
-        return self._at(base, job["rung"], 0)
+        return self._or_whole(self._at(base, job["rung"], 0))
 
     def _result(self, job, rec):
         ext = parse_message(rec["message"])
@@ -7579,7 +8129,8 @@ class Reader:
         # answer collected by a run without this part, from a state file with no 'sent', or adopted after a lost create)
         res = process(ext, job["part"], job["url"], rec.get("model") or self.model, job["offset"], rec["message"],
                       facts=job.get("facts"), tables=job.get("tables"),
-                      package=job.get("bom_package", job.get("package")))   # (the BOM's footprint only, as above)
+                      package=job.get("bom_package", job.get("package")),   # (the BOM's footprint only, as above)
+                      two_pad=job.get("two_pad"))     # a fuse by the BOM and the part search (librarian.src_datasheet)
         active_low_from_pdf(res, job)
         res["needs_review"] += pin_lines
         fig = str((ext.get("pin_table") or {}).get("figure") or "")
@@ -7739,7 +8290,7 @@ class Reader:
                     f"look at the pad drawing: {d.name} (in datasheet/assistant/)" if purpose == "pad_drawing" else
                     f"read the pinout drawing: {d}"))
             self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": "assistant",
-                                   "via": "assistant", "purpose": purpose, "message": msg,
+                                   "via": "assistant", "purpose": purpose, "message": msg, "look": job.get("look"),
                                    "at": datetime.datetime.now().isoformat(timespec="seconds")})
             return msg
         if self.estimate_only or not self.key:
@@ -7774,7 +8325,7 @@ class Reader:
         r["purpose"] = purpose
         self.ledger.add(r)
         self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": model, "via": "sync",
-                               "purpose": purpose, "at": datetime.datetime.now().isoformat(timespec="seconds"),
+                               "purpose": purpose, "look": job.get("look"), "at": datetime.datetime.now().isoformat(timespec="seconds"),
                                "message": msg})
         return msg
 
@@ -7957,6 +8508,32 @@ class Reader:
         cl.sampling = inf.get("sampling") or {}      # temperature / seed where the model takes them (ecadlib.llm.sampling)
         return (lambda body: cl.messages(body, {})), cl
 
+    def _copied_answer(self, job, msg):
+        """reader = "assistant": is this step's answer an earlier step's answer sent again, one that cannot answer this
+        step's pages? -> that step's key, or None. That is the same JSON (however it is laid out) citing a page by its
+        number in the earlier read's sent.pdf where this read's sent.pdf has another datasheet page (or none) under
+        that number: W25Q64JVSSIQ and LCMXO2-1200HC (1000-part review 2026-12-06), whose wider reads' answer.json was
+        the narrower answer word for word (LCMXO2's pages 19/20/21 were datasheet 92/97/98 in its 37-page read, 50/90/91
+        in the 40-page one), the pages added unread. The same answer citing the same datasheet pages, or none, can be
+        an honest one (the pages added do not print what was missing): it is taken, and the route holds the part on it
+        (_wider_futile: it fell short the same way). Round 1 set every same answer aside, so such a part waited for
+        ever (review 2026-12-09). Nothing is changed here (_ask sets a copy aside and asks again)."""
+        try:
+            got = json.loads(msg["content"][0]["text"])
+            cited = {p for p in _cited_pages(parse_message(msg)) if isinstance(p, int) and not isinstance(p, bool)}
+        except (KeyError, IndexError, TypeError, ValueError, DatasheetError):
+            return None
+        for k in job.get("earlier_keys") or ():
+            rec = self.results.get(k)
+            try:
+                same = bool(rec) and json.loads(rec["message"]["content"][0]["text"]) == got
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+            was = lambda p: _pg(p, rec.get("page_offset"))
+            if same and any(was(p) is not None and was(p) != _pg(p, job.get("offset")) for p in cited):
+                return k
+        return None
+
     def _ask(self, job):
         """One answer for this step of the part's route, with the support rails (feedback_retry) and, for a guided
         or non-PDF model, the rails its plan names (ecadlib.llm.rails). reader = "assistant": answer.json from the
@@ -7964,10 +8541,33 @@ class Reader:
         if self.assistant is not None:
             from . import ds_assistant as DA
             msg = DA.answer(self.assistant, job)
-            self.assistant_asked.add(DA.folder(self.assistant, job).name)
+            here = DA.folder(self.assistant, job)
+            self.assistant_asked.add(here.name)
+            copied = msg is not None and self._copied_answer(job, msg)
+            aside = None
+            if copied:                                # an earlier step's answer sent again for this step's pages: not
+                src, err = here / "answer.json", None   # an answer to it. Set aside, so the folder waits again; under
+                for n in range(1, 10):                # another name when that one cannot be replaced (open in a
+                    name = DA.COPIED if n == 1 else DA.COPIED.replace(".json", f".{n}.json")   # program that locks
+                    try:                              # it, or not a file). Never left in place: the read would be
+                        src.replace(here / name)      # listed nowhere while the part said it waited (2026-12-09)
+                        aside = name
+                        break
+                    except OSError as e:
+                        err = e
+                if aside is None:                     # (no "; " in it: a review line splits there)
+                    raise DatasheetError(f"the answer.json in datasheet/assistant/{here.name} is this part's earlier "
+                                         "answer sent again for more pages, and it could not be set aside ("
+                                         f"{getattr(err, 'strerror', None) or type(err).__name__}): delete it, or "
+                                         "write this read's own answer there, and run again")
+                msg = None
             if msg is None:
                 d = DA.request(self.assistant, job)
-                raise AssistantPending(DA.pending_line(self.assistant, job, d), rid=d.name)
+                line = DA.pending_line(self.assistant, job, d)
+                if copied:                            # (no "; " in it: a review line splits there)
+                    line += (" (the answer.json it had was this part's earlier answer sent again, citing that read's "
+                             f"page numbers, set aside as {aside}: read these pages afresh)")
+                raise AssistantPending(line, rid=d.name)
             return msg
         from .llm import run as LR
         inf = self.info(job.get("model") or self.model)
@@ -8744,6 +9344,14 @@ def _plan_line(it):
     return {"datasheet": par.get("Datasheet", ""), "lcsc": lcsc_number(it) or ""}, par.get("Manufacturer Part Number", "")
 
 
+def _saved_line(it, st):
+    """(BOM line, part search row, MPN) a read of this part is asked with: those its run saved (what the part search says of the
+    package is a second source the read is held against), with the links and numbers the plan has now."""
+    ln, mpn = _plan_line(it)
+    saved, row = (st or {}).get("bom_line") or (None, None)
+    return {**(saved or {}), **{k: v for k, v in ln.items() if v or not (saved or {}).get(k)}}, row or {}, mpn
+
+
 def owed_looks(state, parts=None):
     """Names of the finished parts whose KiCad footprint is not yet compared with the maker's drawing, because the AI look
     costs money (librarian.kicad_land_drawn)."""
@@ -8751,11 +9359,22 @@ def owed_looks(state, parts=None):
             and (not parts or n in parts)]
 
 
-def add_looks(est, names, rules=None):
-    """The looks due at KiCad's footprints (owed_looks), named and priced beside an estimate of the reads."""
+def read_looks(state, names):
+    """Of those (owed_looks), the parts built from a read: held until the look got its answer, so no choice of their own."""
+    return {n for n in names if state[n]["land_check"].get("look_job")}
+
+
+def add_looks(est, names, rules=None, asked_again=()):
+    """The looks due (owed_looks), named and priced beside an estimate of the reads: "looks" at KiCad's footprints, "relooks" at
+    a read's (asked_again)."""
     from . import ai_cost as AC
     if names and str(settings(rules).get("pad_drawing_check") or "auto") != "off":
-        est.update(looks=names, looks_text=AC.looks_text(names, est.get("model"), rules))
+        again = [n for n in names if n in asked_again]
+        kicad = [n for n in names if n not in again]
+        est.update(looks=kicad, relooks=again)
+        paid = again + (kicad if AC.looks_wanted(rules) else [])
+        if paid:
+            est["looks_text"] = AC.looks_text(paid, est.get("model"), rules)
     return est
 
 
@@ -8768,8 +9387,8 @@ def estimate_plan(plan, reader, parts=None):
     state = json.loads(sf.read_text(encoding="utf-8")) if sf.exists() else {}
     jobs, skipped = [], []
     for it in open_parts(plan_f, items, state, parts):
-        ln, mpn = _plan_line(it)
-        urls = datasheet_urls(it, ln, {}, (state.get(it["name"]) or {}).get("found"))
+        ln, row, mpn = _saved_line(it, state.get(it["name"]))
+        urls = datasheet_urls(it, ln, row, (state.get(it["name"]) or {}).get("found"))
         try:
             jobs.append(reader.job(mpn or it["name"], urls, it["footprint"].get("ref") or AL.lib_name(it["name"]), name=it["name"],
                                    mpn=mpn or None))
@@ -8779,7 +9398,8 @@ def estimate_plan(plan, reader, parts=None):
     est["cached"] = [j["name"] for j in jobs if reader.results.get(j["key"])]
     est["skipped"] = skipped
     names = {it.get("name") for it in items}
-    return add_looks(est, [n for n in owed_looks(state, parts) if n in names], reader.rules)
+    due = [n for n in owed_looks(state, parts) if n in names]
+    return add_looks(est, due, reader.rules, read_looks(state, due))
 
 
 def finish_filled(r, st, it):
@@ -8800,11 +9420,12 @@ def finish_filled(r, st, it):
         st["verify"].append(f"check: the line check could not read this line ({type(e).__name__}): check the part by hand")
 
 
-def fill_plan(plan, reader, rules=None, log=print, parts=None):
+def fill_plan(plan, reader, rules=None, log=print, parts=None, looks=None):
     """For a librarian plan.json: every part (or the named ones) that still has no symbol or footprint file goes to
     the datasheet reader (one batch), the results are built into .SchLib/.PcbLib through the librarian's writers,
-    marked `verify`, and the release check is re-run. Returns the plan items."""
-    from . import librarian as L, release_check as RC, rules as RU
+    marked `verify`, and the release check is re-run. Returns the plan items. looks: whether KiCad's own footprints are compared
+    with the maker's drawing too (paid; None: as [datasheet] pad_drawing_check says)."""
+    from . import ai_cost as AC, librarian as L, release_check as RC, rules as RU
     plan_f = Path(plan)
     out = plan_f.parent
     rules = RU.resolve(rules, out)
@@ -8812,6 +9433,7 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
     state_f = out / "librarian_state.json"
     state = json.loads(state_f.read_text(encoding="utf-8")) if state_f.exists() else {}
     r = L.Run(out, reader.http, None, [], ["datasheet"], reader.key, rules=rules, reader=reader)
+    r.looks = looks
     for st in state.values():                         # files other parts own are shared, never overwritten
         for k in ("symbol", "footprint"):
             if st.get(k) and st[k].get("file"):
@@ -8826,10 +9448,10 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
         for k in ("symbol", "footprint"):             # a half the plan has but the state lost (hand edit) is kept
             if not st.get(k) and it.get(k, {}).get("file") and RC._path(out, it[k]["file"]).exists():
                 st[k] = {"source": (it.get("source") or {}).get(k) or "plan", "file": it[k]["file"], "notes": [], "by": it["name"]}
-        ln, mpn = _plan_line(it)
+        ln, row, mpn = _saved_line(it, st)
         had = (st.get("symbol"), st.get("footprint"))
         try:
-            r.src_datasheet(st, it, ln, {}, L.passive_kind(it), mpn, it["footprint"].get("ref") or AL.lib_name(it["name"]),
+            r.src_datasheet(st, it, ln, row, L.passive_kind(it, ln, str(row.get("src_description") or "")), mpn, it["footprint"].get("ref") or AL.lib_name(it["name"]),
                             it["symbol"].get("ref") or it["name"])
         except AssistantPending as e:                 # waiting, not failed: said plainly (as the librarian says it)
             st["tried"].append(f"datasheet: {e}")
@@ -8841,6 +9463,8 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
     for it, st, _ in todo:                            # what a run checks once a part has both halves (review 2026-12-23: a
         finish_filled(r, st, it)                      # part read here was released with none of it asked)
     owed, read = set(owed_looks(state, parts)), {it["name"] for it, _, _ in todo}
+    if not AC.looks_wanted(rules, looks):
+        owed = read_looks(state, owed)
     for it in items:                                  # KiCad's footprints whose look had its price said first (ai_cost.quote)
         if it["name"] in owed - read:
             st = state[it["name"]]

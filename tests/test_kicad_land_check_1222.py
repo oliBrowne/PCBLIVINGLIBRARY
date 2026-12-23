@@ -1,10 +1,11 @@
 """A KiCad footprint picked by its name is held against the maker's own drawing before the part is released (Oliver
 2026-12-22). What an answer of drawing_check means for the release, and which footprints are asked about.
 Plain functions: python3 -m tests.run_all test_kicad_land_check_1222"""
+import json
 import pathlib
 import tempfile
 
-from ecadlib import datasheet as D, drawing_check as DC, kicad_land_check as KL, librarian as L, messages as M
+from ecadlib import datasheet as D, drawing_check as DC, drawing_read as DR, kicad_land_check as KL, librarian as L, messages as M
 from tests.fixtures_lite import lite
 
 QFN = "kicad:Package_DFN_QFN:QFN-28-1EP_5x5mm_P0.5mm_EP3.35x3.35mm"
@@ -148,7 +149,7 @@ def test_without_a_key_or_a_part_number_there_is_nothing_to_compare(monkeypatch)
     run.reader.drawings, run.reader.results = lambda job, package: looks, type("C", (), {"dir": d})()
     run.datasheet_pdf = lambda *a: (b"%PDF", None)
     assert ask("CP2102N-A02-GQFN28", item)["status"] == "none"                       # (no saved look: no PDF is fetched)
-    (d / "pads-1.json").write_text('{"part": "CP2102N-A02-GQFN28", "message": {}}', encoding="utf-8")
+    (d / "pads-1.json").write_text(json.dumps({"part": "CP2102N-A02-GQFN28", "look": DR.version(), "message": {}}), encoding="utf-8")
     assert ask("CP2102N-A02-GQFN28", item) is looks
     assert L.Run.maker_drawings(run, _st(), item, {}, {}, "X", "QFN-28", {"part": "X", "data": b"%PDF"}) is looks
     run.sources = ("kicad",)

@@ -4,12 +4,13 @@ import json
 
 from ecadlib import ai_cost as AC, datasheet as D, kicad_land_check as KL, librarian as L, pin_text as PT
 from tests import test_datasheet_batch as TB, test_librarian as TL, test_review1206_release as RR
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, no_scan
 
 NOTHING = {"status": "none", "why": ["the pages show neither the maker's land nor the package's leads"]}
 
 
 @lite
+@no_scan
 def test_a_read_approved_in_the_app_or_sent_as_a_batch_needs_the_drawing_too(tmp_path, monkeypatch):
     """fill_plan builds what a person approved the cost of; until this test it released pads no drawing was asked about."""
     monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: {"status": "agreed", "pins": 5, "page": 3, "where": "pin table"})
@@ -49,6 +50,7 @@ def _filled(d, monkeypatch, change=None, line=ODD, listed=False):
 
 
 @lite
+@no_scan
 def test_an_approved_read_does_not_skip_the_checks_a_run_ends_with(tmp_path, monkeypatch):
     it, st = _filled(tmp_path / "a", monkeypatch)
     assert it["status"] == "held" and "only this BOM says" in it["hold_reasons"][0], it["hold_reasons"]
@@ -67,6 +69,7 @@ def test_an_approved_read_does_not_skip_the_checks_a_run_ends_with(tmp_path, mon
 
 
 @lite
+@no_scan
 def test_a_kicad_footprint_whose_symbol_an_approved_read_gives_is_looked_up(tmp_path, monkeypatch):
     monkeypatch.setattr(L.Run, "maker_drawings", lambda self, *a: dict(NOTHING))
     monkeypatch.setattr(KL, "judge", lambda v, land, source="": (KL.HELD, "footprint: a lead stands off its pad"))
@@ -261,13 +264,98 @@ def test_a_read_whose_look_got_no_answer_is_held_and_asked_again_with_the_same_p
     assert len(asked) == 2 and len(st["verify"]) == 2 and st["land_check"]["owed"] and st["bom_line"]
     st["verify"].pop()
     there[0] = (b"%PDF another", "u")                                                # not the file the read was made from
-    r.kicad_land_drawn(st, item, {}, {})
-    assert asked[-1] == ("X1", False) and st["land_check"]["owed"] and len(st["verify"]) == 1
+    for there[0] in (there[0], (None, None)):                                        # ... or no file at all: nothing is asked,
+        r.kicad_land_drawn(st, item, {}, {})                                         # and the part still waits for its look
+        assert len(asked) == 2 and st["land_check"]["owed"] and "could not be fetched again" in st["verify"][0], st
+        assert len(st["verify"]) == 1 and st["land_check"]["look_job"]["sha256"]
     there[0] = (b"%PDF 1", "u")
     _fails(monkeypatch, {"status": "read", "why": "", "lands": [], "outlines": [], "pages": [3]}, asked)
     monkeypatch.setattr(DC, "verdict", lambda *a, **k: {"status": "maker", "own": True})
     r.kicad_land_drawn(st, item, {}, {})
     assert not st["verify"] and st["land_check"]["result"] == KL.FITS and "owed" not in st["land_check"], st
+
+
+@lite
+def test_the_looks_at_kicads_footprints_are_a_choice_of_their_own(tmp_path, monkeypatch):
+    """One yes paid for the read and for 20 looks at finished parts, and nobody could buy the read alone (review 2026-12-23)."""
+    est = {"rows": [{"part": "A", "model": "claude-opus-5-5", "input_tokens": 30000}], "usd": .3, "usd_max": .9, "looks": ["K1", "K2"]}
+    ask = {"datasheet": {"pad_drawing_check": "reads"}}
+    with_, without = AC.quote(est, {}, offer=True), AC.quote(est, ask, offer=True)
+    assert with_["offer"]["on"] and with_["names"] == ["A", "K1", "K2"] and not without["offer"]["on"] and without["names"] == ["A"]
+    assert "Also compare 2 KiCad footprints" in with_["offer"]["text"] and "offer" not in AC.quote(est, {})
+    assert with_["offer"]["other"]["usd"] == without["usd"] == AC.quote(est, {}, looks=False)["usd"] < with_["usd"]
+    assert without["offer"]["other"]["usd"] == with_["usd"] == AC.quote(est, ask, looks=True)["usd"]
+    assert "pad drawing" in without["text"]                                                # the read's own look stays with the read
+    only = dict(est, rows=[])
+    assert AC.quote(only, ask) is None and AC.quote(only, {}, key_set=False, offer=True) is None
+    q = AC.quote(only, ask, offer=True)
+    assert q["parts"] == 0 and q["usd"] == 0 and q["offer"]["other"]["parts"] == 2 and AC.quote(only, {}, offer=True)["offer"]["other"]["parts"] == 0
+    off = AC.quote(est, {"datasheet": {"pad_drawing_check": "off"}}, looks=True, offer=True)
+    assert "offer" not in off and off["names"] == ["A"]
+    assert AC.quote(dict(only, relooks=["R"]), ask)["names"] == ["R"]                     # a read that waits for its look
+
+    _, asked, http, bom = _chip(tmp_path, monkeypatch, estimate=True)
+    plan = tmp_path / "out" / "plan.json"
+    it = D.fill_plan(plan, _reader(tmp_path, http), rules={}, log=RR.QUIET, looks=False)[0]
+    assert not asked and it["status"] == "ready" and it["librarian"]["land_check"]["owed"]
+    it = D.fill_plan(plan, _reader(tmp_path, http), rules=ask, log=RR.QUIET)[0]
+    assert not asked and it["status"] == "ready"
+    assert AC.quote(D.estimate_plan(plan, _reader(tmp_path, http, estimate=True, rules=ask)), ask, looks=True)["looks"] == ["ACM100"]
+    said = []
+    items, _ = TL.run(tmp_path, http=http, bom=bom, sources=["kicad", "standard", "datasheet"], reader=_reader(tmp_path, http, rules=ask), rules=ask, log=said.append)
+    assert not asked and "only when you ask" in items["ACM100"]["librarian"]["land_check"]["why"] and "is compared" not in str(said)
+    D.fill_plan(plan, _reader(tmp_path, http), rules=ask, log=RR.QUIET, looks=True)
+    assert asked == ["ACM100"]
+
+
+@lite
+def test_an_older_saved_look_buys_no_new_one(tmp_path, monkeypatch):
+    """A look saved for another PDF, package, model or by older instructions let a new one be sent with the looks turned off
+    (review 2026-12-23). Its own answer is used, free, whatever the setting."""
+    from ecadlib import drawing_read as DR, pdf_render as PR
+    from tests.test_drawing_check_1222 import answer, message
+    real, ask = D.Reader.drawings, {"datasheet": {"pad_drawing_check": "reads"}}
+    _, _, http, bom = _chip(tmp_path, monkeypatch, estimate=True)
+    monkeypatch.setattr(D.Reader, "drawings", real)
+    monkeypatch.setattr(DR, "pages", lambda *a, **k: [1])
+    monkeypatch.setattr(PR, "render_png", lambda *a: b"png")
+    monkeypatch.setattr(D.Reader, "_page_texts", lambda *a: ["land pattern"])
+    sent = []
+    monkeypatch.setattr(D.Reader, "_send_fn", lambda self, job: (lambda body: (sent.append(job["part"]), dict(
+        message(answer()), usage={"input_tokens": 9000, "output_tokens": 900}))[1], None))
+    run = lambda rules, key="sk-test": TL.run(tmp_path, http=http, bom=bom, sources=["kicad", "standard", "datasheet"], rules=rules,
+                                              reader=_reader(tmp_path, http, key, rules=rules))[0]["ACM100"]["librarian"]["land_check"]
+    old = {"key": "pads-" + "0" * 24, "part": "ACM100", "message": {}}
+    for rec, counts in ((old, False), (dict(old, look=DR.version()), True)):
+        rd = _reader(tmp_path, http)
+        rd.results.put(old["key"], rec)
+        assert DR.saved_look(rd, "ACM100") is counts
+        assert "only when you ask" in run(ask)["why"] and "no AI key" in run({}, None)["why"] and not sent, sent
+    got = run({})
+    assert sent == ["ACM100"] and "owed" not in got, (sent, got)
+    for f in rd.results.dir.glob("pads-0*.json"):
+        f.unlink()
+    st = tmp_path / "out" / "librarian_state.json"
+    state = json.loads(st.read_text(encoding="utf-8"))
+    state["ACM100"]["land_check"]["owed"], state["ACM100"]["bom_line"] = True, [{}, {}]
+    st.write_text(json.dumps(state), encoding="utf-8")
+    assert run(ask)["why"] == got["why"] and sent == ["ACM100"]                      # the saved answer, not sent again
+
+
+@lite
+@no_scan
+def test_an_approved_read_is_asked_with_what_the_part_search_said(tmp_path, monkeypatch):
+    """A MOSFET whose part search names another package than its sheet was held in a run and released through the app: the read
+    approved there was asked with an empty part search row and a bare BOM line (stress test 2026-12-23)."""
+    got = []
+    monkeypatch.setattr(RR, "_now", (lambda now: lambda *a: (got.append((dict(a[3]), dict(a[4]), a[5])), now(*a))[1])(RR._now))
+    it, _ = _filled(tmp_path / "b", monkeypatch, listed=True)
+    ln, row, kind = got[-1]
+    assert row["src_package"] == "SOT-23-5" and ln["designator"] == "U1" and ln["footprint"], (ln, row)
+    item = {"name": "X", "parameters": [{"name": "Datasheet", "value": "https://new.example/x.pdf"}, {"name": "Manufacturer Part Number", "value": "X"}]}
+    ln, row, mpn = D._saved_line(item, {"bom_line": [{"datasheet": "https://old.example/x.pdf", "lcsc": "C1", "footprint": "F"}, {"a": 1}]})
+    assert ln == {"datasheet": "https://new.example/x.pdf", "lcsc": "C1", "footprint": "F"} and row == {"a": 1} and mpn == "X"
+    assert D._saved_line(item, None) == ({"datasheet": "https://new.example/x.pdf", "lcsc": ""}, {}, "X")      # an older plan
 
 
 if __name__ == "__main__":

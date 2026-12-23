@@ -118,6 +118,14 @@ def looks_text(names, model, rules=None):
     return s + ("ecadlib does not know this model's price." if cost is None else f"about {money(cost[0])}, at most {money(up(cost[1]))}.")
 
 
+def looks_wanted(rules, looks=None):
+    """Are KiCad's own footprints compared with the maker's drawing by a paid look? looks: a person's choice for this once (True /
+    False), else the setting: "auto" yes, "reads" only when chosen, "off" never."""
+    from . import datasheet as D
+    mode = str(D.settings(rules).get("pad_drawing_check") or "auto")
+    return mode != "off" and (mode != "reads" if looks is None else bool(looks))
+
+
 def _sync_cost(rows, cfg, rules, tokens, typical_out, max_out):
     """(typical, worst) USD of one more synchronous request for each part. tokens(row): its (typical, worst) input."""
     from . import datasheet as D, ds_route as DR
@@ -174,15 +182,19 @@ def _at(q):
     return f"{q['model']} at {q['host']}" if q.get("host") else str(q["model"])
 
 
-def quote(est, rules=None, key_set=True):
+def quote(est, rules=None, key_set=True, looks=None, offer=False):
     """What the dialogs show before the datasheet reads: None when no part needs one. est: Reader.estimate /
-    datasheet.estimate_plan."""
+    datasheet.estimate_plan. looks: with the looks at KiCad's own footprints (looks_wanted). offer: also "offer", those looks as a
+    choice of their own: {"on", "text", "other": the quote with the other answer}; then a quote with 0 parts is possible."""
     from . import datasheet as D
     rows = (est or {}).get("rows") or []
     # KiCad's footprints whose look at the maker's drawing waits for a yes. With no key they stay as they are: a person who
     # uses no AI is not asked for a key for parts that came finished from the library
-    owed = list((est or {}).get("looks") or []) if key_set else []
-    if not rows and not owed:
+    kicad = list((est or {}).get("looks") or []) if key_set and looks_wanted(rules, True) else []
+    chosen = looks_wanted(rules, looks)
+    again = list((est or {}).get("relooks") or []) if key_set else []      # reads whose look got no answer: they wait for it
+    owed = again + (kicad if chosen else [])
+    if not rows and not owed and not (offer and kicad):
         return None
     cfg = D.settings(rules)
     batch = str(est.get("mode", "")).startswith("batch")
@@ -196,7 +208,7 @@ def quote(est, rules=None, key_set=True):
     else:
         usd, worst = round(usd + check[0] + look[0], 4), round(worst + check[1] + look[1], 4)
     lim, which = limit(rules)
-    q = {"step": "datasheet", "parts": len(rows) + len(owed), "looks": owed, "names": [r["part"] for r in rows] + owed, "model": ", ".join(models),
+    q = {"step": "datasheet", "parts": len(rows) + len(owed), "looks": owed, "again": again, "names": [r["part"] for r in rows] + owed, "model": ", ".join(models),
          "usd": usd, "usd_max": worst, "limit_usd": lim, "limit_name": which, "price_known": worst is not None,
          "over_limit": _over(worst, lim, which), "exact": bool(est.get("exact_input")),
          "cross_check": str(cfg.get("cross_check") or "auto") != "off",
@@ -205,8 +217,19 @@ def quote(est, rules=None, key_set=True):
     q["approve_usd"] = up(worst) if worst is not None else None
     q["host"] = host_of(q["model"], rules)
     q["key_refused"] = _key_refused(q["model"], rules) if not key_set else ""
-    q["text"] = text(q)
+    q["text"] = text(q) if q["parts"] else ""
+    if offer and kicad:
+        q["offer"] = {"on": chosen, "text": looks_offer(kicad, est.get("model"), rules), "other": quote(est, rules, key_set, not chosen) or
+                      dict(q, parts=0, names=[], looks=[], again=[], usd=0.0, usd_max=0.0, approve_usd=0.0, price_known=True, over_limit=False, text="")}
     return q
+
+
+def looks_offer(names, model, rules=None):
+    """The words beside the box that adds the looks at KiCad's own footprints to a read."""
+    from . import messages as M
+    cost = looks_cost(names, model, rules)
+    return f"Also compare {M.plural(len(names), 'KiCad footprint')} with the maker's drawing (" + \
+        ("price unknown)" if cost is None else f"about {money(cost[0])}, at most {money(up(cost[1]))})")
 
 
 def text(q):
