@@ -1411,6 +1411,37 @@ def easyeda_case(row):
     return str((row or {}).get("src_package_from") or "").strip().lower() == "easyeda"
 
 
+def _measures(row, built, kind):
+    """True when the measurements a part search gives of this part (an SMD can's diameter and height, a film box's body and
+    lead spacing, a plain header's rows and pitch, a crystal's body: search_land.land) are the KiCad land built. A can's land
+    of the same diameter whose name is within 1 mm of the height is that can's too (KiCad has 5.4, 5.8 and 5.9)."""
+    from . import search_land as SL, stdparts as SP
+    if not row.get("src_dims"):
+        return False
+    got, _ = SL.land(row.get("src_dims"), kind, row.get("src_description"), SP.kicad_names(), several=bool(row.get("src_several")))
+    if not got:
+        return False
+    if got["rule"] == "can" and built in got["same"]:
+        high = SL._one(SL.dims(row["src_dims"]).get("height"))
+        return high is not None and abs(float(built.rsplit("x", 1)[-1]) - high) <= 1
+    return built == got["pick"]
+
+
+def _outline_listed(case, device, built):
+    """True when a listing names the outline of a land case_or_device_land has no table entry for: a leadless crystal's or
+    oscillator's pads and body ('4-SMD (3.2x2.5)' on Crystal_SMD_3225-4Pin_3.2x2.5mm), a four-lead SOT-223 ('TO-261-4,
+    TO-261AA' on either KiCad land of it: how the tab is numbered is the pin check's)."""
+    m = re.fullmatch(r"(?:Crystal|Oscillator)_SMD_.*?-?(\d)Pin_(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)mm", built)
+    if m:
+        d = re.fullmatch(r"(\d)-SMD(?:, No Lead)?\s*\((\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)\)", device)
+        return bool(d) and re.match(rf"{m.group(1)}-SMD, No Lead\Z", case) is not None and d.group(1) == m.group(1) and \
+            sorted(map(float, d.groups()[1:])) == sorted(map(float, m.groups()[1:]))
+    if built in ("SOT-223", "SOT-223-3_TabPin2"):
+        names = [n.strip().upper() for n in f"{case},{device}".split(",") if n.strip()]
+        return bool(names) and all(re.fullmatch(r"SOT-?223(?:-[34])?|TO-?261-4|TO-?261AA", n) for n in names)
+    return False
+
+
 def _search_confirms(row, built, diode, kind):
     """True when a part search's listing of this very part names the land built: the land its case and device
     package give (case_or_device_land, as the sources read them; a device package naming another land than the
@@ -1420,27 +1451,47 @@ def _search_confirms(row, built, diode, kind):
     if not row or row.get("src_several") or easyeda_case(row):
         return False
     case, device = str(row.get("src_package") or "").strip(), str(row.get("src_package_device") or "").strip()
+    if _measures(row, built, kind) or _outline_listed(case, device, built):
+        return True
     if case or device:
         land = case_or_device_land(case, device, kind)
         if built in SP.TANT_LAND.values():         # a tantalum: its EIA case ('2917 (7343 Metric)'), whatever height
             return _tant_cases(f"{case} {device}") == {built.split("-")[1]}
         return bool(land) and (land == built or (land in SP.packages() and built in SP.packages()
                                                  and SP._same_land([built, land])))
-    return _names_built(row.get("src_description"), built, diode, kind)
+    said = str(row.get("src_description") or "")
+    wide = [f for f in _families_named(built) if f[0] == "SO" and f[2] and f[2] > 4.2]
+    if wide and not any(f[2] for f in _families_named(said)):       # '8SOIC' alone is the narrow body as well: which width
+        from .search_land import dims                               # is in the measurements, or not said
+        said = dims(row.get("src_dims")).get("case") or ""
+    return _names_built(said, built, diode, kind)
 
 
-_NO_PART_NUMBER = re.compile(r"(?i)[RCLDF]?[_ ]?\d{4,5}(?:[_ ]?\d{4}(?:M|Metric)?)?")     # '0603', 'R_0603', 'C0402_1005Metric'
+_SIZE_CELL = re.compile(r"(?i)[RCLDF]?[_ ]?(\d{4,5})(?:[_ ]?(\d{4})(?:M|Metric)?)?")     # '0603', 'R_0603', 'C0402_1005Metric'
 
 
-def _no_part_number(mpn, item, ln):
+def _size_cell(text):
+    """True for a bare chip size code: a real imperial or metric one, or the two of one chip ('0402_1005Metric'). Any other
+    number of 4, 5, 8 or 9 digits is a maker's part number (Wuerth 744043100, Molex 473460001, Keystone 5019)."""
+    from . import stdparts as SP
+    m = _SIZE_CELL.fullmatch(str(text or "").strip())
+    if not m:
+        return False
+    a, b = m.groups()
+    return SP.METRIC.get(b) == a or SP.METRIC.get(a) == b if b else a in SP.IMPERIAL or a in SP.METRIC
+
+
+def _no_part_number(mpn, item, ln, kind=None):
     """True when the Manufacturer Part Number cell holds no maker's number: the line's own footprint text again, a
-    word with no digit ('RED', 'TestPoint', 'Polyfuse'), a bare size code ('0603', 'R_0603'), KiCad's generic
-    connector name ('Conn_01x04'). Nothing can look such a line up; like a line with no part number, the BOM is all
+    word with no digit ('RED', 'TestPoint', 'Polyfuse'), a bare size code ('0603', 'R_0603': _size_cell), a resistor's,
+    capacitor's or inductor's bare value that is its Value too ('4700'), KiCad's generic connector name ('Conn_01x04').
+    Nothing can look such a line up; like a line with no part number, the BOM is all
     there is. (A number that is also the line's Value is still a part number: ICs are written that way.)"""
     m = str(mpn or "").strip().casefold()
     same = [str(t or "").strip().casefold() for t in (ln.get("footprint"), (item.get("footprint") or {}).get("kicad"))]
     same += [t.split(":")[-1] for t in same]
-    return not m or not re.search(r"\d", m) or m in [t for t in same if t] or bool(_NO_PART_NUMBER.fullmatch(m)) \
+    value = kind in ("R", "C", "L") and bool(re.fullmatch(r"\d{4,5}", m)) and m == str(ln.get("value") or "").strip().casefold()
+    return not m or not re.search(r"\d", m) or m in [t for t in same if t] or _size_cell(m) or value \
         or bool(re.fullmatch(r"conn_\d\dx\d\d\w*", m))
 
 
@@ -1454,6 +1505,48 @@ def _bom_package_text(item, ln, diode, kind):
         if _names_package(t, diode, kind):
             return f"{w} {str(t).strip()[:50]!r}"
     return ""
+
+
+def _land_of_number(land_ref, mpn):
+    """True when a word of a KiCad land's name after its maker's is this whole part number, its packing codes apart (CUI
+    SJ-3523-SMT-TR on Jack_3.5mm_CUI_SJ-3523-SMT_Horizontal, Keystone 1042 on BatteryHolder_Keystone_1042_1x18650): KiCad
+    drew it from that part's drawing. A generic package's land is named after no part."""
+    from . import package_text as PX
+    lib, _, name = str(land_ref or "").rpartition(":")
+    flat = lambda t: re.sub(r"[^A-Z0-9]", "", t.upper())
+    toks = name.split("_")
+    if lib.startswith("Package_"):
+        return False
+    mine = PX._forms(mpn) | {flat(str(mpn))}
+    return any(flat(t) in mine and re.search(r"\d", t) and (len(flat(t)) >= 6 or len(flat(t)) >= 4 and
+               not _size_cell(t) and re.fullmatch(r"[A-Z][A-Za-z-]{2,}", toks[k - 1] or "")) for k, t in enumerate(toks) if k)
+
+
+def _names_part_only(text, mpn):
+    """True for a footprint cell that names the land by this part's own number or series ('L_Bourns-SRN6045' for
+    SRN6045-100M, 'JST_PH_S10B-PH-K_1x10_P2.00mm_Horizontal' for S10B-PH-K) and no package: it told the datasheet read
+    nothing the part number does not. Another part's number there is a claim about the package like any other."""
+    from . import package_text as PX, stdparts as SP
+    flat = lambda t: re.sub(r"[^A-Z0-9]", "", str(t).upper())
+    m = flat(mpn)
+    toks = [flat(t) for t in re.split(r"[\s_:,;/]+|(?<=[a-z])-(?=[A-Z0-9])", str(text or ""))]
+    return any(len(t) >= 5 and re.search(r"[A-Z]", t) and re.search(r"\d", t) and (m.startswith(t) or t.startswith(m) and len(m) >= 5)
+               for t in toks) and not PX.mentions(str(text).replace("_", " "), True) and not SP.chip_size(text)
+
+
+def _read_confirms(row, item, ln, mpn, shape):
+    """What a part search or the part number says of the package a datasheet read found (st["read_package"],
+    package_text.read_shape): True when it names it, False when it names another, None when neither says."""
+    from . import mpn_decode as MD, package_text as PX
+    if row and not row.get("src_several") and not easyeda_case(row):
+        fields = [row.get("src_package"), row.get("src_package_device")]
+        said = PX.names_read([t for t in fields if t] or [row.get("src_description")], shape)
+        if said is not None:
+            return said
+    makers = [str(m or "").strip() for m in (ln.get("manufacturer"), (row or {}).get("src_manufacturer"),
+                                             _par(item).get("Manufacturer"))]
+    codes = [c[0] for m in dict.fromkeys(makers) if m for n in shape.get("pins") or () for c in [MD.ic_package(mpn, m, n)] if c]
+    return True if codes and PX.names_read(codes[:1], shape) else None
 
 
 def _mpn_names_package(st, item, ln, row, built, diode, kind):
@@ -1475,53 +1568,77 @@ def _mpn_names_package(st, item, ln, row, built, diode, kind):
         return bool(d and d["kind"] == "CP" and d.get("case") and d["case"].split("-")[0] == built.split("-")[1])
     pins = _built_pins(built)
     code = next((c for m in makers if pins and (c := MD.ic_package(mpn, m, pins))), None)
-    return bool(code) and _names_built(code[0], built, diode, kind)
+    if not code or not _names_built(code[0], built, diode, kind):
+        return False
+    # the code names the outline, not how many leads (TI's D is SOIC-8, -14 and -16): never against a listing's count
+    texts = [(row or {}).get(k) for k in ("src_package", "src_package_device")] if not (row or {}).get("src_several") else []
+    mine = next(iter(_families_named(built)), None)
+    if mine and mine[2] and any(f[:2] == mine[:2] and f[2] and abs(f[2] - mine[2]) > 0.2 for t in texts for f in _families_named(t)):
+        return False                               # (its case says 3.90 mm where the land is the 5.3 mm one)
+    return any(_names_built(t, built, diode, kind) for t in texts) or not any(_names_package(t, diode, kind) for t in texts)
 
 
-def package_unconfirmed(st, item, ln, row, kind):
-    """'package: ...' when a part with a maker part number was built on a KiCad or standard land that only its own BOM
-    line names, and nothing independent says the BOM is right. New real BOMs 2026-12-06: B130LAW-7-F (a SOD-123 part)
-    built on the BOM's SOD-323, SS34FA on SMC, an 0603 land for a 1206 fuse; the BOM was wrong about its own part and
-    no rule could know. Oliver 12-06: hold every such part and say that this is the reason. Confirmed, so not held:
-    a part search listing of this part that names the land built (_search_confirms), the part number's own size or
-    package code when it names that land, KiCad's own symbol-and-land pair (also when the BOM names the land that
-    KiCad's symbol, or the symbol in the user's own library, carries in its Footprint property), its land named
-    after this very part, or a bridge case the datasheet's own words name (KiCad's land for it, built from the read:
-    stdparts.bridge_rescue checks the BOM names no other case and the read's body is the case's). Not asked: a line
-    with no part number, or whose part number cell holds none (_no_part_number: the BOM is all there is), another
-    source's land (EasyEDA, a datasheet read, the user's library: their own checks), a line that
-    names no package itself (the land came from the part search, the part number or KiCad), a part already held for
-    its footprint. The note says which case it is: no part search ran
-    (a key helps), the listing names another or no comparable package, several makers list the number, no listing
-    was found, a do-not-populate line is never looked up."""
+def package_unconfirmed(st, item, ln, row, kind, pdf=None):
+    """'package: ...' when a part with a maker part number was built on a land that only its own BOM line names, and nothing
+    independent says the BOM is right. New real BOMs 2026-12-06: B130LAW-7-F (a SOD-123 part) built on the BOM's SOD-323,
+    SS34FA on SMC, an 0603 land for a 1206 fuse; the BOM was wrong about its own part and no rule could know. Oliver
+    12-06: hold every such part and say that this is the reason.
+    Asked of a KiCad or standard land, and of a land built from the datasheet read: the read (and the second read) is told
+    the BOM's package, so on a sheet of several packages two reads that agree are the BOM agreeing with itself.
+    Confirmed, so not held:
+    - a part search listing of this part that names the land built (_search_confirms, _read_confirms);
+    - the part number's own size or package code when it names that land;
+    - KiCad's own symbol-and-land pair (also when the BOM names the land that KiCad's symbol, or the symbol in the user's
+      own library, carries in its Footprint property), or its land named after this very part;
+    - a bridge case the datasheet's own words name (KiCad's land for it, built from the read: stdparts.bridge_rescue checks
+      the BOM names no other case and the read's body is the case's);
+    - a row of the part's own datasheet lists the part number with the package built, size variant included
+      (pdf: () -> (its bytes, link), asked last; _datasheet_confirms).
+    Not asked: a line with no part number, or whose part number cell holds none (_no_part_number: the BOM is all there is),
+    another source's land (EasyEDA, the user's library: their own checks), a line that names no package itself (the land
+    came from the part search, the part number, KiCad or the sheet), a part already held for its footprint. The note says
+    which case it is: no part search ran (a key helps), the listing names another or no comparable package, several makers
+    list the number, no listing was found, a do-not-populate line is never looked up."""
+    from . import package_text as PX, stdparts as SP
     row = row or {}
     fp, sym = st.get("footprint") or {}, st.get("symbol") or {}
     src = str(fp.get("source") or "")
     mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()
-    if not fp or not sym or st.get("no_bom_part") or not src.startswith(("kicad:", "standard:")) \
-            or _no_part_number(mpn, item, ln):
+    if not fp or not sym or st.get("no_bom_part") or not src.startswith(("kicad:", "standard:", "datasheet:")) \
+            or _no_part_number(mpn, item, ln, st.get("kind") or kind):
         return None
-    built = src.split(":")[-1]
-    if st.get("kicad_pair") or any("its maker's own land, no look needed" in str(t) for t in st.get("tried") or []):
-        return None
-    from . import stdparts as SP
-    if st.get("bridge_case_read") and (SP.bridge_case_of(built) or ("",))[0] == st["bridge_case_read"]:
-        return None                                # a bridge case the datasheet's own words name, its body KiCad's for
-        #                                            the case (put_datasheet: stdparts.bridge_rescue): not the BOM's alone
-    hint = str(st.get("hint_fp") or "").split(":")[-1].strip()
-    if hint and hint == built and str(sym.get("source") or "").startswith(("kicad:", "local:")):
-        return None                                # the symbol for this part (KiCad's, or the user's own library's)
-                                                   # names the same land in its Footprint property
-    if src.startswith("kicad:") and land_named_after(src[len("kicad:"):], mpn, kind, search_case(row)):
-        return None                                # the land the BOM names is KiCad's land for this very part number
+    read = src.startswith("datasheet:")
+    shape = st.get("read_package") if read else None           # the package the read this land is drawn from found
+    # a maker's land that took a standard land's place is still the package the standard land was chosen for
+    built = str((st.get("maker_land_from") or {}).get("source") or "" if read else src).split(":")[-1]
     diode = kind in ("D", "LED") or built.startswith("D_")
     dk = "D" if diode else kind
-    if _search_confirms(row, built, diode, dk) or _mpn_names_package(st, item, ln, row, built, diode, dk):
-        return None
-    if any(str(v).startswith("footprint") for v in st.get("verify") or []):
-        return None                                # already held for its land
+    if not read or built:
+        if st.get("kicad_pair") or any("its maker's own land, no look needed" in str(t) for t in st.get("tried") or []):
+            return None
+        if st.get("bridge_case_read") and (SP.bridge_case_of(built) or ("",))[0] == st["bridge_case_read"]:
+            return None                            # a bridge case the datasheet's own words name, its body KiCad's for
+            #                                        the case (put_datasheet: stdparts.bridge_rescue): not the BOM's alone
+        hint = str(st.get("hint_fp") or "").split(":")[-1].strip()
+        if hint and hint == built and str(sym.get("source") or "").startswith(("kicad:", "local:")):
+            return None                            # the symbol for this part (KiCad's, or the user's own library's)
+                                                   # names the same land in its Footprint property
+        if src.startswith("kicad:") and (land_named_after(src[len("kicad:"):], mpn, kind, search_case(row)) or
+                                         _land_of_number(src[len("kicad:"):], mpn)):
+            return None                            # the land the BOM names is KiCad's land for this very part number
+        if _search_confirms(row, built, diode, dk) or _mpn_names_package(st, item, ln, row, built, diode, dk):
+            return None
+    said_read = _read_confirms(row, item, ln, mpn, shape) if shape else None
+    if said_read or any(str(v).startswith("footprint") for v in st.get("verify") or []):
+        return None                                # (or already held for its land)
     said = _bom_package_text(item, ln, diode, dk)
+    if read and said and _names_part_only(ln.get("footprint") or (item.get("footprint") or {}).get("kicad"), mpn):
+        said = _bom_package_text(dict(item, footprint={}), dict(ln, footprint=None), diode, dk)
+    if read and not said:                          # words the read was told of, that no table land is named by ('BGA-209')
+        said = next((f"description {t!r}" for t in [description_package(item, ln, "")] if t), "")
     if not said:                                   # the BOM names no package: the land is not the BOM's word
+        return None
+    if pdf and said_read is not False and _datasheet_confirms(st, item, row, mpn, built, diode, dk, pdf, shape):
         return None
     head = f"package: only this BOM says which package {mpn} has (its {said}; land built: {src}) and "
     by_hand = "compare the land with the datasheet and release the part yourself"
@@ -1537,6 +1654,38 @@ def package_unconfirmed(st, item, ln, row, kind):
         return head + f"the part search found no listing of this part number: check the number, or {by_hand}"
     return (head + "no part search has confirmed it: add a free DigiKey or Mouser key (docs/part-lookup-keys.md) and "
             f"run again so ecadlib can confirm it, or {by_hand}")
+
+
+def _datasheet_confirms(st, item, row, mpn, built, diode, kind, pdf, shape=None):
+    """True when the text of the part's own datasheet says it comes in the package of the land built (package_text): a KiCad
+    land by its name, size, pitch and pad (package_text.land_shape), a land drawn from the datasheet read as the package that
+    read found (shape: package_text.read_shape, which has no say about a KiCad land). A KiCad land is not asked about on a
+    do-not-populate line (never looked up), a number several makers list (the sheet may be another's) or a part whose listing
+    names a package: that one is not the land's (_search_confirms), so two sources disagree. A land the read built comes from
+    this very sheet. What the PDF said is noted either way; a PDF that cannot be had or read confirms nothing."""
+    from . import ds_route as DR, package_text as PX
+    if not str((st.get("footprint") or {}).get("source") or "").startswith("datasheet:"):
+        shape = None if str(row.get("status") or "").startswith("dnp") or row.get("src_several") or \
+            any(_names_package(row.get(k), diode, kind) for k in ("src_package", "src_package_device", "src_description")) \
+            else PX.land_shape(built)
+    if not shape:
+        return False
+    try:
+        data, link = pdf()
+        if not data:
+            return False
+        folder = str(item.get("folder") or "").replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+        texts, whole = PX.page_texts(data)
+        sheet = PX.Sheet(texts, mpn, diode or folder == "Diodes" or any(o.startswith("D_") for o in shape["own"]))
+        three = diode or kind == "Q" or folder in ("Diodes", "Transistors")
+        ok, why = PX.verdict(sheet, shape, whole, three)
+        if not ok and (facts := DR.ordering_facts(texts, mpn, data)):       # (its table cells: slower, so asked last)
+            ok, why = PX.verdict(sheet, shape, whole, three, facts)
+    except Exception as e:                       # noqa: BLE001 -- no confirmation: the part stays held
+        ok, why, link = False, f"it could not be read ({type(e).__name__})", "the datasheet"
+    st.setdefault("tried", []).append(f"package: {built or shape['name'] or 'the read package'} for {mpn} " +
+                                      ("confirmed" if ok else "not confirmed") + f" by the datasheet's own text: {why}, in {link}")
+    return ok
 
 
 _SAME_OUTLINE = ({"SOT-23-6", "SC-74-6_1.55x2.9mm_P0.95mm"},)   # SC-74 / SOT-457: the SOT-23-6 outline and land
@@ -1987,7 +2136,8 @@ class Run:
         # maker land was confirmed to be that package's): a clash the standard land had still holds the part
         line_clashes(st, item, ln, row, kind)                 # the line's own sources disagree: never the first read's
         try:                                        # Oliver 12-06: a package only the BOM names is held, with the reason
-            doubt = package_unconfirmed(st, item, ln, row, kind)   # (st: a maker land a read confirmed is not asked)
+            doubt = package_unconfirmed(st, item, ln, row, kind,   # (st: a maker land a read confirmed is not asked)
+                                        pdf=lambda: self.package_pdf(item, ln, row, st))
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             doubt = f"check: the package check could not read this line ({type(e).__name__}): check the part by hand"
         if doubt and doubt not in st["verify"]:
@@ -3461,6 +3611,19 @@ class Run:
                 why = why or str(e)
         return None, f"no PDF from its links ({why[:200]})"
 
+    def package_pdf(self, item, ln, row, st):
+        """The PDF package_unconfirmed asks: the very one the land was read from, else this part's (datasheet_pdf)."""
+        mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()
+        url = str(st.get("read_from") or "")
+        if st.get("read_package") and url.startswith(("http://", "https://")):
+            if getattr(self, "_pdfs", None) is None:
+                self._pdfs = D.PdfStore(Path(self._kicad_args[0] or self.out / "cache").parent, self.http, download="auto")
+            try:
+                return self._pdfs.fetch(url, "the datasheet read", part=mpn, handoff=False, mpn=mpn)[0], url
+            except Exception:                      # noqa: BLE001 -- the part's other links
+                pass
+        return self.datasheet_pdf(item, ln, row, st, mpn)
+
     def own_pdf(self, mpn):
         """The part's own file (<MPN>.pdf, datasheet.local_datasheet "exact") in the [datasheet] folder, else in
         datasheet/assistant/pdfs with [datasheet] reader = "assistant" (where its request asks your assistant to save a
@@ -4063,6 +4226,16 @@ class Run:
                            "every pad the same place and size)")
         return {"mode": CC.mode_of(rd.cfg), "status": "agreed", "checks": [rec], "pins": CC.pins_status([rec])}
 
+    @staticmethod
+    def note_read_package(st, spec, url):
+        """The package the land just built from the datasheet read is, and the PDF it was read from, for
+        package_unconfirmed: the read was told the BOM's package, so something else must name it too."""
+        from . import package_text as PX
+        try:
+            st["read_package"], st["read_from"] = PX.read_shape(spec), url
+        except Exception:                             # noqa: BLE001 -- not known: nothing the sheet says confirms it
+            st["read_package"], st["read_from"] = None, url
+
     def put_datasheet(self, st, res, job, fp_name, sym_name, how=""):
         pdf = res["sidecar"].get("pdf") or {}        # the link read (the next one when the API could not fetch the first)
         url, where = pdf.get("url") or job["url"], pdf.get("where") or job["where"]
@@ -4099,6 +4272,7 @@ class Run:
         got = []
         own = self.maker_land(st, res, job, fp_name, url)   # the maker's own land in place of a standard table's
         if own:
+            self.note_read_package(st, res["spec"], url)
             res = dict(res, cross_check=own)
             got.append("footprint")
         fp = st.get("footprint") or {}
@@ -4235,6 +4409,7 @@ class Run:
             h = F.dim((res["spec"] if hs == "datasheet height_max" else sp)["height_max"])[2] if hs else None   # this part's own height first
             need_pins()
             self.put_fp(st, text, fp_name, f"standard:{SP.kicad_ref(pkg)}", None, h, hs or "", sp)
+            self.note_read_package(st, sp, url)
             st["alt_own_land"] = bool(st.get("alternate"))   # from the alternate's own read, not the base part's name
             if rescued and pkg == rescued[0]:         # the DIP rescue (dip_land): the BOM's DIP and the printed body
                 got.append(f"footprint {SP.kicad_ref(pkg)} (KiCad's plain DIP land)")
@@ -4289,6 +4464,7 @@ class Run:
             h = F.dim(res["spec"]["height_max"])[2] if res["spec"].get("height_max") else None
             need_pins()
             self.put_fp(st, text, fp_name, f"datasheet:{url}", None, h, "datasheet height_max", res["spec"])
+            self.note_read_package(st, res["spec"], url)
             st["alt_own_land"] = bool(st.get("alternate"))
             got.append("footprint")
         need_pins()
