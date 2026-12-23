@@ -109,6 +109,14 @@ def test_no_test_ends_early_without_a_word():
     assert not silent, silent
 
 
+def test_a_test_that_asks_for_a_folder_or_a_monkeypatch_says_so():
+    """pytest hands tmp_path and monkeypatch to whoever names them; run_all, which the CI runs, calls a test without @lite with
+    nothing. One lost its @lite when two branches were joined: green here with pytest, red on GitHub (2026-12-23)."""
+    bare = [f"{p.stem}.{f.name}, line {f.lineno}" for p in sorted((ROOT / "tests").glob("test_*.py")) for f in ast.parse(p.read_text(encoding="utf-8")).body
+            if isinstance(f, ast.FunctionDef) and f.name.startswith("test_") and not f.decorator_list and len(f.args.args) > len(f.args.defaults)]
+    assert not bare, bare
+
+
 def _early(body):
     """The `return` statements of these blocks, not of a function or class in them, whose own block asserts nothing."""
     out = []
