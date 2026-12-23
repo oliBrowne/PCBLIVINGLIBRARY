@@ -215,6 +215,9 @@ EXAMPLES = {
     "librarian.other_series_land": "verify: footprint: the land built is L_Sunlord_SWPA4030S, made for the SWPA4030S series, "
                                    "but the part number YNR4030-221M is not of that series: compare with the datasheet land "
                                    "pattern",
+    "librarian.sister_land": "footprint: Package_SO:TSSOP-8_3x3mm_P0.65mm is KiCad's land for PCA9306DP (SOT505-1), but the "
+                             "datasheet lists PCA9306DP1,125 as SOT505-2, another package (page 3 of "
+                             "https://www.nxp.com/docs/en/data-sheet/PCA9306.pdf): use the land of SOT505-2",
     "librarian.symbol_pins": "symbol MCU_ST_STM32G0:STM32G0B1KETxN differs from the maker's pin table (page 52 of "
                              "https://www.st.com/resource/en/datasheet/stm32g0b1ke.pdf): pin 20 is VDD in the symbol and "
                              "VDDIO2 in the datasheet: check the pins against the datasheet",
@@ -492,7 +495,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 52, "datasheet.py": 15,
+    "librarian.py": 53, "datasheet.py": 15,
 }
 
 
