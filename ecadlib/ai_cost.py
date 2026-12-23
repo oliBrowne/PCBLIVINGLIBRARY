@@ -110,10 +110,10 @@ def looks_cost(names, model, rules=None):
 
 
 def looks_text(names, model, rules=None):
-    """One sentence: how many KiCad footprints are compared with the maker's drawing by AI, and what that costs."""
+    """One sentence: how many finished footprints (KiCad's, or a read's that got no answer) are compared with the maker's drawing by AI, and what that costs."""
     from . import datasheet as D, messages as M
     cfg, cost = D.settings(rules), looks_cost(names, model, rules)
-    s = (f"{M.plural(len(names), 'KiCad footprint')} {'is' if len(names) == 1 else 'are'} compared with the maker's drawing by AI "
+    s = (f"{M.plural(len(names), 'finished footprint')} {'is' if len(names) == 1 else 'are'} compared with the maker's drawing by AI "
          f"({cfg.get('cross_check_model') or model or cfg['model']}): ")
     return s + ("ecadlib does not know this model's price." if cost is None else f"about {money(cost[0])}, at most {money(up(cost[1]))}.")
 
@@ -216,7 +216,7 @@ def text(q):
     reads = q["parts"] - looks
     what = f"{M.plural(reads, 'part')} need{'s' if reads == 1 else ''} the datasheet read by AI" if reads else ""
     if looks:
-        what += (" and " if reads else "") + f"{M.plural(looks, 'KiCad footprint')} can be compared with the maker's drawing" + \
+        what += (" and " if reads else "") + f"{M.plural(looks, 'finished footprint')} can be compared with the maker's drawing" + \
             ("" if reads else " by AI")
     what += f" ({_at(q)})"
     if not q["key_set"] and q.get("key_refused"):     # the key is there, the settings file names a server it may not go to

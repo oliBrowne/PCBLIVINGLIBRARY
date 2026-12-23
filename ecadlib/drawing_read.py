@@ -185,7 +185,7 @@ def parse(msg, page_list=()):
 
 def read(reader, job, package=None):
     """The maker's drawings of this job's PDF -> {"status": "read" | "waiting" | "none", "why", "lands", "outlines",
-    "pages", "via" (assistant: your assistant's look, no source independent of its own read)}. job: at least "data" (the PDF) and "part"; "cited_pages" (pages). Raises only when the API gave no answer (retried next run)."""
+    "pages", "owed" (with none: not sent, no key yet or the cost cap used up: to be asked again), "via" (assistant: your assistant's look, no source independent of its own read)}. job: at least "data" (the PDF) and "part"; "cited_pages" (pages). Raises only when the API gave no answer (retried next run)."""
     from . import datasheet as D, pdf_render as PR
     none = lambda why, status="none": {"status": status, "why": why, "lands": [], "outlines": [], "pages": []}
     data, part = job.get("data"), str(job.get("part") or "")
@@ -216,7 +216,7 @@ def read(reader, job, package=None):
     except D.AssistantPending as e:
         return none(str(e), "waiting")
     except Unavailable as e:
-        return none(str(e))
+        return dict(none(str(e)), **({"owed": True} if getattr(e, "later", False) else {}))
     saved = getattr(getattr(reader, "results", None), "get_check", None)
     mine = getattr(reader, "assistant", None) is not None or callable(saved) and (saved(key) or {}).get("via") == "assistant"
     return dict(got, status="read", why="", pages=page_list, **({"via": "assistant"} if mine else {}))

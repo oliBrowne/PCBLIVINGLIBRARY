@@ -168,6 +168,9 @@ pad_drawing_check = "auto"  # "auto" (default) | "off"
 - Pads built from a read need a drawing that is surely this part's. The part is held when a page draws two packages, when
   the drawing does not say whose it is, when the maker's package drawing contradicts the maker's land, or when a printed
   number of the land was too hard to read. It is also held when pads with length and width swapped would fit as well.
+- When the AI service gives no answer (busy, no credit, a refused key) or the cost cap is used up, that says nothing of
+  the part. KiCad's footprint stays as it was, with the warning; pads built from a read stay held. The next run, and the
+  next price shown, offer the look again.
 - The look also says whether every pad in the maker's land is a plain rectangle or circle. If not, or if it cannot tell, the
   land is not taken as proof for the pads built here. The same goes for a built pad that is not plain itself, and for a
   printed radius too large for a rounded corner. A shape the look mistakes for a plain one is not noticed.

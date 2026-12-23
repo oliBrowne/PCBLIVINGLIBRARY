@@ -33,7 +33,7 @@ keeps them too); a re-run skips them unless --refresh (all, or the named parts) 
 PART is recorded in plan.json and survives re-runs, and so does a symbol or footprint chosen with `ecadlib resolve` (held parts: see ecadlib/resolve.py).
 The shared store of checked parts was removed on 2026-12-15: "store" in an order is left out with a note, and a part an
 older ecadlib built from a store record, or released because one agreed with it, is held (ecadlib/legacy_store.py)."""
-import argparse, csv, json, os, re, sys, time, unicodedata
+import argparse, csv, hashlib, json, os, re, sys, time, unicodedata
 from pathlib import Path
 
 import pandas as pd
@@ -2206,28 +2206,53 @@ class Run:
         which ones and what an answer means; drawing_check compares). The drawing is copied from pictures of the
         datasheet by a read told nothing of the footprint, with the datasheet source's reader, cost cap and cache."""
         from . import kicad_land_check as KL, drawing_check as DC
-        st.pop("land_check", None)
-        read, job = KL.from_read(st), self.__dict__.get("_read_job", {}).pop(st.get("name"), None)   # (the read's own PDF)
+        was, job = st.pop("land_check", None) or {}, self.__dict__.get("_read_job", {}).pop(st.get("name"), None)   # (the read's own PDF)
+        if was.get("owed") and was.get("look_job") and was["why"] in st["verify"]:    # held only for want of an answer to this
+            if [v for v in st["verify"] if v != was["why"]]:                          # very question: asked again, unless
+                st["land_check"], st["bom_line"] = was, [ln, row]                     # something else holds the part too
+                return
+            st["verify"], job = [], job or was["look_job"]
+        read = KL.from_read(st)
         if not read and not KL.applies(st) or self.drawing_check_off():
             return
         fp = st["footprint"]
         land = str(fp["source"]).rpartition(":")[2]
         mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()
+        job = self.read_job_pdf(st, item, ln, row, mpn, job or {}) if read else None
         try:
-            v = self.maker_drawings(st, item, ln, row, mpn, land, *([job or {}] if read else []))
+            v = self.maker_drawings(st, item, ln, row, mpn, land, *([job] if read else []))
             if "lands" in v:
+                owed = v.get("owed")
                 v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), v, named=not read)
+                if owed:
+                    v["owed"] = True
         except D.AssistantPending as e:
             v = {"status": "waiting", "why": [str(e)]}
+        except D.APIError as e:                      # busy, no credit, a refused key: says nothing of the part, asked again
+            v = {"status": "none", "why": [f"the AI service gave no answer ({str(e)[:120]})"], "owed": True}
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             v = {"status": "failed", "why": [f"{type(e).__name__}: {str(e)[:120]}"]}
         what, said = KL.judge_read(v, bool(st.get("pads_listed"))) if read else KL.judge(v, land)
         st["land_check"] = {"result": what, "status": v.get("status"), "why": said}
         if v.get("owed"):                            # a price comes first (ai_cost.quote): datasheet.fill_plan asks then
             st["land_check"]["owed"], st["bom_line"] = True, [ln, row]
-        st["tried"].append(f"{'datasheet' if read else 'kicad'}: {said}")
+            if read:                                 # what asks the same question again, but for the PDF's own bytes
+                st["land_check"]["look_job"] = {k: x for k, x in job.items() if k != "data"}
+        line = f"{'datasheet' if read else 'kicad'}: {said}"
+        st["tried"] = [t for t in st["tried"] if t != line] + [line]      # (said once, however often it is asked)
         if what == KL.HELD:
             st["verify"].append(said)
+
+    def read_job_pdf(self, st, item, ln, row, mpn, job):
+        """The job of a read's look at the drawing, with the PDF the read was made from: in hand right after the read, else
+        fetched again, and only the very same file. (Without one the look says that no PDF is here.)"""
+        if job.get("data"):
+            return dict(job, sha256=hashlib.sha256(job["data"]).hexdigest())
+        try:
+            data = self.datasheet_pdf(item, ln, row, st, mpn)[0] if job.get("sha256") else None
+        except Exception:                            # noqa: BLE001 -- not to be had: said by the look
+            data = None
+        return dict(job, data=data) if data and hashlib.sha256(data).hexdigest() == job["sha256"] else job
 
     def drawing_check_off(self):
         return str(D.settings(self.rules).get("pad_drawing_check") or "auto") == "off"

@@ -152,8 +152,8 @@ def test_a_look_at_a_library_part_is_priced_first_and_bought_after_the_yes(tmp_p
     est = D.estimate_plan(tmp_path / "out" / "plan.json", _reader(tmp_path, http, estimate=True))
     q = AC.quote(est, {})
     assert q["looks"] == q["names"] == ["ACM100"] and q["parts"] == 1 and .02 < q["usd"] < .3 and q["usd_max"] < 2, q
-    assert "1 KiCad footprint can be compared with the maker's drawing by AI" in q["text"] and "read" not in q["text"], q["text"]
-    assert "1 KiCad footprint is compared" in D.format_estimate(est) and not asked
+    assert "1 finished footprint can be compared with the maker's drawing by AI" in q["text"] and "read" not in q["text"], q["text"]
+    assert "1 finished footprint is compared" in D.format_estimate(est) and not asked
     assert AC.quote(est, {}, key_set=False) is None                  # no key: nobody is asked for one for a finished part
     it = D.fill_plan(tmp_path / "out" / "plan.json", _reader(tmp_path, http), rules={}, log=RR.QUIET)[0]
     assert asked == ["ACM100"] and "neither the maker's land" in it["librarian"]["land_check"]["why"], it["librarian"]["land_check"]
@@ -175,7 +175,7 @@ def test_a_run_says_what_the_looks_cost_before_the_first_and_looks_when_a_key_ca
     said, order = [], []
     monkeypatch.setattr(L.Run, "kicad_land_drawn", lambda self, st, *a: order.append(list(said)))
     TL.run(tmp_path, http=http, bom=bom, sources=["kicad", "standard", "datasheet"], reader=_reader(tmp_path, http), log=said.append)
-    assert len(order) == 1 and any("1 KiCad footprint is compared" in m and "at most $" in m for m in order[0]), order
+    assert len(order) == 1 and any("1 finished footprint is compared" in m and "at most $" in m for m in order[0]), order
 
 
 @lite
@@ -205,6 +205,69 @@ def test_a_benchmark_run_records_the_look_and_replays_it(tmp_path, monkeypatch):
     assert got["status"] == "none" and "no recorded look" in got["why"], got           # never the pin drawing's answer
     saved = R.EvalReader(tmp_path / "d", tmp_path / "c", key="k", cached_only=True, log=None)
     assert saved.drawings(job, "SOIC")["status"] == "none" and sent == ["pad_drawing"]
+
+
+def _fails(monkeypatch, e, asked):
+    def drawings(self, job, package=None):
+        asked.append((job["part"], bool(job.get("data"))))
+        if isinstance(e, dict):
+            return e
+        raise e
+    monkeypatch.setattr(D.Reader, "drawings", drawings)
+
+
+@lite
+def test_no_answer_from_the_ai_service_says_nothing_of_the_part_and_is_asked_again(tmp_path, monkeypatch):
+    """Busy, no credit, a refused key, the cost cap: a good part was held for good, or never offered again (review 2026-12-23)."""
+    capped = {"status": "none", "why": "not sent: over the cap", "owed": True, "lands": [], "outlines": [], "pages": []}
+    for k, e in (("busy", D.APIError("overloaded_error: Overloaded")), ("cap", capped)):
+        (tmp_path / k).mkdir()
+        _, _, http, bom = _chip(tmp_path / k, monkeypatch, estimate=True)
+        plan, asked = tmp_path / k / "out" / "plan.json", []
+        _fails(monkeypatch, e, asked)
+        it = D.fill_plan(plan, _reader(tmp_path / k, http), rules={}, log=RR.QUIET)[0]
+        check = it["librarian"]["land_check"]
+        assert it["status"] == "ready" and check["owed"] and ("gave no answer" in check["why"] or "over the cap" in check["why"]), it
+        assert AC.quote(D.estimate_plan(plan, _reader(tmp_path / k, http, estimate=True)), {})["looks"] == ["ACM100"]
+        again = lambda: TL.run(tmp_path / k, http=http, bom=bom, sources=["kicad", "standard", "datasheet"], reader=_reader(tmp_path / k, http))
+        items, _ = again()
+        items, _ = again()
+        assert len(asked) == 3 and items["ACM100"]["status"] == "ready", (k, asked)
+        tried = items["ACM100"]["librarian"]["tried"]
+        assert len(tried) == len(set(tried)), tried
+
+
+@lite
+def test_a_read_whose_look_got_no_answer_is_held_and_asked_again_with_the_same_pdf(tmp_path, monkeypatch):
+    from ecadlib import drawing_check as DC
+    r = L.Run(tmp_path, None, None, [], ["datasheet"], "k", rules={}, reader=_reader(tmp_path, None))
+    (tmp_path / "f.kicad_mod").write_text("(footprint x)", encoding="utf-8")
+    item = {"name": "X1", "parameters": [{"name": "Manufacturer Part Number", "value": "X1"}]}
+    st = {"name": "X1", "symbol": {"source": "datasheet:X1"}, "footprint": {"source": "datasheet:X1", "kicad_mod": "f.kicad_mod"},
+          "verify": [], "tried": [], "review": []}
+    asked, there = [], [(b"%PDF 1", "u")]
+    monkeypatch.setattr(L.Run, "datasheet_pdf", lambda self, *a: there[0])
+    monkeypatch.setattr(DC, "pads_of", lambda text: [])
+    r._read_job = {"X1": {"data": b"%PDF 1", "part": "X1", "name": "X1", "package": "QFN", "cited_pages": [3]}}
+    _fails(monkeypatch, D.APIError("Overloaded"), asked)
+    r.kicad_land_drawn(st, item, {}, {})
+    assert st["verify"] == [st["land_check"]["why"]] and "gave no answer" in st["verify"][0] and st["land_check"]["owed"], st
+    assert "data" not in st["land_check"]["look_job"] and json.dumps(st)             # kept in the state file, without the PDF
+    r.kicad_land_drawn(st, item, {}, {})                                             # asked again, held once
+    assert len(st["verify"]) == 1 and asked == [("X1", True)] * 2, (st, asked)
+    st["verify"].append("package: only this BOM says")                               # another hold: not asked, nothing lost
+    st.pop("bom_line")
+    r.kicad_land_drawn(st, item, {}, {})
+    assert len(asked) == 2 and len(st["verify"]) == 2 and st["land_check"]["owed"] and st["bom_line"]
+    st["verify"].pop()
+    there[0] = (b"%PDF another", "u")                                                # not the file the read was made from
+    r.kicad_land_drawn(st, item, {}, {})
+    assert asked[-1] == ("X1", False) and st["land_check"]["owed"] and len(st["verify"]) == 1
+    there[0] = (b"%PDF 1", "u")
+    _fails(monkeypatch, {"status": "read", "why": "", "lands": [], "outlines": [], "pages": [3]}, asked)
+    monkeypatch.setattr(DC, "verdict", lambda *a, **k: {"status": "maker", "own": True})
+    r.kicad_land_drawn(st, item, {}, {})
+    assert not st["verify"] and st["land_check"]["result"] == KL.FITS and "owed" not in st["land_check"], st
 
 
 if __name__ == "__main__":

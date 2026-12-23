@@ -7737,14 +7737,14 @@ class Reader:
                                    "at": datetime.datetime.now().isoformat(timespec="seconds")})
             return msg
         if self.estimate_only or not self.key:
-            raise CC.Unavailable(f"no answer: no key for the {what}")
+            raise CC.Unavailable(f"no answer: no key for the {what}", later=True)
         try:
             self._guard_cost([{"key": key, "name": job.get("name") or job["part"], "model": model, "body": body, "sync": True,
                                "url": job.get("url", ""), "prov": {"pages": pages_sent, "sent_as": "base64"}}])
         except APIError:
             raise
         except DatasheetError as e:
-            raise CC.Unavailable(f"not sent: {e}")
+            raise CC.Unavailable(f"not sent: {e}", later=True)
         inf = self.info(model)
         p = inf["plan"]
         if p["guided"]:                               # its rails turn the PDF into text or add the main read's worked
