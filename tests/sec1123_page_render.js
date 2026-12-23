@@ -74,7 +74,6 @@ const RENDER = {
   doctor: async d => { API["/api/doctor"] = d; await fire("#doctorbtn"); },
   dblib: async d => { API["/api/export/dblib"] = d; await fire("#dblib"); },
   kicad: d => { $el("#x2").innerHTML = kicadOut(d); },
-  models: async d => { API["/api/altium/models"] = d; await fire("#models"); },
   plan: async d => { API["/api/altium365/plan"] = d; await fire("#plan"); },
   workspaces: async d => { info.altium365.token = true; API["/api/altium365/workspaces"] = d; await fire("#plan"); info.altium365.token = false; },
   push: async d => { API["/api/altium365/push"] = d; planned = planned || { ready: 1 }; await fire("#dry"); await fire("#push"); },

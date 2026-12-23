@@ -453,19 +453,16 @@ def _spacing(row, ax, dims, width):
 
 
 def _slid(rows, ax, width):
-    """Do two opposite rows stand slid along each other? `_spacing` puts each row about its own middle, so it can't see it. Either
-    their middles are the same, or the shorter row has pins left out at an end: its pads stand opposite places of the other's.
-    Not on a row of three or fewer: a SOT-23's one lead opposite a corner is a wrong land. (Not seen: which end lacks the pin.)"""
+    """Do two opposite rows stand slid along each other? `_spacing` puts each row about its own middle, so it can't see it. Rows
+    with one middle don't. A row with a pin left out at one end has another: no printed number says which end, so it is not
+    proved here (the maker's own land can)."""
     short, long_ = sorted((sorted(p["c"][ax] for p in r) for r in rows), key=len)
     room = max(min(p["s"][ax] for r in rows for p in r) / 2 + SIDE - (width[1] / 2 if width else 0), .02)
-    step = min((b - a for a, b in zip(long_, long_[1:])), default=0)
-    places = len(short) < len(long_) > 3 and short[0] > long_[0] - 2 * room and short[-1] < long_[-1] + 2 * room and all(
-        abs((x - long_[0]) / step - round((x - long_[0]) / step)) * step <= 2 * room for x in short)
-    middle = abs(short[0] + short[-1] - long_[0] - long_[-1]) / 4 <= room    # (half the slide: the part settles between)
-    gap = min((b - a for a, b in zip(short, short[1:])), default=0)
-    if middle and gap and abs(gap - step) <= SAME and round((long_[-1] - long_[0] - short[-1] + short[0]) / step) % 2:
-        middle = False                                # 3 pads midway between 4 of the same pitch: a row one pin short, slid
-    return not (middle or places)
+    if abs(short[0] + short[-1] - long_[0] - long_[-1]) / 4 > room:      # (half the slide: the part settles between)
+        return True
+    step, gap = (min((b - a for a, b in zip(r, r[1:])), default=0) for r in (long_, short))
+    # 3 pads midway between 4 of the same pitch: a row one pin short, slid
+    return bool(gap) and abs(gap - step) <= SAME and round((long_[-1] - long_[0] - short[-1] + short[0]) / step) % 2 == 1
 
 
 def _leads(pads, dims, turned):
@@ -516,7 +513,7 @@ def _leads(pads, dims, turned):
         for p in row:
             by.setdefault(p["c"][ax] > 0, []).append(p)
         if _slid(list(by.values()), 1 - ax, width):
-            open_.append("the two rows of pads stand slid along each other, which no printed number says")
+            open_.append("how the two rows of leads stand along each other")
         for r in by.values():
             if len(r) == 2 and _range(dims, "lead_span", drawn(1 - ax)) and sum(p["c"][1 - ax] for p in r) < SAME:
                 continue                              # a crystal's four corners: the other span places them

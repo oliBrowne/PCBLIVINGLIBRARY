@@ -51,9 +51,9 @@ def test_two_rows_slid_along_each_other_are_not_proved_by_the_leads():
     assert ok(soic()) == ok(moved(soic(), .05, -.05)) == "agrees"
     for s in (.5, .635, .75, 1.0, 1.27):
         assert ok(moved(soic(), s / 2, -s / 2)) == ok(moved(soic(), s)) == ok(turn(moved(soic(), 0, s), 1)) == "unproven", s
-    for gone in range(8):                                # a pin left out anywhere: its row ends early, or has a gap
+    for gone in range(8):                                # a pin left out: a gap, or at an end no printed number says which end
         seven = [p for i, p in enumerate(soic()) if i != gone]
-        assert ok(seven) == "agrees", gone
+        assert ok(seven) == ("unproven" if gone in (0, 3, 4, 7) else "agrees"), gone
         assert ok(moved(seven, .5)) == "unproven", gone
     sot = lambda right: [pad(-1.14, y, 1.3, .6) for y in (-.95, 0, .95)] + [pad(1.14, y, 1.3, .6) for y in right]
     small = lambda pads: DC.check_leads(pads, {"unit": "mm", "pads_drawn": len(pads), "dims": [

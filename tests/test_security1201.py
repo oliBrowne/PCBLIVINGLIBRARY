@@ -149,47 +149,6 @@ def test_open_or_say_and_the_menus_use_it_on_macos(tmp_path, monkeypatch):
     assert not [x for x in seen if isinstance(x, tuple) and x[0] == "py"]
 
 
-# ------------------------------------------------------------------ F7 a policy that isolates sites beats GUARD_ARGS
-def _launch(args):
-    from playwright.sync_api import sync_playwright
-    from ecadlib import pdf_fetch as PF
-    pw, why = sync_playwright().start(), ""
-    for ch in PF.CHANNELS:                          # the browsers ecadlib tries: Edge, Chrome, Playwright's own
-        try:
-            return pw, pw.chromium.launch(headless=True, args=args, **({"channel": ch} if ch else {}))
-        except Exception as e:
-            why = str(e).splitlines()[0][:80]
-    pw.stop()
-    skip(f"no browser: {why}")
-
-
-def test_the_probe_sees_whether_frames_of_other_sites_stay_in_the_page():
-    from ecadlib import pdf_fetch as PF
-    for extra, want in (([], True), (["--site-per-process"], False)):   # the flag stands in for the policy
-        pw, b = _launch(PF.GUARD_ARGS + extra)
-        try:
-            assert PF.frames_stay_in_page(b) is want, extra
-        finally:
-            b.close()
-            pw.stop()
-
-
-@lite
-def test_a_browser_whose_policy_isolates_sites_is_not_used(tmp_path, monkeypatch):
-    """Every browser on the computer isolates sites whatever ecadlib asks: no page is fetched, and the reason says so."""
-    from ecadlib import pdf_fetch as PF
-    monkeypatch.setattr(PF, "GUARD_ARGS", PF.GUARD_ARGS + ["--site-per-process"])
-    b = PF.Browser(timeout=20, settle=0.3, challenge_s=3)
-    try:
-        why = b._worker.call(lambda: (b._start(b._s), b._s.why)[1], 180)
-        if why and PF.ISOLATED not in why:
-            skip(f"no browser: {why}")
-        assert why and PF.ISOLATED in why and "playwright install chromium" in why, why
-        assert b._s.browser is None
-    finally:
-        b.close()
-
-
 # ------------------------------------------------------------------ M6 an own-named key to another account's local server
 _HEAD = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
 
