@@ -9,7 +9,7 @@ OPUS, SONNET = "claude-opus-5-5", "claude-sonnet-5-6"
 
 
 def rules(**kw):
-    return {"datasheet": dict({"cross_check": "off", "second_model": SONNET}, **kw)}
+    return {"datasheet": dict({"cross_check": "off", "second_model": OPUS}, **kw)}
 
 
 PAGE = "Package outline dimensions D E 2.9 3.0 3.1  e 0.5  L 0.3 0.4 0.5  b 0.18 0.25 0.3  D2 1.68"        # the text the fake PDF gives: every number TC.first() reads
@@ -17,7 +17,7 @@ PAGE = "Package outline dimensions D E 2.9 3.0 3.1  e 0.5  L 0.3 0.4 0.5  b 0.18
 
 def opinion(second, d, rule=None, served=None, times=1):
     def by(kind, model, body):
-        return TC.first() if model == OPUS else second
+        return TC.first() if model == SONNET else second
     api = TC.API(by)
     with TB.patched(api):
         rd = TC.reader(d, rule or rules())
@@ -40,8 +40,8 @@ def said(rd, job, res):
 def test_the_other_model_reads_the_same_pages_whole_once():
     with tempfile.TemporaryDirectory() as d:
         v, api, rd = opinion(TC.first(), d, times=2)
-        assert v["status"] == "agreed" and v["model"] == SONNET, v
-        assert api.sent == [("read", OPUS), ("read", SONNET)]          # the second time from the cache
+        assert v["status"] == "agreed" and v["model"] == OPUS, v
+        assert api.sent == [("read", SONNET), ("read", OPUS)]          # the second time from the cache
         a, b = (c[3]["messages"][0]["content"][0]["source"]["data"] for c in api.calls[-2:])
         assert a == b
         assert rd.committed_usd > 0
@@ -69,7 +69,7 @@ def test_a_refusal_or_no_other_model_is_no_proof():
     with tempfile.TemporaryDirectory() as d:
         assert opinion("refusal", d)[0]["status"] == "unchecked"
     with tempfile.TemporaryDirectory() as d:
-        v, api, _ = opinion(TC.first(), d, rules(second_model=OPUS))
+        v, api, _ = opinion(TC.first(), d, rules(second_model=SONNET))
         assert v["status"] == "unchecked" and len(api.sent) == 1, v
     with tempfile.TemporaryDirectory() as d:
         v, api, _ = opinion(TC.first(), d, rules(second_model=""))

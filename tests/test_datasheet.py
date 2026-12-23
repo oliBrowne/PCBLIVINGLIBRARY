@@ -61,7 +61,7 @@ def _complete(ext):
 _complete(GOOD); _complete(INCH)
 
 
-def message(ext, stop="end_turn", model="claude-opus-5-5"):
+def message(ext, stop="end_turn", model=D.MODEL):
     return {"id": "msg_01XyZtest", "type": "message", "role": "assistant", "model": model,
             "content": [{"type": "thinking", "thinking": "", "signature": "EqQBCkYIBxgCKkA="},
                         {"type": "text", "text": json.dumps(ext)}],
@@ -101,7 +101,7 @@ def test_request_shape_base64():
     assert c["headers"]["x-api-key"] == "sk-test" and c["headers"]["anthropic-version"] == "2023-06-01"
     assert c["headers"]["anthropic-beta"] == D.FALLBACK_BETA and c["body"]["fallbacks"] == "default"
     b = c["body"]
-    assert b["model"] == "claude-opus-5-5" and b["max_tokens"] == 16000 and "thinking" not in b
+    assert b["model"] == "claude-sonnet-5-6" and b["max_tokens"] == 16000 and "thinking" not in b
     doc, txt = b["messages"][0]["content"]
     assert doc["type"] == "document" and doc["source"]["type"] == "base64" and doc["source"]["media_type"] == "application/pdf"
     assert base64.b64decode(doc["source"]["data"]) == PDF and doc["cache_control"] == {"type": "ephemeral"}

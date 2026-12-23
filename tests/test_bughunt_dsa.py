@@ -217,11 +217,11 @@ def test_ds9_cross_check_in_batch_run_held_at_sync_price(monkeypatch):
         rd.flush()
     from ecadlib import crosscheck as CC
     tin = 20000 + len(json.dumps(D.output_schema())) // 4
-    sync = D.worst_usd("claude-opus-5-5", tin, CC.CHECK_MAX_TOKENS, D.CACHE_WRITE, 1.0, fallback=True)
+    sync = D.worst_usd("claude-sonnet-5-6", tin, CC.CHECK_MAX_TOKENS, D.CACHE_WRITE, 1.0, fallback=True)
     check = [h for mt, h in holds if mt == CC.CHECK_MAX_TOKENS]
     assert check and abs(check[0] - sync) < 1e-6, (holds, sync)
     from ecadlib import ai_cost as AC
-    _, worst = AC._check_cost([{"model": "claude-opus-5-5", "input_tokens": tin}], D.settings(), batch=True)
+    _, worst = AC._check_cost([{"model": "claude-sonnet-5-6", "input_tokens": tin}], D.settings(), batch=True)
     assert abs(worst - sync) < 1e-6, (worst, sync)
 
 

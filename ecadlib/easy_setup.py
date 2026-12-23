@@ -35,8 +35,8 @@ RESTART = None          # set by the desktop app (ecadlib.launcher): fn(new work
 # (id, label, ecadlib.toml provider, key variable, models (first = default), where to get a key, note)
 PROVIDERS = [
     ("anthropic", "Claude (Anthropic)", "anthropic", "ANTHROPIC_API_KEY",
-     [("claude-opus-5-5", "the default"), ("claude-sonnet-5-6", "half the price"), ("claude-haiku-5-5", "cheapest"),
-      ("claude-opus-5-6", "the newest Opus, same price, not measured yet")],
+     [("claude-sonnet-5-6", "the default"), ("claude-opus-5-5", "twice the price, about as accurate in our tests"),
+      ("claude-haiku-5-5", "cheapest"), ("claude-opus-5-6", "the newest Opus, twice the price, not measured yet")],
      "https://console.anthropic.com/settings/keys", "Reads datasheet PDFs directly. The default and the best tested."),
     ("openai", "OpenAI", "openai", "OPENAI_API_KEY",
      [("gpt-6.2-sol", "balanced"), ("gpt-6.3-astra", "strongest, four times the price"), ("gpt-6-luna", "cheapest")],

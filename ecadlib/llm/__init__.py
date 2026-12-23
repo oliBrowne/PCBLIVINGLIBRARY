@@ -10,12 +10,12 @@ Three providers:
                      the key; a local server needs no key. ecadlib.llm.openai_compat translates our Messages-shaped
                      requests and answers, so everything after the call (checks, cache, cost ledger) is shared.
 
-Settings (ecadlib.toml), all optional - with no [ai] table everything is exactly as before (Claude Opus 5.5):
+Settings (ecadlib.toml), all optional - with no [ai] table everything is read by Claude Sonnet 5.6:
 
     [ai]
     provider = "anthropic"        # anthropic | bedrock | openai-compatible | a preset: openai, openrouter, gemini, ollama,
                                   #   lmstudio, vllm, llamacpp (preset = openai-compatible + its usual base_url / key var)
-    model = ""                    # "" = [datasheet] model (claude-opus-5-5)
+    model = ""                    # "" = [datasheet] model (claude-sonnet-5-6)
     base_url = ""                 # openai-compatible only; "" = the preset's
     api_key_env = ""              # NAME of the env var with the key ("" = the preset's; none for local servers)
     assist = "auto"               # guide rails: auto (by the model's tier) | off | full   (ecadlib.llm.rails)
@@ -47,7 +47,7 @@ PRESETS = {"openai": ("https://api.openai.com/v1", "OPENAI_API_KEY"),
            "vllm": ("http://localhost:8000/v1", ""),
            "llamacpp": ("http://localhost:8080/v1", "")}
 ASSIST = ("auto", "off", "full")
-ANTHROPIC_MODEL = "claude-opus-5-5"
+ANTHROPIC_MODEL = "claude-sonnet-5-6"                   # = datasheet.MODEL
 ANTHROPIC_KEY = "ANTHROPIC_API_KEY"
 DEFAULTS = {"provider": "anthropic", "model": "", "base_url": "", "api_key_env": "", "assist": "auto",
             "feedback_retry": True, "detect": True, "profiles": {}, "endpoints": {}, "temperature": "auto",
@@ -223,8 +223,13 @@ def endpoint(rules=None, section="datasheet", model=None):
         mref = model
     if not mref:
         sm = sec.get("model") or ""
-        if section in ("datasheet", "proof") and sm == ANTHROPIC_MODEL and (ai["model"] or provider != "anthropic"):
-            sm = ""                                       # [datasheet] model at its default: [ai] model decides
+        from ..datasheet import EARLIER_MODELS
+        # [datasheet] model at its default, or at the default of an earlier ecadlib (settings files name it): [ai] model
+        # decides. The new default written in the file by the person is their choice, as it was before it was the default
+        named = isinstance(rules, dict) and "datasheet.model" in (rules.get("_set") or ())
+        if section in ("datasheet", "proof") and (ai["model"] or provider != "anthropic") and \
+                (sm in EARLIER_MODELS or sm == ANTHROPIC_MODEL and not named):
+            sm = ""
         mref = sm or ai["model"] or (ANTHROPIC_MODEL if provider == "anthropic" else "")
     if not mref:
         raise AIConfigError(f"no model set for provider {preset or provider}: set [ai] model (e.g. \"qwen2.5:7b\" for "

@@ -158,7 +158,7 @@ cross_check_model = ""      # "" = the model that made the first read
 
 ```toml
 [datasheet]
-second_model = "claude-sonnet-5-6"   # "" (default) = no second model
+second_model = "claude-opus-5-5"     # "" (default) = no second model; another model than the first read's
 second_release = "show"              # "show" (default) | "release"
 ```
 
