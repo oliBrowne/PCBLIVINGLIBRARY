@@ -2948,12 +2948,7 @@ _ONE_OF = tuple(tuple((w, re.compile(rf"(?i)(?<![A-Za-z])(?:{rx})(?![A-Za-z])"))
     [("bipolar", "NPN|PNP|BJT"), ("field-effect", r"[NP]?[- ]?mos(?:fets?)?|[NP][- ]?ch(?:an(?:n?els?)?)?|j?fets?")],
     [("unidirectional", r"uni-?dir(?:ectional)?"), ("bidirectional", r"bi-?dir(?:ectional)?")],
     [(f"common {w}", rf"common[- ]?{w}s?") for w in ("anode", "cathode")],
-    [(f"normally {w}", rf"normally[- ]?{w}") for w in ("open", "closed")],
-    # what kind of part it is ('Diodes' is a maker, 'buck low side' a use)
-    [("op amp", r"op[- ]?amps?|operational[- ]amplifiers?|amplifier_operational"), ("comparator", "comparators?"),
-     ("regulator", r"regulators?|LDOs?|low[- ]drop-?out|DC[ /-]*DC|(?:buck|boost|step[- ]?(?:down|up))[- ]converters?"),
-     ("microcontroller", r"micro-?(?:controllers?|processors?)|MCUs?"), ("transistor", r"transistors?|mosfets?|BJTs?|fets?|IGBTs?"),
-     ("diode", r"diode|rectifiers?|zeners?|schottky|TVS"), ("optocoupler", r"opto-?(?:couplers?|isolators?)|photo-?couplers?")]))
+    [(f"normally {w}", rf"normally[- ]?{w}") for w in ("open", "closed")]))
 _LED_COLOUR = re.compile(r"(?i)(?<![A-Za-z])(?<!rohs )(?<!rohs/)(?<!free )(red|green|blue|white|yellow|amber|orange|infrared|IR)(?![A-Za-z])"
                          r"(?! (?:compound|product|partner|package))")
 _VOLT = re.compile(r"(?<![A-Za-z0-9.,])(\d+(?:[.,]\d+)?) ?[Vv](?:(\d{1,2})(?!\d))?")
@@ -3043,8 +3038,8 @@ def other_part_clash(st, ln):
 
 def words_clash(st, item, ln, row):
     """'part kind: ...' when the BOM line and the part its number names say opposite things: a PNP beside an MMBT3904, a
-    P-channel beside an AO3400A, an op amp beside an LM393, a GREEN beside a red LED, a Value of 3V3 beside a 1.8 V regulator
-    (second reader, 2026-12-22). What the part is: the part search's text, the text of the line's own LCSC number, the KiCad symbol of
+    P-channel beside an AO3400A, a GREEN beside a red LED, a Value of 3V3 beside a 1.8 V regulator (second reader,
+    2026-12-22). What the part is: the part search's text, the text of the line's own LCSC number, the KiCad symbol of
     this very number. A cell or a text that names both of a pair settles nothing. The symbol the line names (Q_NPN_BEC) is read
     for the transistor's polarity only: it is often one drawn for another part of the same pins."""
     value, cells = str(ln.get("value") or "").strip(), [str(ln.get(k) or "") for k in ("value", "description")]
@@ -3058,7 +3053,7 @@ def words_clash(st, item, ln, row):
               if str(src).startswith("KiCad symbol ")]
     for where, text in ((w, str(t)) for w, t in texts if t):
         for said, group in ((c, g) for own, gs in ((cells, _ONE_OF), (drawn, _ONE_OF[:2])) for c in own for g in gs):
-            a, b = ([w for w, rx in group if rx.search(t)] for t in (said, f"{where} {text}"))      # (KiCad's library: Comparator:LM393)
+            a, b = ([w for w, rx in group if rx.search(t)] for t in (said, text))
             if len(a) == len(b) == 1 and a != b:
                 return f"part kind: the BOM line says {a[0]} but the {where} {text[:60]!r} says {b[0]}: check the part number"
         for said in cells if LISTED_KIND["LED"].search(text) else ():

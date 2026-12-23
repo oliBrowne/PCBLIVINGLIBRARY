@@ -177,10 +177,10 @@ _NUMERAL = re.compile(rf"(?i)(?<!spi[/ ])\b({'|'.join(_NUMERALS)})\b(?![ -]?(?:s
 _TELLING = {word: re.compile(rf"(?i)(?<![a-z])(?:{form})(?![a-z])") for word, form in (
     ("NPN", "npn"), ("PNP", "pnp"), ("N-channel", r"n[ -]?(?:ch(?:an(?:nel)?)?|mos(?:fet)?|fet)"), ("P-channel", r"p[ -]?(?:ch(?:an(?:nel)?)?|mos(?:fet)?|fet)"),
     ("adjustable", "adj(?:ustable)?|variable"), ("negative", r"neg(?:ative)?(?![ -](?:edge|and|nand|or|nor|logic))"), ("common anode", r"common[ -]anode"),
-    ("common cathode", r"common[ -]cathode"), ("bidirectional", r"bi-?dir(?:ectional)?"), ("array", "arrays?"), ("bridge", r"bridge(?= rect)|(?:rectifier|diode) bridge"),
+    ("common cathode", r"common[ -]cathode"), ("bidirectional", r"bi-?dir(?:ectional)?"), ("array", "arrays?"), ("bridge", r"bridge(?= rect|$)|rectifier bridge|diode bridge"),
     ("open drain", r"open[ -](?:drain|collector)"), ("Schmitt", "schmitt"), ("inverting", r"(?<!non)(?<!non[ -])invert(?:er|ing)"), ("Zener", "zener"),
-    ("Schottky", "schottky"), ("Darlington", "darlington"), ("TVS", "tvs"), ("JFET", "jfet"), ("IGBT", "igbt"), ("flash", "flash"),
-    ("EEPROM", "eeprom"), ("RAM", "(?:s|d|f|sd|ps|nv)?ram"))}
+    ("Schottky", "schottky"), ("Darlington", "darlington"), ("TVS", "tvs"), ("JFET", "jfet"), ("IGBT", "igbt"), ("comparator", "comparator"),
+    ("flash", "flash"), ("EEPROM", "eeprom"), ("RAM", "(?:s|d|f|sd|ps|nv)?ram"))}
 
 
 def _figures(text):
