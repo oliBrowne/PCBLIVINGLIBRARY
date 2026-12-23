@@ -2903,6 +2903,8 @@ def _lead_vs_pitch(spec):
     if not b or b[2] <= 0:
         return []
     lo, hi = min(LEAD_SHARE[0] * e, LEAD_MM[0]), min(LEAD_SHARE[1] * e, LEAD_MM[1])
+    if t == "qfn" and 1.05 <= e <= 1.15 and not spec.get("exposed_pad"):   # a castellated LCC module (TESEO-LIV3R: 1.1 mm
+        hi = LEAD_SHARE[1] * e        # pitch, 0.8 mm castellations): the 0.75 mm cap is for fine-pitch leads (a 1.27 mm WSON keeps it)
     if b[2] < lo - 1e-6:
         return [f"terminal_width max {b[2]:g} mm on a {e:g} mm pitch: the leads of such a row are at least {lo:.2f} mm "
                 "wide, so this is implausible (the width read half, another dimension's row, or a unit? check "

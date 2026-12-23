@@ -579,6 +579,11 @@ a minor release may change command-line options and file formats.
   drawing then decides, as for any part whose text does not settle it.
 - The pinout drawing check no longer reports a difference between two names that are printed letter for letter the same
   (BCV61), and knows that SOT457 and SC-74 are one package.
+- The pinout drawing check knows KiCad's DIG_0 as the drawing's "DIG 0" and KiCad's VS+ as a line driver's V+
+  (MAX3232), reads "SOIC 208-mil" as a width and not 208 leads (Winbond, ISSI flash), reads DFN2626-10 as a DFN with 10
+  leads, and no longer takes the second read's remark that another drawing on the page is another package for a doubt.
+- A metal tab's row stands for the tab's number only when no line gives a lead that number: "P5 KS", "05 KS" and
+  "5 ks Kelvin source" now count as such a line too.
 - A figure caption that runs over several lines and names two devices ("SN54AHCT125 J or W Package, SN74AHCT125 D ...")
   no longer holds the second one as another device's drawing. Nor does the caption of a neighbouring drawing with
   another number of leads ("32 TQFP" beside ATMEGA328P-PU's 28).
@@ -610,8 +615,18 @@ a minor release may change command-line options and file formats.
   first member's own sheet, which held the ATtiny1616 and ATtiny1617.
 - Two agreeing reads no longer release a footprint when the BOM, the part search or the maker's ordering code names
   another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
+- A library built before chokes and arrays had their own symbol file: such a released part keeps the shared one and its
+  name, unless another part uses the same file. Those are built again, and a released one changes only once you approve it.
+  A choke with no Value shows its part number on the schematic.
+- "T-1 3/4 T/H" in an LED's description is a lamp size, not four terminals.
 - A part built while the API failed on its second read is asked again on the next runs (five at most, then with
   `--refresh`). It counted as finished before and waited for a person for good.
+- A KiCad connector whose contacts are named, not numbered (a 3.5 mm jack's T, TN, S; a 6-pin USB-C's A5, A9, A12, B5,
+  B9, B12) is no longer held for "no pad numbered 1" when its symbol's pins are the same names, pad for pad; a datasheet
+  read of the 6-pin USB-C power receptacle (A5, A9, A12, B5, B9, B12) likewise. A jack with no symbol, a numbered
+  part missing its pad 1 and a bump grid without A1 still hold.
+- A castellated module on a 1.1 mm pitch (LCC-18, no exposed pad) may have 0.8 mm terminals: the 0.75 mm cap on a lead's
+  width is for fine pitches and keeps its place on a 1.27 mm WSON.
 - A through-hole part whose drawing prints the hole and no pad size (terminal blocks, board-mount headers, test points)
   is now built and can be released without a person: the maker's hole is kept, 0.5 mm of copper goes round it (less, never
   under 0.3 mm, where pins stand close), and a note says so. It needs a second read that agrees on the place and size of
