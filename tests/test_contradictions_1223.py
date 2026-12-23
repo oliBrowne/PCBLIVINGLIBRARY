@@ -229,3 +229,36 @@ def test_a_package_named_without_its_pin_count():
     from ecadlib import librarian as L
     assert L._bare_families("TSSOP") == {"TSSOP", "MSOP"} and L._bare_families("16-pin SOIC") == {"SO"} and "QSOP" in L._bare_families("Dual sensor interface, 16-Pin SOP")
     assert not any(L._bare_families(t) for t in ("TSSOP-8", "8-SOIC", "so the driver stays off", "https://example.com/USON", "SOT-23", "DIPLEXER"))
+
+
+# ------------------------------------------------------------------ the part search's own size
+def test_the_body_size_a_part_search_lists_is_compared():
+    """Two reads of a sister part's 3x3 mm drawing agreed, the listing for this very number said '16-QFN (4x4)', and the part went out."""
+    from ecadlib import librarian as L
+    item = {"name": "P", "folder": "Components/ICs", "parameters": [{"name": "Manufacturer Part Number", "value": "TPX400ARTE"}]}
+    read = {"name": "QFN-16_3x3mm", "type": "qfn", "pins": 16, "pitch": 0.5, "body": [3.0, 3.0], "pad": True}
+    lands = ({"source": "datasheet:https://maker.example/a.pdf", "read": read}, {"source": "kicad:Package_DFN_QFN:QFN-16-1EP_3x3mm_P0.5mm_EP1.7x1.7mm"})
+    for land in lands:
+        said = lambda device, **row: L.package_clash({"footprint": land}, item, {"designator": "U1", "mpn": "TPX400ARTE"},
+                                                     {"src_package": "16-VFQFN Exposed Pad", "src_package_device": device, **row}, None) or ""
+        assert "4x4 mm" in said("16-QFN (4x4)"), land
+        for device in ("16-QFN (3x3)", "16-VQFN", ""):
+            assert not said(device), (land, device)
+        assert not said("16-QFN (4x4)", src_several=True)                                  # (one of many listings: not this part's)
+
+
+# ------------------------------------------------------------------ the maker's cell, with no part search
+def test_a_number_that_only_another_maker_has():
+    """TI beside an STM32F103C8T6 went out with Texas Instruments as its maker when no part search was there to ask."""
+    from ecadlib import librarian as L
+    for maker, number, own in (("TI", "STM32F103C8T6", "STMicroelectronics"), ("ST", "TPS62130RGTR", "Texas Instruments"), ("Yageo", "ATMEGA328P-AU", "Microchip"),
+                               ("Nexperia", "STM32F103C8T6", "STMicroelectronics"), ("NXP", "PIC16F877A-I/P", "Microchip")):
+        held = L.maker_clash({"manufacturer": maker, "mpn": number}, {}) or ""
+        assert f"the BOM names {maker} but" in held and f"those of {own} do" in held, (maker, number, held)
+    right = """ST STM32F103C8T6|Atmel ATMEGA328P-AU|Linear Technology LTC3780EG|Micrel KSZ8081RNACA|Freescale MK20DX256VLH7|NXP PESD5V0S1BA,115|Fairchild FUSB302BMPX|International Rectifier IRLML6402TRPBF
+        Cypress CY7C68013A-56LTXC|Xilinx XC7A35T-1CPG236C|Dialog SLG46826V|InvenSense MPU-6050|Texas Instruments LT1054CDR|Intersil AD7520JN|onsemi ADP3120AJRZ|Kingbright AP2012SGC|KOA Speer LPC4045ATTE100M
+        Murata NCP15XH103F03RC|Yageo CC0603KRX7R9BB104|Yageo RT0603BRD0710KL|Infineon SGP30N60|UMW TPS54331DR|TECH PUBLIC PESD5V0S1BA|LCSC STM32F103C8T6|BCD AP2112K-1.8TRG1"""
+    for line in right.replace("\n", "|").split("|"):
+        maker, _, number = line.strip().rpartition(" ")
+        assert L.maker_clash({"manufacturer": maker, "mpn": number}, {}) is None, line             # (bought makers, copies, a shop's name, numbers that look alike)
+    assert L.maker_clash({"manufacturer": "Texas Instruments", "mpn": "STM32F103C8T6"}, {"src_makers": "Texas Instruments"}) is None     # a part search that knows it decides

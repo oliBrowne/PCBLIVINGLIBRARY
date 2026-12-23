@@ -1834,7 +1834,7 @@ def _package_words(item, ln, row, pins):
     from . import stdparts as SP, mpn_decode as MD
     from .bom_triage import package_cells
     texts = [("BOM footprint", ln.get("footprint")), ("BOM description", ln.get("description")),
-             ("BOM value", ln.get("value")), ("part search package", _listed_case(row)),
+             ("BOM value", ln.get("value")), ("part search package", _listed_case(row)), ("part search package", _listed_size(row)),
              (_lcsc_words(ln), row.get("src_lcsc")), ("part search description", row.get("src_description"))]
     texts += [(f"BOM column {h!r}", c) for h, c in package_cells(ln)]
     texts = [(w, str(t).strip()[:4000]) for w, t in texts if str(t or "").strip()]   # (as long as a BOM description may be)
@@ -2385,6 +2385,13 @@ def _listed_case(row):
     from .search_land import dims
     said = (str(row.get("src_package_said") or ""), dims(row.get("src_dims")).get("case", ""))
     return str(row.get("src_package") or "").strip() or next((t for t in said if SP.CASE_LEADS_TAB.search(t)), "")
+
+
+def _listed_size(row):
+    """The part search's name for the package when it says how large the body is, which the case text beside it does not ('16-QFN (4x4)' beside
+    '16-VFQFN Exposed Pad'): two reads of a sister part's 3x3 mm drawing agreed, and the part went out (stress test 2026-12-23)."""
+    text = "" if row.get("src_several") or easyeda_case(row) else str(row.get("src_package_device") or "")
+    return text if re.search(r"\(\d+(?:\.\d+)?x\d+(?:\.\d+)?\)", text) else ""
 
 
 def _outline_listed(case, device, built):
@@ -3198,8 +3205,11 @@ def maker_clash(ln, row):
                     + ": check whose part it is")
     listed = [m.strip() for m in str(row.get("src_makers") or "").split(";") if m.strip()]
     listed += [m for m in [str(row.get("src_manufacturer") or "").strip()] if m and m not in listed]
-    if not listed or any(P.same_maker(bom, m) for m in listed):
+    if any(P.same_maker(bom, m) for m in listed):
         return None
+    if not listed:
+        own = "" if d else MD.not_that_makers(mpn, bom)
+        return f"maker: the BOM names {bom} but the part number {mpn} begins as only those of {own} do: check whose part it is" if own else None
     if {P.maker_key(bom)} | {P.maker_key(m) for m in listed} <= {"NXP", "NEXPERIA"}:
         return None                       # NXP's standard products (logic, discretes) are Nexperia's since 2017
 

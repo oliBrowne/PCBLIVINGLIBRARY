@@ -618,6 +618,10 @@ one that says what the part is for, holds nothing.
   holds nothing, and columns of alternatives are not read.
 * **Designator:** a part on the letters of another kind, a comparator on `R7` or a diode on `Q1`. A pair of transistors in one
   package on `U2` is fine.
+* **Manufacturer:** another maker than the part search lists for the number. With no part search, another maker than the only
+  one whose numbers begin so (TI beside an STM32F103C8T6). A maker that sells copies under the original number holds nothing.
+
+The part search's package is compared too: a chip read as 3x3 mm that the search lists as `16-QFN (4x4)` is held.
 
 Not noticed: words copied from another row that fit this part too, a remark that is only `op amp` or `MCU`, a package that
 ecadlib has no name for, and the symbol of another part with the same pins.

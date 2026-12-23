@@ -1150,6 +1150,35 @@ def fill_lines(lines):
     return filled
 
 
+# --- whose number it is ------------------------------------------------------------------------------------------------
+# How part numbers begin that only one maker has. Tried on KiCad's symbols (each of the 15,776 datasheet links to a maker's site leads to the
+# row's maker) and on 5,432 real lines that name a maker (none is held; 2026-12-23). Left out: what several makers sell under one number
+# (LM358, MAX3232, SN74, LT1013, AD7524, TLV431, IRF540) or begin alike (Kingbright's AP2012 LEDs, KOA's LPC4045 coils, onsemi's ADP3120)
+_OWN_NUMBERS = [(maker, re.compile(rx)) for maker, rx in (
+    ("Texas Instruments", r"TPS\d{4}|BQ\d{4}|DRV\d{4}|INA\d{3}|OPA\d{3}|UCC\d{4}|ADS\d{4}|ISO\d{4}|CSD\d{5}[QWFKNV]|LM[RZ][A-Z]?\d{4}|TMUX\d|TCAN\d|"
+                          r"THVD\d|TX[BSU]\d{4}|TUSB\d|SN65[A-Z]|MSP(?:4|M0)|CC(?:1[13]|2[56]|3[23])\d\d"),
+    ("STMicroelectronics", r"STM(?:32|8)|STUSB\d|STSPIN\d|LIS[23][A-Z]|LSM[69]|VL53"),
+    ("Microchip", r"(?:DS)?PIC\d\d|AT(?:MEGA|XMEGA|TINY|SAM|ECC|SHA|WIN)|MCP\d{4}|KSZ\d{4}|LAN\d{4}|ENC28J"),
+    ("Analog Devices", r"LT(?!10)[CM]?\d{4}|AD(?!75[234])\d{4}|ADUM\d|ADXL\d|ADAU\d|ADA\d{4}|ADG\d{3}|MAX\d{5}"),
+    ("NXP", r"MK(?:[ELVW]\d\d|\d\d[A-Z])|LPC(?:1[1-8]|2[1-4]|5[45])\d\d|MIMX|TJA\d{4}|PCAL\d|S32K"), ("onsemi", r"NC[PV]\d{3}|FUSB\d|FODM?\d"),
+    ("Infineon", r"BTS\d|BS[CZ]\d{3}|IRLML|CY(?:[78]C|BL|PD)|XMC\d"), ("Nexperia", r"PMEG\d|BUK\d|PESD\d+V|PMV\d"),
+    ("Diodes Incorporated", r"DM[GNP]H?\d\d|ZXMN\d|AP(?!1005|1608|2012|3216)\d{4}"), ("Nordic Semiconductor", r"NRF\d"), ("Espressif", r"ESP(?:32|8[26])"),
+    ("Silicon Labs", r"EF[MR]\d|CP21\d\d"), ("Raspberry Pi", r"RP2040|RP235\d"), ("WCH", r"CH(?:3[2-9]|5[45]|9)\d"), ("GigaDevice", r"GD(?:32|25)"),
+    ("Winbond", r"W25[QXNMRH]"), ("Macronix", r"MX25"), ("FTDI", r"FT2[0-6]\d[A-Z]|FT[24]232"), ("Bosch Sensortec", r"BM[AEGIMPX]\d{3}|BNO055"),
+    ("Sensirion", r"SHT[2348]\d|SCD[34]\d"), ("Semtech", r"SX1[2-5]\d\d"), ("Monolithic Power Systems", r"MPQ?\d{4}[A-Z]"), ("AMD", r"XC[2-7][A-Z]"),
+    ("Alpha & Omega Semiconductor", r"AO[NZ]?\d{4}"), ("Allegro MicroSystems", r"ACS\d{3}"), ("Renesas", r"ISL\d{4}|SLG\d"), ("Lattice", r"LFE5|ICE40|LCMXO"),
+    ("Power Integrations", r"LNK\d|TNY\d"), ("Torex", r"XC6\d{3}[A-Z]"), ("Richtek", r"RT[6-9]\d{3}"), ("TDK", r"ICM-\d|MPU-\d"))]
+_KNOWN_MAKERS = {m for m, _ in _OWN_NUMBERS} | {m for r in RULES for m in r[0].rsplit(" ", 1)[0].split(" / ")}
+
+
+def not_that_makers(mpn, maker):
+    """The maker whose own numbers begin as `mpn` does (STM32..., TPS...) when `maker` is another one the tables above know; ''
+    for a number several makers have, and for a maker they don't know: who copies a chip sells it under the maker's own number."""
+    from .providers import same_maker
+    own = next((m for m, rx in _OWN_NUMBERS if rx.match(re.sub(r"\s", "", str(mpn or "")).upper())), "")
+    return own if own and not same_maker(maker, own) and any(same_maker(maker, m) for m in _KNOWN_MAKERS) else ""
+
+
 # --- IC ordering codes: the package an IC maker's part number names (built-wrong hunt 2026-12-06) ---------------------
 # A part search can list a part with another member of its family's package (an MSOP-8 listing on a SOIC-8 'D' part);
 # the maker's own ordering code is a second, offline source for the package. Each maker's code table is published in
