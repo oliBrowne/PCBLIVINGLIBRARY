@@ -342,6 +342,22 @@ def test_an_older_saved_look_buys_no_new_one(tmp_path, monkeypatch):
     assert run(ask)["why"] == got["why"] and sent == ["ACM100"]                      # the saved answer, not sent again
 
 
+@lite
+@no_scan
+def test_an_approved_read_is_asked_with_what_the_part_search_said(tmp_path, monkeypatch):
+    """A MOSFET whose part search names another package than its sheet was held in a run and released through the app: the read
+    approved there was asked with an empty part search row and a bare BOM line (stress test 2026-12-23)."""
+    got = []
+    monkeypatch.setattr(RR, "_now", (lambda now: lambda *a: (got.append((dict(a[3]), dict(a[4]), a[5])), now(*a))[1])(RR._now))
+    it, _ = _filled(tmp_path / "b", monkeypatch, listed=True)
+    ln, row, kind = got[-1]
+    assert row["src_package"] == "SOT-23-5" and ln["designator"] == "U1" and ln["footprint"], (ln, row)
+    item = {"name": "X", "parameters": [{"name": "Datasheet", "value": "https://new.example/x.pdf"}, {"name": "Manufacturer Part Number", "value": "X"}]}
+    ln, row, mpn = D._saved_line(item, {"bom_line": [{"datasheet": "https://old.example/x.pdf", "lcsc": "C1", "footprint": "F"}, {"a": 1}]})
+    assert ln == {"datasheet": "https://new.example/x.pdf", "lcsc": "C1", "footprint": "F"} and row == {"a": 1} and mpn == "X"
+    assert D._saved_line(item, None) == ({"datasheet": "https://new.example/x.pdf", "lcsc": ""}, {}, "X")      # an older plan
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main

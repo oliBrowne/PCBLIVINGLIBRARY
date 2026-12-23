@@ -9344,6 +9344,14 @@ def _plan_line(it):
     return {"datasheet": par.get("Datasheet", ""), "lcsc": lcsc_number(it) or ""}, par.get("Manufacturer Part Number", "")
 
 
+def _saved_line(it, st):
+    """(BOM line, part search row, MPN) a read of this part is asked with: those its run saved (what the part search says of the
+    package is a second source the read is held against), with the links and numbers the plan has now."""
+    ln, mpn = _plan_line(it)
+    saved, row = (st or {}).get("bom_line") or (None, None)
+    return {**(saved or {}), **{k: v for k, v in ln.items() if v or not (saved or {}).get(k)}}, row or {}, mpn
+
+
 def owed_looks(state, parts=None):
     """Names of the finished parts whose KiCad footprint is not yet compared with the maker's drawing, because the AI look
     costs money (librarian.kicad_land_drawn)."""
@@ -9379,8 +9387,8 @@ def estimate_plan(plan, reader, parts=None):
     state = json.loads(sf.read_text(encoding="utf-8")) if sf.exists() else {}
     jobs, skipped = [], []
     for it in open_parts(plan_f, items, state, parts):
-        ln, mpn = _plan_line(it)
-        urls = datasheet_urls(it, ln, {}, (state.get(it["name"]) or {}).get("found"))
+        ln, row, mpn = _saved_line(it, state.get(it["name"]))
+        urls = datasheet_urls(it, ln, row, (state.get(it["name"]) or {}).get("found"))
         try:
             jobs.append(reader.job(mpn or it["name"], urls, it["footprint"].get("ref") or AL.lib_name(it["name"]), name=it["name"],
                                    mpn=mpn or None))
@@ -9440,10 +9448,10 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None, looks=None):
         for k in ("symbol", "footprint"):             # a half the plan has but the state lost (hand edit) is kept
             if not st.get(k) and it.get(k, {}).get("file") and RC._path(out, it[k]["file"]).exists():
                 st[k] = {"source": (it.get("source") or {}).get(k) or "plan", "file": it[k]["file"], "notes": [], "by": it["name"]}
-        ln, mpn = _plan_line(it)
+        ln, row, mpn = _saved_line(it, st)
         had = (st.get("symbol"), st.get("footprint"))
         try:
-            r.src_datasheet(st, it, ln, {}, L.passive_kind(it), mpn, it["footprint"].get("ref") or AL.lib_name(it["name"]),
+            r.src_datasheet(st, it, ln, row, L.passive_kind(it, ln, str(row.get("src_description") or "")), mpn, it["footprint"].get("ref") or AL.lib_name(it["name"]),
                             it["symbol"].get("ref") or it["name"])
         except AssistantPending as e:                 # waiting, not failed: said plainly (as the librarian says it)
             st["tried"].append(f"datasheet: {e}")
