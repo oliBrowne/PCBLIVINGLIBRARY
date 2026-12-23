@@ -9473,14 +9473,15 @@ def built_from(st):
                                                  *((k, line.get(k)) for k in ("description", "manufacturer") if line)]}
 
 
-BUILD_REV = 10             # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
+BUILD_REV = 11             # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
 #                            4: EasyEDA asked last, so a part held on EasyEDA is built again from the other sources;
 #                            5: EasyEDA's land refused for a lead a held read lists, and asked after a batch read;
 #                            6: a choke or array has its own symbol file, not the one plain parts share;
 #                            7: a held part's saved state gets the datasheet read's summary for its Description;
 #                            8: curved, cut and slanted KiCad pads, copper round unplated holes and paste on plated ones, for Altium;
 #                            9: a maker's ordering letters after KiCad's name read from its list, so such a part is no longer held;
-#                            10: a ceramic's or a coil's own number decides its symbol, not a word on the line)
+#                            10: a ceramic's or a coil's own number decides its symbol, not a word on the line;
+#                            11: a passive's ratings from columns of their own in its Description, parts held for no reason freed)
 
 
 def _built_now(st, rules):
