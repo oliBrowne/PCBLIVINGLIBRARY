@@ -127,9 +127,16 @@ def test_the_series_word_is_printed_as_a_word():
     assert not L.printed_series("", "NR")
 
 
+def _yard(xy):
+    """A courtyard around the pads' places, 1 mm out: the housing's place, which a land named after its maker must share."""
+    xs, ys = [x for x, _ in xy], [y for _, y in xy]
+    return (f'  (fp_rect (start {min(xs) - 1} {min(ys) - 1}) (end {max(xs) + 1} {max(ys) + 1}) '
+            '(stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))\n')
+
+
 def _pads(*pads):
     """A .kicad_mod with SMD pads (num, x, y, w, h)."""
-    return '(footprint "X" (layer "F.Cu")\n' + "".join(
+    return '(footprint "X" (layer "F.Cu")\n' + _yard([p[1:3] for p in pads]) + "".join(
         f'  (pad "{n}" smd rect (at {x} {y}) (size {w} {h}) (layers "F.Cu" "F.Paste" "F.Mask"))\n'
         for n, x, y, w, h in pads) + ")\n"
 
@@ -610,7 +617,7 @@ def _mod(pads=(), tht=(), holes=()):
     (round hole) or (w, h) (a slot), and unnumbered NPTH holes (x, y, d)."""
     def drill(d):
         return f"(drill oval {d[0]} {d[1]})" if isinstance(d, tuple) else f"(drill {d})"
-    return ('(footprint "X" (layer "F.Cu")\n' + "".join(
+    return ('(footprint "X" (layer "F.Cu")\n' + _yard([p[1:3] for p in [*pads, *tht]] or [(0, 0)]) + "".join(
         f'  (pad "{n}" smd rect (at {x} {y}) (size {w} {h}) (layers "F.Cu" "F.Paste" "F.Mask"))\n'
         for n, x, y, w, h in pads) + "".join(
         f'  (pad "{n}" thru_hole {"oval" if isinstance(d, tuple) else "circle"} (at {x} {y}) (size {w} {h}) '
@@ -950,6 +957,20 @@ def test_a_card_socket_on_kicads_card_land_gets_the_one_card_symbol_drawn_for_it
 
 
 @lite
+def test_a_socket_listed_for_another_card_gets_no_card_symbol(monkeypatch):
+    """Stress test 2026-12-22: a SIM socket (Molex 475532001) whose BOM line named a microSD land was released as a
+    microSD socket."""
+    _card_kicad(monkeypatch)
+    S = lambda land, pads, desc: L.Run.land_symbol(CardStub(), {}, land, set(pads), "J73", desc)
+    for desc in ("CONN SIM CARD 6POS R/A SMD", "Nano-SIM socket", "CONN SD CARD PUSH-PUSH", "COMPACT FLASH HEADER", "CONN SIMCARD 6POS",
+                 "SDCARD SOCKET", "MINISD CONN", "MEMORY STICK CONN", "CARD CONNECTOR 8POS"):
+        assert S(CARD, CARD_PADS, desc) is None, desc
+    for desc in ("CONN MICRO SD CARD R/A", "microSDHC socket", "TF card socket", "CONN SIM/MICRO SD COMBO", "MICROSD_CARD"):
+        assert S(CARD, CARD_PADS, desc)[0] == "Connector:Micro_SD_Card", desc
+    assert S("kicad:Connector_Card:SD_Card_Device_Wide", SD, "MICRO SD CARD CONN") is None
+
+
+@lite
 def test_a_card_symbol_with_detect_protect_or_switch_pins_waits_for_the_parts_own_pdf(monkeypatch):
     """KiCad's SD_Card_Receptacle (10 CARD_DETECT, 11 WRITE_PROTECT, drawn after one maker's part) fits several makers'
     lands by its pad set; whether a maker numbers its switch contacts so is in that maker's PDF, not in KiCad."""
@@ -1031,7 +1052,7 @@ def test_read_confirmed_takes_a_plain_symbol_only_after_its_own_holds(monkeypatc
 def test_put_datasheet_hands_the_plain_symbol_to_the_release_check():
     import inspect
     src = inspect.getsource(L.Run.put_datasheet)
-    call = "plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None"
+    call = "self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None"
     assert call in src and src.index("self.series_land_agrees(st, res, job)") < src.index(call), \
         "put_datasheet must pass plain_symbol to read_confirmed, after the series land check, only while switched on"
 

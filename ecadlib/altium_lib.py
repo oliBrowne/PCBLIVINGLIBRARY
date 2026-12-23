@@ -463,7 +463,7 @@ def round_rect(x, y, w, h, r, steps=16):
 
 
 def footprint_from_kicad(text, height_mm=0.0, description=None, notes=None):
-    """Convert a .kicad_mod (as written by footprint_gen, or a KiCad library footprint: app.build_altium_models) into the
+    """Convert a .kicad_mod (as written by footprint_gen, or a KiCad library footprint) into the
     writer's footprint dict (mm, y up).
     SMD pads are converted here; through-hole and NPTH pads (round, square, slots), custom (polygon) pads and keep-out
     zones go through kicad_import's converter. notes: list that collects what could not be carried over exactly."""

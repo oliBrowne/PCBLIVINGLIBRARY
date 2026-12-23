@@ -310,7 +310,7 @@ def _page_cases(d):
         "part_history": _quiet(ws.part_history, bom, held), "status": ws.status(), "doctor": _quiet(ws.doctor),
         "specs": {P: {}}, "approvals": _quiet(ws.approval_status, bom), "plan": _quiet(ws.altium365_plan, bom),
         "dupes": _quiet(ws.find_duplicates, bom), "dblib": _quiet(ws.export_dblib, bom),
-        "models": _quiet(ws.build_altium_models, bom), "preview": ws.preview_footprint(spec), "style": ws.house_style(),
+        "preview": ws.preview_footprint(spec), "style": ws.house_style(),
         "librarian_summary": {"ready": 3, "parts": 9, "held": 2, "awaiting_approval": 1, "reports": ["reports/a.md"]},
         "kicad": {"written": 3, "folder": "kicad", "library": "ecadlib", "held": ["A"], "errors": ["e"],
                   "install": {"versions": {"8.0": "installed", "9.0": "no settings"}, "nick": "ecadlib", "var": "ECADLIB",

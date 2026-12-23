@@ -294,7 +294,7 @@ claude.ai's web connectors need OAuth sign-in, which ecadlib does not offer. Use
 
 ## Choosing tools for smaller models
 
-ecadlib has 58 tools ([every tool](#every-tool)). Frontier models handle that well. A small or local model does better with fewer:
+ecadlib has 57 tools ([every tool](#every-tool)). Frontier models handle that well. A small or local model does better with fewer:
 
 | `--tools` | What the agent gets |
 |-----------|---------------------|
@@ -339,7 +339,6 @@ The agent sees each tool's full description; this is the short version. "Core" m
 | `datasheet_batch` | Read every missing part's datasheet with your API key in one half-price batch | writes in the workspace |  |
 | `cross_checks` | Which datasheet-read parts of a BOM's plan were cross-checked against a second source | changes nothing |  |
 | `library_parts` | A BOM's library part by part in plain words: ready, held or awaiting sign-off | changes nothing | yes |
-| `build_altium_models` | Write Altium .PcbLib files for footprints found in the KiCad libraries | writes in the workspace |  |
 | `altium365_plan` | Plan an Altium 365 release for a BOM | changes nothing | yes |
 | `altium365_push` | Release a BOM's ready parts into an Altium 365 workspace and update parameters of parts already there | may overwrite, or change something outside the workspace | yes |
 | `upkeep_run` | Library upkeep: lifecycle, KiCad upstream changes, Altium 365 drift | may overwrite, or change something outside the workspace |  |

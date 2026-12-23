@@ -194,6 +194,22 @@ def _custom_parts_k(p, x, y, rot):
     return boxes
 
 
+def _custom_areas_k(p):
+    """The true area of each filled primitive _custom_parts_k boxes, in its order: a polygon's own (its stroke grown
+    onto it as the converter writes it: kicad_import._offset), None for a shape its box stands for. The Altium side
+    sums the polygons' areas, so a paste window with a cut corner read as its box here was a false difference."""
+    from .kicad_import import _offset, _width
+    out = []
+    for g in (sexpr.first(p, "primitives") or [])[1:]:
+        if not isinstance(g, list):
+            continue
+        pts = [(_f(c[1]), _f(c[2])) for c in sexpr.find(sexpr.first(g, "pts") or ["pts"], "xy")] \
+            if g[0] == "gr_poly" else []
+        w = _width(g) if pts else 0
+        out.append(_poly_area(_offset(pts, w / 2) if w else pts) if len(pts) >= 3 else None)
+    return out
+
+
 def _custom_outline_k(p, x, y, rot):
     """Bounding box of all of a custom pad's primitives (see _custom_parts_k), or None."""
     boxes = _custom_parts_k(p, x, y, rot)
@@ -231,8 +247,14 @@ def kicad_footprint(text):
                     out["approx"].append(f"{what} window with curves written as its bounding rectangle")
                 else:                                       # the anchor, then each primitive (Altium: one region each)
                     out["windows"] += [(what, b) for b in [_bbox(_rot_pts(x, y, w, h, rot))] + parts]
+                    for b, area in zip(parts, _custom_areas_k(p) if parts else ()):
+                        if area is not None:
+                            out["window_area"][_win_key(what, b)] = area
                     rr = sexpr.first(p, "roundrect_rratio")
                     r = min(_f(rr[1]), 0.5) * min(w, h) if rr and shape == "roundrect" else 0.0
+                    if shape in ("circle", "oval") or shape == "custom" and (sexpr.first(
+                            sexpr.first(p, "options") or [], "anchor") or [None, "circle"])[1] != "rect":
+                        r = min(w, h) / 2               # a disc's or a stadium's round ends (a custom pad's round anchor)
                     if r > 0:                               # the true area of a rounded window (EXP-10)
                         out["window_area"][_win_key(what, _bbox(_rot_pts(x, y, w, h, rot)))] = w * h - (4 - math.pi) * r * r
             continue

@@ -48,10 +48,11 @@ def test_scoreboard_matches_its_baseline_offline():
 def test_a_second_read_by_the_same_assistant_is_not_an_independent_source():
     rep, _ = _run()
     by = {r["ref"]: r for r in rep["parts"]}
-    # SRP1265A-100M: both reads agree on the body, never as cross-checked "agreed". Its pads are the maker's land, which
-    # this recording's second read was never asked to copy (2026-12-21), so it waits: nothing compared the pads
+    # SRP1265A-100M: both reads agree, never cross-checked "agreed"; its pads come from the maker's land, which only the
+    # first read gives, so nothing compared them: held (audit 2026-12-21, DS1)
     l1 = by["L1"]
     assert l1["second_read"] == "agreed" and l1["cross_check"] == "self-checked" and not l1["released_on"]
+    assert l1["outcome"] == "held_right"
     # TPS54560: both reads agree too, but its symbol also waits for the pinout drawing check (Oliver 2026-12-15), and
     # with no PDF there is no drawing to check: held, never cross-checked "agreed"
     u1 = by["U1"]

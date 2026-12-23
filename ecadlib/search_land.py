@@ -10,6 +10,8 @@ measurement (CP_Elec_6.3x7.7, Crystal_SMD_3215-2Pin_3.2x1.5mm, PinHeader_1x04_P2
   radial   a through-hole radial can: diameter and lead spacing;
   crystal  a 2- or 4-pad leadless crystal by pad count and body, an SMD HC-49/US by its body;
   header   an unshrouded, straight, through-hole male pin header (or one-row socket), every position loaded;
+  header2  the same male header in two rows a pitch apart, and only when its own datasheet numbers it across the
+           rows (odd_even), as KiCad's PinHeader_2xNN does;
   box      a through-hole radial box (film) capacitor: body length, width and lead spacing.
 
 land() only names candidates. The librarian (Run.measured_land) loads them and releases the part without a person's
@@ -17,6 +19,7 @@ look only when every candidate is the same land (librarian.lands_agree): then wh
 (the can's exact height, a 0.1 mm rounding of the body) cannot change the copper. Anything else names nothing, and the
 part waits for its datasheet as before. Never used when the BOM names a footprint or several makers sell the MPN.
 """
+import math
 import re
 
 SEP = " | "
@@ -127,9 +130,18 @@ def land(cell, kind, description, names, several=False):
             and d.get("shrouding") == "Unshrouded"
         female = kindc == "Receptacle" and d.get("contact") in ("Female Socket", "Forked")
         p, pos = _one(d.get("pitch")), d.get("positions", "")
+        two = d.get("rows") == "2" and male and pos.isdigit() and int(pos) >= 4 and int(pos) % 2 == 0 \
+            and p and _one(d.get("row_spacing")) == p
         if not (male or female) or mount != "Through Hole" or d.get("termination") != "Solder" \
-                or d.get("rows") != "1" or d.get("loaded") != "All" or d.get("features") or not pos.isdigit() or not p:
-            return None, ""                         # shrouded, keyed, right-angle, SMD, two rows: its maker's own land
+                or not (d.get("rows") == "1" or two) or d.get("loaded") != "All" or d.get("features") or not pos.isdigit() or not p:
+            return None, ""                         # shrouded, keyed, right-angle, SMD: its maker's own land
+        if two:
+            n = f"PinHeader_2x{int(pos) // 2:02d}_P{p:.2f}mm_Vertical"
+            if n not in names:
+                return None, f"plain two-row header: KiCad has no land {n}"
+            return {"rule": "header2", "pick": n, "same": [], "positions": int(pos),
+                    "why": f"straight through-hole pin header, two rows {_num(p)} mm apart, {int(pos)} positions all "
+                           f"loaded, pitch {_num(p)} mm, unshrouded"}, ""
         n = f"{'PinHeader' if male else 'PinSocket'}_1x{int(pos):02d}_P{p:.2f}mm_Vertical"
         if n not in names:
             return None, f"plain one-row {'header' if male else 'socket'}: KiCad has no land {n}"
@@ -137,3 +149,46 @@ def land(cell, kind, description, names, several=False):
                 "why": f"straight through-hole {'pin header' if male else 'socket'}, one row, {int(pos)} positions "
                        f"all loaded, pitch {_num(p)} mm, " + ("unshrouded" if male else "no features")}, ""
     return None, ""
+
+
+def odd_even(pages, positions):
+    """Does a two-row header's datasheet number it across the rows (1 and 2 side by side in the two rows, 3 next to 1),
+    as KiCad's PinHeader_2xNN? pages: [(page, [(x, y, text, size)])] (pin_text.glyph_runs). Read from its drawings: a
+    '1' and the '2' nearest it, then at a right angle to the step from 1 to 2 either
+      '3' beside the 1 and the last position in line with the 2, as many steps of 1 to 3 away as the header has, or
+      the word 'End' in line with the 2, with no other text between them or beside the 1 (a drawing's label for the last
+      pin; a table's row has its cells there).
+    All in one size of print. Two numbers of a table and a third anywhere on the page are no drawing (review 2026-12-22:
+    46 of 82 sheets of other parts "showed" it). Numbered along a row (1, 2, 3 ... then back or again), the last one is
+    in the other row, a row pitch aside. -> True only when a drawing shows the first and none shows the second."""
+    across = along = 0
+    n = int(positions)
+    for _, runs in pages or ():
+        runs = [(x, y, str(t).strip(), h) for x, y, t, h in runs if str(t).strip()]
+        at = lambda *w: [r for r in runs if r[2] in w]   # noqa: E731
+        for x1, y1, _, h in at("1"):
+            two = sorted((math.hypot(x - x1, y - y1), x, y, k) for x, y, _, k in at("2"))
+            if not two or not 0 < two[0][0] <= 8 * h:
+                continue
+            d, x2, y2, h2 = two[0]
+            # (along: how far a place is from the 1, in the direction from 1 to 2; across: at a right angle)
+            step = lambda x, y: (((x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)) / d,
+                                 ((x - x1) * (y2 - y1) - (y - y1) * (x2 - x1)) / d)
+            last = [step(x, y) for x, y, *_ in at("End", "END", str(n)) if math.hypot(x - x2, y - y2) > d]
+            along += any(a >= 1.5 * d and 0.5 * d <= abs(c) <= 1.6 * d for a, c in last)
+            like = lambda k: abs(k - h) <= 0.15 * h   # noqa: E731
+            third = [step(x, y) for x, y, _, k in at("3") if like(k)]
+            along += any(abs(a - 2 * d) <= 0.2 * d and abs(c) <= 0.2 * d for a, c in third) and \
+                any(0.5 * d <= abs(c) <= 1.6 * d for _, c in last)     # 1, 2, 3 in one row, the last in the other
+            if not like(h2):
+                continue
+            beside = [step(x, y) for x, y, *_ in runs]
+            ends = [step(x, y) for x, y, _, k in at("End", "END") if like(k)]
+            across += any(abs(a - d) <= 0.35 * d and abs(c) > d and not any(
+                c * q > 0 and 0.2 * h < abs(q) < abs(c) - 0.2 * h and min(abs(a2), abs(a2 - d)) <= 0.35 * d for a2, q in beside)
+                for a, c in ends)
+            across += any(abs(a3) <= 0.2 * d and 0.3 * d <= abs(p) <= 3 * d and
+                          any(abs(a - d) <= 0.2 * d and abs(c - (n // 2 - 1) * p) <= 0.35 * abs(p) for a, c in
+                              [step(x, y) for x, y, _, k in at(str(n)) if like(k)])
+                          for a3, p in third)
+    return bool(across) and not along
