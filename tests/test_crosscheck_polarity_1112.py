@@ -27,3 +27,18 @@ def test_the_first_reads_pin_table_gets_the_pdfs_bar_too():
         assert CC.pdf_bars({}, [("1", "SHDN")]) == [("1", "SHDN")]          # no PDF here: as read
     finally:
         PO.overlined = was
+
+
+def test_the_bar_is_looked_for_on_a_page_skipped_inside_the_pin_table():
+    """AD7124-4 (998 replay 2026-12-23): pages 15 and 17 were sent, the CS and SYNC rows with their bars are on 16, and
+    the part was held because one read left the bars out."""
+    from ecadlib import pdf_overline as PO
+    was, seen = PO.overlined, []
+    PO.overlined = lambda data, pages=None: seen.append(pages) or ({"CS": [4, 0]} if 16 in (pages or ()) else {})
+    try:
+        job = {"data": b"%PDF", "offset": [1, 4, 15, 17]}
+        assert CC.pdf_bars(job, [("4", "CS"), ("2", "SCLK")]) == [("4", "~{CS}"), ("2", "SCLK")]
+        assert seen == [[1, 4, 15, 16, 17]]           # one skipped page only: 2, 3 and 5 to 14 are other matter
+    finally:
+        PO.overlined = was
+    assert PO.with_gaps(None) is None and PO.with_gaps(0) is None and PO.with_gaps([7]) == [7]

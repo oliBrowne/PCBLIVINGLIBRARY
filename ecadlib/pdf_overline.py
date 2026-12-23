@@ -268,6 +268,15 @@ SEG = "|"                   # counts key of one function of a '/' name: "RST/NMI
 _SEEN = {}
 
 
+def with_gaps(pages):
+    """The pages a read was sent, and any single page left out between two of them: a pin table that starts on page 15
+    and ends on 17 has rows on 16 too (AD7124-4, whose CS and SYNC rows were on it). Only the bars are looked for there."""
+    if not isinstance(pages, list):
+        return None
+    had = {p for p in pages if isinstance(p, int) and not isinstance(p, bool)}
+    return sorted(had | {p + 1 for p in had if p + 2 in had})
+
+
 def overlined(data, pages=None):
     """{name as printed: [printed with a bar, printed without]} over the 1-based pages (None: the first MAX_PAGES).
     Kept for the PDF and pages last asked for: the first read's symbol and its cross-check ask the same."""

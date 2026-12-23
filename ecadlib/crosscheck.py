@@ -1953,8 +1953,7 @@ def pdf_bars(job, pins):
     if not pins or job.get("data") is None:
         return pins
     from . import pdf_overline as PO, pin_text as PT
-    off = job.get("offset")
-    pages = off if isinstance(off, list) else None
+    pages = PO.with_gaps(job.get("offset"))
     marked, _ = PO.mark([{"num": n, "name": s} for n, s in pins], PO.overlined(job["data"], pages),
                         PT.row_bars(job["data"], pins, pages))
     return [(p["num"], p["name"]) for p in marked]
