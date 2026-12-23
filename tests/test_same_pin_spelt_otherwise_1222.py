@@ -1,6 +1,6 @@
 """Right KiCad symbols held because the drawing spells a pin's name a little otherwise, or because the second read said
 which drawing on the page it did not use (998-part replay, 2026-12-22: MAX7219, MAX3232, nRF52832, PCF85063ATL)."""
-from ecadlib import pin_drawing as P
+from ecadlib import pin_drawing as P, pin_text as PT
 
 
 def test_an_underscore_is_a_space():
@@ -43,3 +43,15 @@ def test_a_no_lead_package_named_by_its_body_size():
     assert P.same_package("8-pin SOIC 208mil", ["SOIC-8_5.3x5.3mm_P1.27mm"]) is None
     assert P.same_package("SOIC-16 300-mil", ["SOIC-8_5.3x5.3mm_P1.27mm"])
     assert P.families(["SOT-23-5"]) == {("SOT", "23")}
+
+
+def test_a_lead_with_the_tabs_number_in_another_spelling_keeps_the_tab_held():
+    """The tab's row stands for pin 5 only while no other line gives a lead the number 5 (stress test of #480)."""
+    page = "Pin Name Function\n1 VIN Input\n2 EN Enable\n3 GND Ground\n4 FB Feedback\nTAB VOUT Output\n"
+    pins = [("1", "VIN"), ("2", "EN"), ("3", "GND"), ("4", "FB"), ("5", "VOUT")]
+    assert PT.check({2: page}, pins, pin_count=5)["status"] == "agreed"
+    for row in ("5 KS", "P5 KS", "05 KS", "P05 KS", "5 ks Kelvin source", "5 s Source sense"):
+        for doc in ({2: page + row + "\n"}, {2: page.replace("TAB", row + "\nTAB")}, {2: page, 3: row + "\n"}):
+            assert PT.check(doc, pins, pin_count=5)["status"] != "agreed", (row, doc)
+    for row in ("P5 VOUT", "05 VOUT", "5 mm Body width", "Rev 05 December", "105 KS"):       # the tab itself, or no pin's number
+        assert PT.check({2: page, 3: row + "\n"}, pins, pin_count=5)["status"] == "agreed", row

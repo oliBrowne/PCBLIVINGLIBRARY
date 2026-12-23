@@ -828,19 +828,22 @@ _SPAN = re.compile(r"(?<![\w.])(\d{1,3})\s*(?:-|–|—|~|to|thru|through|\.{2,}
 
 def _numbers_a_name(line, number, own):
     """Does a line give the tab's number (alone, or inside a range: '5-8', '5...8') and beside it a name in capitals that is
-    not the tab's own ('(5) KS Kelvin', '5KS', 'SS (Pin 5)')? Then the number is a lead's, whatever the tab's row says. The
+    not the tab's own ('(5) KS Kelvin', '5KS', 'SS (Pin 5)', 'P5 KS', '05 KS')? Then the number is a lead's, whatever the tab's row says. The
     line is taken for a lead's unless each such number is seen to be something else (_NO_PIN: a value with its unit, a date)."""
     spare = _NO_PIN.sub(lambda m: m[0] if re.search(r"(?i)pins?$|leads?$", m[0]) is None and
                         re.fullmatch(r"\d{1,3}\s*[VAWFHCKJSM]", m[0]) else " ", line)
     n = int(number) if number.isdigit() else None
-    here = re.search(rf"(?<![\w.,-]){re.escape(number)}(?!\d)(?![.,]\d)", spare) or \
+    here = re.search(rf"(?<![\w.,-])P?0*{re.escape(number)}(?!\d)(?![.,]\d)", spare) or \
         re.search(rf"(?<=[A-Za-z(#_-]){re.escape(number)}(?=[)\s,;:]|$)", spare) and \
         re.search(rf"(?i)(?:pin|lead|terminal|[(#])\s*{re.escape(number)}(?!\d)", spare) or \
         n is not None and any(min(int(a), int(b)) <= n <= max(int(a), int(b)) for a, b in _SPAN.findall(spare))
+    low = re.match(rf"\s*P?0*{re.escape(number)}\s+([a-z]{{1,3}}\d?)\s+[A-Z][a-z]{{2}}", line)    # ('5 ks Kelvin source')
+    if low and low[1] not in ("mm", "cm", "ms", "ns", "to", "of", "in", "or", "x") and norm_name(low[1]) != own:
+        return True
     if not here:
         return False
     names = {norm_name(w) for w in re.findall(r"(?<![A-Za-z])[A-Z~][A-Z0-9_/+-]*(?![A-Za-z])", re.sub(r"(?<=\d)(?=[A-Z])", " ", spare))}
-    return bool(names - {own, ""})
+    return bool(names - {own, "", "P" + number, "P0" + number})
 
 
 def _tab_doubted(ep, pins, texts, page):
