@@ -150,6 +150,12 @@ def variant(name, part, texts, packages=(), sisters=()):
     if any(SAID_DIFFERENT.search(s) and re.search(rf"(?<![A-Z0-9]){re.escape(core)}(?!\d)", s)
            for s in re.split(r"(?<=[.;:])\s+(?=[A-Z\u2022])|\n\s*\n", page)):
         return f"the PDF says that pins of a {core} differ"
+    for s in re.split(r"[^A-Z0-9.]+", _HYPHENS.sub("-", str(part or "")).upper())[1:] + [rest]:     # 'XY4131/SD', and an XY4131-SD in the PDF
+        if s and s != mine and re.search(rf"(?<![A-Z0-9]){re.escape(core)}[A-Z0-9]*-{re.escape(s)}(?![A-Z0-9])", page):
+            return f"the PDF also names a {core}-{s}"
+    if len(rest) > 1 and "-" not in name and not any(not x.startswith(core) for x in re.findall(
+            rf"(?<![A-Z0-9])([A-Z]+\d[A-Z0-9]*?){re.escape(rest)}(?![A-Z0-9])", page)):
+        return f"the PDF gives {rest} after no other device's name than {core}: a package, or a variant?"
     tape = re.search(r"(?<![A-Z0-9])T\s*=\s*TAPE\b", page)
     if len(rest) == 1 and not (rest == "T" and tape):     # (one letter: a grade, a turned pinout ... T where the PDF says tape)
         return f"the caption does not say what {rest} after {core} stands for"

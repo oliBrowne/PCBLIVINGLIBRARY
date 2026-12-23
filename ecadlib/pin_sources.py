@@ -1779,12 +1779,13 @@ def _said_low(pdf_bytes, v, pins, page_text=""):
     return [] if drawn else out
 
 
-_LOW_TOO = re.compile(_SAID_LOW.pattern + r"|(?i:\basserted\s+(?:when\s+)?low\b|\blow[\s-]+(?:true|asserted)\b|\bnegative[\s-]+(?:true|logic)\b)")
+_LOW_TOO = re.compile(_SAID_LOW.pattern + r"|(?i:\basserted\s+(?:when\s+)?low\b|\blow[\s-]+(?:true|asserted)\b|\bnegative[\s-]+(?:true|logic)\b|"
+                      r"\binverted\s+(?:logic|input|enable|reset|shutdown|chip)\b)")
 _EITHER = re.compile(r"(?i)\bactive[\s-]*high\s*(?:\([^)]*\)\s*)?(?:or|/)\s*(?:an?\s+)?active[\s-]*low\b|\bactive[\s-]*low\s*(?:\([^)]*\)\s*)?(?:or|/)\s*(?:an?\s+)?active[\s-]*high\b")
-_DONE_LOW = r"(?:pull(?:ed|ing)?|driv(?:e|en|ing)|set(?:ting)?|br(?:ing|ought)|h(?:old|eld)|tak(?:e|en|ing)|tied?|forc(?:e|ed|ing)|is|logic|a|when)\b[^.;]{0,40}?\blow\b"
-_ON, _OFF = r"(?:enabl|activat|select|turns?\b[^.;]{0,30}\bon\b|start)", r"(?:shut|turns?\b[^.;]{0,30}\boff\b|disabl|power(?:s|ed)?[\s-]+down|standby|sleep)"
+_DONE_LOW = r"(?:\blow\b|=\s*[0L]\b|\bL\s*=)"
+_ON, _OFF = r"(?:enabl|activat|select|turns?\b[^.;]{0,30}\bon\b|start|on\b\s*(?:[,;.)]|$))", r"(?:shut|turns?\b[^.;]{0,30}\boff\b|disabl|power(?:s|ed)?[\s-]+down|standby|sleep)"
 # a function's names, its word, and what a low level on it then does when it is active low
-_WHEN_LOW = [(re.compile(rf"^(?:{a})$"), re.compile(rf"(?i)\b(?:{w})[\s-]+(?:input|pin|output|signal)\b"), re.compile(rf"(?i)\b{_DONE_LOW}[^.;]{{0,30}}?\b{d}"))
+_WHEN_LOW = [(re.compile(rf"^(?:{a})$"), re.compile(rf"(?i)\b(?:{w})[\s-]+(?:input|pin|output|signal)\b"), re.compile(rf"(?i){_DONE_LOW}[^.;]{{0,30}}?\b{d}"))
              for a, w, d in (("EN|ENABLE|ON|CE|OE|CS|SS|G", "enable|chip[\\s-]+(?:enable|select)|output[\\s-]+enable|slave[\\s-]+select", _ON),
                              ("SHDN|SD|SHUTDOWN|PD|STBY|SLEEP|OFF", "shut[\\s-]?down|power[\\s-]?down|standby|sleep", _OFF),
                              ("RST|RESET|MR|CLR", "reset|clear", r"(?:reset|clear)"))]

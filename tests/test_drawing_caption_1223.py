@@ -202,7 +202,7 @@ def test_a_pin_the_sheet_calls_active_low_does_not_go_out_unmarked():
     assert _reg(first, notes) == "agreed" and _reg(first + _table(), notes) == "agreed" and _reg(first, _table()) == "agreed"
     for say in ("Enable input, active low.", "Enable. Active-LOW logic input."):
         assert _reg(first + _table({"EN": say}), notes) != "agreed" and _reg(first, _table({"EN": say})) != "agreed", say
-    for say in ("EN is an active-low enable input.", "Pull EN low to turn on the regulator.", "The enable input is active low.", "EN is asserted low.",
+    for say in ("EN is an active-low enable input.", "Pull EN low to turn on the regulator.", "The enable input is active low.", "EN is asserted low.", "Low level enables the regulator (EN).", "EN = 0: on, EN = 1: off.", "Inverted enable input EN.",
                 "Drive the active low EN pin with a logic signal.", "The /EN input has a pull-up.", "The EN# input has a pull-up.",
                 "The nEN input has a pull-up.", "A logic low on EN enables the output."):
         assert _reg(first + [(say, 60, 440)], notes) != "agreed" and _reg(first, notes, [(say, 60, 700)]) != "agreed", say
@@ -224,9 +224,11 @@ def test_the_captioned_drawing_of_a_second_read_holds_it_too():
 def test_a_plain_caption_is_not_a_variants():
     order = [("Order: XY4131ES XY4131ES-SD XY4131-SD XY4132ES XY4131T XY4131-1", 60, 440)]
     first, notes = TOP + NOTE + PAIR + order, plain("Notes")
-    for part in ("XY4131-SD", "XY4131ES-SD", "XY4131ES-SD#TRPBF", "XY4131T", "XY4131-1", "XY4131\u2011SD", "XY4131-2.8", "XY4131-E/SN", "XY4131-103E/SN"):
+    for part in ("XY4131-SD", "XY4131ES-SD", "XY4131ES-SD#TRPBF", "XY4131T", "XY4131-1", "XY4131/SD", "XY4131 SD", "XY4131#SD", "XY4131\u2011SD", "XY4131-2.8", "XY4131-E/SN", "XY4131-103E/SN"):
         assert _reg(first, notes, part=part) != "agreed", part
     assert _reg(first, notes, part="XY4131-5") == "agreed" and _reg(first, notes, part="XY4131-3.3-TR") == "agreed"
+    assert _reg(first, notes, part="XY4131ES-3.3") == "agreed"                      # (ES follows the XY4132 too: a package)
+    assert _reg(first + [("XY4131SD", 60, 420)], notes, part="XY4131SD") != "agreed"
     assert _reg(first, [("E = -40\260C to +125\260C", 60, 700)], part="XY4131-E/SN") == "agreed"
     assert _reg(first + [("The XY4131-3.3 has pins 5 and 6 exchanged.", 60, 420)], notes) != "agreed"
 
