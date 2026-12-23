@@ -493,7 +493,7 @@ a minor release may change command-line options and file formats.
     contradicts the symbol's pins, however the datasheet spells anode and cathode;
   - a listing that says formed or bent leads, long body or flat leads, or more leads beside the tab than the land has;
   - pads built from a datasheet read when the listing says formed leads and the read did not take that drawing (a TO-92
-    sheet draws the straight leads too), or when the listing counts more leads beside the tab than the read found;
+    sheet draws the straight leads too), or when the listing counts more or fewer leads beside the tab than the footprint has;
   - a drilled footprint for a part listed as surface mount only, and the other way round, whatever source it came from;
   - a board connector whose listing gives another number of positions or another pitch than the footprint built;
   - a two-lead part whose listed lead spacing is not the distance of its holes;
