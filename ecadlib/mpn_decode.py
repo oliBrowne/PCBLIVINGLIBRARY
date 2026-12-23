@@ -727,7 +727,8 @@ _VOLTS_NAMED = re.compile(r"(?i)(?<![\d.])(\d{1,2}(?:\.\d+)?)\s?V(?:DC)?(?![a-z\
 
 
 # a Zener's whole volts behind its type (BZT52C12, BZV55-B10, BZX84C15VLYFHT116, MM3Z16VT1G, ZMM18), and the two JEDEC series, whose
-# numbers only count the voltages (1N4733A, MMSZ5231B; onsemi 1N4728A and Bourns / Vishay 1N5221B sheets)
+# numbers only count the voltages (1N4733A, MMSZ5231B; checked against onsemi's 1N5221B sheet, the 1N5221B-5281B sheet Mouser keeps and
+# a 1N4728A sheet)
 _ZENER = re.compile(r"(?:S?Z)?(?:BZ[DGMTVX]\d{2,3}[A-Z]?-?[ABC]|ZMM55-?[ABC]|ZM[MDY](?!55)|ZP[DY]|ZY|MM[135]Z|MMSZ|[PTU]DZ[SV]?|SMAZ|TZM[BC])"
                     r"(\d{1,3}(?:\.\d)?)(?!\.?\d|V\d)")
 _JEDEC = re.compile(r"(?:S?Z)?(?:1N|LL|DL|ZMM?|MM[SB]Z|TZM)(47|52)(\d\d)(?!\d)")
