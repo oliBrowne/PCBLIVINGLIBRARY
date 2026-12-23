@@ -338,6 +338,9 @@ def mark(pins, counts, rows=None):
     out, done = [], []
     for p in pins:
         name = str(p.get("name") or "").strip()
+        if "~{" in name and "/" not in name:          # its bar is given, over part of the name: no second one round it
+            out.append(p)
+            continue
         if not re.search(r"[^\W\d_]", name):          # a pin named by its number: a line over the digits is the drawing's
             out.append(p)
             continue

@@ -141,6 +141,9 @@ def pin_low(name):
         m = re.fullmatch(rx, n)
         if m:
             return m.group(1), st
+    m = re.fullmatch(r"~\{([A-Za-z]{2,})\}([A-Za-z0-9]+)", n)      # '~{PB}OUT': the bar drawn over a name's main letters, its
+    if m:                                                        # small ones left bare (ST's PB_OUT, VCC_LO)
+        return m.group(1) + m.group(2), "overbar"
     return n, None
 
 
