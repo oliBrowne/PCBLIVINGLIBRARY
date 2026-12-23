@@ -117,7 +117,8 @@ def test_9_a_second_part_number_or_size_of_the_line_is_compared(tmp_path):
         status, why, *_ = _part(tmp_path, "R1", "", R603, yageo, **{title: "RC0603FR-07100KL"})        # one number against the other
         assert status == "held" and "100k" in why, (title, status, why)
         assert _part(tmp_path, "R1", "", R603, yageo, **{title: yageo})[0] == "ready", title
-        assert _part(tmp_path, "R1", "10k", R603, yageo, **{title: "RC0603FR-07100KL"})[0] == "ready", title      # the Value is the number's: two of three
+        status, why, *_ = _part(tmp_path, "R1", "10k", R603, yageo, **{title: "RC0603FR-07100KL"})      # the Value is the number's: two of three
+        assert status == ("held" if title == "Description" else "ready"), (title, why)                   # (the library would call the 10k part so)
     for title, cell in (("Alternate part", "RC0603FR-07100KL"), ("Supplier Part Number", "RMCF0805FT10K0"), ("2nd source", "CRCW0402100KFKED")):    # (its maker's own size)
         assert _part(tmp_path, "R1", "", R603, yageo, **{title: cell})[0] == "ready", (title, cell)
     # 28ecf27aaf: a price list whose 'Source' is where the price of a like part was seen

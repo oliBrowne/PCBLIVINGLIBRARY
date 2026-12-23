@@ -116,7 +116,7 @@ def test_a_diodes_or_transistors_own_land_is_compared_whatever_kind_the_run_give
             said = _notes(f"local:mylib:{own}", folder, None, "XQ340", "Maker", row=row, footprint=own, **ln)
             assert len(said) == 1 and said[0].startswith("footprint: the land built is "), (own, folder, ln, row, said)
     right = [("SMA", "Diodes", "DIODE SCHOTTKY 40V 1A SMA", sma), ("SMA", "Diodes", "rectifier 1 A", ""), ("DO-214AC", "Diodes", "DIODE SMA", sma),
-             ("SOD123", "Diodes", "DIODE ZENER 5.1V SOD123", "SOD-123"), ("SOT23", "Diodes", "BAT54 dual SOT23", "TO-236-3, SC-59, SOT-23-3"),
+             ("SOD123", "Diodes", "DIODE ZENER 5.1V SOD123", "SOD-123"), ("SOT23", "Diodes", "Schottky dual SOT23", "TO-236-3, SC-59, SOT-23-3"),
              ("SOT23-6", "Diodes", "ESD protection array SOT-23", "SOT-23-6"), ("SOT-23-6", "Transistors", "MOSFET dual SOT23", "SOT-23-6"),
              ("SMA", "Connectors", "CONN SMA JACK STR 50 OHM EDGE MNT", ""), ("SOT23", "Transistors", "TRANS NPN 40V 0.2A SOT23", "TO-236AB"),
              ("SOT23-5", "ICs", "IC REG LINEAR 3.3V SOT23", "SC-74A, SOT-753")]

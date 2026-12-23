@@ -3267,7 +3267,7 @@ def designator_clash(st, ln):
     """'part kind: ...' when a designator of the line stands for another kind of part than its number: an LM393 on Q1, a BAT54S on C7 (part_kinds.other_letters)."""
     from . import part_kinds as PK
     by, mpn = _kicad_facts(st), _number_of(ln)
-    libs = {by["symbol"].split(":")[0]} if by else set()
+    libs = {by["symbol"].split(":")[0]} & set().union(*_kicad_parts().values()) if by else set()          # (a library of a later KiCad says nothing)
     if not by and re.search(r"[A-Za-z]", mpn) and re.search(r"\d", mpn):              # (a passive's letter gave the part a passive's symbol: 1N4148W on L7)
         names, kinds = _kicad_kind(mpn)
         if any(len(norm_mpn(mpn)) - len(n) < 5 for n in names):                       # (SS12D07VG6, a switch, is no SS12)
