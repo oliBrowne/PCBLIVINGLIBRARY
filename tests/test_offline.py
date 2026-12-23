@@ -10,7 +10,7 @@ from pathlib import Path
 from ecadlib import altium365 as A, altium_lib as AL, bom_triage as T, cfb, footprint_gen as F, providers as P
 from ecadlib.httpcache import CachedHTTP
 from ecadlib.kicad_index import KiCadIndex, parse_value
-from tests.fixtures_lite import in_dir, released_anyway
+from tests.fixtures_lite import in_dir, released_anyway, skip
 
 SPECS = Path(__file__).parent.parent / "ecadlib" / "package_specs"
 
@@ -292,7 +292,7 @@ def test_altium365_ops_match_nexar_schema():
         from graphql import build_schema, parse, validate
         from graphql.execution.values import get_variable_values
     except ImportError:
-        print("skip test_altium365_ops_match_nexar_schema (pip install graphql-core)"); return
+        skip("graphql-core not installed")
     schema = build_schema(Path("tests/nexar/schema.graphql").read_text(), assume_valid_sdl=True)
     for op in (A.Q_WORKSPACES, A.Q_DEFS, A.Q_FIND, A.M_RELEASE, A.M_UPDATE_PARAMS, A.Q_FOLDERS, A.M_CREATE_FOLDER,
                *A.Q_MODELS.values()):
@@ -310,10 +310,7 @@ def test_altium365_ops_match_nexar_schema():
 def test_cfb_writer_reads_back_cleanly():
     """Random storage trees (mini + regular streams, empty streams, >109 FAT sectors -> DIFAT) read back
     byte-exact with olefile in strict mode, with no logged warnings, and every directory is a valid BST."""
-    try:
-        import olefile
-    except ImportError:
-        print("skip test_cfb_writer_reads_back_cleanly (pip install olefile)"); return
+    import olefile
     rnd = random.Random(7)
     log = io.StringIO(); h = logging.StreamHandler(log)
     lg = logging.getLogger("olefile"); old_level = lg.level
@@ -383,21 +380,7 @@ def test_altium_units_and_records_match_altium_bytes():
     assert len(mine) == len(ALTIUM_PAD) and diff == [103], diff     # 103 = paste-mask cache-valid flag (Altium revalidates)
 
 
-def _missing(mod, test):
-    """True (after reporting a skip) when an optional dev dependency isn't installed; under pytest, skips."""
-    import importlib.util
-    if importlib.util.find_spec(mod):
-        return False
-    try:
-        import pytest
-    except ImportError:
-        print(f"skip {test} (pip install {mod})"); return True
-    pytest.skip(f"{mod} not installed")
-
-
 def test_pcblib_writer_roundtrip():
-    if _missing("olefile", "test_pcblib_writer_roundtrip"):
-        return
     specs = ["SOIC-8_3.9x4.9mm_P1.27mm", "QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm"]
     fps = [AL.footprint_from_spec(json.loads(Path(f"ecadlib/package_specs/{n}.json").read_text()))[0] for n in specs]
     with tempfile.TemporaryDirectory() as d:
@@ -418,8 +401,6 @@ def test_pcblib_writer_roundtrip():
 
 
 def test_schlib_writer_roundtrip():
-    if _missing("olefile", "test_schlib_writer_roundtrip"):
-        return
     sym = AL.symbol_from_json(json.loads(Path("examples/symbols/CH340C.json").read_text()))
     with tempfile.TemporaryDirectory() as d:
         AL.write_schlib(Path(d) / "x.SchLib", [sym, AL.resistor_symbol(), AL.capacitor_symbol()])
@@ -453,7 +434,7 @@ def test_plan_ready_with_generated_models():
         try:
             import pyaltiumlib                        # independent reader, if installed
         except ImportError:
-            return
+            skip("pyaltiumlib not installed (the checks before this ran)")
         pcb = pyaltiumlib.read(f"{d}/PcbLib/SOIC-16_3.9x9.9mm_P1.27mm.PcbLib")
         sch = pyaltiumlib.read(f"{d}/SchLib/CH340C.SchLib")
         assert len([r for r in pcb.Parts[0].Records if type(r).__name__ == "PcbPad"]) == 16

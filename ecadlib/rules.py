@@ -85,6 +85,7 @@ DEFAULTS = {
                   "zoom_drawings": False,               # also send sharper close-ups of the drawing pages (A/B test first)
                   # ecadlib.crosscheck: a second source (standard table / a second read) before a footprint is accepted
                   "cross_check": "auto", "cross_check_model": "", "pin_drawing_check": "auto",
+                  "pad_drawing_check": "auto",
                   # your assistant's own two reads agree (MCP, no key): release the part, flagged as not checked by a
                   # person (Oliver 2026-12-12), or hold it for your look as before
                   "agreeing_reads": "release", "second_model": "", "second_release": "show",
@@ -101,8 +102,8 @@ DEFAULTS = {
                   # gives its own; always
                   "standard_land": "auto",
                   # ecadlib.pdf_fetch: a PDF link the maker's site refuses to ecadlib's own request. "auto": a browser's
-                  # headers, then a Chrome TLS fingerprint, then a headless Edge / Chrome (all
-                  # installed with ecadlib); "plain": ecadlib's own request only; or a list of those ways
+                  # headers, then a Chrome TLS fingerprint (both installed with ecadlib); "plain": ecadlib's own request
+                  # only; or a list of those ways
                   "download": "auto",
                   # ecadlib.ds_search: no link, part source or folder file gave a PDF: ask Claude's web search for the
                   # maker's (else a distributor's) PDF; billed to the person's own key (about $0.03 a part on Haiku), counted in
@@ -294,7 +295,7 @@ def load(path=None, start="."):
         except MG.SchemaTooNew as e:
             raise RulesError(str(e)) from None
     validate(raw, where)
-    raw = _drop_publishing(raw, where)          # removed 2026-12-15: ignored, with a note
+    raw = _drop_browser_way(_drop_publishing(raw, where), where)     # removed: ignored, with a note
     out = merge(DEFAULTS, {k: v for k, v in raw.items() if not k.startswith("_") and k != "store"})
     out["_file"] = "" if isinstance(path, dict) else where
     out["_set"] = sorted(f"{s}.{k}" for s, v in raw.items() if isinstance(v, dict) and not s.startswith("_") for k in v)
@@ -357,6 +358,7 @@ PUBLISHING_KEYS = {("agent", k) for k in ("github_repo", "github_token_env", "gi
 PUBLISHING_SECTIONS = {"notify"}
 REMOVED_KEYS |= PUBLISHING_KEYS
 REMOVED_SECTIONS |= PUBLISHING_SECTIONS
+REMOVED_WAY = "browser"                               # of [datasheet] download: _drop_browser_way
 _NOTED = set()
 
 
@@ -375,6 +377,26 @@ def _drop_publishing(raw, where):
     if ag:
         out["agent"] = {k: v for k, v in ag.items() if ("agent", k) not in PUBLISHING_KEYS}
     return out
+
+
+def _drop_browser_way(raw, where):
+    """raw without the "browser" way in [datasheet] download (without_browser_way)."""
+    dl = raw["datasheet"].get("download") if isinstance(raw.get("datasheet"), dict) else None
+    if not isinstance(dl, list) or REMOVED_WAY not in dl:
+        return raw
+    return {**raw, "datasheet": {**raw["datasheet"], "download": without_browser_way(dl, f"{where}: datasheet.download")}}
+
+
+def without_browser_way(ways, where):
+    """A list of download ways without "browser" (the remote-controlled Edge / Chrome, cut on 2026-12-22: 167 MB of the
+    install for one or two datasheets in a hundred); a list that named nothing else is "auto". Says so once per place."""
+    if REMOVED_WAY not in ways:
+        return ways
+    if (where, REMOVED_WAY) not in _NOTED:
+        _NOTED.add((where, REMOVED_WAY))
+        print(f"note: {where}: \"{REMOVED_WAY}\" ignored: ecadlib no longer drives a browser to download a datasheet "
+              "(you can delete the word)", file=sys.stderr)
+    return [w for w in ways if w != REMOVED_WAY] or "auto"
 
 
 def _check_param_names(where, names):
@@ -474,9 +496,12 @@ def validate(raw, where="ecadlib.toml"):
         _err(where, "footprint.density", f"= {fp['density']!r}: must be L, N or M (IPC-7351 least / nominal / most)")
     for k, v in (raw.get("layers") or {}).items():
         try:
-            layer_id(v)
+            i = layer_id(v)
         except ValueError as e:
             _err(where, f"layers.{k}", f"= {v!r}: {e}")
+        if i not in DRAWING_LAYERS and (k, i) != ("courtyard", NAMED_LAYERS["keepout"]):
+            _err(where, f"layers.{k}", f"= {v!r}: a drawing goes on an overlay or a mechanical layer (TopOverlay, "
+                                       "Mechanical1 to Mechanical16), not on copper, paste or solder mask")
     for s in (raw.get("sources") or {}).get("order", []):
         if s not in SOURCES and s != REMOVED_SOURCE:
             _err(where, "sources.order", f"has {s!r}: sources are {', '.join(SOURCES)}")
@@ -499,7 +524,8 @@ def validate(raw, where="ecadlib.toml"):
     if "download" in ds:
         from . import pdf_fetch as _PF
         dl = ds["download"]
-        ok = dl in ("auto", "plain") if isinstance(dl, str) else isinstance(dl, list) and all(w in _PF.TIERS for w in dl)
+        ok = dl in ("auto", "plain") if isinstance(dl, str) else (isinstance(dl, list)
+                                                                 and all(w in (*_PF.TIERS, REMOVED_WAY) for w in dl))
         if not ok:
             _err(where, "datasheet.download", f"= {dl!r}: must be \"auto\" (every way, in order), \"plain\" (ecadlib's own "
                                               f"request only) or a list of {', '.join(_PF.TIERS)}")
@@ -511,6 +537,8 @@ def validate(raw, where="ecadlib.toml"):
                                          "you are watching the run) or off")
     if "pin_drawing_check" in ds and ds["pin_drawing_check"] not in ("auto", "off"):
         _err(where, "datasheet.pin_drawing_check", f"= {ds['pin_drawing_check']!r}: must be auto or off")
+    if "pad_drawing_check" in ds and ds["pad_drawing_check"] not in ("auto", "off"):
+        _err(where, "datasheet.pad_drawing_check", f"= {ds['pad_drawing_check']!r}: must be auto or off")
     if "agreeing_reads" in ds and ds["agreeing_reads"] not in ("release", "hold"):
         _err(where, "datasheet.agreeing_reads", f"= {ds['agreeing_reads']!r}: must be release (two agreeing reads by "
                                                 "your assistant release the part, flagged) or hold (wait for your look)")
@@ -659,6 +687,7 @@ def is_default(rules, section, key=None):
 # ------------------------------------------------------------------ layers
 NAMED_LAYERS = {"topoverlay": 33, "bottomoverlay": 34, "toppaste": 35, "bottompaste": 36, "topsolder": 37, "bottomsolder": 38,
                 "toplayer": 1, "bottomlayer": 32, "keepout": 56}
+DRAWING_LAYERS = {33, 34, *range(57, 73)}      # what [layers] may name: drawn on copper, paste or mask, it is in the board
 
 
 def layer_id(name):
@@ -1067,6 +1096,7 @@ HELP = {
     "datasheet.second_model": "another model that reads a held part's datasheet again, whole (\"\" = none; one more paid read for each held part)",
     "datasheet.second_release": "show | release: when both models built the same part and neither guessed, say so (show) or release the part (release)",
     "datasheet.agreeing_reads": "release | hold: a part your assistant read twice with the same answer is released, flagged as not checked by a person (release, the default), or waits for your look (hold)",
+    "datasheet.pad_drawing_check": "auto | off: before a part is released, its finished pads are compared in code with the numbers a separate look copies from the maker's land and package drawings (ecadlib.drawing_check)",
     "datasheet.pin_drawing_check": "auto | off: a symbol whose pinout the PDF only draws is read again from pictures of the drawing and checked in code (ecadlib.pin_drawing)",
     "ai.temperature": "auto: temperature 0 (+ seed) where the model takes one; Claude 4.7+/5.x reject it and get nothing | "
                       "off | a number 0-2",

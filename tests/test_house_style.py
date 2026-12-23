@@ -257,7 +257,7 @@ def test_model_rewording_is_checked_for_new_facts():
         assert len(small.bodies) == 3                                               # small: one part per request
 
 
-def test_cli_learn_direct_check_apply_and_dataset():
+def test_cli_learn_direct_check_and_apply():
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
         lib = altium_house(d / "lib")
@@ -279,17 +279,6 @@ def test_cli_learn_direct_check_apply_and_dataset():
         rc, out = quiet(H.main, ["--rules", str(d / "ecadlib.toml"), "apply", str(plan), "--ai", "--part", "LM358DR",
                                  "--model", "claude-opus-5-5"], send=FakeModel([ans]))
         assert rc == 0 and json.loads(plan.read_text())[2]["description"] == "DUAL OP AMP 3-32V SOIC-8", out
-        rc, out = quiet(H.main, ["--rules", str(d / "ecadlib.toml"), "export-dataset", "-o", str(d / "t.jsonl"),
-                                 "--eval-share", "0.3"])
-        assert rc == 0, out
-        rows = [json.loads(x) for x in (d / "t.jsonl").read_text().splitlines()] + \
-               [json.loads(x) for x in (d / "t.eval.jsonl").read_text().splitlines()]
-        assert len(rows) == len(RF.RES) + len(RF.CAPS) + 1
-        r0 = rows[0]["messages"]
-        assert [m["role"] for m in r0] == ["system", "user", "assistant"]
-        assert "name" in json.loads(r0[2]["content"]) and "category" in json.loads(r0[1]["content"])
-        again = H.write_dataset(H.dataset_rows(H.load(path=pf)), d / "u.jsonl", 0.3)   # the split is stable
-        assert (d / "u.jsonl").read_text() == (d / "t.jsonl").read_text() and again["n"] + again["n_eval"] == len(rows)
         rc, out = quiet(H.main, ["--rules", str(d / "ecadlib.toml"), "learn", "--from", str(lib), "--write-rules",
                                  "--force"])
         assert rc == 0 and "naming" in (d / "ecadlib.toml").read_text()

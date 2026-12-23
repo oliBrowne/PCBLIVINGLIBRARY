@@ -125,7 +125,8 @@ def test_released_only_when_agreed_and_told_to():
 
 
 def test_never_against_a_source_that_says_otherwise():                 # review 2026-12-22: both reads wrong alike
-    for kw in ({"text": {"status": "disagreed"}}, {"text": {"status": "unchecked", "doubt": "two tables"}},
+    for kw in ({"text": {"status": "disagreed"}}, {"text": {"status": "agreed", "sister": True}},
+               {"text": {"status": "unchecked", "doubt": "two tables"}},
                {"drawn": {"status": "disagreed", "why": "3 NC, 4 EN"}}, {"drawn": {"status": "waiting"}}):
         s = Stub("agreed", "release", land=LAND)
         assert ask(s, **kw)[0] is None and not s.asked, kw             # nor is a read bought

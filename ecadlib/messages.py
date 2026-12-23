@@ -247,7 +247,7 @@ CODES = {
                                                "Compare the footprint with the datasheet and release the part "
                                                "yourself, or fix the BOM line.",
                                                [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
-                                                r"\(its (?P<said>.+?); land built: \S+\) and "
+                                                r"\(its (?P<said>.+?); land built: .+?\) and "
                                                 r"(?P<why>a do-not-populate line is not looked up in any part search|"
                                                 r"the part search lists this number under several makers, so no listing "
                                                 r"is this part's|the part search's listing does not name this package "
@@ -259,6 +259,16 @@ CODES = {
                                       "yourself.",
                                       [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
                                        r"\(its (?P<said>.+?); land built: "]),
+    "librarian.kicad_land_waits": ("KiCad's footprint {land} waits to be compared with the maker's drawing.",
+                                   "Let your assistant answer the drawing request, then run again.",
+                                   [r"^(?:verify: )?footprint: KiCad's (?P<land>\S+) is not yet compared with the maker's "
+                                    r"drawing: "]),
+    "librarian.kicad_land_differs": ("KiCad's footprint {land} does not fit the maker's drawing: {why}.",
+                                     "Compare its pads with the datasheet's package drawing. Release it if they fit, or "
+                                     "pick another footprint.",
+                                     [r"^(?:verify: )?footprint: KiCad's (?P<land>\S+) (?:does not fit the maker's drawing"
+                                      r"(?: \(datasheet page \d+\))?|could not be compared with the maker's drawing): "
+                                      r"(?P<why>.+)$"]),
     "librarian.land_kind_clash": ("The part is filed under {cat}, but its footprint {land} is another kind's land.",
                                   "Check which part the BOM line is, then fix its value, description or footprint.",
                                   [r"^(?:verify: )?footprint: the part is filed under (?P<cat>\w+) but the land built "
@@ -277,6 +287,11 @@ CODES = {
                                    "is a full lead, pick a land with a pad for it.",
                                    [r"^(?:verify: )?footprint: lead (?P<lead>\S+), on the tab's net, was taken as the "
                                     r"middle lead cut short under the tab on the BOM's '?(?P<bom>[^' ]+)'? and "]),
+    "datasheet.land_in_notes": ("The datasheet read gives the maker's recommended land only in its notes ({land}), so it "
+                                "could not be built from.",
+                                "Compare any footprint used here with that land, on the datasheet's land pattern page.",
+                                [r"^(?:verify: )?footprint: the datasheet read gives the maker's recommended land in its notes only "
+                                 r"\(\"(?P<land>.+)\"\); compare"]),
     "datasheet.bridge_land": ("The datasheet prints no hole or pad size for this {case} case, so KiCad's land {package} "
                               "was used ({drill} mm holes, {pad} mm pads), with the pins numbered as KiCad numbers "
                               "that case: + first, - last.",
@@ -414,10 +429,18 @@ CODES = {
     "crosscheck.tie_break": ("The cross-check agreed once a difference that changes nothing built was set aside.",
                              "Glance at the drawing for the difference named; the footprint is built from the first read.",
                              [r"cross-check agreed once a difference was set aside"]),
+    "datasheet.sibling": ("The datasheet your assistant chose is headed {other}, not {part}: it may be a sibling part's.",
+                          "Open it and check it covers this part (one sheet for the whole family is fine) and that the pins and "
+                          "package are this part's, then release the part.",
+                          [r"check it is this part's datasheet: the PDF's running header names (?P<other>\S+), not (?P<part>[^\s:]+)"]),
     "datasheet.handed_over": ("Your assistant supplied the datasheet {file} itself[ ({url})]; ecadlib did not get it from the "
                               "part's own link or its maker's site.",
                               "Open it and check it is the maker's datasheet for this part, then release the part.",
                               [r"the datasheet (?P<file>.+?) was handed over by your assistant(?: \(from (?P<url>\S+)\))?"]),
+    "datasheet.assistant_link": ("The datasheet link[ {url}] came from the BOM your assistant uploaded, and is not on the maker's "
+                                 "or a distributor's site.",
+                                 "Open it and check it is the maker's datasheet for this part, then release the part.",
+                                 [r"the datasheet link came from the BOM your assistant uploaded(?:.*? \((?P<url>https?://\S+) is not on)?"]),
     "datasheet.unnamed": ("The datasheet PDF does not seem to name this part, and no other link gave a PDF.",
                           "Check it is this part's datasheet (a family or catalog sheet is fine) before trusting the footprint.",
                           [r"doesn't mention .*check it is this part's datasheet"]),
@@ -454,7 +477,7 @@ CODES = {
                                 "instead of the pads read from the drawing.",
                                 "Check the package code on the datasheet's drawing is {package}.",
                                 [r"standard land: the datasheet read identified (?P<package>\S+) \(.*\); (?P<why>.+?), so the checked standard land"]),
-    "datasheet.dip_rescue": ("The datasheet draws no outline of this DIP, only its body size, so KiCad's plain DIP land "
+    "datasheet.dip_rescue": ("The datasheet prints no hole or land for this DIP, so KiCad's plain DIP land "
                              "{package} was used for the BOM's DIP.",
                              "Check the part's rows (300 or 600 mil) on the datasheet and that it has no lead-form "
                              "option such as gull-wing leads.",
@@ -554,6 +577,17 @@ CODES = {
     "librarian.symbol_match": ("The symbol {sym} was matched by {how}.",
                                "Check its pin names and numbers against the datasheet, then release it anyway if they match.",
                                [r"^(?:verify: )?symbol (?P<sym>\S+) matched by (?P<how>.+)"]),
+    "librarian.symbol_pins": ("KiCad's symbol {sym} does not match the maker's pin table on page {page} of the datasheet: "
+                              "{pins}.",
+                              "Open that page. If the datasheet is right, pick another symbol or have the datasheet reader "
+                              "draw one; if the symbol is right, release it anyway.",
+                              [r"^(?:verify: )?symbol (?P<sym>\S+) differs from the maker's pin table \(page (?P<page>\d+) of "
+                               r".*?\): (?P<pins>pin .+): check the pins against the datasheet"]),
+    "librarian.symbol_hidden": ("KiCad's symbol {sym} hides {pins} as not connected, but the name says it is a real "
+                                "input/output pin, so it could not be wired.",
+                                "Check the pin in the datasheet's pin table, then pick another symbol, or release it "
+                                "anyway if you do not need that pin.",
+                                [r"^(?:verify: )?symbol (?P<sym>\S+) hides (?P<pins>pin .+) as not connected, though its name"]),
     "librarian.variant_alternate": ("{mpn} is a variant's alternate part and has the base part's footprint {fp}.",
                                     "Check that {mpn} comes in that package, or give the alternate its own footprint.",
                                     [r"^(?:verify: )?variant alternate part (?P<mpn>\S+): footprint (?P<fp>\S+) is the "

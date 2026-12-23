@@ -82,7 +82,11 @@ EXAMPLES = {
     "datasheet.not_downloaded": "the PDF was not downloaded here (sent as a URL): its content was not validated locally",
     "crosscheck.agreeing_reads": "datasheet read: released on two agreeing reads by your assistant, not checked by a person: compare it with the datasheet when you can ([datasheet] agreeing_reads = \"hold\" waits for your look instead)",
     "crosscheck.tie_break": "cross-check agreed once a difference was set aside: package type read custom, other source connector: a word only, the pads are built as the read lists them; check it on the drawing",
+    "datasheet.sibling": "the datasheet TPS62130RGTR.pdf was handed over by your assistant: check it is this part's datasheet: the "
+                         "PDF's running header names TPS62140, not TPS62130RGTR: it is a sibling part's datasheet",
     "datasheet.handed_over": "the datasheet LTC4060EDHC.pdf was handed over by your assistant (from https://x.example/a.pdf): check it is this part's datasheet from the maker",
+    "datasheet.assistant_link": "the datasheet link came from the BOM your assistant uploaded: check it is this part's "
+                                "datasheet from the maker (https://x.example/a.pdf is not on the maker's or a distributor's site)",
     "datasheet.unnamed": "the PDF at https://x/a.pdf doesn't mention LTC4060EDHC (no other link gave a PDF): check it is this part's datasheet",
     "datasheet.searched": "datasheet found by a web search, billed to your API key (cost.jsonl: web search), because no "
                           "link gave a PDF: check it is this part's current datasheet; [datasheet] web_search = false "
@@ -103,6 +107,9 @@ EXAMPLES = {
     "datasheet.active_low_bar": "pin names the datasheet prints with a bar over them, marked active low: SHDN, CHRG",
     "datasheet.dip_holes": "DIP holes: the datasheet prints no hole size, so KiCad's DIP hole and pad (0.8 mm / 1.6 mm) were "
                            "used in place of the read's; check the maker's recommended hole",
+    "datasheet.land_in_notes": "footprint: the datasheet read gives the maker's recommended land in its notes only "
+                               '("Recommended land (page 11): pads 0.8 x 1.0, 6.5 mm between rows."); compare any '
+                               "footprint used here with that land",
     "datasheet.maker_land_kept_standard": "maker land: the datasheet prints its own land, but a second read did not confirm "
                                           "it pad by pad (it gave no pad to compare); the standard land "
                                           "Package_TO_SOT_SMD:SOT-23 is used",
@@ -159,6 +166,11 @@ EXAMPLES = {
     "datasheet.failed": "datasheet reader: failed (HTTP 500)",
     "librarian.lcsc_mismatch": "LCSC C123 is BSS84, not BSS138: fix the BOM's LCSC number",
     "librarian.footprint_guess": "footprint SOT-23 chosen by name: compare with the datasheet land pattern",
+    "librarian.symbol_pins": "symbol MCU_ST_STM32G0:STM32G0B1KETxN differs from the maker's pin table (page 52 of "
+                             "https://www.st.com/resource/en/datasheet/stm32g0b1ke.pdf): pin 20 is VDD in the symbol and "
+                             "VDDIO2 in the datasheet: check the pins against the datasheet",
+    "librarian.symbol_hidden": "symbol MCU_ST_STM32G0:STM32G070RBTx hides pin 37 (NC/PA9), pin 42 (NC/PA10) as not connected, "
+                               "though its name is a port pin's: check the pins against the datasheet",
     "librarian.symbol_match": "symbol Q_NMOS_GSD matched by the BOM's value",
     "librarian.other_makers_land": "footprint Diode_SMD:D_SMA: KiCad's symbol is Vishay's part, and digikey gives onsemi's "
                                    "SS34 as 'DO-214AB, SMC': compare with the datasheet",
@@ -175,6 +187,10 @@ EXAMPLES = {
                                       "('SC-70-5'): check which package the part has",
     "librarian.read_land_clash": "footprint: the land built is MSOP-8_3x3mm_P0.65mm but this part's datasheet read gives "
                                  "a 1.27 mm pitch (the land's is 0.65 mm): check which package the part has",
+    "librarian.kicad_land_waits": "verify: footprint: KiCad's SOT-23 is not yet compared with the maker's drawing: waiting "
+                                  "for your assistant to read the package drawing: pads-x",
+    "librarian.kicad_land_differs": "verify: footprint: KiCad's WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm does not fit the maker's "
+                                    "drawing (datasheet page 31): the drawing shows 6 pads, the footprint has 7",
     "librarian.package_unconfirmed_searched": "verify: package: only this BOM says which package SS34FA has (its footprint "
                                               "'SMC'; land built: standard:Diode_SMD:D_SMC) and the part search's "
                                               "listing does not name this package ('DO-221AC, SMA Flat Leads'): compare "
@@ -421,7 +437,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 45, "datasheet.py": 12,
+    "librarian.py": 50, "datasheet.py": 13,
 }
 
 

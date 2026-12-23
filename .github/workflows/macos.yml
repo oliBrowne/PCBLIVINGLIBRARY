@@ -1,8 +1,7 @@
 name: macos
 
 # The macOS side, which nobody has run on a real Mac yet: the whole test suite on macOS (Apple silicon), and a plain
-# `pip install .` (not editable: what a user gets) that runs the commands a Mac user starts with. GitHub's macOS
-# images carry Google Chrome and Microsoft Edge, so the headless-browser datasheet tests drive a real Mac browser.
+# `pip install .` (not editable: what a user gets) that runs the commands a Mac user starts with.
 on:
   pull_request:
   push:
@@ -22,6 +21,7 @@ concurrency:
 jobs:
   tests:
     runs-on: macos-latest
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,10 +34,11 @@ jobs:
       - name: Run all tests (offline; no secrets needed)
         env:
           SOURCE_DATE_EPOCH: "1791936000"
-        run: python -m tests.run_all
+        run: python -m tests.run_all -j auto --max-skips 50      # (tests.yml says what the number is)
 
   install:
     runs-on: macos-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -87,16 +88,3 @@ jobs:
           test "$code" = 401                        # and nothing without it
           curl -sf http://127.0.0.1:8790/setup | grep -q "ecadlib setup"
           kill $app
-      - name: The headless browser finds a Mac browser
-        run: |
-          python - <<'PY'
-          import sys
-          sys.path.insert(0, "")
-          from ecadlib import pdf_fetch as PF
-          b = PF.Browser(timeout=20)
-          why = b._worker.call(lambda: (b._start(b._s), b._s.why)[1], 120)
-          print("engine:", b.engine, "why:", why)
-          b.close()
-          sys.exit(1 if why else 0)
-          PY
-        working-directory: ${{ runner.temp }}

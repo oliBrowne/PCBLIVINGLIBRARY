@@ -31,6 +31,9 @@ agree, each independent of the others:
                                   A pattern outside these is held, whatever both reads say.
                               (d) any other part (ICs): every pin number printed, and every name of the symbol is a
                                   word of the PDF's text on the drawing's page (a name no text layer carries is held).
+                              Of any kind: the drawing's own heading, caption or printed name names this part and its
+                              package, or none (another_name); and no sentence of the PDF gives this part's pins other
+                              names (said_otherwise).
 
 Any disagreement, any doubt (two drawings, a view not stated where it matters, text in the PDF that tries to
 instruct the model, a refusal, an answer of the wrong shape) leaves the part held for a look, as before; a
@@ -41,6 +44,7 @@ one the first read built, so a part this check cannot judge is no worse off than
     pin_drawing_check = "auto"    # auto | off
 """
 import base64, hashlib, json, re
+from collections import Counter
 
 from .crosscheck import names_agree, numbered, Unavailable, PORT_BIT
 
@@ -129,16 +133,141 @@ def package_tokens(packages):
     return out
 
 
-def pages(data, part=None, budget=MAX_PAGES, packages=()):
-    """The pages most likely to draw the pinout (by text; the first pages when the PDF has none). A page that names
-    the part's package (LQFP64, TO-220) counts more: a family datasheet draws each package's pinout. -> [1-based]."""
+def _page_list_texts(data):
+    """The text of each of the PDF's first LOOK_IN pages, [] when it cannot be read."""
     from . import datasheet as D
     try:
         import io, pypdf
         D._quiet_pypdf()
-        texts = [(p.extract_text() or "") for p in pypdf.PdfReader(io.BytesIO(data)).pages[:80]]
+        return [(p.extract_text() or "") for p in pypdf.PdfReader(io.BytesIO(data)).pages[:LOOK_IN]]
     except Exception:
-        texts = []
+        return []
+
+
+LOOK_IN = 80
+FEW_WORDS, PICTURE, STROKES = 60, 0.05, 8     # a page with hardly a word, and a picture this share of it or this many lines
+_NUMBERED = r"^(?:fig(?:ure|\.)? ?[\d.–-]+[.:]? ?|\d[\d.]* )"                   # 'Figure 8. ', '5.1 '
+# a pinout drawing's own heading or caption ('Pin Configuration', 'Terminal assignments', 'Connection Diagram')
+PIN_TITLE = re.compile(
+    r"(?i)\b(?:pins?|pinning|terminals?|leads?|balls?|bumps?|signals?)[ -]?(?:configuration|assignment|connection|diagram|"
+    r"arrangement|layout|map|out)|\bpinning\b|\bconnection ?diagram|\bpackage ?/ ?order|\bpackage ?reference")
+VIEW = re.compile(r"(?i)\b(?:top|bottom|front) ?view")
+FUNCTIONAL = re.compile(r"(?i)\bfunctional ?diagram")        # an optocoupler's pinout is drawn under this title
+LOOSE_TITLE = re.compile(r"(?i)\b(?:pins?|terminals?|leads?|balls?|signals?)[ -]?(?:function|description|definition|name)|"
+                         r"\bsimplified ?(?:outline|schematic)|\boutline and symbol|\b(?:top|bottom|front) ?view")
+MECHANICAL = re.compile(r"(?i)\b(?:package|mechanical|outline|physical)s? ?(?:outline|drawing|dimension|description|data|information|"
+                        r"materials)|\bland ?pattern|\bsolder(?:ing)? ?(?:footprint|paste|mask)|\btape (?:and|&) ?reel|"
+                        r"\bordering ?information|\brelated ?parts|\brevision ?history|\bimportant ?notice")
+IN_A_SENTENCE = re.compile(r"(?i)^table\b|\b(?:see|refer|shown|shows|per|in the|on the|to the)\b|[a-z]{3}\.$|\.{4}")
+
+
+def contents_page(text):
+    """A table of contents: rows of dots that end in a page number. The rows of a ratings table ('VIN ........ 42V')
+    are not: many datasheets print the pinout drawing beside them."""
+    lines = [x.rstrip() for x in text.splitlines()]
+    dots = lambda s: s[-24:].replace(" ", "").endswith("." * 8)
+    rows = 0
+    for line, after in zip(lines, lines[1:] + [""]):
+        m = LEADS_TO.search(line[-12:])
+        rows += dots(line[:len(line) - len(m.group(0))].rstrip()) if m else dots(line) and bool(LEADS_TO.fullmatch(after.strip()))
+    return rows >= 5 or rows > 0 and bool(re.search(r"(?i)\bcontents\b", text))
+
+
+LEADS_TO = re.compile(r"(?<![^. ])(?:[A-Za-z]{1,4}[-–.])?\d{1,4}(?:[-–.]\d{1,3})?$")
+
+
+def titles(text, rx):
+    """The lines of a page that are a heading or caption rx matches: short, no sentence, no table's title, and the
+    words found are written as a heading's (they open the line, a figure's number or a capital says so)."""
+    out = []
+    for line in text.splitlines():
+        line = " ".join(re.sub(r"[^\x21-\x7e\u2013]+", " ", line[:400]).split())
+        m = rx.search(line) if 0 < len(line) <= 100 else None
+        if m and not IN_A_SENTENCE.search(line) and (
+                m.start() == 0 or line[m.start()].isupper() or re.match(_NUMBERED, line, re.I)):
+            out.append(line)
+    return out
+
+
+def mechanical(text):
+    """The page is headed as a package drawing, a land pattern, ordering data or the like."""
+    return any(MECHANICAL.match(re.sub(_NUMBERED, "", x, flags=re.I)) for x in titles(text, MECHANICAL))
+
+
+def package_counts(packages):
+    """The pin counts the part's package names give ('LQFP-64_10x10mm' -> {64}). Never the symbol's: it is what the
+    drawing is to check."""
+    from .easyeda_check import package_pins
+    got = {(package_pins(p) or ("", 0))[1] for p in packages or ()}
+    return {n for n in got if 4 <= n <= 400}
+
+
+class Pages:
+    """What each page of a PDF shows of a pinout, told WITHOUT the symbol under check: a page chosen by the symbol's
+    own names is the drawing that agrees with the symbol, right or wrong (review of #466). The PDF is parsed once."""
+
+    def __init__(self, data, part=None, packages=()):
+        self.data, self.texts, self.counts = data, _page_list_texts(data), package_counts(packages)
+        self.mpn = part
+        self.part = re.sub(r"[^A-Z0-9-]", "", str(part or "").upper())
+        self.families = {_family_name(f) for f, _ in families(packages)}
+        self._words, self._seen, self._drawn = {}, {}, {}
+
+    def words(self, p):
+        if p not in self._words:
+            self._words[p] = page_words(self.data, p)
+        return self._words[p]
+
+    def outlines(self, p):
+        """The outlines on the page that number each pin of the part's package once -> [(their numbers' places)]. A
+        pin table's single column is none; a page the numbers are not on is not read word by word."""
+        if p not in self._drawn:
+            have, out = set(re.findall(r"\d+", self.texts[p - 1])), []
+            for n in sorted({k for c in self.counts for k in (c, c + 1)}):       # (the exposed pad may have a number)
+                if sum(str(k) in have for k in range(1, n + 1)) < 0.7 * n:
+                    continue
+                nums = [w[:3] for w in self.words(p) if w[0].isdecimal() and int(w[0]) >= 1]
+                if len({w[0] for w in nums if int(w[0]) <= n}) < n or len(nums) > 900:
+                    continue
+                out += [{nums[i] for i in g} for g in whole_drawings(nums, n) + cut_drawings(nums, n) if not one_line(g, nums)]
+            self._drawn[p] = [g for g in out if not any(g < h for h in out)]
+        return self._drawn[p]
+
+    def own_caption(self, p):
+        """A figure's caption that names a pinout and this part's own number ('Figure 8. AD7606 Pin Configuration'; the
+        drawing may have no words in the text layer; 'AD7606-4 Pin Configuration' is another part's), or this part's
+        package with its pin count and no word of its outline ('Figure 22. 44-pin LQFP package')."""
+        for line in titles(self.texts[p - 1], re.compile(r"(?i)^fig")):
+            m = re.search(r"(?i)\b(\d{1,3})[ -]?(?:pin|lead|ball)s?\b", line)
+            if m and int(m.group(1)) in self.counts and {_family_name(f) for f, _ in families([line])} & self.families and \
+                    not MECHANICAL.search(line) and not mechanical(self.texts[p - 1]):
+                return True
+        return any(len(w) >= 5 and re.search(r"[A-Z]", w) and re.search(r"\d", w) and self.part.startswith(w)
+                   for line in titles(self.texts[p - 1], PIN_TITLE) if re.match(r"(?i)fig", line)
+                   for w in re.findall(r"[A-Z0-9-]+", line.upper()))
+
+    def level(self, p):
+        """4: a titled outline with the package's pin numbers, or a caption of this part's own drawing; 3: a pinout's
+        heading and a view's ('TOP VIEW'), no outline in the text (balls, a picture); 2: a pinout's heading alone;
+        1: an outline with no title (an application circuit numbers the pins too) or on a package drawing's page;
+        0: none of these, or a contents page."""
+        if p not in self._seen:
+            t = self.texts[p - 1]
+            head, view = titles(t, PIN_TITLE), titles(t, VIEW)
+            if contents_page(t):
+                self._seen[p] = 0
+            elif self.outlines(p):
+                self._seen[p] = 4 if head or (view or titles(t, FUNCTIONAL)) and not mechanical(t) else 1
+            else:
+                self._seen[p] = 4 if self.own_caption(p) else 3 if head and view else 2 if head else 0
+        return self._seen[p]
+
+
+def text_pages(texts, data, part=None, budget=MAX_PAGES, packages=()):
+    """The pages most likely to draw the pinout (by text; the first pages when the PDF has none). A page that names
+    the part's package (LQFP64, TO-220) counts more: a family datasheet draws each package's pinout.
+    -> ([1-based], {page: score})."""
+    from . import datasheet as D
     base = re.sub(r"[^A-Z0-9]", "", str(part or "").upper())[:6]
     tokens = package_tokens(packages)
     score = {}
@@ -159,9 +288,392 @@ def pages(data, part=None, budget=MAX_PAGES, packages=()):
         if s:
             score[i + 1] = s + (1 if i < 3 else 0)          # pinouts are mostly on the first pages
     if score:
-        return sorted(sorted(score, key=lambda k: (-score[k], k))[:budget])
+        return sorted(sorted(score, key=lambda k: (-score[k], k))[:budget]), score
     n = len(texts) or (D.pdf_pages(data) or 1)
-    return list(range(1, min(n, budget) + 1))
+    return list(range(1, min(n, budget) + 1)), score
+
+
+def pages(data, part=None, budget=MAX_PAGES, packages=(), look=None):
+    """The pages to look for the pinout drawing on -> [1-based]. The pages text_pages picks, unless none of them shows
+    a pinout drawing as well as another page does (Pages.level): then every page that does, for a family's datasheet
+    draws each variant's and which is this part's is for the read to say. When they do not all fit, text_pages' pick
+    stands; when places are left, other pages headed as a pinout and then the pick fill them. The symbol under check
+    has no say in it (look: this PDF's Pages, when the caller has them)."""
+    look = look or Pages(data, part, packages)
+    pick, score = text_pages(look.texts, data, part, budget, packages)
+    if not look.texts:
+        return pick
+    level = {p: look.level(p) for p in range(1, len(look.texts) + 1)}
+    best = max(level.values())
+    # (an outline of the package with no title, on a page picked by its words, is not left for a mere heading)
+    if best < 2 or any(level[p] == best or level[p] == 1 and best < 4 for p in pick):
+        return pick
+    first = [p for p in level if level[p] == best]
+    if len(first) > budget:
+        return pick
+    rest = sorted((p for p in level if p not in first and (level[p] > 1 or p in pick)),
+                  key=lambda p: (-(level[p] > 1), p not in pick, -score.get(p, 0), p))
+    return sorted((first + rest)[:budget])
+
+
+def _strokes(data, page):
+    """(the largest picture's share of the page, the number of lines and shapes drawn on it)."""
+    import pypdfium2 as pdfium
+    from pypdfium2 import raw
+    pg = pdfium.PdfDocument(data)[page - 1]
+    area, share, lines = max(pg.get_width() * pg.get_height(), 1.0), 0.0, 0
+    for o in pg.get_objects(max_depth=4):
+        if o.type == raw.FPDF_PAGEOBJ_IMAGE:
+            l, b, r, t = o.get_bounds()
+            form = getattr(o, "container", None)       # (inside a form, a place is given in the form's own measure)
+            while form is not None:
+                l, b, r, t = form.get_matrix().on_rect(l, b, r, t)
+                form = getattr(form, "container", None)
+            share = max(share, (r - l) * (t - b) / area)
+        lines += o.type == raw.FPDF_PAGEOBJ_PATH
+    return share, lines
+
+
+def any_outlines(words):
+    """Outlines on a page that number their pins 1 .. n, whatever n is (the package's name gives no pin count): the
+    numbers that stand together, and two-row outlines found by their numbering."""
+    nums = [w[:3] for w in words if w[0].isdecimal() and int(w[0]) >= 1]
+    if not 3 <= len(nums) <= 600:
+        return []
+    have = {int(w[0]) for w in nums}
+    top = next(k for k in range(1, len(have) + 2) if k not in have) - 1
+    out = [g for g in _linked(nums)[0] if len(g) >= 3 and sorted(int(nums[i][0]) for i in g) == list(range(1, len(g) + 1))]
+    for n in range(TWO_ROW_MIN + TWO_ROW_MIN % 2, top + 1, 2):
+        out += two_row(nums, n)
+    return [{nums[i] for i in g} for g in out if not one_line(g, nums) and not any(g < h for h in out)]
+
+
+def _announced(text, part, once):
+    """A page with a drawing the text layer does not read says it is this part's pinout: 'The pinout of the XY1234 is
+    shown below', or the part's name with a package's alone on a line that is no running header (once(line); the name
+    with no package stands in every application circuit)."""
+    rows = [" ".join(x.split()) for x in text.splitlines()]
+    if any(once(x) and _name_line(x) and _packages_in(x) and _device_names(x, part)[0] for x in rows):
+        return True
+    return any(SHOWN.search(s) and _device_names(s, part, listed=False)[0] for s in re.split(r"(?<=[.;]) ", " ".join(rows))
+               if len(s) <= 300)
+
+
+SHOWN = re.compile(r"(?i)\b(?:pin-?outs?|pin (?:configuration|assignment|connection)s?)\b.*\b(?:shown|figure|below|above)\b")
+
+
+def not_alone(look, page_list):
+    """Why the PDF may draw a second pinout, else None: asked when pages() left text_pages' pick, whose agreement would
+    be the first this PDF gives. The page it went to has to be the only one that may draw a pinout: which of two is
+    this part's nobody has checked but the read itself. Told from the pages alone, never from the symbol's names."""
+    n = len(look.texts)
+    if n >= LOOK_IN:
+        return f"only the PDF's first {LOOK_IN} pages were searched for another pinout"
+    first = [p for p in page_list if look.level(p) == max(look.level(q) for q in page_list)]
+    if len(first) != 1:
+        return f"pages {', '.join(map(str, first))} each may draw a pinout"
+    own, drawn = first[0], lambda p: look.outlines(p) if look.counts else any_outlines(look.words(p))
+    if len(drawn(own)) > 1:
+        return f"page {own} draws {len(drawn(own))} pinouts"
+    if len({x.lower() for x in titles(look.texts[own - 1], PIN_TITLE)}) > 1:
+        return f"page {own} has more than one pinout heading"
+    if _strokes(look.data, own)[0] >= PICTURE:
+        return f"page {own} also has a picture that may draw another pinout"
+    lines = Counter(x for t in look.texts for x in {" ".join(x.split()) for x in t.splitlines()})
+    for p in range(1, n + 1):
+        text = look.texts[p - 1]
+        if p == own or contents_page(text) and not drawn(p):
+            continue
+        if look.level(p) or drawn(p):
+            return f"page {p} may draw another pinout"
+        share, strokes = _strokes(look.data, p)
+        if share >= PICTURE:                          # (also on a page headed as a package's drawing)
+            return f"page {p} has a picture that may draw another pinout"
+        if not mechanical(text):
+            if len(text.split()) < FEW_WORDS and (titles(text, LOOSE_TITLE) or strokes >= STROKES):
+                return f"page {p} has hardly a word and may draw another pinout"
+            if strokes >= STROKES and _announced(text, look.mpn, lambda x: lines[x] < 3):
+                return f"page {p} names this part by a drawing that may be its pinout"
+    return None
+
+
+# ---------------------------------------------------------------- whose drawing is it
+# A package's class, by its name with no hyphen and no letters for thin, shrink, heat-sink or lead-count: a heading 'SON' is
+# said of a WSON. A name not here (SOT457 is SC-74's and TSOP6's other name) is never another package.
+_CLASSES = [(re.compile(rx), c) for rx, c in (
+    (r"SO|SOP|SOIC\w?|SOIJ|HSOP", "SO"), (r"MSOP|H?VSSOP", "MSOP"), (r"H?TSSOP|TVSOP", "TSSOP"), (r"SSOP|QSOP", "SSOP"),
+    (r"P?DSO", "any small outline"), (r"\w{0,3}QFP", "QFP"), (r"\w{0,4}(?:QFN|DFN|SON|QFPN)|LCCC?", "QFN"),
+    (r"\w{0,4}(?:BGA|LGA|CSP)", "BGA"), (r"\w{0,2}DIP", "DIP"), (r"PLCC", "PLCC"), (r"T?SOT23|SST3", "SOT23"),
+    (r"SOT3[256]3|SC70|SC88A?", "SC70"), (r"SOT223", "SOT223"), (r"SOT89", "SOT89"), (r"TO220\w*", "TO220"),
+    (r"DPAK|TO252\w*", "TO252"), (r"D2PAK|TO263\w*", "TO263"), (r"TO92", "TO92"))]
+_SHORT_PACKAGE = re.compile(r"(?<![A-Z0-9-])([BCDHLMPQSTUVWX]{0,3}(?:QFP|QFN|DFN|SON|BGA|LGA|CSP|SOP|SOIC|DIP|DSO)|SOT?)-?"
+                            r"(?:(\d{1,3})(?:EP)?)?(?![A-Z0-9])")
+_TABBED = {"SOT223", "SOT89"}                                # the tab is counted as a lead or not
+_LEADS = re.compile(r"(?i)(?<![\w.])(\d{1,3})[ -]?(?:pin|lead|ld|ball|bump)s?\b")
+_DEVICE = re.compile(r"(?<![A-Z0-9])(?:\d{0,2}[A-Z]{1,6}-?\d[\dX]+[A-Z0-9]*|\d{2}[A-Z]{1,4}\d{2,}[A-Z0-9]*)(?:-(?:\d[A-Z0-9.]*|[A-Z]\w?)(?![A-Z0-9]))?(?![A-Z0-9#])")
+_LISTED = re.compile(r"\w/\w|\w\(\w+\)|(?i:\bthru\b|\bto\b)|[-\u2013] ?[A-Z]+\d{2}")       # 'TPS26600/1/2', '2ED2182(4)S06'
+_NAME_WORDS = re.compile(r"(?i)\b(?:packages?|pkg|plastic|pins?|leads?|ld|balls?|top|bottom|front|view|not|to|scale|and|or|with|"
+                         r"exposed|thermal|pad|narrow|wide|body|in|the|suffix|mm|mil|ep|power ?pad|type|series|only|devices?)\b")
+
+
+def _packages_in(text):
+    """{(class, lead count or None)} of the packages a text names ('SOIC-8', '8-lead SO', 'SOIC, PDIP'), a class None
+    for one this has no class for."""
+    from .pin_text import package_words
+    text = re.sub(r"(?i)(package)(?=[A-Z])", r"\1 ", str(text or "").replace("_", " "))
+    leads = {int(n) for n in _LEADS.findall(text)}
+    names = package_words(text) | {(m.group(1), int(m.group(2) or 0) or None) for m in _SHORT_PACKAGE.finditer(text)}
+    names = {(name.replace("-", ""), n) for name, n in names}
+    if any(n.startswith("SOT") and n != "SOT" for n, _ in names):
+        names = {(n, c) for n, c in names if n != "SOT"}
+    return {(next((c for rx, c in _CLASSES if rx.fullmatch(name)), None),
+             count if count and count <= 400 and not (name == "SOIC" and count > 64) else       # 'SOIC 150 mil'
+             min(leads) if len(leads) == 1 else None) for name, count in names}
+
+
+def another_package(text, packages):
+    """Does a heading name a package that is none of this part's? One of another class, or of its class with another
+    lead count. False when any name may be this part's (a class not known here, a small outline said for any)."""
+    said, mine = _packages_in(text), set().union(*(_packages_in(p) for p in packages or ()))
+    if not said or not mine or any(c is None for c, _ in said | mine):
+        return False
+    small = {"any small outline", "SO", "MSOP", "TSSOP", "SSOP"}
+    return not any((a == b or "any small outline" in (a, b) and {a, b} <= small)
+                   and (not n or not m or n == m or a in _TABBED or a.startswith("TO")) for a, n in said for b, m in mine)
+
+
+def _device_names(text, part, listed=True):
+    """The device numbers a heading prints -> (how many letters and digits of the part's number they name, 0 for none;
+    [others']; [(kin, letters they share)]). This part's: its number, a shorter form of it that keeps its numeric core,
+    a longer one in letters ('XY1234A'), one with x for any character ('SN74xx'), or a list or range that holds it
+    ('LMV358/LMV324'). 'AD7606-4' is not AD7606. Kin: the same core with other letters after it (PCA9557D, PCA9557BS:
+    another package's, another grade's, or the same drawing's); an order code ('LT3652EDD#PBF') is none."""
+    from . import datasheet as D
+    from .pin_text import _part_numbers, package_words
+    main = re.split(r"[#/,]", str(part or "").strip().upper())[0]
+    key = re.sub(r"[^A-Z0-9]", "", main)
+    core = D._numeric_core(main, key) if key else None
+    if not core or len(key) < 4 or key.isdigit():
+        return 0, [], []
+    mine, others, kin = 0, [], []
+    text = re.sub(r"(?<=[A-Z0-9])x+(?![a-z])", lambda m: m.group().upper(), re.sub("[\u2212\u2010\u2011]", "-", text))
+    for m in _DEVICE.finditer(text.upper()):
+        tok = m.group()
+        t = re.sub(r"[^A-Z0-9]", "", re.sub(r"-[A-Z]\w?$", "", tok))       # TPS54331-Q1, LM358-N: the grade
+        if package_words(tok) or _SHORT_PACKAGE.fullmatch(tok) or not _part_numbers(tok) and "X" not in t or \
+                len(re.findall(r"[0-9X]", t)) < 3 or len(t) < 4:
+            continue
+        a, b = t, key
+        if a[0].isdigit() != b[0].isdigit():                               # '74HC595' and 'SN74HC595'
+            cut = lambda x: re.sub(r"^[A-Z]{1,3}(?=\d{2}[A-Z])", "", x)
+            a, b = cut(a), cut(b)
+        i = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y and not (x == "X" and i)), min(len(a), len(b)))
+        lead = len(key) - len(b)
+        if i == len(a) and (i + lead >= core or "X" in a[-2:]) or i == len(b) and not a[i:i + 1].isdigit():
+            mine = max(mine, i + lead)
+        elif i < len(a) and i + lead >= core and i < len(b) and not a[i].isdigit():
+            kin.append((tok, i + lead))
+        elif i < len(a):
+            others.append(tok)
+    if others and not mine and listed and _LISTED.search(text) and D.mentions_part([text], main, short=True):
+        mine = core
+    return mine, others, kin
+
+
+def _name_line(line):
+    """A short line that is nothing but a device's or a package's name ('XY1235', 'D PACKAGE (TOP VIEW)', '8-LEAD
+    PLASTIC SO'): what a drawing carries over, under or inside it."""
+    if not 0 < len(line) <= 60 or IN_A_SENTENCE.search(line) and not re.search(r"(?i)not to", line):
+        return False
+    from .pin_text import _package_spans
+    left = list(line)
+    for a, b in [q[:2] for q in _package_spans(line)] + [m.span() for m in _DEVICE.finditer(line.upper())]:
+        left[a:b] = " " * (b - a)
+    left = _NAME_WORDS.sub(" ", "".join(left))
+    left = re.sub(r"\b\d+(?:\.\d+)?(?:mm|mil)?\b|\b[A-Z]{1,3}\b", " ", _SHORT_PACKAGE.sub(" ", left))
+    return not re.search(r"[A-Za-z0-9]", re.sub(r"(?<=\d)x(?=\d)", " ", left))
+
+
+def _lines(words):
+    """[(text, left, right, y)] of a page's level words: a gap wider than two letters' height ends the piece (the
+    headings of two drawings side by side are two)."""
+    out = []
+    for w in sorted((w for w in words if len(w[0]) < 2 or w[5] <= 1.3 * (w[4] - w[3])), key=lambda w: (-round(w[2]), w[3])):
+        for ln in out[:-9:-1]:
+            if abs(ln[3] - w[2]) < 0.6 * max(w[5], 4) and -1 < w[3] - ln[2] < 1.8 * max(w[5], 6):
+                ln[0], ln[2] = f"{ln[0]} {w[0]}", w[4]
+                break
+        else:
+            out.append([w[0], w[3], w[4], w[2]])
+    return out
+
+
+def _from_box(box, line):
+    """How far a line of text stands from an outline's box (0 inside it)."""
+    l, b, r, t = box
+    dx, dy = max(l - line[2], line[1] - r, 0.0), max(b - line[3], line[3] - t, 0.0)
+    return (dx * dx + dy * dy) ** 0.5
+
+
+def _heading_of(text, part, packages, title, labels=(), known=0, beside=""):
+    """What a line says of whose drawing it heads: {'device': None or a sister's number, 'package': None or the
+    line}, a key missing when it names none. A line that is no pinout heading counts only when it is a name alone,
+    and names a sister only in this part's own series of letters (a pin's 'PTA22' is no device). known: how much of
+    this part's number its page prints: kin is another's only where the page prints as much of this one's own.
+    beside: the line before it, a caption's first half ('Figure 5-4. TPS26633, TPS26636 PWP / Package (Top View)')."""
+    out = {}
+    mine, others, kin = _device_names(text, part)
+    others += [k for k, n in kin if n <= known]
+    if not title:
+        lead = re.match(r"\d*[A-Z]{2,}", str(part or "").upper())
+        others = [o for o in others if lead and o.startswith(lead.group()[:2]) and len(re.findall(r"\d", o)) >= 3 and o not in labels]
+    mine = mine or len(others) < len(kin) or any(n > known for _, n in kin)
+    if mine or others:
+        out["device"] = None if mine or beside and _device_names(beside, part)[0] else others[0]
+    if _packages_in(text):
+        out["package"] = text if another_package(f"{beside} {text}", packages) else None
+    return out
+
+
+HEADED = 100.0               # a name farther than this (pt) from an outline is no heading of it
+LINE_APART = 10.0            # two names over one outline: lines of one heading, at most this far (pt) apart
+CAPTION_LINE = 16.0          # ... and in one numbered caption that runs over several lines (_captions)
+
+
+def _side_of(names, boxes):
+    """1 when the page's drawings carry their names above them, -1 below, 0 when that cannot be told: a name between
+    two drawings, as near to either, is told by it."""
+    near = lambda b, up: any(_from_box(b, ln) <= HEADED and (ln[3] > b[3] if up else ln[3] < b[1]) for ln in names)
+    up, down = sum(near(b, True) for b in boxes), sum(near(b, False) for b in boxes)
+    return (up > down) - (up < down)
+
+
+def _captions(lines):
+    """{place: caption} of a figure's caption printed over two to four lines that ends in the view alone ('Figure 4-1.
+    SN54XY125 J or W Package, / SN74XY125 D, DB or PW Package / (Top View)'): what the last line heads is named in the
+    others. place: the last line's."""
+    out = {}
+    for i, x in enumerate(lines):
+        if VIEW.search(x) and not re.search(r"[A-Za-z0-9]", VIEW.sub(" ", x)):
+            start = next((j for j in range(i - 1, max(i - 4, -1), -1) if re.match(_NUMBERED, lines[j], re.I)), None)
+            if start is not None and not any(VIEW.search(q) for q in lines[start:i]):
+                out[i] = " ".join(lines[start:i + 1])
+    return out
+
+
+def another_name(look, part, packages, page_list, drawn=(), labels=()):
+    """Why the drawing a read agrees with is another device's or another package's, else None: read from its own
+    heading, caption or the name printed in it, never from its pins. drawn: [(page, box, [every outline's box on that
+    page], {their lead counts})] of the drawings whose names agreed (placed_names): the name nearest to an outline says whose it is, unless
+    another outline stands nearer to it; an outline with none is its page's headings'. No drawn: the pages' headings,
+    when each page that heads a pinout heads another's."""
+    text = lambda p: look.texts[p - 1] if p <= len(look.texts) else ""
+    labels = list(labels)                             # (one for every terminal of the drawing)
+    count, labels, plain = len(labels), {str(x).upper() for x in labels}, lambda t: re.sub(r"[^A-Z0-9]", "", t.upper())
+    seen = [{plain(x) for x in t.splitlines()} for t in look.texts] if drawn else []
+
+    def running(t):                                   # a page's header or footer heads no drawing
+        return sum(plain(t) in lines for lines in seen) >= max(3, len(seen) / 2)
+
+    def miscounts(t, others):
+        """A line that names only packages of another number of leads ('32 TQFP Top View') than the drawing whose every
+        numbered name was found around its outline, where the page draws an outline of that number too: that one's
+        caption, whatever stands nearest to it. others: the lead counts of the page's outlines."""
+        t = re.sub(r"(?<![\w.])(?<![xX\u00d7] )(\d{1,2}|1\d\d(?= *[A-Z]{0,2}(?:QFP|BGA)))(?= [A-Z]{0,3}(?:DIP|SO|QF|DFN|BGA))", r"\1-lead", t)   # ('32 TQFP')
+        leads = {n for _, n in _packages_in(t)}
+        return bool(drawn and count and leads and None not in leads and not leads & {count, count - 1}
+                    and all({n, n + 1} & set(others) for n in leads))
+
+    def by_pages(ps, what, others=()):
+        got = []
+        for p in ps:
+            lines = [" ".join(x.split()) for x in text(p).splitlines()]
+            heads = {x for rx in (PIN_TITLE, VIEW) for x in titles(text(p), rx)}
+            whole = _captions(lines)
+            here = [_heading_of(whole.get(i, x), part, packages, True, known=_device_names(text(p), part)[0],
+                                beside="" if i in whole else before)
+                    for i, (before, x) in enumerate(zip([""] + lines, lines)) if x in heads and not (what == "package" and miscounts(whole.get(i, x), others))]
+            here = [h[what] for h in here if what in h]
+            if here and what == "package":            # ('5-Pin SOT' beside 'Pin SC70 Top View')
+                here += [None for x in lines if _name_line(x) and _packages_in(x) and not another_package(x, packages)]
+            if here or titles(text(p), PIN_TITLE):
+                got.append(None if not here or None in here else here[0])
+        return got[0] if got and None not in got else None
+
+    def one_caption(p, a, b):                         # both lines are printed in one figure's caption
+        cells = lambda t: {w.strip(" ,.;:()") for w in t.split()} - {""}
+        return any(cells(a) | cells(b) <= cells(c) for c in _captions([" ".join(x.split()) for x in text(p).splitlines()]).values())
+
+    def say(what, x):
+        return f"the drawing is headed {x}, another device's name than {part}" if what == "device" else \
+            f"the drawing is headed '{x}', another package than {next((p for p in packages if p), 'this part has')}"
+    if not drawn:
+        return next((say(w, x) for w in ("device", "package") for x in [by_pages(page_list, w)] if x), None)
+    whys = []
+    for page, box, every, *others in drawn:
+        others = others[0] if others else ()
+        known, names = _device_names(text(page), part)[0], []
+        for ln in _lines(look.words(page)):
+            title = bool(titles(ln[0], PIN_TITLE) or titles(ln[0], VIEW))
+            if title or _name_line(ln[0]) and not running(ln[0]):
+                said = _heading_of(ln[0], part, packages, title, labels, known)
+                if said.get("package") and miscounts(ln[0], others):
+                    del said["package"]
+                if said:
+                    names.append((ln, said))
+        why = None
+        for what in ("device", "package"):
+            told = [ln for ln, said in names if what in said]
+            up = _side_of(told, every)
+
+            def far(b, ln):                           # a name between two outlines goes with the page's other names
+                return _from_box(b, ln) * (2.5 if up and (ln[3] > b[3] and up < 0 or ln[3] < b[1] and up > 0) else 1)
+            near = sorted((far(box, ln), said[what] or "", ln[0]) for ln, said in names if what in said
+                          and _from_box(box, ln) <= HEADED and not any(far(b, ln) < far(box, ln) - 0.5 for b in every))
+            # (names a line apart are one heading's lines, and one that names this part is enough)
+            x = "" if any(not q[1] and (q[0] <= near[0][0] + LINE_APART or q[0] <= near[0][0] + CAPTION_LINE
+                                        and one_caption(page, near[0][2], q[2])) for q in near) \
+                else near[0][1] if near else by_pages([page], what, others)
+            if x and not why:
+                why = say(what, x)
+        whys.append(why)
+    return whys[0] if whys and all(whys) else None
+
+
+SAID_DIFFERENT = re.compile(r"(?i)\b(?:pins?|pin-?outs?|pin (?:configuration|assignment)s?)\b[^.;]{0,80}\b(?:differs?|differ from|different|swap(?:ped|s)?|"
+                            r"interchanged|exchanged|reversed)\b|\bnot pin[- ](?:to[- ]pin[- ])?compatible|\bswaps? pins?\b")
+PIN_IS = re.compile(r"\b[Pp]ins? (\d{1,3}(?:(?:, ?(?:and )?| and | & )\d{1,3})*) (?:is|are) ((?:the )?[A-Z/][A-Z0-9_+/#-]*"
+                    r"(?:(?:, ?(?:and )?| and | & )[A-Z/][A-Z0-9_+/#-]*)*)(?![A-Za-z0-9])")
+_LEVEL_WORDS = {"HIGH", "LOW", "ON", "OFF", "TTL", "CMOS", "A", "AN", "I", "ESD", "NOT", "IN", "AT"}
+
+
+def said_otherwise(texts, part, mapping):
+    """Why the PDF's own words say this part's pins are not the drawing's, else None: a sentence that names this part
+    last before it and gives a pin another name ('In the XY1234 pin 3 is SYNC'), or says its pins differ."""
+    from .eval.score import norm_name
+    for p, text in enumerate(texts, 1):
+        if not re.search(r"(?i)\bpin", text):
+            continue
+        for s in re.split(r"(?<=[.;]) (?=[A-Z\u2022])", " ".join(text.split()))[:4000]:
+            if len(s) > 500 or not re.search(r"(?i)\bpin", s) or not re.search(r"\d", s):
+                continue
+            mine, others, _ = _device_names(s, part, listed=False)
+            if not mine:
+                continue
+            if others and SAID_DIFFERENT.search(s):
+                return f"page {p} says that this part's pins differ: '{s[:120]}'"
+            for m in PIN_IS.finditer(s):
+                before = [t.group() for t in _DEVICE.finditer(s[:m.start()].upper())]
+                own = [t for t in before if any(_device_names(t, part, listed=False))]
+                if not own or not _device_names(own[-1], part, listed=False)[0]:
+                    continue
+                nums = re.findall(r"\d+", m.group(1))
+                names = [x for x in re.split(r", ?(?:and )?| and | & ", re.sub(r"^the ", "", m.group(2))) if x]
+                for n, x in zip(nums, names) if len(nums) == len(names) else ():
+                    has = str(mapping.get(n) or "")
+                    if has and x not in _LEVEL_WORDS and norm_name(x) not in {norm_name(has), *map(norm_name, _alternates(has))}:
+                        return f"page {p} says that pin {n} of this part is {x}, the drawing has {has}"
+    return None
 
 
 # ---------------------------------------------------------------- the request
@@ -224,7 +736,92 @@ THREE_LEAD = re.compile(r"(?:SOT-?23|SOT-?323|SOT-?416|SOT-?523|SOT-?346|SC-?59|
 FRONT_ROW = re.compile(r"TO-?220|TO-?247|TO-?262|TO-?3P|I2PAK|TO-?251|IPAK", re.I)
 
 
+PAD_SEEN = re.compile(r"(?i)\b(?:exposed|thermal|cent(?:er|re|ral)|power) ?pad|\be-?pad\b|\bpowerpad|\bcent(?:er|re)\b")
+
+
+def centre_pad(rd, packages=()):
+    """The terminal of a reading that is the exposed pad in the middle of the outline, else None. It lies on no side, but
+    the answer has to give it one ('bottom', 1), and then the leads' numbers do not run round (LT3652IDD's 13, LTC4060's
+    17) or one terminal has no number (ISL8117's SGND/EPAD). Only one terminal more than an even number of leads (six
+    or more) that are numbered 1 to n without it, itself numbered n + 1 or not at all, where the package's name or the
+    reading says there is such a pad."""
+    terms, n = rd["terminals"], len(rd["terminals"]) - 1
+    if n < 6 or n % 2:
+        return None
+    pad = [t for t in terms if t["number"] in ("", str(n + 1))]
+    if len(pad) != 1 or sorted(t["number"] for t in terms if t is not pad[0]) != sorted(map(str, range(1, n + 1))):
+        return None
+    said = " ".join([rd["notes"], pad[0]["label"], rd["connections"].get(str(n + 1), "")])
+    return pad[0] if PAD_SEEN.search(said) or any(re.search(r"\dEP(?![A-Za-z])", str(p or "")) for p in packages) else None
+
+
 def numbers(rd, packages=()):
+    """numbers_of() of the reading, and of the same reading without the pad in the middle of its outline (centre_pad)
+    where that says nothing: the leads must then run round by themselves. A numbered pad keeps its number."""
+    got = numbers_of(rd, packages)
+    pad = centre_pad(rd, packages) if got[0] is None else None
+    if pad is None:
+        return got
+    leads, how = numbers_of(dict(rd, terminals=[t for t in rd["terminals"] if t is not pad], printed=True), packages)
+    if leads is None or how != "printed":
+        return got
+    if pad["number"]:
+        leads[pad["number"]] = pad["label"]
+    return leads, how
+
+
+PAD_STATED = re.compile(r"(?i)\bexposed\s+pad\s*\(?\s*\(?pin\s*(\d{1,3})\s*\)([^\n]*)(?=(?:\n([^\n]*))?)")
+PAD_BEFORE = re.compile(r"(?i)^|.*(?:\u00b0 ?C|C ?/ ?W)\W*")       # what may stand before it on its line: the thermal figures
+PAD_NET = re.compile(r" is ([A-Z][A-Z0-9_]*)(?:[,.;]? ?(?:and )?(?:it )?must be soldered to (?:the )?(?:pcb|gnd|ground)(?: ground| gnd)?"
+                     r"(?: plane)?)?[.,]?", re.I)
+NO_NET = {"NOT", "INTERNALLY", "ELECTRICALLY", "CONNECTED", "THE", "A", "AN", "ALSO", "TIED", "SOLDERED", "FLOATING", "NC", "NEGATIVE"}
+
+
+def pad_stated(texts, page_list, number, names=()):
+    """The net the drawing's pages give the numbered exposed pad in Linear Technology's words under the outline
+    ('EXPOSED PAD (PIN 17) IS GND, MUST BE SOLDERED TO PCB') -> its name, or None. Every mention of that numbered pad on
+    these pages has to give the same one name and nothing else ('IS GND OR V-', 'MUST BE CONNECTED TO SW', 'IS GND' that
+    runs on into the next line give none), at the start of its line ('DD8 PACKAGE: EXPOSED PAD ...' is said of one
+    package only); a pin description ('Exposed Pad (Pin 17): ...') has to name that net first. And any other line of these
+    pages that speaks of that pin number, or of the pad, names no other pin (names: the symbol's)."""
+    nets, described = set(), []
+    for p in page_list:
+        text = str((texts or {}).get(p) or "")
+        nets |= {m.group(1).upper() for m in re.finditer(r"(?i)\bexposed\s+pad\s+is\s+([A-Z][A-Z0-9_]*)", text)} - NO_NET
+        for m in PAD_STATED.finditer(text):
+            if m.group(1) != str(number):
+                continue
+            said, after = " ".join(m.group(2).split()), " ".join((m.group(3) or "").split())
+            if said.startswith(":"):
+                described.append(text[m.start():m.start() + 400])
+                continue
+            net = PAD_NET.fullmatch(" " + said)
+            ends = said.rstrip().endswith(".") or not after or not re.match(
+                r"[-+\u2013\u2212a-z(]|(?i:and|or|on|for|in|to|at|with|if|when|except|unless|of|but)\b", after)
+            before = text[:m.start()].rpartition("\n")[2]
+            alone = not before.strip() or PAD_BEFORE.fullmatch(before) and not _DEVICE.search(before.upper()) and "ACKAGE" not in before.upper()
+            nets.add(net.group(1).upper() if net and ends and alone and net.group(1).upper() not in NO_NET else None)
+    if len(nets) != 1 or None in nets:
+        return None
+    net = nets.pop()
+    from .eval.score import norm_name
+    own, others = norm_name(net), {norm_name(x) for x in names} | {"GND", "SGND", "PGND", "AGND", "VSS", "SW", "VIN", "VCC", "VOUT", "NC"}
+    others -= {own, "", *(["GND"] if own.endswith("GND") else [])}      # ('tied to ground' beside PGND is no other name)
+    said = lambda t: [x for x in (norm_name(w) for w in re.findall(r"[A-Za-z~/][\w/+-]*", t) if w.upper() == w) if x in others | {own}]
+    for d in described:
+        if (said(d.partition(":")[2]) or [None])[0] != own:
+            return None
+    k = re.escape(str(number))                         # ('SW (Pins 7/9)', 'XY1234 PAD IS SW', a pin table's '9 SW Switch')
+    speaks = re.compile(rf"(?i)\bpins? ?\(?(?:\d+ ?[,/&] ?)*{k}\b|\b(?:e-?)?pad(?:dle)?\b|"
+                        rf"^\W*{k}\W+[A-Z~/]\S*\s+[a-z]{{3}}|^\W*[A-Z~/]\S*\W+{k}\W+[a-z]{{3}}")
+    for p in page_list:
+        for m in re.finditer(r"[^\n]+", str((texts or {}).get(p) or "")):
+            if speaks.search(m.group()) and not re.match(r"(?i)\W*exposed pad \(pin \d+\):", m.group()) and set(said(m.group())) - {own}:
+                return None
+    return net
+
+
+def numbers_of(rd, packages=()):
     """{pin number: label} from the reading, or (None, why). Printed numbers are taken only when they run round the
     outline as the stated view numbers them; unprinted ones only where the outline alone settles them."""
     terms = rd["terminals"]
@@ -389,6 +986,10 @@ def same_pin(kind, num, a, b, names=((), ())):
         return xtal_role(num, a) is not None and xtal_role(num, a) == xtal_role(num, b)
     if kind in ("mosfet", "bjt", "diode") and role(a) and role(a) == role(b):
         return True
+    if str(a or "").split() and str(a).split() == str(b or "").split():
+        return True                            # the same words on both sides, letter for letter (BCV61's 'collector TR1':
+        #                                        _one_of below took it for a list of functions that pin 1, 'collector
+        #                                        TR2; base TR1 and TR2', lists too, and called it a difference)
     if str(b or "").strip() and role(b) == "NC" and role(a) == "NC":   # (a blank label confirms nothing: review 2026-11-25, r3 F6, a symbol's
         return True                            # NC on the part's EN pin agreed with an unlabelled terminal)
     # the same name with the active-low mark on one side only (Q vs ~{Q}, EN vs ~{EN}) is the pin's sense inverted:
@@ -801,6 +1402,15 @@ def page_words(data, page):
             cur = [c, l, b, r, t, []]
             words.append(cur)
         cur[5] += [(l, b, r, t)] * len(c)
+    joined = []
+    for x in words:                                    # a subscript's space cuts a name before its '_' (LT3652's
+        p = joined[-1] if joined else None             # 'V' with 'IN', then '_REG': read as a second VIN by pin 2)
+        if p and re.match(r"_[A-Za-z0-9]", x[0]) and p[0][-1].isalnum() and not p[0].isdecimal() and -1.5 < x[1] - p[3] < 0.18 * (p[4] - p[2]) \
+                and abs(x[2] + x[4] - p[2] - p[4]) / 2 < 0.6 * (p[4] - p[2]):
+            p[:] = [p[0] + x[0], p[1], min(p[2], x[2]), max(p[3], x[3]), max(p[4], x[4]), p[5] + x[5]]
+        else:
+            joined.append(x)
+    words = joined
     return [(x[0], (x[1] + x[3]) / 2, (x[2] + x[4]) / 2, x[1], x[3], x[4] - x[2], tuple(x[5])) for x in words]
 
 
@@ -1226,6 +1836,87 @@ def _running_text(words, labels=()):
     return out
 
 
+_VALUE = r"[-–+±−]?\s?\d+(?:\.\d+)?\s?(?:[mkµμu]?[VAW]|°\s?C)"
+RATING = re.compile(rf"(?:{_VALUE}|(?P<a>[A-Z][\w/~]*)\s?[-–+]\s?{_VALUE})(?:(?:\s?to\s?|\s?,\s?)(?:{_VALUE}|(?P<b>[A-Z][\w/~]*)"
+                    rf"(?:\s?[-–+]\s?{_VALUE})?))?|(?i:indefinite)")
+
+
+def _leader_rows(words, pins, objects=None):
+    """The indexes of the words a dotted leader follows on their line ('VIN, EN/UV, PG ........ 42V': the ratings beside
+    the pinout on the second page of every Linear Technology sheet), and of a list of names broken at a comma over such
+    a line. Only when the words before the dots are the names in `pins` and nothing else, and one value with its unit
+    follows them: any other row ('VIN (Pin 1)', 'VIN 1', 'VIN .... 1 42V') may be a list of pins. A row that gives a pin
+    name and a bare number goes to `objects`. A drawing's label has no leader. Leader: five dots or more in a row, a
+    letter's height apart at most."""
+    flat = [i for i, w in enumerate(words) if len(w) >= 6 and not (len(w[0]) > 1 and w[5] > 1.3 * (w[4] - w[3]))]
+    dots = sorted((i for i in flat if words[i][0] and not words[i][0].strip(".")), key=lambda i: (round(words[i][2]), words[i][3]))
+    leaders = []                                       # [left, right, y, dots]
+    for i in dots:
+        w = words[i]
+        if leaders and abs(leaders[-1][2] - w[2]) < 1 and -1 < w[3] - leaders[-1][1] < 6:
+            leaders[-1][1], leaders[-1][3] = w[4], leaders[-1][3] + len(w[0])
+        else:
+            leaders.append([w[3], w[4], w[2], len(w[0])])
+    names = [i for i in flat if words[i][0].strip(".")]
+    from .eval.score import norm_name
+    known = {norm_name(x) for nm in pins for x in [nm, *_alternates(nm)]} - {""}
+
+    def line(left, y):                                 # the words that end at `left`, one word space after another
+        got, size = [], 7.0                            # (a comma set as a word of its own is small and stands low)
+        while True:
+            near = [i for i in names if abs(words[i][2] - y) <= 0.75 * size and i not in got
+                    and -1 <= left - words[i][4] <= 0.8 * size]
+            if not near:
+                return got
+            got.append(max(near, key=lambda i: words[i][4]))
+            left, size = words[got[-1]][3], max(size, words[got[-1]][5])
+
+    def after_dots(right, y):                          # what stands after the leader, up to the next column
+        after = sorted((words[i][3], words[i][4], words[i][0]) for i in flat if abs(words[i][2] - y) <= 5.5
+                       and (words[i][3] >= right - 1 or words[i][3] <= right + 1 < words[i][4]))
+        said, end = "", right
+        for left, stop, t in after:                    # (up to the next column; a value's '4' and '.5V' stand together)
+            if left - end > 14 and said:
+                break
+            t = t if said else t.lstrip(".")
+            said, end = said + (" " if said and t and left - end > 2 else "") + t, max(end, stop)
+        return said.strip()
+
+    def one_value(said):
+        m = RATING.fullmatch(said)
+        return bool(m) and all(norm_name(x) in known | {"VCC", "VIN"} for x in (m["a"], m["b"]) if x)
+
+    def bare(text):                                    # a number that is no value and no note's: a pin's
+        text = re.sub(r"(?i)\(notes?[\d\s,]*\)|\d*\.\d+", " ", text)
+        return re.search(rf"(?<![\w–+±−-])[1-9]\d{{0,2}}(?![\d.])(?!\s?(?:[mkµμu]?[VAW]|°\s?C|to\b)(?![A-Za-z]))", text)
+
+    def only_names(row):                               # 'VIN, EN/UV' and nothing else: no number, no word of another kind
+        said = " ".join(words[i][0] for i in sorted(row, key=lambda i: words[i][3])).strip(" ,.")
+        return all(norm_name(x) in known or x.lower() in ("voltage", "voltages", "and", "&")
+                   for x in re.split(r"[\s,]+", said))
+
+    out = set()
+    for left, right, y, n in leaders:
+        row, value = (line(left, y), after_dots(right, y)) if n >= 5 else ([], "")
+        said = " ".join(words[i][0] for i in sorted(row, key=lambda i: words[i][3]))
+        if objects is not None and any(norm_name(x) in known for x in re.split(r"[\s,()\d]+", said) if x) and \
+                (bare(said) or bare(value)):
+            objects.append(said + " ... " + value)     # ('VIN 1 .... 42V', 'VIN .... 1 42V': a list of pins)
+        if not one_value(value):
+            row = []
+        while row and not out >= set(row):
+            if not only_names(row):                    # ('VIN (Pin 1) .... 42V', 'VIN 1', 'VIN, Terminal 1')
+                break
+            out |= set(row)
+            x0, x1 = min(words[i][3] for i in row), max(words[i][4] for i in row)
+            top, size = max(words[i][2] for i in row), max(words[i][5] for i in row)
+            ends = [i for i in names if words[i][0].endswith(",") and 0.75 * size < words[i][2] - top + 0.3 * size < 2 * size
+                    and words[i][4] > x0 and words[i][3] < x1 + 6 * size]
+            last = max(ends, key=lambda i: words[i][4], default=None)
+            row = [last] + line(words[last][3], words[last][2]) if last is not None else []
+    return out
+
+
 def _parts(text, pieces=()):
     """[(start, end)] of the functions a printed word lists, as _alternates() cuts a name: at brackets, commas and
     blanks, and at a '/' between two functions; a '/' that starts a function is its mark and stays with it.
@@ -1355,7 +2046,7 @@ def _wanted(mapping, pins, named):
 
 
 def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False, trace=None, pins=None,
-                 bars_of=None):
+                 bars_of=None, found=None, pad=None):
     """None when the PDF's own text layer places the drawing's names by their pin numbers, else why not. The page's
     pin numbers are grouped into whole drawings (whole_drawings(): each of 1..n once); each copy of a name belongs to
     the number nearest to it, of EVERY number on the page (a name beside pin 14 of a bigger outline is not a name of
@@ -1381,12 +2072,17 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     (pins [(num, name)]; the drawing's own labels when not given). A difference is a conflict; a mark that cannot
     be told, on any copy placed by its own pin in any drawing of these pages (whole or not, with every name or not),
     leaves the part unchecked whatever else confirms: a plain-looking table or a second drawing never outvotes it
-    (second review 2026-12-09). words_of given with no bars_of: a test's page, with no bars."""
+    (second review 2026-12-09). words_of given with no bars_of: a test's page, with no bars. found: a list that takes (page, box, every
+    outline's box on that page) of each drawing that confirms, to ask whose it is (another_name).
+    pad: (number, net) of a numbered pad in the middle, left out of the mapping (judge): its label is no lead's."""
     from .eval.score import norm_name, WORDS
     n = len(mapping)
     first = lambda s: re.split(r"[\s\[(]", str(s).strip())[0]
     named = {num: {norm_name(first(s)), norm_name(first(s).rsplit("_", 1)[0])} for num, s in mapping.items()
              if str(s or "").strip() and not numbered(num, s)}     # "PC14-OSC32_IN": the "_IN" may be its own word
+    whole_names = {num: norm_name(first(mapping[num])) for num in named}
+    for num, nm in named.items():                      # ... unless what is left is another pin (VIN beside VIN_REG)
+        nm -= {x for k, x in whole_names.items() if x != whole_names[num]}
     # a multi-function label ("(PCINT3/XTAL1/CLKI/OC1B/ADC3) PB3"): the functions no other pin's label lists, each a
     # word of its own in the text layer (the label as a whole is none)
     alts = {num: {norm_name(x) for x in _alternates(s)} - {""} for num, s in mapping.items() if num in named}
@@ -1406,7 +2102,7 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     if bars_of is None:
         from . import pdf_overline as PO
         bars_of = PO.page_bars if words_of is None else (lambda data, page: {})
-    confirmed, conflict, partial, doubt, stray, unread = None, None, None, None, None, None
+    confirmed, conflict, partial, doubt, stray, unread, listed = [None] * 7
     for page in page_list:
         raw = (words_of or page_words)(data, page)
         numw = [w for w in raw if w[0].isdecimal() and int(w[0]) >= 1]
@@ -1423,6 +2119,10 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
         seen = [dict() for _ in every]                 # per drawing: pin -> numbers its name's copies sit by
         against = [dict() for _ in every]              # per drawing: pin -> other pins' numbers its spelled-out name sits by
         prose = None                                   # the words in running text (worked out when first asked)
+        lists = []                                     # rows with a dotted leader that number a pin
+        ruled = _leader_rows(raw, list((mapping or {}).values()) + [nm for _, nm in pins or []], lists)
+        if lists:
+            listed = listed or f"page {page} also lists pins on dotted lines ({lists[0][:60]}): not compared"
         reach = [max([pitch[k] for k in where.get(q, ())] or [0.0]) for q in range(len(nums))]
         lone = set()                                   # pins with a copy of their name that no printed number is near
         rows = {q for g in whole if one_line(g, nums) for q in g}      # the numbers of a table's column (or a single row)
@@ -1456,6 +2156,14 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 owners.append(num)
             if not owners:
                 continue
+            if pad and norm_name(w[0].rstrip(",.;")) == norm_name(pad[1]):
+                # the pad's own label under its number in the middle of the outline, or the sentence that names it
+                line = {v[0].upper() for v in raw if abs(v[2] - w[2]) < 3}
+                if {"EXPOSED", "PAD", "(PIN", f"{pad[0]})"} <= line:
+                    continue
+                far = [((q[1] - w[1]) ** 2 + (q[2] - w[2]) ** 2, q[0] != pad[0]) for q in numw]
+                if min(far)[1] is False:
+                    continue
             at = [_beside(w, q) for q in numw]         # the nearest number, one on the label's own line first
             i = min(range(len(nums)), key=lambda q: (at[q][0] ** 2 + (OFF_LINE * at[q][1]) ** 2,
                                                      (nums[q][1] - w[1]) ** 2 + (nums[q][2] - w[2]) ** 2))
@@ -1469,7 +2177,7 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 # (a capitalised word that spells a pin out, 'Input', 'Ground', is a label wherever it stands, also
                 # among ordinary words: ON Semi's note 'Pin 1. Input 2. Ground 3. Output' is the part's own pin
                 # assignment and read as a sentence: second review 2026-12-09, HIGH C)
-                label = w[-1] not in prose or capital
+                label = w[-1] not in prose and w[-1] not in ruled or capital
                 if label:
                     # (a wide table's far column is still its row's cell: the name on the line of its OWN pin's
                     # number in a pin table's number column, however far along: 'RA3 | 4 | ... | MCLR'.
@@ -1557,6 +2265,12 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                                       "printed (a drawing the text layer does not number)")
                 else:
                     confirmed = confirmed or page
+                    if found is not None:
+                        others = any_outlines(raw) if len(nums) <= 600 else []
+                        box = lambda q: (min(z[1] for z in q), min(z[2] for z in q), max(z[1] for z in q), max(z[2] for z in q))
+                        found.append((page, box([nums[i] for i in whole[k]]),
+                                      [box([nums[i] for i in g]) for g in every] + [box(g) for g in others],
+                                      {len(g) for g in others}))
             else:
                 partial = partial or f"page {page}: {len(got)} of {len(named)} names placed"
     if conflict:
@@ -1565,9 +2279,9 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
         # a mark that cannot be told is never outvoted: a plain-looking table or a second drawing on the pages
         # read confirmed a symbol WITHOUT the bar that the part's own drawing may draw
         return unread
-    if confirmed:
+    if confirmed and not listed:
         return None
-    return stray or partial or doubt or "no page's text layer prints a whole pinout drawing of this package"
+    return listed or stray or partial or doubt or "no page's text layer prints a whole pinout drawing of this package"
 
 
 DOUBT = re.compile(r"\b(can ?not|unsure|unclear|not sure|uncertain|ambiguous|disagree|differ|conflict|mismatch|"
@@ -1593,6 +2307,15 @@ def _family_name(f):
     return "DIP" if f.endswith("DIP") else "SOIC" if f in ("SO", "SOP", "SOIC") else f
 
 
+def _outlines(fams):
+    """The lands families() names stand for (stdparts.ALIASES: SOT457 and SC74 are one land), and with one the others of
+    its outline (librarian._SAME_OUTLINE: SC-74 is the SOT-23-6 / TSOP-6 outline)."""
+    from .stdparts import ALIASES
+    from .librarian import _SAME_OUTLINE
+    lands = {ALIASES.get(f + n) for f, n in fams if n} - {None, ""}
+    return lands.union(*[g for g in _SAME_OUTLINE if g & lands])
+
+
 def same_package(title, packages):
     """None when the drawing's title names no package, or names one the part's package texts name too; else why not."""
     a, b = families([title]), families(packages)
@@ -1602,12 +2325,14 @@ def same_package(title, packages):
         for fb, nb in b:
             if _family_name(fa) == _family_name(fb) and (not na or not nb or na == nb):
                 return None
+    if _outlines(a) & _outlines(b):                   # two names of one outline: SOT457 (Nexperia) is JEITA's SC-74
+        return None
     return f"the drawing is titled {title}, not this part's package ({', '.join(sorted(f + n for f, n in b))})"
 
 
 def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=None, logic=None):
     """The verdict on the first read's symbol pins [(num, name)] from a second read's reading. -> dict with status
-    agreed | disagreed | unchecked and why."""
+    agreed | disagreed | unchecked and why; an agreement says where the drawings that agree stand ("placed": placed_names' found)."""
     if rd["instructions"]:
         return {"status": "unchecked", "why": "the pages carry text that tries to instruct the model: "
                 + "; ".join(rd["instructions"][:2])[:200]}
@@ -1619,6 +2344,34 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
     mapping, how = numbers(rd, packages)
     if mapping is None:
         return {"status": "unchecked", "why": how}
+    found, centre = [], None
+    middle = centre_pad(rd, packages) if numbers_of(rd, packages)[0] is None else None     # (numbers() set it aside)
+    if middle and middle["number"] in mapping and data is not None:
+        # the pad is a numbered pin of the drawing: the leads are placed by their numbers like any other outline's, and
+        # the pad's net is the one the maker's sentence beside the drawing gives that number
+        if texts is None:
+            from .pin_text import page_texts
+            texts = page_texts(data)
+        k, net = middle["number"], pad_stated(texts, page_list, middle["number"], [s for _, s in pins])
+        own = next((p for p in pins if p[0] == k), None)
+        if not net or not own or len(pins) != len(mapping):
+            return {"status": "unchecked", "drawing": mapping, "why": f"the drawing has a pad in its middle numbered {k}, "
+                    + ("the symbol has no such pin" if not own else "and no sentence beside it says what it is connected to")}
+        else:
+            from .eval.score import norm_name
+            if any(norm_name(x) != norm_name(net) for x in (own[1], middle["label"] or net)):
+                return {"status": "disagreed", "drawing": mapping, "why": f"the pinout drawing's page says the exposed pad "
+                        f"(pin {k}) is {net}; symbol {own[1]}, drawing {middle['label'] or 'no name'}"}
+            centre, pins, mapping = (k, net), [p for p in pins if p != own], {n: x for n, x in mapping.items() if n != k}
+    elif middle and not middle["number"]:
+        from .eval.score import norm_name
+        own = [s for n, s in pins if n not in mapping]
+        parts = {norm_name(x) for x in re.split(r"[/,]| - ", middle["label"])} | {norm_name(middle["label"])}
+        nets = {x for x in parts - {""} if not PAD_ITSELF.fullmatch(x) and not PAD_SEEN.search(x)}
+        if len(own) != 1 or nets and norm_name(own[0]) not in parts or nets and PAD_ITSELF.fullmatch(norm_name(own[0])):
+            return {"status": "unchecked", "drawing": mapping, "why": "the drawing has a pad in its middle"
+                    + (f" named {middle['label']}" if middle["label"] else "") + ", the symbol "
+                    + (f"calls it {own[0]}" if len(own) == 1 else "has no pin for it")}
     pad = unnumbered_pad(pins, mapping)
     if pad:                                           # the drawing leaves the exposed pad out: the symbol's pad pin
         if data is None or pad_printed(data, page_list, len(mapping)):   # is not a terminal of it
@@ -1668,13 +2421,13 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
                 "no PDF to check the names in"
             if not miss:
                 miss = placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0,
-                                    quad=quad_row(packages), pins=pins) if placed is None else placed(mapping)
+                                    quad=quad_row(packages), pins=pins, found=found, pad=centre) if placed is None else placed(mapping)
         except Exception as e:                         # a page check that breaks confirms nothing
             miss = f"the page's own text could not be checked ({type(e).__name__}: {str(e)[:120]})"
         if miss:
             return {"status": "unchecked", "why": miss}
     return {"status": "agreed", "why": f"{len(pins)} pins agree with the pinout drawing ({how})", "drawing": mapping,
-            "how": how}
+            "how": how, "placed": found}
 
 
 # ---------------------------------------------------------------- the whole check
@@ -1688,7 +2441,8 @@ def confirm(reader, job, res, kind, packages):
     pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
     if not data or not pins:
         return {"status": "unchecked", "why": "no PDF or no symbol pins to check"}
-    page_list = pages(data, job.get("part"), packages=packages)
+    look = Pages(data, job.get("part"), packages)
+    page_list = pages(data, job.get("part"), packages=packages, look=look)
     try:
         from . import pdf_render as PR
         images = [PR.render_png(data, p, DPI) for p in page_list]
@@ -1710,7 +2464,17 @@ def confirm(reader, job, res, kind, packages):
         return {"status": "waiting", "why": str(e)}
     except Unavailable as e:
         return {"status": "unchecked", "why": str(e)}
-    v["pages"] = page_list
+    v["pages"], found = page_list, v.pop("placed", ())
+    if v["status"] == "agreed":
+        try:
+            why = another_name(look, job.get("part"), packages, page_list, found, (v.get("drawing") or {}).values()) or \
+                said_otherwise(look.texts, job.get("part"), v.get("drawing") or {})
+            if not why and page_list != text_pages(look.texts, data, job.get("part"), packages=packages)[0]:
+                why = not_alone(look, page_list)
+        except Exception as e:                        # a check that breaks confirms nothing
+            why = f"the PDF could not be searched for another pinout ({type(e).__name__}: {str(e)[:120]})"
+        if why:
+            v.update(status="unchecked", why=f"the drawing agrees, but {why}")
     got = getattr(getattr(reader, "results", None), "get_check", None)
     if getattr(reader, "assistant", None) is not None or (callable(got) and (got(key) or {}).get("via") == "assistant"):
         if v.get("status") == "disagreed":

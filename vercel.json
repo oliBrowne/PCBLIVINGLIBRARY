@@ -5,6 +5,14 @@
   "buildCommand": "",
   "outputDirectory": "site",
   "cleanUrls": true,
+  "trailingSlash": false,
+  "git": {
+    "deploymentEnabled": {
+      "**": false,
+      "main": true,
+      "claude/site-*": true
+    }
+  },
   "headers": [
     {
       "source": "/(.*)",

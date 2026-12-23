@@ -77,6 +77,7 @@ SETTINGS = {"model": MODEL, "effort": "high", "api_key_env": "ANTHROPIC_API_KEY"
             "agreeing_reads": "release",          # your assistant's two agreeing reads: release, flagged | hold (crosscheck)
             "second_model": "", "second_release": "show",   # a held read, read whole again by another model (two_reads)
             "pin_drawing_check": "auto",          # a pinout drawn as a picture: ecadlib.pin_drawing
+            "pad_drawing_check": "auto",          # finished pads against the maker's drawing: ecadlib.drawing_check
             "folder": "",                                   # PDFs a person downloaded, <MPN>.pdf: tried before any link
             "archive": True,                                # no link gave a PDF: the Internet Archive's copy (ecadlib.ds_archive)
             "standard_land": "auto",                        # a read that identifies a standard package: off | auto | always
@@ -226,6 +227,22 @@ def settings(rules=None):
     if os.environ.get("ECADLIB_NO_WEB_SEARCH"):       # one run with no billed search, whatever the rules say
         cfg["web_search"] = cfg["web_search_package"] = cfg["web_search_pinout"] = False
     return cfg
+
+
+def download_ways(cfg):
+    """[datasheet] download (ECADLIB_DOWNLOAD for one run) as PdfStore takes it: "auto", "plain" or a list of ways.
+    Raises DatasheetError for a way there is not."""
+    from . import pdf_fetch as PF, rules as RU
+    env = os.environ.get("ECADLIB_DOWNLOAD", "").strip()
+    dl = env or cfg.get("download")
+    dl = "auto" if dl is None else dl
+    if isinstance(dl, str) and dl not in ("auto", "plain"):
+        dl = RU.without_browser_way([w.strip() for w in dl.split(",") if w.strip()], "ECADLIB_DOWNLOAD")
+        bad = [] if dl == "auto" else [w for w in dl if w not in PF.TIERS]
+        if bad:
+            raise DatasheetError(f"{'ECADLIB_DOWNLOAD' if env else '[datasheet] download'}: {', '.join(bad)} is not a way "
+                                 f"to download: use auto, plain or a comma list of {', '.join(PF.TIERS)}")
+    return dl
 
 
 def _usd_arg(s):
@@ -2043,6 +2060,51 @@ def land_unread(spec, pages):
     where = ", ".join(str(p) for p in pages[:4])
     return (f"no footprint: the datasheet prints a recommended land for this package (page {where}) but the read did not "
             "return it, so the IPC pads would differ from the maker's land; read the land from that page")
+
+
+# a note that gives the maker's land ("Recommended land (page 11): pads 0.8 x 1.0, row centre-to-centre 6.5 mm"), and the
+# words that say it is something else: none printed, not dimensioned, or a land the read worked out or chose itself
+NOTED_LAND = re.compile(r"\b(?:recommended|suggested|maker'?s|manufacturer'?s)\s+(?:\w+\s+){0,2}?(?:lands?|foot\s?prints?|"
+                        r"(?:solder(?:ing)?|mount(?:ing)?)\s+pads?|pads?\s+layout|pc\s?b\s+layout)\b|\bland\s+pattern\b|"
+                        r"\bmount(?:ing)?\s+pads?\b", re.I)
+NOT_THE_LAND = re.compile(r"\b(?:no|not|none|never|cannot|without|nor|unread\w*|unclear|blur\w*|illegible|omit\w*|missing|"
+                          r"another|other|different|instead|ipc\S*|kicad\S*|jedec|typical|default|deriv\w*|comput\w*|calculat\w*|"
+                          r"estimat\w*|assum\w*|guess\w*|scaled|chosen|chose|choices?|check|verify)\b|n['\u2019]t\b", re.I)
+
+
+def land_in_notes(spec, notes):
+    """The read's own note that gives the maker's recommended land (a land named, two sizes or more, no word that it is
+    not printed, unsure or the read's own choice: NOT_THE_LAND) while its land is empty, else None. Never parsed into
+    pads: which number is which is the model's to say, and a land drawn as a picture has no page text to check it against
+    (LTV-352T, paid run 2026-12-08: Lite-On's page 11 has only the heading as text, so ds_route.land_pages, which
+    wants the sizes there too, did not know the page either). Asked for (_land_left_out), or said to the person."""
+    from . import ds_route as DR
+    land = spec.get("land") if isinstance(spec.get("land"), dict) else {}
+    if spec.get("package_type") not in IPC_LAND or spec.get("pad_table") or any(land.get(k) for k in LAND_KEYS):
+        return None
+    for n in notes if isinstance(notes, list) else []:
+        n = re.sub(r"\s+", " ", n).strip() if isinstance(n, str) else ""
+        if NOTED_LAND.search(n) and not NOT_THE_LAND.search(n) and len(DR.DIM_NUM.findall(n)) >= DR.LAND_SIZES:
+            return n[:300]
+    return None
+
+
+def land_noted_unread(spec, notes):
+    """The hold line for a read whose notes give the maker's land and whose land is empty (land_in_notes), as
+    land_unread's for a land the page text shows. None otherwise."""
+    n = land_in_notes(spec, notes)
+    return n and (f'no footprint: the read gives the maker\'s recommended land only in its notes ("{n}"), so the IPC pads '
+                  "would differ from it; check it on the land pattern page and enter it as the read's land")
+
+
+def only_foot_blank(spec):
+    """True when all that stops the build is the blank foot (terminal_length) of a leaded or two-terminal package: the
+    maker's lead land would size the pads without it (footprint_gen.land_sizes_leads)."""
+    try:
+        return set(build_blockers(spec)) in ({"terminal_length"}, {"terminal_length or inner_span"}) and \
+            spec.get("package_type") in ("gullwing", "chip", "molded")
+    except Exception:                                 # an answer too broken to say
+        return False
 
 
 FG_TAB_LAND = ("tab_length", "tab_width", "tab_center")      # footprint_gen.TAB_LAND
@@ -4532,6 +4594,12 @@ def _pinout_searched(st, saved):
 DOWNLOAD_S = 120                                      # wall-clock limit for one datasheet download
 
 
+def seconds_left(most):
+    """most seconds, or what is left of this thread's time for a download made only for a check (QuickStore), if less."""
+    until = getattr(_PUBLIC, "until", None)
+    return most if until is None else max(0.5, min(most, until - time.monotonic()))
+
+
 def read_capped(r, limit=None, deadline=None):
     """Body of a streamed requests response: at most limit + 1 bytes (the caller reports "larger than"), within
     deadline seconds overall (requests' timeout is per socket read, so a host sending a byte a minute never times out)."""
@@ -4542,14 +4610,14 @@ def read_capped(r, limit=None, deadline=None):
     read1 = getattr(raw, "read1", None)
     if not callable(read1):                           # urllib3 1.x / a test double: one capped read
         return raw.read(limit + 1, decode_content=True)
-    t0, buf, deadline = time.monotonic(), bytearray(), DOWNLOAD_S if deadline is None else deadline
+    t0, buf, deadline = time.monotonic(), bytearray(), seconds_left(DOWNLOAD_S) if deadline is None else deadline
     while len(buf) <= limit:
         chunk = read1(65536, decode_content=True)
         if not chunk:
             break
         buf += chunk
         if time.monotonic() - t0 > deadline:
-            raise DatasheetError(f"download too slow ({len(buf) >> 10} KB in {deadline} s); stopped")
+            raise DatasheetError(f"download too slow ({len(buf) >> 10} KB in {deadline:.0f} s); stopped")
     return bytes(buf)
 
 
@@ -4655,7 +4723,10 @@ def datasheet_urls(item=None, ln=None, row=None, found=None):
     """Datasheet links to try, best first, each with where it came from: the BOM's datasheet column, the link an official
     part API gave in triage (Nexar / DigiKey / Mouser), the plan's
     ComponentLink2URL / Datasheet, one a source found (KiCad symbol Datasheet property, EasyEDA lcsc.url),
-    LCSC's datasheet URL pattern for the part's LCSC number, then the maker's own URL pattern (MAKER_URLS)."""
+    LCSC's datasheet URL pattern for the part's LCSC number, then the maker's own URL pattern (MAKER_URLS).
+    A link only a BOM uploaded over MCP gives (item["bom_from"], librarian.run) says so (ds_assistant.BOM_LINK), and
+    comes after the others when it is on neither the maker's nor a distributor's site."""
+    from . import ds_assistant as DA
     par = {p["name"]: p["value"] for p in (item or {}).get("parameters", [])}
     fd = (found or {}).get("datasheet") or ("", "")
     cands = [((ln or {}).get("datasheet"), "BOM"), ((row or {}).get("src_datasheet"), f"{(row or {}).get('src') or 'part source'} datasheet link"),
@@ -4669,6 +4740,12 @@ def datasheet_urls(item=None, ln=None, row=None, found=None):
     mpn = (ln or {}).get("mpn") or par.get("Manufacturer Part Number") or (row or {}).get("mpn") or (row or {}).get("src_mpn")
     maker = (ln or {}).get("manufacturer") or par.get("Manufacturer") or (row or {}).get("manufacturer")
     cands += maker_urls(mpn, maker, [str(u or "").strip() for u, _ in cands])
+    if (item or {}).get("bom_from") == "assistant":    # (the plan's own two parameters hold the BOM's link as well)
+        same = lambda u: api_url(clean_url(u))
+        bom = ("BOM", "LCSC datasheet link", "plan Datasheet")
+        known = {same(u) for u, w in cands if u and w not in bom}
+        cands = [(u, DA.BOM_LINK if w in bom and same(u) not in known else w) for u, w in cands]
+        cands.sort(key=lambda c: c[1] == DA.BOM_LINK and not DA.vouched_site(clean_url(c[0]), maker))
     out, seen = [], set()
     for u, w in cands:
         u = clean_url(u)
@@ -5375,11 +5452,9 @@ class PdfStore:
         self.pages = {}                               # product page link -> (its HTML, where it was served from), as
                                                       # followed to the PDF this run (page_html)
         self.fns = {"headers": lambda url, part: PF.headers_get(url, timeout=self._headers_s()),
-                    "impersonate": lambda url, part: self._tool("impersonate").get(url),
-                    "browser": lambda url, part: self._tool("browser").get(url),
+                    "impersonate": lambda url, part: PF.shared().get(url),       # one session per process, not one per reader
                     "handoff": lambda url, part: self.handoff.get(url, part)}
-        self.missing = {"impersonate": None if PF.impersonate_available() else f"not installed ({PF.INSTALL})",
-                        "browser": None if PF.playwright_available() else f"not installed ({PF.INSTALL})"}
+        self.missing = {"impersonate": None if PF.impersonate_available() else f"not installed ({PF.INSTALL})"}
 
     def _headers_s(self):
         """The headers way's read timeout: short when a stronger way follows it (a site that stalls a script's TLS
@@ -5389,10 +5464,6 @@ class PdfStore:
         if later is None:
             later = self.ways[self.ways.index("headers") + 1:] if "headers" in self.ways else []
         return PF.HEADERS_S if any(w != "handoff" and not self.missing.get(w) for w in later) else 60
-
-    def _tool(self, name):
-        from . import pdf_fetch as PF
-        return PF.shared(name)                        # one headless browser per process, not one per reader
 
     def _pace(self, url):
         """The per-host rate limit of the CachedHTTP passed in, for a request that does not go through it."""
@@ -5423,7 +5494,7 @@ class PdfStore:
         link = lambda base: lambda h: (lambda u: u if u and u not in (url, base) else None)(pdf_link(h, base))
         # ecadlib's own request refused (a reset, a stall) is tried once, with a shorter wait, when another way follows:
         # that way gets the site's answer at once (analog.com, molex.com: 65-186 s of tries before curl_cffi got it in
-        # 2 s). A link that lands on a home page or a site search goes on too: a browser can still reach the file there
+        # 2 s). A link that lands on a home page or a site search goes on too: another way can still reach the file there
         # (Skyworks); it is said to be gone once every way failed (_fetch)
         move_on = any(w != "handoff" and not self.missing.get(w) for w in ways)
         if not ways:
@@ -5528,7 +5599,8 @@ class PdfStore:
             h._last[host] = time.time()
         get, r = sess.get if sess is not None else requests.get, None
         try:
-            r = get(url, timeout=60 if timeout == 60 else (60, timeout), allow_redirects=True, stream=True,
+            left = seconds_left(60)
+            r = get(url, timeout=left if timeout >= left else timeout if left < 60 else (60, timeout), allow_redirects=True, stream=True,
                     headers={"Accept": "application/pdf,*/*;q=0.8"}, **redirect_hooks())
             data = read_capped(r)
         except DatasheetError as e:                   # too slow (the URL can still go to the API), or a redirect refused
@@ -5736,9 +5808,59 @@ class PdfStore:
         return data, dict(meta, from_cache=False)
 
 
+class QuickStore(PdfStore):
+    """PdfStore for a download nothing but a free check needs: the part must not wait for it. A part's downloads have
+    BUDGET_S seconds together (budget()), each link is tried once, and a host that did not answer or refused, or a link
+    that gave no PDF, is not asked again in this run. No headless browser (it takes most of that time to open a page),
+    no Internet Archive, no person. Same folder as PdfStore: what is downloaded here serves every later read."""
+    BUDGET_S = 20
+    WAIT_S = 10                                       # for an answer: a dead link leaves time for the next one
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.ways = [w for w in self.ways if w != "browser"]
+        self.dead, self.failed, self.until = {}, {}, None    # host -> why; link -> why
+
+    def budget(self):
+        self.until = time.monotonic() + self.BUDGET_S
+
+    def _spent(self):
+        return self.until is not None and time.monotonic() >= self.until
+
+    def _fetch(self, url, *a, **k):
+        from urllib.parse import urlparse
+        host = urlparse(url).hostname or ""
+        if url in self.failed or host in self.dead:
+            raise DatasheetError(f"{url}: not asked again ({self.failed.get(url) or f'{host}: {self.dead[host]}'})")
+        if self._spent():
+            raise DatasheetError(f"{url}: not asked: the {self.BUDGET_S} s for this part are over")
+        was, _PUBLIC.until = getattr(_PUBLIC, "until", None), self.until
+        try:
+            return super()._fetch(url, *a, **k)
+        except DatasheetError as e:
+            self.failed[url] = str(e).removeprefix(f"{url}: ")
+            raise
+        finally:
+            _PUBLIC.until = was
+
+    def _download(self, url, *a, **k):
+        from urllib.parse import urlparse
+        got = super()._download(url, *a, **k)
+        if got[4] or got[0] not in (404, 410) and not 200 <= (got[0] or 0) < 300:   # (a 404 is about the link only)
+            self.dead[urlparse(url).hostname or ""] = got[4] or f"HTTP {got[0]}"
+        return got
+
+    def _get_retrying(self, url, move_on=False):
+        return self._get(url, seconds_left(self.WAIT_S))[:5]
+
+    def _headers_s(self):
+        return seconds_left(self.WAIT_S)
+
+
 PAGE_DRAWING_PAGES = 8     # a product page's drawing PDF: a few sheets (Reader._page_drawing); more is a catalogue
 _PUBLIC = __import__("threading").local()             # .on: this thread downloads a web search's link (PdfStore._fetch);
-#                                                       .limit: the bytes it reads at most (a pin-out file's FILE_MAX)
+#                                                       .limit: the bytes it reads at most (a pin-out file's FILE_MAX);
+#                                                       .until: when its time is over (QuickStore)
 
 
 def public_only():
@@ -6300,15 +6422,7 @@ class Reader:
         self.count_tokens = True                      # False: an estimate that promised to send nothing (rough)
         self.auto_pages = self.cfg["auto_pages"] if auto_pages is None else auto_pages
         from . import pdf_fetch as PF                 # a site that refuses ecadlib's own request ([datasheet] download)
-        env = os.environ.get("ECADLIB_DOWNLOAD", "").strip()
-        dl = env or self.cfg.get("download")
-        dl = "auto" if dl is None else dl
-        if isinstance(dl, str) and dl not in ("auto", "plain"):
-            dl = [w.strip() for w in dl.split(",") if w.strip()]
-            bad = [w for w in dl if w not in PF.TIERS]
-            if bad:
-                raise DatasheetError(f"{'ECADLIB_DOWNLOAD' if env else '[datasheet] download'}: {', '.join(bad)} is not a way "
-                                     f"to download: use auto, plain or a comma list of {', '.join(PF.TIERS)}")
+        dl = download_ways(self.cfg)
         # handoff: None = when [datasheet] handoff = "auto" and a person watches this terminal; False = never (the web
         # UI, MCP, the menus: Workspace). It tells the person what to save on stderr, never through `log` (a filter
         # may drop it); librarian.run points it at its progress line.
@@ -6705,7 +6819,7 @@ class Reader:
                 # the file's name alone (review 2026-11-23: another part's PDF under this part's name was read, and the
                 # land text, the pin table and the second read all then agreed with that same wrong PDF)
                 bad = self._not_this_part(data, mpn or part)
-                ask = DA.unvouched(self.assistant, prov["local"], data, maker, [u for u, _ in urls])
+                ask = DA.unvouched(self.assistant, prov["local"], data, maker, DA.own_links(urls), mpn or part)
                 if ask and not bad:
                     prov["handed_over"] = ask
                 if bad and bad[0] == "other":         # a notice or certificate: nothing of the part to read
@@ -6799,6 +6913,10 @@ class Reader:
                     lv, why = DR.levels(texts, self.page_budget, part, package, n, self._page_marks(data, src_hash))
             sent = sorted({p for L in lv if isinstance(L, list) for p in L}) or (list(range(1, n + 1)) if n and n <= 40 else [])
             tables = DR.dim_tables(data, sent, texts) if texts and sent and not pages else None
+        from . import ds_assistant as DA
+        ask = data is not None and not prov.get("local") and DA.bom_link(prov, maker, data, mpn or part)
+        if ask:
+            prov["bom_link"] = ask
         prov["attempts"] = attempts
         if note:                                      # said where the person is told to save the PDF (refused_line)
             prov["folder_note"] = note
@@ -7489,6 +7607,8 @@ class Reader:
                                                 "no other link gave a PDF") + "): check it is this part's datasheet"))
         if job["prov"].get("handed_over"):
             res["needs_review"].append(coded("ds.assistant_pdf", job["prov"]["handed_over"]))
+        if job["prov"].get("bom_link"):
+            res["needs_review"].append(coded("ds.assistant_link", job["prov"]["bom_link"]))
         if job["prov"].get("local") and re.search(r"\((?:a family datasheet|named for another part number)", str(job["prov"].get("where"))):
             res["needs_review"].append(coded("ds.from_folder", f"datasheet from your folder: {job['prov']['where']}; "
                                              "check it covers this part"))
@@ -7647,12 +7767,14 @@ class Reader:
                                "message": msg})
         return msg, "sync"
 
-    def pin_drawing_message(self, job, model, headers, body, key, pages_sent=None):
-        """The answer to a pin drawing read (ecadlib.pin_drawing): from the result cache; in reader = "assistant" mode
+    def pin_drawing_message(self, job, model, headers, body, key, pages_sent=None, purpose="pin_drawing"):
+        """The answer to a pin drawing read (ecadlib.pin_drawing), or to a look at the land and package drawings
+        (purpose = "pad_drawing": ecadlib.drawing_read, folder pads-<part>-<key>): from the result cache; in reader = "assistant" mode
         from its folder (pins-<part>-<key>; the request is written there and AssistantPending raised until
         answer.json is there); else one request like a cross-check's second read. -> message. Raises
         crosscheck.Unavailable."""
         from . import crosscheck as CC, ds_route as DR
+        what = {"pad_drawing": "look at the pad drawing"}.get(purpose, "pin drawing read")
         rec = self.results.get_check(key)
         if rec and "message" in rec:
             return rec["message"]
@@ -7663,13 +7785,15 @@ class Reader:
             self.assistant_asked.add(DA.folder(self.assistant, ajob).name)
             if msg is None:
                 d = DA.request(self.assistant, ajob)
-                raise AssistantPending(f"waiting for your assistant to read the pinout drawing: {d}")
+                raise AssistantPending("waiting for your assistant to " + (
+                    f"look at the pad drawing: {d.name} (in datasheet/assistant/)" if purpose == "pad_drawing" else
+                    f"read the pinout drawing: {d}"))
             self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": "assistant",
-                                   "via": "assistant", "purpose": "pin_drawing", "message": msg,
+                                   "via": "assistant", "purpose": purpose, "message": msg,
                                    "at": datetime.datetime.now().isoformat(timespec="seconds")})
             return msg
         if self.estimate_only or not self.key:
-            raise CC.Unavailable("no answer: no key for the pin drawing read")
+            raise CC.Unavailable(f"no answer: no key for the {what}")
         try:
             self._guard_cost([{"key": key, "name": job.get("name") or job["part"], "model": model, "body": body, "sync": True,
                                "url": job.get("url", ""), "prov": {"pages": pages_sent, "sent_as": "base64"}}])
@@ -7681,7 +7805,7 @@ class Reader:
         p = inf["plan"]
         if p["guided"]:                               # its rails turn the PDF into text or add the main read's worked
             self._release(key)                        # example: no page pictures as this read needs them, so not made
-            raise CC.Unavailable(f"{model} is read with guide rails here (no page pictures): the pin drawing read needs "
+            raise CC.Unavailable(f"{model} is read with guide rails here (no page pictures): the {what} needs "
                                  "a model that reads images; set [datasheet] cross_check_model to one")
         send, _ = self._send_fn(dict(job, model=model, headers=headers))
         try:
@@ -7691,18 +7815,24 @@ class Reader:
             if not getattr(e, "maybe_billed", False):
                 self._release(key)
             else:
-                self._maybe_billed(job, key, model, e, "pin_drawing")
+                self._maybe_billed(job, key, model, e, purpose)
             if isinstance(e, APIError):
                 raise
             raise CC.Unavailable(str(e)[:200])
         self._settle(key, model, msg, "sync")
-        r = DR.attempt_record(job["part"], job.get("name"), model, msg, "sync", pages_sent, job.get("n_pages"), "pin drawing")
-        r["purpose"] = "pin_drawing"
+        r = DR.attempt_record(job["part"], job.get("name"), model, msg, "sync", pages_sent, job.get("n_pages"), "pad drawing" if purpose == "pad_drawing" else "pin drawing")
+        r["purpose"] = purpose
         self.ledger.add(r)
         self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": model, "via": "sync",
-                               "purpose": "pin_drawing", "at": datetime.datetime.now().isoformat(timespec="seconds"),
+                               "purpose": purpose, "at": datetime.datetime.now().isoformat(timespec="seconds"),
                                "message": msg})
         return msg
+
+    def drawings(self, job, package=None):
+        """The dimensions the maker's own land and package drawings print, copied by a separate look at the pages that is
+        told nothing of any read or footprint: what drawing_check.verdict compares finished pads with (ecadlib.drawing_read)."""
+        from . import drawing_read
+        return drawing_read.read(self, job, package)
 
     def _ai_record(self, job, rec, res):
         """Provenance of the model and rails (sidecar "ai"); a guided model's answer that still fails the checks at
@@ -8015,6 +8145,13 @@ class Reader:
             kind = "failed" if why else kind
         elif kind in ("incomplete", "failed") and empty_other_json(msg):   # (an ok answer is never asked again for
             kind, why = "failed", [OTHER_JSON_EMPTY] + list(why or [])       # it: a part built right stays so)
+        elif kind in ("incomplete", "failed") and only_foot_blank((res or {}).get("spec") or {}):
+            # only the foot is blank and the maker's land, left out, would size the pads without it (LTV-352T, paid run
+            # 2026-12-08: the land in its notes, EasyEDA's built 0.7 mm off). "failed", as the turn is sent for no
+            # "incomplete" answer (llm.run.ask); the route's own verdict (_judge) stays
+            asked = self._land_left_out(job, res)
+            if asked:
+                kind, why = "failed", asked + list(why or [])
         return kind, why
 
     def _land_left_out(self, job, res):
@@ -8024,7 +8161,8 @@ class Reader:
         Only the feedback turn asks this; the route's own verdict (_judge) is unchanged, so no answer is re-bought."""
         spec = (res or {}).get("spec") or {}
         pages = self._land_pages(job)
-        unread = land_unread(spec, pages)
+        noted = land_in_notes(spec, ((res or {}).get("sidecar") or {}).get("notes"))
+        unread = land_unread(spec, pages) or noted
         if unread:                                    # the librarian builds a checked package's land then, not a hold
             from . import stdparts as SP
             known = list((((job.get("route") or {}).get("picked") or {}).get("_from_pdf")) or [])
@@ -8034,7 +8172,12 @@ class Reader:
             return []
         where = _as_sent(pages[:4], job.get("offset")) if pages else "the land pattern page"   # (sent to the model)
         out = []
-        if unread:
+        if unread and noted:
+            out.append(f'land pattern: your notes give the maker\'s recommended land ("{noted}") but the answer\'s land is '
+                       "empty: look at that page again and give the land in other_json land (pad_length, pad_width, "
+                       "pad_center as printed there; pad_outer_span or pad_inner_gap as printed when it gives no "
+                       "centre-to-centre distance), not only in notes; leave it out only if that page does not dimension it")
+        elif unread:
             out.append(f"land pattern: {where} prints the maker's recommended land for this package, but the answer did "
                        "not give it: give it in other_json land (pad_length, pad_width, pad_center as printed there; "
                        "pad_outer_span or pad_inner_gap as printed when it gives no centre-to-centre distance), "

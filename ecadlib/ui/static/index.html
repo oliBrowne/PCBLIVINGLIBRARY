@@ -393,7 +393,7 @@ details summary { cursor: pointer; color: var(--muted); }
 
   <section class="card" id="export" hidden>
     <h2><span class="stepno">3</span>Send to Altium or KiCad</h2>
-    <p class="muted small" style="margin:2px 0 0">Pick one way in: a database library (DbLib) you open in Altium Designer, plain .SchLib / .PcbLib files, managed components in an Altium 365 workspace, or a KiCad library.</p>
+    <p class="muted small" style="margin:2px 0 0">Pick one way in: a database library (DbLib) you open in Altium Designer, with its .SchLib / .PcbLib files next to it, managed components in an Altium 365 workspace, or a KiCad library.</p>
     <div class="grid3" style="margin-top:10px">
       <div class="box">
         <h3>Database library (DbLib)</h3>
@@ -402,14 +402,8 @@ details summary { cursor: pointer; color: var(--muted); }
         <div class="out" id="dblibout"></div>
       </div>
       <div class="box">
-        <h3>Altium library files</h3>
-        <p class="muted small">Converts this BOM's footprints from your KiCad libraries to .PcbLib and writes generic Resistor and Capacitor .SchLib symbols. Footprints you approve here get a .PcbLib automatically.</p>
-        <button id="models">Build .PcbLib / .SchLib</button>
-        <div class="out" id="modelsout"></div>
-      </div>
-      <div class="box">
         <h3>Altium 365 workspace</h3>
-        <p class="muted small" id="a365hint">Plans one managed component per part. A part is ready once its .SchLib and .PcbLib exist.</p>
+        <p class="muted small" id="a365hint">After step 2: plans one managed component per part; held parts are skipped.</p>
         <div class="row">
           <button id="plan">Plan release</button>
           <select id="wsurl" hidden></select>
@@ -698,8 +692,8 @@ async function loadInfo() {
   $("#rerun").disabled = busy || !info.boms.length; sel.disabled = !info.boms.length;
   $("#rerun").title = info.boms.length ? "" : "No BOM in the workspace yet: drop one above";
   $("#a365hint").textContent = info.altium365.token
-    ? "Plans one managed component per part. A part is ready once its .SchLib and .PcbLib exist. Dry run shows the requests without sending anything."
-    : "Plans one managed component per part (ready once its .SchLib and .PcbLib exist). To push, save your Nexar token on the setup page (Optional keys); Dry run works without it.";
+    ? "After step 2: plans one managed component per part; held parts are skipped. Dry run shows the requests without sending anything."
+    : "After step 2: plans one managed component per part; held parts are skipped. To push, save your Nexar token on the setup page (Optional keys); Dry run works without it.";
   welcome();
 }
 
@@ -730,7 +724,7 @@ async function runJob(start, label) {
 
 function showResult(t) {
   current = t; filter = null; $("#q").value = ""; planned = null; parts = null; pfilter = ""; closePanel();
-  ["#dblibout", "#modelsout", "#planout", "#dryout", "#libout", "#liberr", "#aibox", "#approut", "#dedupeout"].forEach(s => $(s).innerHTML = ""); $("#librerun").hidden = true; $("#libtools").hidden = true;
+  ["#dblibout", "#planout", "#dryout", "#libout", "#liberr", "#aibox", "#approut", "#dedupeout"].forEach(s => $(s).innerHTML = ""); $("#librerun").hidden = true; $("#libtools").hidden = true;
   $("#dry").disabled = $("#push").disabled = true; disabledWhy(); render();
   if (t.bom && !libbusy) loadParts(true).catch(() => {});           // a plan from an earlier run: show its parts at once
 }
@@ -890,15 +884,6 @@ $("#kicadlib").addEventListener("click", e => action(e.target, $("#kicadout"), a
   kicadOut(await api("/api/export/kicad", { bom: current.bom }))));
 $("#kicadinst").addEventListener("click", e => action(e.target, $("#kicadout"), async () =>
   kicadOut(await api("/api/export/kicad", { bom: current.bom, install: true }))));
-$("#models").addEventListener("click", e => action(e.target, $("#modelsout"), async () => {
-  const r = await api("/api/altium/models", { bom: current.bom });
-  await loadInfo();
-  return `${esc(r.footprints.length)} footprint(s) as .PcbLib${r.footprints.length ? ": " + esc(r.footprints.join(", ")) : ""}. Symbols: ${esc(r.symbols.join(", ") || "none")}.` +
-    (r.skipped.length ? `<div class="muted">Not converted: ${esc(r.skipped.join("; "))}</div>` : "") +
-    ((r.notes || []).length ? `<div class="muted">Check: ${esc(r.notes.join("; "))}</div>` : "") +
-    `<div class="muted">Files are in the <span class="mono">altium_models</span> folder of the workspace.</div>` +
-    (r.footprints.length ? "" : `<div class="next s-warn"><span>No footprint was converted: none of this BOM's footprints is in your KiCad libraries. Step 2 (Fill the library) finds and builds them.</span></div>`);
-}));
 let planned = null;
 $("#plan").addEventListener("click", e => action(e.target, $("#planout"), async () => {
   planned = await api("/api/altium365/plan", { bom: current.bom });
@@ -1418,6 +1403,7 @@ async function decide(part, decision, btn) {
 $("#apprstatus").addEventListener("click", e => action(e.target, $("#approut"), async () => {
   const r = await api("/api/approvals/status", { bom: current.bom });
   return (r.policy_file ? `Policy ${fileLink(r.policy_file)}: ${r.awaiting_approval} part(s) awaiting approval.`
+    : r.policy && r.policy.unset ? `Waiting for ${esc(r.policy.unset)}.`
     : "No approvals.json next to the plan: decisions are recorded, but Altium 365 push does not wait for them.") +
     (r.audit ? ` Log: ${fileLink(r.audit)}` : "") +
     `<div class="scroll"><table style="margin-top:6px"><thead><tr><th>Part</th><th>Status</th><th>Needs sign-off</th><th>Approved by</th><th>Missing</th><th>Stale</th></tr></thead><tbody>` +

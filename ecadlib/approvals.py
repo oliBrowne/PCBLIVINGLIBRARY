@@ -6,7 +6,8 @@
     python3 -m ecadlib.approvals out/librarian/plan.json approve --all [--user "Ann <ann@x.com>"]
     (or: ecadlib approve PLAN ...)
 
-Policy: approvals.json (or approvals.toml) next to the plan. Without one nothing changes: push behaves as before and
+Policy: approvals.json (or approvals.toml) next to the plan, else in the workspace folder (every BOM). While only another
+plan of the workspace has one, parts wait until this plan has its own or the workspace has one. Without any nothing changes: push behaves as before and
 approvals are only recorded. Keys (all optional):
   required          number of distinct people whose approval counts (default 1)
   roles             roles that each need at least one approval, e.g. ["librarian", "hardware"]
@@ -27,6 +28,9 @@ the JLCPCB assembly check wrote until it was removed (Assembly *, LCSC Part) do 
 existed keeps its sign-offs. The latest
 decision per person counts. Every decision (and every refused one) is appended to approvals_audit.jsonl next to
 the plan.
+A reject also outlives its line and its plan: when the part (same part number and maker, or the same plan name when the
+log has no part number) leaves the BOM and comes back, or is in another BOM of the same workspace, post_check puts the
+reject back from the log (carry_rejects), until that person approves. Approvals and releases never carry over.
 release_check calls post_check() at the end: with a policy, an item that passes but is not signed off gets status
 `awaiting_approval`, and `approval` records the policy, the content hash at check time and what is missing.
 altium365 push calls push_block(): it skips items awaiting approval, items whose approvals went stale, items changed
@@ -141,7 +145,43 @@ def same_person(a, b):
 
 # ---------------------------------------------------------------- policy
 def policy_file(base):
-    return next((Path(base) / n for n in POLICY_FILES if (Path(base) / n).exists()), None)
+    """The approvals file in force for a plan folder: the one beside the plan, else the one in its workspace's folder
+    (every BOM of the workspace), else None."""
+    ws = plan_workspace(Path(base) / "plan.json")
+    return next((d / n for d in ([Path(base)] + ([ws] if ws else [])) for n in POLICY_FILES if (d / n).exists()), None)
+
+
+def _siblings(base):
+    """The other plan folders of this plan's workspace."""
+    base = Path(base).resolve()
+    if not plan_workspace(base / "plan.json") or not base.parent.is_dir():
+        return []
+    return sorted(d for d in base.parent.iterdir() if d != base and d.is_dir())
+
+
+def _policy_elsewhere(base):
+    """The policy for a plan that has none while another plan of its workspace has one that asks for a sign-off: every
+    part waits, whoever approves, until a person says which policy holds here. A policy sits beside a plan, and a plan
+    is named after its BOM's file, so the same BOM under another name had none (2026-12-22). Only for a BOM the
+    assistant uploaded: a person who gives one of their own BOMs a policy has not asked for one on the others."""
+    from .ds_assistant import assistant_bom
+    if not assistant_bom(Path(base) / "plan.json"):
+        return None
+    for d in _siblings(base):
+        f = next((d / n for n in POLICY_FILES if (d / n).exists()), None)
+        if not f:
+            continue
+        try:
+            p = _read_policy(f)
+            asks = p["required"] or p["roles"]
+        except Exception:                          # one that does not load may ask for anything
+            asks = True
+        if asks:
+            return dict(DEFAULTS, required=1, unset=(
+                f"a sign-off policy for this BOM: another BOM of this workspace has one (librarian/{d.name}/{f.name}) and "
+                "this one has none. Copy that file beside this plan, or move it to the workspace folder to cover every "
+                "BOM; an approvals.json with {\"required\": 0} beside this plan says it needs no sign-off"))
+    return None
 
 
 def policy_error(cmd, e):
@@ -156,13 +196,19 @@ def policy_error(cmd, e):
 
 
 def load_policy(base):
-    """The policy next to the plan, with defaults filled in, or None when there is none. Without an approvals file the
-    [release] approvals table of the library rules (ecadlib.toml in the plan's folder or a parent) is used."""
+    """The policy next to the plan (or in its workspace's folder), with defaults filled in, or None when there is none.
+    Without an approvals file the [release] approvals table of the library rules (ecadlib.toml in the plan's folder or a
+    parent) is used; without that too, a policy beside another plan of the workspace makes the parts wait
+    (_policy_elsewhere: its `unset` says what for)."""
     f = policy_file(base)
     if not f:
         from . import rules as RU
         raw = RU.load(None, start=base)["release"]["approvals"]
-        return normalize_policy(dict(raw), "ecadlib.toml [release.approvals]") if raw else None
+        return normalize_policy(dict(raw), "ecadlib.toml [release.approvals]") if raw else _policy_elsewhere(base)
+    return _read_policy(f)
+
+
+def _read_policy(f):
     if f.suffix == ".toml":
         from .rules import parse_text
         raw = parse_text(f.read_text(encoding="utf-8"), f.name)
@@ -178,6 +224,8 @@ def policy_source(base, policy):
     f = policy_file(base)
     if f:
         return str(f)
+    if policy and policy.get("unset"):
+        return "none yet; missing: " + policy["unset"]
     if policy:
         from . import rules as RU
         return f"{RU.find(base) or 'ecadlib.toml'} [release.approvals]"
@@ -358,11 +406,14 @@ def evaluate(item, policy, base=".", h=None):
             ignored.append(f"{r['who']}: rejected it, but is no longer in the policy's users; {by} approved after")
             continue
         rejected.append(f"{r['who']}" + (f" ({r['comment']})" if r.get("comment") else "")
+                        + (f"; the rejection was recorded in the library of {r['from']}" if r.get("from") else "")
                         + ("; the part changed since" if not same(r.get("hash")) else "")
                         + ("; no longer in the policy's users: an approve by a current one lifts it" if gone else ""))
     need = applies(item, policy)
     missing = []
-    if need:
+    if need and policy.get("unset"):
+        missing.append(policy["unset"])
+    elif need:
         if len(valid) < policy["required"]:
             missing.append(f"{policy['required'] - len(valid)} more approval(s) ({len(valid)}/{policy['required']})")
         for role in policy["roles"]:
@@ -377,10 +428,109 @@ def evaluate(item, policy, base=".", h=None):
             "missing": missing, "stale": stale, "rejected_by": rejected, "ignored": ignored}
 
 
+def part_id(item):
+    """The part number and maker a decision is logged with, so a reject finds the same part again (carry_rejects)."""
+    par = {p.get("name"): p.get("value") for p in item.get("parameters") or []}
+    return {"mpn": str(par.get("Manufacturer Part Number") or ""), "maker": str(par.get("Manufacturer") or "")}
+
+
+_LOGS = {}                                     # approvals_audit.jsonl path -> ((mtime, size), its recorded decisions)
+
+
+def _log(folder):
+    from .kicad_index import norm_mpn
+    f = Path(folder) / AUDIT
+    try:
+        st = f.stat()
+        key = (st.st_mtime_ns, st.st_size)
+        if (_LOGS.get(str(f)) or (None,))[0] != key:
+            out = []
+            for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue                       # a cut-off line: the others still count
+                if isinstance(e, dict) and e.get("result") == "recorded" and e.get("who") and e.get("part") \
+                        and e.get("decision") in ("approve", "reject"):
+                    out.append(dict(e, _in=Path(folder).name.replace("@", ".", 1), _mpn=norm_mpn(e.get("mpn") or "", dots=False),
+                                    _stem=_mpn_stem(e.get("mpn"))))
+            _LOGS[str(f)] = (key, out)
+        return _LOGS[str(f)][1]
+    except OSError:
+        return []
+
+
+def _logged(base):
+    """Every recorded decision of this plan's log and of the other plans' of its workspace, oldest first (this plan's
+    own last within one second)."""
+    base = Path(base).resolve()
+    return sorted((e for d in _siblings(base) + [base] for e in _log(d)), key=lambda e: str(e.get("ts") or ""))
+
+
+def _mpn_stem(mpn):
+    """A part number without its packing or lead-free tail (/NOPB, #PBF), as part numbers are compared."""
+    from .kicad_index import norm_mpn
+    return norm_mpn(re.split(r"[#/]", str(mpn or "").strip())[0], dots=False)
+
+
+def _keys(e):
+    """What a logged decision is found by (carry_rejects), so a long log is read through once, not once per part."""
+    return {("mpn", e["_mpn"]), ("stem", e["_stem"]), ("name", str(e["part"]))}
+
+
+def _same_part(e, name, mpn, maker, stem=None):
+    """A logged decision is about this part: the same part number, or the same plan name where either has none, and
+    not another maker's. stem: the part comes from a BOM the assistant uploaded: another maker in that cell, or a
+    packing tail on the number, does not make it another part (review 2026-12-22: that dropped a person's reject)."""
+    from .providers import same_maker
+    a, b = (e["_stem"], stem) if stem else (e["_mpn"], mpn)
+    if (a != b) if a and b else str(e["part"]) != str(name):
+        return False
+    return bool(stem) or not (e.get("maker") and maker) or same_maker(e["maker"], maker)
+
+
+def carry_rejects(items, base="."):
+    """In place: a person's reject of a part, found in the log but not in the plan item, is put back on the item (`from`:
+    the library it was recorded in), and one put back earlier goes once that person approved the part since. A reject
+    was lost with the plan item when the line left the BOM for one run, or the BOM got another file name (2026-12-22).
+    Only rejects: an approve or a release anyway counts for the plan it was given in."""
+    from .kicad_index import norm_mpn
+    log = _logged(base)
+    near = {k: {} for e in log if e["decision"] == "reject" for k in _keys(e)}
+    for n, e in enumerate(log) if near else ():
+        for k in _keys(e):
+            if k in near:
+                near[k][n] = e
+    for it in items if near else ():
+        who = part_id(it)
+        mpn, last = norm_mpn(who["mpn"], dots=False), []    # the last decision of each person, however they spelled their name
+        stem = _mpn_stem(who["mpn"]) if it.get("bom_from") == "assistant" else None
+        about = {}
+        for k in (("mpn", mpn), ("stem", stem or None), ("name", str(it.get("name")))):
+            about.update(near.get(k) or {})
+        for n in sorted(about):
+            e = about[n]
+            if _same_part(e, it.get("name"), mpn, who["maker"], stem):
+                last = [x for x in last if not same_person(x["who"], e["who"])] + [e]
+        for e in last:
+            ts, mine = str(e.get("ts") or ""), it.get("approvals") or []
+            own = [r for r in mine if same_person(r["who"], e["who"]) or r.get("key") == user_key(e["who"])]
+            if e["decision"] != "reject":
+                gone = [r for r in own if r.get("from") and str(r.get("when") or "") <= ts]
+                if gone and not any(r["decision"] == "approve" for r in own):    # (approved here: the item's own record)
+                    it["approvals"] = [r for r in mine if r not in gone]
+            elif not any(str(r.get("when") or "") >= ts for r in own):
+                rec = {"who": e["who"], "key": user_key(e["who"]), "when": ts, "role": e.get("role") or "",
+                       "decision": "reject", "comment": e.get("comment") or "", "hash": e.get("hash") or "", "from": e["_in"]}
+                at = next((n for n, r in enumerate(mine) if str(r.get("when") or "") > ts), len(mine))
+                it["approvals"] = mine[:at] + [rec] + mine[at:]
+
+
 def post_check(items, base=".", rows=None):
     """Hook at the end of release_check.apply: keep dedupe's `duplicate` status, and with a policy turn `ready`
     into `awaiting_approval` until the item is signed off. Records `approval` in each item."""
     policy = load_policy(base)
+    carry_rejects(items, base)
     for i, it in enumerate(items):
         row = rows[i] if rows and i < len(rows) else None
         if it.get("duplicate_of"):
@@ -597,7 +747,7 @@ def _run(a):
     who, refused = identity(a.user, cwd=base), 0
     for it in sel:
         entry = {"ts": now(), "plan": str(plan), "part": it["name"], "who": who, "role": a.role or "", "decision": a.action,
-                 "comment": a.comment}
+                 "comment": a.comment, **part_id(it)}
         try:
             rec = decide(it, a.action, who, a.role, a.comment, base, policy)
             entry.update(role=rec["role"], hash=rec["hash"], result="recorded", status=refresh_status(it, policy, base))

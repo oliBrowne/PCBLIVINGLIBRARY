@@ -2,7 +2,7 @@
 page's Add to Claude Desktop / Claude Code / Codex (ecadlib.assistant_setup). Every settings file lives in a temp
 home folder; nothing is written without the person's Write it (confirm and the preview's digest), and only a page
 session may press it. Run:  python3 -m tests.test_mcp_easy_install"""
-import http.client, importlib.util, json, re, sys, threading, zipfile
+import http.client, importlib.util, json, os, re, sys, sysconfig, threading, zipfile
 from pathlib import Path
 
 from ecadlib import __version__, assistant_setup as AS, easy_setup as ES, mcp_server as MS
@@ -65,6 +65,7 @@ def test_bundle_holds_the_package_entry_point_and_a_stamped_manifest(tmp_path):
 # ------------------------------------------------------------------ the setup page's Add to <assistant>
 def _home(tmp_path, monkeypatch):
     """Every place an assistant keeps its settings, inside tmp_path/home."""
+    monkeypatch.setattr(AS, "_program", lambda: None)                      # (whether this Python has the command or not)
     home = tmp_path / "home"
     home.mkdir()
     for k, v in (("HOME", home), ("USERPROFILE", home), ("APPDATA", home / "AppData" / "Roaming"),
@@ -173,13 +174,13 @@ def test_claude_code_runs_its_cli_only_when_found_and_confirmed(tmp_path, monkey
     class Done:
         returncode, stdout, stderr = 0, "Added stdio MCP server ecadlib", ""
     monkeypatch.setattr(AS.subprocess, "run", lambda args, **kw: ran.append(args) or Done())
-    monkeypatch.setattr(AS.shutil, "which", lambda name: None)
+    monkeypatch.setattr(AS.PP, "find", lambda name: None)
     p = ES.assistant_preview(ws, {"client": "claude_code"})
     assert not p["can_write"] and "not on this computer's PATH" in p["why"]
     assert p["snippet"].startswith("claude mcp add --scope user ecadlib -- ") and str(ws.resolve()) in p["snippet"]
     assert "PATH" in _refused(ES.assistant_apply, ws, {"client": "claude_code", "digest": p["digest"], "confirm": True})
     cli = str(home / "bin" / "claude")
-    monkeypatch.setattr(AS.shutil, "which", lambda name: cli if name == "claude" else None)
+    monkeypatch.setattr(AS.PP, "find", lambda name: cli if name == "claude" else None)
     p = ES.assistant_preview(ws, {"client": "claude_code"})
     assert p["can_write"] and p["runs"] == [p["snippet"]] and not ran     # the preview runs nothing
     assert "Write it" in _refused(ES.assistant_apply, ws, {"client": "claude_code", "digest": p["digest"]})
@@ -241,6 +242,80 @@ def test_only_a_page_session_writes_an_assistant_config(tmp_path, monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# ---------------------------------------------------------------- install test 2026-12-22 (official clients)
+@lite
+def test_the_written_entry_does_not_run_a_file_of_the_project_it_starts_in(tmp_path, monkeypatch):
+    prog = tmp_path / "bin" / ("ecadlib.exe" if os.name == "nt" else "ecadlib")
+    prog.parent.mkdir()
+    prog.write_text("")
+    monkeypatch.setattr(sys, "executable", str(prog.with_name("python")))
+    assert AS.server_command(tmp_path)[:2] == [str(prog), "mcp"]
+    prog.unlink()                                                      # a checkout with no `ecadlib` command installed
+    monkeypatch.setattr(sysconfig, "get_path", lambda *a, **k: str(tmp_path))
+    assert AS.server_command(tmp_path)[1:3] == ["-m", "ecadlib"]
+
+
+@lite
+def test_a_linked_config_stays_a_link_and_a_read_only_one_is_left(tmp_path, monkeypatch):
+    _home(tmp_path, monkeypatch)
+    dots, link = tmp_path / "dots", AS.codex_config()
+    link.parent.mkdir(parents=True, exist_ok=True)
+    dots.mkdir()
+    (dots / "config.toml").write_text('model = "x"\n')
+    try:
+        link.symlink_to(dots / "config.toml")
+    except OSError:                            # Windows lets only some accounts make a link: the file itself then
+        monkeypatch.setattr(AS, "codex_config", lambda: dots / "config.toml")
+        link = None
+    AS.apply("codex", tmp_path / "ws", AS.preview("codex", tmp_path / "ws")["digest"])
+    assert (link is None or link.is_symlink()) and "ecadlib" in (dots / "config.toml").read_text()
+    (dots / "config.toml").write_text('model = "x"\n')
+    (dots / "config.toml").chmod(0o444)
+    try:
+        AS.apply("codex", tmp_path / "ws", AS.preview("codex", tmp_path / "ws")["digest"])
+        raise AssertionError("written")
+    except ValueError as e:
+        assert "read-only" in str(e)
+    finally:
+        (dots / "config.toml").chmod(0o644)    # (so that Windows can delete the folder)
+
+
+def test_the_bundle_leaves_out_a_folder_claude_desktop_did_not_fill_in():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mcpb_main", ROOT / "mcpb" / "server" / "main.py")
+    m = importlib.util.module_from_spec(spec)
+    path = list(sys.path)
+    try:
+        spec.loader.exec_module(m)
+    finally:
+        sys.path[:] = path
+    for empty in ("${DOCUMENTS}/ecadlib", "", "${user_config.workspace}"):
+        assert m.arguments(["--workspace", empty, "--lib", "/x"]) == ["--lib", "/x"]
+    assert m.arguments(["--workspace", "/a b"]) == ["--workspace", "/a b"]
+
+
+@lite
+def test_a_run_can_be_stopped_while_the_bom_is_looked_up(tmp_path):
+    from ecadlib.app import Workspace
+    ws = Workspace(tmp_path / "ws", offline=True)
+    bom = ws.save_upload("b.csv", b"Designator,MPN\n" + b"".join(b"U%d,ABC%d\n" % (i, i) for i in range(1, 9)))
+    seen = []
+
+    class Stop(Exception):
+        pass
+
+    def progress(done, total, label):
+        seen.append((done, total, label))
+        if "ABC4" in label:
+            raise Stop
+    try:
+        ws.librarian_run(bom, ai=False, progress=progress)
+        raise AssertionError("not stopped")
+    except Stop:
+        pass
+    assert (3, 8, "looking up ABC4") == seen[-1]
 
 
 if __name__ == "__main__":

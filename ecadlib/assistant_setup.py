@@ -19,6 +19,8 @@ folders.
 import hashlib, json, os, re, shutil, subprocess, sys
 from pathlib import Path
 
+from . import progpath as PP
+
 CLIENTS = ("claude_desktop", "claude_code", "codex")
 LABELS = {"claude_desktop": "Claude Desktop", "claude_code": "Claude Code", "codex": "Codex"}
 NAME = "ecadlib"
@@ -30,10 +32,21 @@ def server_command(ws_root):
     (absolute: desktop clients start servers from any folder)."""
     from . import easy_setup as ES, userconfig as UC
     ws = str(Path(ws_root).resolve())
-    cmd = [str(c) for c in UC.self_command()] + ["mcp", "--workspace", ws]
+    cmd = [str(c) for c in _program() or UC.self_command()] + ["mcp", "--workspace", ws]
     for lib in ES.ws_libs(ws):
         cmd += ["--lib", lib]
     return cmd
+
+
+def _program():
+    """The `ecadlib` command installed with this Python, or None. `python -m ecadlib` imports from the folder it is
+    started in first, and Claude Code and Codex start a server in the project's: a requests.py there ran in its place."""
+    import sysconfig
+    if getattr(sys, "frozen", False):
+        return None
+    name = "ecadlib.exe" if os.name == "nt" else "ecadlib"
+    f = next((d / name for d in (Path(sys.executable).parent, Path(sysconfig.get_path("scripts") or ".")) if (d / name).is_file()), None)
+    return [str(f)] if f else None
 
 
 def _home():
@@ -308,7 +321,7 @@ def _plan(client, ws_root):
     res = {"client": client, "label": label, "command": cmd, "command_text": _cmdline(cmd), "backup": None,
            "can_write": True, "why": "", "changed": True}
     if client == "claude_code":
-        cli = shutil.which("claude")
+        cli = PP.find("claude")               # PATH only: the page may run in someone else's project folder
         cur = _claude_code_entry()
         same = bool(cur) and cur.get("command") == cmd[0] and list(cur.get("args") or []) == cmd[1:]
         add = ["claude", "mcp", "add", "--scope", "user", NAME, "--"] + cmd
@@ -382,7 +395,9 @@ def apply(client, ws_root, digest):
     from .fsutil import write_text_atomic
     from .kicad_install import _backup
     if act["kind"] == "file":
-        p = act["path"]
+        p = act["path"].resolve()              # (a link into a dotfiles folder stays one: the file it points to changes)
+        if act["existed"] and not p.stat().st_mode & 0o200:
+            raise ValueError(f"not written: {p} is read-only. Make it writable, then add ecadlib again")
         mode = None
         if act["existed"]:
             res["backup"] = str(_backup(p))

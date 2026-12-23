@@ -1,21 +1,18 @@
 """The web UI as a first-time user meets it: plain-HTTP checks of what the page and the new endpoints promise, and
-(when node, Playwright and Chromium are installed) a real Chromium driving the main flows at desktop and phone width:
-load a BOM, triage, fill the library, held parts, Altium export / plan / dry run, status and the setup check. The browser part skips cleanly without them.
+(when a Chromium is named, see _browser) a real Chromium driving the main flows at desktop and phone width:
+load a BOM, triage, fill the library, held parts, Altium export / plan / dry run, status and the setup check. The browser part is skipped without one.
 Run:  python3 -m tests.test_ui_browser      (ECADLIB_UI_SHOTS=DIR also saves screenshots)"""
-import contextlib, io, json, os, shutil, subprocess, tempfile, threading
+import contextlib, io, json, os, subprocess, tempfile, threading
 from pathlib import Path
 
 from ecadlib.app import Workspace
 from ecadlib.ui import server as S
 from tests import ui_fixture as FX
+from tests.fixtures_lite import scratch, skip
 from tests.test_ui import serve, wait_job
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = (ROOT / "ecadlib" / "ui" / "static" / "index.html").read_text(encoding="utf-8")
-
-
-def _skip(what):
-    print(f"      ({what} not installed: skipped)")
 
 
 # ------------------------------------------------------------------ plain HTTP (no browser)
@@ -184,20 +181,18 @@ def test_demo_builds_the_sample_offline():
 
 # ------------------------------------------------------------------ real Chromium
 def _browser():
-    """(node, NODE_PATH, chromium executable or None) or None when any piece is missing."""
-    node = shutil.which("node")
-    if not node:
-        return None
-    paths = [p for p in (os.environ.get("NODE_PATH"), "/opt/node22/lib/node_modules", "/usr/lib/node_modules",
-                         "/usr/local/lib/node_modules") if p]
-    mods = next((p for p in paths if (Path(p) / "playwright").is_dir()), None)
-    if not mods:
-        return None
-    exe = os.environ.get("ECADLIB_CHROMIUM") or next((p for p in ("/opt/pw-browsers/chromium",) if Path(p).exists()), None)
-    probe = subprocess.run([node, "-e", "const {chromium}=require('playwright');chromium.launch(%s).then(b=>b.close())"
-                            % json.dumps({"executablePath": exe} if exe else {})],
-                           env={**os.environ, "NODE_PATH": mods}, capture_output=True, timeout=120)
-    return (node, mods, exe) if probe.returncode == 0 else None
+    """(node, NODE_PATH, chromium) for the tests that drive the pages in a real Chromium. node and Playwright's
+    JavaScript come with the Playwright package of the [dev] extra. The browser is ECADLIB_CHROMIUM (tests.yml names the
+    runner's Chrome in one Linux job) or the one in /opt/pw-browsers. A browser that is there but does not start fails
+    the test; only without one is it skipped."""
+    exe = os.environ.get("ECADLIB_CHROMIUM") or "/opt/pw-browsers/chromium"
+    if not os.environ.get("ECADLIB_CHROMIUM") and not Path(exe).exists():
+        skip("no Chromium named for the page tests (ECADLIB_CHROMIUM=its path)")
+    import playwright
+    driver, mods = Path(playwright.__file__).parent / "driver", scratch("ecadlib-node-", keep=True)
+    (mods / "playwright").mkdir()                              # what require("playwright") in the .js files finds
+    (mods / "playwright" / "index.js").write_text(f"module.exports = require({json.dumps(str(driver / 'package'))});\n", encoding="utf-8")
+    return str(driver / ("node.exe" if os.name == "nt" else "node")), str(mods), exe
 
 
 def planned_workspace(root):
@@ -234,10 +229,7 @@ def _servers(d):
 
 
 def test_browser_main_flows():
-    b = _browser()
-    if not b:
-        return _skip("node + Playwright + Chromium")
-    node, mods, exe = b
+    node, mods, exe = _browser()
     with tempfile.TemporaryDirectory() as d, _servers(d) as urls:
         cfg = {**urls, "bom": str(ROOT / "examples" / "sample_bom.csv"), "executable": exe,
                "shots": os.environ.get("ECADLIB_UI_SHOTS")}
