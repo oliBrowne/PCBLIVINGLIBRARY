@@ -1019,11 +1019,9 @@ a minor release may change command-line options and file formats.
   use, because a checked KiCad land is built in place of the read's pads (GBU4A, KBU4A). That already held for any other
   second source. Both reads must have given the sizes the land was picked by (body, pitch, pin count, exposed pad), and
   the release goes when the read's own pads are built after all.
-- When a datasheet has no drawing of the package but names the maker's drawing by its number (now also NXP's
-  outline numbers, SOT1969-1, and a package known only from the part's own ordering row), or links to it from
-  its mechanical section, that drawing is fetched from the maker and read with it. It no longer waits for a person when
-  nothing leaves open which drawing it is: one number for this package and lead count, printed in the file too, and the
-  same body size.
+- When a datasheet has no drawing of the package but names the maker's drawing by its number (now also NXP's outline
+  numbers, SOT1969-1, and a package known only from the part's own ordering row), or links to it from its mechanical
+  section, that drawing is fetched from the maker and read with it. You are asked to check that it is this part's package.
 - A held datasheet read now says what to check: the package, the pads or the pin names, and why nothing separate confirmed
   them ("the pads: the drawing could not be read in full (lead span)", "the pin names: ... the pinout drawing has not been
   read yet"). Before, the line only said to compare the read with the PDF. It changes no release and asks no model.

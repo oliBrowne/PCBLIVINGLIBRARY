@@ -356,14 +356,48 @@ def ordered_package(texts, part):
     return got.pop() if len(got) == 1 else None
 
 
-def refs(texts, part=None, package=None, most=MAX_DOCS):
+_SOT = re.compile(r"(?<![A-Z0-9])SOT\d{3,4}-\d{1,2}(?![A-Z0-9])")
+
+
+def _others_outlines(texts, part):
+    """The document numbers that are another part's by this part's own row: "MPXV7002DP Trays SOT1693-1" gives the outline,
+    so SOT1693-3, and the 98ASA99303D captioned with it, are its sister's. Empty when no row that starts with this exact
+    number prints one outline."""
+    want = re.sub(r"\s+", "", str(part or "").upper())
+    lines = [ln for t in texts or () for ln in DR.norm_text(t or "").upper().splitlines()]
+    own = {c for ln in lines if len(want) >= 5 and ln.split()[:1] == [want] for c in _SOT.findall(ln)}
+    if len(own) != 1:
+        return set()
+    out = set()
+    for ln in lines:
+        if set(_SOT.findall(ln)) - own and not own & set(_SOT.findall(ln)):
+            out |= {m.group(1) for rx, maker, _ in CODES if maker in ("nxp", "sot") for m in rx.finditer(ln)}
+    return out
+
+
+def _nxp_outline(texts, rows, codes):
+    """Is this one number of an outline NXP keeps in a document of its own, with no drawing of it in the sheet? Two
+    numbers do not say which is this part's (PCA9306DP: SOT505-1, its DP1 SOT505-2); another maker's SOT223-3 is a plain
+    case name, and Nexperia's outlines are not on NXP's site; a caption ("Fig. 24. Package outline SOT1197-1") or a page
+    that is only a picture may be the drawing."""
+    said = " ".join(t or "" for t in texts).upper()
+    if len(codes) != 1 or not re.search(r"(?<![A-Z0-9])NXP(?![A-Z0-9])", said) or "NEXPERIA" in said:
+        return False
+    return not any(r["blank"] and i or "PACKAGE OUTLINE" in t.upper() and codes[0] in t.upper() and not r["toc"]
+                   for i, (t, r) in enumerate(zip(texts, rows)))
+
+
+def refs(texts, part=None, package=None):
     """[(document number, maker, 1-based page)] the PDF prints for this part's package, when it has no drawing of
     it. A number counts only on a line (or the line before it) that names this package: a list of every package's
-    document numbers gives this one's only. most: that many at most."""
+    document numbers gives this one's only."""
     if not texts or not any(rx.search(DR.norm_text(t).upper()) for t in texts for rx, _, _ in CODES):
         return []
-    # (DigiKey's case names: "20-XFQFN Exposed Pad" is a 20-lead QFN)
-    package = re.sub(r"^\s*(\d{1,3})-[VWXUT]F?QFN\b.*", r"QFN-\1", str(package or "")) or ordered_package(texts, part)
+    # (DigiKey's case names: "20-XFQFN Exposed Pad" is a 20-lead QFN; the reader passes the part number when the list
+    # names no package)
+    package = re.sub(r"^\s*(\d{1,3})-[VWXUT]F?QFN\b.*", r"QFN-\1", str(package or ""))
+    package = package if DR.package_tokens(package) else ordered_package(texts, part) or package
+    others = _others_outlines(texts, part)
     texts = [_NXP_QFN.sub("QFN", DR.norm_text(t or "").upper()) if "SOT" in (t or "") else t for t in texts]
     rows, own, _, _ = DR.page_scores(texts, part, package)
     if not own or _has_drawing(texts, rows):
@@ -400,31 +434,10 @@ def refs(texts, part=None, package=None, most=MAX_DOCS):
             code = _ordered_code(texts, part, lines)  # one whose package code the part's ordering line prints
             table = [x for x in table if x[0] == code] if code else []
         out += [ref for _, ref in table]
-    # ("Fig. 24. Package outline SOT1197-1": the sheet draws it itself, as a picture with no table to read)
-    drawn = {c for c, m, _ in out if m == "sot" and any("PACKAGE OUTLINE" in t.upper() and c in t.upper() and not r["toc"]
-                                                       for t, r in zip(texts, rows))}
-    out = [x for x in out if x[0] not in drawn]
-    # two NXP outlines, and it is not said which (PCA9306DP: SOT505-1 is the DP's, SOT505-2 the DP1's); Nexperia's
-    # numbers look the same and NXP's site does not have them
-    if sum(maker == "sot" for _, maker, _ in out) > 1 or any("NEXPERIA" in (t or "").upper() for t in texts):
+    out = [x for x in out if x[0] not in others]
+    if any(maker == "sot" for _, maker, _ in out) and not _nxp_outline(texts, rows, [c for c, m, _ in out if m == "sot"]):
         out = [x for x in out if x[1] != "sot"]
-    return out[:most]
-
-
-def designated(code, maker, texts, part, package):
-    """Does the datasheet leave no doubt that this document number is this part's? The package is one a source named with
-    its leads, or the one this exact part number's ordering row prints (never read off the sheet otherwise), and no
-    other number of the same kind (outline, land pattern) was found for it."""
-    package = package or ordered_package(texts, part)
-    if not re.search(r"\d", str(package or "")):
-        return False
-    kind = lambda c, m: (m, c.split("-")[0] if m == "maxim" else "")
-    return sum(kind(c, m) == kind(code, maker) for c, m, _ in refs(texts, part, package, None)) == 1
-
-
-def prints(texts, code):
-    """Is this document number printed in the text of the document fetched for it?"""
-    return any(re.search(rf"(?<![A-Z0-9]){re.escape(code.upper())}(?![0-9])", DR.norm_text(t or "").upper()) for t in texts or ())
+    return out[:MAX_DOCS]
 
 
 # ---------------------------------------------------------------- the drawing a datasheet links to (no number printed)
@@ -459,13 +472,6 @@ def linked_drawings(data, texts, page_url):
     except Exception:                                 # noqa: BLE001 -- a PDF whose links can't be read has none
         return []
     return list(out.items()) if len(out) == 1 else []
-
-
-def same_body(texts, drawing):
-    """Do the datasheet and the drawing it links to print the same body, "12.5 x 14.5 mm", and the drawing no other?"""
-    of = lambda ts: {tuple(sorted((float(a), float(b)))) for t in ts or () for a, b in _SIZE.findall(DR.norm_text(t or ""))}
-    a, b = of(texts), of(drawing)
-    return len(b) == 1 and b <= a
 
 
 def _pin_count(package, own):

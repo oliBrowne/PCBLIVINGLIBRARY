@@ -757,7 +757,7 @@ UNBUILT = {"files.no_symbol", "files.no_footprint"}      # what a read that buil
 
 # codes that never hold a part: a note beside one that is released, or that is held for something else
 NOTES = set("""librarian.lcsc_mismatch librarian.lcsc_unread librarian.value_unchecked mpn_decode.two_makers crosscheck.agreeing_reads
-    datasheet.archived datasheet.own_drawing datasheet.some_pages parity.model3d
+    datasheet.archived datasheet.some_pages parity.model3d
     symbol.unknown_pin_type symbol.ball_placeholders datasheet.bridge_land datasheet.rule_sized_pads datasheet.standard_land
     datasheet.fuse_symbol datasheet.fuse_pads_numbered datasheet.dip_rescue datasheet.maker_land_kept_standard datasheet.joined_land datasheet.tab_joined datasheet.tab_cut_lead
     datasheet.tab_cut_pin datasheet.dip_holes datasheet.active_low_bar proof.doubt proof.skipped proof.finding

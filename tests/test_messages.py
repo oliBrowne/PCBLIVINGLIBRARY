@@ -162,8 +162,6 @@ EXAMPLES = {
                              "document_id=49386 (sheet HX8K, column 'BG121'): check it is this part's pin-out",
     "datasheet.pinout_missing": "no pin-out file: the datasheet names few of the package's balls, and https://docs.altera."
                                 "com/x: the file does not name EPM240",
-    "datasheet.own_drawing": "the datasheet names the maker's drawing 21-0168 (https://www.analog.com/21-0168.pdf) for this "
-                             "part's package; it was added from page 20",
     "datasheet.outline_doc": "the package drawing came from 98ASS23174W (https://www.nxp.com/docs/en/package-information/"
                              "98ASS23174W.pdf), appended from page 55: check it is this part's package",
     "datasheet.outline_missing": "the datasheet has no drawing of this package, only its document number: 98ASS23174W (named "
@@ -568,7 +566,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 63, "datasheet.py": 16,
+    "librarian.py": 63, "datasheet.py": 15,
 }
 
 

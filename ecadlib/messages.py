@@ -710,9 +710,6 @@ CODES = {
     "datasheet.outline_doc": ("The package drawing came from a separate document, {doc} ({src}), added to the datasheet.",
                               "Check the drawing in {doc} is this part's package.",
                               [r"the package drawing came from (?P<doc>.+?) \((?P<src>.+)\), appended from page"]),
-    "datasheet.own_drawing": ("The datasheet has no drawing; it points to the maker's drawing {doc} ({src}), which was added.",
-                              "Nothing to do.",
-                              [r"the datasheet (?:names|links) the maker's drawing (?P<doc>\S+) \((?P<src>.+)\) for this part's package"]),
     "datasheet.pinout_file": ("The symbol's pins came from the maker's pin-out file ({where}), because the datasheet "
                               "has no ball map.",
                               "Open {url}, check it is this exact device and package and that every pin of the symbol "
