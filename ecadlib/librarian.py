@@ -7418,11 +7418,11 @@ AGREEING_FLAG = ("released on two agreeing reads by your assistant, not checked 
 def package_texts(land, case, device):
     """The words that say which package a part comes in, for the pin table's column (pin_text._named_column): the
     land's name, the part search's case and its device package. A case is often a group ('8-TSSOP, 8-MSOP' for TI's
-    VSSOP): with no device package beside it, a case that names several families says nothing, or the TSSOP column
-    of a sheet headed 'VSSOP TSSOP' passed for this part's (review 2026-12-21)."""
+    VSSOP): with no land or no device package beside it, a case that names several families says nothing, or the
+    TSSOP column of a sheet headed 'VSSOP TSSOP' passed for this part's (review 2026-12-21)."""
     from . import pin_text as PT
     land, case, device = (str(t or "") for t in (land, case, device))
-    if not device and len(PT.package_families([case])) > 1:
+    if not (device and land) and len(PT.package_families([case])) > 1:
         case = ""
     return tuple(t for t in (land, case, device) if t)
 

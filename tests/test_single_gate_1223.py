@@ -79,3 +79,5 @@ def test_a_group_of_cases_does_not_pick_a_column():
     assert PT.column_families(["SOT-353_SC-70-5", "5-TSSOP, SC-70-5, SOT-353", "5-TSSOP"]) == {"SOT353", "SC70", "TSSOP"}
     assert PT.column_families(["8-TSSOP, 8-MSOP"]) == {"TSSOP", "MSOP"}
     assert PT.column_families(["Maker_ABC", "8-TSSOP, 8-MSOP", "8-XYZ"]) == set()      # no other text names a family: still nothing
+    assert ask(*L.package_texts("", "8-TSSOP, 8-MSOP", "8-VSSOP")) == "unchecked"       # no footprint known (a datasheet read)
+    assert ask(*L.package_texts("", "8-TSSOP", "8-TSSOP")) == "agreed"
