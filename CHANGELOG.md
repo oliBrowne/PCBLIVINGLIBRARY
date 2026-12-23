@@ -629,6 +629,13 @@ a minor release may change command-line options and file formats.
   cell, or one that may go on in the next line, uses no land. A read unsure of its own holes, pitch or housing
   confirms no land. A sibling type, another maker (KiCad's kind words such as LED, Relay or Fuse are no maker),
   a mirrored view, another pitch or hole, or two lands that fit: held as before.
+- A last letter T, R or TR counts as "the same part on a reel" only where it is one: after a package code of TI's
+  (TPS62162DSG + R), and TR after a digit or a name's own letters (LIS2MDL + TR). Until now any letter before it would do,
+  so a part went out with another package's or another pin order's drawing, without a word: the regulator AP7361C-12ER as
+  the 12E, whose pins are the other way round; BAT54AT, BAT54ST and MMBT2222AT (SOT-523) on SOT-23; LM35DT (TO-220) on
+  SO-8; TI's PCA9306DCTR on NXP's narrower PCA9306DC. These now wait for a look at the variant. In the part numbers
+  of 589 real lists and of the 1000-part list only two change, both wrong before (AP7361C-12ER, PCA9306DCTR). A number's
+  own package code is read the same way: TI's LM35DT and LM317MDT no longer say SO-8.
 - **Land check: a printed number is the gap, the span or a pad size only where the drawing's lines say so.** The check
   of a read's two-pad land against the numbers its PDF prints gave each number its role by its value, so a wrong land
   could agree (Wurth 74437346100: the 2.95 mm pad length taken for the gap). The role now comes from the drawing: the
