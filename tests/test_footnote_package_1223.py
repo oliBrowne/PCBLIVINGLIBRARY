@@ -35,3 +35,4 @@ def test_a_heading_is_never_taken_for_a_footnote():
             assert _why(line.format(name)), (name, line)
     for name in ("QFN-3 x 3", "TSSOP-4.4", "QFN-5 mm", "DFN7", "DFN8", "TSSOP"):
         assert _why(f"1. Signal not connected in the {name} package."), name
+    assert _why("2. Pins of the TSSOP-8 package, not connected in the DFN5 package.")

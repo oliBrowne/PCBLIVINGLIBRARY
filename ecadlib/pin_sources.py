@@ -1662,7 +1662,8 @@ def _without_footnotes(text, pins):
 
     def small(m):
         said = _LEADS_LAST.match(m.group(1))
-        return "" if said and int(said.group(1)) < most - 1 else m.group(0)
+        alone = _bodies(m.group(0)) == _bodies(m.group(1))        # (a sentence that names a second package says more)
+        return "" if said and alone and int(said.group(1)) < most - 1 else m.group(0)
     return _FOOTNOTE.sub(small, str(text or ""))
 
 
