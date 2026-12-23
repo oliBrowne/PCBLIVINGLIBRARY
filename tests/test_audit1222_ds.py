@@ -13,11 +13,15 @@ DOUBTS = {
              "Datasheet is for XYZ501 instead of XYZ500.", "No datasheet for this part was attached; a similar one was used.",
              "this drawing is for another package of the family; the numbers are my best guess"),
     "package": ("Two packages are offered; the ordering code cannot be matched to either, the VQFN drawing was used.",
-                "It is unclear which package this part has."),
+                "It is unclear which package this part has.",
+                # pins, but not their numbers alone: another part's, how many, how far apart, how thick, which is the +
+                "The pinout was inferred from a similar one.", "The pinout was inferred from a similar device.", "Pin 1 taken from the XYZ501, assumed.",
+                "The number of pins is assumed to be 2.", "Rows assumed 5 mm apart.", "Pin diameter assumed 1.2 mm.", "Pins assumed 3.5 apart.",
+                "pin 1 to pin 2 distance guessed at 3.5", "Pin 1 is assumed to be the + (anode)."),
     "pads": ("The pad sizes are not readable in the drawing and were estimated from the terminal sizes.",
              "The land dimensions could not be read and were estimated from the body size.", "lead_span not readable, value from memory",
              "Lead width assumed 0.4 mm.", "The exposed pad size was scaled from the drawing."),
-    "pins": ("Pin 1 position is assumed.", "The pinout was inferred from a similar one.",
+    "pins": ("Pin 1 position is assumed.", "No pin numbers are printed; numbering 1-2-3 assumed left to right.",
              "Pin 1 is not marked on the drawing; its position is assumed.", "Pins 1 to 8 are listed. They are taken counter-clockwise, assumed."),
     "any": ("my best guess", "value from memory", "not readable")}
 FINE = ("3D height not given", "pin 5 is not connected", "the tolerance is estimated by the maker at 5 %", "land pattern taken from page 12",
@@ -61,26 +65,54 @@ def test_doubted_pads_hold_only_the_pads_that_are_built(tmp_path):
     guessed = {"read": {"notes": ["The pad sizes were estimated."]}}
     item, _ = HM.run(HM.merge(HM.SOIC, guessed))
     assert item["status"] == "ready" and item["source"]["footprint"].startswith("standard:"), item.get("hold_reasons")
-    item, _ = HM.run(HM.merge(HM.SOIC, {"read": {"notes": ["This datasheet is for a different part."]}}))
-    assert item["status"] == "held"
+    for note in ("This datasheet is for a different part.", "The pad sizes were estimated. This datasheet is for a different part."):
+        item, _ = HM.run(HM.merge(HM.SOIC, {"read": {"notes": [note]}}))
+        assert item["status"] == "held" and "for a different part" in " | ".join(item["hold_reasons"]), (note, item.get("hold_reasons"))
+
+
+def test_every_doubt_of_a_note_is_heard_not_only_the_first():
+    # one note, two doubts: the mild one stood first and hid the grave one (review of this branch, 2026-12-23)
+    mild = {"pins": "Pin numbers are assumed.", "pads": "Pad sizes were estimated."}
+    grave = {"part": "The datasheet is for a different part.", "package": "It is unclear which package this part has.",
+             "pads": "The hole places were estimated from the drawing."}
+    for m, first in mild.items():
+        for g, then in grave.items():
+            for note in (f"{first} {then}", f"{then} {first}", f"{first[:-1]}; {then}"):
+                said = DR.read_doubts([note], [], "XYZ500")
+                assert {a for a, _ in said} == {m, g} and (g != "part" or said[0][0] == "part"), (note, said)
+                assert said == DR.read_doubts([], [note], "XYZ500")
+    one = "The pad sizes were estimated, the pin numbers assumed and the package could be SOT-23 or SOT-323."      # (... in one sentence)
+    assert {a for a, _ in DR.read_doubts(one, [], "XYZ500")} == {"pads", "package"}, DR.read_doubts(one, [], "XYZ500")
+    # said once, it is listed once: also where a sentence goes on about the one before
+    for note in ("The pad sizes were estimated. They are 0.3 mm wide.", "Pin 1 is not marked. Its position is assumed.", "The pad sizes and the pad places are my best guess."):
+        assert len(DR.read_doubts([note, note], [note], "XYZ500")) == 1, DR.read_doubts([note, note], [note], "XYZ500")
 
 
 @lite
-def test_a_doubt_about_the_numbers_of_the_pins_does_not_stop_kicads_own_land_that_brings_its_own(tmp_path, monkeypatch):
+def test_only_a_doubt_about_the_numbers_of_the_pins_leaves_kicads_own_land_standing(tmp_path, monkeypatch):
     # Phoenix 1984617: "pin 1 ... not marked on drawing (assumed leftmost in top view)"; KiCad's land numbers its pads itself and the
     # block's symbol only counts its contacts. Main released it, this branch held it (998-part list, 2026-12-23)
     from ecadlib import datasheet as D
     from tests.test_tht_land_1207 import PIN1, RING, _adopt, block
-    say = lambda about, s: D.coded(D.DOUBT_CODES.get(about, "ds.read_doubted"), f'the first datasheet read says of itself: "{s}": check it is '
-                                   "this part's package, pins and pads")
-    about, said = DR.read_doubt(PIN1, "1984617")
-    ok, st, run, _ = _adopt(tmp_path, monkeypatch, block([RING, PIN1]), review=[say(about, said)])
-    assert about == "pins" and ok and run.fp, st["tried"]
-    for about, said in (("part", "This datasheet is for a different part."), ("package", "It is unclear which package this part has."),
-                        ("pads", "The hole places were estimated from the drawing."), ("any", "my best guess")):
-        assert DR.read_doubt(said, "1984617")[0] == about, said
-        ok, st, run, _ = _adopt(tmp_path, monkeypatch, block([RING]), review=[say(about, said)])
-        assert not ok and not run.fp, (said, st["tried"])
+
+    def put(note):
+        said = DR.read_doubts([note], [], "1984617")
+        assert said, note
+        ok, st, run, _ = _adopt(tmp_path, monkeypatch, block([RING]), review=[D.doubt_line("first", a, q) for a, q in said])
+        assert ok == bool(run.fp), (note, st["tried"])
+        return ok
+    kept = (PIN1, "Pin 1 is not marked on the drawing. Its position is assumed.", "The numbers of the pins are assumed.",
+            "no pin numbers are printed, numbering 1-2 assumed left to right")
+    assert [n for n in kept if not put(n)] == []
+    refused = ("This datasheet is for a different part.", "It is unclear which package this part has.", "my best guess",
+               "The hole places were estimated from the drawing.",
+               "Pin numbers are assumed. The datasheet is for a different part.", "Pin 1 position is assumed. The hole positions were assumed as well.",
+               "Pin 1 position is assumed; the pitch was guessed.", "Pin numbers assumed: the drawing shows a different package variant.",
+               "The pinout was inferred from a similar device's datasheet.", "The number of pins is assumed to be 2.", "Rows assumed 5 mm apart.",
+               "Pin diameter assumed 1.2 mm.", "pin 1 to pin 2 distance guessed at 3.5", "Pin 1 assumed, as on the MKDS 1.5.", "Polarity assumed.",
+               "Pin 1 to pin 2 assumed 5.", "Pin 1 is assumed 5 from the left end.", "All pins are assumed.", "The pin positions are assumed.",
+               "The position of the pins is assumed.", "Pin 1 is marked. The position of pin 2 is assumed.")
+    assert [n for n in refused if put(n)] == []
 
 
 # ------------------------------------------------------------------ both reads miss the thermal pad (REL-10, DS2)
