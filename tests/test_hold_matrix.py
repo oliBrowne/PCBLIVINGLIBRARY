@@ -629,6 +629,8 @@ row("datasheet.read_doubted", QFN, "the second read says that the sheet is anoth
     second={"package": {"unresolved": ["the datasheet is for a different part number"]}})
 row("datasheet.read_doubted", QFN, "the read notes that it estimated the pads", also=["verify.datasheet_read"], note=["ds.pads_doubted"],
     read={"notes": ["The terminal sizes are not readable in the drawing and were estimated from the body."]})
+row("datasheet.read_doubted", QFN, "the read notes that it took the place of pin 1 for granted", also=["verify.datasheet_read"], note=["ds.pins_doubted"],
+    read={"notes": ["Pin 1 is not marked on the drawing; its position is assumed."]})
 row("librarian.footprint_guess", NAMED, "KiCad's pads stand 0.2 mm further out than the datasheet's",
     lands=kicad_land("Package_SO:SOIC-8_ACME_XAM8002", (1.55, 0.6, 5.8), **SO8))
 SO8_LEADS = dict(lead_width=0.4, lead_length=0.8, lead_pitch=1.27)

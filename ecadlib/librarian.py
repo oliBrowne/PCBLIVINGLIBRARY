@@ -5177,8 +5177,8 @@ class Run:
         from . import stdparts as SP
         spec = res.get("spec") or {}
         if st["footprint"] or not spec.get("pad_table") or \
-                any(UNSURE_READ.search(str(r)) for r in res.get("needs_review") or ()):
-            return False
+                any(UNSURE_READ.search(str(r)) and HL.code_of(r) != "ds.pins_doubted" for r in res.get("needs_review") or ()):
+            return False                               # (which hole is pin 1: KiCad's land says it, and its symbol only counts)
         maker = st.get("maker") or (st.get("found", {}).get("manufacturer") or ("",))[0]
         part = str(job.get("mpn") or job.get("part") or "")
         try:

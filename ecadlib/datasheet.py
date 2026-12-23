@@ -30,7 +30,7 @@ from .kicad_index import norm_mpn
 from .llm.rails import NO_FORM, unread
 from .pdf_fetch import looks_html
 from . import userconfig as UC
-from .holds import NO_EP, TABLE_OFF, TOO_FAR, coded   # hold words ds_route matches by name, and reason codes (ecadlib.holds)
+from .holds import DOUBT_CODES, NO_EP, TABLE_OFF, TOO_FAR, coded   # hold words ds_route matches by name, and reason codes (ecadlib.holds)
 
 API_BASE = "https://api.anthropic.com"
 API_URL = API_BASE + "/v1/messages"
@@ -8414,7 +8414,7 @@ class Reader:
         ruled = DR_rule_sized(res["spec"]) or standard_dip_holes(res["spec"])    # (KiCad's copper stands in: copper_invented)
         said = [(about, f'the {which} datasheet read says of itself: "{s}": check it is this part\'s package, pins and pads')
                 for which, (about, s) in said if not (ruled and about == "pads" and COPPER_ADMITTED.search(s))]
-        res["needs_review"] += [coded("ds.pads_doubted", t) if a == "pads" else coded("ds.read_doubted", t) for a, t in said]
+        res["needs_review"] += [coded(DOUBT_CODES.get(a, "ds.read_doubted"), t) for a, t in said]
         write(res, self.dir)
         if cc and cc["status"] == "disagreed":
             e = CC.held(cc)

@@ -17,7 +17,8 @@ DOUBTS = {
     "pads": ("The pad sizes are not readable in the drawing and were estimated from the terminal sizes.",
              "The land dimensions could not be read and were estimated from the body size.", "lead_span not readable, value from memory",
              "Lead width assumed 0.4 mm.", "The exposed pad size was scaled from the drawing."),
-    "pins": ("Pin 1 position is assumed.", "The pinout was inferred from a similar one."),
+    "pins": ("Pin 1 position is assumed.", "The pinout was inferred from a similar one.",
+             "Pin 1 is not marked on the drawing; its position is assumed.", "Pins 1 to 8 are listed. They are taken counter-clockwise, assumed."),
     "any": ("my best guess", "value from memory", "not readable")}
 FINE = ("3D height not given", "pin 5 is not connected", "the tolerance is estimated by the maker at 5 %", "land pattern taken from page 12",
         "converted from inches", "dimensions for the 8-pin variant on page 14 were not used",
@@ -25,7 +26,8 @@ FINE = ("3D height not given", "pin 5 is not connected", "the tolerance is estim
         "Nothing was filled in from memory.", "The body height was estimated from the side view.", "Body outline assumed centred on the pads.",
         "Pin types inferred from the names.", "This part is not recommended for new designs.", "The part's weight is not listed.",
         "The arc cutout is approximated by rectangular pads.", "The datasheet covers this device and another device of the series.",
-        "The part number is not printed on the package drawing.", "not applicable to this device")
+        "The part number is not printed on the package drawing.", "not applicable to this device",
+        "The pins are listed on page 4. This body height is assumed.", "The drawing on page 9 was not used. It shows another package.")
 
 
 def test_a_sentence_that_doubts_the_part_its_package_pins_or_pads_is_told_from_a_harmless_note():
@@ -61,6 +63,24 @@ def test_doubted_pads_hold_only_the_pads_that_are_built(tmp_path):
     assert item["status"] == "ready" and item["source"]["footprint"].startswith("standard:"), item.get("hold_reasons")
     item, _ = HM.run(HM.merge(HM.SOIC, {"read": {"notes": ["This datasheet is for a different part."]}}))
     assert item["status"] == "held"
+
+
+@lite
+def test_a_doubt_about_the_numbers_of_the_pins_does_not_stop_kicads_own_land_that_brings_its_own(tmp_path, monkeypatch):
+    # Phoenix 1984617: "pin 1 ... not marked on drawing (assumed leftmost in top view)"; KiCad's land numbers its pads itself and the
+    # block's symbol only counts its contacts. Main released it, this branch held it (998-part list, 2026-12-23)
+    from ecadlib import datasheet as D
+    from tests.test_tht_land_1207 import PIN1, RING, _adopt, block
+    say = lambda about, s: D.coded(D.DOUBT_CODES.get(about, "ds.read_doubted"), f'the first datasheet read says of itself: "{s}": check it is '
+                                   "this part's package, pins and pads")
+    about, said = DR.read_doubt(PIN1, "1984617")
+    ok, st, run, _ = _adopt(tmp_path, monkeypatch, block([RING, PIN1]), review=[say(about, said)])
+    assert about == "pins" and ok and run.fp, st["tried"]
+    for about, said in (("part", "This datasheet is for a different part."), ("package", "It is unclear which package this part has."),
+                        ("pads", "The hole places were estimated from the drawing."), ("any", "my best guess")):
+        assert DR.read_doubt(said, "1984617")[0] == about, said
+        ok, st, run, _ = _adopt(tmp_path, monkeypatch, block([RING]), review=[say(about, said)])
+        assert not ok and not run.fp, (said, st["tried"])
 
 
 # ------------------------------------------------------------------ both reads miss the thermal pad (REL-10, DS2)
