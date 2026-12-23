@@ -838,7 +838,11 @@ def _numbers_a_name(line, number, own):
     spare = _NO_PIN.sub(lambda m: m[0] if re.search(r"(?i)pins?$|leads?$", m[0]) is None and
                         re.fullmatch(r"\d{1,3}\s*[VAWFHCKJSM]", m[0]) else " ", line)
     n = int(number) if number.isdigit() else None
-    here = re.search(rf"(?<![\w.,-])(?:[PT]-?|(?i:no)\.?)?0*{re.escape(number)}(?!\d)(?![.,]\d)", spare) or \
+    bare = re.search(rf"(?<![\w.,-])0*{re.escape(number)}(?!\d)(?![.,]\d)", spare)
+    coded = None if bare else re.search(rf"(?<![\w.,-])(?:[PT]-?|(?i:no)\.?)0*{re.escape(number)}(?!\d)(?![.,]\d)", spare)
+    if coded:                                          # 'P5' is the number here; beside a plain 5 it is a lead's name ('5 P5')
+        spare = spare[:coded.start()] + " " + spare[coded.end():]
+    here = bare or coded or \
         re.search(rf"(?<=[A-Za-z(#_-]){re.escape(number)}(?=[)\s,;:]|$)", spare) and \
         re.search(rf"(?i)(?:pin|lead|terminal|[(#])\s*{re.escape(number)}(?!\d)", spare) or \
         n is not None and any(min(int(a), int(b)) <= n <= max(int(a), int(b)) for a, b in _SPAN.findall(spare))
@@ -852,7 +856,7 @@ def _numbers_a_name(line, number, own):
     if not here:
         return False
     names = {norm_name(w) for w in re.findall(r"(?<![A-Za-z])[A-Z~][A-Z0-9_/+-]*(?![A-Za-z])", re.sub(r"(?<=\d)(?=[A-Z])", " ", spare))}
-    return bool(names - {own, "", "P" + number, "P0" + number, "T" + number, "NO", "NO."})
+    return bool(names - {own, ""})
 
 
 def _tab_doubted(ep, pins, texts, page):
