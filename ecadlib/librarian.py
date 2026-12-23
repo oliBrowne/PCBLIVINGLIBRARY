@@ -4691,7 +4691,7 @@ class Run:
             # (names printed with other numbers) or a disagreement: those stay with a person.
             d = None
             if v["status"] == "unchecked" and not v.get("doubt") and data and not nocentre:
-                named = self.maker_named(st, sym_ref, mpn, once, sym, data, package_texts(land, case, device))
+                named = self.write_maker_names(st, sym_ref, mpn, once, sym, data, package_texts(land, case, device))
                 if named:
                     st["tried"].append(f"kicad: {sym_ref} for {mpn} confirmed: {said} is its land {land}" +
                                        (" (a package its footprint filters leave out)" if unfiltered else "") +
@@ -4717,7 +4717,7 @@ class Run:
                            f"of {link}")
         return True
 
-    def maker_named(self, st, sym_ref, mpn, pins, sym, data, packages):
+    def write_maker_names(self, st, sym_ref, mpn, pins, sym, data, packages):
         """A symbol whose names are KiCad's own words for the maker's pins (ecadlib.maker_names: ULN2003A's I1 for TI's 1B,
         a bar over a name printed without one): the maker's names, proved by the datasheet's pin table and its pinout
         drawing, are written on this part's symbol. -> the words that say so, or '' (nothing written; the symbol stays
