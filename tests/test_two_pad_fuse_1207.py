@@ -18,8 +18,27 @@ from tests.test_two_pad_numbering_1207 import FUSE, PKG, URL, _chip, _dim, _pad,
 QUIET = lambda *a, **k: None
 
 
+def _land_look(ext):
+    """What a separate look (drawing_read) copies from the maker's land drawing, when the read took its numbers right."""
+    pkg = ext["package"]
+    land, pads = pkg.get("land"), (pkg.get("pad_table") or {}).get("pads") or []
+    w, h, apart = (land["pad_length"], land["pad_width"], 2 * land["pad_center"]) if land else \
+        (pads[0]["w"], pads[0]["h"], abs(pads[1]["x"] - pads[0]["x"]))
+    dims = [dict(kind=k, axis=a, value=v, min=None, max=None, text=str(v), sure=True)
+            for k, a, v in (("pad_size", "horizontal", w), ("pad_size", "vertical", h), ("centres", "horizontal", apart))]
+    return {"status": "read", "why": "", "pages": [4], "outlines": [], "lands": [
+        dict(page=4, title="Recommended pad layout", for_part="yes", pads_drawn=2, generic=False, unit="mm", dims=dims)]}
+
+
 class _Reader:
     cfg, estimate_only, model, offline, key, assistant = {}, False, "m", False, "k", None
+
+    def __init__(self, look=None):
+        self.look = look or {"status": "none", "why": "no page looks like a land drawing", "pages": [], "lands": [], "outlines": []}
+
+    def drawings(self, job, package=None):
+        """Pads built from a read wait for this look (librarian.Run.kicad_land_drawn)."""
+        return self.look
 
 
 LAND_TEXT = {"mode": "auto", "status": "agreed", "checks": [
@@ -28,9 +47,9 @@ LAND_TEXT = {"mode": "auto", "status": "agreed", "checks": [
      "not_compared": []}]}
 
 
-def _fake_src(ext, cc, review=()):
+def _fake_src(ext, cc, review=(), look=True):
     def src(self, st, item, ln, row, kind, mpn, fp_name, sym_name):
-        self.reader = _Reader()
+        self.reader = _Reader(_land_look(ext) if look else None)
         said = L.two_pad_said(item, ln, row, mpn)       # as src_datasheet asks it: the BOM line and the part search
         res = D.process(copy.deepcopy(ext), mpn, URL, two_pad=said)
         res["needs_review"] += list(review)
@@ -43,9 +62,9 @@ def _fake_src(ext, cc, review=()):
     return src
 
 
-def _run(tmp_path, monkeypatch, line, ext, said=FUSE, pkg=PKG, cc=LAND_TEXT, review=()):
+def _run(tmp_path, monkeypatch, line, ext, said=FUSE, pkg=PKG, cc=LAND_TEXT, review=(), look=True):
     """One BOM line through the librarian with the datasheet read `ext`; said / pkg: the part search's description and
-    package for it (None: the part search knows nothing of the part)."""
+    package for it (None: the part search knows nothing of the part). look: a separate look at the drawing finds its land."""
     from ecadlib import bom_triage as T
     real = T.triage
 
@@ -56,7 +75,7 @@ def _run(tmp_path, monkeypatch, line, ext, said=FUSE, pkg=PKG, cc=LAND_TEXT, rev
                 r.update(src_package=pkg or "", src_package_from="digikey", src_description=said, src_description_from="digikey")
         return rows
     monkeypatch.setattr(T, "triage", fake)
-    monkeypatch.setattr(L.Run, "src_datasheet", _fake_src(ext, cc, review))
+    monkeypatch.setattr(L.Run, "src_datasheet", _fake_src(ext, cc, review, look))
     tmp_path.mkdir(parents=True, exist_ok=True)
     (tmp_path / "bom.csv").write_text("Designator,Qty,Value,Footprint,MPN,Manufacturer,Description\n" + line + "\n",
                                       encoding="utf-8")
@@ -148,7 +167,7 @@ def test_a_fuse_whose_land_nothing_independent_confirms_stays_held(tmp_path, mon
                             # the assistant's own second look at the same pages: self-checked (crosscheck.run), no source
                             dict(LAND_TEXT, status="self-checked",
                                  checks=[dict(LAND_TEXT["checks"][0], same_pages="your assistant's own second read")]))):
-        it = _run(tmp_path / str(i), monkeypatch, "F4,1,,,0451002.MRL,Littelfuse,", _chip(), cc=cc)
+        it = _run(tmp_path / str(i), monkeypatch, "F4,1,,,0451002.MRL,Littelfuse,", _chip(), cc=cc, look=False)
         assert (it.get("source") or {}).get("symbol") == "standard:Fuse", (i, _tried(it))
         assert it["status"] == "held", (i, it.get("hold_reasons"))
         assert any("datasheet reader output" in str(h) for h in it.get("hold_reasons") or ()), (i, it.get("hold_reasons"))
