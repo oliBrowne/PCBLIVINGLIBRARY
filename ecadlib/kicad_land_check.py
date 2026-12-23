@@ -12,13 +12,17 @@ an answer means for the release:
   could not be shown to fit: held; nearer than that: released with a warning that names the difference;
 - nothing to compare (no key, no PDF, a datasheet that draws neither): released as before, with a warning that says the
   pads were not compared. KiCad's footprints were right on 89 of the 92 compared by hand, and a missing drawing is no
-  sign against one.
+  sign against one. A footprint that an earlier look found wrong for this part stays held then (earlier_no).
 
 Pads built from a read have no such record: two reads that make the same mistake agree with each other (stress test
 2026-12-22: 34 of 98 wrong lands released that way). They are released only when the separate look at the drawing shows
 them: the maker's printed copper, or, where the maker prints none, every lead on its pad; and only when that drawing is
 surely this part's."""
+import hashlib
+import json
 import re
+
+from .kicad_index import norm_mpn
 
 CHIP = re.compile(r"_(?:01005|0201|0402|0603|0805|1008|1206|1210|1808|1812|2010|2512)_\d{4}Metric")
 NO_PART = ("TestPoint", "Fiducial", "MountingHole", "NetTie", "Jumper", "Symbol")   # KiCad libraries of bare copper
@@ -43,6 +47,24 @@ def from_read(st):
     """Were this part's pads built from the numbers of a datasheet read (and is nothing else holding it)?"""
     return str((st.get("footprint") or {}).get("source") or "").startswith("datasheet:") and bool(st.get("symbol")) \
         and not st.get("verify")
+
+
+def land_print(text, mpn):
+    """What an earlier look's no is remembered by: this part number and these very pads (not the file's other text)."""
+    from . import librarian as L
+    pads = sorted([str(p[0])] + [round(float(x), 3) for x in p[1:5]] for p in L.land_holes(text))
+    return hashlib.sha256(json.dumps([norm_mpn(mpn, dots=False), pads]).encode()).hexdigest()[:24]
+
+
+def earlier_no(st):
+    """{"land", "why"} when a look at the drawing said that this part's KiCad footprint does not fit it, else None: a run that can
+    ask no more (no key, looks not wanted, no PDF) must not release it, whatever became of the saved answer (stress test
+    2026-12-23: new instructions for the look, and the part went out as "not compared")."""
+    st = st or {}
+    lc = st.get("land_check") or {}
+    if lc.get("result") == HELD and lc.get("land") and lc.get("status") in ("differs", "unproven", "leads"):
+        return {"land": lc["land"], "why": lc["why"]}
+    return st.get("land_before")
 
 
 def judge_read(verdict, listed=False):

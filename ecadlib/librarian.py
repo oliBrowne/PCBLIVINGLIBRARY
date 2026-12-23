@@ -2678,11 +2678,12 @@ class Run:
         datasheet by a read told nothing of the footprint, with the datasheet source's reader, cost cap and cache."""
         from . import kicad_land_check as KL, drawing_check as DC
         was, job = st.pop("land_check", None) or {}, self.__dict__.get("_read_job", {}).pop(st.get("name"), None)   # (the read's own PDF)
-        if was.get("owed") and was.get("look_job") and was["why"] in st["verify"]:    # held only for want of an answer to this
+        before = KL.earlier_no(dict(st, land_check=was))
+        if was.get("owed") and (was.get("look_job") or was.get("land")) and was["why"] in st["verify"]:    # held only for want of an answer to this
             if [v for v in st["verify"] if v != was["why"]]:                          # very question: asked again, unless
                 st["land_check"], st["bom_line"] = was, [ln, row]                     # something else holds the part too
                 return
-            st["verify"], job = [], job or was["look_job"]
+            st["verify"], job = [], job or was.get("look_job")
         read = KL.from_read(st)
         if not read and not KL.applies(st) or self.drawing_check_off():
             return
@@ -2690,11 +2691,13 @@ class Run:
         land = str(fp["source"]).rpartition(":")[2]
         mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()
         job = self.read_job_pdf(st, item, ln, row, mpn, job or {}) if read else None
+        mark = None
         try:
+            text = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
+            mark = None if read else KL.land_print(text, mpn)
             v = self.maker_drawings(st, item, ln, row, mpn, land, *([job] if read else []))
             if "lands" in v:
                 owed = v.get("owed")
-                text = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
                 v = DC.verdict(DC.pads_of(text), v, named=not read, bare=DC.pegs(text))
                 if owed:
                     v["owed"] = True
@@ -2705,7 +2708,11 @@ class Run:
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             v = {"status": "failed", "why": [f"{type(e).__name__}: {str(e)[:120]}"]}
         what, said = KL.judge_read(v, bool(st.get("pads_listed"))) if read else KL.judge(v, land, fp["source"])
-        st["land_check"] = {"result": what, "status": v.get("status"), "why": said}
+        if mark and before and before["land"] == mark and v.get("status") == "none":     # no answer now, and a no before
+            what, said, v = KL.HELD, before["why"], dict(v, status="differs")
+        st["land_check"] = {"result": what, "status": v.get("status"), "why": said, **({"land": mark} if mark and what == KL.HELD else {})}
+        if v.get("status") not in ("waiting", "failed"):
+            st.pop("land_before", None)              # (answered, or carried on in land_check itself)
         if v.get("owed"):                            # a price comes first (ai_cost.quote): datasheet.fill_plan asks then
             st["land_check"]["owed"], st["bom_line"] = True, [ln, row]
             if read:                                 # what asks the same question again, but for the PDF's own bytes
@@ -8325,10 +8332,13 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         log(f"  finding symbols and footprints for {len(todo)} part(s) (sources: {', '.join(sources)}) ...")
     if progress is not None:
         progress.total = len(todo)
+    from . import kicad_land_check as KL
+    noes = {}                                  # part -> its last record, where a look had found its KiCad footprint wrong
 
     def save_state():                          # finished parts survive a cancel or a kill (a datasheet batch not sent
         held = {id(w[0]) for w in r.waiting + r.looks_after}   # or a drawing not looked at yet is not finished)
-        write_text_atomic(state_f, json.dumps({k: v for k, v in state.items() if id(v) not in held}, indent=2))
+        write_text_atomic(state_f, json.dumps({k: noes.get(k, v) if id(v) in held else v for k, v in state.items()
+                                               if id(v) not in held or k in noes}, indent=2))     # (an earlier no is never forgotten)
         MG.write_stamp(out, ["librarian_state"])
     saved = time.time()
     try:
@@ -8339,9 +8349,12 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
                 log(f"  [{n}/{len(todo)}] {it['name']}")
             with rec.part(it["name"]):
                 st = r.resolve(it, ln, row, keeps[it["name"]])
+            if (no := KL.earlier_no(state.get(it["name"]))) and not st.get("land_check"):   # (its look comes after the reads)
+                st["land_before"], noes[it["name"]] = no, state[it["name"]]
             st["key"], st["skipped"] = fpr, False
             if not (st["symbol"] and st["footprint"]):   # its read may come later, approved in the app or as a batch
-                st["bom_line"] = [ln, row]               # (datasheet.fill_plan): the checks at the end need both
+                st["bom_line"] = [ln, row]               # (datasheet.fill_plan): the checks at the end need both, and
+                st["bom_part"] = D._plan_line(it)[1]     # whose they are (datasheet._kept_line)
             LK.stamp_state(st, rec.take(it["name"]), rules)
             st["build_rev"] = BUILD_REV
             state[it["name"]] = st
