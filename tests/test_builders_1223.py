@@ -199,3 +199,41 @@ def test_micro_b_pad_6_is_the_shell_only_out_of_the_contact_row():
         assert micro_b(**kw) is None, kw
     text, name = SP.symbol_text("USB_Micro-B_Receptacle_Shell6_SH")
     assert name == "USB_Micro-B_Receptacle_Shell6_SH" and '(number "6"' in text and '(number "SH"' in text and text.count('(name "Shield"') == 2
+
+
+# ---- an audio jack: KiCad letters its pads by contact, the maker numbers them (SJ-3523-SMT)
+JACK = [("1", 3.7, 2.4, 2.8, 2.2), ("2", 3.7, 11.8, 2.8, 2.8), ("3", -3.7, 4.4, 2.8, 2.2), ("4", -0.75, 15.8, 2.8, 2.6), ("", 0, 3.5, 1.7, 1.7),
+        ("", 0, 10.5, 1.7, 1.7)]
+KICAD = [("R", 3.7, -1.6, 2.8, 2.2), ("S", -3.7, -3.6, 2.8, 2.2), ("T", -3.7, 5.8, 2.8, 2.8), ("", 0, -2.5, 1.7, 1.7), ("", 0, 4.5, 1.7, 1.7)]
+NP = "PIN\n1 sleeve sleeve\n2 tip tip\n3 ring ring\n4 NP tip switch\n"
+NAMES = [("1", "sleeve"), ("2", "tip"), ("3", "ring")]
+
+
+def _mod(pads, flip=1):
+    """pads with y up when flip is -1"""
+    return "(footprint \"X\"\n" + "\n".join(
+        f'  (pad "{n}" {"smd rect" if n else "np_thru_hole circle"} (at {x} {flip * y}) (size {w} {h}) ' + ("" if n else f"(drill {w}) ") +
+        ('(layers "F.Cu" "F.Mask" "F.Paste"))' if n else '(layers "*.Cu" "*.Mask"))') for n, x, y, w, h in pads) + "\n)\n"
+
+
+def jack(mine=JACK, theirs=KICAD, names=NAMES, text=NP):
+    from ecadlib import librarian as L
+    return L.jack_numbers(_mod(mine, -1), _mod(theirs), names, text)[0]
+
+
+def test_lettered_jack_pads_take_the_makers_numbers_by_place_and_name():
+    assert jack() == {"S": "1", "T": "2", "R": "3"}
+    assert jack(JACK[:3] + JACK[4:], text="") == {"S": "1", "T": "2", "R": "3"}
+
+
+def test_a_jack_is_not_joined_unless_both_agree():
+    swap = {"2": "3", "3": "2", "1": "1", "4": "4", "": ""}
+    assert jack([(swap[n], *v) for n, *v in JACK]) is None                     # tip and ring numbers swapped on the drawing
+    assert jack(names=[("1", "sleeve"), ("2", "ring"), ("3", "tip")]) is None  # ... or in the table
+    assert jack([(n, -x, y, w, h) for n, x, y, w, h in JACK]) is None          # a mirrored view
+    assert jack(text=NP.replace("4 NP", "4 tip switch")) is None               # the switched jack's pad is missing from KiCad's
+    assert jack(names=NAMES + [("4", "tip switch")]) is None
+    assert jack(names=[("1", "GND"), ("2", "L"), ("3", "R")]) is None and jack(names=NAMES[:2]) is None
+    assert jack([(n, x + (0.2 if n == "2" else 0), y, w, h) for n, x, y, w, h in JACK]) is None
+    even = [("1", -3, 0, 2, 2), ("2", 3, 0, 2, 2)]                             # fits either way round: names must not choose
+    assert jack(even, [("S", -3, 0, 2, 2), ("T", 3, 0, 2, 2)], NAMES[:2]) is None
