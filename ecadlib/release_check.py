@@ -1292,7 +1292,7 @@ def with_reader(reasons, said):
         return reasons
     out = M.explain_all(said)
     for e in reasons:
-        if e["code"] in M.TRIED:
+        if e["code"] in M.TRIED and not e.get("again"):       # (KiCad's server did not send its file: run again)
             text, fix = M.TRIED[e["code"]]
             e = dict(e, text=text, fix=fix)
         out.append(e)
