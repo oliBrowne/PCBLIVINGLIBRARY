@@ -1287,6 +1287,12 @@ def compare(first, second, kind="read", tab_left_out=False):
     _type_only(rec, first, second if kind == "read" else None)
     if kind == "read":
         _body_ends(rec, first, second)
+    if kind == "read":                                 # what only the second read says of the leads: no comparison, but
+        said = {k: list(second[k]) for k in ("pitch", "lead_span")      # a land that brings these sizes itself must fit it
+                if first.get(k) is None and second.get(k) is not None}
+        if said:
+            rec["only_second"] = said
+        rec["second_name"] = str(second.get("name") or "")[:120]
     rec["status"] = "disagreed" if rec["disagreed"] else "agreed" if rec["compared"] and (dims or kind == "table") \
         else "unchecked"
     return rec
@@ -2378,8 +2384,10 @@ def run(reader, job, res, model):
         possible = status == "agreed" and not standard and standard_possible(job, res, first_pins, reader)
         # (KiCad's plain DIP land is built where the text proves the DIP, and brings its pitch and span: dip_possible)
         dip = possible and dip_possible(reader, job, res.get("spec") or {}, (res.get("symbol") or {}).get("pins") or [])
+        bridge = bridge_pitch(reader, job, res) if possible and not dip else None
         if [u for u in unsure if not DR.spare_blank(u, ("pitch", "lead_span") if dip else ())] or \
                 (missing or unsure) and not possible or \
+                (dip or bridge) and not second_fits(checks, first, dip, bridge) or \
                 possible and not dip and first.get("package_type") in SPANNED and first.get("lead_span") is None:
             out["status"] = status = "self-checked"
         if doubt and status in ("agreed", "self-checked"):   # (none when a table entry the BOM names agreed)
@@ -2478,6 +2486,38 @@ def land_picked_alike(first, checks):
     always = {"body_length", "body_width"} | ({"lead_span"} if first.get("package_type") in SPANNED else set())
     return always <= seen and \
         all(k in seen for k in ("pin_count", "pitch", "ep_length", "ep_width") if first.get(k) is not None)
+
+
+def second_fits(checks, first, dip=False, bridge=None):
+    """Does what only a second read says (compare: only_second, second_name) fit the through-hole land that brings its own
+    pitch and rows: KiCad's plain DIP (dip), or the land of a bridge's case (bridge: its pitch)? A read that leaves the
+    pitch and the lead span blank says nothing against a DIP-8 whose leads are bent out to 10.16 mm, and the second read
+    that gives them was not listened to (stress test 2026-12-23). A second read that is silent on both fits."""
+    from . import stdparts as SP
+    width = min((v[0] for v in (first.get("body_width"), first.get("body_length")) if v), default=None)
+    row = next((w for lo, hi, w in SP.DIP_ROWS if width is not None and lo <= width <= hi), None)
+    span = SP.DIP_SPANS.get(row) if dip else None
+    for c in checks:
+        if c.get("source") != "second read" or c.get("status") != "agreed":
+            continue
+        said = c.get("only_second") or {}
+        if dip and SP.DIP_FORM.search(c.get("second_name") or ""):
+            return False
+        if "pitch" in said and abs(said["pitch"][0] - (2.54 if dip else bridge)) > (0.05 if dip else 0.1):
+            return False
+        if "lead_span" in said and not (span and span[0] <= said["lead_span"][1] and said["lead_span"][2] <= span[1]):
+            return False
+    return True
+
+
+def bridge_pitch(reader, job, res):
+    """The pitch of KiCad's land for this read's bridge case (stdparts.BRIDGE_CASES), or None when none is built."""
+    from . import stdparts as SP
+    if not bridge_possible(reader, job, res):
+        return None
+    name = SP.bridge_job(res.get("spec") or {}, [(q.get("num"), q.get("name")) for q in
+                                                 (res.get("symbol") or {}).get("pins") or []], job)[0]
+    return next((v[2] for v in SP.BRIDGE_CASES.values() if v[0] == name), None)
 
 
 def standard_possible(job, res, pins=None, reader=None):

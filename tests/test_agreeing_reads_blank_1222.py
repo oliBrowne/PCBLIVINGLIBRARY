@@ -111,3 +111,23 @@ def test_the_span_over_the_leads_is_never_left_open():
         for second in (_soic_check(), without):
             cc = _cc(first=dict(first, package=dict(first["package"])), second=second, note=note)
             assert not cc.get("agreeing_reads") and not _released(cc), (note, cc)
+
+
+def test_a_second_read_that_gives_what_the_first_left_blank_must_fit_the_dip_land():
+    """A plain DIP-8 whose first read leaves the pitch and the lead span blank: the second read's own values were not
+    compared with anything, and leads bent to 10.16 mm were released on the 7.62 mm rows (stress test 2026-12-23)."""
+    dim = lambda lo, nom, hi: {"min": lo, "nom": nom, "max": hi, "unit": "mm"}
+    spec = {"name": "DIP-8", "package_type": "custom", "pin_count": 8, "body_width": dim(6.1, 6.35, 6.6), "body_length": dim(9.2, 9.81, 10.1)}
+    first = CC.critical(spec)
+
+    def fits(name="DIP-8", **k):
+        c = dict(CC.compare(first, CC.critical(dict(spec, name=name, **k))), source="second read")
+        assert c["status"] == "agreed", c
+        return CC.second_fits([c], first, dip=True)
+    right = {"pitch": 2.54, "lead_span": dim(7.62, 7.87, 8.25)}
+    assert fits() and fits(**right) and fits(pitch=2.54)                 # silent, or what the land has
+    for wrong in ({"pitch": 1.778}, {"lead_span": dim(9.9, 10.16, 10.4)}, {"lead_span": dim(9.2, 9.5, 9.8)},
+                  {"lead_span": dim(7.62, 7.87, 10.9)}, {"name": "SMDIP-8 gull wing"}):
+        assert not fits(**{**right, **wrong}), wrong
+    bridge = lambda p: CC.second_fits([{"source": "second read", "status": "agreed", "only_second": {"pitch": [p, p, p]}}], {}, bridge=5.08)
+    assert bridge(5.08) and not bridge(3.8)
