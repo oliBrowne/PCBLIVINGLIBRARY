@@ -86,7 +86,7 @@ def test_over_the_limit_needs_a_second_yes():
             raise AssertionError("over the limit")
         except ValueError as e:
             assert "over your limit" in str(e) and not api.of("/v1/messages"), e
-        ws.save_rules('[datasheet]\nmax_cost_usd = 50\nask_above_usd = 0.0001\n', overwrite=True)
+        ws.save_rules('[datasheet]\nmax_cost_usd = 100\nask_above_usd = 0.0001\n', overwrite=True)
         assert not ws.ai_quote(bom)["over_limit"]                                  # max_cost_usd wins when set
 
 

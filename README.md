@@ -98,9 +98,8 @@ All of them run on your own machine: your libraries and API keys stay there.
   [Releases page](https://github.com/oliBrowne/PCBLIVINGLIBRARY/releases) and run it. A setup page opens where you
   paste an API key, pick a model and add ecadlib to Altium or KiCad. [docs/START_HERE.md](docs/START_HERE.md) walks
   through it.
-* **Command line:** `pip install ecadlib` (Python 3.10+; Windows and Linux are tested on every change, macOS less so). The install is a few hundred MB,
-  because it includes the download tools for makers' sites that refuse scripts (Playwright and curl_cffi). Playwright
-  drives the Edge or Chrome already on the machine; with neither, run `playwright install chromium` once.
+* **Command line:** `pip install ecadlib` (Python 3.10+; Windows and Linux are tested on every change, macOS less so). The install is about 200 MB
+  with everything it needs.
 * **The newest code:** these docs follow the main branch, and anything [CHANGELOG.md](CHANGELOG.md) lists under
   *Unreleased* is not on PyPI yet. To get it:
   `pip install "ecadlib @ git+https://github.com/oliBrowne/PCBLIVINGLIBRARY"`.
@@ -123,7 +122,9 @@ An AI model is needed only for parts that must be drawn from a datasheet. The ch
 * **No key at all:** `--read-with-assistant` hands each datasheet read to an AI assistant you already use
   ([below](#no-api-key)). Nothing is paid, and ecadlib sends nothing to an AI service.
 
-Parts found in KiCad's libraries, EasyEDA/LCSC or the standard package table need no model and no key.
+Parts found in KiCad's libraries, EasyEDA/LCSC or the standard package table need no model and no key. With a key set, the
+model also compares footprints from KiCad's libraries with the maker's drawing: one paid look per part, its price shown
+first (`pad_drawing_check = "off"` under `[datasheet]` turns it off).
 
 ### DigiKey, Mouser and Nexar keys (optional, free)
 

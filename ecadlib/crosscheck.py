@@ -81,7 +81,11 @@ def held(record):
 
 
 class Unavailable(Exception):
-    pass
+    """No answer. later: nothing was sent, for a reason that passes (no key yet, the cost cap): worth asking again."""
+
+    def __init__(self, *a, later=False):
+        super().__init__(*a)
+        self.later = later
 
 
 # ---------------------------------------------------------------- critical numbers

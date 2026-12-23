@@ -247,7 +247,7 @@ CODES = {
                                                "Compare the footprint with the datasheet and release the part "
                                                "yourself, or fix the BOM line.",
                                                [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
-                                                r"\(its (?P<said>.+?); land built: \S+\) and "
+                                                r"\(its (?P<said>.+?); land built: .+?\) and "
                                                 r"(?P<why>a do-not-populate line is not looked up in any part search|"
                                                 r"the part search lists this number under several makers, so no listing "
                                                 r"is this part's|the part search's listing does not name this package "
@@ -326,6 +326,10 @@ CODES = {
     "librarian.check_failed": ("The {name} check could not read this BOM line, so the part is held.",
                                "Check the part by hand, then release it or fix the BOM line.",
                                [r"^(?:verify: )?check: the (?P<name>[a-z ]+) check could not read this line"]),
+    "datasheet.no_bom_line": ("This plan was made by an older ecadlib and does not keep the part's BOM line, so the checks "
+                              "against it were not run and the part is held.",
+                              "Run the BOM again. The datasheet read is kept, so it costs nothing.",
+                              [r"^(?:verify: )?check: this plan was made by an older ecadlib and does not keep the part's BOM line"]),
     "librarian.edits_unreadable": ("The footprint edits made by hand for this library cannot be read, so the part is "
                                    "held rather than built without them.",
                                    "Put back a good copy of footprint_edits.json, or move it away and make the edits "
@@ -577,6 +581,17 @@ CODES = {
     "librarian.symbol_match": ("The symbol {sym} was matched by {how}.",
                                "Check its pin names and numbers against the datasheet, then release it anyway if they match.",
                                [r"^(?:verify: )?symbol (?P<sym>\S+) matched by (?P<how>.+)"]),
+    "librarian.symbol_pins": ("KiCad's symbol {sym} does not match the maker's pin table on page {page} of the datasheet: "
+                              "{pins}.",
+                              "Open that page. If the datasheet is right, pick another symbol or have the datasheet reader "
+                              "draw one; if the symbol is right, release it anyway.",
+                              [r"^(?:verify: )?symbol (?P<sym>\S+) differs from the maker's pin table \(page (?P<page>\d+) of "
+                               r".*?\): (?P<pins>pin .+): check the pins against the datasheet"]),
+    "librarian.symbol_hidden": ("KiCad's symbol {sym} hides {pins} as not connected, but the name says it is a real "
+                                "input/output pin, so it could not be wired.",
+                                "Check the pin in the datasheet's pin table, then pick another symbol, or release it "
+                                "anyway if you do not need that pin.",
+                                [r"^(?:verify: )?symbol (?P<sym>\S+) hides (?P<pins>pin .+) as not connected, though its name"]),
     "librarian.variant_alternate": ("{mpn} is a variant's alternate part and has the base part's footprint {fp}.",
                                     "Check that {mpn} comes in that package, or give the alternate its own footprint.",
                                     [r"^(?:verify: )?variant alternate part (?P<mpn>\S+): footprint (?P<fp>\S+) is the "

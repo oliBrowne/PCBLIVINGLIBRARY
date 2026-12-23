@@ -40,6 +40,7 @@ For each drawing give:
 - generic: true when the drawing stands for a series of sizes: a row broken by a break line, a count or length given as a letter or formula ("N x 2.54", "(n-1) x P") with no value for this part
 - unit: "mm", "in" or "mil" as printed (both printed: give the mm numbers)
 - pad_shape (only for a land drawing): look at the outline of every pad in the picture, whether or not a number is printed for it. "plain" when each pad is a full rectangle (its corners may be rounded, its ends may be half circles) or a full circle. "other" when any pad has a notch, a cut-out, a cut corner, a curved or slanted side, an L shape or another odd outline, or when pads are joined into one piece of copper. "unclear" when the drawing is too small or too crowded to tell. A small cut at one corner of the thermal pad that marks pin 1 does not count, nor do vias, hatching, solder mask or paste openings drawn over a pad.
+- thermal_pieces (only for a land drawing): in how many separate pieces of copper the exposed / thermal pad (or the metal tab's pad) is drawn. 1 when it is one piece, also with vias, hatching, solder paste openings or solder mask lines drawn on it. The number of pieces when bare board separates them (a 3 x 3 grid of squares is 9). 0 when there is no such pad, or you cannot tell whether the squares are copper or only paste openings.
 - dims: one entry per printed dimension:
   - text: exactly as printed ("0.60", "28X (0.25)", "2.7 REF", "0.45 MIN")
   - value: its number, "" if only a range is printed (outlines: the nominal); min, max: only what the drawing prints as a range or as MIN / MAX (or as a tolerance, "2.5 +/-0.1": value 2.5, min 2.4, max 2.6), else ""
@@ -77,7 +78,8 @@ def schema():
                 "generic": {"type": "boolean"}, "unit": {"enum": list(UNITS)}, "dims": {"type": "array", "items": dim}}
     row = lambda d: {"type": "array", "items": {"type": "string"}, "description": d}
     fields["pins"] = _obj({k: row(f"numbers printed at the pads of this side, from the {a}") for k, a in SIDES})
-    land = _obj({**fields, "pad_shape": {"enum": list(SHAPES)}})
+    land = _obj({**fields, "pad_shape": {"enum": list(SHAPES)},
+                 "thermal_pieces": {"type": "integer", "description": "0 when there is none or it cannot be told"}})
     outline = _obj({**fields, "view": {"enum": ["top", "bottom", "unclear"]}})
     return _obj({"lands": {"type": "array", "items": land}, "outlines": {"type": "array", "items": outline},
                  "notes": s("anything that makes this reading doubtful")})
@@ -170,7 +172,9 @@ def parse(msg, page_list=()):
                 if any(q is not None for q in v.values()):
                     dims.append(dict(v, kind=x["kind"], axis=x.get("axis"), text=str(x.get("text") or "")))
             p, n = d.get("page"), d.get("pads_drawn")
-            shape = {"pad_shape": d["pad_shape"] if d.get("pad_shape") in SHAPES else "unclear"} if which == "lands" else \
+            count = lambda n: n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else None
+            shape = {"pad_shape": d["pad_shape"] if d.get("pad_shape") in SHAPES else "unclear",
+                     "thermal_pieces": count(d.get("thermal_pieces"))} if which == "lands" else \
                 {"view": d["view"] if d.get("view") in ("top", "bottom") else "unclear"}
             pins = d.get("pins") if isinstance(d.get("pins"), dict) else {}
             shape["pins"] = {k: ["" if n is None else str(n).strip().replace("\u2026", "...") for n in pins.get(k) or ()]
@@ -179,13 +183,13 @@ def parse(msg, page_list=()):
                                "title": str(d.get("title") or "")[:120], "unit": d["unit"], "dims": dims,
                                "for_part": d.get("for_part") if d.get("for_part") in ("yes", "no") else "unclear",
                                "generic": d.get("generic") is True, **shape,
-                               "pads_drawn": n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else None})
+                               "pads_drawn": count(n)})
     return out
 
 
 def read(reader, job, package=None):
     """The maker's drawings of this job's PDF -> {"status": "read" | "waiting" | "none", "why", "lands", "outlines",
-    "pages", "via" (assistant: your assistant's look, no source independent of its own read)}. job: at least "data" (the PDF) and "part"; "cited_pages" (pages). Raises only when the API gave no answer (retried next run)."""
+    "pages", "owed" (with none: not sent, no key yet or the cost cap used up: to be asked again), "via" (assistant: your assistant's look, no source independent of its own read)}. job: at least "data" (the PDF) and "part"; "cited_pages" (pages). Raises only when the API gave no answer (retried next run)."""
     from . import datasheet as D, pdf_render as PR
     none = lambda why, status="none": {"status": status, "why": why, "lands": [], "outlines": [], "pages": []}
     data, part = job.get("data"), str(job.get("part") or "")
@@ -216,7 +220,7 @@ def read(reader, job, package=None):
     except D.AssistantPending as e:
         return none(str(e), "waiting")
     except Unavailable as e:
-        return none(str(e))
+        return dict(none(str(e)), **({"owed": True} if getattr(e, "later", False) else {}))
     saved = getattr(getattr(reader, "results", None), "get_check", None)
     mine = getattr(reader, "assistant", None) is not None or callable(saved) and (saved(key) or {}).get("via") == "assistant"
     return dict(got, status="read", why="", pages=page_list, **({"via": "assistant"} if mine else {}))

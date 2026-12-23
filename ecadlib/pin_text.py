@@ -669,6 +669,24 @@ def _breaks(text, rows=None):
     return out
 
 
+def sister_doubt(page_texts, v, part):
+    """Why an agreeing table or drawing (v: check()'s verdict) may be a sister part's, or None: its heading (a
+    drawing's page: a line of six words or fewer) names a part number of this part's series and none that is this part
+    ('Pin Functions MCP6001R' for an MCP6001T-I/OT, whose supplies are the other way round). A heading that names no
+    part of the series says nothing."""
+    p = re.sub(r"[^A-Z0-9]", "", str(part or "").upper())
+    stem = re.match(r"\d*[A-Z]+\d{2}", p)
+    if not stem or v.get("status") != "agreed":
+        return None
+    text = v.get("above") or "\n".join(ln for ln in str((page_texts or {}).get(v.get("page")) or "").splitlines()
+                                       if len(ln.split()) <= 6)
+    series = {t for ln in text.splitlines() for _, _, t in _part_numbers(ln) if t.startswith(stem.group())}
+    if not series or any(p.startswith(t) or t.startswith(p) for t in series):
+        return None
+    return f"page {v['page']}'s {'table is headed' if v.get('above') else 'drawing is'} for {', '.join(sorted(series)[:4])}, " \
+           "not for this part"
+
+
 def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):
     """The pins the symbol calls NC, or leaves without a name, confirmed too (review 2026-11-23, 1.10: they were
     dropped before comparing, so a read that called EN and FB 'NC' agreed on the six pins left). In the table the
@@ -804,6 +822,106 @@ def _ep_pin(pins, pin_count=None):
     return nums[-1][1]
 
 
+# a pin table's row for the metal tab, named by the maker's own word in the number's place (Nexperia "mb D Mounting
+# base; connected to drain", ROHM "FIN GND", "TAB VOUT"): a read numbers it one above the leads, and a maker counts it
+# in the package's pins or not (SOT669: 5 pins of 4 leads and the mounting base)
+_TAB_ROW = re.compile(r"\s*(?:mb|mounting\s+base|fin|tab)\s+(\S+)", re.I)
+_TAB_ROW_REST = re.compile(_TAB_ROW.pattern + r"(.*)", re.I)
+
+
+_TAB_WORD = re.compile(r"\btabs?\b|\bmounting\s+base\b|^\s*mb\b|\bfin\b|\bback ?side\b|\bheat ?(?:sink|slug)\b", re.I)
+
+
+# what a number on a datasheet's line is when it is no pin's: a value with its unit, a limit, a date, a revision, a page, a
+# heading's or a figure's number, a part of a longer number
+_UNIT = (r"(?-i:[munpkµμ]?(?:V|A|W|Hz|F|H|C|s|J|m|Ω|Ω)|[MG]Hz|[MG]?Ω|[MG]bps|°\s*C|ºC|K|K/W|mΩ|%|ppm|dB|years?|leads?|pins?|"
+         r"times|x|×)(?![A-Za-z0-9])")
+_NO_PIN = re.compile(r"^\s*\[\d+\]\s+(?=[A-Z][a-z]+\s+[a-z])|[=<>≤≥±]\s*-?\s*\d[\d.,]*|\b(?:Rev(?:ision)?|Ver(?:sion)?|Page|Fig(?:ure)?|Tab(?:le)?|Section|Note|Notes|"
+                     r"Chapter|Step|Class|Type|Issue)\b\.?\s*:?\s*\d+(?:[-.]\d+)*|\b\d+\s+of\s+\d+\b|"
+                     r"\b\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}\b|"
+                     r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}\b|"
+                     r"(?<![\w.])[-+]?\d+(?:[.,]\d+)?\s*" + _UNIT + r"|\d+[.,]\d+(?:[.,]\d+)*", re.I)
+_SPAN = re.compile(r"(?<![\w.])(\d{1,3})\s*(?:-|–|—|~|to|thru|through|\.{2,}|…|/)\s*(\d{1,3})(?!\d)", re.I)
+
+
+def _numbers_a_name(line, number, own):
+    """Does a line give the tab's number (alone, or inside a range: '5-8', '5...8') and beside it a name in capitals that is
+    not the tab's own ('(5) KS Kelvin', '5KS', 'SS (Pin 5)')? Then the number is a lead's, whatever the tab's row says. The
+    line is taken for a lead's unless each such number is seen to be something else (_NO_PIN: a value with its unit, a date)."""
+    spare = _NO_PIN.sub(lambda m: m[0] if re.search(r"(?i)pins?$|leads?$", m[0]) is None and
+                        re.fullmatch(r"\d{1,3}\s*[VAWFHCKJSM]", m[0]) else " ", line)
+    n = int(number) if number.isdigit() else None
+    here = re.search(rf"(?<![\w.,-]){re.escape(number)}(?!\d)(?![.,]\d)", spare) or \
+        re.search(rf"(?<=[A-Za-z(#_-]){re.escape(number)}(?=[)\s,;:]|$)", spare) and \
+        re.search(rf"(?i)(?:pin|lead|terminal|[(#])\s*{re.escape(number)}(?!\d)", spare) or \
+        n is not None and any(min(int(a), int(b)) <= n <= max(int(a), int(b)) for a, b in _SPAN.findall(spare))
+    if not here:
+        return False
+    names = {norm_name(w) for w in re.findall(r"(?<![A-Za-z])[A-Z~][A-Z0-9_/+-]*(?![A-Za-z])", re.sub(r"(?<=\d)(?=[A-Z])", " ", spare))}
+    return bool(names - {own, ""})
+
+
+def _tab_doubted(ep, pins, texts, page):
+    """Does the PDF anywhere name the metal tab otherwise than the symbol's `ep`, or say it of one package only ('the metal
+    tab is internally connected to GND', 'TAB VOUT only in the TO-263'), or does the table's page or the one before or after print a
+    lead with the tab's own number ('5 SS Soft start' after the tab's row)?"""
+    from .eval.score import WORDS
+    own = norm_name(ep[1])
+    others = ({norm_name(nm) for _, nm in pins} | {"GND", "VSS", "VIN", "VCC", "VOUT", "NC"}) - {own, ""}
+
+    odd = {str(n) for n, nm in pins if norm_name(nm) != own}
+    def names(ln):                                     # the pin names a line prints, and those it spells out
+        got = {norm_name(w) for w in re.findall(r"[A-Za-z~/][\w/+-]*", ln) if w.upper() == w or norm_name(w) in others and len(w) > 2}
+        return got | {WORDS.get(w.upper()) for w in re.findall(r"[A-Za-z]{4,}", ln)}
+    for p, t in (texts or {}).items():
+        for ln in _joined_lines(t):
+            if _TAB_WORD.search(ln) and (names(ln) & others or _TAB_ROW.match(ln) and re.search(r"(?i)\b(?:only|except|not)\b", ln)):
+                return True
+            if re.search(r"\btab\b|\bcase\b|\bheat ?(?:sink|slug)\b", ln, re.I) and \
+                    set(re.findall(r"(?i)\bpins?\s*[(#]?\s*(\d{1,2})\b", ln)) & odd:
+                return True                            # ('Tab connected to pin 3': another net's lead)
+            if p not in (page - 1, page, page + 1):
+                continue
+            if _numbers_a_name(ln, str(ep[0]), own):
+                return True
+    return False
+
+
+def _tab_printed(ep, pins, texts, page, col):
+    """Does the page of the agreeing table print the metal tab's row ('mb D Mounting base ...', 'FIN GND ...') with the
+    name the symbol gives the tab `ep`? Only the page's one such row, under one table of these leads: each lead's number
+    begins one line of it, no line gives a lead the tab's own number (it is a lead then, whatever the tab is), and what
+    stands after a name is its description, not a second device's column of names ('1 VCC VO', 'mb k a'). And nothing else
+    in the PDF gives a lead the tab's number beside the table, or names the tab otherwise (_tab_doubted)."""
+    text = (texts or {}).get(page)
+    lines, at = _joined_lines(text), []
+    rows = _rows(text, at)
+    tabs = [(i, m) for i, ln in enumerate(lines) for m in [_TAB_ROW.match(ln)] if m]
+    if len(tabs) != 1 or norm_name(tabs[0][1].group(1)) != norm_name(ep[1]) or _OVER.search(ep[1]):   # (no tab is active low)
+        return False
+    hit = [at[k] for k in range(len(rows)) for n, nm in pins if col in _find([rows[k]], nm, n)[0]]
+    if not hit:
+        return False
+
+    others = {norm_name(nm) for _, nm in pins} - {""}
+
+    def described(name, rest):                         # nothing, the name again, or words (not another pin's name first)
+        if (norm_name((rest.split() or [""])[0].strip(",;")) or norm_name(name)) in others - {norm_name(name)}:
+            return False
+        return not rest.strip() or norm_name(rest) == norm_name(name) or re.search(r"[A-Za-z]{4}", rest)
+    table = lines[min(hit + [tabs[0][0]]):max(hit + [tabs[0][0]]) + 1]
+    # (a number with its footnote, '5[2]', is that number)
+    numbered = [_numbers(re.sub(r"[\[(]\d+[\])]", "", c).strip(".,;:()")) for ln in table for c in _cells(ln)[:4]]
+    first = [_numbers(re.sub(r"[\[(]\d+[\])]", "", c[0]).strip(".,;:()")) for c in map(_cells, table)
+             if c and re.search(r"[A-Za-z]", " ".join(c))]             # (not the outline's own '1 2 3 4' under the table)
+    if any(str(ep[0]) in got for got in numbered) or any(sum(n in got for got in first) != 1 for n, _ in pins):
+        return False
+    if _tab_doubted(ep, pins, texts, page):
+        return False
+    return all(described(m.group(1), m.group(2)) for ln in table
+               for m in [_TAB_ROW_REST.match(ln) or re.match(r"\s*\d[\d,\[\]() ]*\s+(\S+)(.*)", ln)] if m)
+
+
 def _ep_printed(ep, texts):
     """Does one of the agreeing table's pages print the exposed pad's name on a row that gives the exposed pad in place
     of a number ("PGND PowerPAD(TM) Power ground", "EP Exposed Pad ...", "Exposed Thermal Pad GND")?"""
@@ -831,6 +949,14 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
     (TL074's 20-pin LCCC table after its 14-pin SOIC one) is another package's: it is not a doubt about this one."""
     pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or [] if str(n).strip()]
     ep = _ep_pin(pins, pin_count) if _ep else None     # (from every pin: a no-connect left out is never the pad)
+    tab = _ep == "tab"                                 # a maker that counts the metal tab among the pins: only the
+    if _ep and not ep and isinstance(pin_count, int):  # tab's own row, by the maker's word for it, stands for it
+        ep = _ep_pin(pins, pin_count - 1)
+        if ep and not tab:                             # (it only ever adds an agreement: else the plain verdict stands)
+            v = check(page_texts, pins, figures, pin_count, part, package, bars, blank, _ep=False)
+            w = check(page_texts, pins, figures, pin_count, part, package, bars, blank, _ep="tab") \
+                if v["status"] == "unchecked" and not v.get("doubt") else v
+            return w if w["status"] == "agreed" else v
     every = pins                                       # (the plain check below gets the no-connects too)
     most = max([int(n) for n, _ in pins if n.isdigit()] + [pin_count if isinstance(pin_count, int) else 0])
     # confirmed after the named ones agree (_quiet). blank: a pin with no name too (a datasheet read's symbol; not a
@@ -843,8 +969,18 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
     if not any(str(t or "").strip() for _, t in units):
         return {"status": "unchecked", "why": "the PDF has no text layer (scanned?)"}
     if ep:                                             # the exposed pad, printed by name with no number: matched
-        v = check(page_texts, every, figures, pin_count, part, package, bars, blank, _ep=False)
-        if v["status"] in ("agreed", "disagreed") or v.get("doubt"):
+        v = check(page_texts, every, figures, pin_count, part, package, bars, blank, _ep=False) if _ep is True else {}
+        if v.get("missed") == [ep[0]] and any(norm_name(nm) == norm_name(ep[1]) for n, nm in pins if n != ep[0]):
+            # the one difference is a pad that carries a lead's name (GND on 6 and on the pad): the table prints the
+            # name with the lead's number and gives the pad no number. No difference once the other pins agree and
+            # the page says the pad is that ground ("Thermal Pad - Connect this pad to GND pin": pad_is_ground); but
+            # an un-numbered pad row confirms no net either (review B, 2026-12-06): left for the drawing's second read
+            w = check(page_texts, every, figures, pin_count, part, package, bars, blank, _ep="tied")
+            return v if w["status"] != "agreed" else {
+                "status": "unchecked", "page": w["page"],
+                "why": f"page {w['page']}'s table names {len(pins) - 1} of {len(pins)} pins: the exposed pad "
+                       f"{ep[1]}={ep[0]} has no number there, only words that tie it to {ep[1]}"}
+        if v.get("status") in ("agreed", "disagreed") or v.get("doubt"):
             return v                                   # (only when the plain check finds no table at all)
         pins = [p for p in pins if p != ep]            # after the table that names the others agrees (_ep_printed)
     loose = loose_names(pins)
@@ -897,6 +1033,7 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
             continue
         if len(per) >= 3 and len(miss) * 3 <= len(per):  # most pins right, a few printed with other numbers: a real
             return {"status": "disagreed", "page": page,      # difference, not a page that only mentions the names
+                    "missed": [n for (n, _), (cols, _) in zip(pins, per) if not cols],
                     "why": f"page {page} prints {', '.join(miss[:4])} with other numbers"}
         best = (page, named, f"page {page}: {', '.join(miss[:4])} not printed with that number")
     if agreed is None:                                 # a table that runs over two pages: read as one
@@ -924,7 +1061,18 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
         conflicts = [(pg, miss) for pg, miss in conflicts           # 'Pin Functions: TL071x' beside the agreeing
                      if not _titled_for((page_texts or {}).get(pg))  # 'Pin Functions: TL072x': another device's table
                      or _is_part(_titled_for((page_texts or {}).get(pg)), part)]
-    if agreed is not None and ep and not _ep_printed(ep, [(page_texts or {}).get(pg) for pg in at[2]]):
+    if agreed is not None and _ep == "tied":
+        from .pin_drawing import pad_is_ground, pad_pages
+        rows, col = at[:2]                             # the table's rows, from the pins' first one to their last
+        hit = [k for k, r in enumerate(rows) for n, nm in pins if col in _find([r], nm, n)[0]] or [0]
+        lead = any(col < len(nums) and ep[0] in _numbers(nums[col][1]) for _, nums in rows[min(hit):max(hit) + 2])
+        why = "the agreement is a drawing's, not a pin table's" if not agreed["where"].startswith("pin table") else \
+            f"the table numbers a lead {ep[0]}" if lead else "its name has an active-low mark" if _OVER.search(ep[1]) else \
+            pad_is_ground(ep[1], page_texts, pad_pages(page_texts, at[2]), every)
+        if why:
+            return {"status": "unchecked", "page": agreed["page"], "why": f"the exposed pad {ep[1]}={ep[0]}: {why}"}
+    elif agreed is not None and ep and (tab or not _ep_printed(ep, [(page_texts or {}).get(pg) for pg in at[2]])) and not (
+            agreed["where"] == "pin table" and _tab_printed(ep, pins, page_texts, at[2][0], at[1])):
         return {"status": "unchecked", "page": agreed["page"],
                 "why": f"page {agreed['page']}'s table names {len(pins)} of {len(pins) + 1} pins: the exposed pad "
                        f"{ep[1]}={ep[0]} is not printed as this part's exposed pad"}

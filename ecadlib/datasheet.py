@@ -228,6 +228,22 @@ def settings(rules=None):
     return cfg
 
 
+def download_ways(cfg):
+    """[datasheet] download (ECADLIB_DOWNLOAD for one run) as PdfStore takes it: "auto", "plain" or a list of ways.
+    Raises DatasheetError for a way there is not."""
+    from . import pdf_fetch as PF, rules as RU
+    env = os.environ.get("ECADLIB_DOWNLOAD", "").strip()
+    dl = env or cfg.get("download")
+    dl = "auto" if dl is None else dl
+    if isinstance(dl, str) and dl not in ("auto", "plain"):
+        dl = RU.without_browser_way([w.strip() for w in dl.split(",") if w.strip()], "ECADLIB_DOWNLOAD")
+        bad = [] if dl == "auto" else [w for w in dl if w not in PF.TIERS]
+        if bad:
+            raise DatasheetError(f"{'ECADLIB_DOWNLOAD' if env else '[datasheet] download'}: {', '.join(bad)} is not a way "
+                                 f"to download: use auto, plain or a comma list of {', '.join(PF.TIERS)}")
+    return dl
+
+
 def _usd_arg(s):
     from .ai_cost import usd_arg                      # nan / inf / negative refused (a nan cap held nothing)
     return usd_arg(s)
@@ -4577,6 +4593,12 @@ def _pinout_searched(st, saved):
 DOWNLOAD_S = 120                                      # wall-clock limit for one datasheet download
 
 
+def seconds_left(most):
+    """most seconds, or what is left of this thread's time for a download made only for a check (QuickStore), if less."""
+    until = getattr(_PUBLIC, "until", None)
+    return most if until is None else max(0.5, min(most, until - time.monotonic()))
+
+
 def read_capped(r, limit=None, deadline=None):
     """Body of a streamed requests response: at most limit + 1 bytes (the caller reports "larger than"), within
     deadline seconds overall (requests' timeout is per socket read, so a host sending a byte a minute never times out)."""
@@ -4587,14 +4609,14 @@ def read_capped(r, limit=None, deadline=None):
     read1 = getattr(raw, "read1", None)
     if not callable(read1):                           # urllib3 1.x / a test double: one capped read
         return raw.read(limit + 1, decode_content=True)
-    t0, buf, deadline = time.monotonic(), bytearray(), DOWNLOAD_S if deadline is None else deadline
+    t0, buf, deadline = time.monotonic(), bytearray(), seconds_left(DOWNLOAD_S) if deadline is None else deadline
     while len(buf) <= limit:
         chunk = read1(65536, decode_content=True)
         if not chunk:
             break
         buf += chunk
         if time.monotonic() - t0 > deadline:
-            raise DatasheetError(f"download too slow ({len(buf) >> 10} KB in {deadline} s); stopped")
+            raise DatasheetError(f"download too slow ({len(buf) >> 10} KB in {deadline:.0f} s); stopped")
     return bytes(buf)
 
 
@@ -5148,6 +5170,12 @@ def sibling_sheet(texts, mpn):
         return lead or whole(key) in tok
     ranges = re.compile(r"\b[A-Z]+\d+[A-Z]*(?:\s*[-\u2013\u2014]\s*|\s+(?:THRU|TO)\s+)[A-Z]*\d+")
     toks = [t for ln in lines for t in re.findall(r"[A-Z0-9]+", ln) if re.search(r"[A-Z]", t) and re.search(r"\d{3}", t)]
+    # a family's list that drops the letters after the first ("ATtiny1614/1616/1617"): each number with them put back. Only
+    # the part's own digits, all of them (ATMEGA16/32 is no ATMEGA328's)
+    listed = {m.group(1) + d for ln in lines for m in re.finditer(r"\b([A-Z]+)\d+[A-Z]*((?:\s*/\s*\d+[A-Z]*)+)", ln)
+              for d in re.findall(r"/\s*(\d+)", m.group(2))}
+    if any(len(v) >= 4 and re.match(re.escape(v) + r"(?!\d)", key) for v in listed):
+        return None
     if any(names(t) for t in toks) or any(mentions_part([m.group()], mpn, short=True)
                                           for ln in lines for m in ranges.finditer(ln)):
         return None
@@ -5429,11 +5457,9 @@ class PdfStore:
         self.pages = {}                               # product page link -> (its HTML, where it was served from), as
                                                       # followed to the PDF this run (page_html)
         self.fns = {"headers": lambda url, part: PF.headers_get(url, timeout=self._headers_s()),
-                    "impersonate": lambda url, part: self._tool("impersonate").get(url),
-                    "browser": lambda url, part: self._tool("browser").get(url),
+                    "impersonate": lambda url, part: PF.shared().get(url),       # one session per process, not one per reader
                     "handoff": lambda url, part: self.handoff.get(url, part)}
-        self.missing = {"impersonate": None if PF.impersonate_available() else f"not installed ({PF.INSTALL})",
-                        "browser": None if PF.playwright_available() else f"not installed ({PF.INSTALL})"}
+        self.missing = {"impersonate": None if PF.impersonate_available() else f"not installed ({PF.INSTALL})"}
 
     def _headers_s(self):
         """The headers way's read timeout: short when a stronger way follows it (a site that stalls a script's TLS
@@ -5443,10 +5469,6 @@ class PdfStore:
         if later is None:
             later = self.ways[self.ways.index("headers") + 1:] if "headers" in self.ways else []
         return PF.HEADERS_S if any(w != "handoff" and not self.missing.get(w) for w in later) else 60
-
-    def _tool(self, name):
-        from . import pdf_fetch as PF
-        return PF.shared(name)                        # one headless browser per process, not one per reader
 
     def _pace(self, url):
         """The per-host rate limit of the CachedHTTP passed in, for a request that does not go through it."""
@@ -5477,7 +5499,7 @@ class PdfStore:
         link = lambda base: lambda h: (lambda u: u if u and u not in (url, base) else None)(pdf_link(h, base))
         # ecadlib's own request refused (a reset, a stall) is tried once, with a shorter wait, when another way follows:
         # that way gets the site's answer at once (analog.com, molex.com: 65-186 s of tries before curl_cffi got it in
-        # 2 s). A link that lands on a home page or a site search goes on too: a browser can still reach the file there
+        # 2 s). A link that lands on a home page or a site search goes on too: another way can still reach the file there
         # (Skyworks); it is said to be gone once every way failed (_fetch)
         move_on = any(w != "handoff" and not self.missing.get(w) for w in ways)
         if not ways:
@@ -5582,7 +5604,8 @@ class PdfStore:
             h._last[host] = time.time()
         get, r = sess.get if sess is not None else requests.get, None
         try:
-            r = get(url, timeout=60 if timeout == 60 else (60, timeout), allow_redirects=True, stream=True,
+            left = seconds_left(60)
+            r = get(url, timeout=left if timeout >= left else timeout if left < 60 else (60, timeout), allow_redirects=True, stream=True,
                     headers={"Accept": "application/pdf,*/*;q=0.8"}, **redirect_hooks())
             data = read_capped(r)
         except DatasheetError as e:                   # too slow (the URL can still go to the API), or a redirect refused
@@ -5790,9 +5813,59 @@ class PdfStore:
         return data, dict(meta, from_cache=False)
 
 
+class QuickStore(PdfStore):
+    """PdfStore for a download nothing but a free check needs: the part must not wait for it. A part's downloads have
+    BUDGET_S seconds together (budget()), each link is tried once, and a host that did not answer or refused, or a link
+    that gave no PDF, is not asked again in this run. No headless browser (it takes most of that time to open a page),
+    no Internet Archive, no person. Same folder as PdfStore: what is downloaded here serves every later read."""
+    BUDGET_S = 20
+    WAIT_S = 10                                       # for an answer: a dead link leaves time for the next one
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.ways = [w for w in self.ways if w != "browser"]
+        self.dead, self.failed, self.until = {}, {}, None    # host -> why; link -> why
+
+    def budget(self):
+        self.until = time.monotonic() + self.BUDGET_S
+
+    def _spent(self):
+        return self.until is not None and time.monotonic() >= self.until
+
+    def _fetch(self, url, *a, **k):
+        from urllib.parse import urlparse
+        host = urlparse(url).hostname or ""
+        if url in self.failed or host in self.dead:
+            raise DatasheetError(f"{url}: not asked again ({self.failed.get(url) or f'{host}: {self.dead[host]}'})")
+        if self._spent():
+            raise DatasheetError(f"{url}: not asked: the {self.BUDGET_S} s for this part are over")
+        was, _PUBLIC.until = getattr(_PUBLIC, "until", None), self.until
+        try:
+            return super()._fetch(url, *a, **k)
+        except DatasheetError as e:
+            self.failed[url] = str(e).removeprefix(f"{url}: ")
+            raise
+        finally:
+            _PUBLIC.until = was
+
+    def _download(self, url, *a, **k):
+        from urllib.parse import urlparse
+        got = super()._download(url, *a, **k)
+        if got[4] or got[0] not in (404, 410) and not 200 <= (got[0] or 0) < 300:   # (a 404 is about the link only)
+            self.dead[urlparse(url).hostname or ""] = got[4] or f"HTTP {got[0]}"
+        return got
+
+    def _get_retrying(self, url, move_on=False):
+        return self._get(url, seconds_left(self.WAIT_S))[:5]
+
+    def _headers_s(self):
+        return seconds_left(self.WAIT_S)
+
+
 PAGE_DRAWING_PAGES = 8     # a product page's drawing PDF: a few sheets (Reader._page_drawing); more is a catalogue
 _PUBLIC = __import__("threading").local()             # .on: this thread downloads a web search's link (PdfStore._fetch);
-#                                                       .limit: the bytes it reads at most (a pin-out file's FILE_MAX)
+#                                                       .limit: the bytes it reads at most (a pin-out file's FILE_MAX);
+#                                                       .until: when its time is over (QuickStore)
 
 
 def public_only():
@@ -6354,15 +6427,7 @@ class Reader:
         self.count_tokens = True                      # False: an estimate that promised to send nothing (rough)
         self.auto_pages = self.cfg["auto_pages"] if auto_pages is None else auto_pages
         from . import pdf_fetch as PF                 # a site that refuses ecadlib's own request ([datasheet] download)
-        env = os.environ.get("ECADLIB_DOWNLOAD", "").strip()
-        dl = env or self.cfg.get("download")
-        dl = "auto" if dl is None else dl
-        if isinstance(dl, str) and dl not in ("auto", "plain"):
-            dl = [w.strip() for w in dl.split(",") if w.strip()]
-            bad = [w for w in dl if w not in PF.TIERS]
-            if bad:
-                raise DatasheetError(f"{'ECADLIB_DOWNLOAD' if env else '[datasheet] download'}: {', '.join(bad)} is not a way "
-                                     f"to download: use auto, plain or a comma list of {', '.join(PF.TIERS)}")
+        dl = download_ways(self.cfg)
         # handoff: None = when [datasheet] handoff = "auto" and a person watches this terminal; False = never (the web
         # UI, MCP, the menus: Workspace). It tells the person what to save on stderr, never through `log` (a filter
         # may drop it); librarian.run points it at its progress line.
@@ -7678,14 +7743,14 @@ class Reader:
                                    "at": datetime.datetime.now().isoformat(timespec="seconds")})
             return msg
         if self.estimate_only or not self.key:
-            raise CC.Unavailable(f"no answer: no key for the {what}")
+            raise CC.Unavailable(f"no answer: no key for the {what}", later=True)
         try:
             self._guard_cost([{"key": key, "name": job.get("name") or job["part"], "model": model, "body": body, "sync": True,
                                "url": job.get("url", ""), "prov": {"pages": pages_sent, "sent_as": "base64"}}])
         except APIError:
             raise
         except DatasheetError as e:
-            raise CC.Unavailable(f"not sent: {e}")
+            raise CC.Unavailable(f"not sent: {e}", later=True)
         inf = self.info(model)
         p = inf["plan"]
         if p["guided"]:                               # its rails turn the PDF into text or add the main read's worked
@@ -8643,8 +8708,9 @@ class _Advance:
 
 def format_estimate(est):
     usd = lambda v: f"${v:.2f}" if v is not None else "n/a"
+    looks = [f"  not in these figures: {est['looks_text']}"] if est.get("looks_text") else []
     if not est.get("rows"):
-        return "datasheet estimate: nothing to read (no part needs a datasheet read); $0.00"
+        return "\n".join(["datasheet estimate: nothing to read (no part needs a datasheet read); $0.00", *looks])
     lines = [f"datasheet estimate: {est['parts']} parts, {est['model']}, {est['mode']}, {est['prices']}",
              f"  input {est['input_tokens']:,} tokens ({'counted by count_tokens' if est['exact_input'] else 'rough: not counted, pages x ' + str(PAGE_TOKENS)});"
              f" expected {usd(est['usd'])}, at most {usd(est['usd_max'])} (every answer at max_tokens, plus a fallback re-run on synchronous calls)"]
@@ -8657,7 +8723,7 @@ def format_estimate(est):
         lines.append(f"  if every part also took every further step of its route (more pages, next model): at most {usd(est['usd_max_route'])}")
     lines += [f"  {r['part']:<28} {r['input_tokens']:>9,} in  {usd(r['usd']):>8}  {r.get('model') or est['model']}"
               + (f", {r['pages_sent']}/{r['pages_total']} pages" if r.get("pages_sent") else "") + f"  ({r['how']})" for r in est["rows"]]
-    return "\n".join(lines)
+    return "\n".join(lines + looks)
 
 
 # ---------------------------------------------------------------- whole BOM / plan in one batch
@@ -8676,6 +8742,21 @@ def open_parts(plan_f, items, state, parts=None):
 def _plan_line(it):
     par = {p["name"]: p["value"] for p in it.get("parameters", [])}
     return {"datasheet": par.get("Datasheet", ""), "lcsc": lcsc_number(it) or ""}, par.get("Manufacturer Part Number", "")
+
+
+def owed_looks(state, parts=None):
+    """Names of the finished parts whose KiCad footprint is not yet compared with the maker's drawing, because the AI look
+    costs money (librarian.kicad_land_drawn)."""
+    return [n for n, st in state.items() if isinstance(st, dict) and (st.get("land_check") or {}).get("owed") and st.get("bom_line")
+            and (not parts or n in parts)]
+
+
+def add_looks(est, names, rules=None):
+    """The looks due at KiCad's footprints (owed_looks), named and priced beside an estimate of the reads."""
+    from . import ai_cost as AC
+    if names and str(settings(rules).get("pad_drawing_check") or "auto") != "off":
+        est.update(looks=names, looks_text=AC.looks_text(names, est.get("model"), rules))
+    return est
 
 
 def estimate_plan(plan, reader, parts=None):
@@ -8697,7 +8778,26 @@ def estimate_plan(plan, reader, parts=None):
     est = reader.estimate([j for j in jobs if not reader.results.get(j["key"])])
     est["cached"] = [j["name"] for j in jobs if reader.results.get(j["key"])]
     est["skipped"] = skipped
-    return est
+    names = {it.get("name") for it in items}
+    return add_looks(est, [n for n in owed_looks(state, parts) if n in names], reader.rules)
+
+
+def finish_filled(r, st, it):
+    """Run.finish_part for a part a read has just filled, with the BOM line and part search row its run saved."""
+    from . import librarian as L
+    if not (st.get("symbol") and st.get("footprint")):
+        return                                        # still open
+    ln, row = st.pop("bom_line", None) or (None, None)
+    if ln is None:
+        st["build_rev"] = None                        # not built by this ecadlib's rules: the next run builds it again
+        st["verify"].append("check: this plan was made by an older ecadlib and does not keep the part's BOM line, so the "
+                            "checks against it were not run: run the BOM again (the read is kept, it costs nothing)")
+        return
+    try:
+        r.finish_part(st, it, ln, row, L.passive_kind(it, ln, str(row.get("src_description") or "")))
+        st["verify"] = list(dict.fromkeys(st["verify"]))
+    except Exception as e:                            # noqa: BLE001 -- one part's checks must not stop the others
+        st["verify"].append(f"check: the line check could not read this line ({type(e).__name__}): check the part by hand")
 
 
 def fill_plan(plan, reader, rules=None, log=print, parts=None):
@@ -8738,6 +8838,17 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
             L.checks_cut_short(st, had, "datasheet", e)       # review 2026-12-06 (R1): as Run.resolve does
         todo.append((it, st, ln))
     r.flush_datasheets(log)
+    for it, st, _ in todo:                            # what a run checks once a part has both halves (review 2026-12-23: a
+        finish_filled(r, st, it)                      # part read here was released with none of it asked)
+    owed, read = set(owed_looks(state, parts)), {it["name"] for it, _, _ in todo}
+    for it in items:                                  # KiCad's footprints whose look had its price said first (ai_cost.quote)
+        if it["name"] in owed - read:
+            st = state[it["name"]]
+            ln, row = st.pop("bom_line")
+            r.looks_after.append((st, it, ln, row))
+            todo.append((it, st, ln))
+    r.log = log
+    r.land_looks()
     for it, st, ln in todo:
         L.apply_state(it, st, ln)
         state[it["name"]] = st
@@ -8829,6 +8940,8 @@ def batch_main(argv, estimate=False):
         print(f"{ap.prog}: {e}", file=sys.stderr)
         return 1
     if rd.last_estimate and rd.estimate_only:
+        if rd.last_estimate.get("looks_text"):        # (the reads were priced when their batch would have gone out)
+            print(f"  {rd.last_estimate['looks_text']}")
         return 0
     held = sum(i.get("status") == "held" for i in items)
     print(f"{len(items)} parts: {len(items) - held} ready, {held} held -> {out / 'plan.json'}; review {out / 'review.md'}"
