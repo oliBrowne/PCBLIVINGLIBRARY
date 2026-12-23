@@ -19,11 +19,10 @@ CODES = [(re.compile(r"(?<![A-Z0-9])(98A[A-Z]{2,3}\d{5}[A-Z])(\d)?(?![A-Z0-9])")
          (re.compile(r"(?<![A-Z0-9-])(21-\d{4,6}[A-Z]?)(?![A-Z0-9])"), "maxim", re.compile(r"OUTLINE")),
          (re.compile(r"(?<![A-Z0-9-])(90-\d{4,6}[A-Z]?)(?![A-Z0-9])"), "maxim", re.compile(r"LAND\s*PATTERN"))]
 LINKS = {"nxp": ["https://www.nxp.com/docs/en/package-information/{code}.pdf"],
-         "sot": ["https://www.nxp.com/docs/en/package-information/{code}.pdf"],     # (Nexperia's sheets: SOT_NEXPERIA)
+         "sot": ["https://www.nxp.com/docs/en/package-information/{code}.pdf"],
          "microchip": [],                                # versioned Packaging Specification: the folder or web search
          "maxim": {"21": ["https://pdfserv.maximintegrated.com/package_dwgs/{code}.PDF"],
                    "90": ["https://pdfserv.maximintegrated.com/land_patterns/{code}.PDF"]}}
-SOT_NEXPERIA = "https://assets.nexperia.com/documents/package-information/{code}.pdf"
 # Analog Devices now keeps Maxim's outline documents in a folder per package family:
 # analog.com/media/en/package-pcb-resources/package/pkg_pdf/soic/21-0111.pdf (tqfp/21-0087, sc70/21-0076, ...)
 ADI_PKG = "https://www.analog.com/media/en/package-pcb-resources/package/pkg_pdf/{folder}/{code}.pdf"
@@ -405,8 +404,8 @@ def refs(texts, part=None, package=None, most=MAX_DOCS):
     drawn = {c for c, m, _ in out if m == "sot" and any("PACKAGE OUTLINE" in t.upper() and c in t.upper() and not r["toc"]
                                                        for t, r in zip(texts, rows))}
     out = [x for x in out if x[0] not in drawn]
-    if sum(maker == "sot" for _, maker, _ in out) > 1:    # one outline, or it is not said which (PCA9306DP: SOT505-1 is
-        out = [x for x in out if x[1] != "sot"]           # the DP's, SOT505-2 the DP1's)
+    if sum(maker == "sot" for _, maker, _ in out) > 1 or any("NEXPERIA" in (t or "").upper() for t in texts):  # one NXP outline, or it is not said which (PCA9306DP: SOT505-1
+        out = [x for x in out if x[1] != "sot"]           # is the DP's, SOT505-2 the DP1's)
     return out[:most]
 
 
@@ -494,8 +493,6 @@ def links(code, maker, texts=()):
     """The links to try for a document number; texts: the datasheet's pages, whose package table row with the number
     names the family folder Analog Devices keeps Maxim's outline documents in."""
     urls = LINKS.get(maker, [])
-    if maker == "sot" and any("nexperia" in (t or "").lower() for t in texts):
-        urls = [SOT_NEXPERIA]
     if isinstance(urls, dict):                        # Maxim: outline (21-) and land pattern (90-) documents
         urls = urls.get(code.split("-")[0], [])
     out = [u.format(code=code) for u in urls]

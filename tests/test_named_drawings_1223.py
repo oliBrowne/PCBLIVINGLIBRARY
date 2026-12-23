@@ -56,7 +56,7 @@ def test_nxps_outline_number():
     refs = lambda pages, pk="20-XFQFN Exposed Pad": OD.refs(text(pages), "SE050C2HQ1/Z01SDZ", pk)
     assert refs(page("HX2QFN20 (SOT1969-1)")) == refs(page("HX2QFN20 (SOT1969-1)"), "QFN-20") == [("SOT1969-1", "sot", 2)]
     assert OD.links("SOT1969-1", "sot", ["NXP Semiconductors"]) == ["https://www.nxp.com/docs/en/package-information/SOT1969-1.pdf"]
-    assert OD.links("SOT109-1", "sot", ["Nexperia B.V."]) == ["https://assets.nexperia.com/documents/package-information/SOT109-1.pdf"]
+    assert refs(page("HX2QFN20 (SOT1969-1)") + [["Nexperia B.V."]]) == []                # (that maker's drawings are elsewhere)
     # no package known, another package's, two outlines of this package, or the outline drawn in the sheet as a picture
     assert refs(page("HX2QFN20 (SOT1969-1)"), None) == refs(page("HVQFN32 (SOT617-1)")) == []
     assert refs(page("HX2QFN20 (SOT1969-1)") + [["HVQFN20 (SOT662-1)"]]) == []
