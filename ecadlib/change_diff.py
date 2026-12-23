@@ -1012,7 +1012,9 @@ def _footprint(o, n, out):
                  f"footprint changed from {_f(fo.get('name'))} to {_f(fn.get('name'))}")
         else:                                  # the same land pattern: no pad, paste / mask window or copper changed
             same = not any(c["what"].startswith("pad") or c["what"] in ("origin", "windows", "copper") for c in sub)
-            _chg(out, "geometry-minor", "footprint", "footprint", fo.get("name"), fn.get("name"),
+            # a connector without a part number is the one its footprint names: a socket on a header's land is another part
+            named = _stands_for(n.get("symbol") or {}) == "Connectors" and not any((x.get("identity") or {}).get("mpn") for x in (o, n))
+            _chg(out, "identity" if named else "geometry-minor", "footprint", "footprint", fo.get("name"), fn.get("name"),
                  f"footprint renamed {_f(fo.get('name'))} -> {_f(fn.get('name'))}" + (" (the same land pattern)" if same else ""))
     out += sub
     ao, an = fo.get("art") or {}, fn.get("art") or {}

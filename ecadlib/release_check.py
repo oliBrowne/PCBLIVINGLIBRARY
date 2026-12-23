@@ -911,6 +911,9 @@ def _check_item(item, base=".", rules=None):
                     item.get("generic_hold"):                 # a no-MPN R / C whose BOM line is not understood whole
                 hold = item["generic_hold"]                   # (librarian.passive_kind): names the word
                 add("fields", f"{k}: {hold}" if hold.startswith("the part number cell") else f"{k} is empty: {hold}")
+            elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
+                    (item.get("librarian") or {}).get("connector_doubt"):
+                add("fields", f"{k} is empty: {item['librarian']['connector_doubt']}")
             elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and item.get("mpn_cell"):
                 add("fields", f"{k}: the part number cell says {', '.join(repr(x[:60]) for x in item['mpn_cell'][:3])}, which "
                               "is not read as a maker's part number: put the part's number in it; if it is the number, "
@@ -971,11 +974,11 @@ def generic_passive(item):
 
 
 def named_connector(item):
-    """A plug, socket or pin header without a part number whose every line names its KiCad footprint and says nothing against it: the
+    """A plug, socket or pin header without a part number whose every line names its KiCad footprint and says nothing else of it: the
     librarian compared them with the footprint item['librarian']['connector'], the part still has that one, and its symbol goes with it."""
-    from .connectors import plain
+    from .connectors import pair
     src = item.get("source") or {}
-    return (item.get("librarian") or {}).get("connector") == src.get("footprint") and plain(src.get("symbol"), src.get("footprint"))
+    return bool((item.get("librarian") or {}).get("connector") == src.get("footprint") and pair(src.get("symbol"), src.get("footprint")))
 
 
 def publish_problems(item, base=".", rules=None, policy=None, warned=None):

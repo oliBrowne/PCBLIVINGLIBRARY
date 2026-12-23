@@ -445,11 +445,6 @@ CODES = {
                                r"says (?P<other>.+?): check the part number",
                                r"^(?:verify: )?part kind: the BOM's value is (?P<said>.+?) but the (?P<where>(?:part search|text of) .+) "
                                r"says (?P<other>.+?): check the part number"]),
-    "librarian.connector_clash": ("The {where} says {said}, but the footprint named is {have}, another connector.",
-                                  "Check which connector you mean, then fix the BOM line's footprint or its words. With its part number on "
-                                  "the line ecadlib goes by the number.",
-                                  [r"^(?:verify: )?connector: the (?P<where>.+?) says (?P<said>.+?) \((?:'.*'|\".*\")\), the footprint is "
-                                   r"(?P<have>\S+): check which connector it is"]),
     "librarian.chip_other_package": ("The footprint built is {have}, but the BOM's {where} says {said}.",
                                      "Check which package the part has, then fix the BOM line's footprint or part number.",
                                      [r"^(?:verify: )?footprint: the land built is (?P<have>\S+) but the BOM (?P<where>footprint|column '[^']*') says "
@@ -587,6 +582,11 @@ CODES = {
     "bom.number_in_value": ("The part number is empty, and the Value of this BOM line says {typed}.",
                             "If that is the part's number, put it in the part number column, then run again.",
                             [r"^fields: [^:]+ is empty: the Value says (?P<typed>.+?): if that"]),
+    "bom.connector_word": ("There is no part number, and {where} says {said}, {why}.",
+                           "Put the connector's part number on the BOM line. Without one it goes out only when the line names KiCad's "
+                           "footprint whole and no cell says anything about the connector that this name does not say.",
+                           [r"^fields: [^:]+ is empty: (?P<where>the .+?) says (?P<said>'.*'|\".*\"), (?P<why>which the footprint's name "
+                            r"does not|not the whole name of KiCad's footprint)$"]),
     "bom.number_open": ("The part number is empty, and the Value of this BOM line says {typed}, where the x stands for what is left "
                         "open: another x is another part.",
                         "Put the whole part number in the part number column (STM32G474RBT6, not STM32G474RBTx), then run again.",

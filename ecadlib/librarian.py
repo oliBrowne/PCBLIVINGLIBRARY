@@ -2213,7 +2213,7 @@ def _clashes(st, item, ln, row, kind):
                           ("mounting", side_looking_clash, (st, item, ln, row)),
                           ("value", value_clash, (item, ln, row)), ("rating", rating_clash, (item, ln, row, st)),
                           ("maker", maker_clash, (ln, row)), ("ordering letters", order_code_clash, (st, ln, row)),
-                          ("LCSC number", lcsc_clash, (item, ln, row)), ("connector", connector_clash, (st, item, ln))):
+                          ("LCSC number", lcsc_clash, (item, ln, row))):
         try:
             out.append(f(*args))
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
@@ -2221,41 +2221,26 @@ def _clashes(st, item, ln, row, kind):
     return out
 
 
-def _connector(st, item, ln):
-    """(its symbol's source, its footprint's) of a plug, socket or pin header that no part number says (connectors.plain), else None."""
+def connector_lines(st, item, ln):
+    """(footprint, None) when a plug, socket or pin header with no part number may go out on the footprint built (its source): every line of
+    the part names it and holds no word but those connectors.doubt knows. Else (None, what the first other line says); (None, None) for any
+    other part. The release check goes by it (named_connector)."""
     from . import connectors as CN
-    both = [str((st.get(k) or {}).get("source") or "") for k in ("symbol", "footprint")]
-    return None if _mpn_of(item) or not CN.plain(*both) else both
-
-
-def _connector_cells(ln):
-    """[(name, text)] of the cells of a line that may say which connector it means: its Value, Description, maker, symbol, notes and every
-    column the reader maps to no field, less those on how a part is bought or used."""
-    from .bom_triage import line_cells
-    return [(n, t) for n, t in (("Value", ln.get("value")), ("Description", ln.get("description")),
-                                *((h, c) for role, h, c in line_cells(ln)
-                                  if role in ("maker", "symbol", "said") or re.search(r"(?i)note|remark", h))) if str(t or "").strip()]
-
-
-def connector_clash(st, item, ln):
-    """'connector: ...' when a line with no part number says another connector than the footprint it names (connectors.clash)."""
-    from . import connectors as CN
-    both = _connector(st, item, ln)
-    said = CN.clash(_connector_cells(ln), *both) if both else None
-    return said and f"connector: {said}"
-
-
-def connector_named(st, item, ln):
-    """The footprint's source of a connector whose every line names that footprint whole, says nothing against it and gives no number of a
-    part, neither in words nor as an LCSC code nobody has looked up, else None: it may go out without a part number (connectors.fits,
-    release_check.named_connector)."""
-    from . import connectors as CN
-    both, lines = _connector(st, item, ln), [ln, *(x for x, _ in ln.get("other_lines") or ())]
-    typed = lambda x: x.get("lcsc") or x.get("mpn_cell") or str(x.get("mpn") or "").strip("- \u2013\u2014")      # ('-' says there is none)
-    if both and not any(map(typed, lines)) and \
-            CN.fits([[("footprint", x.get("footprint")), *_connector_cells(x)] for x in lines], *both):
-        return both[1]
-    return None
+    built = [str((st.get(k) or {}).get("source") or "") for k in ("symbol", "footprint")]
+    f = None if _mpn_of(item) else CN.pair(*built)
+    if not f:
+        return None, None
+    for x in (ln, *(x for x, _ in ln.get("other_lines") or ())):
+        try:
+            said = CN.doubt(x, f)
+        except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
+            return None, f"the line's words could not be compared with the footprint ({type(e).__name__})"
+        if said:
+            head, word = said
+            head += "" if x is ln else f" of {str(x.get('designator') or '?')[:40]}"
+            return None, word and f"the {head} says {word!r}, " + (
+                "not the whole name of KiCad's footprint" if said[0] == "Footprint" else "which the footprint's name does not")
+    return built[1], None
 
 
 def _names_package(text, diode, kind):
@@ -3297,7 +3282,7 @@ def line_clashes(st, item, ln, row, kind, rerun=False):
     now = list(dict.fromkeys(c for c in [size] + _clashes(cst, item, ln, row, kind) if c))
     others = _other_clashes(cst, item, ln, now)
     package_asked_once(st, now)
-    st["connector"] = connector_named(cst, item, ln)
+    st["connector"], st["connector_doubt"] = connector_lines(st, item, ln)
     if row.get("src_lcsc") or row.get("src_lcsc_mpn") and _passive(item) not in _KIND_WORD:
         st["lcsc_compared"] = ln.get("lcsc")            # (lcsc_unread: no "not compared" note, on a later run either)
     if row.get("src_lcsc_mpn"):
@@ -10027,8 +10012,9 @@ def apply_state(item, st, ln):
         item["librarian"]["land_check"] = dict(st["land_check"])
     if st.get("kicad_pair"):
         item["librarian"]["kicad_pair"] = st["kicad_pair"]
-    if st.get("connector"):                       # the footprint every line of a connector without a part number names
-        item["librarian"]["connector"] = st["connector"]
+    for k in ("connector", "connector_doubt"):    # the footprint every line of a connector without a part number names, or what holds it
+        if st.get(k):
+            item["librarian"][k] = st[k]
 
 
 def review_rows(items):

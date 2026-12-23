@@ -229,16 +229,24 @@ def _other_columns(df, headers, used):
     out = []
     for j, h in enumerate(headers):
         nh = _hnorm(h)
-        if j in used or not (nh or _fold(h)) or "<" in str(h) or nh in FIELDS["designator"] or nh in FIELDS["qty"] \
-                or _PLACE_HEADER.fullmatch(nh):                   # (_hnorm keeps no letter of '\u7c7b\u578b', '\u0422\u0438\u043f')
-            continue
-        cells = [str(c).strip() for c in df.iloc[:, j]] if j < df.shape[1] else []
-        nums = [int(c) for c in cells if re.fullmatch(r"\d{1,6}", c)]
-        if nums and len(nums) == sum(map(bool, cells)) and (
-                nh == "id" or len(nums) >= 3 and all(b - a == 1 for a, b in zip(nums, nums[1:]))):
-            continue                                              # 1, 2, 3 ..., or numbers under 'Id': the sheet's own
+        if j in used or not (nh or _fold(h)) or "<" in str(h) or place_header(h) or _row_counter(df, j, nh):
+            continue                                              # (_hnorm keeps no letter of '\u7c7b\u578b', '\u0422\u0438\u043f')
         out.append(j)
     return out
+
+
+def place_header(header):
+    """The header of a column that says where a part sits, which row it is, how many there are or what they are called."""
+    nh = _hnorm(header)
+    return nh in FIELDS["designator"] or nh in FIELDS["qty"] or bool(_PLACE_HEADER.fullmatch(nh))
+
+
+def _row_counter(df, j, nh):
+    """True for a column of the sheet's own numbers: 1, 2, 3 ..., or any under 'Id' (nh: its header, normalised)."""
+    cells = [str(c).strip() for c in df.iloc[:, j]] if j < df.shape[1] else []
+    nums = [int(c) for c in cells if re.fullmatch(r"\d{1,6}", c)]
+    return bool(nums) and len(nums) == sum(map(bool, cells)) and (
+        nh == "id" or len(nums) >= 3 and all(b - a == 1 for a, b in zip(nums, nums[1:])))
 
 
 def other_cells(line):
@@ -341,7 +349,7 @@ def _blank_long_cells(df, caps, long_cells):
 # what read_bom itself puts on a line (notes, hold reasons, the cells of unmapped columns joined): not a cell
 # (and not the designator list: a spreadsheet's cell is capped above; a schematic reader joins the references of
 # one part itself, and thousands of test points on one line are an ordinary line; its readers are linear)
-_NOT_CELLS = ("bom_note", "bom_hold", "other_cells", "designator")
+_NOT_CELLS = ("bom_note", "bom_hold", "other_cells", "loose_cells", "designator")
 
 
 def cap_lines(lines):
@@ -1710,6 +1718,8 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                        and not _hnorm(h) and "<" not in h]         # a header in another script ('料号'): looked at for
                                                                   # a part number on a line that has none (B1)
     weak = [j for j, h in enumerate(headers) if j not in used and j not in unread and "<" not in str(h)]
+    loose = [j for j, h in enumerate(headers) if j not in used and j not in others and str(h) != HIDDEN_HEADER
+             and not _row_counter(df, j, _hnorm(h))]
     _say_unread_designators(p, df, headers, used, [j for j in (col.get("designator"), side) if j is not None])
     # (round 2) ... and a column with no header, a second designator column, a counter: for a maker's part number only
     shared = _shared_cells(df, unread + weak, col.get("value"))   # a cell lines of 3+ different values share
@@ -2038,6 +2048,11 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                                              if j < len(cells) and cells[j] and j != shop)
         if rest:                                                  # what the line says in columns no field reads
             d["other_cells"] = rest                               # (altium_export.to_rows compares them)
+        if not (shifted or d.get("mpn")):                         # a connector may go out without a number: only when no
+            rest = " | ".join(f"{str(headers[j]).strip() or f'column {j + 1}'}: {SS.unquote(cells[j])[:SAID_CELL_MAX]}"    # cell
+                              for j in loose if j < len(cells) and cells[j])       # says more of it (connectors.doubt)
+            if rest:
+                d["loose_cells"] = rest
         cut = [] if shifted else [headers[j] for j in others if j < len(cells) and len(SS.unquote(cells[j])) > SAID_CELL_MAX]
         if cut:                                                   # round 2 of the 2026-11-23 review: a word after the
             d["bom_hold"] = "; ".join(x for x in (d.get("bom_hold"), (     # cut ('... tantalum') was lost silently

@@ -114,6 +114,7 @@ EXAMPLES = {
                            "AMS1117-1.5, AMS1117-1.8, AMS1117-2.5 too, one for each voltage): put the whole part number in the part number column",
     "librarian.other_part": "part number: the BOM line's description 'BSS138 N-channel MOSFET' names BSS138, another part than its number 2N7002: "
                             "check which of the two the line is, then fix the BOM line",
+    "bom.connector_word": "fields: Manufacturer Part Number is empty: the Description of J2 says 'female', which the footprint's name does not",
     "bom.number_open": "fields: Manufacturer Part Number is empty: the Value says 'STM32G474RBTx': the x stands for what is left open "
                        "(another x is another part): put the whole part number in the part number column",
     "bom.number_in_value": "fields: Manufacturer Part Number is empty: the Value says 'LM358DR': if that is the part's number, "
@@ -316,8 +317,6 @@ EXAMPLES = {
                                    "25V 120A 0805' names a varistor: check which part the BOM line is",
     "librarian.words_clash": "part kind: the BOM line says PNP but the part search description 'TRANS NPN 40V 0.2A SOT23-3' says NPN: "
                              "check the part number",
-    "librarian.connector_clash": "connector: the Value says Female ('Conn_01x04_Female'), the footprint is PinHeader_1x04_P2.54mm_Vertical: "
-                                 "check which connector it is",
     "librarian.chip_other_package": "footprint: the land built is R_0603_1608Metric but the BOM footprint says 'SOT-89': check which "
                                     "package the part has",
     "librarian.check_failed": "check: the value check could not read this line (TypeError): check the part by hand",
