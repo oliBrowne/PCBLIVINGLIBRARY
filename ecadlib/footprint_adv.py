@@ -75,6 +75,19 @@ def pin_one(nums):
     return next((n for n in sorted(seen) if split[n] and split[n].group(1).upper() == p and int(split[n].group(2)) == 1),
                 None)
 BGA_EXCESS = {"A": 2.0, "B": 1.0, "C": 0.5}
+USB_C_POWER_6 = {"A5", "A9", "A12", "B5", "B9", "B12"}    # the 6-pin USB-C power receptacle: CC1, CC2, VBUS, ground (no A1 / B1)
+
+
+def no_pin_one_needed(nums):
+    """True for pad names that have no pad "1" or "A1" by their nature, so the pin 1 check has nothing to find: the 6-pin
+    USB-C power receptacle (A5, A9, A12, B5, B9, B12), exactly. Mounting and shield pads are not pins. Any other set
+    stays held (review of #489: a 16-pin table that lost its A1 and B1 rows, or a VBUS read as A8, looks like a subset
+    too), and so does a jack's G, R1, S1, T1 and a ball grid that lost its A1 (footprint_check accepts that on a built
+    footprint; a datasheet's pad table stays held). Another real subset goes into this set by name."""
+    pins = {str(n) for n in nums if n and not MOUNT.fullmatch(str(n))}
+    return pins == USB_C_POWER_6
+
+
 CONN_EXCESS = {"A": 0.5, "B": 0.5, "C": 0.5}                                      # KLC F5.3: connectors 0.5 mm
 CUSTOM_EXCESS = {"A": 0.5, "B": 0.25, "C": 0.1}
 NSMD_MASK = 0.05                                     # NSMD mask opening this much bigger than the land, all round
@@ -780,7 +793,7 @@ def check_pad_table(spec, pads=None):
             # a copy of the same pad (place and size): a misread row. Same number, same place, another size (an
             # exposed pad drawn twice for its thermal vias) is one net and is fine.
             add("error", "numbers", f"pad {n} is listed twice at the same place")
-    if pin_one(nums) is None:                          # 1, A1, or a lettered connector's first contact (C1)
+    if pin_one(nums) is None and not no_pin_one_needed(nums):     # 1, A1, a lettered connector's first contact (C1)
         add("error", "pin1", "no pad numbered 1 (or A1)")
     # overlaps between different pads
     cu = [p for p in pads if p["kind"] != "np_thru_hole"]
