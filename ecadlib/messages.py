@@ -247,7 +247,7 @@ CODES = {
                                                "Compare the footprint with the datasheet and release the part "
                                                "yourself, or fix the BOM line.",
                                                [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
-                                                r"\(its (?P<said>.+?); land built: \S+\) and "
+                                                r"\(its (?P<said>.+?); land built: .+?\) and "
                                                 r"(?P<why>a do-not-populate line is not looked up in any part search|"
                                                 r"the part search lists this number under several makers, so no listing "
                                                 r"is this part's|the part search's listing does not name this package "
@@ -259,6 +259,16 @@ CODES = {
                                       "yourself.",
                                       [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
                                        r"\(its (?P<said>.+?); land built: "]),
+    "librarian.kicad_land_waits": ("KiCad's footprint {land} waits to be compared with the maker's drawing.",
+                                   "Let your assistant answer the drawing request, then run again.",
+                                   [r"^(?:verify: )?footprint: KiCad's (?P<land>\S+) is not yet compared with the maker's "
+                                    r"drawing: "]),
+    "librarian.kicad_land_differs": ("KiCad's footprint {land} does not fit the maker's drawing: {why}.",
+                                     "Compare its pads with the datasheet's package drawing. Release it if they fit, or "
+                                     "pick another footprint.",
+                                     [r"^(?:verify: )?footprint: KiCad's (?P<land>\S+) (?:does not fit the maker's drawing"
+                                      r"(?: \(datasheet page \d+\))?|could not be compared with the maker's drawing): "
+                                      r"(?P<why>.+)$"]),
     "librarian.land_kind_clash": ("The part is filed under {cat}, but its footprint {land} is another kind's land.",
                                   "Check which part the BOM line is, then fix its value, description or footprint.",
                                   [r"^(?:verify: )?footprint: the part is filed under (?P<cat>\w+) but the land built "

@@ -24,8 +24,13 @@ drain"""
 
 def test_a_terminal_word_in_a_spec_line_names_no_pin():
     # D2 F7: 'ID drain current VGS = 5 V' matched the read's 'D' on pin 5 through the word 'drain': a false 'agreed'
-    v = PT.check({1: BUK_P1, 2: BUK_P2}, [("1", "S"), ("2", "S"), ("3", "S"), ("4", "G"), ("5", "D")])
+    pins = [("1", "S"), ("2", "S"), ("3", "S"), ("4", "G"), ("5", "D")]
+    no_tab = BUK_P2.split("mb D")[0]
+    v = PT.check({1: BUK_P1, 2: no_tab}, pins)
     assert v["status"] != "agreed", v
+    # the whole page: its own row for the metal tab ('mb D mounting base') prints the name (2026-12-22)
+    assert PT.check({1: BUK_P1, 2: BUK_P2}, pins)["status"] == "agreed"
+    assert PT.check({1: BUK_P1, 2: BUK_P2}, pins[:4] + [("5", "S")])["status"] != "agreed"
 
 
 def test_a_terminal_word_that_is_the_rows_name_still_counts():
