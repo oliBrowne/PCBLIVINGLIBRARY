@@ -46,6 +46,44 @@ def test_a_jst_series_is_only_taken_from_the_list():
     assert ML.urls("B2B-QQ-A(LF)(SN)", ["JST"]) == []
 
 
+# (part number, maker, the link's shape as KiCad 9.0.6's own symbols and footprints give it for that maker's parts)
+KICAD = [
+    ("LFCN-1000+", "Mini-Circuits", "https://www.minicircuits.com/pdfs/LFCN-1000+.pdf"),
+    ("10118193-0001LF", "Amphenol ICC", "https://cdn.amphenol-icc.com/media/wysiwyg/files/drawing/10118193.pdf"),
+    ("10118193-0001LF", "Amphenol ICC (FCI)", "https://cdn.amphenol-icc.com/media/wysiwyg/files/drawing/10118193.pdf"),
+    ("USB4125-GF-A", "GCT", "https://gct.co/files/drawings/usb4125.pdf"),
+    ("A4954ELPTR-T", "Allegro MicroSystems", "https://www.allegromicro.com/-/media/files/datasheets/a4954-datasheet.ashx"),
+    ("ACS724KMATR-12AB-T", "Allegro", "https://www.allegromicro.com/-/media/files/datasheets/acs724kma-datasheet.ashx"),
+    ("ESP32-S3-WROOM-2-N32R8V", "Espressif", "https://www.espressif.com/sites/default/files/documentation/esp32-s3-wroom-2_datasheet_en.pdf"),
+    ("ESP32-C3-WROOM-02-N4", "Espressif", "https://www.espressif.com/sites/default/files/documentation/esp32-c3-wroom-02_datasheet_en.pdf"),
+    ("ESP32-S3FH4R2", "Espressif", "https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf"),
+    ("ASP-134604-01", "Samtec", "https://suddendocs.samtec.com/prints/asp-134604-01-mkt.pdf"),
+    ("BM02B-ACHSS-GAN-ETF(LF)(SN)", "JST", "https://www.jst-mfg.com/product/pdf/eng/eACH.pdf"),
+    ("S2B-ZR(LF)(SN)", "JST", "https://www.jst-mfg.com/product/pdf/eng/eZH.pdf"),
+    ("S2B-ZR(LF)(SN)", "JST", "https://www.jst-mfg.com/product/pdf/eng/eZR.pdf"),
+    ("B4P-VH(LF)(SN)", "JST", "https://www.jst-mfg.com/product/pdf/eng/eVH.pdf"),
+    ("B2PS-VH(LF)(SN)", "JST", "https://www.jst-mfg.com/product/pdf/eng/eVH.pdf"),
+    ("S08B-PUDSS-1(LF)(SN)", "JST", "https://www.jst-mfg.com/product/pdf/eng/ePUD.pdf"),
+    ("B08B-JWPF-SK-R", "JST", "https://www.jst-mfg.com/product/pdf/eng/eJWPF1.pdf"),
+]
+
+
+def test_the_shapes_kicads_own_links_have():
+    for mpn, maker, link in KICAD:
+        assert link in [u for u, _ in ML.urls(mpn, [maker])], (mpn, ML.urls(mpn, [maker]))
+        assert ML.urls(mpn, ["Vishay"]) == []
+    for mpn, maker in (("QSH-060-01-L-D-A", "Samtec"), ("SFW15R-2STE1LF", "Amphenol ICC"), ("ESP8684", "Espressif"), ("ESP32-C61HF4", "Espressif"), ("ESP32-S31", "Espressif")):
+        assert ML.urls(mpn, [maker]) == [], mpn            # no shape known for these: no guess
+
+
+def test_every_makers_guess_is_known_as_a_guess():
+    """A guess that is not seen as one skips the check a guessed PDF must pass ("Mini-Circuits": the hyphen, 12-23)."""
+    for mpn, maker, _ in KICAD:
+        assert all(ML.guessed(w) for _, w in ML.urls(mpn, [maker])), maker
+    for label in [p[1] for p in ML.PATTERNS] + [f[1] for f in ML.FOLDERS]:
+        assert ML.guessed(f"{label} datasheet URL pattern (X)") and ML.guessed(f"{label} file name on the maker's site (X)"), label
+
+
 def test_a_distributors_file_name_is_tried_in_the_makers_folder():
     copy = "https://www.mouser.com/catalog/specsheets/ds30394.pdf"
     assert DIO.format("ds30394") in [u for u, _ in ML.urls("DMG2305UX-7", ["Diodes Incorporated"], [copy])]
