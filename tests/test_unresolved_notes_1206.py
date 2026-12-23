@@ -144,13 +144,14 @@ def _pitch_lines(res):
 
 
 def test_a_pitch_over_5_mm_is_flagged_for_every_kind_of_part():
-    # as on main: a buzzer's 6.5 mm lead spacing (AT-1220-TT-2-R) and a 4-pad crystal's 5.5 mm (LFXTAL003000) are
-    # flagged even when two of their pads are that far apart (a person looks at the unit)
+    # a 4-pad crystal's 5.5 mm (LFXTAL003000) is flagged even when two of its pads are that far apart (a person looks at
+    # the unit); a buzzer's 6.5 mm between its own two drilled leads (AT-1220-TT-2-R) is not, and is when the pads differ
     buzzer = dict(name="BUZZER", package_type="custom", pin_count=2, pitch=6.5, body_length=12, body_width=12,
                   pad_table={"unit": "mm", "y_axis": "up", "view": "bottom", "origin": "center",
                              "pads": [{"number": 1, "x": 0, "y": -3.25, "type": "tht", "drill": 0.8},
                                       {"number": 2, "x": 0, "y": 3.25, "type": "tht", "drill": 0.8}]})
-    assert _pitch_lines(T.read(buzzer)) == ["pitch: 6.5 mm is implausible (unit mislabelled?)"]
+    assert _pitch_lines(T.read(buzzer)) == []
+    assert _pitch_lines(T.read(dict(buzzer, pitch=7.5))) == ["pitch: 7.5 mm is implausible (unit mislabelled?)"]
     xtal = dict(name="XTAL_4", package_type="custom", pin_count=4, pitch=5.5, body_length=8.7, body_width=3.8,
                 pad_table={"unit": "mm", "origin": "center", "default_pad": {"type": "smd", "w": 1.3, "h": 1.9},
                            "pads": [{"number": n, "x": x, "y": y} for n, x, y in
@@ -158,7 +159,8 @@ def test_a_pitch_over_5_mm_is_flagged_for_every_kind_of_part():
     assert _pitch_lines(T.read(xtal))
     block = tht([], pitch=7.5, pin_count=3)                          # a 3-way 7.5 mm terminal block
     block["pad_table"]["arrays"][0].update(count=3, dx=7.5)
-    assert _pitch_lines(T.read(block))
+    assert _pitch_lines(T.read(block)) == []
+    assert _pitch_lines(T.read(dict(block, pitch=10.5)))
 
 
 def test_an_implausible_pitch_stays_held():

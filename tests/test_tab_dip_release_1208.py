@@ -5,7 +5,7 @@ built and held for a person; a plain DIP whose read gives a body the second read
 land."""
 import copy
 from ecadlib import crosscheck as CC, librarian as L, messages as M, pin_text as PT
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, no_scan
 
 LEADS3 = [{"number": "1", "side": "L", "offset": -2.54}, {"number": "2", "side": "L", "offset": 0.0},
           {"number": "3", "side": "L", "offset": 2.54}]
@@ -78,6 +78,7 @@ def test_a_drawn_stub_dropped_on_the_jedec_name_is_built_but_held(tmp_path, monk
 
 
 @lite
+@no_scan
 def test_a_stub_the_drawing_leaves_out_is_released_on_the_two_lead_name(tmp_path, monkeypatch):
     spec = dict(D2PAK, pin_positions=[p for p in LEADS3 if p["number"] != "2"])
     status, fp, holds = _run(tmp_path, monkeypatch, spec, IR, "", "TO-263-2", "XFET4115S", DK2)
@@ -100,6 +101,7 @@ def test_a_full_middle_lead_is_never_dropped(tmp_path, monkeypatch):
 
 
 @lite
+@no_scan
 def test_a_plain_dip_with_a_confirmed_body_is_released_on_kicads_land(tmp_path, monkeypatch):
     pins = [(str(i), n) for i, n in enumerate(["OUT1", "IN1-", "IN1+", "GND", "IN2+", "IN2-", "OUT2", "VCC"], 1)]
     read = {"name": "PDIP-8", "package_type": "custom", "pin_count": 8, "pad_table": None, "land": None,

@@ -83,6 +83,19 @@ a minor release may change command-line options and file formats.
   package's name that ecadlib does not know ("SMA, flat leads", "SOIC-8 EIAJ").
 - **The website's opening animation is 30 % shorter**: 6 screens of scrolling on a laptop, not 8.5. The first and last
   screen and the moves between the beats lost the most, the six steps about a fifth.
+- **Finished pads are compared with the maker's own drawing before a part is released.** This covers pads built from a
+  datasheet read and KiCad footprints that were picked by their name. A separate look at the datasheet's drawing pages,
+  which is not told what was built, copies the printed dimensions, and ecadlib compares them with the pads in code. Two
+  reads that made the same mistake used to agree with each other and release the part.
+  - Pads built from a read are released only when they are the maker's printed copper, or when every lead of the maker's
+    drawing lies on its pad and no printed land says otherwise. Otherwise the part waits.
+  - A KiCad footprint waits when a lead misses its pad, or when the number of pads or the thermal pad is not the maker's.
+    When there is nothing to compare, it is released as before with a warning that says so.
+  - A read whose pads were the only open question is released when the drawing says it is this part's and gives exactly
+    those pads.
+  - It costs one more AI look for each such part. `pad_drawing_check = "off"` under `[datasheet]` turns it off.
+  - Not covered: footprints from the built-in tables of standard packages, leads that go through the board, and which
+    pin is on which pad.
 
 ### Removed
 
@@ -115,6 +128,14 @@ a minor release may change command-line options and file formats.
   and a read that had taken the sister device's column was confirmed: MCP6001R's for an MCP6001, the supply pins
   exchanged. What those lines object to still counts. Parts released on them alone are held again until the check ties
   the column to the part number.
+- A land read from a datasheet is no longer released because KiCad's land for the series is close to it, when the
+  datasheet's own land drawing prints other numbers. Vishay's IHLP-1616 was read with the 1.930 mm gap as the pad
+  width; KiCad's land is within the comparison's tolerance of that, so the part was ready while its second read was
+  still to come. It now waits.
+- KiCad's land for a part confirms a land read from the datasheet only when every pad is within 0.05 mm of it in place
+  and size. It was 0.15 mm, wide enough for a misread pad to pass.
+- A pin with no printed name, named by its number, no longer gets an active-low bar because a line of the drawing runs
+  above the digits. An inductor's pin 1 became "1 with a bar", which counted as a real name and held the part.
 - A bar drawn over a pin name (active low) is no longer lost when the page draws the same bar again further along
   the line. International Rectifier's IR2104 draws its 8-lead package twice side by side, a bar over each SD: the two
   bars were joined into one line across the gap between the drawings, over neither name, so the page read as
@@ -324,6 +345,83 @@ a minor release may change command-line options and file formats.
   a pin table now, also where the PDF's plain text shows both tables, which released such a part before. This also holds SN74HC00DR and SN74HC02DR when their tables stand on two pages.
 - A legend printed "1: NAME" (a test circuit's terminals) is no longer read as a pin table's row. Only the dash form
   ("1- NAME") still is.
+- **Datasheet pages: more of a part's own pages reach the reader.** Microchip's "Pin Diagrams", "Pin Allocation
+  Tables", "Pin List" and "Pin Layout" pages now count as pin pages. A body width in mil or mm ("8-Pin SOIC 208-mil")
+  is no longer read as a pin count, so a flash memory's own drawing page is sent and the same family at another width
+  stays another package's, also when the width stands in a picture's caption or a bookmark ("8-PIN JEDEC 150MIL ...
+  (SOIC)"). A drawing page that is only a picture under this package's title is sent. In a family datasheet the pin
+  diagram that names the part's own member is sent before a sibling's, a pin table marked "(continued)" is sent whole
+  also for a part with no package word of its own, and a table of contents or tape-and-reel page is not sent as a pin
+  page. Free reads (your assistant): with a page budget above 40, a PDF of 41 to 60 pages is read whole when its
+  first, cut read left something out; paid reads keep the cut. A number in a product name (ESP32-C3-MINI-1) is no
+  longer taken for a pin count, while a family word glued to its outline number (PG-SOT223-4, U-DFN2020-6) still gives
+  one.
+- **Free reads: a wider read answered with a copy of the narrower read's answer is asked again.** A read of more pages
+  is asked only because the read of fewer pages left something out. Five such reads of the 1000-part test were the
+  earlier answer written again, the added pages unread. An answer that repeats the earlier one and cites the earlier
+  read's page numbers, which are other datasheet pages in the wider read, is now set aside as `answer.copied.json`;
+  the read waits again and its request says to read the pages afresh. The same answer citing the same datasheet pages
+  is an honest read and is taken. If the copy cannot be set aside, the read stops and names the file to delete.
+- **A through-hole part read from its datasheet is built on KiCad's own land when the datasheet's holes and housing
+  match it.** KiCad has a land of its own for many terminal blocks, relays and trimmers, named after the maker and the
+  type. It is found without the read (by the part number and maker, or by the type printed on the PDF's line with the
+  order number) and used only when the read's holes have its pad numbers, positions and drills, the same spacing
+  within 0.015 mm, hole by hole, the pitch its name gives, and its housing lies the same way round. No copper is taken from the read.
+  A single-row connector gets the matching `Conn_01xNN` symbol, and the read's notes stay on the part as review lines.
+  Such lands also count as the independent footprint check, as inductor series lands did. A type set with another dash
+  than '-' (non-breaking hyphen, minus, en dash, soft hyphen) is read as that type; a type cut off at the end of its
+  cell, or one that may go on in the next line, uses no land. A read unsure of its own holes, pitch or housing
+  confirms no land. A sibling type, another maker (KiCad's kind words such as LED, Relay or Fuse are no maker),
+  a mirrored view, another pitch or hole, or two lands that fit: held as before.
+- **Land check: a printed number is the gap, the span or a pad size only where the drawing's lines say so.** The check
+  of a read's two-pad land against the numbers its PDF prints gave each number its role by its value, so a wrong land
+  could agree (Wurth 74437346100: the 2.95 mm pad length taken for the gap). The role now comes from the drawing: the
+  two equal rectangles are the pads, two arrowheads on one line are a dimension, and the pad edges its ends stand on
+  say what it measures. A land agrees only when two plain rectangular pads are all the drawing shows at the pads, the
+  drawing dimensions the pad width and two sizes along the pads, and every size it dimensions is the read's. Bare
+  numbers, a picture under the land title, pads of another shape (a rounded land around a paste opening), a third pad
+  of any size, something drawn in the gap, pads under a view's caption (a bottom view), a flow or wave soldering land
+  beside the reflow one, a solder paste or stencil drawing, one land title over two drawings, a second land title
+  whose drawing was not read, or a drawing that was not read whole give no verdict, and the part keeps its hold. A drawing
+  counts as millimetres only when its own page says so; inch marks, "in." and mils name inches, and inches are never
+  agreed with as millimetres. Vishay's IHLP sheets, which print one pad layout per inductance range, are checked
+  against the layout whose caption holds the inductance in the part search's description.
+- **Standard table: plain DIP, SOT-553, SOT-23-8, TSOT-23-8 and the 44-lead TSOP type II.** 33 new lands, each KiCad's
+  own, compared pad by pad like every other entry. A part search's case with its row spacing ('16-DIP (0.300",
+  7.62mm)') builds KiCad's DIP when everything the search says is the plain moulded DIP: no display, bridge, switch,
+  oscillator, module, socket, shrink pitch or mechanical relay. Where the datasheet was read too, its holes are
+  compared with that land from pad 1, at any quarter turn; a maker's DIP land with oblong pads is compared by where
+  its pads stand and is not held against KiCad's round pad. A case's width in words may be the longer side of a JEDEC
+  body ('8-TSSOP (0.173", 4.40mm Width)' is the 4.4 x 3 mm TSSOP-8). Nexperia's outline code SOT-669 names the LFPAK56
+  land. A case that counts its leads beside the tab ("D2PAK (5 Leads + Tab)") no longer names the two-lead land. A
+  lead count before a package name must be the land's own unless the land has a tab or exposed pad: '8-SOT-23' no
+  longer picks the three-lead land, '6-SOT-553' not the five-lead one. A part that is held anyway is not read a second
+  time because a table check of its pin count alone agreed.
+- **Pin text check reads more of a pin table's rows, and three ways it could confirm a wrong list are closed.** The
+  check that confirms a symbol's pins against the datasheet's own text now reads a pin name that looks like a ball
+  when its row spells the terminal out ('1 A1 anode'), a no-connect row that prints a run of pins ('5-12 N.C.'), and a
+  name cell wrapped onto a second line.
+  The rule for agreeing is unchanged: every named pin on its own number, in one column of one table. A row that says a
+  not-connected pin must be tied to a net now disagrees instead of going unread. Closed: a pin table titled for
+  another device of the family no longer confirms this part; a pin table printed sideways or upside down, where an
+  active-low bar cannot be seen, no longer confirms names without a bar, nor does a pin printed both with and without
+  one. Big datasheets are checked faster, because each page is read once.
+- **A fuse read from its datasheet gets the generic Fuse symbol.** A fuse's datasheet numbers no pins, so such a part
+  was held for its pin list. When the BOM's designator and the part search both call the part a plain fuse (never a
+  holder, clip, block, cover, kit, tap, box or tool, never a thermal, leaded, cartridge or blade fuse, and never on
+  the read's own words), its two unnumbered pads are numbered 1 and 2 and it gets the Fuse symbol (Polyfuse for a
+  resettable one). Only two separate pads of one size, with no pin list, no joined pads and no polarity, terminal name
+  or pin 1 mark anywhere in the read, in any wording; a note that joins a second unknown to the pad numbering keeps
+  its hold. The symbol decides nothing about release: the footprint still needs its independent check, and such a land
+  is held when the part number, the BOM or the part search names a size or a leaded mount. A fuse series' datasheet
+  that spells the part number only in its part-numbering key ("0451 001. M R L" with a table of ampere codes) now
+  counts as naming the part, by a code printed in the key's column of codes. A run with no API key builds such a fuse
+  from its saved read in the same way.
+- **A datasheet whose legal note wraps onto "Process Change Notification" is no longer refused as a notice.** A PDF
+  that opens with a change notice's heading is not read as a datasheet. TDK InvenSense's datasheets carry a legal
+  sentence on page 1 whose wrapped line reads "specified Product / Process Change Notification Method", and were
+  refused (ICM-42688-P). A line that continues a running sentence is no heading. Real change and end-of-life notices
+  stay refused.
 
 
 - A gull-wing part with a square body and an exposed pad (TI's 3 x 3 mm PowerPAD HVSSOP) is no longer held because the
@@ -371,6 +469,49 @@ a minor release may change command-line options and file formats.
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
 - A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
   with that place left out: it stays a failed read.
+- More parts are released without a look (replay of a 998-line BOM, 2026-12-22):
+  - pin tables drawn with ruled lines are read by their cells: names and number lists that wrap, a column per package,
+    a table over several pages, a second function in brackets ("/WP (IO2)"), an exposed pad the text ties to a net;
+  - a pinout drawing with printed pin numbers counts whichever way up it is shown, and a note that says other packages'
+    drawings were passed over is no doubt. A drawing without printed numbers confirms nothing;
+  - KiCad's lands for tactile switches, drilled connectors with their pitch over 5 mm, battery holders, test points
+    (whatever their designator), JST housings that differ in colour only, plain headers, PowerPAK SO-8 and DO-201AD
+    diodes are matched to the part by maker, number and pads;
+  - two reads of one land are compared pad by pad where the drawing prints no numbers; the package word alone
+    ("custom" against "gullwing") is no difference when every pad agrees.
+- Wrong parts that could have been released are held:
+  - a digit right after a KiCad name is another type number (PCA9306DP1 is not PCA9306DP and has another package);
+  - a maker's land only one read gave is compared with nothing, so it waits for a second read of the pads; a chip or
+    coil land that cannot fit its own body (doubled distance, inches marked mm) is a disagreement;
+  - a no-lead body that fits its pins turned a quarter waits until the land drawing or another source settles it;
+  - a power part's land numbered clockwise, a land that may be a bottom view, and a thermal land turned against its
+    exposed pad wait for a person;
+  - a pin table for another device or package on the same page, or one headed only for another package, confirms no
+    symbol, KiCad's own included. When the datasheet calls a pin active low and neither the symbol nor the printed
+    name shows it, the text confirms nothing;
+  - a two-pin LED, diode or polarized capacitor whose footprint has no polarity mark, or whose mark or land convention
+    contradicts the symbol's pins, however the datasheet spells anode and cathode;
+  - a listing that says formed or bent leads, long body or flat leads, or more leads beside the tab than the land has;
+  - a read that mostly disagrees with its own PDF's dimension table says so, and a second read alone does not release it;
+  - a common-mode choke never gets the two-pin inductor symbol;
+  - a pin list or paragraphs headed for another package ("PIN FUNCTIONS (SC-70)" for a SOT-23 part), or written about a
+    sister device, confirm nothing; a table with several number columns confirms only through the column headed for this
+    package or device;
+  - a pin table stored column by column keeps its title too: one titled for a sister device confirms nothing, also when
+    the title reads "Pin description of X" or is in Chinese;
+  - a scanned page's text (what OCR read from the picture, or any words a person does not see on the page) can object to a
+    read's pins but never confirms them;
+  - pads built from the maker's own land are released only when the second read copied the same land;
+  - a part whose letter ("MCP6231U") the datasheet sells beside the plain number in the same package, when the pin table's
+    column is headed for the plain number only;
+  - one supply name on two pins the datasheet names differently, and a fixed regulator given the adjustable one's pins;
+  - a SIM or SD card socket never gets the microSD symbol because the BOM names a microSD land;
+  - a battery holder, buzzer or diode whose + and - (or P and N) are exchanged between its symbol and its footprint;
+  - a small no-lead part on a land it could also lie on turned a quarter, a two-row header whose numbering no drawing
+    shows, a crystal numbered from the wrong corner, and a terminal block or connector that fits its land either way;
+  - a read with a large dimension more than 0.25 mm off the PDF's own table, and a land from a PDF with no readable text.
+- A second read refused for its form is read again once its answer is corrected.
+- The paste opening of a pad is compared in the Altium and KiCad parity check.
 - "Only this BOM says which package" now also holds a land built from the datasheet read (the reader is told the BOM's
   package), do-not-populate lines included, unless the datasheet's text, the part number's own code or a distributor
   listing ties the part number to that package. Maker part numbers of 4, 5, 8 or 9 digits (Würth, Molex, Keystone) are no
@@ -444,20 +585,6 @@ a minor release may change command-line options and file formats.
 - The pinout drawing check reads chips with a numbered pad in the middle (LT3652, LTC4060, LT8610): the leads are
   compared as before, and the pad only passes when the page itself says in words which net it is.
 
-- A KiCad symbol matched by its name and a suffix no longer brings its sister part's footprint: when the datasheet's
-  ordering table lists the two part numbers with different outline numbers or drawing codes, the part is held and the line
-  names both (NXP PCA9306DP is SOT505-1, PCA9306DP1 is SOT505-2, 0.9 mm narrower; the part search calls both "8-TSSOP", so
-  PCA9306DP1,125 was released on the wrong one). A suffix that the table gives no other package holds nothing.
-- Two agreeing reads by your assistant now also release a part whose read left a number blank that its footprint does not
-  use, because a checked KiCad land is built in place of the read's pads (GBU4A, KBU4A). That already held for any other
-  second source. Both reads must have given the sizes the land was picked by (body, pitch, pin count, exposed pad), and
-  the release goes when the read's own pads are built after all.
-- A held datasheet read now says what to check: the package, the pads or the pin names, and why nothing separate confirmed
-  them ("the pads: the drawing could not be read in full (lead span)", "the pin names: ... the pinout drawing has not been
-  read yet"). Before, the line only said to compare the read with the PDF. It changes no release and asks no model.
-- A power package whose metal tab one read counts as a pin and the other does not (4 or 3 pins in SOT-223), or that the
-  drawing calls "mb", is built on the land that numbers the tab as the drawing does, and that difference alone no longer
-  asks a person to confirm the datasheet is this part's (LM317DCYR, BUK9Y4R4-40E). The tab's name still has to agree.
 - Pads built from the maker's recommended land are released only when something compared that land: the drawing's
   printed numbers, or the second read, which is now asked to copy the land drawing too. Before, two reads that agreed
   on the package released it, so a pad centre read at twice its value could go out (code audit of 2026-12-21).
@@ -496,6 +623,20 @@ a minor release may change command-line options and file formats.
   taken as missing. Both now try again.
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
   (the file with its key was gone before the old server was). The key now stays in place through the move.
+- A KiCad symbol matched by its name and a suffix no longer brings its sister part's footprint: when the datasheet's
+  ordering table lists the two part numbers with different outline numbers or drawing codes, the part is held and the line
+  names both (NXP PCA9306DP is SOT505-1, PCA9306DP1 is SOT505-2, 0.9 mm narrower; the part search calls both "8-TSSOP", so
+  PCA9306DP1,125 was released on the wrong one). A suffix that the table gives no other package holds nothing.
+- Two agreeing reads by your assistant now also release a part whose read left a number blank that its footprint does not
+  use, because a checked KiCad land is built in place of the read's pads (GBU4A, KBU4A). That already held for any other
+  second source. Both reads must have given the sizes the land was picked by (body, pitch, pin count, exposed pad), and
+  the release goes when the read's own pads are built after all.
+- A held datasheet read now says what to check: the package, the pads or the pin names, and why nothing separate confirmed
+  them ("the pads: the drawing could not be read in full (lead span)", "the pin names: ... the pinout drawing has not been
+  read yet"). Before, the line only said to compare the read with the PDF. It changes no release and asks no model.
+- A power package whose metal tab one read counts as a pin and the other does not (4 or 3 pins in SOT-223), or that the
+  drawing calls "mb", is built on the land that numbers the tab as the drawing does, and that difference alone no longer
+  asks a person to confirm the datasheet is this part's (LM317DCYR, BUK9Y4R4-40E). The tab's name still has to agree.
 
 ## [0.4.2] - 2026-12-21
 

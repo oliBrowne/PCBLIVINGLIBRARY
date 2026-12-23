@@ -317,6 +317,9 @@ def mark(pins, counts, rows=None):
     out, done = [], []
     for p in pins:
         name = str(p.get("name") or "").strip()
+        if not re.search(r"[^\W\d_]", name):          # a pin named by its number: a line over the digits is the drawing's
+            out.append(p)
+            continue
         c = counts.get(name)
         if name and (rows or {}).get(str(p.get("num") or "").strip()) and not active_low(name, names):
             p = dict(p, name="~{" + name + "}")
