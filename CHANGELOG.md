@@ -492,6 +492,11 @@ a minor release may change command-line options and file formats.
   - a two-pin LED, diode or polarized capacitor whose footprint has no polarity mark, or whose mark or land convention
     contradicts the symbol's pins, however the datasheet spells anode and cathode;
   - a listing that says formed or bent leads, long body or flat leads, or more leads beside the tab than the land has;
+  - pads built from a datasheet read when the listing says formed leads and the read did not take that drawing (a TO-92
+    sheet draws the straight leads too), or when the listing counts more leads beside the tab than the read found;
+  - a drilled footprint for a part listed as surface mount only, and the other way round, whatever source it came from;
+  - a board connector whose listing gives another number of positions or another pitch than the footprint built;
+  - a two-lead part whose listed lead spacing is not the distance of its holes;
   - a read that mostly disagrees with its own PDF's dimension table says so, and a second read alone does not release it;
   - a common-mode choke never gets the two-pin inductor symbol;
   - a pin list or paragraphs headed for another package ("PIN FUNCTIONS (SC-70)" for a SOT-23 part), or written about a
