@@ -1998,8 +1998,9 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     v = _check_pdf(pdf_bytes, pins, pin_count, part, package, blank, description)
     if pdf_bytes and part and v.get("status") == "unchecked" and (not v.get("doubt") or v.get("twice")):
         try:
-            from . import case_style as CS
+            from . import case_style as CS, diode_symbol as DS
             v = _captioned(pdf_bytes, v, pins, part, package) or (None if v.get("doubt") else CS.check(pdf_bytes, pins, part, package)
+                                                                      or DS.check(pdf_bytes, pins, part, package)
                                                                       or _trimmer(pdf_bytes, pins)) or v
         except Exception:                              # (a drawing that cannot be read so confirms nothing)
             pass
