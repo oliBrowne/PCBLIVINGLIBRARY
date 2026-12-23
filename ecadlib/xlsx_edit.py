@@ -365,7 +365,7 @@ class Book:
             changed = self.changed.get(title, set())
             for r in changed | far[title].keys():
                 def blank(c):
-                    x = re.sub(rf"<({P}v)>[^<]*</\1>", "", c[3] or "")
+                    x = re.sub(rf"<({P}v)>[^<]+</\1>", "", c[3] or "")      # (<v></v>, as openpyxl writes with lxml, is no result)
                     if x == c[3] or not _F.search(x) or r not in changed and _number(_AT.match(c[0])[2]) not in far[title][r]:
                         return c[0]
                     self.blank.add(title)

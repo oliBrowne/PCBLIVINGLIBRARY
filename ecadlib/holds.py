@@ -74,8 +74,7 @@ HARD = frozenset(c for c, (kind, _, _) in CODES.items() if kind == "hold")
 UNSURE = frozenset(c for c, (kind, _, _) in CODES.items() if kind == "unsure")
 THIS_PART = frozenset(c for c, (_, also, _) in CODES.items() if "this_part" in also)
 PINOUT = frozenset(c for c, (_, also, _) in CODES.items() if "pinout" in also)
-DOUBT_CODES = {"pads": "ds.pads_doubted", "pins": "ds.pins_doubted"}   # by what a doubt is about (ds_route.read_doubt); else ds.read_doubted
-DOUBTED = frozenset(("ds.read_doubted", *DOUBT_CODES.values()))
+DOUBTED = frozenset(("ds.read_doubted", "ds.pads_doubted", "ds.pins_doubted"))      # (datasheet.doubt_line)
 
 
 class Reason(str):
