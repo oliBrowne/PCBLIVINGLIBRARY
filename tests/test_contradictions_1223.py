@@ -286,3 +286,231 @@ def test_a_word_in_place_of_the_number_is_no_number():
         line = {"designator": "FID1", "value": "Fiducial", "mpn": number, "libref": "Fiducial", "description": "MountingHole", "other_cells": "Note: BSS138"}
         st = {"symbol": {"source": "kicad:Mechanical:Fiducial", "file": "x"}, "footprint": {"source": "kicad:Fiducial:Fiducial_0.75mm_Mask1.5mm"}}
         assert L.drawn_clash(st, line) is None and L.designator_clash(st, dict(line, designator="Q1")) is None and L.remark_clash(st, {"name": "Fiducial"}, line, {}, None) is None, number
+
+
+# ------------------------------------------------------------------ new parts and new words (stress test 2026-12-23 22:14Z: 51 of 250 wrong lines out, 13 of 358 right ones held)
+def test_the_words_of_other_languages_are_read_in_english():
+    """A 'P-Kanal MOSFET', a '四运放' and a 'стабилитрон 3,3В' said nothing to any rule. English words stay as they are."""
+    from ecadlib.part_words import english
+    for text, words in (("P-Kanal MOSFET", "P-channel MOSFET"), ("canal P MOSFET", "P-channel MOSFET"), ("MOSFET canal N 60V", "MOSFET N-channel 60V"), ("P沟道 MOS管", "P-channel MOSFET"), ("n-канальный", "n-channel"),
+                        ("vierfach OPV", "quad op amp"), ("四运放", "quad op amp"), ("Doppel-OPV", "dual op amp"), ("comparateur double", "comparator double"), ("双路比较器", "dual comparator"), ("двойной компаратор", "dual comparator"),
+                        ("ODER-Gatter", "OR gate"), ("UND-Gatter vierfach", "AND gate quad"), ("与非门", "NAND gate"), ("或非门", "NOR gate"), ("与门", "AND gate"), ("элемент И-НЕ", "элемент NAND gate"),
+                        ("Z-Diode 12V", "Zener diode 12V"), ("стабилитрон 3,3В", "Zener diode 3,3V"), ("稳压二极管 5.1V", "Zener diode 5.1V"), ("diodo zener 5V1", "Zener diode 5V1"), ("5В стабилизатор", "5V voltage regulator"),
+                        ("Spannungsregler 5V", "voltage regulator 5V"), ("Régulateur 1,8V", "voltage regulator 1,8V"), ("потенциометр 10k", "potentiometer 10k"), ("Widerstand 10k 1%", "resistor 10k 1%"), ("резистор 10 кОм", "resistor 10kohm"),
+                        ("конденсатор 100 нФ 16 В", "capacitor 100nF 16V"), ("贴片电容 100nF", "SMD capacitor 100nF"), ("压敏电阻", "varistor"), ("热敏电阻 10k", "thermistor 10k"), ("可调电阻", "potentiometer"), ("bidirektionale TVS-Diode", "bidirectional TVS-Diode"),
+                        ("Treiber für Relais", "relay driver"), ("драйвер двигателя", "motor driver"), ("LDO für den ESP32", "LDO for den ESP32"), ("Echtzeituhr", "real-time clock"), ("Schieberegister", "shift register"), ("晶体管 NPN", "transistor NPN"), ("晶体 16MHz", "crystal 16MHz")):
+        assert " ".join(english(text).split()) == words, (text, english(text))
+    for text in ("op amp for ADC", "LDO 3.3V 600mA", "PIN header 1x4", "low on-resistance MOSFET", "Sensor AOP605", "USB Type C connector", "OR-ing diode", "con 2x5", "10k 1%", "2N3904", "MIT license", "5 выводов", "AND gate", "Transistor-Array",
+                 "fusible resistor 10R", "single supply, rail to rail", "Et al", "portable", "quartz crystal", "LED driver", "double row header"):
+        assert english(text) == text, (text, english(text))
+
+
+KICAD = {"BSS138": "Transistor FET ; 50V Vds, 0.22A Id, N-Channel MOSFET, SOT-23 ; N-Channel MOSFET ; BSS138", "LDO": "Regulator Linear ; 600mA low dropout linear regulator, with enable pin, 3.3V fixed positive output, SOT-23-5 ; linear regulator ldo fixed positive ; AP2112K-3.3",
+         "AND": "74xGxx ; Single AND Gate, Low-Voltage CMOS ; Single Gate AND LVC CMOS ; 74LVC1G08", "BUFFER": "74xGxx ; Single Buffer Gate Tri-State, Low-Voltage CMOS ; Single Gate Buff Tri-State LVC CMOS ; 74LVC1G125",
+         "TL072": "Amplifier Operational ; Dual Low-Noise JFET-Input Operational Amplifiers, DIP-8/SOIC-8 ; dual opamp ; TL072", "TVS": "Diode ; 400W unidirectional Transient Voltage Suppressor, 24.0Vr, SMA(DO-214AC) ; unidirectional diode TVS voltage suppressor ; SMAJ24A",
+         "TXS": "Logic LevelTranslator ; Bidirectional  level-shifting voltage translator, TSSOP-20 ; 8-bit ; TXS0108EPW", "ULN": "Transistor Array ; High Voltage, High Current Darlington Transistor Arrays, SOIC16/SOIC16W/DIP16/TSSOP16 ; darlington transistor array ; ULN2003A",
+         "INA": "Sensor Energy ; Zero-Drift, Bidirectional Current/Power Monitor (0-26V) With I2C Interface, SOIC-8 ; ADC I2C 16-Bit Oversampling Current Shunt ; INA219AxD", "RTC": "Timer RTC ; ±5ppm, I2C Real-Time Clock SOIC-8 ; RTC TCXO Realtime Time Clock MEMS I2C ; DS3231MZ",
+         "BME": "Sensor ; 3-in-1 sensor, humidity, pressure, temperature, I2C and SPI interface, 1.71-3.6V, LGA-8 ; Bosch pressure humidity temperature environment ; BME280", "OR": "Power Management ; Low Loss PowerPath Controller, TSOT-23-6 ; ideal-diode or-ing ; LTC4412xS6",
+         "JFET": "Transistor FET ; 20mA Id, 25V Vgs, N-Channel JFET Transistor, TO-92 ; N-Channel JFET Transistor ; 2N3819", "EFUSE": "Power Management ; 5V/12V eFuse Protection Switch (VSON-10) ; efuse protection switch ; TPS2592xx",
+         "CODEC": "Audio ; Portable Internet Audio CODEC with Headphone Driver and Programmable Sample Rates, SSOP-28 ; wolfson stereo audio codec adc dac headphone ; WM8731SEDS",
+         "PUMP": "Regulator SwitchedCapacitor ; Unregulated 60-mA Charge Pump Voltage Inverter with Variable Switching Frequency, SOT-23-5 ; unregulated charge pump inverter ; TPS60400DBV", "BUCK": "Regulator Switching ; 3A Step-Down Voltage Regulator, SOT-23-6 ; step-down buck dc-dc ; AP62300",
+         "ZENER": "Diode ; 500mW Zener Diode, SOD-123F ; zener diode ; BZT52Bxx", "LM339": "Comparator ; Quad Differential Comparators, SOIC-14/TSSOP-14 ; cmp open collector ; LM339", "PNP": "Transistor BJT ; -0.2A Ic, -40V Vce, Small Signal PNP Transistor, SOT-23 ; PNP Transistor ; MMBT3906"}
+
+
+def _says(text, facts):
+    from ecadlib import order_codes as OC, part_kinds as PK
+    return OC.other_kind(text, facts) or " / ".join(PK.apart(text, facts) or ())
+
+
+def test_what_kicad_says_of_the_part_goes_before_what_its_library_holds():
+    """A 'D flip-flop' is in the same library as an AND gate, a 'temperature sensor' as a current monitor, an 'EEPROM' as a clock chip: each went out."""
+    for part, texts in (("AND", ("D flip-flop", "buffer tri-state", "ODER-Gatter", "与非门", "UND-Gatter vierfach", "shift register", "8:1 multiplexer", "quad AND gate", "XOR")), ("BUFFER", ("AND gate", "D flip-flop")),
+                        ("INA", ("temperature sensor", "accelerometer", "EEPROM", "RTC")), ("RTC", ("EEPROM 32kbit", "op amp", "crystal", "temperature sensor only")), ("LDO", ("buck 3.3V", "charge pump", "DC-DC converter 5V", "boost 5V", "Triac")),
+                        ("BUCK", ("LDO 3.3V", "boost 5V", "charge pump")), ("TL072", ("audio codec", "vierfach OPV", "四运放", "comparator dual", "Komparator", "EEPROM", "fuse", "microphone")), ("CODEC", ("op amp", "LDO")),
+                        ("BSS138", ("IGBT", "N-JFET", "Triac", "P-Kanal MOSFET", "P沟道 MOS管", "МОП-транзистор p-канальный", "canal P MOSFET", "load resistor", "shift register", "gate resistor", "thyristor", "PTC fuse")),
+                        ("JFET", ("N-MOSFET", "IGBT", "P-channel JFET")), ("ULN", ("shift register", "op amp", "H-bridge driver IC, MOSFET", "RS-232 transceiver", "resistor array")), ("TVS", ("fuse", "MOV varistor", "bidirectional", "LED", "PTC resettable fuse")),
+                        ("TXS", ("I/O expander I2C", "op amp", "shift register 8 bit", "RS485 transceiver", "ADC 8 channel")), ("ZENER", ("photodiode", "Schottky", "Triac")), ("PNP", ("NPN型三极管", "транзистор NPN", "N-Kanal", "IGBT")),
+                        ("LM339", ("comparateur double", "2-fach Komparator", "quad op amp", "shift register")), ("BME", ("current monitor", "op amp", "RTC")), ("EFUSE", ("LDO", "op amp"))):
+        for text in texts:
+            assert _says(text, KICAD[part]), (part, text)
+
+
+def test_right_words_in_any_language_hold_nothing():
+    """What the same test's right lines say, and what a part of the kind is there for."""
+    for part, texts in (("AND", ("logic", "AND2", "UND-Gatter", "Logikgatter", "与门", "power-good AND", "enable gating", "reset combine (OR of active-low signals)", "single 2-input AND", "IC GATE AND 1CH 2-INP SOT23-5")),
+                        ("BUFFER", ("tri-state buffer", "logic gate", "line driver", "level shifter", "Puffer")), ("INA", ("current sensor", "battery current shunt amp", "Strommessung", "ADC for current", "измерение тока", "zero-drift I2C", "voltage monitor", "sensor")),
+                        ("RTC", ("Echtzeituhr", "часы реального времени", "I2C clock with battery backup", "RTC with temperature sensor", "timekeeping", "oscillator")), ("LDO", ("LDO for 1.8V core supply rail input", "Spannungsregler 3,3V", "Festspannungsregler 3,3V", "power supply for ESP32", "regulator")),
+                        ("TL072", ("audio preamp", "OPV 2-fach", "Doppel-OPV", "headphone buffer", "mic amp", "JFET opamp", "active crossover", "2x op amp", "current sense amplifier", "microphone amplifier")), ("CODEC", ("stereo codec", "audio DAC", "ADC")),
+                        ("BSS138", ("N-Kanal MOSFET, Pegelwandler", "level shift FET", "relay driver", "LED switch", "NMOS", "Schalter für 5V", "gate pulldown for P-MOSFET Q3", "Transistor", "Treiber für Relais")),
+                        ("ULN", ("LED driver", "relay driver", "Treiber für Relais", "stepper driver", "motor driver", "7x NPN darlington", "Transistor-Array", "solenoid driver 50V 500mA", "NPN array")),
+                        ("TVS", ("Suppressordiode 24V", "TVS-Diode", "surge protection 24V input", "Transil", "ESD", "unidirectional TVS", "Zener")), ("TXS", ("8ch translator open drain", "Pegelwandler", "voltage translator 1.8V to 3.3V", "bus buffer", "I2C/SPI level shifting", "8-bit level translator")),
+                        ("ZENER", ("Z-Diode 5,1V", "gate clamp", "diode", "стабилитрон", "稳压二极管", "overvoltage protection 5V rail")), ("LM339", ("4-fach Komparator", "компаратор", "window comparator", "Komparator für Lüfter", "quad comp", "overvoltage detect")),
+                        ("BME", ("temperature sensor", "humidity sensor", "pressure sensor", "Drucksensor", "environmental sensor", "Sensor")), ("OR", ("ideal diode controller", "OR-ing controller", "power path")), ("PUMP", ("inverter", "charge pump", "DC-DC converter", "-5V regulator")),
+                        ("EFUSE", ("eFuse", "e-fuse", "load switch", "hot swap", "electronic fuse", "fuse")), ("PNP", ("PNP-Transistor", "bipolar", "high side switch", "Transistor PNP, drives NPN Q6", "BJT")), ("JFET", ("FET", "N-channel FET", "transistor", "N-Kanal JFET"))):
+        for text in texts:
+            assert not _says(text, KICAD[part]), (part, text, _says(text, KICAD[part]))
+
+
+def test_two_kinds_of_field_effect_transistor_and_of_gate():
+    from ecadlib import part_kinds as PK
+    for said, known in (("N-JFET", "N-Channel MOSFET"), ("IGBT", "N-Channel MOSFET"), ("N-MOSFET", "N-Channel JFET Transistor"), ("Triac", "N-Channel MOSFET"), ("thyristor", "Triac, TO-220"), ("NPN", "N-Channel IGBT Power Transistor"),
+                        ("tri-state buffer", "Single AND Gate"), ("AND gate", "Single Buffer Gate Tri-State")):
+        assert PK.apart(said, known), (said, known)
+    for said, known in (("JFET op amp", "Dual Low-Noise JFET-Input Operational Amplifiers"), ("N-FET", "N-Channel JFET Transistor"), ("IGBT driver", "High side gate driver, MOSFET and IGBT"), ("MOSFET driver", "MOSFET and IGBT gate driver"),
+                        ("HEXFET", "P-Channel HEXFET Power MOSFET"), ("tri-state buffer", "Single Buffer Gate Tri-State"), ("3-state output", "Octal D-type latch, 3-State")):
+        assert not PK.apart(said, known), (said, known, PK.apart(said, known))
+
+
+# ------------------------------------------------------------------ a line put right, a second line, KiCad not answering
+def _again(d, *rows, http=None, head=HEAD):
+    """(status, what held it) of a one-part list, run in one folder; a second call is the same list run again as it is then."""
+    item, = TL.run(d, http or TL.FakeHTTP(syms=SYMS), "\n".join((head, *rows)) + "\n", sources=["kicad"])[0].values()
+    return item["status"], " | ".join(map(str, item.get("hold_reasons") or []))
+
+
+@lite
+def test_a_line_put_right_is_released_and_one_left_as_it_is_says_the_same(tmp_path):
+    """The hold was given when the part was built, by a cell the build does not depend on: put right, it stayed held for good (review 2026-12-23)."""
+    right, typed = RIGHT.format("", ""), HEAD.replace("Remark", "Type")
+    for i, (bad, good, head) in enumerate(((RIGHT.format("LM339", ""), RIGHT.format("LM393", ""), HEAD), (RIGHT.format("LM339", ""), right, HEAD), (RIGHT.format("", "use LM339"), right, HEAD),
+                                           (RIGHT.format("", "TSSOP"), right, HEAD), (right.replace("U1,", "Q1,"), right, HEAD), (RIGHT.format("", "op amp"), RIGHT.format("", "comparator"), typed))):
+        d = tmp_path / str(i)
+        d.mkdir()
+        first, second = _again(d, bad, head=head), _again(d, bad, head=head)
+        assert first[0] == "held" and first == second, (bad, first, second)
+        assert _again(d, good, head=head) == ("ready", "") == _again(d, good, head=head), (bad, _again(d, good, head=head))
+        assert _again(d, bad, head=head)[0] == "held" and _again(d, good, head=head)[0] == "ready", bad
+
+
+@lite
+def test_a_remark_on_the_second_line_of_a_part_is_read(tmp_path):
+    other = "U2,1,LM393,SOIC-8_3.9x4.9mm_P1.27mm,Texas Instruments,LM393,Dual comparator,,{}"
+    for i, (remark, held) in enumerate((("use LM339", True), ("quad", True), ("TSSOP", True), ("near the connector", False), ("LM311 if out of stock", False))):
+        (tmp_path / str(i)).mkdir()
+        status, why = _again(tmp_path / str(i), RIGHT.format("", ""), other.format(remark))
+        assert (status == "held") == held and (not held or "BOM line U2" in why), (remark, status, why)
+
+
+@lite
+def test_a_finished_part_waits_for_kicad_to_compare_its_symbol(tmp_path):
+    """The library of an older ecadlib, updated while KiCad's does not answer: released parts were held, and ready again on the next run."""
+    import json
+
+    class Silent(TL.FakeHTTP):
+        def get(self, url, headers=None, **kw):
+            if any(name in url for name in ("LM2903", "LM339")):
+                self.calls.append(url)
+                return TL.Response(0, "", error="timed out")
+            return super().get(url, headers, **kw)
+    drawn, state = RIGHT.format("LM2903", ""), tmp_path / "out" / "librarian_state.json"
+    assert _again(tmp_path, drawn)[0] == "ready"
+    for forget in (("drawn",), ("drawn", "given")):                                    # (0.4.1 kept neither)
+        kept = json.loads(state.read_text())
+        for st in kept.values():
+            for k in forget:
+                st.pop(k, None)
+        state.write_text(json.dumps(kept))
+        assert _again(tmp_path, drawn, http=Silent(syms=SYMS)) == ("ready", ""), forget
+        assert _again(tmp_path, drawn) == ("ready", "")
+    for d in ("new", "changed"):
+        (tmp_path / d).mkdir()
+    assert _again(tmp_path / "changed", drawn) == ("ready", "")
+    assert "could not be compared" in _again(tmp_path / "changed", RIGHT.format("LM339", ""), http=Silent(syms=SYMS))[1]          # (a name the line did not have)
+    status, why = _again(tmp_path / "changed", RIGHT.format("LM339", ""))
+    assert status == "held" and "symbol LM339" in why and "could not be compared" not in why, why
+    assert _again(tmp_path / "changed", drawn) == ("ready", "")
+    assert "could not be compared" in _again(tmp_path / "new", drawn, http=Silent(syms=SYMS))[1] and _again(tmp_path / "new", drawn) == ("ready", "")
+
+
+# ------------------------------------------------------------------ general symbols and a family's name
+def test_kicads_general_symbols_are_compared_by_kind_only():
+    from ecadlib import librarian as L, kicad_import as K
+    tvs = "Diode ; 24V unidirectional TVS diode, SMB ; diode TVS ; SMBJ24A"
+    seen = {"Device:D_TVS": TL.ksym("D_TVS", ["A1", "A2"], "D", desc="Bidirectional transient-voltage-suppression diode"),
+            "Device:Q_NPN": TL.ksym("Q_NPN", ["B", "C", "E"], "Q", desc="NPN bipolar junction transistor"),
+            "Device:Q_NPN_EBC": TL.ksym("Q_NPN_EBC", ["1", "2", "3"], "Q", desc="NPN transistor, emitter/base/collector").replace('"P1"', '"E"').replace('"P2"', '"B"').replace('"P3"', '"C"')}
+    http = TL.FakeHTTP(syms=seen)
+    differs = lambda ref, pins, facts: L.drawn_differs(K.load_symbol(ref, http)[0], ref, pins, facts)
+    assert differs("Device:D_TVS", {"1": "K", "2": "A"}, tvs) == ""
+    assert differs("Device:D_TVS", {"1": "K", "2": "A"}, "Diode ; Schottky diode, SMB ; diode Schottky ; SS34")
+    npn = "Transistor BJT ; 200mA Ic, 40V Vce, Small Signal NPN Transistor, SOT-23 ; NPN ; MMBT3904"
+    assert differs("Device:Q_NPN", {"1": "B", "2": "E", "3": "C"}, npn) == ""
+    assert differs("Device:Q_NPN", {"1": "B", "2": "E", "3": "C"}, npn.replace("NPN", "PNP"))
+    assert differs("Device:Q_NPN_EBC", {"1": "B", "2": "E", "3": "C"}, npn)                                # (its pins are numbered, and others)
+
+
+@lite
+def test_a_familys_name_is_no_other_part_and_vi_is_the_input(tmp_path):
+    reg = lambda name, desc, names: TL.ksym(name, ["1", "2", "3"], footprint=SO8, datasheet="https://www.ti.com/lit/ds/symlink/x.pdf", desc=desc).replace(
+        '"P1"', f'"{names[0]}"').replace('"P2"', f'"{names[1]}"').replace('"P3"', f'"{names[2]}"')
+    syms = {"Regulator_Linear:XY1117-3.3": reg("XY1117-3.3", "1A Low Dropout regulator, positive, 3.3V fixed output, SOIC-8", ("GND", "VO", "VI")),
+            "Regulator_Linear:XY1117": reg("XY1117", "1A Low Dropout regulator, positive, adjustable output, SOIC-8", ("ADJ", "VO", "VI")),
+            "Regulator_Linear:XY1117-5.0": reg("XY1117-5.0", "1A Low Dropout regulator, positive, 5.0V fixed output, SOIC-8", ("GND", "VO", "VI")),
+            "Regulator_Linear:ZQ1117-3.3": reg("ZQ1117-3.3", "800mA Low Dropout regulator, positive, 3.3V fixed output, SOIC-8", ("GND", "VOUT", "IN")),
+            "Regulator_Linear:ZR1117-3.3": reg("ZR1117-3.3", "800mA Low Dropout regulator, positive, 3.3V fixed output, SOIC-8", ("IN", "GND", "OUT"))}
+    line = "U1,1,XY1117-3.3,SOIC-8_3.9x4.9mm_P1.27mm,Texas Instruments,XY1117-3.3,LDO 3.3V,{},"
+    for i, (name, held) in enumerate((("XY1117", False), ("ZQ1117-3.3", False), ("XY1117-5.0", True), ("ZR1117-3.3", True))):
+        (tmp_path / str(i)).mkdir()
+        status, why = _again(tmp_path / str(i), line.format(name), http=TL.FakeHTTP(syms={**SYMS, **syms}))
+        assert (f"drawn with the symbol {name}" in why) == held, (name, status, why)
+
+
+def test_a_general_symbol_beside_a_part_of_another_library():
+    """R drawn for a BSS138, an LED for an LM393; what stands on such letters in 589 real lists is in no list of its own."""
+    from ecadlib import part_kinds as PK
+    for name, built in (("R", "kicad:Transistor_FET:BSS138"), ("C_Small", "kicad:Comparator:LM393"), ("LED", "kicad:Comparator:LM393"), ("D_Schottky", "kicad:Transistor_FET:BSS138"), ("Q_NPN_BEC", "kicad:Diode:BAT54S"),
+                        ("L", "kicad:Regulator_Linear:AMS1117-3.3"), ("Crystal", "kicad:MCU_ST_STM32F1:STM32F103C8Tx")):
+        assert PK.drawn_apart(name, built), (name, built)
+    for name, built in (("D_Schottky", "kicad:Diode:BAT54"), ("LED", "kicad:LED:WS2812B"), ("Q_NMOS_GSD", "kicad:Transistor_FET:AO3400A"), ("L", "kicad:Transformer:ADTT1-1"), ("D_Zener", "kicad:Reference_Voltage:TL431DBZ"),
+                        ("LM393", "kicad:Comparator:LM393"), ("Basic", "kicad:Comparator:LM393"), ("LED", "kicad:Device:LED"), ("R", "local:Mine:R0603"), ("R", "")):
+        assert not PK.drawn_apart(name, built), (name, built)
+
+
+def test_a_diode_with_a_general_symbol_on_a_chips_designator():
+    """281 diodes, 444 LEDs, 13 transistors and 60 crystals of real lists: none on another's letter."""
+    from ecadlib import librarian as L
+    for source, ref, held in (("standard:D_TVS", "U3", True), ("standard:D_Zener", "U1", True), ("kicad:Device:LED", "R5", True), ("standard:Q_NMOS_GSD", "D4", True), ("standard:D_TVS", "D3", False), ("standard:D_TVS", "TVS1", False),
+                              ("kicad:Device:LED", "D5", False), ("kicad:Device:LED", "LED2", False), ("kicad:Device:Crystal", "Y1", False), ("kicad:Device:Crystal", "X1", False), ("standard:Q_NPN_BEC", "Q2", False), ("kicad:Device:R", "U7", False)):
+        why = L.designator_clash({"symbol": {"source": source}}, {"designator": ref, "mpn": "ZZTOP24A", "value": "x"})
+        assert bool(why) == held, (source, ref, why)
+
+
+# ------------------------------------------------------------------ short remarks, and other languages beside a part number
+def test_a_figure_is_a_remark_under_a_title_for_remarks_or_when_it_is_told():
+    """Real lists have 'Stock: 5.2K' beside a 10k and 'Case Code (Metric): 0603' beside an 0201."""
+    from ecadlib import part_kinds as PK
+    for text, title in (("5 V", "Notes"), ("must be 50V", ""), ("use 1uF", "Assembly"), ("0805", "Remark"), ("change to 0805", ""), ("quad", ""), ("NAND", ""), ("AND gate", ""), ("wrong part, needs P channel version", ""),
+                        ("falsch, N-Kanal", ""), ("50V", "Bemerkung"), ("应为 5V", "备注")):
+        assert PK.statement(text, title) == (PK.plain(text).strip(), ""), (text, title, PK.statement(text, title))
+    for text, title in (("5.2K", "Stock"), ("0603", "Case Code (Metric)"), ("2.7V", "Max Supply Voltage"), ("6V", "Voltage - Breakdown (Min)"), ("R0402_12k10", "Name"), ("dual sourced", "Notes"), ("not P-channel", "Notes"), ("and", "Notes"), ("50", "Notes")):
+        assert not PK.statement(text, title), (text, title, PK.statement(text, title))
+
+
+@lite
+def test_a_remark_with_a_figure_or_a_count_holds_the_line_it_contradicts(tmp_path):
+    r = "R1,1,10k,R_0603_1608Metric,Yageo,RC0603FR-0710KL,Resistor 10k 1% 0603,,{}"
+    rows = [(r.format("0805"), True), (r.format("use 4.7k"), True), (r.format("0603"), False), (r.format("10k"), False), (r.format("use 10k"), False), (RIGHT.format("", "quad"), True), (RIGHT.format("", "must be dual"), False)]
+    for (status, why), (row, held) in zip(_built(tmp_path, *(row for row, _ in rows)), rows):
+        assert (status == "held") == held, (row, status, why)
+    (tmp_path / "stock").mkdir()
+    for (status, why), cell in zip(_built(tmp_path / "stock", r.format("5.2K"), r.format("1608"), head=HEAD.replace("Remark", "Stock")), ("5.2K", "1608")):
+        assert status == "ready", (cell, why)
+
+
+def test_the_part_number_is_compared_with_words_of_other_languages():
+    from ecadlib import mpn_decode as MD
+    zener, reg = {"designator": "D1", "mpn": "BZT52C5V1-7-F"}, {"designator": "U1", "mpn": "AMS1117-3.3"}
+    for line, desc, wrong in ((zener, "стабилитрон 3,3В", True), (zener, "Z-Diode 12V", True), (zener, "Z-Diode 5,1V", False), (zener, "стабилитрон 5,1В", False), (reg, "стабилизатор 5В", True), (reg, "Festspannungsregler 3,3V", False),
+                              (reg, "LDO for 1.8V core supply rail input", False), (reg, "LDO 1.8V", True), ({"designator": "D2", "mpn": "BAV99"}, "gemeinsame Kathode", True)):
+        assert bool(MD.words_clash(dict(line, description=desc)) or MD.wiring_clash(dict(line, description=desc))) == wrong, (line["mpn"], desc)
+
+
+def test_a_passive_and_an_led_described_in_another_language():
+    from ecadlib import librarian as L
+    from ecadlib.part_words import english
+    item = {"folder": "Library/Resistors"}
+    for desc, wrong in (("Kondensator 10k", True), ("конденсатор", True), ("电容", True), ("Widerstand 10k", False), ("резистор 10кОм", False)):
+        assert bool(L.kind_clash(item, {"description": desc})) == wrong, desc
+    for text, said in (("rote LED 0603", "red LED 0603"), ("LED grün", "LED green"), ("红色发光二极管", "red LED"), ("светодиод зелёный", "LED green"), ("红外发射管 LED", "infrared 发射管 LED"), ("CONN HEADER VERT 2POS", "CONN HEADER VERT 2POS"),
+                       ("ROT ENCODER", "ROT ENCODER"), ("蓝牙模块", "蓝牙模块"), ("Кварц 16МГц", "crystal 16MHz")):
+        assert english(text) == said, (text, english(text))

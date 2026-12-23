@@ -46,6 +46,7 @@ from . import crosscheck as CC, holds as HL, messages as M, sheetsafe as SS
 from . import fp_tidy as FT, symbol_layout as SL
 from .kicad_index import DECIMAL_COMMA, DECIMAL_POINT, KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, plain_land, two_readings
 from .order_codes import ONSEMI_CASE
+from .part_words import english
 
 TREE = "https://gitlab.com/api/v4/projects/kicad%2Flibraries%2F{repo}/repository/tree?ref=master&recursive=true&per_page=100&page={page}"
 SOURCES = RU.SOURCES                             # kicad, standard, datasheet, easyeda
@@ -1413,15 +1414,16 @@ def _line_for(item, lines, rows):
 
 def _other_lines(ln, lines, rows, told=None):
     """[[line, row]] of a part's lines that say something no line before them says (first ln, the one it is built from): an
-    empty cell says nothing, nor do a designator, a quantity, a link and a column on how a part is bought (all of it counts for a
-    connector without a part number: connectors.told). They go along as ln["other_lines"], and line_clashes asks each. told:
+    empty cell says nothing, nor do a designator, a quantity, a link and a column on how a part is bought, but for a remark that says which
+    part it is (remark_clash; all of it counts for a connector without a part number: connectors.told). They go along as ln["other_lines"], and line_clashes asks each. told:
     {_looked_up_by: what an earlier run's part search said}."""
     from . import connectors
     from .bom_triage import admin_header, other_cells
+    from .part_kinds import asks_for, statement
 
     def says(x):
         cells = [(k, x.get(k)) for k in ("mpn", "value", "footprint", "manufacturer", "description", "lcsc", "libref")]
-        cells += [(f"column {h}", v) for h, v in other_cells(x).items() if not admin_header(h)]
+        cells += [(f"column {h}", v) for h, v in other_cells(x).items() if not admin_header(h) or asks_for(v) or statement(v, h)]
         cells += connectors.told(x) if ln.get("row") else []
         return {(k, " ".join(str(v).split()).casefold()) for k, v in cells if str(v or "").strip()}
     heard, out = says(ln), []
@@ -2957,7 +2959,7 @@ def kind_clash(item, ln, row=None):
     if cat not in _KIND_WORD:
         return None
     for w, desc in (("BOM description", ln.get("description")), (_lcsc_words(ln), (row or {}).get("src_lcsc"))):
-        said = [k for k, rx in _KIND_WORD.items() if re.search(rf"(?i)(?<![A-Za-z])(?:{rx})(?![A-Za-z])", str(desc or ""))]
+        said = [k for k, rx in _KIND_WORD.items() if re.search(rf"(?i)(?<![A-Za-z])(?:{rx})(?![A-Za-z])", english(str(desc or "")))]
         if len(said) == 1 and said[0] != cat:
             return (f"part kind: filed under {cat} but the {w} {str(desc)[:60]!r} names "
                     f"{_an(said[0])} {said[0][:-1].lower()}: "
@@ -3001,7 +3003,7 @@ def symbol_clash(st, row, ln=None):
             return (f"part kind: the symbol drawn is {_an(drawn)} {drawn}'s but the {where} {t[:60]!r} names "
                     f"{_an(said[0])} {said[0]}: check which part the BOM line is")
     for where, t in (("part search description", text), ("BOM description", str((ln or {}).get("description") or ""))):
-        shows = SP.symbol_differs(src[-1], t)
+        shows = SP.symbol_differs(src[-1], english(t))
         if shows:
             return (f"part kind: the symbol drawn is {_an(shows[0])} {shows[0]}'s but the {where} {t[:60]!r} names "
                     f"{_an(shows[1])} {shows[1]}: check which part the BOM line is")
@@ -3272,10 +3274,13 @@ def designator_clash(st, ln):
         names, kinds = _kicad_kind(mpn)
         if any(len(norm_mpn(mpn)) - len(n) < 5 for n in names):                       # (SS12D07VG6, a switch, is no SS12)
             libs = {{"transistor": "Transistor_FET", "regulator": "Regulator_Linear"}.get(k, k) for k in kinds}
+    lib = PK.generic_library((st.get("symbol") or {}).get("source")) if not libs else ""
+    if lib:                                                                           # (a TVS on the plain diode's symbol, on U3)
+        libs = {lib}
     pair = any(k.startswith("Transistor") for k in libs) and bool(re.search(r"(?i)\b(?:dual|array|pair|half[- ]?bridge)\b", by.get("facts") or ""))
     other = PK.other_letters(ln.get("designator"), libs, pair)
-    return (f"part kind: the designator {other[0]} is {other[1]}'s but KiCad has the part number {mpn} in its library {'/'.join(sorted(libs))}: "
-            "check which part the BOM line is") if other else None
+    known = f"the symbol built is {PK.shows(st['symbol']['source'])}'s" if lib else f"KiCad has the part number {mpn} in its library {'/'.join(sorted(libs))}"
+    return f"part kind: the designator {other[0]} is {other[1]}'s but {known}: check which part the BOM line is" if other else None
 
 
 def _drawn_names(ln):
@@ -3296,16 +3301,16 @@ def remark_clash(st, item, ln, row, kind):
     def asked(text):
         x = dict(ln, description=text, other_cells="", libref="", mpn_cell="")
         own = [f"BOM line {ln.get('designator') or '?'}: {c}" for c in (MD.words_clash(x), MD.wiring_clash(x)) if c]
-        return [c for c in _clashes(st, _as_line(item, x), x, row, kind, False) if c] + own
+        return [c for c in (*_clashes(st, _as_line(item, x), x, row, kind, False), chip_size_clash(st, _as_line(item, x), x, row)) if c] + own
 
     for role, head, cell in line_cells(ln) if mpn else ():
         title = _fold(_camel_header(head))
         if role not in ("said", "admin", "maker") or _ALTERNATE_HEADER.search(title):
             continue
-        code, says = PK.asks_for(cell), PK.statement(cell)
+        code, says = PK.asks_for(cell), PK.statement(cell, title)
         if not code and says and says[1] and not _NUMBER_TITLE.search(title) and (_kicad_kind(says[1])[0] or _same_tail(says[1], mpn)):
             code = says[1]
-        if code and MD._apart(code, mpn) and MD.part_relation(code, mpn) != "same":
+        if code and MD.part_relation(code, mpn) != "same" and (MD._apart(code, mpn) or MD._other_ending(code, mpn)):
             return (f"part number: the BOM line's remark {cell.strip()[:60]!r} names {code}, another part than its number {mpn}: check which of the "
                     "two the line is, then fix the BOM line")
         if says and not says[1]:
@@ -3336,10 +3341,10 @@ def drawn_clash(st, ln):
     mpn, own, seen = _number_of(ln), (st.get("symbol") or {}).get("source"), st.get("drawn") or {}
     names = (seen.get("names") or {}) if seen.get("symbol") == own else {}
     for name in _drawn_names(ln) if own else ():
-        two = PK.drawn_apart(name, own.split(":")[-1])
+        two = PK.drawn_apart(name, own)
         if two:
             return f"part kind: the BOM line was drawn with the symbol {name}, {two[0]}'s, but the part built is {two[1]}: check which part the BOM line is"
-        why = "" if not mpn else names[name] if name in names else NOT_COMPARED if _kicad_kind(name)[0] else ""
+        why = "" if not mpn or names.get(name) == LATER else names[name] if name in names else NOT_COMPARED if _kicad_kind(name)[0] else ""
         why = why or ("one of them is a single part, the other a pair in one package" if _one_or_two(name, mpn) else
                       "one type with another ending, that of another package or grade" if mpn and _other_ending(name, mpn) and not _kicad_kind(name)[0] else "")
         if why:
@@ -3349,6 +3354,7 @@ def drawn_clash(st, ln):
 
 
 NOT_COMPARED = "the two could not be compared, KiCad's library did not answer"
+LATER = "not compared yet"                                    # (a finished part's, on a run without KiCad: Run.drawn_as)
 
 
 def _own_volts(text):
@@ -3359,14 +3365,19 @@ def _own_volts(text):
         {v for m in _OUT_VOLT.finditer(text) for v in _volts_of(m.group("a") or m.group("b") or m.group("c"))}
 
 
+_IN_OR_OUT = re.compile(r"(?i)^V?(I|O)(?:N|UT)?$")                                      # VI, VIN, IN; VO, VOUT, OUT
+
+
 def drawn_differs(chain, ref, pins, facts):
     """Why KiCad's symbol `ref` is another part's than the one with these pins ({number: name}) and this text (_kicad_facts), '' for a stand-in:
     another kind of part, output voltage or number of them in it, other pins. One more pin past the last (a chip's pad) or an unnumbered
-    one (a connector's shell) is no difference."""
+    one (a connector's shell) is no difference. Of a general symbol (Device: D_TVS, Q_NPN) with no pin numbers only the kind counts."""
     from . import crosscheck as X, order_codes as OC, part_kinds as PK
     props = K._props(chain)
     text = f"{props.get('Description') or ''} ; {props.get('ki_keywords') or ''}"
-    pair, said = facts and PK.apart(text, facts), facts and OC.other_kind(props.get("Description") or "", facts)
+    pair, said, general = facts and PK.apart(text, facts), facts and OC.other_kind(props.get("Description") or "", facts), ref.startswith("Device:")
+    if pair and general and "directional" in pair[0]:                              # (KiCad's one TVS symbol is a bidirectional one)
+        pair = None
     if pair or said:
         return f"{pair[0]}, not {pair[1]}" if pair else f"its text says {said}, which this part is not"
     a, b = _own_volts(facts or ""), _own_volts(text)
@@ -3375,12 +3386,14 @@ def drawn_differs(chain, ref, pins, facts):
     theirs = {str(n): s for n, s in chain_pins(chain, ref)}
     if not theirs:
         return NOT_COMPARED
+    if general and not any(n.isdecimal() for n in theirs):
+        return ""
     alone = {n for n in set(pins) ^ set(theirs) if n.isdecimal() or not re.fullmatch(r"(?i)MP\d*|SH\d*|S\d*|EP|PAD|TAB", n)}
     if alone and alone != {str(min(len(pins), len(theirs)) + 1)}:
         return f"{len(theirs)} pins, not {len(pins)}" if len(theirs) != len(pins) else \
             f"its pins are numbered {', '.join(list(theirs)[:4])}, not {', '.join(list(pins)[:4])}"
-    both = [n for n in pins if n in theirs]
-    for d in X.compare_pins([(n, pins[n]) for n in both], [(n, theirs[n]) for n in both]):
+    both, name = [n for n in pins if n in theirs], lambda s: _IN_OR_OUT.sub(lambda m: "IN" if m[1].upper() == "I" else "OUT", str(s))
+    for d in X.compare_pins([(n, name(pins[n])) for n in both], [(n, name(theirs[n])) for n in both]):
         n = re.match(r"\S+", str(d.get("first") or ""))
         return f"its pin {n[0]} is {theirs[n[0]]}, not {pins[n[0]]}" if n and n[0] in both else "other pins"
     return ""
@@ -3471,7 +3484,7 @@ def line_clashes(st, item, ln, row, kind, rerun=False):
     st.setdefault("verify", [])
     added = [c for c in now + others if c not in st["verify"]]
     st["verify"].extend(added)
-    again = [c for c in added if rerun or c in others]       # (another line's always: the fingerprint holds none of its cells)
+    again = [c for c in added if rerun or c in others or NOT_COMPARED in c]       # (another line's always: the fingerprint holds none of its cells)
     if again:
         st["rerun_clashes"] = [*(st.get("rerun_clashes") or []), *again]
     return now + others
@@ -5898,30 +5911,38 @@ class Run:
             return False
         return len({m.group(1) for m in PAD_NUMBER.finditer(text) if m.group(1)}) > 2
 
-    def drawn_as(self, st, ln):
+    def drawn_as(self, st, ln, finished=False):
         """st["drawn"]: {"symbol": the symbol built, "names": {the name of a symbol a line with this part number was drawn with: why that is
         another part's, '' for a stand-in or a name KiCad does not know}}, for drawn_clash, which asks it of every line on every run. What
-        was compared with this very symbol before is not fetched again."""
+        was compared with this very symbol before is not fetched again. finished: a part of an earlier run, which stays as it is while KiCad does
+        not answer (LATER), unless the line names a symbol it did not when the part was built."""
         own, was = st.get("symbol") or {}, st.pop("drawn", None) or {}
         lines = [x for x in (ln, *(x for x, _ in ln.get("other_lines") or ())) if _number_of(x)]
         names = dict.fromkeys(n for x in lines for n in _drawn_names(x))
         if names and own.get("source") and own.get("file"):
             before, pins = (was.get("names") or {}) if was.get("symbol") == own["source"] else {}, self.symbol_pins(st)
-            names = {n: self._drawn_with(st, n, pins, lines[0]["mpn"]) if before.get(n, NOT_COMPARED) == NOT_COMPARED else before[n] for n in names}
+            names = {n: self._drawn_with(st, n, pins, lines[0]["mpn"]) if before.get(n, LATER) in (NOT_COMPARED, LATER) else before[n] for n in names}
+            line = _line_given(st) if finished else None
+            if line is not None:
+                old = {n for x in (line, *(x for x, _ in line.get("other_lines") or ())) for n in _drawn_names(x)}
+                names = {n: LATER if why == NOT_COMPARED and (n in old or not line) else why for n, why in names.items()}
             st["drawn"] = {"symbol": own["source"], "names": names}
 
     def _drawn_with(self, st, name, pins, mpn):
-        """Why the KiCad symbol of this name is another part's than the one built (drawn_differs), ''. A shorter name (BAT54) may be any that begins so.
+        """Why the KiCad symbol of this name is another part's than the one built (drawn_differs), ''. A shorter name (BAT54) may be any that begins so,
+        the number's own up to a dash its family's (AMS1117 for AMS1117-3.3, though KiCad's is the adjustable one).
         With KiCad's library switched off nothing is fetched: the list of names in ecadlib says whether it has the two in one library."""
         if self.sources and "kicad" not in self.sources:
             theirs, ours = (_kicad_kind(n)[1] for n in (name, mpn or ""))
             return f"KiCad has it in its library {'/'.join(sorted(theirs))}" if theirs and ours and not theirs & ours else ""
+        if re.match(rf"(?i){re.escape(name)}[-_/. ]", mpn or ""):
+            return ""
         lib, own = self.kicad(), st["symbol"]["source"].removeprefix("kicad:")
         refs = lib._norm.get(norm_mpn(name)) or []
         if not refs:
             ref, how = lib.find_symbol(name)                          # (LM358N: with its ordering letters)
             refs = [ref] if ref and "wildcards" not in how else [r for n in sorted(_kicad_kind(name)[0]) if n.startswith(norm_mpn(name)) for r in lib._norm.get(n) or []]
-        refs = [r for r in refs if not r.startswith("power:")]
+        refs = [r for r in refs if not r.startswith(("power:", "Simulation_SPICE:"))]
         if not refs or len(refs) > 24 or own in refs:
             return ""
         whys = []
@@ -9621,13 +9642,14 @@ def _line_given(st):
     return line if isinstance(line, dict) else {}
 
 
-def built_anew(st, ln, index):
+def built_anew(st, ln, index, held=False):
     """Why a finished part whose fingerprint still fits is built again, or "": an error stopped its checks last time; or
     something it was built from and that the fingerprint does not hold is another now: the BOM line's description or
     manufacturer (they choose the symbol, the kind of part and the listing: stress test 2026-12-22, a 'DIODE ZENER' put
     right to 'DIODE STANDARD' stayed ready with the Zener's symbol), any other column when one holds the part ('Package'), or
     what a symbol or footprint in a library of the user's own holds (one put right under its old name was never taken). A state of an older ecadlib that kept no record of
-    one says nothing of it."""
+    one says nothing of it. held: the part waits for a person, who puts right what holds it: a symbol's name, a remark, a designator
+    (what a re-run added is asked again anyway: line_clashes)."""
     if st.get("cut_short"):
         return f"an error stopped its checks last time ({st['cut_short']})"
     line, plain = _line_given(st), lambda t: " ".join(str(t or "").split()).casefold()
@@ -9637,6 +9659,10 @@ def built_anew(st, ln, index):
     if line and plain(line.get("other_cells")) != plain(ln.get("other_cells")) and \
             any(re.search(r"\bcolumn ['\"]", str(v)) for v in st.get("verify") or ()):
         return "its BOM line changed in a column that may hold it"
+    given = [str(v) for v in st.get("verify") or () if v not in (st.get("rerun_clashes") or ())] if held and line else []
+    for cell in ("libref", "mpn_cell", "other_cells", *(["designator"] if any("designator" in v for v in given) else [])) if given else ():
+        if plain(line.get(cell)) != plain(ln.get(cell)):
+            return "its BOM line changed in a cell that may hold it"
     for half in ("symbol", "footprint"):
         rec = st.get(half) or {}
         ref = str(rec.get("source") or "").partition("local:")[2]
@@ -10488,7 +10514,9 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         st = state.get(it["name"])
         redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed | crossed
         was = old.get(it["name"]) or {}             # (a part only change control holds waits for a person, not for a build)
-        if not redo and st and st.get("key") == fpr and _done(st, out) and (why := built_anew(st, ln, index) or (
+        held = bool(st) and was.get("status") == "held" and \
+            not all(str(h).startswith(RC.CHANGE_HOLD) for h in was.get("hold_reasons") or [""])
+        if not redo and st and st.get("key") == fpr and _done(st, out) and (why := built_anew(st, ln, index, held) or (
                 "its pads were edited by hand" if FE.unbuilt(edit_of(it), st) else "") or (
                 "a BOM of yours gives its datasheet link now" if not theirs and was.get("status") == "held" and any(
                     DA.LINK_LINE in str(x) for k in ("verify", "review") for x in st.get(k) or ()) else "") or (
@@ -10496,8 +10524,6 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
                 and _line_given(st).get("mpn") != ln["mpn"] else "")):
             log(f"  {it['name']}: {why}: built again")
             redo = True
-        held = bool(st) and was.get("status") == "held" and \
-            not all(str(h).startswith(RC.CHANGE_HOLD) for h in was.get("hold_reasons") or [""])
         answered = held and answered                # built while the part search failed
         stale = held and not _built_now(st, rules) or answered
         if stale and st.get("key") == fpr and _done(st, out) and not redo:
@@ -10522,7 +10548,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             picks = {k: st[k] for k in kept}
             st.update({k: v for k, v in kept.items() if v})
             kind = passive_kind(it, ln, str(row.get("src_description") or ""))
-            r.drawn_as(st, ln)
+            r.drawn_as(st, ln, finished=True)
             line_clashes(st, it, ln, row, kind, rerun=True)
             own = r.own_land_hold(st, it, ln, row, kind)
             _keep_holds(st, [*waits, *([own] if own else [])])

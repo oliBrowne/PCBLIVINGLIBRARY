@@ -12,6 +12,8 @@ import re
 import sys
 import unicodedata
 
+from .part_words import english
+
 IMP = r"(01005|0201|0402|0603|0805|1206|1210|1812|2010|2512)"
 METRIC_SIZE = {"0402": "01005", "0603": "0201", "1005": "0402", "1608": "0603", "2012": "0805", "3216": "1206",
                "3225": "1210", "4532": "1812", "5025": "2010", "5750": "2220", "6432": "2512"}
@@ -769,7 +771,7 @@ _LIKE = re.compile(r"(?i)replac|instead|compat|equiv|alternat|similar|sibling|su
 # the voltage a regulator's or Zener's number says in clear (AMS1117-3.3, AP2112K-3.3TRG1, BZT52C3V3-7-F), and those a Value names
 # ('LDO 3.3V 1A', '1117-5.0', 'ZENER5V1')
 _SAYS_VOLTS = re.compile(r"-(\d{1,2}\.\d)(?!\d)|(?<!\d)(\d{1,2}V\d)(?!\d)")
-_NO_OUTPUT = re.compile(r"(?i)[\d.]+ ?V? ?(?:to|-|\u2013|~|\.\.+) ?[\d.]+ ?V(?:DC)?\b|[\d.]+ ?V(?:DC)? (?:drop|in|max|min|ref)\w*|"      # a range, an input, a
+_NO_OUTPUT = re.compile(r"(?i)[\d.]+ ?V? ?(?:to|-|\u2013|~|\.\.+) ?[\d.]+ ?V(?:DC)?\b|[\d.]+ ?V(?:DC)? (?:(?:[a-z]+ ){1,3}(?=in(?:put)?\b))?(?:drop|in|max|min|ref)\w*|"      # a range, an input, a
                         r"\b(?:drop\w*|v?in(?:put)?|max\w*|min\w*|v?ref\w*)(?: voltage| of|:| =)* ?[\d.]+ ?V")                      # dropout, a reference
 _VOLTS_NAMED = re.compile(r"(?i)(?<![\d.])(\d{1,2}(?:\.\d+)?)\s?V(?:DC)?(?![a-z\d])|(?<![\d.])(\d{1,2})V(\d)(?!\d)|(?<=[a-z\d])-(\d{1,2}\.\d)(?![\d.])")
 
@@ -915,12 +917,12 @@ def wiring_clash(line):
     on a 2N7002, 'common cathode' beside BAV99 (audit 2026-12-22). Another part's symbol with the same pins is a stand-in: ''."""
     from .bom_triage import line_cells
     mpn, desc = str(line.get("mpn") or "").strip(), str(line.get("description") or "").strip()
-    own = _wired(mpn)
+    own, words = _wired(mpn), english(desc)
     other = lambda text: own and (is_ := _wired(text)) and is_ != own and (len(is_) == 1) == (len(own) == 1)
     for role, _, cell in line_cells(line):
         if role == "symbol" and other(cell.split(":")[-1]):
             return f"the symbol {cell} and the part number {mpn} name two different parts: check which of the two the line is, then fix the BOM line"
-    if len(own) > 1 and other(desc):
+    if len(own) > 1 and other(words):
         return f"the description {desc[:60]!r} but the part number {mpn} is a pair of diodes {own.replace('common', 'with a common')} by its type: one of the two is wrong; fix the BOM line"
     return ""
 
@@ -941,11 +943,11 @@ def words_clash(line):
     regulator = re.match(r"(?i)\W*(?:U|IC|VR|REG|LDO|PS|V?DZ?|ZD?|CR|TVS)_?\d", str(line.get("designator") or ""))
     fixed, zener = _fixed_volts(number) if regulator else None, _IS_ZENER.match(number)
     diode = _rectifier(number) if re.match(r"(?i)\W*(?:V?D|CR|SD|DS)_?\d", str(line.get("designator") or "")) else None
-    for text, named in ((value, f"Value {value}"), (desc, f"the description {desc[:60]!r}")):
+    for text, named, cell in ((english(value), f"Value {value}", True), (english(desc), f"the description {desc[:60]!r}", False)):
         is_ = ""
         if ohms:                                      # ('NTC10K 3950K' is 10k and its B value; a bead's 50 mOhm its DC resistance)
             plain = re.sub(r"(?i)[@:,|]|\b[2-4]\d{3}\s*K\b|(?<=[a-z])(?=\d+(?:\.\d+)?k?(?:ohms?|r|Ω)?(?![\w.]))", " ", text)
-            said = [float(v) for _, v in description_values(plain, "Resistors", loose=True)] or (value_reads(text, "Resistors") if text is value else [])
+            said = [float(v) for _, v in description_values(plain, "Resistors", loose=True)] or (value_reads(text, "Resistors") if cell else [])
             said = [v for v in said if v >= 3 or not bead]
             is_ = said and not any(abs(v - o) <= (0.1 if bead else 0.01) * o for v in said for o in ohms) and value_text({"kind": "R", "value": ohms[0]})
         elif tvs:
@@ -955,13 +957,13 @@ def words_clash(line):
             figures = lambda rx, k: [float(n.replace(",", ".")) * (k if unit else 1) for n, unit in rx.findall(text)]
             if _more_than(figures(_VOLTS_ASKED, 1e3), diode[0]) or _more_than(figures(_AMPS_ASKED, 1e-3), diode[1]):
                 is_ = f"a {diode[0]}V {f'{diode[1]:g}A ' if diode[1] else ''}diode"
-        elif fixed and zener and text is not value:
+        elif fixed and zener and not cell:
             volts = [float(f"{a or c}.{b or d}" if b or d else a or c) for a, b, c, d in _ZENER_SAID.findall(re.sub(r"(?<=\d),(?=\d)", ".", text))]
             is_ = volts and not any(0.945 * fixed <= v <= 1.065 * fixed for v in volts) and f"{fixed:g}V"           # ('19.1V Zener', the most a C18 has)
         elif fixed:                                   # ('12V to 3.3V' names the number's own too; '5.0' under Value is volts)
-            volts = [float(a or c or f"{b}.{d}") for a, b, d, c in _VOLTS_NAMED.findall(text if text is value else _NO_OUTPUT.sub(" ", re.sub(r"(?<=\d),(?=\d)", ".", text)))]
-            volts = [v for v in volts if text is value or v <= 5]           # (above that a description gives the most it takes: '1A 15V LDO')
-            volts += [float(text.replace(",", "."))] if text is value and re.fullmatch(r"\d{1,2}[.,]\d{1,2}", text) else []
+            volts = [float(a or c or f"{b}.{d}") for a, b, d, c in _VOLTS_NAMED.findall(text if cell else _NO_OUTPUT.sub(" ", re.sub(r"(?<=\d),(?=\d)", ".", text)))]
+            volts = [v for v in volts if cell or v <= 5]           # (above that a description gives the most it takes: '1A 15V LDO')
+            volts += [float(text.replace(",", "."))] if cell and re.fullmatch(r"\d{1,2}[.,]\d{1,2}", text) else []
             is_ = volts and not any(abs(v - fixed) <= 0.05 * fixed for v in volts) and f"{fixed:g}V"
         if is_:
             return f"{named} but the part number {mpn} is {is_} by its series code: one of the two is wrong; fix the BOM line"

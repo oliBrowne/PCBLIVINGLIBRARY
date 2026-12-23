@@ -3,43 +3,49 @@ switching diode, 'NPN' beside a MOSFET. A line of a parts list whose words canno
 "0 should be wrong"); a word that is only unknown holds nothing here (order_codes.unknown_words does that where nobody has looked at a part).
 
 The table is what makers' catalogues call a part, with the KiCad libraries whose parts are called so. It was counted over KiCad's own 22,900
-symbols: a library vouches for a kind when at least 3 % of its parts carry the word."""
+symbols: a library vouches for a kind when at least 3 % of its parts carry the word. Words of other languages are read in English (part_words)."""
 import re
+
+from .part_words import english
 
 _word = lambda rx: re.compile(rf"(?i)(?<![a-z])(?:{rx})(?![a-z])")
 _INSIDE = r"MCU|CPU|DSP|FPGA|CPLD|GPU|RF (?:Module|Bluetooth|WiFi|ZigBee)|Security"                       # a chip with a bit of everything in it
 _GATES = r"74\w*|4xxx\w*|Logic(?! LevelTranslator)"
 _END = r"(?= *(?:$|[,;(/]))"                       # the last word of a phrase: the noun ('pressure sensor', not 'sensor supply')
-# (the kind, how a line says it (makers', DigiKey's and other languages' words), the libraries, by the beginning of their name, whose parts are called so)
+_NOUN = r"(?: (?:sot\S*|\d[\w.,-]*))*" + _END      # (with figures or a package behind it: 'buck 3.3V 1A')
+# (the kind, how a line says it (makers' and DigiKey's words), the libraries, by the beginning of their name, whose parts are called so)
 KINDS = [(kind, _word(said), re.compile(rf"(?i)(?:{libraries})\b")) for kind, said, libraries in (
-    ("diode", r"diod[eo]?s?(?! (?:or|emul|drop|mode))|rectifiers?(?! control)|schottky|zener|диод|стабилитрон|二极管", "Diode|Reference Voltage|Power Protection|LED|Triac|Sensor Optical|Transistor Power Module"),
-    ("TVS", r"tvs|transient[ -](?:voltage[ -])?(?:suppress|protect)\w*|esd[ -](?:suppress\w*|arrays?|clamps?|protect\w*|schutz\w*|diodes?)|surge prot\w*|(?:ch|channel|line)s? esd" + _END, "Diode|Power Protection"),
-    ("LED", r"leds?(?! (?:\w+ )?(?:driver|drvr|control\w*|backlight|strip|matrix|supply|current|switch))|light[ -]emitting|leuchtdioden?|светодиод|发光二极管",
+    ("diode", r"(?<!ideal[ -])diodes?(?! (?:or|emul|drop|mode))|rectifiers?(?! control)|schottky|zener", "Diode|Reference Voltage|Power Protection|LED|Triac|Sensor Optical|Transistor Power Module"),
+    ("TVS", r"tvs|transient[ -](?:voltage[ -])?(?:suppress|protect)\w*|esd[ -](?:suppress\w*|arrays?|clamps?|protect\w*|schutz\w*|diodes?)|transils?|surge (?:prot|suppr)\w*|(?:ch|channel|line)s? esd" + _END, "Diode|Power Protection"),
+    ("LED", r"leds?(?! (?:\w+ )?(?:driver|drvr|control\w*|backlight|strip|string|matrix|supply|current|switch))|light[ -]emitting",
      r"LED|Driver (?:LED|Display)|Display|Sensor (?:Proximity|Optical)|Isolator|Switch|Interface Expansion|Transistor Array"),
-    ("MOSFET", r"(?:[np][ -]?)?(?:mos)?fets?(?! (?:gate |half-?bridge )?(?:driver|drvr|pre-?driver|control))|[np][ -]?ch(?:an(?:nel)?)?(?! (?:mosfet )?(?:driver|control))|[np][ -]?mos|mos管|场效应管",
+    ("MOSFET", r"(?:[np][ -]?)?(?:mos)?fets?(?! (?:gate |half-?bridge )?(?:driver|drvr|pre-?driver|control))|[np][ -]?ch(?:an(?:nel)?)?(?! (?:mosfet )?(?:driver|control))|[np][ -]?mos",
      r"Transistor|Driver (?:FET|Motor)|Relay SolidState|Power Management"),
-    ("transistor", r"transistor(?:s|en|e)?|trans(?= (?:npn|pnp))|npn|pnp|bjts?|darlingtons?|igbts?|jfets?(?![ -]input)|транзистор|三极管|晶体管", r"Transistor|Isolator|Sensor (?:Optical|Proximity)|Driver"),
+    ("transistor", r"transistors?|trans(?= (?:npn|pnp))|npn|pnp|bjts?|darlingtons?|igbts?(?! (?:gate )?(?:driver|drvr))|j-?fets?(?![ -](?:input|op))", r"Transistor|Isolator|Sensor (?:Optical|Proximity)|Driver"),
+    ("triac", r"triacs?(?! (?:driver|output))|thyristors?|scrs?(?= *(?:$|[,;(\d]))", "Triac|Relay SolidState|Isolator"),
+    ("fuse", r"(?<!e-)(?<!electronic )(?:poly|pptc |ptc |resettable )?fuses?" + _NOUN + "|pptc|ptc resettable", "Device|Power (?:Management|Protection)|Regulator Current"),
     ("gate driver", r"(?:mosfet|fet|gate|igbt|half-?bridge)[ -](?:gate[ -])?(?:drivers?|drvr)", "Driver|Amplifier Audio|Transistor Power Module|Isolator|Regulator Controller"),
     ("driver", r"(?:relay|solenoid|coil|lamp|low[ -]side|high[ -]side|line|segm\w*) (?:drivers?|drvr)|drvr (?=\d* ?segm)|led (?:backlight )?(?:drivers?|drvr)",
      _GATES + "|Driver|Transistor|Interface|Isolator|Power|Regulator|Converter|Display|Relay SolidState|MCU"),
-    ("LDO", r"ldos?|low[ -]drop-?out", "Regulator Linear|Power Management"),
-    ("DC-DC converter", r"(?:buck|boost|step-?(?:up|down)|dc[ -/]?(?:to[ -])?dc)(?:[ -/](?:buck|boost))?[ -](?:switching |voltage )?(?:power )?(?:conv\w*|contr\w*|reg\w*|module)|conv dc-?dc|reg (?:buck|boost)"
-                        r"|(?:buck|boost)(?: sot\S*)?" + _END + "|(?<=降)压|(?<=升)压", "Regulator (?!Linear)|Converter|Driver LED|Battery Management"),
-    ("regulator", r"(?<!no )(?<!monitor )(?:voltage |linear |switching )?regulators?|ic reg|reg linear|spannungsregler|r[eé]gulateur|regulador|regolatore|стабилизатор|稳压器|稳压芯片", r"Regulator|Converter|Driver LED|Battery Management|Reference"),
-    ("microcontroller", r"mcus?|mi[ck]ro-?[ck]ontroll?\w+|microprocessors?|cortex(?:-\w+\+?)?|单片机|микроконтроллер", _INSIDE + "|Power Supervisor"),
+    ("linear regulator", r"ldos?|low[ -]drop-?out|linear (?:voltage )?reg\w*|reg linear", "Regulator Linear|Power Management"),
+    ("DC-DC converter", r"(?:buck|boost|step-?(?:up|down)|dc[ -/]?(?:to[ -])?dc)(?:[ -/](?:buck|boost))?[ -](?:switching |voltage )?(?:power )?(?:conv\w*|contr\w*|reg\w*|module)|conv dc-?dc|reg (?:buck|boost)|switching (?:voltage )?reg\w*"
+                        r"|smps|(?:buck|boost)(?:[ -]boost)?" + _NOUN, "Regulator (?!Linear)|Converter|Driver LED|Battery Management"),
+    ("charge pump", r"charge[ -]pumps?|switched[ -]cap\w*|voltage (?:inverter|doubler)s?", "Regulator (?!Linear)|Converter|Driver|Interface|Power|Amplifier|Battery|LED|Display"),
+    ("regulator", r"(?<!no )(?<!monitor )(?:voltage |linear |switching )?regulators?|(?:ic|voltage|lin|[\d.]+v) reg|reg linear", r"Regulator|Converter|Driver LED|Battery Management|Reference"),
+    ("microcontroller", r"mcus?|mi[ck]ro-?[ck]ontroll?\w+|microprocessors?|cortex(?:-\w+\+?)?", _INSIDE + "|Power Supervisor"),
     ("development board", r"raspberry pi|arduino|nucleo|dev(?:elopment)?[ -]?(?:board|kit)", "MCU|RF Module"), ("FPGA", r"fpgas?|cplds?", "FPGA|CPLD|Logic Programmable"),
     ("EEPROM", "eeproms?", _INSIDE + "|Memory (?:EE?PROM|UniqueID|NVRAM)|RF NFC|Timer RTC|Potentiometer Digital"),
     ("flash memory", r"(?<!photo)(?<!photo )flash(?! (?:led|adc|driver|light|over))|spi[ -]n(?:or|and)", _INSIDE + "|Memory Flash|Audio"),
     ("RAM", r"(?:s|ps|f|nv)ram", _INSIDE + "|Memory (?:RAM|NVRAM)|Timer RTC"), ("DRAM", r"s?dram|ddr\d\w?", "Memory (?:RAM|Controller)|CPU|FPGA|GPU|MCU (?:Module|ST STM32MP|Microchip SAMA)"),
-    ("op amp", r"op(?:erational)?[ -]?amp(?:s|lifiers?)?|operationsverst\w+|ampli\w* op[eé]ra\w+|运放|运算放大器|операционный усилитель", "Amplifier"),
-    ("comparator", r"[ck]omparat(?:or|eur|ore)s?|comparador|(?:dual|quad|single) comp|比较器|компаратор", "Comparator|Power Supervisor|Amplifier Current"),
-    ("amplifier", r"(?<!operational )(?<!op )(?:pre-?)?amplifiers?|pre-?amps?|rf driver", "Amplifier|RF(?! Filter)|Audio|Isolator|Analog|Video|Interface Optical|Comparator|Sensor (?:Current|Temperature)"),
-    ("logic gate", r"(?:n?and|x?n?or|logic|buffer|inverter|trigger|function)[ -]gates?|(?:ic|gate) (?:n?and|x?n?or)|ic logic|logic ic", _GATES + "|Logic|Interface LineDriver|Interface(?= ;)"),
+    ("op amp", r"op(?:erational)?[ -]?amp(?:s|lifiers?)?", "Amplifier"),
+    ("comparator", r"comparators?|(?:dual|quad|single) comp", "Comparator|Power Supervisor|Amplifier Current"),
+    ("amplifier", r"(?<!operational )(?<!op )(?:pre-?)?amplifiers?|pre-?amps?|rf driver|transimpedance|tia", "Amplifier|RF(?! Filter)|Audio|Isolator|Analog|Video|Interface Optical|Comparator|Sensor (?:Current|Temperature)"),
+    ("logic gate", r"(?:n?and|x?n?or|logic|buffer|inverter|trigger|function)[ -]gates?|(?:ic|gate) (?:n?and|x?n?or)|ic logic|logic ic|(?:single|dual|triple|quad) (?:\d-?in(?:put)? )?(?:n?and|x?n?or)", _GATES + "|Logic|Interface LineDriver|Interface(?= ;)"),
     ("buffer", r"buff(?:er)?s?|line drivers?", _GATES + "|Logic|Amplifier|Analog(?= ;)|Buffer|Interface|Timer|Comparator|Isolator|Oscillator|Memory|Audio|Video"),
     ("shift register", r"shift[ -]reg(?:ister)?s?|ic sr", _GATES), ("flip-flop", r"flip-?flops?", _GATES),
     ("inverter", r"(?<!non-)(?<!non )(?:hex |schmitt )?inverters?|ic inv", _GATES),
     ("multiplexer", r"(?:de)?mux(?:es)?|(?:de)?multiplexers?|(?:analog(?:ue)?|bus|i2c|rf|usb|ic|[sd]p[sd]t) switch(?:es)?|[sd]p[sd]t \S+ switch", _GATES + "|Analog|Interface (?:Expansion|USB)|RF Switch|Video"),
-    ("level shifter", r"level[ -](?:shift|translat)\w*|voltage[ -](?:level )?translat\w*|xltr|pegelwandler|电平转换", _GATES + "|Logic|Isolator|Interface"),
+    ("level shifter", r"level[ -](?:shift|translat)\w*|voltage[ -](?:level )?translat\w*|xltr", _GATES + "|Logic|Isolator|Interface"),
     ("transceiver", r"transceivers?|txrx|trx", r"Interface|RF(?! Filter)|Logic LevelTranslator|MCU (?:Nordic|Espressif|Dialog|SiliconLabs|Texas SimpleLink|ST STM32W)"),
     ("RS-485", "rs-?4(?:85|22)", "Interface UART|Interface(?= ;)"), ("RS-232", "rs-?232", "Interface (?:UART|USB)"),
     ("CAN transceiver", r"can(?:[ -]?(?:bus|fd))?[ -](?:transceiver|trx)", "Interface CAN LIN"), ("CAN", r"can(?=[ -](?:bus|transceiver|controller|fd|2\.0))|fdcan", "Interface CAN LIN|MCU"),
@@ -48,42 +54,60 @@ KINDS = [(kind, _word(said), re.compile(rf"(?i)(?:{libraries})\b")) for kind, sa
     ("USB bridge", r"usb[ -](?:to[ -]|[fh]s )?(?:dual )?(?:uart|serial|rs-?232|ttl)\w*|uart bridge", _INSIDE + "|Interface USB"),
     ("USB-C controller", r"usb[ -]?(?:type[ -]?c|c|pd)(?: \w+)? contr\w*", _INSIDE + "|Interface USB|Battery Management|Power"),
     ("port expander", r"expanders?|xpndr", "Interface Expansion|Driver LED|Logic LevelTranslator"),
-    ("optocoupler", r"(?:opto|photo)-?(?:[ck]oupl\w+|kopplern?|isolators?)|isolators?|isoltr|光耦|оптопара", "Isolator|Relay SolidState"),
+    ("optocoupler", r"(?:opto|photo)-?(?:coupl\w+|isolators?)|isolators?|isoltr", "Isolator|Relay SolidState"),
     ("ADC", "adc|analog(?:ue)?[ -]to[ -]digital", _INSIDE + "|Analog|Audio|Sensor (?:Energy|Temperature)|Amplifier Difference"),
-    ("DAC", "dac|digital[ -]to[ -]analog(?:ue)?", _INSIDE + r"|Analog|Audio|Video"),
-    ("voltage reference", r"(?:voltage|shunt|precision) (?:\S+ )?references?|ic vref|vref (?:series|shunt|prec\w*)", "Reference"), ("potentiometer", r"potentiometers?|digi-?pot", "Potentiometer|Device"),
-    ("temperature sensor", r"temp(?:erature)?[ -](?:sensors?|probe)|thermometer|thermocouple", "Sensor (?:Temperature|Humidity|Pressure)|Analog ADC|MCU"),
+    ("DAC", "dac|digital[ -]to[ -]analog(?:ue)?", _INSIDE + r"|Analog|Audio|Video"), ("audio codec", r"(?:audio |stereo )?codecs?", "Audio"),
+    ("voltage reference", r"(?:voltage|shunt|precision) (?:\S+ )?references?|ic vref|vref (?:series|shunt|prec\w*)", "Reference"), ("potentiometer", r"potentiometers?|digi-?pot|trimmers?(?! cap)|trimpots?|rheostats?", "Potentiometer|Device"),
+    ("temperature sensor", r"temp(?:erature)?[ -](?:sensors?|probe)|thermometer|thermocouple", "Sensor(?: Temperature| Humidity| Pressure|(?= ;))|Analog ADC|MCU"),
     ("motion sensor", r"accel(?:erometer)?s?|gyro(?:scope)?s?|imu|magnetometers?", "Sensor (?:Motion|Magnetic)|MCU Module"),
     ("sensor", r"^sensors?|(?:environmental|pressure|humidity|gas|light|proximity|distance|magnetic|hall|air quality)[ -]sensors?" + _END + "|sensors?(?= *$)", "Sensor|MCU|Amplifier Current|Analog ADC|Driver Motor|Interface Optical"),
-    ("microphone", "microphones?|mic mems|mems mic", "Sensor Audio|Audio|Amplifier Audio"),
+    ("microphone", "microphones?(?! (?:pre-?)?amp)|mic mems|mems mic",
+      "Sensor Audio|Audio|Amplifier Audio"),
+    ("photodiode", r"photo-?(?:diodes?|transistors?|resistors?|cells?)(?! (?:\w+ )?(?:amp\w*|tia|receiver|front))|ldr", "Sensor (?:Optical|Proximity)|Isolator|Interface Optical|Device"),
     ("timer", r"(?:precision )?timers?(?! (?:capture|input|output|channel))|555", _INSIDE + "|Timer|Battery Management|Power Supervisor"),
     ("real-time clock", "rtc|real[ -]?time clock", _INSIDE + "|Timer RTC"), ("PLL", "pll|vco|clock multiplier|jitter attenuator", _INSIDE + "|Timer|RF|Audio|Analog|Interface"),
     ("oscillator", r"oscillators?|osc xo|tcxo|clock generators?", _INSIDE + "|Oscillator|Timer|Audio|RF"),
     ("motor driver", r"motor[ -](?:drivers?|drvr)|h-?bridge", "Driver"),
     ("battery charger", r"(?:battery|batt|li-?ion|lipo)(?: \w+)?[ -](?:charg\w*|chg|cntrl)|chargers?(?: ic)?" + _END, "Battery Management|Power Management"),
-    ("relay", r"relays?(?! (?:\S+ )?(?:driver|coil|control|contact|output))|继电器|реле", "Relay|Transistor Array|Driver"),
+    ("relay", r"relays?(?! (?:\S+ )?(?:driver|coil|control|contact|output))", "Relay|Transistor Array|Driver"),
     ("GNSS receiver", "gps|gnss", "RF(?! Filter)|MCU Module"),
     ("radio", r"lora\w*|(?:wi-?fi|bluetooth|ble|zigbee)(?: \w+)? (?:modules?|soc|mcu|chip|transceiver)|rf (?:module|amplifier|switch|transceiver)", "MCU|RF(?! Filter)"),
     ("filter", r"(?:rf|saw|emi|lc|(?:low|high|band)[ -]?pass) filters?", "Filter|RF|Power Protection|Audio|Analog"), ("transformer", "transformers?", "Transformer|Converter"),
     ("display", r"oled|lcd|displays?", "Display|Driver (?:LED|Display)|LED|MCU"), ("secure element", r"crypto \w*|secure element", "Security|MCU"),
-    ("connector", r"^(?:smd |smt )?conn|(?:connectors?|headers?|receptacles?|terminal[ -]blocks?|steckverbinder|stiftleiste|buchsenleiste|connecteur|conector|connettore|разъ[её]м|连接器|排针|排母)" + _END, "Connector|Interface Optical"),
+    ("connector", r"^(?:smd |smt )?conn|(?:connectors?|headers?|receptacles?|terminal[ -]blocks?)" + _END, "Connector|Interface Optical"),
     ("solder jumper", r"solder[ -]jumpers?|jumpers?" + _END, "Jumper|Connector"), ("test point", r"^test ?points?" + _END, "Connector"), ("buzzer", r"buzzers?(?= *(?:$|[,;(\d]))", "Device"),
-    ("capacitor", r"^(?:smd |smt )?cap|(?:ceramic|tantalum|electrolytic|film|polymer)[ -]cap(?:acitor)?s?|mlcc|kondensator(?:en)?|condensateur|condensador|condensatore|电容|конденсатор", "Device"),
-    ("resistor", r"^(?:smd |smt )?res|(?:chip|film|current sense|shunt)[ -]resistors?|widerst[aä]nde?|résistance|resistencia|resistenza|电阻|резистор", "Device"),
-    ("inductor", r"^(?:smd |smt )?fixed ind|power inductors?|induktivität|spule|induttore|电感|дроссель", "Device"),
-    ("crystal", r"^(?:smd |smt )?(?:crystal|xtal)(?! osc)|quarz|晶振|кварц", "Device|Oscillator"), ("bead", r"^(?:smd |smt )?ferrite bead", "Device"),
+    ("capacitor", r"^(?:smd |smt )?cap(?:acitors?)?|(?:ceramic|tantalum|electrolytic|film|polymer|decoupling|bypass|bulk)[ -]cap(?:acitor)?s?|mlcc|capacitors?" + _NOUN, "Device"),
+    ("resistor", r"^(?:smd |smt )?res(?:istors?)?|(?:chip|film|current sense|shunt)[ -]resistors?|resistors?(?: (?:arrays?|networks?|packs?))?" + _NOUN, "Device"),
+    ("inductor", r"^(?:smd |smt )?(?:fixed ind|inductors?)|power inductors?|(?:inductors?|chokes?)" + _NOUN, "Device"),
+    ("crystal", r"^(?:smd |smt |quartz )?(?:crystal|xtal|quartz)(?! osc)|crystals?" + _NOUN, "Device|Oscillator"), ("bead", r"^(?:smd |smt )?ferrites?|ferrite beads?", "Device"),
+    ("varistor", r"varistors?|movs?(?= *(?:$|[,;(\d]))", "Device|Power Protection"), ("thermistor", r"thermistors?|ntc(?= *(?:$|[,;(\d]))", "Device|Sensor Temperature"),
     ("supervisor", r"supervisors?|(?:reset|voltage) (?:ic|monitor|detector|generator)s?", "Power|MCU|Battery Management|Timer|Sensor"),
-    ("current monitor", r"(?:curr(?:ent)?|power|energy)(?:[ -]and[ -]power)?[ -]monitors?|current[ -]sens\w+(?: amp\w*)?", "Sensor|Amplifier (?:Current|Difference)|Power|Battery Management"),
-    ("load switch", r"load[ -]switch(?:es)?|e-?fuses?|hot[ -]swap|high[ -]side (?:switch|fet)", r"Power|Interface USB|Regulator Current|Transistor"))]
-_GATE_KINDS = {"shift register", "flip-flop", "inverter", "multiplexer", "level shifter"}
+    ("current monitor", r"(?:curr(?:ent)?|power|energy)(?:(?:[ -]and[ -]|/)(?:power|voltage))?[ -]monitors?|current[ -]sens\w+(?: amp\w*)?", "Sensor (?:Current|Energy)|Amplifier (?:Current|Difference)|Power|Battery Management"),
+    ("load switch", r"load[ -]switch(?:es)?|(?:e-?|electronic )fuses?|hot[ -]swap|high[ -]side (?:switch|fet)", r"Power|Interface USB|Regulator Current|Transistor"))]
+# a kind that says no more than a family: a part's library is enough to vouch for it; and the kinds beside which it says nothing of its own
+_BROAD = {"diode": {"photodiode"}, "transistor": set(), "driver": set(), "regulator": {"linear regulator", "DC-DC converter", "charge pump"}, "amplifier": set(), "buffer": set(), "logic gate": set(),
+          "sensor": {"temperature sensor", "motion sensor", "current monitor"}, "transceiver": {kind for kind, *_ in KINDS} - {"transceiver"}}
+# (the kind a line says, the kind the part's text does): one part to many. Of 1,043 cells of real lists with a kind 70 stood on the library alone; these are the pairs with a kind of their own
+_CLOSE = {tuple(p.split(">")) for p in (
+    "load switch>TVS|load switch>gate driver|solder jumper>connector|supervisor>current monitor|supervisor>timer|timer>supervisor|DRAM>RAM|op amp>current monitor|crystal>oscillator|oscillator>PLL|PLL>oscillator|oscillator>timer|"
+    "oscillator>real-time clock|DC-DC converter>charge pump|DC-DC converter>battery charger|DC-DC converter>transformer|fuse>load switch|photodiode>optocoupler|triac>optocoupler|relay>optocoupler|LED>display|"
+    "display>LED|TVS>filter|filter>TVS|gate driver>motor driver|gate driver>optocoupler|battery charger>load switch|ADC>audio codec|DAC>audio codec|audio codec>DAC|audio codec>ADC|RS-485>RS-232|RS-232>RS-485|"
+    "CAN>CAN transceiver|Ethernet>transformer|USB bridge>RS-232").split("|")}
+# what no use turns into another part: a transistor may be there to switch or to shift levels, a 'gate resistor' is none
+_THINGS = {"resistor", "capacitor", "inductor", "bead", "crystal", "fuse", "connector", "varistor", "thermistor", "potentiometer", "shift register"}
 # what a list says a part is there for, in the libraries whose parts are used so: 'K1 relay driver' is a transistor, 'Hall sensor ESD clamp' a diode
 _USES = [(re.compile(library), _word(words)) for library, words in (
     ("Diode|Power Protection", r"clamp\w*|protect\w*|\w*schutz|esd|surge|fly-?back|free-?wheel\w*|reverse|polarity|verpol\w*|block\w*|or-?ing|boot(?:strap)?|rectif\w*|snubber|transient|"
                                r"suppress\w*|steering|catch|back-?feed"),
-    ("Transistor", r"switch\w*|driv\w+|pass|gate|level|shift\w*|inver\w+|(?:low|high)[ -]side|reverse|polarity|cut-?off|disconnect|pull-?(?:up|down)|discharge|\w*wandler|inrush|soft-?start|array"),
-    ("Amplifier|Comparator", r"buffer|filter|follower|gain|stage|integrator|summing|adder|preamp\w*"),
-    ("Sensor Current|Sensor Energy|Amplifier Current", r"current|monitor|shunt|sens\w+"), ("Battery", r"protect\w*|charg\w*|cell|battery|li-?(?:ion|po)|lithium"),
-    ("74|Logic|4xxx", r"buffer|driver|inver\w+|gate"))]
+    ("Transistor", r"switch\w*|driv\w+|pass|gate|level|shift\w*|inver\w+|(?:low|high)[ -]side|reverse|polarity|cut-?off|disconnect|pull-?(?:up|down)|discharge|inrush|soft-?start|array|"
+                   r"current[ -]sens\w*|sync\w* rectif\w*|or-?ing"),
+    ("Amplifier|Comparator", r"buffer|filter|follower|gain|stage|integrator|summing|adder|preamp\w*|current[ -]sens\w*|(?:voltage|battery|supply) monitor\w*|detect\w*|level[ -]shift\w*"),
+    ("Sensor Current|Sensor Energy|Amplifier Current", r"current|monitor|shunt|sens(?:e|ing)"), ("Battery", r"protect\w*|charg\w*|cell|battery|li-?(?:ion|po)|lithium"),
+    ("Reference", r"feedback|error[ -]amp\w*|constant[ -]current|cut-?off|(?:over|under)-?voltage|voltage monitor\w*|clamp\w*"),
+    (_GATES, r"buffer|driver|inver\w+|gate|level[ -]\w+|expand\w*"))]
+# a noun behind the kind that is no kind: what the part works with ('FPGA core supply', 'LCD backpack', 'RS485 enable'). A regulator makes a supply ('LDO power supply')
+_WITH_IT = re.compile(r"(?i)(?:[ -][\w-]+)?[ -](?:(?P<supply>supply|supplies|rails?|power|pwr)|enable|select|config\w*|boot|strap\w*|reset|auto-?reset|backpack|adapter|shield|flasher|blinker|dimmer|backlight|string|bypass|"
+                      r"isolation|termination|node|storage|replacement|programming|control)" + _NOUN)
 # what stands behind one of these is what the part works with, not what it is ('CAN transceiver for the RS485 board')
 _WORKS_WITH = re.compile(r"(?i)(?<![\w-])(?:for|(?<!usb )(?<!analog )(?<!digital )(?<!dc )to(?! ?\d)|from|of|with|and(?! gate)|or(?! gate)|at|(?:drive|feed|power)s|supplies|via|on|near|by)(?![\w-])[^,;]*"
                          r"|\bw/[^,;]*|\([^()]*\)|\[[^]]*\]")
@@ -95,8 +119,8 @@ _URL = re.compile(r"(?i)https?://\S+|\bwww\.\S+")
 
 
 def plain(text):
-    """A text with one kind of dash, single spaces, no underscore and no link."""
-    return re.sub(r"\s+", " ", _URL.sub(" ", str(text or "")).translate(_PLAIN))
+    """A text in English (part_words) with one kind of dash, single spaces, no underscore and no link."""
+    return re.sub(r"\s+", " ", english(_URL.sub(" ", str(text or "")).translate(_PLAIN)))
 
 
 def before_use(line):
@@ -107,15 +131,21 @@ def before_use(line):
 def other_kind(line, facts):
     """The kind of part `line` names when `facts`, a part's own text (its KiCad library first), are those of another kind: 'op amp' beside a CAN
     transceiver; '' otherwise. A line that also names a kind the part is, or a use it has, is right; facts that name no kind contradict none.
-    A logic library holds every kind of gate: there the part's own text says which."""
+    What the text says goes before what the library holds: a 'D flip-flop' stands beside the AND gates, a 'temperature sensor' beside a current monitor."""
     facts, line = plain(facts), _MAKER_DIODES.sub(" ", plain(line))
-    said = [kind for kind, says, _ in KINDS if says.search(before_use(line))]
-    said = [k for k in said if k != "transceiver"] or said                                  # (an RS485 transceiver is no CAN transceiver)
-    if not said or any(library.match(facts) and words.search(line) for library, words in _USES):
+    text, said = before_use(line), []
+    for kind, says, _ in KINDS:
+        behind = [_WITH_IT.match(text, m.end()) for m in says.finditer(text)]
+        if any(not m or m["supply"] and kind in ("regulator", *_BROAD["regulator"]) for m in behind):
+            said.append(kind)
+    vague = {k for k in said if _BROAD.get(k, set()) & set(said)}                     # ('sensor' in 'temperature sensor')
+    said = [k for k in said if k not in vague]
+    if not said or not _THINGS & set(said) and any(library.match(facts) and words.search(line) for library, words in _USES):
         return ""
     own = {kind for kind, says, _ in KINDS if says.search(facts)}
-    known = own | {kind for kind, _, libraries in KINDS if libraries.match(facts) and not (kind in _GATE_KINDS and own & _GATE_KINDS)}
-    named = {*said, *(kind for kind, says, _ in KINDS if says.search(line) and kind != "transceiver")}
+    alone = not own - (_BROAD.keys() - {"logic gate"}) or re.match(rf"{_INSIDE}|Device", facts)
+    known = own | {kind for kind, _, libraries in KINDS if libraries.match(facts) and (alone or kind in _BROAD or any((kind, k) in _CLOSE for k in own))}
+    named = {*said, *(kind for kind, says, _ in KINDS if says.search(line) and kind != "transceiver" and kind not in vague)}
     return said[0] if known and not known & named else ""
 
 
@@ -124,18 +154,22 @@ ONE_OF = tuple(tuple((w, _word(rx)) for w, rx in group) for group in (
     [(f"{c}-channel", rf"{c}(?: ?(?:[/+&,]|and) ?\d?[NP])?[- ]?(?:ch(?:an(?:n?els?)?)?|mos(?:fets?)?|fets?)(?! (?:gate|driver))|"     # 'N/P-CH'
                       rf"mos(?:fets?)?[-_ ]{c}") for c in "NP"],                                                        # 'MOSFET-P'
     [("NPN", "NPN"), ("PNP", "PNP")],
-    [("bipolar", "NPN|PNP|BJT"), ("field-effect", r"[NP]?[- ]?mos(?:fets?)?|[NP][- ]?ch(?:an(?:n?els?)?)?|j?fets?")],
+    [("bipolar", "NPN|PNP|BJT|darlingtons?"), ("MOSFET", r"[NP]?[- ]?(?:hexfet|mos(?:fets?)?)(?! (?:gate |half-?bridge )?(?:driver|drvr|pre-?driver|control))"), ("JFET", r"[NP]?[- ]?j-?fets?(?![ -]?(?:input|op))"),
+     ("IGBT", r"igbts?(?! (?:gate )?(?:driver|drvr))"), ("triac", r"triacs?(?! (?:driver|output))"), ("thyristor", r"thyristors?|scrs?")],
+    [("bipolar", "NPN|PNP|BJT|darlingtons?"), ("field-effect", r"[NP]?[- ]?mos(?:fets?)?|[NP][- ]?ch(?:an(?:n?els?)?)?|j?fets?")],
     [("unidirectional", r"uni-?dir(?:ectional)?"), ("bidirectional", r"bi-?dir(?:ectional)?")],
     [(f"common {w}", rf"common[- ]?{w}s?") for w in ("anode", "cathode")],
     [(f"normally {w}", rf"normally[- ]?{w}") for w in ("open", "closed")],
     [("adjustable", r"adj(?:ustable)?|variable"), ("fixed", "fixed")],
     [("negative", r"neg(?:ative)?(?![ -](?:and|nand|or|nor|logic))"), ("positive", r"pos(?:itive)?")],
     [("step-down", r"buck|step-?down"), ("step-up", r"boost|step-?up")],
-    [("NAND gate", r"nand\d*"), ("AND gate", r"and\d+|and(?= gates?)|(?<=gate )and"), ("NOR gate", r"nor\d*"), ("OR gate", r"or\d+|or(?= gates?)|(?<=gate )or"), ("XOR gate", r"x-?or\d*|exclusive[ -]or")],
+    [("NAND gate", r"nand\d*"), ("AND gate", r"and\d+|and(?= gates?)|(?<=gate )and"), ("NOR gate", r"nor\d*"), ("OR gate", r"or\d+|or(?= gates?)|(?<=gate )or"), ("XOR gate", r"x-?or\d*|exclusive[ -]or"),
+     ("three-state buffer", r"(?:tri|3|three)[- ]?state"), ("inverter", r"(?<!non-)(?<!non )inverters?")],
     [("USB hub", r"hubs?"), ("USB bridge", r"(?:to|usb) (?:serial|uart)\w*|uart bridge")]))
+_MINUS = re.compile(r"(?i)(?<![\w.)])(?<!\dv )-\d+(?:[.,]\d+)? ?v(?! ?(?:to|~|\.\.|\+|-))(?![a-z])")                   # '-3.3V LDO', not '3-5V' nor '-5V to 5V'
 # the kinds of diode, the more telling first: a 'Schottky barrier rectifier' is a Schottky, a 'Zener TVS' clamps
-_DIODES = (("Schottky", _word("schottky")), ("TVS", _word(r"tvs|transils?|transient(?: voltage)? suppress\w*|esd (?:protect\w*|suppress\w*|arrays?|diodes?)")), ("Zener", _word(r"zeners?")),
-           ("LED", _word(r"leds?|light[ -]emitting")), ("switching diode", _word(r"(?:switching|signal|rectifier|rectifying|recovery|standard|general purpose) (?:rectifier )?diodes?|rectifiers?")))
+_DIODES = (("Schottky", _word("schottky")), ("TVS", _word(r"tvs|transils?|transient(?:[ -]voltage)?[ -]suppress\w*|esd (?:protect\w*|suppress\w*|arrays?|diodes?)")), ("Zener", _word(r"zeners?")),
+           ("LED", next(says for kind, says, _ in KINDS if kind == "LED")), ("switching diode", _word(r"(?:switching|signal|rectifier|rectifying|recovery|standard|general purpose) (?:rectifier )?diodes?|rectifiers?")))
 
 
 def diode_kind(text):
@@ -149,6 +183,8 @@ def apart(said, known, groups=ONE_OF):
     """(word, word): what a line says and what a text that knows the part says, when both cannot be true ('NPN' / 'PNP', 'Zener' / 'Schottky');
     else None. A text that names both of a pair settles nothing, a Zener diode is also what a TVS is called, and any diode a rectifier."""
     said, known = before_use(said), plain(known)
+    if groups is ONE_OF and _MINUS.search(said) and re.search(r"(?i)\bpositive\b", known) and not re.search(r"(?i)\bnegative\b", known):
+        return "a negative voltage", "a positive one"
     for group in groups:
         a, b = ([w for w, rx in group if rx.search(t)] for t in (said, known))
         if len(a) == len(b) == 1 and a != b:
@@ -164,7 +200,7 @@ def asks_more(line, facts):
     from .mpn_decode import _AMPS_ASKED, _VOLTS_ASKED
     said, known = before_use(line), plain(facts)
     own = {kind for kind, says, _ in KINDS if says.search(known)}
-    for kinds, figure, small, unit in (({"MOSFET", "transistor", "diode"}, _VOLTS_ASKED, 1e3, "V"), ({"LDO", "regulator", "DC-DC converter"}, _AMPS_ASKED, 1e-3, "A")):
+    for kinds, figure, small, unit in (({"MOSFET", "transistor", "diode"}, _VOLTS_ASKED, 1e3, "V"), ({"regulator", *_BROAD["regulator"]}, _AMPS_ASKED, 1e-3, "A")):
         if not own or not own <= kinds or diode_kind(known) in ("Zener", "TVS"):
             continue
         asked, has = ([float(n.replace(",", ".")) * (small if prefix else 1) for n, prefix in figure.findall(re.sub(r"(?<!\w)-(?=\d)", "", text))] for text in (said, known))
@@ -193,10 +229,28 @@ _SHOWS = [(kind, re.compile(rf"(?i)^(?:{short})(?![a-z\d])|(?<![a-z])(?:{word})(
     ("a ferrite bead", "fb", "ferrite[ _]?bead"))]
 
 
+# the letters such a part's designator has, and the KiCad library its general symbol would be in
+_KIND_OF = {"a resistor": ("R", ""), "a capacitor": ("C", ""), "an inductor": ("L", ""), "an LED": ("LED", "LED"), "a diode": ("D", "Diode"), "a transistor": ("Q", "Transistor_BJT"),
+            "a crystal": ("Y", "Oscillator"), "a ferrite bead": ("FB", "")}
+
+
+def shows(symbol):
+    """The kind of part the name of a general schematic symbol shows: 'a capacitor' for C_Polarized; '' for none."""
+    return next((kind for kind, rx in _SHOWS if rx.search(str(symbol or "").split(":")[-1])), "")
+
+
+def generic_library(source):
+    """The KiCad library a diode, LED, transistor or crystal built with a general symbol (standard:D_TVS, kicad:Device:LED) would be in; '' for any other."""
+    return _KIND_OF.get(shows(source), ("", ""))[1] if re.match(r"standard:|kicad:Device:", str(source or "")) else ""
+
+
 def drawn_apart(name, built):
-    """(what a schematic symbol's name shows, what the symbol built shows) when they are two kinds of part: ('a capacitor', 'a resistor') for C and R_US;
-    None for one kind, a name that shows none, an LED drawn as a plain diode, a ferrite bead drawn as an inductor or a resistor."""
-    a, b = (next((kind for kind, rx in _SHOWS if rx.search(str(n or ""))), "") for n in (name, built))
+    """(what a schematic symbol's name shows, what the symbol built (its source) shows) when they are two kinds of part: ('a capacitor', 'a resistor')
+    for C and R_US, ('a resistor', 'a part of KiCad's library Transistor_FET') for R and BSS138; None for one kind, a name that shows none, an LED
+    drawn as a plain diode, a ferrite bead drawn as an inductor or a resistor."""
+    a, b, library = shows(name), shows(built), re.match(r"kicad:(?!Device:)([^:]+):", str(built or ""))
+    if a and not b and library and not next(known for letters, _, known in _LETTERS if re.fullmatch(letters, _KIND_OF[a][0])).match(library[1]):
+        return a, f"a part of KiCad's library {library[1]}"
     like = (a, b) == ("a diode", "an LED") and not re.search("(?i)zener|schottky|tvs", name) or "a ferrite bead" in (a, b) and {a, b} & {"an inductor", "a resistor"}
     return (a, b) if a and b and a != b and not like else None
 
@@ -239,11 +293,13 @@ def other_letters(designators, libraries, several=False):
 
 # --------------------------------------------------------------------------------------------- a remark that says what the part is
 _SAY = r"use|using|used|fit(?:ted)?|mount(?:ed)?|take|order|buy|get|need(?:s|ed)?|populated?|install(?:ed)?|assembled?|replaced?|chang(?:e|ed)|swap(?:ped)?|switch(?:ed)?|now|new|must be|should be|shall be|is|was|" \
-       r"correct(?:ed)?|instead|actually|really|only|part|type|version|variant|ver|model|package|pkg|case|the|a|an|it|this|by|with|to|as|in|please|pls|" \
-       r"verwende[nt]?|nehmen|einsetzen|ersetzen|ersetzt|durch|ist|jetzt|bestücken|typ|ausführung|variante|gehäuse|utiliser|remplacer|remplacé|par|monter|boîtier|modèle|usar|reemplazar|sustituir|por|usare|sostituire|con|" \
+       r"correct(?:ed)?|wrong|incorrect|mistaken?|instead|actually|really|only|part|type|version|variant|ver|model|package|pkg|case|the|a|an|it|this|by|with|to|as|in|please|pls|" \
+       r"falsch\w*|verwende[nt]?|nehmen|einsetzen|ersetzen|ersetzt|durch|ist|jetzt|bestücken|typ|ausführung|variante|gehäuse|utiliser|remplacer|remplacé|par|monter|boîtier|modèle|usar|reemplazar|sustituir|por|usare|sostituire|con|" \
+       r"неправильн\w*|неверн\w*|нужн\w*|错误?|需要?|应为|" \
        r"使用|改用|换成|替换为|替换|改为|用|版本|型号|封装|版"
 # words of which only one of a pair can be true, and which no list writes for what a part is there for ('LED' and 'ESD' it does)
 _ONLY = r"[np][- ]?ch(?:an(?:nel)?)?(?:[- ]mos(?:fet)?)?|[np][- ]?mos(?:fet)?|mosfet[- ][np]|npn|pnp|zener(?: diode)?|schottky(?: diode)?|tvs(?: diode)?|(?:dual )?common[- ](?:anode|cathode)|adj(?:ustable)?|fixed|" \
+        r"(?:single|dual|triple|quad|hex|octal)(?= *(?:$|[,;.!]|version|type|part))|(?:n?and|x?n?or) gates?|nand|nor|xor|" \
         r"uni-?directional|bi-?directional|\d+(?:[.,]\d+)? ?v(?= (?:version|variante?|type|typ|model|fixed|output|ausführung)|版)|(?<=output )\d+(?:[.,]\d+)? ?v|gemeinsame (?:anode|kathode)|(?:anode|cathode) commune"
 _STATES = re.compile(rf"(?i)(?<![\w-])(?:{_SAY}|output)(?![\w-])|(?<![\w-])(?P<kind>{_ONLY})(?![\w-])|\s+|[()\"'*]+|(?<!\S)[-→=>:.!]+|[-→=>:.!]+(?!\S)")
 # a package's name, known to the tables or not ('SOT-666')
@@ -265,24 +321,39 @@ def asks_for(text):
     return ""
 
 
-def statement(text):
+# a figure of a part: volts, a capacitance, ohms, an inductance ('must be 50V', 'use 1uF'). It stands, as does a chip's size, in many a column
+# ('Stock: 5.2K', 'Case Code (Metric): 0603' of an 0201), so it is a remark on the part only under a title for remarks or after a word that tells to
+_FIGURE = re.compile(r"(?i)[-+]?\d+(?:[.,]\d+)?(?:k?v(?:dc)?|[munpµμ]f|[unpµμm]h|[kmg]?(?:ohms?|[ωΩ])|k|[kr]\d+)|\d+v\d+")
+
+
+_REMARK_TITLE = re.compile(r"(?i)(?<![a-z])(?:notes?|remarks?|comments?|hints?|bemerkung\w*|anmerkung\w*|hinweise?|kommentar\w*|remarques?|commentaires?|notas?|observa\w+|comentarios?|osservazion[ei]|"
+                           r"примечани\w+|комментари\w+|备注|注释|备考)(?![a-z])")
+
+
+_TOLD = re.compile(r"(?i)(?<![\w-])(?:use|(?:must|should|shall) be|need(?:s|ed)?|chang(?:e|ed)|replaced?|swap(?:ped)?|instead|fit|mount|take|order|buy|correct(?:ed)?|wrong|incorrect|now|actually|really)(?![\w-])")
+
+
+def statement(text, title=""):
     """What a remark says of the part when it says nothing else: (its words, the part number it names or '') for 'P-channel', '5V version',
-    'TSSOP-16', 'BAT54C'; None for any other ('A 2N7002 works only with JP4 fitted')."""
+    'must be 50V', 'TSSOP-16', 'BAT54C'; None for any other ('A 2N7002 works only with JP4 fitted'). title: its column's."""
     from . import stdparts as SP
     from .mpn_decode import _part_code
-    said, left, codes, known, at = plain(text).strip(), [], [], False, 0
+    said, left, codes, figures, known, at = plain(text).strip(), [], [], [], False, 0
     if not said or len(said) > 60:
         return None
     for m in _STATES.finditer(said):
         left.append(said[at:m.start()])
         at, known = m.end(), known or bool(m["kind"])
-    for piece in re.split(r"[\s,;/]+", " ".join([*left, said[at:]])):
-        if piece and (_CASE.fullmatch(piece) or SP.chip_size(piece) or any(SP.named_package(piece)) or any(SP.ic_package(piece, defaults=False))):
+    for piece in re.split(r"[\s,;/]+", re.sub(r"(?<=\d) (?=(?:k?v|[munpµ]?[fh]|[kmg]?(?:ohms?|Ω))(?![\w-]))", "", " ".join([*left, said[at:]]), flags=re.I)):
+        if _FIGURE.fullmatch(piece) or piece and SP.chip_size(piece):
+            figures.append(piece)
+        elif piece and (_CASE.fullmatch(piece) or any(SP.named_package(piece)) or any(SP.ic_package(piece, defaults=False))):
             known = True
         elif _part_code(piece):
             codes.append(piece)
         elif piece:
             return None
+    known = known or bool(figures and (_REMARK_TITLE.search(title) or _TOLD.search(said)))
     return (said, "".join(codes)) if len(codes) < 2 and (codes or known) else None
 
 
