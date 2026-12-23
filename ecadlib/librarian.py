@@ -9644,7 +9644,7 @@ def value_unchecked(item, st, ln):
         return None
     if description_values((st.get("found", {}).get("description") or ("",))[0], cat):     # value_clash compared it
         return None
-    fixed = cat != "Resistors" or MD._on_kind("R", ln.get("designator"))[1]               # (RV1: a potentiometer's number has other codes)
+    fixed = cat != "Resistors" or MD._may_be("R", ln.get("designator"))[1]                # (RV1: a potentiometer's number has other codes)
     if "one of the two is wrong" in str(ln.get("bom_hold") or ""):                          # ('Samsung CL10B104KB8NNNC': said already)
         return None
     if fixed and (clash := MD.code_clash(mpn, value, cat)):

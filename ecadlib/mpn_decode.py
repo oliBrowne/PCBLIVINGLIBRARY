@@ -669,6 +669,19 @@ def _on_kind(kind, designator):
     return toks, all(ours(t) for t in toks)
 
 
+# letters that only begin like a resistor's or a capacitor's: RN1 a network, RV1 / RT1 / RP1 a part whose number has other codes, CN1 a plug
+_NO_R_OR_C = re.compile(r"(?i)R(?:N|V|TH?|P|POT|LY?|Y|F|LED)|C(?:N|ONN?|R|B|T|MC?)")
+
+
+def _may_be(kind, designator):
+    """_on_kind for a line whose part number says the kind already: CIN1 and RSENSE1 are places for it too, so is a C? with no number
+    yet, and a word beside the designators says nothing ('C7 to C9')."""
+    toks, ours = _on_kind(kind, designator)
+    refs = [(t, re.match(r"[A-Za-z]+", t)[0]) for t in toks if re.match(r"[A-Za-z]+[\d_?*]", t)]
+    return toks, ours or bool(refs) and all(_on_kind(kind, t)[1] or c[0].upper() == KIND_PREFIX[kind][0] and not _NO_R_OR_C.fullmatch(c)
+                                            for t, c in refs)
+
+
 def bead_clash(line):
     """Why a line with a ferrite bead's part number (its series: stdparts.is_ferrite), a coil's, a fuse's or an LED's
     (stdparts.mpn_size) is not that part: every designator is a resistor's or a capacitor's (1 ohm on R1 with Littelfuse's
@@ -813,7 +826,7 @@ def no_such_chip(line):
     """Why a capacitor of more than its chip size is sold with is not that part ('100uF' on an 0402: 100 nF is far more likely
     meant, or an 0402 was put on KiCad's C_01005_0402Metric). The size is the footprint's, else the description's."""
     from . import stdparts as SP
-    value, land, (toks, ours) = str(line.get("value") or "").strip(), str(line.get("footprint") or ""), _on_kind("C", line.get("designator"))
+    value, land, (toks, ours) = str(line.get("value") or "").strip(), str(line.get("footprint") or ""), _may_be("C", line.get("designator"))
     reads = value_reads(value, "Capacitors") if toks and (ours or re.search(r"(?i)(?:^|:)C(?:AP)?_?0\d{3}", land)) else []     # (Cout4)
     size = SP.chip_size(land or str(line.get("description") or "")) if any(reads) else ""
     return (f"Value {value} reads as {min(reads) * 1e6:g}uF, which no {size} capacitor has: one of the two is wrong; fix the BOM line"
@@ -849,7 +862,7 @@ def order_code_clash(line, own=""):
             core = re.sub(r"(?i)(?:CT|TR|DKR|-\d)?-ND$", "", tok)                              # DigiKey's ending
             core = core if decode(core) else re.sub(r"^\d{2,3}-", "", core)                    # Mouser's 603-...
             d = decode(core)
-            if not d and not second and all(_on_kind("R", line.get("designator"))):
+            if not d and not second and all(_may_be("R", line.get("designator"))):
                 short, reads = _DK_SHORT.fullmatch(tok), value_reads(value, "Resistors")
                 ohms = float(short[1]) * {"K": 1e3, "M": 1e6}.get(short[2].upper(), 1) if short else 0
                 if short and reads and not any(abs(x - ohms) <= 0.01 * max(x, ohms) for x in reads):
@@ -858,7 +871,7 @@ def order_code_clash(line, own=""):
                 clash = code_clash(re.sub(r"^\d{2,3}-", "", tok), value, "Resistors") if re.match(r"\d{2,3}-[A-Z]", tok) and not tok.endswith("-ND") else ""
                 if clash:
                     return clash.replace("the part number", f"under {head!r}", 1)
-            if not d or not all(_on_kind(d["kind"], line.get("designator"))):
+            if not d or not all(_may_be(d["kind"], line.get("designator"))):
                 continue
             reads = value_reads(value, "Resistors" if d["kind"] == "R" else "Capacitors")
             size, says = SP.chip_size(land), []
@@ -900,13 +913,13 @@ def fill_lines(lines):
                 if other:
                     _hold(ln, other)
             continue
-        toks, ours = _on_kind(d["kind"], ln.get("designator"))
+        toks, ours = _may_be(d["kind"], ln.get("designator"))
         if not ours:                                  # a designator of another kind. '10k' at R1 with a capacitor's number,
             text, value = value_text(d), str(ln.get("value") or "").strip()     # RED at D1 with a resistor's: the part built
             what = {"R": "resistor", "C": "capacitor", "CP": "capacitor"}[d["kind"]]      # is the designator's, the number another's
-            agrees = any(_near(x, d["value"]) for x in value_reads(value, what.capitalize() + "s") or ())
-            if d["value"] and RC._filled(value) and not agrees and all(
-                    _PART_PLACE.match(t) and not _on_kind(d["kind"], t)[1] for t in toks):
+            reads = value_reads(value, what.capitalize() + "s") or ()                     # (10uF at J5; the 2 of a jumper is a count)
+            if d["value"] and RC._filled(value) and not any(_near(x, d["value"]) for x in reads) and (reads and not value.isdigit() or all(
+                    _PART_PLACE.match(t) and not _on_kind(d["kind"], t)[1] for t in toks)):
                 _hold(ln, f"{toks[0]} with Value {value}, but the part number {mpn} is a {text} {what} by its {d['series']} "
                           "code: check which part the line is, then fix the BOM line")
             continue                                  # (a 0 ohm link in place of L1 or D1 is nobody's slip)

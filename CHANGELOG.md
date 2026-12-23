@@ -103,7 +103,9 @@ a minor release may change command-line options and file formats.
 - **A line of the parts list is checked against its part number, field by field.** Value, chip size, voltage, tolerance and
   dielectric are read from the maker's own order code and from the part search, and a part that is worse than its line (a
   6.3 V capacitor for "50V") or is another part is held with both sides named. So is a line whose words say the opposite of
-  its part ("N-channel" on a P-channel MOSFET, "Zener 3V3" on a 5.1 V one, "common anode" on a common cathode pair).
+  its part ("N-channel" on a P-channel MOSFET, "Zener 3V3" on a 5.1 V one, "common anode" on a common cathode pair). The
+  designator's name makes no difference (CIN1, RSENSE1, "C7 to C9"): before, such a line was neither compared nor filled in
+  from its part number.
 - The LCSC number of a line is looked up on every line. One that is another part holds the line and is named; nothing of
   that other part's listing is used.
 - A value that cannot be read for certain holds its line: several values in one cell, one designator on two lines with
