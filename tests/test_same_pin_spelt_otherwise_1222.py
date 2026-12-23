@@ -77,3 +77,23 @@ def test_a_lead_with_the_tabs_number_in_another_spelling_keeps_the_tab_held():
     for row in ("P5 VOUT", "05 VOUT", "5 mm Body width", "Rev 05 December", "105 KS", "5 Pin configuration",
                 "5 May 2013 Product data sheet", "5 Test circuit", "5 Thermal characteristics"):       # the tab itself, or no pin's number
         assert PT.check({2: page, 3: row + "\n"}, pins, pin_count=5)["status"] == "agreed", row
+
+
+def test_a_name_that_holds_the_other_rail_anywhere_keeps_them_apart():
+    """Stress test of #491: VS+ is not the drawing's V+ when the drawing has a VS+ of its own, however it is written."""
+    base = ["C1+", "C1-", "T1IN", "GND", "VCC"]
+    same = lambda more: P.same_pin("other", "2", "VS+", "V+", (base + ["VS+", "V-"], base + ["V+", "V-", *more]))
+    assert same([]) and same(["VSS", "VSPI", "-VS"])
+    for x in ("VS+", "Vs+", "VS+_OUT", "VS+-SENSE", "EN[VS+]", "EN, VS+", "VS+1", "VSP", "VS(+)", "+VS", "OUT(VS+)"):
+        assert not same([x]), x
+    assert not same(["V+1"]) and not same(["+V"])
+
+
+def test_a_d2pak_is_a_to_263_under_another_name():
+    """STP55NF06L (TO-220): 'D2PAK and I2PAK pictures are other packages' is no doubt; on a TO-263 it is."""
+    note = "D2PAK and I2PAK pictures on page 1 are other packages."
+    for ours in ("TO-220", "TO-220AB", "TO-247-3", "SOIC-8"):
+        assert P.own_notes(note, ours, (ours,), 3) == "", ours
+    for ours in ("TO-263-3", "TO-263AB", "TO-262", "TO262-3", "D2PAK", "D2PAK (TO-263)", "TO"):
+        assert P.own_notes(note, ours, (ours, "TO-263-3"), 3) == note, ours
+    assert P.own_notes(note, "TO-220", ("TO-220-3", "I2PAK"), 3) == note
