@@ -435,12 +435,13 @@ def _spacing(row, ax, dims, width):
         if d["kind"] == "lead_row_length":
             off = max(lo - span, span - hi, 0) / 2
         else:
-            v = d.get("value") or min(max(step, lo), hi)
+            near = lambda x: d.get("value") or min(max(x, lo), hi)     # (a range alone: the pitch in it nearest the pads')
+            v = near(step)
             if len(xs) > 2 and round(step / v) != 1:  # (only a left-out pin's step is a multiple)
                 tried.append((abs(step - v), d["kind"], lo, hi))
                 continue
-            if len(xs) == 2 and abs(step - 2 * v) < abs(step - v):
-                v *= 2                                # a SOT-23's pair, its pitch printed to the lead between them
+            if len(xs) == 2 and abs(step - 2 * near(step / 2)) < abs(step - v):
+                v = 2 * near(step / 2)                # a SOT-23's pair, its pitch printed to the lead between them
             at = [0.0]
             for a, b in zip(xs, xs[1:]):
                 at.append(at[-1] + max(1, round((b - a) / v)) * v)
@@ -452,9 +453,36 @@ def _spacing(row, ax, dims, width):
     return None if off <= max(room, .02) else f"the leads stand up to {off:.2f} mm beside their pads ({kind} {hi:g} mm printed)"
 
 
+TAB_SIDE = 1.2        # mm a tab's pad may be wider than the tab: KiCad's SOT-223 has 3.8 for 3.0, its DPAK 5.8 for 5.0 to 5.5
+
+
+def _tab(leads, ep, ax):
+    """(1 or -1: the side the tab is on, how far its pad reaches there) when all the leads stand in one row on one side
+    along ax and the big pad is the land's other end (SOT-223, DPAK, LFPAK56): the tab is a lead's end there, not a
+    thermal pad in the middle. Else None."""
+    side = {1 if p["c"][ax] > 0 else -1 for p in leads}
+    ends = [abs(p["c"][ax]) + p["s"][ax] / 2 for p in leads]
+    if len(leads) < 2 or len(side) != 1 or max(ends) - min(ends) > SAME or any(abs(p["c"][ax]) < p["s"][ax] / 2 for p in leads):
+        return None
+    far = -side.pop()
+    reach = far * ep["c"][ax] + ep["s"][ax] / 2
+    return (far, reach) if reach > .8 * max(ends) else None
+
+
+def _tab_width(dims, axis):
+    """-> (the leads' printed width, the tab's), each (least, most) or None, along the drawing axis the row runs: the tab's is
+    a size of its own (exposed_size), or the far wider one where both are called a lead's width."""
+    got = [_range([d], "lead_width", axis) for d in dims]
+    got = [g for g in got if g]
+    least = min((g[1] for g in got), default=0)
+    tab = [g for g in got if g[0] > 1.8 * least] + [g for d in dims for g in [_range([d], "exposed_size", axis)] if g]
+    lead = [g for g in got if g[0] <= 1.8 * least]
+    return (min(g[0] for g in lead), max(g[1] for g in lead)) if lead else None, max(tab, key=lambda g: g[1], default=None)
+
+
 def _leads(pads, dims, turned):
     """-> (how many pads a printed span reaches, what is wrong, what is open), the drawing as printed or turned."""
-    bad, open_, names = [], [], ("horizontal", "vertical")
+    bad, open_, names, tabbed = [], [], ("horizontal", "vertical"), False
     leads, eps = [p for p in pads if not p["ep"]], [p for p in pads if p["ep"]]
     if any(any(p["hole"]) for p in leads):
         return 0, [], ["leads that go through the board"]
@@ -467,14 +495,26 @@ def _leads(pads, dims, turned):
         foot = _range(dims, "lead_length", drawn(ax)) or any_foot
         if span is None:
             continue
+        tab = _tab(leads, eps[0], ax) if len(eps) == 1 else None
+        if tab:
+            far, reach = tab
+            width, wide = _tab_width(dims, drawn(1 - ax))
+            size = eps[0]["s"][1 - ax]
+            if not wide:
+                open_.append("the tab's width")
+            elif not size - TAB_SIDE <= wide[1] <= size + 2 * SIDE:
+                bad.append(f"the tab is up to {wide[1]:g} mm wide, its pad {size:.2f} mm")
+            tabbed, any_width = True, any_width or wide
         out = max(abs(p["c"][ax]) + p["s"][ax] / 2 for p in leads)
         row = [p for p in leads if abs(p["c"][ax]) + p["s"][ax] / 2 > out - .35 and abs(p["c"][ax]) > p["s"][ax] / 2 - .05]
-        if not row or not any(p["c"][ax] < 0 for p in row) or not any(p["c"][ax] > 0 for p in row):
+        if not tab and (not row or not any(p["c"][ax] < 0 for p in row) or not any(p["c"][ax] > 0 for p in row)):
             open_.append("two opposite rows of pads")
             continue
         seen |= {id(p) for p in row}
         for p in row:
             end, start = abs(p["c"][ax]) + p["s"][ax] / 2, abs(p["c"][ax]) - p["s"][ax] / 2
+            if tab:                                   # the part lies between the two ends, not about the box's middle
+                end, start = (end + reach) / 2, start + (reach - end) / 2
             if span[1] / 2 > end + TIP:
                 bad.append(f"the longest lead ends {span[1] / 2:.2f} mm from the middle, its pad {end:.2f} mm")
             if not foot and not start + TOE <= span[0] / 2 <= start + TOE + INWARD:
@@ -493,7 +533,8 @@ def _leads(pads, dims, turned):
             if width and width[1] > p["s"][1 - ax] + 2 * SIDE:
                 bad.append(f"a lead is up to {width[1]:g} mm wide, its pad {p['s'][1 - ax]:.2f} mm")
         if eps and foot:
-            reach = max(abs(p["c"][ax]) + p["s"][ax] / 2 for p in eps)
+            reach = max(abs(p["c"][ax]) + p["s"][ax] / 2 for p in eps) if not tab else \
+                eps[0]["s"][ax] / 2 - far * eps[0]["c"][ax] + (reach - out) / 2         # (towards the leads)
             if span[0] / 2 - foot[1] < reach + EP_CLEAR and span[1] / 2 - foot[0] < reach + EP_CLEAR:
                 bad.append(f"the thermal pad reaches {reach:.2f} mm from the middle, under the leads")
         by = {}
@@ -510,6 +551,8 @@ def _leads(pads, dims, turned):
     if not any_width:
         open_.append("the leads' width")
     ep = _range(dims, "exposed_size")
+    if tabbed:                                        # (its width is compared above; how long it is under the body, not: `verdict`)
+        return len(seen) + 1, list(dict.fromkeys(bad)), list(dict.fromkeys(open_)), True
     if eps and not ep:
         bad.append("the footprint has a thermal pad, the drawing none")
     if eps and ep:
@@ -518,7 +561,7 @@ def _leads(pads, dims, turned):
             bad.append(f"the thermal pad is {have[0]:.2f} x {have[1]:.2f} mm, the part's {ep[0]:g} to {ep[1]:g} mm")
     if ep and not eps:
         bad.append("the drawing has a thermal pad, the footprint none")
-    return len(seen), list(dict.fromkeys(bad)), list(dict.fromkeys(open_))
+    return len(seen), list(dict.fromkeys(bad)), list(dict.fromkeys(open_)), False
 
 
 def check_leads(pads, drawing):
@@ -534,8 +577,8 @@ def check_leads(pads, drawing):
         return {"status": "differs", "why": [f"the drawing shows {n} leads and pads, the footprint has {len(pads)}"]}
     got = [_leads(pads, drawing.get("dims") or [], t) for t in (False, True)]
     # the way round whose printed spans reach the most pads: the other one has nothing to say, which is not "no fault"
-    _, bad, open_ = min(got, key=lambda g: (bool(g[1] or g[2]), -g[0], len(g[1]), len(g[2])))
-    return {"status": "differs" if bad else "unproven" if open_ else "agrees", "why": bad or open_}
+    _, bad, open_, tab = min(got, key=lambda g: (bool(g[1] or g[2]), -g[0], len(g[1]), len(g[2])))
+    return {"status": "differs" if bad else "unproven" if open_ else "agrees", "why": bad or open_, "tab": tab}
 
 
 def _whole(found):
@@ -730,7 +773,7 @@ def verdict(pads, drawings, named=False):
         return dict(out, status="differs", why=land["why"] if land else [f"the maker's land has {counts[0]} pads, the footprint "
                                                                           f"{len(pads)}"], page=lp)
     if out["leads"] == "agrees":
-        return dict(out, status="leads", why=land["why"] if land else [], page=ep, own=own_leads)
+        return dict(out, status="leads", why=land["why"] if land else [], page=ep, own=own_leads and (named or not leads.get("tab")))   # (a tab's pad built from a read: its length was not compared)
     if out["leads"] == "differs":
         return dict(out, status="differs", why=leads["why"], page=ep)
     if land or leads:

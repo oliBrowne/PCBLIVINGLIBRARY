@@ -559,3 +559,64 @@ if __name__ == "__main__":
     import sys
     from tests import run_all
     sys.exit(run_all.main(["test_drawing_check_1222"]))
+
+
+def test_two_leads_on_a_side_and_a_pitch_printed_as_a_range():
+    """Richtek's SOT-23-5 prints e = 0.838 to 1.041 only: the side with two leads stands two pitches apart (RT9013-33GB)."""
+    pads = [pad(-1.14, y, 1.32, .6) for y in (-.95, 0, .95)] + [pad(1.14, y, 1.32, .6) for y in (-.95, .95)]
+    leads = lambda lo, hi: {"pads_drawn": 5, "unit": "mm", "for_part": "yes", "page": 11, "dims": [
+        dim("lead_span", "horizontal", None, 2.591, 2.997), dim("lead_pitch", "vertical", None, lo, hi),
+        dim("lead_width", "vertical", None, .356, .559), dim("lead_length", "horizontal", None, .3, .61)]}
+    assert status(pads, leads(.838, 1.041), DC.check_leads) == "agrees"
+    for lo, hi in ((.6, .7), (1.2, 1.35), (.45, .55), (1.85, 1.95)):
+        assert status(pads, leads(lo, hi), DC.check_leads) == "differs", (lo, hi)
+    pair = [pad(x, y, 1.32, .6) for x in (-1.14, 1.14) for y in (-.95, .95)]
+    assert status(pair, dict(leads(1.85, 1.95), pads_drawn=4), DC.check_leads) == "agrees"
+
+
+# KiCad's own lands, outlines as TI and Nexperia print them
+def tab_land(leads, cx, w, h, tab, tab_c):
+    return [pad(-cx, y, w, h, str(i + 1)) for i, y in enumerate(leads)] + [pad(tab_c, 0, *tab, "9", True)]
+
+
+SOT223 = tab_land((-2.3, 0, 2.3), 3.15, 2.0, 1.5, (2.0, 3.8), 3.15)
+LFPAK = tab_land((-1.905, -.635, .635, 1.905), 2.83, 1.15, .7, (4.62, 4.7), 1.1)
+
+
+def tab_drawing(n, span, pitch, width, foot, tab, wide="exposed_size"):
+    return {"pads_drawn": n, "unit": "mm", "for_part": "yes", "page": 22, "dims": [
+        dim("lead_span", "horizontal", None, *span), dim("lead_pitch", "vertical", pitch), dim("lead_width", "vertical", None, *width),
+        dim("lead_length", "horizontal", None, *foot)] + ([dim(wide, "vertical", None, *tab)] if tab else [])}
+
+
+SOT223_OUT = dict(n=4, span=(6.7, 7.3), pitch=2.3, width=(.66, .84), foot=(.75, 1.1), tab=(2.9, 3.1))
+LFPAK_OUT = dict(n=5, span=(5.8, 6.2), pitch=1.27, width=(.35, .5), foot=(.4, .85), tab=(3.62, 4.41))
+
+
+def test_a_tab_opposite_one_row_of_leads():
+    """SOT-223 and LFPAK56 (TLV1117LV33DCYR, BUK9Y4R4-40E): the big pad is a lead's end on its side, not a pad in the middle."""
+    for land, out in ((SOT223, SOT223_OUT), (LFPAK, LFPAK_OUT)):
+        for pads in (land, turned(land)):
+            assert status(pads, tab_drawing(**out), DC.check_leads) == "agrees", out
+            assert status(pads, tab_drawing(wide="lead_width", **out), DC.check_leads) == "agrees", out
+        assert status(land, tab_drawing(**dict(out, tab=None)), DC.check_leads) != "agrees"      # the tab's width is not printed
+        lo, hi = out["span"]
+        for wrong in (dict(span=(lo + 2.2, hi + 2.2)), dict(span=(lo - 2.2, hi - 2.2)), dict(pitch=out["pitch"] * .8),
+                      dict(pitch=out["pitch"] * 1.2), dict(tab=(out["tab"][0] + 2, out["tab"][1] + 2)), dict(tab=(.9, 1.1)),
+                      dict(width=(1.9, 2.1)), dict(n=out["n"] - 1), dict(n=out["n"] + 1)):
+            assert status(land, tab_drawing(**dict(out, **wrong)), DC.check_leads) == "differs", (out["n"], wrong)
+
+
+def test_a_tab_drawn_too_near_the_leads_or_two_rows_and_no_tab():
+    near = LFPAK[:-1] + [pad(.25, 0, 6.32, 4.7, "9", True)]                      # it runs under the leads' feet
+    assert status(near, tab_drawing(**LFPAK_OUT), DC.check_leads) == "differs"
+    middle = SOT223[:-1] + [pad(0, 0, 2.0, 3.8, "9", True)]                      # a pad in the middle and no lead on the far side
+    assert status(middle, tab_drawing(**SOT223_OUT), DC.check_leads) != "agrees"
+    assert status(soic(), tab_drawing(**dict(SOT223_OUT, n=8)), DC.check_leads) != "agrees"
+
+
+def test_a_tabs_length_is_not_compared_so_it_proves_no_read():
+    seen_ = {"status": "read", "lands": [], "outlines": [tab_drawing(**SOT223_OUT)]}
+    assert DC.verdict(SOT223, seen_, named=True)["own"] is True
+    v = DC.verdict(SOT223, seen_)
+    assert (v["status"], v["own"]) == ("leads", False)

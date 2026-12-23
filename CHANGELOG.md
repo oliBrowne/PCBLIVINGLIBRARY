@@ -94,6 +94,9 @@ a minor release may change command-line options and file formats.
     another pad, and pads a read listed one by one also wait when the drawing prints too few numbers to check them.
   - Footprints from the built-in table of standard packages (SOT-23, SOIC-8, SMA) are compared too, by the rule for KiCad
     footprints.
+  - Two false alarms are gone from that comparison: a SOT-23-5 whose pitch the maker prints only as a range, and
+    packages with a metal tab opposite one row of leads (SOT-223, DPAK, LFPAK56). For pads built from a read of the
+    datasheet the tab's length is not compared, so those still wait.
   - Not covered: chip sizes (0402, 0603), and leads that go through the board.
 
 ### Fixed
