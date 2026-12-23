@@ -163,11 +163,11 @@ second_release = "show"              # "show" (default) | "release"
 - Workspace `cross_checks(bom)` and MCP tool `cross_checks` list agreed / disagreed / unchecked parts of a librarian plan.
 
 **Pads against the maker's drawing.** Two reads can make the same mistake, and a KiCad footprint picked by its name
-was never compared with the datasheet. So before a part is released, one more look (`ecadlib.drawing_read`) gets pictures
-of the pages that draw the land and the package, the part number and the package name, and nothing about the pads that were
+(or one from the built-in table of standard packages) was never compared with the datasheet. So before a part is
+released, one more look (`ecadlib.drawing_read`) gets pictures of the pages that draw the land and the package, the part number and the package name, and nothing about the pads that were
 built. It copies each printed dimension with what it measures. `ecadlib.drawing_check` then compares them in code.
 
-| The drawing says | Pads built from a read | KiCad footprint picked by name |
+| The drawing says | Pads built from a read | KiCad or standard footprint picked by name |
 |---|---|---|
 | the pads are the maker's printed copper | released | released |
 | every lead lies on its pad, no land printed | released | released |
@@ -178,13 +178,13 @@ built. It copies each printed dimension with what it measures. `ecadlib.drawing_
 
 ```toml
 [datasheet]
-pad_drawing_check = "auto"  # "auto" (default) | "reads": KiCad's own footprints only when you ask | "off"
+pad_drawing_check = "auto"  # "auto" (default) | "reads": library footprints (KiCad's, standard packages) only when you ask | "off"
 ```
 
 - It is one more request for each part it applies to, with up to 5 page pictures. It is cached, and it counts against `max_cost_usd`. A part
-  that something else already holds is not asked about. KiCad's footprints come last, after every part has been read, and
+  that something else already holds is not asked about. Library footprints come last, after every part has been read, and
   use what the cap has left: past it they are released with the warning. A saved look counts without a key too.
-- With a key set, a part whose footprint comes from KiCad's library therefore costs a look as well. The page, Altium, KiCad
+- With a key set, a part whose footprint comes from KiCad's library or the standard packages therefore costs a look as well. The page, Altium, KiCad
   and `ecadlib datasheet estimate` name these looks and their price, and buy them only after your yes; until then the part is
   released with the warning. `ecadlib librarian` prints the price before the first look.
 - On the ecadlib page these looks have a box of their own beside the reads, and the price follows it, so you can buy only the
@@ -200,8 +200,7 @@ pad_drawing_check = "auto"  # "auto" (default) | "reads": KiCad's own footprints
   land is not taken as proof for the pads built here. The same goes for a built pad that is not plain itself, and for a
   printed radius too large for a rounded corner. A shape the look mistakes for a plain one is not noticed.
   A KiCad footprint picked by name is still released when every lead lies on its pad, whatever the shape of the maker's land.
-- It does not cover chip resistor and capacitor sizes, footprints from the built-in tables of standard packages, or leads
-  that go through the board.
+- It does not cover chip sizes such as 0402 or 0603 (resistors, capacitors, LEDs, fuses), or leads that go through the board.
 - The look also says in how many pieces of copper the thermal pad is drawn. A footprint whose thermal pad is in another number
   of pieces is held, KiCad's too: nine squares with bare board between them are not one solid pad. When the look cannot
   tell, pads built from a read wait. The size of the single squares is not compared.

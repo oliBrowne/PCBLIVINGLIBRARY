@@ -5,7 +5,7 @@ import json
 import pathlib
 import tempfile
 
-from ecadlib import datasheet as D, drawing_check as DC, drawing_read as DR, kicad_land_check as KL, librarian as L
+from ecadlib import datasheet as D, drawing_check as DC, drawing_read as DR, kicad_land_check as KL, librarian as L, messages as M
 from tests.fixtures_lite import lite
 
 QFN = "kicad:Package_DFN_QFN:QFN-28-1EP_5x5mm_P0.5mm_EP3.35x3.35mm"
@@ -34,7 +34,7 @@ SEEN = {"status": "read", "why": "", "lands": [], "outlines": []}
 
 
 def _looked(monkeypatch, verdict, st=None, drawings=SEEN):
-    monkeypatch.setattr(DC, "verdict", lambda pads, ds, named=False: verdict)
+    monkeypatch.setattr(DC, "verdict", lambda pads, ds, named=False, bare=0: verdict)
     run, st = _Run(drawings), st or _st()
     run.kicad_land_drawn(st, {"name": "CP2102N-A02-GQFN28", "parameters": []}, {}, {})
     return st, run
@@ -84,11 +84,29 @@ def test_a_check_that_breaks_or_waits_never_passes(monkeypatch):
 
 
 @lite
+def test_a_standard_package_from_the_built_in_table_is_judged_the_same_and_not_called_kicads(monkeypatch):
+    src = "standard:Package_TO_SOT_SMD:SOT-23"
+    for v, held in (({"status": "leads", "why": []}, False), ({"status": "none", "why": ["no drawing"]}, False),
+                    ({"status": "differs", "why": ["the drawing shows 4 pads, the footprint has 3"]}, True),
+                    ({"status": "waiting", "why": ["your assistant"]}, True), ({"status": "new word"}, True),
+                    ({"status": "unproven", "land": "differs", "off": 0.1, "why": ["x"]}, False),
+                    ({"status": "unproven", "land": "differs", "off": 0.5, "why": ["x"]}, True)):
+        st, _ = _looked(monkeypatch, v, _st(src))
+        assert bool(st["verify"]) is held, v
+        assert "KiCad's" not in st["land_check"]["why"] and "SOT-23" in st["land_check"]["why"], st["land_check"]
+        if held:
+            assert M.explain(st["verify"][0])["code"] in ("librarian.kicad_land_differs", "librarian.kicad_land_waits")
+
+
+@lite
 def test_which_footprints_are_asked_about(monkeypatch):
     ok = {"status": "leads", "why": []}
     for src, asked in ((QFN, 1), ("kicad:RF_Module:ESP32-S3-WROOM-1", 1), ("kicad:Capacitor_SMD:CP_Elec_6.3x5.9", 1),
                        ("kicad:Capacitor_SMD:C_0603_1608Metric", 0), ("kicad:TestPoint:TestPoint_Pad_D1.0mm", 0),
-                       ("datasheet:https://x/y.pdf", 1), ("standard:SOIC-8_3.9x4.9mm_P1.27mm", 0)):
+                       ("datasheet:https://x/y.pdf", 1), ("standard:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", 1),
+                       ("standard:Capacitor_Tantalum_SMD:CP_EIA-7343-31_Kemet-D", 1),
+                       ("standard:LED_SMD:LED_0603_1608Metric", 0), ("standard:Fuse:Fuse_1812_4532Metric", 0),
+                       ("local:mine:SOT-23", 0), ("easyeda:C1234", 0)):
         assert _looked(monkeypatch, ok, _st(src))[1].asked == asked, src
     held = _st(verify=["symbol: something else to settle"])
     assert _looked(monkeypatch, ok, held)[1].asked == 0 and len(held["verify"]) == 1   # no read bought for a held part

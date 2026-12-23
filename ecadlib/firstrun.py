@@ -129,8 +129,8 @@ def ask_setup(existing=None, given=None, inp=input, out=print, interactive=True,
                                              f"official API; review them before use [{'Y/n' if was else 'y/N'}]: "), default=was)
             was_off = (existing.get("ai") or {}).get("paid_reads") is False or not existing.get("ai") and RU.page_says_no_ai()
             ds_key = ds_key and not was_off
-            ds = _yes(inp(f"  Let a model read datasheets: for parts no library has, and to compare KiCad's "
-                          f"footprints with the maker's drawing? ({ds_need}) "
+            ds = _yes(inp(f"  Let a model read datasheets: for parts no library has, and to compare "
+                          f"footprints from KiCad's library or the standard packages with the maker's drawing? ({ds_need}) "
                           f"[{'Y/n' if ds_key else 'y/N'}]: "), default=ds_key)
             ans["paid_reads"] = ds if was_off or not ds else None    # a "no" is a setting of its own: datasheet stays in
             want = lambda s: online or s not in ("kicad", "easyeda") + (() if ds else ("datasheet",))   # the order, for

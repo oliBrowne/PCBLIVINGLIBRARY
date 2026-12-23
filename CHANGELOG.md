@@ -162,12 +162,23 @@ a minor release may change command-line options and file formats.
     ball grid the balls inside are settled by the letters and numbers round them, or by the labels along its sides.
   - Where a datasheet draws one package in several sizes (a 14-pin and a 20-pin SOIC), the look gets the pages of the
     size that is built.
+  - Footprints from the built-in table of standard packages (SOT-23, SOIC-8, SMA) are compared too, by the rule for KiCad
+    footprints.
+  - Two false alarms are gone from that comparison: a SOT-23-5 whose pitch the maker prints only as a range, and
+    packages with a metal tab opposite one row of leads (SOT-223, DPAK, LFPAK56). For pads built from a read of the
+    datasheet the tab's length is not compared, so those still wait.
+  - A pitch printed only as a range (0.55 to 0.75 mm) now has to contain the footprint's own pitch, so a smaller
+    package no longer passes on a larger one's pads (SC-70-5 on a SOT-23-5).
+  - A pad a little larger than a size the maker prints as a minimum no longer counts as wrong (0.3 mm, or 2 % of a large
+    size); it proves nothing either.
+  - A bare locating hole is no longer counted as a pad. Pads built from a read that has such holes wait, because where
+    the holes go is not compared.
   - Two rows of pads that stand shifted along each other are no longer proved by the leads alone: each row was only
     compared about its own middle. Where a row lacks a pin, only the maker's land drawing proves
     the pads: no printed number says which place is empty.
   - A thermal pad the maker draws in several pieces of copper is not one solid pad: a part whose footprint has another
     number of pieces is held, KiCad's footprints too. The nine squares of KiCad's own ESP32 modules count as one pad now.
-  - The looks at KiCad's own footprints can be left out: a box beside the price on the ecadlib page, `looks` over MCP, and
+  - The looks at library footprints can be left out: a box beside the price on the ecadlib page, `looks` over MCP, and
     `pad_drawing_check = "reads"` as the default for every run. Those parts stay ready with the note that nothing was compared.
   - When the AI service gives no answer, or the cost cap is used up, a KiCad part stays ready with its warning and the look
     is offered again. A module's edge terminals may have a longer pad than a lead's, so good KiCad pads are no longer held.
@@ -182,7 +193,7 @@ a minor release may change command-line options and file formats.
     with the warning.
   - `ecadlib eval run` records the look and replays it. A recording made before has none, so its parts built from a read
     are held in a replay with their PDF on hand; `pad_drawing_check = "off"` scores them as before.
-  - Not covered: footprints from the built-in tables of standard packages, and leads that go through the board.
+  - Not covered: chip sizes (0402, 0603), and leads that go through the board.
 
 ### Removed
 
@@ -596,7 +607,7 @@ a minor release may change command-line options and file formats.
     contradicts the symbol's pins, however the datasheet spells anode and cathode;
   - a listing that says formed or bent leads, long body or flat leads, or more leads beside the tab than the land has;
   - pads built from a datasheet read when the listing says formed leads and the read did not take that drawing (a TO-92
-    sheet draws the straight leads too), or when the listing counts more leads beside the tab than the read found;
+    sheet draws the straight leads too), or when the listing counts more or fewer leads beside the tab than the footprint has;
   - a drilled footprint for a part listed as surface mount only, and the other way round, whatever source it came from;
   - a board connector whose listing gives another number of positions or another pitch than the footprint built;
   - a two-lead part whose listed lead spacing is not the distance of its holes;
