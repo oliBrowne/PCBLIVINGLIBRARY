@@ -666,7 +666,8 @@ a minor release may change command-line options and file formats.
   another number of leads ("32 TQFP" beside ATMEGA328P-PU's 28).
 - The pinout drawing check reads chips with a numbered pad in the middle (LT3652, LTC4060, LT8610): the leads are
   compared as before, and the pad only passes when the page itself says in words which net it is.
-
+- A through-hole part whose drawing shows only the holes (Würth terminal blocks) is no longer held because the shape of the
+  maker's pads is not known, or because the drawing stands for a series, when the page prints this part's own row length.
 - Pads built from the maker's recommended land are released only when something compared that land: the drawing's
   printed numbers, or the second read, which is now asked to copy the land drawing too. Before, two reads that agreed
   on the package released it, so a pad centre read at twice its value could go out (code audit of 2026-12-21).
