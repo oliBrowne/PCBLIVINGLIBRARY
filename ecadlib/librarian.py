@@ -1687,6 +1687,7 @@ def _packages_said(text, diode, kind):
         elif t == "gullwing" and not width:               # TSSOP-8: 4.4 mm, or NXP's 3 mm; SSOP-16: 3.9, 4.4 or 5.3
             places = re.search(rf"(?i)[A-Z][-_ ]?{n}-(\d{{1,2}})(?![\d.]|\s?(?:mm|mil|x))", text)      # SOIC-14-16: 14 leads in the
             places = int(places[1]) if places and n < int(places[1]) <= 2 * n else n                    # 16 places of its body
+            said["places"] = places
             said["bodies"] = [sorted(g["body"]) for g, _ in SP._generic() if g["pins"] == places and
                               (_FAMILY_KIND.get(g["fam"]) == k or {_FAMILY_KIND.get(g["fam"]), k} in
                                ({"TSSOP", "MSOP"}, {"SSOP", "QSOP"}))]
@@ -2069,11 +2070,11 @@ def _read_clash(read, texts, order, diode, kind):
     said TSSOP). The read's own numbers are compared, not its words: a package has many names and one outline. A text
     holds the part only when every package it names is understood and none can be the one read."""
     built = read.get("name") or f"{read.get('pins') or 'some'}-pin {read.get('type') or 'package'}"
-    for w, t in texts:
-        if w == "BOM value" and not re.search(r"[A-Za-z]{2}", t):
-            continue
-        said = _packages_said(t, diode, kind)
-        if said and not any(_read_fits(read, s) for _, s in said):
+    every = [(w, t, _packages_said(t, diode, kind)) for w, t in texts if w != "BOM value" or re.search(r"[A-Za-z]{2}", t)]
+    # one cell says SOIC-14-16, another SOIC-16: the 16 places of that same body, not 16 leads (UCC256301)
+    leads = {(s["family"], s["places"]): s["pins"] for *_, said in every for _, s in said if s.get("places", s["pins"]) != s["pins"]}
+    for w, t, said in every:
+        if said and not any(_read_fits(read, x) for _, s in said for x in (s, dict(s, pins=leads.get((s.get("family"), s["pins"]), s["pins"])))):
             return (f"footprint: the land built is {built} (from the datasheet read) but the {w} names {said[0][0]} "
                     f"({t[:60]!r}): check which package the part has")
     n, m = read.get("pins"), order.get("pins")
