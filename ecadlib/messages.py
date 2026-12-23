@@ -192,6 +192,12 @@ CODES = {
                        "by hand (ecadlib resolve).",
                        [r"datasheet pad table: (?P<detail>.+)"]),
     # footprint (rule `footprint`: footprint_check findings, or the PcbLib minimum)
+    "librarian.sister_land": ("The footprint {land} is KiCad's for {name} ({theirs}). The datasheet lists {mpn} as {ours}, "
+                              "which is another package.",
+                              "Open page {page} of the datasheet and find the package drawing of {ours}. Pick or draw a "
+                              "footprint for that one.",
+                              [r"^(?:verify: )?footprint: (?P<land>\S+) is KiCad's land for (?P<name>\S+) \((?P<theirs>[^)]+)\), but the "
+                               r"datasheet lists (?P<mpn>.+?) as (?P<ours>.+?), another package \(page (?P<page>\d+) of"]),
     "footprint.overlap": ("Pads {a} and {b} overlap[ by {mm} mm].",
                           "Pick another footprint or fix the pad sizes; if the pads are one net on purpose, release anyway.",
                           [r"pads (?P<a>\S+) and (?P<b>\S+) overlap(?: by (?P<mm>[\d.]+) mm)?"]),
@@ -626,9 +632,11 @@ CODES = {
                      [r"^(?:parity: )?(?:export: )?(?P<what>.+?) (?P<field>[A-Za-z0-9 /]+): KiCad (?P<kicad>.+?) / Altium (?P<altium>.+?)(?: \(|$)",
                       r"^parity: (?P<what>.+)"]),
     # verify (rule `verify`: a person must look first)
-    "verify.datasheet_read": ("The {made} came from a model reading the datasheet, so a person has to check before it is released[ ({flagged})].",
+    "verify.datasheet_read": ("The {made} came from a model reading the datasheet, so a person has to check before it is released[ ({flagged})].[ "
+                              "To check: {todo}.]",
                               "Compare it with the datasheet, then release it anyway if it matches.",
-                              [r"^(?:verify: )?datasheet reader output \((?P<made>[^)]*)\)(?:.*\((?P<flagged>\d+ items flagged)\))?"]),
+                              [r"^(?:verify: )?datasheet reader output \((?P<made>[^)]*)\)(?:.*?\((?P<flagged>\d+ items flagged)\))?"
+                               r"(?:.*?; to check: (?P<todo>.+?)\.?$)?"]),
     "verify.sim_pin_map": ("The simulation model {model} is attached, but its pin map is a guess ({method}).",
                            "Check the model's pins against the symbol, then release it.",
                            [r"^(?:verify: )?sim model (?P<model>\S+): pin map (?:not verified|to verify) \((?P<method>.+)\)"]),
@@ -683,6 +691,10 @@ CODES = {
     "datasheet.unnamed": ("The datasheet PDF does not seem to name this part, and no other link gave a PDF.",
                           "Check it is this part's datasheet (a family or catalog sheet is fine) before trusting the footprint.",
                           [r"doesn't mention .*check it is this part's datasheet"]),
+    "datasheet.other_maker": ("The datasheet read is another maker's (often the KiCad symbol's link), because no link of "
+                              "this part's own maker gave a PDF.",
+                              "Compare the footprint with this maker's own datasheet; package sizes differ between makers.",
+                              [r"the datasheet read is another maker's"]),
     "datasheet.archived": ("The datasheet came from the Internet Archive's saved copy[ of {when}], because its link gave no PDF.",
                            "The maker may have a newer revision: check the package drawing against the current datasheet.",
                            [r"Internet Archive's copy of .* saved (?P<when>\d{4}-\d\d-\d\d)"]),

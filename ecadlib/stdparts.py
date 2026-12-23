@@ -2556,6 +2556,11 @@ def _identify_tab(read, pins=None, bom=None):
         fits = exact                                  # (AUIPS7081S, held-out test 2026-11-13: D2PAK-5L drawn with lead 3
         #                                               cut, the tab numbered 3; KiCad's TO-263-4, not TO-263-5_TabPin3's
         #                                               middle-lead pad. A family with no such land keeps the counted one)
+    own = [f for f in fits if _tab_entry(f)[0] == tab_no]
+    if len(fits) > 1 and len(own) == 1 and join and {_tab_entry(f)[0] for f in fits if f not in own} == {join} and \
+            tab_no in {str(n) for n, _ in pins or []} and all(_tab_entry(f)[1:] == _tab_entry(own[0])[1:] for f in fits):
+        fits = own                                    # the same leads and tab, the tab numbered as the drawing and the pin
+        #                                               list number it (4: LM317DCY, STN1NF20) or as the lead on its net (2)
     if len(fits) != 1:
         return None, f"{label}: {'no' if not fits else 'more than one'} checked tab land fits" + \
             (f" ({', '.join(sorted(fits))})" if fits else ""), {}

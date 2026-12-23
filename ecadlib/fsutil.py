@@ -114,6 +114,17 @@ def replace(src, dst):
             time.sleep(delay)
 
 
+def unlink(path):
+    """Path.unlink(), retried on Windows while another process or thread reads the file."""
+    for delay in DELAYS + (None,):
+        try:
+            return Path(path).unlink()
+        except PermissionError:
+            if not RETRY or delay is None:
+                raise
+            time.sleep(delay)
+
+
 def _tmp_for(path):
     """The temp file next to `path`: .NAME.<pid>.<thread>.tmp, with a long NAME cut (and a hash of the whole name
     added) so the temp name stays within the 255 characters a file system allows when the target's own name does."""

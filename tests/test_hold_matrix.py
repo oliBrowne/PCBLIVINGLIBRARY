@@ -327,6 +327,9 @@ row("librarian.other_makers_land", SS34, "KiCad drew Vishay's package, the BOM's
     bom={"Manufacturer": "onsemi"}, search=dict(NO_CASE, src_manufacturer="onsemi"))
 row("librarian.diode_series_land", SS34, "no source names the case, KiCad has one land for the whole series", search=NO_CASE)
 row("librarian.variant_alternate", KICAD, "a variant's other part on the base part's footprint", line={"altium_mpn_source": "Alternate"})
+row("librarian.sister_land", KICAD, "the datasheet lists the number in another package than the one KiCad's symbol is named after",
+    folder={"TPS1234DSGR.pdf": [["PACKAGE OPTION ADDENDUM", "Orderable Device Status Package Type Package Drawing Pins Qty",
+                                 "TPS1234DSG ACTIVE SOIC D 8 75 RoHS", "TPS1234DSGR ACTIVE WSON DSG 8 3000 RoHS", "x" * 200]]})
 row("librarian.land_kind_clash", CAP, "a capacitor on a resistor's land", sources=["kicad"],
     kicad={"Device:C": TL.ksym("C", ["1", "2"], "C")}, bom={"Footprint": "Resistor_SMD:R_0603_1608Metric"})
 row("librarian.easyeda", KICAD, "symbol and footprint converted from EasyEDA", sources=["easyeda"],

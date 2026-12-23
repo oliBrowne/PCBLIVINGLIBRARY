@@ -1291,6 +1291,12 @@ def compare(first, second, kind="read", tab_left_out=False):
     _type_only(rec, first, second if kind == "read" else None)
     if kind == "read":
         _body_ends(rec, first, second)
+    if kind == "read":                                 # what only the second read says of the leads: no comparison, but
+        said = {k: list(second[k]) for k in ("pitch", "lead_span")      # a land that brings these sizes itself must fit it
+                if first.get(k) is None and second.get(k) is not None}
+        if said:
+            rec["only_second"] = said
+        rec["second_name"] = str(second.get("name") or "")[:120]
     rec["status"] = "disagreed" if rec["disagreed"] else "agreed" if rec["compared"] and (dims or kind == "table") \
         else "unchecked"
     return rec
@@ -1882,6 +1888,20 @@ def _tab_left_out(first, second, first_pins, pins, extra):
     return tab in {str(n) for n, _ in first_pins} and tab in {str(n) for n, _ in pins}
 
 
+TAB_LETTERS = re.compile(r"mb|tab|case", re.I)         # what a drawing prints for the tab instead of a number
+
+
+def _tab_by_number(first, first_pins, pins):
+    """The second read's pins with a tab it lists by the drawing's letters ('mb', Nexperia's mounting base: BUK9Y4R4)
+    under the first read's own number for the tab, so their names are compared like any other pin's. Only one such pin,
+    and only when the second read has no other pin the first one lacks."""
+    tab, lettered = first.get("own_tab"), [n for n, _ in pins or [] if TAB_LETTERS.fullmatch(str(n).strip())]
+    known = {str(n) for n, _ in first_pins or []}
+    if not tab or tab not in known or len(lettered) != 1 or {str(n) for n, _ in pins if n != lettered[0]} != known - {tab}:
+        return pins
+    return [(tab if n == lettered[0] else n, x) for n, x in pins]
+
+
 TERMINAL_BLOCK = re.compile(r"\bterm(?:inal)?\.? ?(?:blocks?|blk)\b", re.I)
 
 
@@ -1906,6 +1926,7 @@ def none_named(checks):
 
 def against_read(first, second, first_pins, pins):
     """compare() with the second read's numbers, then its pin list -> the check record (no source fields)."""
+    pins = _tab_by_number(first, first_pins, pins)
     ep = ep_numbers(first, second, first_pins, pins) if first_pins and pins else None
     tab = first.get("own_tab")
     extra = compare_pins(first_pins, pins, ep, tab) if first_pins and pins else []
@@ -1942,8 +1963,7 @@ def pdf_bars(job, pins):
     if not pins or job.get("data") is None:
         return pins
     from . import pdf_overline as PO, pin_text as PT
-    off = job.get("offset")
-    pages = off if isinstance(off, list) else None
+    pages = PO.with_gaps(job.get("offset"), job["data"])
     marked, _ = PO.mark([{"num": n, "name": s} for n, s in pins], PO.overlined(job["data"], pages),
                         PT.row_bars(job["data"], pins, pages))
     return [(p["num"], p["name"]) for p in marked]
@@ -2373,7 +2393,20 @@ def run(reader, job, res, model):
             out["uncompared"] = missing
         if unsure:
             out["unresolved"] = unsure
-        if (missing or unsure) and not standard_possible(job, res, first_pins, reader):
+        # a standard land needs no blank of the read's pads filled, but it is picked for the part and the package the read
+        # took: an entry that is more than such a blank ("not sure this drawing is of this part", "pitch: could be 0.65
+        # or 1.27") waits for a person whoever agrees (review 2026-12-23)
+        # so does a part with leads whose read gives no tip-to-tip span: two lands may differ in nothing else (NXP's
+        # SOT505-1 is 4.9 mm across, SOT505-2 4.0 mm, both 3 x 3 mm bodies at 0.65 mm: stress test 2026-12-23)
+        possible = status == "agreed" and not standard and standard_possible(job, res, first_pins, reader)
+        # (KiCad's plain DIP land is built where the text proves the DIP, and brings its pitch and span: dip_possible)
+        dip = possible and dip_possible(reader, job, res.get("spec") or {}, (res.get("symbol") or {}).get("pins") or [])
+        bridge = bridge_pitch(reader, job, res) if possible and not dip else None
+        if [u for u in unsure if not DR.spare_blank(u, ("pitch", "lead_span") if dip else ())] or \
+                (missing or unsure) and not possible or \
+                (dip or bridge) and not second_fits(checks, first, dip, bridge) or \
+                (missing or unsure) and not (dip or bridge or land_picked_alike(first, checks)) or \
+                possible and not dip and first.get("package_type") in SPANNED and first.get("lead_span") is None:
             out["status"] = status = "self-checked"
         if doubt and status in ("agreed", "self-checked"):   # (none when a table entry the BOM names agreed)
             if status == "agreed":                    # what the record says but for this (librarian.package_asked_once)
@@ -2396,13 +2429,21 @@ def run(reader, job, res, model):
             c.pop("same_pages")
         try:
             alt, alt_status, _ = settle()
+            picked = land_picked_alike(first, checks)
         finally:
             for c in mine:
                 c["same_pages"] = ASSISTANT_SAME
         if alt.get("but_for_package") and not alt.get("uncompared") and not alt.get("unresolved"):
             out["but_for_package"] = {"agreeing_reads": AGREEING_READS}
-        if alt_status == "agreed" and not alt.get("uncompared") and not alt.get("unresolved"):
+        # a number left open (blank in the read, or given by one read only) is one of the read's own pads': "agreed" says
+        # that a checked standard land may be built in their place, as for any other second source. The two reads then
+        # release that land, never the read's own pads (reads_open: built_from_read), and only when both gave the sizes
+        # the standard land is picked by (review 2026-12-22: GBU4A, KBU4A, BD33FC0FP)
+        open_ = {k: alt[k] for k in ("uncompared", "unresolved") if alt.get(k)}
+        if alt_status == "agreed" and (not open_ or status != "agreed" and picked):
             out["agreeing_reads"] = AGREEING_READS
+            if open_:
+                out["reads_open"] = open_
             if alt.get("pads_waived"):                # agreed only because KiCad's bridge land stands in for the
                 out["pads_waived"] = alt["pads_waived"]   # read's unchecked pads: none if those are built (built_from_read)
     if mine:
@@ -2454,6 +2495,53 @@ def uncompared(first, checks):
             and not (pads and f not in ("ep_length", "ep_width"))]     # (the land leaves the thermal pad to the package's)
 
 
+SPANNED = ("gullwing", "qfp")        # the lands that also stand on the span over the leads' tips
+
+
+def land_picked_alike(first, checks):
+    """Did an agreeing source that is not the read itself give every size a standard land is picked by (stdparts.identify:
+    pin count, pitch, body, exposed pad, and the span over the leads of a part that has leads)? The body and that span
+    always, the others where the read gives them. uncompared() asks only
+    for what the read's own pads stand on: a SOIC-8's body is not among it, though a body misread picks the 5.3 mm land
+    for the 3.9 mm one."""
+    seen = {f for c in checks if c["status"] == "agreed" and not c.get("same_pages") and not _self(c) for f in c.get("compared") or ()}
+    always = {"body_length", "body_width"} | ({"lead_span"} if first.get("package_type") in SPANNED else set())
+    return always <= seen and \
+        all(k in seen for k in ("pin_count", "pitch", "ep_length", "ep_width") if first.get(k) is not None)
+
+
+def second_fits(checks, first, dip=False, bridge=None):
+    """Does what only a second read says (compare: only_second, second_name) fit the through-hole land that brings its own
+    pitch and rows: KiCad's plain DIP (dip), or the land of a bridge's case (bridge: its pitch)? A read that leaves the
+    pitch and the lead span blank says nothing against a DIP-8 whose leads are bent out to 10.16 mm, and the second read
+    that gives them was not listened to (stress test 2026-12-23). A second read that is silent on both fits."""
+    from . import stdparts as SP
+    width = min((v[0] for v in (first.get("body_width"), first.get("body_length")) if v), default=None)
+    row = next((w for lo, hi, w in SP.DIP_ROWS if width is not None and lo <= width <= hi), None)
+    span = SP.DIP_SPANS.get(row) if dip else None
+    for c in checks:
+        if c.get("source") != "second read" or c.get("status") != "agreed":
+            continue
+        said = c.get("only_second") or {}
+        if dip and SP.DIP_FORM.search(c.get("second_name") or ""):
+            return False
+        if "pitch" in said and abs(said["pitch"][0] - (2.54 if dip else bridge)) > (0.05 if dip else 0.1):
+            return False
+        if "lead_span" in said and not (span and span[0] <= said["lead_span"][1] and said["lead_span"][2] <= span[1]):
+            return False
+    return True
+
+
+def bridge_pitch(reader, job, res):
+    """The pitch of KiCad's land for this read's bridge case (stdparts.BRIDGE_CASES), or None when none is built."""
+    from . import stdparts as SP
+    if not bridge_possible(reader, job, res):
+        return None
+    name = SP.bridge_job(res.get("spec") or {}, [(q.get("num"), q.get("name")) for q in
+                                                 (res.get("symbol") or {}).get("pins") or []], job)[0]
+    return next((v[2] for v in SP.BRIDGE_CASES.values() if v[0] == name), None)
+
+
 def standard_possible(job, res, pins=None, reader=None):
     """Can the librarian build a checked standard land in place of this read's own pads (librarian.put_datasheet:
     stdparts.identify, identify_tab, the DIP rescue, KiCad's land for a bridge's case)? False when stdparts names none
@@ -2488,9 +2576,11 @@ def built_from_read(rec):
     agreement for that footprint, so it is "self-checked" and waits for a person (review 2026-11-23, 1.7). So is one
     whose unchecked pads were waived for KiCad's bridge land (pads_waived), when the read's own pads are built
     instead. The same for a release on your assistant's two agreeing reads (agreeing_reads) whose pads were waived so:
-    the read's own pads are then what no read checked, and the part waits for a person (review 2026-12-15)."""
-    if rec and rec.get("agreeing_reads") and rec.get("pads_waived"):
-        return dict({k: v for k, v in rec.items() if k != "agreeing_reads"}, built="read")
+    the read's own pads are then what no read checked, and the part waits for a person (review 2026-12-15). And one that
+    left a number of those pads open (reads_open, 2026-12-22): the record then says which."""
+    if rec and rec.get("agreeing_reads") and (rec.get("pads_waived") or rec.get("reads_open")):
+        return dict({k: v for k, v in rec.items() if k not in ("agreeing_reads", "reads_open")},
+                    **(rec.get("reads_open") or {}), built="read")
     if rec and rec.get("status") == "agreed" and (rec.get("uncompared") or rec.get("unresolved") or
                                                   rec.get("pads_waived")):
         return dict(rec, status="self-checked", built="read")

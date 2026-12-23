@@ -198,6 +198,8 @@ EXAMPLES = {
     "datasheet.tab_stub_drawn": "verify: footprint: the drawing places lead 2, which TO-263-2 has no pad for: the BOM's "
                                 "'TO-263-2' and the datasheet's two-lead name say it is the middle lead cut short under "
                                 "the tab; check the part has no full middle lead (else its land needs a pad for lead 2)",
+    "datasheet.other_maker": "the datasheet read is another maker's (https://x/a.pdf, the KiCad symbol's link): no link of "
+                             "this part's own maker gave a PDF; its package can differ, check it against the maker's own datasheet",
     "datasheet.tab_stub_unnamed": "verify: footprint: lead 2, on the tab's net, was taken as the middle lead cut short "
                                   "under the tab on the BOM's 'TO-252-2' and the drawing's 2 leads alone (the datasheet's "
                                   "own words do not name that package, as TO-263AB or \"2 Leads + Tab\" would); check "
@@ -245,6 +247,9 @@ EXAMPLES = {
     "librarian.other_series_land": "verify: footprint: the land built is L_Sunlord_SWPA4030S, made for the SWPA4030S series, "
                                    "but the part number YNR4030-221M is not of that series: compare with the datasheet land "
                                    "pattern",
+    "librarian.sister_land": "footprint: Package_SO:TSSOP-8_3x3mm_P0.65mm is KiCad's land for PCA9306DP (SOT505-1), but the "
+                             "datasheet lists PCA9306DP1,125 as SOT505-2, another package (page 3 of "
+                             "https://www.nxp.com/docs/en/data-sheet/PCA9306.pdf): use the land of SOT505-2",
     "librarian.symbol_pins": "symbol MCU_ST_STM32G0:STM32G0B1KETxN differs from the maker's pin table (page 52 of "
                              "https://www.st.com/resource/en/datasheet/stm32g0b1ke.pdf): pin 20 is VDD in the symbol and "
                              "VDDIO2 in the datasheet: check the pins against the datasheet",
@@ -562,6 +567,7 @@ def test_every_parity_field_has_a_specific_code():
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
     "librarian.py": 62, "datasheet.py": 14,
+    "librarian.py": 62, "datasheet.py": 15,
 }
 
 
