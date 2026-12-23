@@ -5,7 +5,7 @@ import io
 
 from ecadlib import librarian as L
 from ecadlib import pin_text as PT
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, no_scan
 
 
 WIDE = {"C": 7.22, "E": 6.67, "L": 5.56, "N": 7.22, "P": 6.67, "Q": 7.78, "R": 7.22}     # Helvetica at 10 pt
@@ -282,6 +282,7 @@ def test_a_real_nc_pin_still_agrees():
 
 
 @lite
+@no_scan
 def test_a_read_that_calls_signal_pins_nc_is_not_confirmed(monkeypatch):
     monkeypatch.setattr(PT, "check_pdf", lambda data, pins, **kw: PT.check(BUCK, pins, pin_count=kw.get("pin_count"), blank=kw.get("blank")))
     assert L.read_confirmed(read(BUCK_PINS), {"data": b"x"}, ["symbol"])

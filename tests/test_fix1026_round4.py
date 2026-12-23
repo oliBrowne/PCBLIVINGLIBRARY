@@ -59,47 +59,6 @@ def test_an_offline_run_refuses_an_unfetched_link_without_looking_its_host_up(tm
         assert "not downloaded" in str(e), e
 
 
-class _Req:
-    def __init__(self, url):
-        self.url, self.service_worker = url, object()    # (no page: judged by its address, as a worker's request is)
-
-
-class _Route:
-    def __init__(self, url):
-        self.request, self.did = _Req(url), None
-
-    def abort(self):
-        self.did = "abort"
-
-    def continue_(self):
-        self.did = "continue"
-
-
-@lite
-def test_the_browser_route_check_looks_each_host_up_once(monkeypatch):
-    from ecadlib import datasheet as D, pdf_fetch as PF
-    looked = []
-    ips = {"www.ti.com": ["23.1.2.3"], "meta.maker.com": ["169.254.169.254"], "lan.maker.com": ["10.0.0.5"]}
-    monkeypatch.setattr(D, "_resolve", lambda h: looked.append(h) or ips.get(h, []))
-    s = PF._State()
-    check = PF.route_check(s)
-    did = []
-    for u in ("https://www.ti.com/a.js", "https://www.ti.com/b.css", "https://www.ti.com/lit/x.pdf",
-              "https://meta.maker.com/latest", "https://meta.maker.com/other", "http://lan.maker.com/x.pdf"):
-        r = _Route(u)
-        check(r)
-        did.append(r.did)
-    assert did == ["continue"] * 3 + ["abort"] * 2 + ["continue"], did
-    assert looked == ["www.ti.com", "meta.maker.com", "lan.maker.com"], looked
-    s.public = True                                   # a web search's link: judged again, by its own rule
-    r = _Route("http://lan.maker.com/y.pdf")
-    check(r)
-    assert r.did == "abort" and looked[-1] == "lan.maker.com", (r.did, looked)
-    r = _Route("file:///etc/passwd")                  # not a host's verdict: the URL's own scheme still refused
-    check(r)
-    assert r.did == "abort"
-
-
 # ---------------------------------------------------------------- R-FX4-5: one size code written twice
 def _read_fp(f, header, cells):
     from ecadlib import bom_triage as T

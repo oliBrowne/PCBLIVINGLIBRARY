@@ -6,7 +6,6 @@ direction, so that every new part comes out looking like one of yours.
     ecadlib style direct "TEXT" [--clear]       add a line of direction ("descriptions in capitals", "use ~{X} pins")
     ecadlib style check PLAN.json [--json]      how far each part of a plan is from your house style
     ecadlib style apply PLAN.json [--ai] [--dry-run] [--part P]   adapt the plan's parts (plan.json.style.bak first)
-    ecadlib style export-dataset -o train.jsonl [--eval-share 0.1]   your library as training pairs for your own model
 
 What is learned (`learn`, offline, no model): everything `ecadlib init` infers for ecadlib.toml (part, symbol and
 footprint naming, value style, parameter names and defaults, folders, layers, density), and on top of that
@@ -26,12 +25,8 @@ another API or a local one (Ollama, LM Studio, vLLM). The help scales with the m
 a small model sees fewer examples, one part per request and a worked example of the answer; a frontier model sees
 more examples and whole batches with no extra scaffolding. For every model the answer is checked the same way: a
 rewritten field may not add, drop or change a number, part numbers and links are never shown to it or changed, and
-an answer that fails is not applied.
-
-Your own model. `export-dataset` writes the library as chat-format JSONL (neutral facts in, your record out), the
-format OpenAI fine-tuning, Unsloth, axolotl and mlx-lm take; a model tuned on it is used like any other, e.g. served
-by Ollama and named in [style] model. See docs/house-style.md."""
-import argparse, copy, datetime, hashlib, json, re, sys
+an answer that fails is not applied. See docs/house-style.md."""
+import argparse, copy, datetime, json, re, sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -865,52 +860,6 @@ def _apply_changes(it, ch):
                     p["value"] = c["now"]
 
 
-# ------------------------------------------------------------------ a dataset for your own model
-DATASET_SYSTEM = "Write this component the way our library does: name, description and parameters, as JSON."
-
-
-def dataset_rows(prof=None, paths=None, a365=None):
-    """Training pairs from the library: neutral facts in, the house record out (chat format)."""
-    paths = paths or (prof or {}).get("learned_from") or []
-    lib = I.scan(paths, a365)
-    rows = []
-    for c in lib.components:
-        if not c.get("name") or c.get("fieldmap_only"):
-            continue
-        cat, p = c["category"], c["params"]
-        mpn, mfr = I._params_ci(p, "Manufacturer Part Number"), I._params_ci(p, "Manufacturer")
-        val = I._params_ci(p, "Value")
-        facts = {"category": cat, "mpn": mpn, "manufacturer": mfr,
-                 "value": RU.fmt_value(val, cat, "si_unit") if cat in RU.PASSIVES and val else val,
-                 "package": _package({"name": c["name"], "footprint": {"ref": c.get("footprint", "")},
-                                      "description": _desc(c)}),
-                 "footprint": c.get("footprint", ""),
-                 "facts": sorted({re.sub(r"\s+|±", "", str(v)) for k, v in p.items()
-                                  if str(v).strip() and len(str(v)) <= 60 and not re.match(r"https?://", str(v))})}
-        target = {"name": c["name"], "description": _desc(c), "parameters": {k: v for k, v in p.items() if str(v).strip()}}
-        rows.append({"messages": [{"role": "system", "content": DATASET_SYSTEM},
-                                  {"role": "user", "content": json.dumps(facts, ensure_ascii=False)},
-                                  {"role": "assistant", "content": json.dumps(target, ensure_ascii=False)}]})
-    return rows
-
-
-def write_dataset(rows, out, eval_share=0.0):
-    """-> {train: path, n, eval?: path, n_eval}. The split is stable: by a hash of the record, not random."""
-    out = Path(out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    tr, ev = [], []
-    for r in rows:
-        h = int(hashlib.sha256(r["messages"][2]["content"].encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
-        (ev if h < eval_share else tr).append(r)
-    out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in tr), encoding="utf-8")
-    res = {"train": str(out), "n": len(tr)}
-    if eval_share:
-        ef = out.with_name(out.stem + ".eval" + out.suffix)
-        ef.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in ev), encoding="utf-8")
-        res.update(eval=str(ef), n_eval=len(ev))
-    return res
-
-
 # ------------------------------------------------------------------ CLI
 def summary(prof):
     out = [f"house style: {prof.get('_file', '')}",
@@ -997,10 +946,6 @@ def main(argv=None, send=None):
             p.add_argument("--ai", action="store_true", help="also let the model reword descriptions and values (checked)")
             p.add_argument("--model", help="model for --ai (default [style] model, else [ai])")
             p.add_argument("--dry-run", action="store_true", help="show the changes, write nothing")
-    ex = sub.add_parser("export-dataset", help="your library as chat-format JSONL, to fine-tune a model of your own")
-    ex.add_argument("-o", "--out", default="house_style_train.jsonl")
-    ex.add_argument("--from", dest="paths", action="append", default=[], metavar="PATH")
-    ex.add_argument("--eval-share", type=float, default=0.0, help="share held out as <out>.eval.jsonl (e.g. 0.1)")
     a = ap.parse_args(argv)
     start = Path(a.plan).parent if getattr(a, "plan", None) else Path(".")
     rules = RU.load(a.rules, start=start)
@@ -1071,15 +1016,6 @@ def _run(a, rules, pf, send):
         raise StyleError(f"no house style yet ({pf}): run `ecadlib style learn --from YOUR_LIBRARY` first")
     if a.cmd == "show":
         print(json.dumps(old, indent=1, ensure_ascii=False) if a.json else summary(old))
-        return 0
-    if a.cmd == "export-dataset":
-        rows = dataset_rows(old, a.paths or None)
-        if not rows:
-            raise StyleError("no parts to export; --from YOUR_LIBRARY")
-        res = write_dataset(rows, a.out, a.eval_share)
-        print(f"wrote {res['n']} examples to {res['train']}" + (f" and {res['n_eval']} to {res['eval']}" if a.eval_share else "")
-              + "\n  chat-format JSONL (system / user = neutral facts / assistant = your record): OpenAI fine-tuning, "
-                "Unsloth, axolotl, mlx-lm. See docs/house-style.md.")
         return 0
     plan_f = Path(a.plan)
     items = json.loads(plan_f.read_text(encoding="utf-8"))

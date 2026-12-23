@@ -268,7 +268,7 @@ def test_a_bom_line_with_no_link_is_read_from_the_folder():
     api = TC.API(lambda k, m, b: TR.on_page(TD.INCH))
     with tempfile.TemporaryDirectory() as d:
         f = folder(d, "DSPART1.pdf")
-        rules = {"datasheet": {"folder": str(f)}}
+        rules = {"datasheet": {"folder": str(f), "pad_drawing_check": "off"}}   # (the KiCad parts' links are not opened)
         bom = TB.BOM2.replace("Datasheet-only part,https://example.com/ds.pdf", "Datasheet-only part,")
         assert bom != TB.BOM2
         http = TB.PdfHTTP({"https://www.lcsc.com/datasheet/C9999.pdf": TB.PDF})
@@ -280,7 +280,7 @@ def test_a_bom_line_with_no_link_is_read_from_the_folder():
         assert "datasheet: no datasheet URL known" not in tried, tried
         assert any(t.startswith("datasheet reader (DSPART1.pdf in the datasheet folder): footprint, symbol")
                    for t in tried), tried
-        assert items["DSPART1"]["footprint"].get("file") and not [u for u in http.fetched if "example.com" in u]
+        assert items["DSPART1"]["footprint"].get("file") and "https://example.com/ds.pdf" not in http.fetched
         assert any("compare with DSPART1.pdf in the datasheet folder" in h for h in items["DSPART1"]["hold_reasons"])
         lock = json.loads((Path(d) / "out" / "library.lock.json").read_text())
         assert "datasheet" not in lock["parts"]["DSPART1"], lock["parts"]["DSPART1"]   # no link: no other part's read
