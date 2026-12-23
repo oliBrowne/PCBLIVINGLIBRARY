@@ -19,6 +19,8 @@ import json
 import math
 from pathlib import Path
 
+LOOK_PAGES, LOOK_PAGE_TOKENS, LOOK_TYPICAL_OUT = 3, 2800, 1500    # a look at the pad drawing: pictures of 3 pages (75 parts,
+#                                    2026-12-22), a letter page at drawing_read.DPI, the numbers copied from them
 CHECK_TYPICAL_OUT = 1000           # a cross-check answer: the critical numbers and pin names only
 TOLERANCE = 0.005                  # an estimate may come back half a cent higher than the one the person approved
 
@@ -83,26 +85,42 @@ def money(v):
 
 def _check_cost(rows, cfg, batch, rules=None):
     """(typical, worst) USD of the cross-check's second reads, or (0, 0) when cross_check is off; None if unpriced."""
-    from . import crosscheck as CC, datasheet as D, ds_route as DR
-    from .llm import run as LR, AIConfigError
+    from . import crosscheck as CC
     if str(cfg.get("cross_check") or "auto") == "off":
         return 0.0, 0.0
-    cw, mult = D.CACHE_WRITE, 1.0                     # the second read is always a synchronous request, batch run or not
+    return _sync_cost(rows, cfg, rules, lambda r: (r["input_tokens"],) * 2, CHECK_TYPICAL_OUT, CC.CHECK_MAX_TOKENS)
+
+
+def _look_cost(rows, cfg, rules=None):
+    """(typical, worst) USD of the looks at the maker's pad drawing (ecadlib.drawing_read: one for each part built from a
+    read), or (0, 0) when pad_drawing_check is off; None if unpriced."""
+    from . import datasheet as D, drawing_read as DRD
+    if str(cfg.get("pad_drawing_check") or "auto") == "off":
+        return 0.0, 0.0
+    text = (len(DRD.SYSTEM) + len(json.dumps(DRD.schema()))) // 4
+    tokens = LOOK_PAGES * LOOK_PAGE_TOKENS + text, DRD.MAX_PAGES * D.IMG_TOKENS + text
+    return _sync_cost(rows, cfg, rules, lambda r: tokens, LOOK_TYPICAL_OUT, DRD.MAX_TOKENS)
+
+
+def _sync_cost(rows, cfg, rules, tokens, typical_out, max_out):
+    """(typical, worst) USD of one more synchronous request for each part. tokens(row): its (typical, worst) input."""
+    from . import datasheet as D, ds_route as DR
+    from .llm import run as LR, AIConfigError
+    cw = D.CACHE_WRITE                                # always a synchronous request, batch run or not
     typ = worst = 0.0
     for r in rows:
-        model = cfg.get("cross_check_model") or r["model"]
-        p = DR.prices(model, r["input_tokens"])
+        model, (tin, tmax) = cfg.get("cross_check_model") or r["model"], tokens(r)
+        p = DR.prices(model, tin)
         if not p:                                     # "local:qwen2.5:7b" no request has used yet: resolve it as the
             try:                                      # Reader will before the second read (its endpoint and profile)
                 LR.info(model, rules)
             except AIConfigError:
                 return None
-            p = DR.prices(model, r["input_tokens"])
+            p = DR.prices(model, tin)
         if not p:
             return None
-        typ += (r["input_tokens"] * cw * p[0] + CHECK_TYPICAL_OUT * p[1]) / 1e6 * mult
-        worst += D.worst_usd(model, r["input_tokens"], CC.CHECK_MAX_TOKENS, cw, mult,
-                             fallback=model in D.FALLBACK_MODELS)   # as the Reader's cap counts it
+        typ += (tin * cw * p[0] + typical_out * p[1]) / 1e6
+        worst += D.worst_usd(model, tmax, max_out, cw, 1.0, fallback=model in D.FALLBACK_MODELS)   # as the Reader's cap counts it
     return typ, worst
 
 
@@ -152,16 +170,18 @@ def quote(est, rules=None, key_set=True):
     usd = est.get("usd")
     worst = est.get("usd_max_route") if est.get("usd_max_route") is not None else est.get("usd_max")
     check = _check_cost(rows, cfg, batch, rules)
-    if check is None or usd is None or worst is None:
+    look = _look_cost(rows, cfg, rules)
+    if check is None or look is None or usd is None or worst is None:
         usd = worst = None
     else:
-        usd, worst = round(usd + check[0], 4), round(worst + check[1], 4)
+        usd, worst = round(usd + check[0] + look[0], 4), round(worst + check[1] + look[1], 4)
     lim, which = limit(rules)
     models = list(est.get("models") or {}) or [est.get("model") or cfg["model"]]
     q = {"step": "datasheet", "parts": len(rows), "names": [r["part"] for r in rows], "model": ", ".join(models),
          "usd": usd, "usd_max": worst, "limit_usd": lim, "limit_name": which, "price_known": worst is not None,
          "over_limit": _over(worst, lim, which), "exact": bool(est.get("exact_input")),
-         "cross_check": str(cfg.get("cross_check") or "auto") != "off", "key_set": bool(key_set),
+         "cross_check": str(cfg.get("cross_check") or "auto") != "off",
+         "drawing_check": str(cfg.get("pad_drawing_check") or "auto") != "off", "key_set": bool(key_set),
          "skipped": [s["part"] for s in est.get("skipped") or []], "cached": list(est.get("cached") or [])}
     q["approve_usd"] = up(worst) if worst is not None else None
     q["host"] = host_of(q["model"], rules)
@@ -181,7 +201,8 @@ def text(q):
     if not q["price_known"]:
         return what + ". ecadlib does not know this model's price, so it cannot say what the reads cost."
     s = f"{what}: about {money(q['usd'])}, at most {money(up(q['usd_max']))}"
-    s += " (with the cross-check's second read)." if q["cross_check"] else "."
+    more = ["the cross-check's second read"] * bool(q["cross_check"]) + ["a look at the pad drawing"] * bool(q.get("drawing_check"))
+    s += f" (with {' and '.join(more)})." if more else "."
     if q["over_limit"]:
         s += f" That is more than your limit of {money(q['limit_usd'])} ([datasheet] {q['limit_name']})."
     return s

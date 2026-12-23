@@ -1756,6 +1756,7 @@ class Run:
         self.syms, self.hashes = {}, {}               # SchLib path -> symbol dict; kicad_mod -> geometry hash
         self._kicad, self._kicad_args = None, (kicad_cache, refresh_index)
         self.reader, self.waiting = reader, []          # datasheet reader; parts waiting for its batch
+        self.looks_after = []                           # parts with a KiCad footprint to look up in the maker's drawing (land_looks)
         self._read_pins, self._easyeda_after = {}, {}   # this run's only (not saved): note_read_pins, easyeda_after
 
     def kicad(self):
@@ -1990,7 +1991,11 @@ class Run:
         if doubt and doubt not in st["verify"]:
             st["verify"].append(doubt)
         self.library_symbol_check(st, item, ln, row)
-        self.kicad_land_drawn(st, item, ln, row)              # (last: only a part nothing else holds is asked about)
+        from . import kicad_land_check as KL                  # (last: only a part nothing else holds is asked about)
+        if KL.applies(st) and hasattr(self, "looks_after"):
+            self.looks_after.append((st, item, ln, row))      # (KiCad's own: after every read, land_looks)
+        else:
+            self.kicad_land_drawn(st, item, ln, row)
         self._finish_found(st, row)
         if kind in ("NTC", "PTC", "VAR") and st["footprint"] and st["symbol"]:   # nothing else describes it (a BOM
             from . import stdparts as SP                    # line with only the MPN, no part search): what it is and
@@ -3795,11 +3800,28 @@ class Run:
         for st, job, fp_name, sym_name in self.waiting:
             with record.part(st["name"]) if record is not None else nullcontext():
                 self._flush_one(st, job, fp_name, sym_name, done.get(job["key"]))
-            got = record.take(st["name"]) if record is not None else None
-            if got:                                   # (EasyEDA's component, a maker land fetched after the batch)
-                seen = {(e.get("method"), e.get("url")): e for e in list(st.get("inputs") or []) + got}
-                st["inputs"] = sorted(seen.values(), key=lambda e: (str(e.get("url")), str(e.get("method"))))
+            self._more_inputs(st, record)
         self.waiting = []
+
+    def land_looks(self, record=None):
+        """KiCad's footprints against the maker's drawings, once every part has been read: a look there turns a warning into
+        a yes or a no, while a part whose read finds the cost cap used up has nothing at all (audit 2026-12-22: the looks at 10
+        KiCad chips left no money for the one part to read). They take what the cap has left."""
+        from contextlib import nullcontext
+        while self.looks_after:
+            st, item, ln, row = self.looks_after[0]
+            with record.part(st["name"]) if record is not None else nullcontext():
+                self.kicad_land_drawn(st, item, ln, row)
+            self._more_inputs(st, record)
+            self.looks_after.pop(0)
+
+    @staticmethod
+    def _more_inputs(st, record):
+        """What was fetched for a part after its own turn, into its lock inputs as well."""
+        got = record.take(st["name"]) if record is not None else None
+        if got:                                       # (EasyEDA's component, a maker land fetched after the batch)
+            seen = {(e.get("method"), e.get("url")): e for e in list(st.get("inputs") or []) + got}
+            st["inputs"] = sorted(seen.values(), key=lambda e: (str(e.get("url")), str(e.get("method"))))
 
     def _flush_one(self, st, job, fp_name, sym_name, r):
         """One queued part's batch answer r (a result, a hold, an error, "estimate only", "pending ..." or None)."""
@@ -6571,7 +6593,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         progress.total = len(todo)
 
     def save_state():                          # finished parts survive a cancel or a kill (a datasheet batch not sent
-        held = {id(w[0]) for w in r.waiting}   # yet is not finished)
+        held = {id(w[0]) for w in r.waiting + r.looks_after}   # or a drawing not looked at yet is not finished)
         write_text_atomic(state_f, json.dumps({k: v for k, v in state.items() if id(v) not in held}, indent=2))
         MG.write_stamp(out, ["librarian_state"])
     saved = time.time()
@@ -6599,6 +6621,11 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             save_state()
         raise
     r.flush_datasheets(log, record=rec)        # --datasheet-batch: one batch for every part that got this far
+    try:
+        r.land_looks(rec)
+    except BaseException:                      # stopped: the parts not looked at yet are not finished
+        save_state()
+        raise
     for it, *_ in todo:                        # how many runs in a row the API gave the second read no answer
         got = state[it["name"]].get("second_read")
         if got and it["name"] in unanswered and not (refresh is not None and (not refresh or it["name"] in refresh)):

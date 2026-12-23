@@ -8797,7 +8797,10 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
             L.checks_cut_short(st, had, "datasheet", e)       # review 2026-12-06 (R1): as Run.resolve does
         todo.append((it, st, ln))
     r.flush_datasheets(log)
+    from . import kicad_land_check as KL
     for it, st, ln in todo:
+        if KL.from_read(st):                          # as Run.finish_part does: pads built here need the maker's drawing too
+            r.kicad_land_drawn(st, it, ln, {})
         L.apply_state(it, st, ln)
         state[it["name"]] = st
         log(f"  {'done ' if L._done(st, out) else 'open '}{it['name']:<28} sym={it['source']['symbol'] or '-'}  fp={it['source']['footprint'] or '-'}")

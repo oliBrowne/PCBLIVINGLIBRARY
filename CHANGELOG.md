@@ -88,6 +88,9 @@ a minor release may change command-line options and file formats.
   - A read whose pads were the only open question is released when the drawing says it is this part's and gives exactly
     those pads.
   - It costs one more AI look for each such part. `pad_drawing_check = "off"` under `[datasheet]` turns it off.
+  - A read you approve in the app, or send with `ecadlib datasheet batch`, needs the drawing as well.
+  - KiCad's footprints are looked up after every part has been read, with what the cost cap has left. The price shown
+    before the reads counts the looks at the parts they build.
   - Not covered: footprints from the built-in tables of standard packages, leads that go through the board, and which
     pin is on which pad.
 
