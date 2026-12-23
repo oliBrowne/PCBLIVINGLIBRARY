@@ -16,6 +16,8 @@ from .crosscheck import Unavailable
 DPI, MAX_PAGES, WHOLE = 150, 5, 4       # pages sent as pictures; a PDF of at most WHOLE pages goes whole
 MAX_TOKENS = 12000
 UNITS = ("mm", "in", "mil")
+SHAPES = ("plain", "other", "unclear")
+SIDES = (("left", "top"), ("right", "top"), ("top", "left"), ("bottom", "left"))
 KINDS = [*DC.LAND_KINDS, *(k for k in DC.LEAD_KINDS if k not in DC.LAND_KINDS), "mask", "paste", "other"]
 LAND_PAGE = re.compile(                 # words a page with a land drawing has, for one ds_route finds no caption on
     r"(?i)land[\s-]*(?:pattern|dimension|layout|size)|(?:pad|board|pcb|p\.?\s?c\.?\s?b\.?(?:\s*board)?|copper)[\s-]*(?:layout|pattern|dimension)"
@@ -32,9 +34,13 @@ For each drawing give:
 - page: which of the pictures it is on, counted from 1
 - title: its printed caption or package name, "" when none
 - for_part (some pages draw several packages or part numbers): "yes" if the pages show that this drawing is for this part's package, "no" if it is for another one, "unclear" if they do not say
+- view (only for an outline drawing): "top" when the package is seen from above, "bottom" when the drawing is captioned as the bottom view or shows the terminals on the underside, "unclear" when it is neither or both views are in one drawing (when the views are drawn apart, give the one that has the pin numbers)
+- pins: the pad or pin numbers printed in or right beside the pads or leads, row by row. "left" and "right": the pads along that side of the drawing, from the top one down; "top" and "bottom": from left to right. One entry for each pad of the row: its number exactly as printed, "" for a pad with no number, one "..." in place of pads that are cut away or that you did not count. Never fill in a number that is not printed there, however sure you are of it; a dot, a cut corner or the words "pin 1" with an arrow is only the number 1 at that pad. Leave the thermal pad out unless it stands in a row. All four empty when no number is printed at a pad.
 - pads_drawn: how many copper pads (outlines: leads or terminals) the drawing shows in all. Count them in the picture; for a row broken by dots or a break line use a printed count or the number printed at the last one, else 0. An exposed / thermal pad counts as one more, however it is hatched or divided. Solder paste openings, vias, solder mask openings and bare holes without copper are not pads.
 - generic: true when the drawing stands for a series of sizes: a row broken by a break line, a count or length given as a letter or formula ("N x 2.54", "(n-1) x P") with no value for this part
 - unit: "mm", "in" or "mil" as printed (both printed: give the mm numbers)
+- pad_shape (only for a land drawing): look at the outline of every pad in the picture, whether or not a number is printed for it. "plain" when each pad is a full rectangle (its corners may be rounded, its ends may be half circles) or a full circle. "other" when any pad has a notch, a cut-out, a cut corner, a curved or slanted side, an L shape or another odd outline, or when pads are joined into one piece of copper. "unclear" when the drawing is too small or too crowded to tell. A small cut at one corner of the thermal pad that marks pin 1 does not count, nor do vias, hatching, solder mask or paste openings drawn over a pad.
+- thermal_pieces (only for a land drawing): in how many separate pieces of copper the exposed / thermal pad (or the metal tab's pad) is drawn. 1 when it is one piece, also with vias, hatching, solder paste openings or solder mask lines drawn on it. The number of pieces when bare board separates them (a 3 x 3 grid of squares is 9). 0 when there is no such pad, or you cannot tell whether the squares are copper or only paste openings.
 - dims: one entry per printed dimension:
   - text: exactly as printed ("0.60", "28X (0.25)", "2.7 REF", "0.45 MIN")
   - value: its number, "" if only a range is printed (outlines: the nominal); min, max: only what the drawing prints as a range or as MIN / MAX (or as a tolerance, "2.5 +/-0.1": value 2.5, min 2.4, max 2.6), else ""
@@ -67,10 +73,15 @@ def schema():
     dim = _obj({"text": s("exactly as printed"), "value": s('number as printed, "" when only a range is'),
                 "min": s('"" when none is printed'), "max": s('"" when none is printed'),
                 "axis": {"enum": ["horizontal", "vertical", "both"]}, "kind": {"enum": KINDS}, "sure": {"type": "boolean"}})
-    one = _obj({"page": {"type": "integer"}, "title": s('"" when none'), "for_part": {"enum": ["yes", "no", "unclear"]},
+    fields = {"page": {"type": "integer"}, "title": s('"" when none'), "for_part": {"enum": ["yes", "no", "unclear"]},
                 "pads_drawn": {"type": "integer", "description": "0 when it cannot be counted"},
-                "generic": {"type": "boolean"}, "unit": {"enum": list(UNITS)}, "dims": {"type": "array", "items": dim}})
-    return _obj({"lands": {"type": "array", "items": one}, "outlines": {"type": "array", "items": one},
+                "generic": {"type": "boolean"}, "unit": {"enum": list(UNITS)}, "dims": {"type": "array", "items": dim}}
+    row = lambda d: {"type": "array", "items": {"type": "string"}, "description": d}
+    fields["pins"] = _obj({k: row(f"numbers printed at the pads of this side, from the {a}") for k, a in SIDES})
+    land = _obj({**fields, "pad_shape": {"enum": list(SHAPES)},
+                 "thermal_pieces": {"type": "integer", "description": "0 when there is none or it cannot be told"}})
+    outline = _obj({**fields, "view": {"enum": ["top", "bottom", "unclear"]}})
+    return _obj({"lands": {"type": "array", "items": land}, "outlines": {"type": "array", "items": outline},
                  "notes": s("anything that makes this reading doubtful")})
 
 
@@ -161,17 +172,25 @@ def parse(msg, page_list=()):
                 if any(q is not None for q in v.values()):
                     dims.append(dict(v, kind=x["kind"], axis=x.get("axis"), text=str(x.get("text") or "")))
             p, n = d.get("page"), d.get("pads_drawn")
+            count = lambda n: n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else None
+            shape = {"pad_shape": d["pad_shape"] if d.get("pad_shape") in SHAPES else "unclear",
+                     "thermal_pieces": count(d.get("thermal_pieces"))} if which == "lands" else \
+                {"view": d["view"] if d.get("view") in ("top", "bottom") else "unclear"}
+            pins = d.get("pins") if isinstance(d.get("pins"), dict) else {}
+            shape["pins"] = {k: ["" if n is None else str(n).strip().replace("\u2026", "...") for n in pins.get(k) or ()]
+                             if isinstance(pins.get(k), list) else [] for k, _ in SIDES}
             out[which].append({"page": page_list[p - 1] if isinstance(p, int) and 0 < p <= len(page_list) else None,
                                "title": str(d.get("title") or "")[:120], "unit": d["unit"], "dims": dims,
                                "for_part": d.get("for_part") if d.get("for_part") in ("yes", "no") else "unclear",
-                               "generic": d.get("generic") is True,
-                               "pads_drawn": n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else None})
+                               "generic": d.get("generic") is True, **shape,
+                               "pads_drawn": count(n)})
     return out
 
 
 def read(reader, job, package=None):
     """The maker's drawings of this job's PDF -> {"status": "read" | "waiting" | "none", "why", "lands", "outlines",
-    "pages", "via" (assistant: your assistant's look, no source independent of its own read)}. job: at least "data" (the PDF) and "part"; "cited_pages" (pages). Raises only when the API gave no answer (retried next run)."""
+    "pages", "owed" (with none: not sent, no key yet or the cost cap used up: to be asked again), "via" (assistant: your assistant's look, no source independent of its own read)}. job: at least "data" (the PDF) and "part"; "cited_pages" (pages);
+    "only_saved" (why nothing may be sent: then a saved answer to this very question, or none). Raises only when the API gave no answer (retried next run)."""
     from . import datasheet as D, pdf_render as PR
     none = lambda why, status="none": {"status": status, "why": why, "lands": [], "outlines": [], "pages": []}
     data, part = job.get("data"), str(job.get("part") or "")
@@ -191,6 +210,10 @@ def read(reader, job, package=None):
         return none("no page of the datasheet looks like a land or package drawing")
     model = (reader.cfg.get("cross_check_model") or "").strip() or getattr(reader, "model", "") or ""
     key = "pads-" + hashlib.sha256(json.dumps([digest, model, part, package, page_list, DPI, version()]).encode()).hexdigest()[:24]
+    saved = getattr(getattr(reader, "results", None), "get_check", None)
+    if job.get("only_saved") and "message" not in (callable(saved) and saved(key) or {}):     # never sent: the reason why
+        return dict(none(job["only_saved"]), owed=True)
+    job = dict(job, look=version())
     try:
         images = [PR.render_png(data, p, DPI) for p in page_list]
     except Exception as e:
@@ -202,18 +225,19 @@ def read(reader, job, package=None):
     except D.AssistantPending as e:
         return none(str(e), "waiting")
     except Unavailable as e:
-        return none(str(e))
-    saved = getattr(getattr(reader, "results", None), "get_check", None)
+        return dict(none(str(e)), **({"owed": True} if getattr(e, "later", False) else {}))
     mine = getattr(reader, "assistant", None) is not None or callable(saved) and (saved(key) or {}).get("via") == "assistant"
     return dict(got, status="read", why="", pages=page_list, **({"via": "assistant"} if mine else {}))
 
 
 def saved_look(reader, part):
-    """Is a look at this part's drawing in the reader's result cache? Without a key it is all there can be."""
+    """Is a look at this part's drawing, by the instructions of today, in the reader's result cache? Without a key it is all there
+    can be. (It may be of another PDF, package or model: only `read` can tell.)"""
     d = getattr(getattr(reader, "results", None), "dir", None)
     for f in d.glob("pads-*.json") if d and d.is_dir() else ():
         try:
-            if json.loads(f.read_text(encoding="utf-8")).get("part") == part:
+            rec = json.loads(f.read_text(encoding="utf-8"))
+            if rec.get("part") == part and rec.get("look") == version():
                 return True
         except (OSError, ValueError, AttributeError):
             continue

@@ -590,7 +590,7 @@ def test_workspace_and_mcp_tools():
             except ValueError as e:
                 assert "approve the cost first" in str(e) and not api.of("/v1/messages/batches"), e
             q = M.call_tool(ws, "datasheet_estimate", {"bom": bom})["ai"]
-            assert q["parts"] == 2 and q["approve_usd"] > 0, q
+            assert q["parts"] == 3 and q["looks"] == ["TPS1234DSGR"] and q["approve_usd"] > 0, q
             lines = [{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                       "params": {"name": "datasheet_batch", "arguments": {"bom": bom, "approved_usd": q["approve_usd"],
                                                                          "over_limit_ok": True}}}]

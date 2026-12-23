@@ -42,6 +42,29 @@ async function local(browser, width) {
     check("go to step 2 scrolls there" + w, box && box.y < 300, box && box.y);
     check("focus lands on Fill missing parts" + w, await p.evaluate(() => document.activeElement && document.activeElement.id) === "librun");
   });
+  await step("looks tick box" + w, async () => {             // the price follows it, the yes carries it (app.ai_read looks)
+    const sent = [];
+    await p.route("**/api/ai/read", r => { sent.push(r.request().postDataJSON()); r.fulfill({ status: 400, contentType: "application/json", body: '{"error": "stop here"}' }); });
+    await p.evaluate(q => showAi(q), cfg.quote);
+    const both = await text(p, "#aibox");
+    check("the box names the looks and their price" + w, /Also compare 2 KiCad footprints/.test(both) && await p.isChecked("#ailooks"), both);
+    await p.uncheck("#ailooks");
+    const one = await text(p, "#aibox");
+    check("the price follows the box" + w, one !== both && !(await p.isChecked("#ailooks")) && await p.evaluate(() => document.activeElement.id) === "ailooks", one);
+    await p.click("#aigo");
+    await p.waitForFunction(() => /stop here/.test(document.querySelector("#liberr").innerText));
+    check("the yes says without the looks" + w, sent.length === 1 && sent[0].looks === false && sent[0].approved_usd === cfg.quote.offer.other.approve_usd, JSON.stringify(sent));
+    await p.check("#ailooks");
+    check("ticked again: the first price" + w, await text(p, "#aibox") === both, await text(p, "#aibox"));
+    await p.evaluate(q => showAi(q), cfg.quote_only);
+    check("only looks, not ticked: nothing to start" + w, await p.locator("#aigo").count() === 0 && /No part needs a datasheet read/.test(await text(p, "#aibox")), await text(p, "#aibox"));
+    await p.check("#ailooks");
+    check("only looks, ticked: can start" + w, await p.locator("#aigo").count() === 1);
+    check("the box does not overflow" + w, await overflow(p) <= 0);
+    await shot(p, "looks" + width);
+    await p.unroute("**/api/ai/read");
+    await p.evaluate(() => { showAi(null); document.querySelector("#liberr").innerHTML = ""; });
+  });
   await step("part cards" + w, async () => {
     const id = await p.evaluate(async () => (await (await fetch("/api/triage/history", { headers: { "X-Ecadlib-Key": sessionStorage.getItem("ecadlib_key") } })).json()).triages.find(h => h.bom === "uploads/sample_bom.csv").id);
     await p.click(`#histrows [data-open="${id}"]`);
