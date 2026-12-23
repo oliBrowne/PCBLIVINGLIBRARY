@@ -17,11 +17,12 @@ Safety, because a tunnel puts this on the internet even when it listens on 127.0
   browser needs to read the reply, and it needs the token like any request (with --no-auth, none);
 - file arguments must be inside the workspace or a --lib folder (--any-path lifts that);
 - bodies over 10 MB are refused. Standard library only."""
-import hmac, http.server, ipaddress, json, secrets, sys, threading
+import hmac, http.server, ipaddress, json, secrets, sys, threading, time
 from urllib.parse import urlsplit
 
 from . import mcp_server as M
 
+DRAIN_BODY, DRAIN_S = 1 << 20, 2                             # of a refused request (Handler._drain)
 MAX_BODY = 10 * 1024 * 1024
 LOCAL = {"localhost", "127.0.0.1", "::1"}
 
@@ -77,6 +78,26 @@ def make_server(ws, host="127.0.0.1", port=8766, path="/mcp", token=None, origin
             self.end_headers()
             if data and self.command != "HEAD":
                 self.wfile.write(data)
+            if status >= 400:
+                self._drain()
+
+        def _drain(self):
+            """Take in what a refused request still sends before the connection closes. Closed with the body unread, Windows
+            aborts the connection and the client gets "connection aborted" (WinError 10053) in place of the refusal. At
+            most DRAIN_BODY bytes and DRAIN_S seconds: a refused caller holds nothing for longer."""
+            try:
+                left = 0 if self.body_read or self.headers.get("Transfer-Encoding") else \
+                    min(int(self.headers.get("Content-Length") or 0), DRAIN_BODY)
+                self.wfile.flush()
+                until = time.monotonic() + DRAIN_S
+                while left > 0 and (wait := until - time.monotonic()) > 0:
+                    self.connection.settimeout(wait)
+                    got = self.rfile.read1(left)
+                    if not got:
+                        break
+                    left -= len(got)
+            except (OSError, ValueError):                   # gone, too slow, or no length: closed as it is
+                pass
 
         def _cors(self):
             """CORS headers for a page at an origin given with --allow-origin (no other origin, not even a local one)."""
@@ -164,7 +185,10 @@ def make_server(ws, host="127.0.0.1", port=8766, path="/mcp", token=None, origin
                 return
             self._send(405, {"error": "no sessions to end"}, {"Allow": "POST"})
 
+        body_read = False                                   # (this request's body was taken off the connection)
+
         def do_POST(self):
+            self.body_read = False
             if not self._ours():
                 return self._send(404, {"error": "not found"})
             if self._refuse():
@@ -189,6 +213,7 @@ def make_server(ws, host="127.0.0.1", port=8766, path="/mcp", token=None, origin
                 if n < 0 or n > MAX_BODY:
                     return self._send(413 if n > MAX_BODY else 400, {"error": "body too large" if n > MAX_BODY else "bad length"})
                 raw = self.rfile.read(n)
+                self.body_read = True
             try:                                            # utf-8-sig: a byte-order mark, as the stdio server reads it
                 msg = json.loads(raw.decode("utf-8-sig", errors="replace")) if raw.strip() else None
             except (ValueError, RecursionError):

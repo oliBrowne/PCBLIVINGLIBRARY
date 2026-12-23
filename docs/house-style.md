@@ -79,7 +79,7 @@ The model is set in `ecadlib.toml`, the same way as every other AI feature (see 
 
 ```toml
 [style]
-model = "claude-haiku-5-5"      # "" = [ai] model (Claude Opus 5.5 by default)
+model = "claude-haiku-5-5"      # "" = [ai] model (Claude Sonnet 5.6 by default)
 # provider = "ollama"           # or a local / other model just for this
 # model = "qwen2.5:14b"
 ```

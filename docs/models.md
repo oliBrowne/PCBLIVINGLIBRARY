@@ -32,7 +32,7 @@ visual check) for every model above, and `ecadlib costs` prints the same for the
 
 [ai]                                   # Claude (the default: this block is the same as having none)
 provider = "anthropic"                 # ecadlib keys set ANTHROPIC_API_KEY
-model = "claude-opus-5-5"
+model = "claude-sonnet-5-6"            # or "claude-opus-5-5" (twice the price), "claude-haiku-5-5" (cheapest)
 
 [ai]                                   # Claude through Amazon Bedrock (no Anthropic key: AWS credentials)
 provider = "bedrock"                   # export AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (/ AWS_SESSION_TOKEN)
@@ -45,7 +45,7 @@ model = "gpt-6.2-sol"
 
 [ai]                                   # OpenRouter (any model it serves)
 provider = "openrouter"                # ecadlib keys set OPENROUTER_API_KEY
-model = "anthropic/claude-opus-5.5"    # OpenRouter's ids use dots: anthropic/claude-sonnet-5.5, anthropic/claude-haiku-5.5,
+model = "anthropic/claude-sonnet-5.6"  # OpenRouter's ids use dots: anthropic/claude-opus-5.5, anthropic/claude-haiku-5.5,
                                        # or any id listed at https://openrouter.ai/models (an id it does not list is
                                        # refused before any request, with the closest ids it does list)
 
@@ -82,7 +82,7 @@ computer listens on (a shared machine: that server is not yours). For any other 
 a terminal: `ecadlib keys allow CORP_LLM_KEY llm.corp.example` (it asks, and keeps the answer in your user
 settings, not in the project). In a script or CI, set `ECADLIB_KEY_HOSTS="CORP_LLM_KEY=llm.corp.example"` instead.
 Without it nothing is sent and the message names the key and the host. A local server that takes no key needs
-none of this. The cost dialogs name the server next to the model ("claude-opus-5-5 at api.anthropic.com").
+none of this. The cost dialogs name the server next to the model ("claude-sonnet-5-6 at api.anthropic.com").
 
 `ecadlib ai show` prints the model, endpoint, whether its key variable is set (never the value), the capability
 profile and the rails a read runs; `--detect` asks the server about the model; `ecadlib ai rails` lists every rail;
