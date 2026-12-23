@@ -312,7 +312,7 @@ CODES = {
                                   [r"^(?:verify: )?footprint: the datasheet prints the holes but no pad size, so the "
                                    r"pads were sized by KiCad's connector rule"]),
     "datasheet.tht_copper_unread": ("The datasheet prints the hole but no pad size for {pads}. KiCad's connector rule "
-                                    "(the hole plus 0.5 mm of copper) is KiCad's own land only for a pin header's pins, "
+                                    "(the hole plus 0.5 mm of copper) is used only where every pin has one printed hole size, "
                                     "so these pads would be a guess.",
                                     "Draw the pads from the maker's recommended land, or pick a footprint.",
                                     [r"^(?:verify: )?(?:no )?footprint: the datasheet prints the hole but no pad size "

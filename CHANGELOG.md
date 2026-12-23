@@ -610,8 +610,19 @@ a minor release may change command-line options and file formats.
   first member's own sheet, which held the ATtiny1616 and ATtiny1617.
 - Two agreeing reads no longer release a footprint when the BOM, the part search or the maker's ordering code names
   another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
+- A library built before chokes and arrays had their own symbol file: such a released part keeps the shared one and its
+  name, unless another part uses the same file. Those are built again, and a released one changes only once you approve it.
+  A choke with no Value shows its part number on the schematic.
+- "T-1 3/4 T/H" in an LED's description is a lamp size, not four terminals.
 - A part built while the API failed on its second read is asked again on the next runs (five at most, then with
   `--refresh`). It counted as finished before and waited for a person for good.
+- A through-hole part whose drawing prints the hole and no pad size (terminal blocks, board-mount headers, test points)
+  is now built and can be released without a person: the maker's hole is kept, 0.5 mm of copper goes round it (less, never
+  under 0.3 mm, where pins stand close), and a note says so. It needs a second read that agrees on the place and size of
+  every hole and on the side the housing stands on. KiCad draws bigger pads on some of these parts. Holes of more than
+  one size, slots, lugs and pegs still wait, and so does a drawing with a recommended land.
+- A plain connector or a one-pin test point whose pins have numbers and no names is no longer held for its pin names when
+  the second read of the datasheet found no names either.
 - Windows: a key or sign-in stored in the same moment the setup page read the key file could fail to be stored, or be
   taken as missing. Both now try again.
 - While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
