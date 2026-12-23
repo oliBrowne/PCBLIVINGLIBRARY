@@ -1946,6 +1946,123 @@ def _mpn_names_package(st, item, ln, row, built, diode, kind):
     return any(_names_built(t, built, diode, kind) for t in texts) or not any(_names_package(t, diode, kind) for t in texts)
 
 
+# pad numbers of a shield, a peg's ring or a mounting pad: no pin of the part
+_MECH_PAD = re.compile(r"(?i)(?:MP|SH|S|G|MH|SHIELD|CASE)\d*")
+
+
+def listing_clash(st, item, row, text):
+    """What a part search's listing of this part number says against the footprint built (its .kicad_mod text), as a
+    'package: ...' note, or None: another mounting, another number of contacts or pitch, or, for pads built from a
+    datasheet read, another form of the leads. Nothing is compared where a slot's angle cannot be told (land_holes)."""
+    try:
+        pads = land_holes(text)
+    except ValueError:
+        return None
+    return mounting_clash(st, item, row, pads) or contacts_clash(st, item, row, pads) or spacing_clash(st, item, row, pads) \
+        or form_clash(st, item, row, pads)
+
+
+def _not_built(st, item, said):
+    mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()
+    return (f"package: the part search's listing of {mpn} says {said}, which is not the land built "
+            f"({(st.get('footprint') or {}).get('source')}): compare the land with the datasheet, then pick the right footprint "
+            "or release the part yourself")
+
+
+def form_clash(st, item, row, pads):
+    """'package: ...' when the listing names formed leads, a long body or more leads beside the tab than a land built from
+    a datasheet read shows (stdparts.not_the_form_read); package_unconfirmed asks it of the lands of the table."""
+    from . import stdparts as SP
+    row = row or {}
+    said = "" if row.get("src_several") or easyeda_case(row) else str(row.get("src_package_said") or "")
+    if not said or not str((st.get("footprint") or {}).get("source") or "").startswith("datasheet:"):
+        return None
+    if _two_holes(row, pads):                         # (its lead spacing says which form it is: spacing_clash)
+        return None
+    form = SP.not_the_form_read(said, (st.get("read_package") or {}).get("name"), [p for p in pads if str(p[0]).strip()])
+    return _not_built(st, item, f"{form} ({said!r})") if form else None
+
+
+def mounting_clash(st, item, row, pads):
+    """'package: ...' when a part search lists this part number as surface mount only and every pad of the footprint built
+    is drilled, or as through hole only and no pin has a drilled pad alone: the maker sells both forms of many
+    connectors, switches and capacitors, one number apart and on one sheet. Asked of a land from any source. Pegs' bare
+    holes are no pads, and a land with both kinds of pads clashes with neither word."""
+    from .search_land import dims
+    row = row or {}
+    said = "" if row.get("src_several") else dims(row.get("src_dims")).get("mounting") or ""
+    smd, tht = bool(re.search(r"(?i)surface\s*mount", said)), bool(re.search(r"(?i)through[\s-]*hole", said))
+    if smd == tht:
+        return None
+    pins = {}                                         # a number with one surface pad is a surface pin (thermal vias, its tab)
+    for p in pads:
+        n = str(p[0]).strip()
+        if n and not _MECH_PAD.fullmatch(n):
+            pins[n] = pins.get(n, True) and bool(p[6] and p[7])
+    if not pins or not (all(pins.values()) if smd else not any(pins.values())):
+        return None
+    return _not_built(st, item, f"{'surface mount' if smd else 'through hole'} ({said!r})")
+
+
+def _two_holes(row, pads):
+    """(the lead spacing a listing gives a two-lead part, the distance of the two drilled pads built), or None."""
+    from .search_land import dims, _one
+    said = _one(dims((row or {}).get("src_dims")).get("lead_spacing"))
+    two = [p for p in pads if str(p[0]).strip()]
+    if not said or (row or {}).get("src_several") or len(two) != 2 or two[0][0] == two[1][0] or not all(p[6] and p[7] for p in two):
+        return None
+    return said, math.hypot(two[0][1] - two[1][1], two[0][2] - two[1][2])
+
+
+def spacing_clash(st, item, row, pads):
+    """'package: ...' when a listing's lead spacing is not the distance of a two-lead part's holes: capacitors of one series
+    and body are sold with straight and with formed leads (2.5 and 5 mm), a letter apart."""
+    got = _two_holes(row, pads)
+    if not got or abs(got[0] - got[1]) <= 0.3:
+        return None
+    return _not_built(st, item, f"a lead spacing of {got[0]:g} mm (the footprint has {got[1]:.3g})")
+
+
+def contacts_clash(st, item, row, pads):
+    """'package: ...' when a part search counts a board connector's positions, or gives its pitch, and the footprint built
+    has another: a series sheet lists every size in one table, and two reads can take the same wrong
+    row. Asked of a listing that gives both numbers. Pads with a letter in their number (MP, SH) are no positions; a DIP
+    switch, listed without a connector type, has two pads a position; the pitch is looked for between neighbours along
+    either side, so staggered rows show theirs."""
+    from .search_land import dims, _one
+    row = row or {}
+    d = {} if row.get("src_several") else dims(row.get("src_dims"))
+    said, pitch = re.fullmatch(r"\s*(\d{1,3})\s*", d.get("positions") or ""), _one(d.get("pitch"))
+    if not said or not pitch:
+        return None
+    named = [str(p[0]).strip() for p in pads]
+    pads = [p for p, n in zip(pads, named) if n.isdigit()]
+    if not pads or any(n and not n.isdigit() and not _MECH_PAD.fullmatch(n) for n in named):   # (a USB-C's A1 to B12)
+        return None
+    by = {}                                           # a number's pads, the biggest first (a power pad's thermal vias share its number)
+    for p in sorted(pads, key=lambda p: -p[3] * p[4]):
+        by.setdefault(str(p[0]).strip(), []).append(p)
+    size = lambda p: tuple(sorted((round(p[3], 1), round(p[4], 1))))
+    have, want, sizes = len(by), int(said[1]), [size(g[0]) for g in by.values()]
+    alike = max(sizes.count(z) for z in sizes)        # (numbered tabs, a card's detect pins, power pins: another size of pad)
+    last = max((int(n) for n in by if n.isdigit()), default=0)          # (a polarized one numbers past its missing contacts)
+    both = max(sum(size(p) == z for p in pads) for z in set(sizes))     # (an edge card's two sides, one number for both)
+    loaded = re.fullmatch(r"\s*(\d{1,3})\s*", d.get("loaded") or "")
+    right = {want, int(loaded[1]) if loaded else want} | (set() if d.get("connector") or d.get("contact") else {2 * want})
+    steps = set()
+    for k in (1, 2):                                  # between their biggest pads, or their middles (a pole with several pins)
+        for at in (sorted(g[0][k] for g in by.values()), sorted((min(p[k] for p in g) + max(p[k] for p in g)) / 2 for g in by.values())):
+            steps |= {b - a for a, b in zip(at, at[1:]) if b - a > 0.1}
+    rows = re.fullmatch(r"\s*(\d{1,2})\s*", d.get("rows") or "")
+    if have not in right and not (have > want and alike in right) and both not in right and last not in right:
+        what = f"{want} positions (the footprint has {have})"
+    elif steps and have > (2 if not rows else int(rows[1])) and not any(abs(s - pitch) <= 0.02 for s in steps):
+        what = f"a pitch of {pitch:g} mm (the footprint has {min(steps):.3g})"
+    else:
+        return None
+    return _not_built(st, item, what)
+
+
 def package_unconfirmed(st, item, ln, row, kind, pdf=None):
     """'package: ...' when a part with a maker part number was built on a land that only its own BOM line names, and nothing
     independent says the BOM is right. New real BOMs 2026-12-06: B130LAW-7-F (a SOD-123 part) built on the BOM's SOD-323,
@@ -1968,7 +2085,8 @@ def package_unconfirmed(st, item, ln, row, kind, pdf=None):
     which case it is: no part search ran (a key helps), the listing names another or no comparable package, several makers
     list the number, no listing was found, a do-not-populate line is never looked up.
     Asked first, of every KiCad or standard land wherever it came from: the listing's own words against it
-    (stdparts.not_plain_land: formed leads, more leads beside the tab than the land has)."""
+    (stdparts.not_plain_land: formed leads, more leads beside the tab than the land has). A land built from
+    a read is asked by listing_clash, which sees its pads."""
     from . import package_text as PX, stdparts as SP
     row = row or {}
     fp, sym = st.get("footprint") or {}, st.get("symbol") or {}
@@ -2513,6 +2631,9 @@ class Run:
         try:                                        # Oliver 12-06: a package only the BOM names is held, with the reason
             doubt = package_unconfirmed(st, item, ln, row, kind,   # (st: a maker land a read confirmed is not asked)
                                         pdf=lambda: self.package_pdf(item, ln, row, st))
+            fp = (st.get("footprint") or {}).get("kicad_mod")
+            if fp and st.get("symbol") and not doubt:
+                doubt = listing_clash(st, item, row, (self.out / fp).read_text(encoding="utf-8"))
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             doubt = f"check: the package check could not read this line ({type(e).__name__}): check the part by hand"
         if doubt and doubt not in st["verify"]:
@@ -3516,6 +3637,8 @@ class Run:
                     if sym_lib in LOGIC_LIBS else ""
                 if not gates and v["status"] == "unchecked" and not v.get("doubt") and data:
                     gates = self.eliminated_pin(st, sym_ref, mpn, once, chain, data, package_texts(land, case, device), v)
+                if not gates and v["status"] == "unchecked" and sym_lib in LOGIC_LIBS and data:
+                    gates = self.single_gate_pins(mpn, once, chain, data, package_texts(land, case, device))
         except Exception as e:
             gates = ""
             st["tried"].append(f"kicad: {sym_ref} for {mpn}: the text table's gate pin / elimination check failed "
@@ -3596,6 +3719,22 @@ class Run:
         return (f"its {named} named pins agree with the pin table on page {got['page']}, and its "
                 f"{len(filled)} unnamed gate pins take that table's own rows in the same column ({', '.join(filled)}): "
                 f"each output its gate's Y, each input an A / B of the same gate, page {got['page']}")
+
+    def single_gate_pins(self, mpn, pins, chain, data, packages):
+        """A logic part with ONE gate (74LVC1G04, 74LVC1G08), its gate pins drawn without names: what they are called
+        follows from the gate alone: the output Y, the one input A, two inputs A and B (either way round: the same
+        gate). The maker's own table must then agree with every pin of the symbol so named, in this package's column,
+        as for any symbol with names (pin_sources.check_library). For the tables whose columns are packages ('TSSOP5, SC-74A,
+        XSON5 and X2SON5 | XSON6 | X2SON4', Nexperia), where VCC and GND alone do not tell the columns apart. Only plain
+        gates (single_gate_names). -> the confirming words, or ''."""
+        from . import pin_sources as PS
+        for names in single_gate_names(pins, logic_pins(chain)):
+            w = PS.check_library(data, names, part=mpn, package=packages)
+            if w.get("status") == "agreed":
+                gate = ", ".join(f"{nm}={n}" for (n, nm), (_, old) in zip(names, pins) if not old)
+                return (f"its pins, the unnamed ones called as the gate has them ({gate}), all agree with the "
+                        f"{w.get('where', 'pin table')} on page {w['page']}")
+        return ""
 
     def eliminated_pin(self, st, sym_ref, mpn, pins, chain, data, packages, v):
         """K1 ELIMINATION: the pin check found a table that names all of the symbol's pins but one ('names 15 of 16
@@ -6113,6 +6252,25 @@ def logic_pins(chain):
     return out
 
 
+def single_gate_names(pins, logic):
+    """The ways a one-gate logic symbol's unnamed pins can be called (single_gate_pins): [pins with every name], [] when
+    the symbol is not one plain gate: exactly one unnamed output, one or two unnamed inputs, none inverted at the input,
+    all of one unit; a tri-state output has an enable among its inputs and is none, nor is a symbol that names a pin
+    other than its supplies and no-connects."""
+    from . import pin_text as PT
+    blank = [n for n, nm in pins if not nm]
+    if not blank or any(n not in logic for n in blank) or len({n for n, _ in pins}) != len(pins) or \
+            len({logic[n][0] for n in blank}) != 1 or \
+            any(nm and not PT.NC.match(nm) and logic.get(n, ("", ""))[1] != "power_in" for n, nm in pins):
+        return []
+    outs = [n for n in blank if logic[n][1] in ("output", "open_collector")]
+    ins = [n for n in blank if logic[n][1] == "input" and not logic[n][2]]
+    if len(outs) != 1 or len(ins) not in (1, 2) or len(outs) + len(ins) != len(blank):
+        return []
+    ways = [("A",)] if len(ins) == 1 else [("A", "B"), ("B", "A")]
+    return [[(n, nm or {outs[0]: "Y", **dict(zip(ins, way))}[n]) for n, nm in pins] for way in ways]
+
+
 LAND_DRILL_TOL = 0.2        # mm: a hole read from the datasheet against KiCad's hole for the same pad (2026-12-09)
 
 
@@ -7470,11 +7628,11 @@ AGREEING_FLAG = ("released on two agreeing reads by your assistant, not checked 
 def package_texts(land, case, device):
     """The words that say which package a part comes in, for the pin table's column (pin_text._named_column): the
     land's name, the part search's case and its device package. A case is often a group ('8-TSSOP, 8-MSOP' for TI's
-    VSSOP): with no device package beside it, a case that names several families says nothing, or the TSSOP column
-    of a sheet headed 'VSSOP TSSOP' passed for this part's (review 2026-12-21)."""
+    VSSOP): with no land or no device package beside it, a case that names several families says nothing, or the
+    TSSOP column of a sheet headed 'VSSOP TSSOP' passed for this part's (review 2026-12-21)."""
     from . import pin_text as PT
     land, case, device = (str(t or "") for t in (land, case, device))
-    if not device and len(PT.package_families([case])) > 1:
+    if not (device and land) and len(PT.package_families([case])) > 1:
         case = ""
     return tuple(t for t in (land, case, device) if t)
 

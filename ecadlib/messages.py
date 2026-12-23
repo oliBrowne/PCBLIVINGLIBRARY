@@ -259,12 +259,12 @@ CODES = {
                                       "yourself.",
                                       [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
                                        r"\(its (?P<said>.+?); land built: "]),
-    "librarian.package_not_plain": ("The part search's listing of {mpn} says {said}, but the footprint built ({land}) "
-                                    "is the plain one.",
+    "librarian.package_not_plain": ("The part search's listing of {mpn} says {said}, and the footprint built "
+                                    "is another form of it.",
                                     "Compare the footprint with the datasheet, then pick the right one or release the "
                                     "part yourself.",
                                     [r"^(?:verify: )?package: the part search's listing of (?P<mpn>.+?) says (?P<said>.+?) "
-                                     r"\(.+\), which is not the land built \((?P<land>\S+)\):"]),
+                                     r"\(.+\), which is not the land built \(.+?\): compare "]),
     "librarian.kicad_land_waits": ("KiCad's footprint {land} waits to be compared with the maker's drawing.",
                                    "Let your assistant answer the drawing request, then run again.",
                                    [r"^(?:verify: )?footprint: KiCad's (?P<land>\S+) is not yet compared with the maker's "
