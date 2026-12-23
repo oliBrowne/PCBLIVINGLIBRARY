@@ -462,6 +462,9 @@ def _slid(rows, ax, width):
         return True
     if 1 < len(short) < len(long_) and len(long_) > 3:                   # (a single pad there is the tab)
         return True
+    step, gap = (min((b - a for a, b in zip(r, r[1:])), default=0) for r in (long_, short))
+    if gap and len(short) < len(long_) and abs(gap - step) <= SAME:      # two pads midway between three of the same pitch
+        return True
     return any(max(st) > 1.5 * min(st) for r in (long_, short) if (st := [b - a for a, b in zip(r, r[1:])]))
 
 

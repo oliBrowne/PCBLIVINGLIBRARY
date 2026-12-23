@@ -62,7 +62,7 @@ def test_two_rows_slid_along_each_other_are_not_proved_by_the_leads():
         dim("lead_pitch", V, .95)]})["status"]
     three = lambda y: [p for p in sot([y]) if p["c"] != (-1.14, 0)]
     assert small(sot((-.95, .95))) == small(three(0)) == "agrees"
-    assert small(sot((0, .95))) == small(three(.95)) == small(three(-.95)) == "unproven"     # opposite a lead, not its place
+    assert small(sot((-.475, .475))) == small(sot((0, .95))) == small(three(.95)) == small(three(-.95)) == "unproven"     # opposite a lead, not its place
 
 
 def test_what_is_not_printed_proves_nothing():
