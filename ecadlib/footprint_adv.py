@@ -483,22 +483,26 @@ def _body_max(v):
 
 def _to_max(spec, box):
     """A body box read at the nominal size -> grown about its centre to the read maximum on each side that matches
-    body_length or body_width's nominal (within BODY_NOM_MATCH); other sides as read."""
+    body_length or body_width's nominal (within BODY_NOM_MATCH); other sides as read. Each side is one dimension's and
+    each dimension grows one side, matched on the sides as read (691214110002, 7.05 x 7.4: L grew x to 7.2, near enough
+    to W's 7.4 to be grown again to 7.7)."""
     x1, y1, x2, y2 = box
-    sides = [x2 - x1, y2 - y1]
+    sides, dims = [x2 - x1, y2 - y1], []
     for k in ("body_length", "body_width"):
-        if not spec.get(k):
-            continue
         try:
             nom, big = _dim(spec[k])[1], _body_max(spec[k])
-        except Exception:                                  # a form dim() does not read: the box stays as read
+        except Exception:                                  # not read, or a form dim() does not read: the box stays as read
             continue
-        if not nom or big <= nom:
-            continue
-        for i, side in enumerate(sides):
-            if abs(side - nom) <= BODY_NOM_MATCH * nom:
-                sides[i] = big
-                break
+        if nom:
+            dims.append((nom, max(big, nom)))
+    best = None
+    for order in ((0, 1), (1, 0)):                         # length along x, or along y: the way that fits more sides, then closer
+        fit = [(i, big, abs(sides[i] - nom)) for i, (nom, big) in zip(order, dims) if abs(sides[i] - nom) <= BODY_NOM_MATCH * nom]
+        rank = (-len(fit), round(sum(d for _, _, d in fit), 6))
+        if best is None or rank < best[0]:
+            best = (rank, fit)
+    for i, big, _ in best[1]:
+        sides[i] = max(sides[i], big)
     cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
     return (_r4(cx - sides[0] / 2), _r4(cy - sides[1] / 2), _r4(cx + sides[0] / 2), _r4(cy + sides[1] / 2))
 

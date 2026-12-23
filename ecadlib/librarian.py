@@ -5621,7 +5621,7 @@ class Run:
                 self.folder_file_failed(st, job)
                 res = rd.cached(job)
             except CC.Held as e:
-                self.cross_check_held(st, e)
+                self.cross_check_held(st, e, job, fp_name, sym_name)
                 return
             except D.DatasheetError:
                 res = None
@@ -5650,7 +5650,7 @@ class Run:
                     finally:
                         rd.cached_only = was
                 except CC.Held as e:
-                    self.cross_check_held(st, e)
+                    self.cross_check_held(st, e, job, fp_name, sym_name)
                     return
                 except D.DatasheetError:
                     res = None
@@ -5684,7 +5684,7 @@ class Run:
                 return
             res = res or rd.read_now(job)
         except CC.Held as e:
-            self.cross_check_held(st, e)
+            self.cross_check_held(st, e, job, fp_name, sym_name)
             return
         except Exception as e:
             self.read_failed(st, job, e, cfg.get("folder"), rd.answered(job, e))
@@ -5765,9 +5765,48 @@ class Run:
             st["tried"].append(f"easyeda: failed ({type(e).__name__}: {e}{_where(e)})")
             checks_cut_short(st, had, "easyeda", e)
 
-    def cross_check_held(self, st, e):
+    def round_lamp(self, st, res, job, fp_name, sym_name):
+        """A round 5 or 3 mm two-lead LED, proved from the read and its second read (round_led.land): KiCad's own land and
+        its Device:LED, whose pin and pad 1 are the cathode, in place of a pin header with the read's pitch -> True when
+        both were put. Nothing of the read's numbers is built, so its pads, body and pin numbers hold nothing."""
+        from . import round_led as RL, pin_text as PT
+        mine = str((st.get("symbol") or {}).get("source") or "") == "kicad:Device:LED"      # (the BOM's designator says LED)
+        if not res or st["footprint"] or st["symbol"] and not mine or st.get("hint_fp") or st.get("alternate") or job.get("search_several") or \
+                str(D.settings(getattr(self, "rules", None)).get("standard_land") or "auto") == "off":
+            return False
+        try:
+            text = "\n".join(PT.page_texts(job.get("data")).values()) if job.get("data") else ""
+        except Exception:                             # noqa: BLE001 -- no text layer: the reads' lens size has to do
+            text = ""
+        pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
+        name, why = RL.land(res.get("spec") or {}, pins, (res.get("sidecar") or {}).get("notes"),
+                            (res.get("cross_check") or {}).get("checks"),
+                            job.get("search_description") or job.get("bom_text"), text)
+        if not name:
+            if RL.TYPES >= {(res.get("spec") or {}).get("package_type")} and re.search(r"\bLEDs?\b", str(job.get("search_description") or "")):
+                st["tried"].append(f"kicad: no round LED lamp's land taken: {why}")
+            return False
+        ref = f"LED_THT:{name}"
+        try:
+            text, _ = K.load_footprint(ref, self.http)
+            chain, _ = K.load_symbol("Device:LED", self.http)
+        except Exception as e:                        # noqa: BLE001 -- the library did not answer: held as before
+            st["tried"].append(f"kicad: {ref} could not be read ({type(e).__name__})")
+            return False
+        self.put_fp(st, text, fp_name, f"kicad:{ref}", self.http)
+        if not mine:
+            self.put_kicad_sym(st, chain, sym_name, fp_name, "kicad:Device:LED", kicad_params(job.get("mpn") or "", False))
+        st["tried"].append(f"kicad: footprint {ref} and symbol Device:LED: {why}")
+        whose = [str(r) for r in res.get("needs_review") or () if UNSURE_READ.search(str(r))]
+        if whose:                                     # the land is KiCad's, but that the part is this lamp the PDF says
+            st["verify"].append(f"datasheet: a person confirms the PDF read is this part's ({whose[0][:300]})")
+        return True
+
+    def cross_check_held(self, st, e, job=None, *names):
         """A datasheet read whose cross-check disagreed: nothing is written; both values go to the review."""
         Run.reading(st)                               # (an answer came back: no refused-download advice)
+        if job is not None and self.round_lamp(st, getattr(e, "res", None), job, *names):
+            return
         st["cross_check"] = {"status": "disagreed", "summary": CC.summary_line(e.record)}
         self.note_read_pins(st, getattr(e, "read_pins", None) or [], getattr(e, "read_groups", None) or [])   # (easyeda_land:
         #                                                         the read's leads; the read itself is not built)
@@ -5830,7 +5869,7 @@ class Run:
     def _flush_one(self, st, job, fp_name, sym_name, r):
         """One queued part's batch answer r (a result, a hold, an error, "estimate only", "pending ..." or None)."""
         if isinstance(r, CC.Held):
-            self.cross_check_held(st, r)
+            self.cross_check_held(st, r, job, fp_name, sym_name)
         elif isinstance(r, dict):
             had = (st["symbol"], st["footprint"])
             try:
@@ -6117,6 +6156,8 @@ class Run:
         other = [r for r in res["needs_review"] if r.startswith("datasheet from your folder:")]   # another file's PDF
         st["review"].extend(other)
         st["verify"].extend(other)                    # its own hold reason: a person confirms this PDF is this part's
+        if not edited and self.round_lamp(st, res, job, fp_name, sym_name):   # (never a strip's outline for a round lamp)
+            return
         got = []
         own = self.maker_land(st, res, job, fp_name, url)   # the maker's own land in place of a standard table's
         if own:

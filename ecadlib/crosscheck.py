@@ -1909,6 +1909,16 @@ def _unnamed(pins):
     return all(not str(x or "").strip() or numbered(n, x) for n, x in pins or ())
 
 
+def _end_unnamed(pins):
+    """A terminal block's drawing marks its two outer holes "1" and "End" (Wurth WR-TBL: 691214110002): "End" on the
+    highest number of a list 1..N whose other pins have no name of their own is that pin's place, not its function."""
+    nums = [str(n).strip() for n, _ in pins or ()]
+    if len(nums) < 2 or sorted(nums, key=lambda n: (len(n), n)) != [str(i + 1) for i in range(len(nums))]:
+        return pins
+    out = [(n, "" if str(n).strip() == str(len(nums)) and str(x or "").strip().lower() == "end" else x) for n, x in pins]
+    return out if _unnamed(out) else pins
+
+
 def names_none(first_pins, pins, unnumbered=False):
     """Neither read found a name for any terminal: every pin of both is called by its own number or nothing, and the
     second read lists the same numbers as the first. No list at all is no answer to the question, but where the pages
@@ -1926,7 +1936,7 @@ def none_named(checks):
 
 def against_read(first, second, first_pins, pins):
     """compare() with the second read's numbers, then its pin list -> the check record (no source fields)."""
-    pins = _tab_by_number(first, first_pins, pins)
+    first_pins, pins = _end_unnamed(first_pins), _end_unnamed(_tab_by_number(first, first_pins, pins))
     ep = ep_numbers(first, second, first_pins, pins) if first_pins and pins else None
     tab = first.get("own_tab")
     extra = compare_pins(first_pins, pins, ep, tab) if first_pins and pins else []
@@ -2029,6 +2039,16 @@ def keep_disagreed(reader, job, key, scope):
     DA.mark_compared(reader.assistant, dict(job, key=key))
 
 
+def _two_lead(msg):
+    """What the second read itself says of a two-lead part: its type, body and lead in mm, and what it wrote as unresolved."""
+    from . import datasheet as D
+    second = parse(msg)[0]
+    pkg = (json.loads(D.message_text(msg)).get("package") or {})
+    says = pkg.get("unresolved") if isinstance(pkg.get("unresolved"), list) else []
+    return {"package_type": second.get("package_type"), "says": [str(u)[:400] for u in says[:12]],
+            **{k: second[k][0] for k in ("body_length", "body_width", "terminal_width") if second.get(k)}}
+
+
 def second_read(reader, job, first, first_pins, model, own_only=False, scope="read"):
     """scope: what the read is compared with (land_second's built pads are another comparison: round_key).
     own_only: the symbol's pins are the maker's pin-out file's, and first_pins the balls the datasheet itself names
@@ -2078,6 +2098,8 @@ def second_read(reader, job, first, first_pins, model, own_only=False, scope="re
     doubts = _doubts(msg, job["part"])
     if doubts:                                        # (DS4: "value from memory", "for a different part": no number
         rec["doubts"] = doubts                        # differs, so nothing else sees it: datasheet.Reader._result)
+    if first.get("pin_count") == 2 and first.get("package_type") in ("pin_header", "custom"):
+        rec["second_two"] = _two_lead(msg)            # (round_led: a radial lamp has no package type of its own)
     if not pads and first.get("land_pads") and [d["field"] for d in rec["disagreed"]] == ["package_type"]:
         # only the package type's word differs, on a read built from the maker's whole land: the land drawing's pads
         # decide whether the word builds anything (ASE-16.000MHZ: qfn against custom), so they are asked for

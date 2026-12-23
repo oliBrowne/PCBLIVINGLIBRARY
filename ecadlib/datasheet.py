@@ -8425,6 +8425,7 @@ class Reader:
             e = CC.held(cc)
             e.read_pins = read_pin_numbers(res)       # the leads the read lists: a later source's land is checked against
             e.read_groups = read_pin_groups(res)      # them (librarian.easyeda_land), the read itself is not built
+            e.res = res                               # (librarian.round_lamp: KiCad's own land, nothing from the read)
             raise e
         return res
 

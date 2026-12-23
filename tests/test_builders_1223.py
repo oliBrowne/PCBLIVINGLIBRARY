@@ -1,0 +1,132 @@
+"""Reads that were right and could not be built, or were built a little wrong (2026-12-23)."""
+import copy
+
+from ecadlib import datasheet as D, ds_route as DR, footprint_adv as FA
+
+
+def _dim(lo, nom, hi):
+    return {"min": lo, "nom": nom, "max": hi, "unit": "mm"}
+
+
+def _side(box):
+    return round(box[2] - box[0], 3), round(box[3] - box[1], 3)
+
+
+def test_each_body_side_grows_once():
+    """691214110002: 7.05 +/-0.15 by 7.4 +/-0.3. The length grew x to 7.2, near enough to 7.4 to be grown again to 7.7."""
+    spec = {"body_length": _dim(6.9, 7.05, 7.2), "body_width": _dim(7.1, 7.4, 7.7)}
+    assert _side(FA._to_max(spec, (0, 0, 7.05, 7.4))) == (7.2, 7.7)
+    assert _side(FA._to_max(spec, (0, 0, 7.4, 7.05))) == (7.7, 7.2)            # length down the page
+    assert _side(FA._to_max(spec, (0, 0, 7.05, 9.0))) == (7.2, 9.0)            # one side is another dimension's
+    assert _side(FA._to_max(dict(spec, body_length=None), (0, 0, 7.05, 7.4))) == (7.05, 7.7)
+    near = {"body_length": _dim(9.8, 10.0, 10.2), "body_width": _dim(10.0, 10.1, 10.2)}
+    assert _side(FA._to_max(near, (0, 0, 10.1, 10.0))) == (10.2, 10.2)
+    exact = {"body_length": {"nom": 7.3}, "body_width": _dim(7.1, 7.4, 7.7)}   # no tolerance: its side is still its own
+    assert _side(FA._to_max(exact, (0, 0, 7.4, 7.3))) == (7.7, 7.3)
+
+
+def mta(label="dia .040 +.010/-.000", second=None, **kw):
+    """640456-2's read (TE C-640456): two posts given one by one, the hole in the table's default pad, in inches."""
+    pads = [{"number": "1", "x": 0, "y": 0, "label": label, "drill": None},
+            {"number": "2", "x": -0.1, "y": 0, "label": second or label, "drill": None}]
+    return dict({"name": "TE_MTA-100_1x02_P2.54mm_Vertical", "package_type": "connector", "pin_count": 2, "pitch": 2.54,
+                 "body_length": 5.08, "body_width": _dim(5.334, 5.715, 6.096), "unresolved": [],
+                 "pad_table": {"unit": "in", "y_axis": "up", "view": "top", "origin": "pin1", "footprint_origin": "pin1",
+                               "default_pad": {"type": "tht", "drill": 0.04}, "pads": pads,
+                               "body": {"x1": -0.15, "y1": -0.1, "x2": 0.05, "y2": 0.125}}}, **kw)
+
+
+def test_the_hole_may_be_printed_at_each_pad():
+    assert DR.table_drill(mta()) == {"nom": 1.016}
+    assert DR.ring_sized_pads(mta()) and D.tht_copper_unread(mta()) is None
+    for label in ("PIN #1, hole phi0.040", "\u00d8.040", "2x \u03c6.040 \u00b1.003", "hole .040", "Drill 0.040 in", ".040 dia hole"):
+        assert (DR.table_drill(mta(label)) is not None) is (label != ".040 dia hole"), label
+
+
+def test_a_label_that_is_not_the_hole_is_no_hole():
+    for label in ("", ".040", ".040 SQUARE", "post dia .040", "pin dia .040", "lead \u00d8.040", "dia .025", "pin 1 .040",
+                  "hole .040, land .070", "hole \u00d8.040 pad \u00d8.070", "pilot hole .040", "dia .040 / .070", "pad dia .040"):
+        assert DR.table_drill(mta(label)) is None, label
+        assert D.tht_copper_unread(mta(label)), label
+    assert DR.table_drill(mta(second="dia .050")) is None                      # one pad's label prints another hole
+    bare = mta()
+    bare["pad_table"]["pads"][1]["label"] = None
+    assert DR.table_drill(bare) is None                                        # one pad says nothing of its hole
+    assert not DR.ring_sized_pads(mta(terminal_width={"nom": 1.05}))           # the pin is as wide as the "hole"
+
+
+def test_two_holes_at_single_pads_are_no_one_hole():
+    s = mta()
+    s["pad_table"]["pads"][1].update(drill=0.05, label="dia .050")
+    assert DR.table_drill(s) is None
+    lug = mta()
+    lug["pad_table"]["pads"].append({"number": "SH", "x": 0.3, "y": 0, "type": "tht", "role": "shield", "drill": 0.09,
+                                     "label": "hole \u00d8.090"})
+    assert not DR.ring_sized_pads(lug) and D.tht_copper_unread(lug)
+    metric = copy.deepcopy(mta())
+    metric["pad_table"]["unit"] = "mm"                                         # .04 mm: no hole
+    assert not DR.ring_sized_pads(metric)
+
+
+# ---- a terminal block's "End"
+def test_end_marks_a_place_and_names_no_pin():
+    first = [("1", "1"), ("2", "2")]
+    from ecadlib import crosscheck as CC
+    assert CC.names_none(first, CC._end_unnamed([("1", "1"), ("2", "End")]))
+    for pins in ([("1", "End"), ("2", "2")], [("1", "V+"), ("2", "End")], [("1", "1"), ("2", "End stop")], [("1", "1"), ("3", "End")]):
+        assert CC._end_unnamed(pins) == pins, pins
+
+
+# ---- a round two-lead LED lamp
+LTL_NOTES = ["No pin numbers printed; the drawing marks the CATHODE lead (flat/dot side). Numbered here 1 = cathode, 2 = anode "
+             "(KiCad LED convention)."]
+SAYS = ["pin numbers and anode/cathode order not printed (only a CATHODE label beside one lead, dot denotes cathode)"]
+
+
+def lamp(first=None, two=None, pins=(("1", "K"), ("2", "A")), notes=LTL_NOTES, said="LED RED CLEAR T-1 3/4 T/H", text="",
+         differ=("package_type",), agreed=("pin_count", "pitch"), more=()):
+    from ecadlib import round_led as RL
+    spec = dict({"package_type": "pin_header", "pin_count": 2, "pitch": {"nom": 2.54}, "body_length": {"nom": 5.0}, "mount": "tht",
+                 "body_width": {"nom": 5.85}, "terminal_width": {"nom": 0.5}, "unresolved": ["drill (no hole size printed)"]}, **(first or {}))
+    check = {"source": "second read", "status": "disagreed", "agreed": list(agreed), "disagreed": [{"field": f} for f in differ],
+             "second_two": dict({"package_type": "custom", "says": SAYS}, **(two or {}))}
+    return RL.land(spec, list(pins), notes, [check, *more], said, text)[0]
+
+
+def test_a_round_two_lead_led_takes_kicads_own_land():
+    assert lamp() == "LED_D5.0mm"                                              # LTL-307EE
+    kb = {"body_length": {"nom": 5.9}, "body_width": {"nom": 5.9}, "unresolved": []}      # L-7113GD: the flange, twice
+    note = ["On page 1 the lead marked CATHODE is the shorter one (1.5[0.059]\u00b11 shorter than the other)."]
+    says = ["the drawing labels one lead CATHODE (the shorter lead) and Fig. 1 names the leads Cathode and Anode"]
+    two = {"body_length": 5.9, "body_width": 5.9, "terminal_width": 0.5, "says": says}
+    kw = dict(first=dict(kb, terminal_width=None), two=two, notes=note, said="Single Color LEDs", pins=(("1", "Cathode"), ("2", "Anode")))
+    assert lamp(text="T-1 3/4 (5mm) SOLID STATE LAMP", **kw) == "LED_D5.0mm"
+    assert lamp(text="", **kw) is None                                         # the lens itself was never read
+    assert lamp(text="T-1 3/4 (5mm) lamp, also as T-1 (3mm)", **kw) is None
+    assert lamp(dict(body_length={"nom": 3.0}, body_width={"nom": 3.8}), said="LED GREEN DIFFUSED T-1 T/H") == "LED_D3.0mm"
+    assert lamp(dict(drill={"nom": 0.9}), two={"body_width": 5.0}, differ=("package_type", "body_width")) == "LED_D5.0mm"   # WP7113SRC/DU
+
+
+def test_what_is_not_that_lamp_is_not_taken():
+    for said in ("LED RED/GREEN DIFFUSED T-1 3/4 T/H", "EMITTER IR 940NM 100MA RADIAL", "LED RED GREEN CLEAR T-1 3/4 T/H", "", None,
+                 "PHOTOTRANSISTOR CLEAR T-1 3/4", "LED RED W/RESISTOR T-1 3/4 T/H", "LED RED BLINKING T-1 3/4 T/H", "LED CBI RED T-1 3/4 R/A",
+                 "LED UV CLEAR T-1 3/4 T/H", "SENSOR PHOTODIODE T-1 3/4", "DIODE GEN PURP"):
+        assert lamp(said=said) is None, said
+    for first in ({"pin_count": 3}, {"pitch": {"nom": 5.08}}, {"pitch": {"nom": 1.27}}, {"terminal_width": {"nom": 0.8}}, {"terminal_width": None},
+                  {"drill": {"nom": 1.2}}, {"body_length": {"nom": 8.0}}, {"body_width": {"nom": 3.8}}, {"body_length": {"nom": 5.85}},
+                  {"package_type": "axial"}, {"pad_table": {"pads": []}, "land": {"a": 1}}, {"unresolved": ["pitch: blurred"]}, {"mount": "smd"}):
+        assert lamp(first) is None, first
+    assert lamp(two={"body_length": 8.0}) is None and lamp(two={"package_type": "molded"}) is None and lamp(two={"terminal_width": 0.9}) is None
+    assert lamp(differ=("package_type", "pitch")) is None and lamp(agreed=("pin_count",)) is None
+    assert lamp(more=[{"source": "BOM package", "status": "disagreed"}]) is None
+
+
+def test_the_cathode_has_to_be_shown():
+    assert lamp(pins=(("1", "1"), ("2", "2"))) is None and lamp(pins=(("1", "K"), ("2", "K"))) is None
+    assert lamp(pins=(("1", "C"), ("2", "E"))) is None                         # a phototransistor
+    assert lamp(pins=(("1", "A"), ("2", "K"))) == "LED_D5.0mm"                 # (numbers are KiCad's, whatever the read counted)
+    for notes, says in (([], SAYS[:0]), (["The shorter lead is the anode."], SAYS), (LTL_NOTES, ["the anode (short lead) is marked"]),
+                        (LTL_NOTES, []), (["The drawing labels the cathode lead."], ["one lead is labelled cathode"]),
+                        (["Cathode is the shorter lead (assumed from the usual convention)."], ["cathode lead not marked"]),
+                        (["Cathode at the flat side?"], ["cathode not marked"])):
+        assert lamp(notes=notes, two={"says": says}) is None, (notes, says)
