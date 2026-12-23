@@ -386,7 +386,8 @@ def _page_tables(words, across, up, page=0):
         over = [w for w in words if top < w["y"] <= min(head[3] + _TITLE_LINES + 40, above)]
         title = "\n".join(" ".join(w["text"] for w in ln) for ln in _printed_rows(over))
         if rows:
-            out.append({"page": page, "pages": [page], "heads": heads, "feet": feet, "rows": rows, "title": title, "unclear": unclear})
+            out.append({"page": page, "pages": [page], "heads": heads, "feet": feet, "rows": rows, "title": title, "unclear": unclear,
+                        "sides": (head[0], [k[0] for k in nums], [k[0] for k in columns if k not in nums])})
     return out
 
 
@@ -435,7 +436,7 @@ def tables(pdf_bytes):
                 found += _page_tables(words[p], *_rules(doc[p - 1]), page=p)
         finally:
             doc.close()
-    out = _join(found)
+    out = _two_up(_join(found))
     if len(_SEEN) > 4:
         _SEEN.clear()
     _SEEN[key] = out
@@ -485,6 +486,38 @@ def _join(found):
     return out
 
 
+def _two_up(found):
+    """One table printed in halves side by side to save room ('Pin NUM | Pin Name | Pin NUM | Pin Name', LAN8720A) put
+    together. It was found once from each name column, each time with every number column. Only a table of nothing but
+    these columns, number and name in turn from the left edge to the right (which name is a number's is then plain), all
+    number columns headed alike, whose numbers are 1 to N, each printed once: two packages' columns both have a pin 1."""
+    out, done = [], []
+    left = lambda x: -1 if x is None else x
+    for t in found:
+        if any(t is d for d in done):
+            continue
+        half = [o for o in found if o["pages"] == t["pages"] and o["title"] == t["title"] and o["heads"] == t["heads"]
+                and [r["nums"] for r in o["rows"]] == [r["nums"] for r in t["rows"]]]
+        names, nums = sorted(left(o["sides"][0]) for o in half), [left(x) for x in t["sides"][1]]
+        turns = [k for _, k in sorted([(x, "name") for x in names] + [(x, "num") for x in nums])]
+        cells = [c for r in t["rows"] for c in r["nums"] if c.strip() and not _PAD.match(c.strip())]
+        every = [x for c in cells for x in (["?"] if numbers(c) is None else numbers(c))]
+        if len(half) < 2 or len(half) != len(nums) or len({" ".join(h.split()).upper() for h in t["heads"]}) != 1 \
+                or turns != turns[:2] * len(half) or len(set(turns[:2])) != 2 or any(o["unclear"] for o in half) \
+                or any(sorted(left(x) for x in o["sides"][2]) != [x for x in names if x != left(o["sides"][0])] for o in half) \
+                or sorted(every) != sorted(str(n) for n in range(1, len(every) + 1)):
+            out.append(t)
+            continue
+        rows = [{**r, "nums": [r["nums"][k]], "say": ""} for k, o in enumerate(sorted(half, key=lambda o: left(o["sides"][0])))
+                for r in o["rows"]]
+        if not all(r["nums"][0].strip() for r in rows):     # (a name with no number beside it: the pad's, perhaps)
+            out.append(t)
+            continue
+        done += half
+        out.append({**t, "heads": t["heads"][:1], "feet": t["feet"][:1], "rows": rows})
+    return out
+
+
 # ---------------------------------------------------------------- the symbol against a table
 def _name_text(row):
     return "".join(w["text"] for ln in row["name"] for w in ln)
@@ -529,9 +562,24 @@ def _signed_rail(name):
 _RESERVED = re.compile(r"(?i)^\W*(?:reserved|rsvd)")
 
 
+_LOW_N = re.compile(r"(?:(?<=/)|^)n(?=[A-Z][A-Z0-9_]+(?:/|$))")
+
+
+def _low_n(want, row):
+    """Is the symbol's name the row's with its bars printed as a small n before the capitals, function by function
+    ('LED2/nINTSEL' for LED2/~{INTSEL}, 'nRST' for ~{RST})? Each such function must have the symbol's bar, and no other."""
+    from . import pin_sources as PS
+    cell = _name_text(row)
+    if not _LOW_N.search(cell):
+        return False
+    return PS._name_parts(want) == [(PT.norm_name(_LOW_N.sub("", p)), bool(_LOW_N.match(p))) for p in cell.split("/")]
+
+
 def same_name(want, row, loose, names, signed=True):
     """Is a symbol's pin name the row's? Letter for letter (norm_name), by its class where the symbol has one name of
-    that class (loose), or a signed rail's other spelling. -> True / False"""
+    that class (loose), a signed rail's other spelling, or its bar printed as a small n. -> True / False"""
+    if _low_n(want, row):
+        return True
     for s in _spelt(row):
         got = PT.norm_name(s)
         if got == PT.norm_name(want) or got in PT.TERMINAL_ALT.get(PT.norm_name(want), ()):
