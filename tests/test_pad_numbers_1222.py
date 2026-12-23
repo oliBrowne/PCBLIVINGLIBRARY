@@ -108,13 +108,21 @@ def test_leads_whose_span_was_not_read_do_not_follow_the_body():
         for view in ("top", "bottom"):
             for more in ([], [dim("lead_span", H, span)], [dim("other", H, span)]):
                 if view == "bottom" and pads is sc82 and more[:1] != [dim("lead_span", H, span)]:
-                    continue            # (limit: a small one with leads, drawn from below, its span not read)
+                    continue            # (limit: few, but some small ones with leads, drawn from below, span not read)
                 rows = dict(none, left=["1", "2"], right=["4", "3"]) if view == "top" else dict(none, left=["4", "3"], right=["1", "2"])
                 d = dict(for_part="yes", unit="mm", pads_drawn=4, page=1, view=view, pins=rows,
                          dims=[dim("body", H, across), dim("body", V, along), *more])
                 for bad in ([2, 3, 4, 1], [4, 1, 2, 3]):
                     assert DC.numbers(numbered(pads, bad), seen(outlines=[d])) != "match", (span, view, more)
                 assert DC.numbers(numbered(pads, [1, 2, 3, 4]), seen(outlines=[d])) != "differs", (span, view, more)
+
+
+def test_pads_close_together_under_a_long_body_do_not_say_which_way():
+    pads = [pad(x, y, 1, .6) for x, y in ((-1, -.5), (-1, .5), (1, .5), (1, -.5))]       # land 3.0 x 1.6 under a body of 2.6 x 3.2
+    d = dict(for_part="yes", unit="mm", pads_drawn=4, page=1, view="bottom", dims=[dim("body", H, 2.6), dim("body", V, 3.2)],
+             pins={"left": ["4", "3"], "right": ["1", "2"], "top": [], "bottom": []})
+    for nums in ([1, 2, 3, 4], [2, 3, 4, 1], [4, 1, 2, 3]):
+        assert DC.numbers(numbered(pads, nums), seen(outlines=[d])) == "open", nums
 
 
 def test_a_longer_row_needs_no_body():

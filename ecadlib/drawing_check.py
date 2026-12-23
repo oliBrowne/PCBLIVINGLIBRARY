@@ -659,9 +659,10 @@ def _same_copper(a, b):
 
 
 def _long_way(pads, dims, rows, view):
-    """Do the pads lie the way round the outline is drawn? None when it does not say. Leads that stand out beyond the body come out
-    on the sides that have the numbers, whatever view their span is printed in; terminals under it follow the body's long side. Of four corner pads that has to be seen:
-    the drawing shows them from below, and a span it prints is the body's own size."""
+    """Do the pads lie the way round the outline is drawn? None when it does not say. Leads that stand out beyond the body
+    come out on the sides that have the numbers, whatever view their span is printed in; terminals under it follow the
+    body's long side. Of four corner pads that has to be seen: the drawing shows them from below, a span it prints is the
+    body's own size, and the land passes the body alike on both axes."""
     ext = [max(p["c"][ax] + p["s"][ax] / 2 for p in pads) - min(p["c"][ax] - p["s"][ax] / 2 for p in pads) for ax in (0, 1)]
     body = [_range(dims, "body", a) for a in ("horizontal", "vertical")]
     spans = [_range(dims, "lead_span", a) for a in ("horizontal", "vertical")]
@@ -675,7 +676,10 @@ def _long_way(pads, dims, rows, view):
         return ext[long] > span[0][0] - .2
     if len(pads) == 4 and (view != "bottom" or any(r and abs(sum(r) - sum(b)) > .6 for r, b in zip(spans, body))):
         return None
-    if any(abs(e - sum(b) / 2) > 1.2 for e, b in zip(sorted(ext), sorted(body, key=sum))):
+    past = [e - sum(b) / 2 for e, b in zip(sorted(ext), sorted(body, key=sum))]
+    if len(pads) == 4 and (min(past) < -.1 or abs(past[0] - past[1]) > .3):
+        return None
+    if any(abs(p) > 1.2 for p in past):
         return None                                          # the land is not the body's size: leads whose span was not read
     if abs(sum(body[0]) - sum(body[1])) < .4 or abs(ext[0] - ext[1]) < .2:
         return None
