@@ -132,9 +132,29 @@ def same(ours, theirs):
     return any(len(x) >= 2 and len(y) >= 2 and (x in y or y in x) for x in a for y in b)
 
 
+_MARK_NUM = re.compile(r"^(\d{1,3})[*\u2020\u2021]+$")
+_MARK_CELL = re.compile(r"^[a-z*\u2020\u2021]$")
+
+
+def _unmark(cells):
+    """A footnote mark inside a table row is not part of the pin: '1*' is pin 1, and the lone letter in 'IO47 c 24'
+    (a footnote on the name) is dropped when a pin number follows. Without this the row read as the wrong pin or
+    not at all, and the pin went unchecked."""
+    out = []
+    for k, c in enumerate(cells):
+        m = _MARK_NUM.match(c)
+        if m:
+            out.append(m.group(1))
+        elif _MARK_CELL.match(c) and out and k + 1 < len(cells) and (_NUM.match(cells[k + 1]) or _MARK_NUM.match(cells[k + 1])):
+            continue
+        else:
+            out.append(c)
+    return out
+
+
 def _row(line):
     """A line as a pin-table row -> ('num' or 'name' first, [number cells, '' for a dash], name) or None."""
-    cells = PT._cells(PT._unbar(line))
+    cells = _unmark(PT._cells(PT._unbar(line)))
     i = 0
     while i < len(cells) and (cells[i] in _DASH or _NUM.match(cells[i])):
         i += 1

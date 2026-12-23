@@ -296,3 +296,13 @@ def test_too_few_names_to_compare_is_said(tmp_path, monkeypatch):
     monkeypatch.setattr(L.K, "load_symbol", lambda ref, http, **k: (_chain(_pins(G070_PINS[:3])), ref))
     st = _ask(run, "X1ABC", "https://example.com/x.pdf")
     assert not asked and "too few to know its pin table by" in st["tried"][-1], st
+
+
+def test_a_footnote_mark_is_not_part_of_the_pin_row():
+    """BMI088 prints '1* INT2 ...' and ESP32-S3 'IO47 c 24 I/O/T ...': the star and the lone letter hid pins 1, 12, 13, 16 and
+    24, 25, 28-30, 32-41 from the check (new-chip test 12-22); they are read as pin 1 and as IO47 on pin 24."""
+    assert SC._row("1* INT2 Digital I/O Interrupt pin 2 (accel int #2) INT2 INT2") == ("num", ["1"], "INT2")
+    assert SC._row("12* INT3 Digital I/O Interrupt pin 3 (gyro int #1) INT3 INT3") == ("num", ["12"], "INT3")
+    assert SC._row("IO47 c 24 I/O/T SPICLK_P_DIFF,GPIO47, SUBSPICLK_P_DIFF") == ("name", ["24"], "IO47")
+    assert SC._row("2 NC -- -- GND GND") == ("num", ["2"], "NC")                  # unchanged
+    assert SC._row("IO4 4 I/O/T RTC_GPIO4, GPIO4") == ("name", ["4"], "IO4")
