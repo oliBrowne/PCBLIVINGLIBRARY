@@ -659,3 +659,10 @@ def test_a_smaller_package_whose_pitch_is_printed_as_a_wide_range():
         for lo, hi in ((.838, 1.041), (.9, 1.0), (.95, 1.05), (.85, .93)):
             assert status(land, leads(lo, hi), DC.check_leads) == "agrees", (len(land), lo, hi)
         assert status(land, leads(.9, 1.0, .95), DC.check_leads) == "agrees"
+
+
+def test_a_tab_slid_along_its_leads_is_not_proved():
+    for land, out in ((SOT223, SOT223_OUT), (LFPAK, LFPAK_OUT)):
+        slid = land[:-1] + [dict(land[-1], c=(land[-1]["c"][0], .5))]
+        assert status(land, tab_drawing(**out), DC.check_leads) == "agrees"
+        assert status(slid, tab_drawing(**out), DC.check_leads) != "agrees"

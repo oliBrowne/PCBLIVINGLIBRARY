@@ -101,6 +101,8 @@ a minor release may change command-line options and file formats.
     package no longer passes on a larger one's pads (SC-70-5 on a SOT-23-5).
   - A bare locating hole is no longer counted as a pad. Pads built from a read that has such holes wait, because where
     the holes go is not compared.
+  - Two rows of pads that stand shifted along each other are no longer proved by the leads alone: each row was only
+    compared about its own middle. A row with a pin left out still passes.
   - Not covered: chip sizes (0402, 0603), and leads that go through the board.
 
 ### Fixed
