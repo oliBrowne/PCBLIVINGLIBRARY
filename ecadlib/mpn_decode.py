@@ -222,7 +222,7 @@ def value_text(d):
     return RU.fmt_number(d["value"], "Capacitors", "si_unit")
 
 
-KIND_PREFIX = {"R": ("R",), "C": ("C",), "CP": ("C",)}    # the designator letters a decoded kind may sit on
+KIND_PREFIX = {"R": ("R",), "C": ("C",), "CP": ("C", "CP", "CT", "EC", "TC")}    # the designator letters a decoded kind may sit on
 
 
 # a number with a unit in a description: the value it names, read loosely (a hold, never a fill, follows from it)
@@ -903,7 +903,7 @@ def fill_lines(lines):
         toks, ours = _on_kind(d["kind"], ln.get("designator"))
         if not ours:                                  # a designator of another kind. '10k' at R1 with a capacitor's number,
             text, value = value_text(d), str(ln.get("value") or "").strip()     # RED at D1 with a resistor's: the part built
-            what = {"R": "resistor", "C": "capacitor"}[d["kind"]]               # is the designator's, the number another's
+            what = {"R": "resistor", "C": "capacitor", "CP": "capacitor"}[d["kind"]]      # is the designator's, the number another's
             agrees = any(_near(x, d["value"]) for x in value_reads(value, what.capitalize() + "s") or ())
             if d["value"] and RC._filled(value) and not agrees and all(
                     _PART_PLACE.match(t) and not _on_kind(d["kind"], t)[1] for t in toks):
