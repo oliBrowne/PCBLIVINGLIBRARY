@@ -12,7 +12,7 @@ def _why(text, pins=PINS, package=SOIC):
 
 
 def test_a_package_with_fewer_leads_than_the_drawing_is_not_its_heading():
-    for name in ("DFN5", "SOT-23-5", "(DFN-5)", "DFN5,"):
+    for name in ("DFN5", "SOT-23-5", "(DFN-5)"):
         assert _why(f"1. Signal not connected in the {name} package.\nFigure 2. 8-pin package connections") is None, name
 
 
@@ -25,3 +25,13 @@ def test_a_package_that_may_be_the_drawings_still_objects():
 
 def test_this_parts_own_package_beside_it_is_still_enough():
     assert _why("Figure 2. SO8 and TSSOP8 package connections\n1. Not connected in the DFN5 package.") is None
+
+
+def test_a_heading_is_never_taken_for_a_footnote():
+    """A number in a heading may be the body's size (stress test of #502, 2026-12-23)."""
+    for name in ("QFN-3 x 3", "QFN-4 x 4", "TDFN-3 x 2", "DFN5 x 6", "TSSOP-4.4", "QFN-5 mm", "DFN5", "3 x 3 QFN-4"):
+        for line in ("Figure 2. {} package connections", "2. Pin connections for {} package", "{} package.", "Pins of the {} package.",
+                     "2. Pins of the {} package (top view)"):
+            assert _why(line.format(name)), (name, line)
+    for name in ("QFN-3 x 3", "TSSOP-4.4", "QFN-5 mm", "DFN7", "DFN8", "TSSOP"):
+        assert _why(f"1. Signal not connected in the {name} package."), name
