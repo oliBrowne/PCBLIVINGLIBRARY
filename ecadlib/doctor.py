@@ -23,8 +23,7 @@ CORE = (("requests", "requests"), ("pandas", "pandas"), ("openpyxl", "openpyxl")
 OPTIONAL = (("PIL", "pillow", "visual-check pictures"), ("pypdf", "pypdf", "datasheet page trimming"),
             ("pdfplumber", "pdfplumber", "datasheet ordering tables read by column"),
             ("pypdfium2", "pypdfium2", "datasheet page pictures (pdftoppm works too)"),
-            ("curl_cffi", "curl_cffi", "datasheet links a site refuses to scripts: Chrome's TLS fingerprint"),
-            ("playwright", "playwright", "datasheet links a site refuses to scripts: a headless Edge / Chrome"))
+            ("curl_cffi", "curl_cffi", "datasheet links a site refuses to scripts: Chrome's TLS fingerprint"))
 TOOLS = (("pdftoppm", "datasheet page pictures when pypdfium2 is missing", "pip install pypdfium2, or install poppler-utils"),
          ("kicad-cli", "KiCad checks and SVG previews", "install KiCad 7 or newer"),
          ("git", "your name on sign-offs (git config user.name)", "install git"))
