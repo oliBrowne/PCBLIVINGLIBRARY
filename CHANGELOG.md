@@ -440,6 +440,8 @@ a minor release may change command-line options and file formats.
   leads, and no longer takes the second read's remark that another drawing on the page is another package for a doubt.
 - A metal tab's row stands for the tab's number only when no line gives a lead that number: "P5 KS", "05 KS" and
   "5 ks Kelvin source" now count as such a line too.
+- The same check now sees a lead's row whatever letters its name is written in ("5 Ks Kelvin source", "5 n.c. Not
+  connected", "5 Vref Reference"). A date, a heading or a value that begins with the number is still no pin.
 - A figure caption that runs over several lines and names two devices ("SN54AHCT125 J or W Package, SN74AHCT125 D ...")
   no longer holds the second one as another device's drawing. Nor does the caption of a neighbouring drawing with
   another number of leads ("32 TQFP" beside ATMEGA328P-PU's 28).

@@ -70,8 +70,10 @@ def test_a_lead_with_the_tabs_number_in_another_spelling_keeps_the_tab_held():
     assert PT.check({2: page}, pins, pin_count=5)["status"] == "agreed"
     for row in ("5 KS", "P5 KS", "05 KS", "P05 KS", "5 ks Kelvin source", "5 s Source sense", "5 ks", "No.5 KS",
                 "T5 KS", "P-5 KS", "5 Kelvin source", "Kelvin source 5", "5 Source sense", "\uff15 KS",
-                "5 P5 Port pin", "P5 5 Port pin", "5 T5 Test"):
+                "5 P5 Port pin", "P5 5 Port pin", "5 T5 Test", "5 ks kelvin source", "5 Ks Kelvin Source",
+                "5 k.s. Kelvin source", "5 n.c. Not connected", "5 N.C. (Note 1) No Connection", "5 Vref Reference", "(5) Fb Feedback"):
         for doc in ({2: page + row + "\n"}, {2: page.replace("TAB", row + "\nTAB")}, {2: page, 3: row + "\n"}):
             assert PT.check(doc, pins, pin_count=5)["status"] != "agreed", (row, doc)
-    for row in ("P5 VOUT", "05 VOUT", "5 mm Body width", "Rev 05 December", "105 KS"):       # the tab itself, or no pin's number
+    for row in ("P5 VOUT", "05 VOUT", "5 mm Body width", "Rev 05 December", "105 KS", "5 Pin configuration",
+                "5 May 2013 Product data sheet", "5 Test circuit", "5 Thermal characteristics"):       # the tab itself, or no pin's number
         assert PT.check({2: page, 3: row + "\n"}, pins, pin_count=5)["status"] == "agreed", row
