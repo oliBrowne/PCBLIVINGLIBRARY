@@ -29,7 +29,7 @@ _SAME = [(maker, re.compile(name), re.compile(code), says) for maker, name, code
     # draws one symbol per case (W25Q128JVS: its 208 mil SOIC)
     ("Winbond", r"W25[QX]\d+[A-Z]{2}(?:S[NSV]?|ZP|P|E)", r"[IJE][GMNQ](?:TR)?", "temperature, quad enable bit, lead-free, reel"),
     # Microchip (Atmel): U / N / F temperature and plating, R reel. Not a digit (ATmega328P-15AZ is the car part) and not H
-    # (a mega's 28 lead QFN is -MMH, and -MH no number at all)
+    # (a mega's 28 lead QFN is -MMH)
     ("Microchip", r"AT(?:X?MEGA\d+[A-Z0-9]*-\d*(?:[A-Z]|CC)|TINY\d+[A-Z0-9]*-\d*[A-Z]{1,2})", r"[UNF]R?", "temperature, plating, reel"),
     ("Microchip", r"AT(?:ECC|SHA)\d+[A-Z]?-[A-Z]{5}", r"-[TSB]", "reel or tube"),
     *(("Microchip", name, rf"I|I?-{case}(?:-TR)?", "temperature, its one package, reel")
@@ -39,9 +39,11 @@ _SAME = [(maker, re.compile(name), re.compile(code), says) for maker, name, code
     ("Espressif", r"ESP32-(?:S2|S3|C3)", r"F[NH](\d{1,2})", "{}MB flash"),
     ("Espressif", r"ESP32(?:-(?:S2|S3|C2|C3|C6|H2))?-(?:WROOM|MINI)(?:-\d+(?:D|U|E|UE)?)?(?:-I)?", r"-[NH](\d{1,2})", "{}MB flash"),
     # NXP on TJA1051T/3/1 (community.nxp.com): "no technical difference", made in two factories; on its clocks the version sold.
-    # /3 and /E are other chips with a pin of their own, and so is PCF8563T/5
-    ("NXP", r"(?:TJA|TJF|PCF|PCA)\d{4,5}[A-Z]{1,4}(?:/3)?", r"/1(?:J|,1\d\d)?", "production site, reel"),
-    ("u-blox", r"(?:NEO|MAX|ZED|SAM|ZOE|LEA)-(?:M\d+|F\d)[A-Z]", r"-0(?:-\d\d)?|-\d\d[A-Z](?:-\d\d)?", "hardware and firmware version"),
+    # /3 and /E are other chips with a pin of their own; a PCF8563's /5 is the same SO8, pin for pin
+    ("NXP", r"(?:TJA|TJF|PCF|PCA)\d{4,5}[A-Z]{1,4}(?:/3)?", r"/1(?:J|,\d{3})?", "production site, reel"),
+    ("NXP", r"PCF8563TS?", r"/5(?:,\d{3})?", "version of the chip, reel"),
+    # 0 and B are the plain grade. A is the one for cars, and the NEO-M8Q-01A has other pins 14 to 16
+    ("u-blox", r"(?:NEO|MAX|ZED|SAM|ZOE|LEA)-(?:M\d+|F\d)[A-Z]", r"-0(?:-\d\d)?|-\d\dB(?:-\d\d)?", "hardware and firmware version"),
     ("FTDI", r"FT\d{3,4}[A-Z]{1,3}", r"-[RTU]", "reel, tray or tube"),
     ("Trinamic", r"TMC\d{4}[A-Z]?-[A-Z]{2}", r"-T", "tape and reel"),
     ("Torex", r"XC6\d{3}[A-Z](\d)(\d)\d[A-Z]R", r"-G", "{}.{}V, halogen-free"),
@@ -70,7 +72,8 @@ _SAME = [(maker, re.compile(name), re.compile(code), says) for maker, name, code
 
 # ---------------------------------------------------------------------------------------------------- the package letters
 _SO, _SOW, _TSSOP = r"SOIC-\d+_3\.9x", r"SOIC-\d+W_7\.5x", r"TSSOP-\d+_4\.4x[\d.]+mm_P0\.65mm"
-_DIP, _SC70 = r"DIP-\d+_W7\.62mm", r"SOT-353_SC-70-5$|SOT-363_SC-70-6$"
+_DIP, _SC70 = r"DIP-(?:8|14|16|18|20)_W7\.62mm$", r"SOT-353_SC-70-5$|SOT-363_SC-70-6$"      # (24 leads and more: also 15.24 mm)
+ONSEMI_CASE = {"LT1G": "SOT-23", "LT3G": "SOT-23", "WT1G": "SOT-323_SC-70"}   # case and reel in one: L before the T = SOT-23 (case 318), W = SC-70
 _LANDS = {
     "Texas Instruments": {"D": _SO, "DW": _SOW, "PW": _TSSOP, "DB": r"SSOP-\d+_5\.3x", "N": _DIP, "P": _DIP, "DBV": r"SOT-23-[56]$",
                           "DBZ": r"SOT-23$", "DCK": _SC70, "DDC": r"T?SOT-23-[56]$",
@@ -80,26 +83,28 @@ _LANDS = {
                           "PAG": r"TQFP-64_10x10mm_P0\.5mm"},
     "Microchip": {"SN": r"SOIC-8_3\.9x", "SL": r"SOIC-1[46]_3\.9x", "SO": _SOW, "ST": _TSSOP, "MS": r"[MT]S?SOP-8_3x3mm", "SS": r"SSOP-\d+_5\.3x",
                   "P": _DIP, "OT": r"SOT-23-[56]$"},
-    "Analog Devices": {"R": _SO, "RW": _SOW, "RU": _TSSOP, "RM": r"[MT]S?SOP-(?:8|10)_3x3mm"},
+    "Analog Devices": {"R": r"SOIC-(?:8|14)_3\.9x", "RW": _SOW, "RU": _TSSOP, "RM": r"[MT]S?SOP-(?:8|10)_3x3mm"},
     # Maxim: the letter for the case, then the one for the number of its pins
     "Maxim Integrated": {"SA": r"SOIC-8_3\.9x", "SD": r"SOIC-14_3\.9x", "SE": r"SOIC-16_3\.9x", "UA": r"[MT]S?SOP-8_3x3mm", "UB": r"[MT]S?SOP-10_3x3mm",
                          "UD": r"TSSOP-14_4\.4x", "UE": r"TSSOP-16_4\.4x", "UP": r"TSSOP-20_4\.4x", "UR": r"SOT-23$", "UK": r"SOT-23-5$", "UT": r"SOT-23-6$"},
-    # onsemi's case letter and reel, in one
-    "onsemi": {"LT1G": r"SOT-23$", "LT3G": r"SOT-23$", "WT1G": r"SOT-323_SC-70$"},
+    "onsemi": {code: f"{land}$" for code, land in ONSEMI_CASE.items()},
     # gates (74LVC1G07SE-7, 74LVC1G17GW,125): KiCad draws one symbol for all makers, the pins are the same
     "Diodes Incorporated": {"SE": _SC70, "W5": r"SOT-23-5$"},
-    "Nexperia": {"D": _SO, "PW": _TSSOP, "GW": _SC70, "GV": r"SOT-23-5$", "DC": r"VSSOP-8_2\.3x2mm", "DP": r"[MTV]S?SOP-8_3x3mm"},
+    "Nexperia": {"D": _SO, "PW": _TSSOP, "GW": _SC70, "GV": r"SOT-23-5$", "DC": r"VSSOP-8_2\.3x2mm"},
     "Nordic Semiconductor": {"QI": r"Nordic_AQFN-73", "QF": r"QFN-48", "QC": r"QFN-32"}}
-# what may stand round the package letters. TI: A before I is a grade (INA226AIDGS), Q and Q1 the car grade, R / T the reel; an X, B, S,
-# T or L there is another chip (LMR51430X switches at another frequency, TLV9001S has a shutdown pin). Microchip: T the reel, B / C a grade
-_ROUND = {"Texas Instruments": r"(?:A?I|Q)?({})[RT]?(?:[GE][34])?(?:-?Q1)?", "Microchip": r"T?-?[BC]?[IEH]/({})",
+# what may stand round the package letters. TI: I the temperature, Q and Q1 the car grade, R / T the reel; an X, B, S, T or L there is
+# another chip (LMR51430X switches at another frequency, TLV9001S has a shutdown pin). Microchip: T the reel, B / C a grade
+_ROUND = {"Texas Instruments": r"[IQ]?({})[RT]?(?:[GE][34])?(?:-?Q1)?", "Microchip": r"T?-?[BC]?[IEH]/({})",
           "Analog Devices": r"[ABCY]?({})Z", "Maxim Integrated": r"[CEAGM]({})\+?T?", "onsemi": r"({})", "Diodes Incorporated": r"({})-7",
           "Nexperia": r"({})(?:-Q100)?[JH]?", "Nordic Semiconductor": r"-?({})[A-Z][A-Z0-9](?:-R7?|-T)?"}
 # TI's D and its DIPs come with no small reel: LM317MDT is a TO-252, LM358PT ST's TSSOP-8
-_NO_T = r"(?:A?I|Q)?({})R?(?:[GE][34])?(?:-?Q1)?"
-# (type numbers, the grade letters TI writes before the package). TL072C, TL072AC, TL494C: for 0 to 70 degrees; LM358A, NE5532A: a lower
-# offset, one pin table for all (TI's sheets of them). SN74CBT3253C is another chip than the SN74CBT3253
-_GRADES = ((re.compile(r"TL0[5-8]\d|TL[45]94"), re.compile(r"[AB]?C(?=[DNP])")), (re.compile(r"LM[123]58|[NS][EA]5532"), re.compile(r"A(?=[DNP])")))
+_NO_T = r"[IQ]?({})R?(?:[GE][34])?(?:-?Q1)?"
+# (type numbers, the grade letters TI writes before the package), each with one pin table for all in TI's sheet. TL072C, TL072AC, TL494C:
+# for 0 to 70 degrees. LM358A, LM358B, NE5532A: a lower offset. INA226A: the only one there is. No others: SN74CBT3253C is another chip
+# than the SN74CBT3253, and the LMV321A has other pins in its SOT-23-5 than the LMV321
+_GRADES = ((re.compile(r"TL0[5-8]\d|TL[45]94"), re.compile(r"[AB]?C(?=[DNP])")),
+           (re.compile(r"LM(?:[123]58|2904|[123]93|2903|[123]39|2901)|[NS][EA]5532"), re.compile(r"(?:BA?|A)(?=[IQ]?[DNP])")),
+           (re.compile(r"INA\d+|OPA\d+|PGA\d+|REF\d+|TLC27\d|LMV3(?:24|58)"), re.compile(r"A(?=I)")))
 _OWN_FORM = (("onsemi", r"[LW]T1G|LT3G"), ("Diodes Incorporated", r"(?:SE|W5)-7"), ("Nexperia", r"(?:G[WV]|D[CP])(?:-Q100)?[JH]?|(?:D|PW)-Q100[JH]"))
 
 
@@ -132,9 +137,20 @@ def made_by(maker, named):
 
 def letters_of(number, code):
     """The maker whose letters these are, whoever drew the symbol: onsemi's LT1G, Diodes' SE-7 and Nexperia's GW have a form of their
-    own, and SN74 and CD74 are TI's numbers; '' when neither says it (PW is TI's and Nexperia's)."""
+    own, SN74 and CD74 are TI's numbers, and a 74HC595D or PW with nothing before the 74 is Nexperia's; '' when neither says it."""
     own = next((maker for maker, form in _OWN_FORM if re.fullmatch(form, code)), "")
-    return own or ("Texas Instruments" if re.match(r"SN\d|CD74", number) else "")
+    return own or ("Texas Instruments" if re.match(r"SN\d|CD74", number) else "Nexperia" if re.match(r"74\D", number) and code in ("D", "PW") else "")
+
+
+def every_makers(name):
+    """Is `name` one part whoever makes it: a registered type (1N4148W, 2N7002)?"""
+    return bool(re.fullmatch(r"[1-4]N\d{3,4}[A-Z]{0,2}", name))
+
+
+def anybodys(code):
+    """Are these package letters with nothing of TI's round them (its R for the reel, its I or Q)? NE5532D is onsemi's too, 16 pins wide,
+    and LM358P ST's TSSOP-8."""
+    return bool(re.fullmatch(r"[A-C]*(?:DW|DB|PW|D|N|P)", code))
 
 
 def package_code(maker, name, code, land):
@@ -158,7 +174,7 @@ def land_of(maker, name, code, lands, leads):
     def count(land):                                                  # SOIC-8_3.9x.. 8, SOT-353_SC-70-5 5, SOT-23 3
         n = re.search(r"(?:SC-70|SOT-23)-(\d)$", land) or re.match(r"[A-Z]+-(\d+)", land)
         return 3 if re.match(r"SOT-(?:23$|323)", land) else int(n[1]) if n else 0
-    fit = [n for n in lands if package_code(maker, name, code, n) and count(n) == leads]
+    fit = [n for n in lands if count(n) == leads and package_code(maker, name, code, n)]
     return fit[0] if len(fit) == 1 else ""
 
 

@@ -6,7 +6,7 @@ Plain functions, no pytest needed: python3 -m tests.run_all test_order_codes_122
 import functools
 from unittest import mock
 
-from ecadlib import librarian as L, order_codes as OC
+from ecadlib import librarian as L, messages as M, order_codes as OC, stdparts as SP
 from ecadlib.dedupe import norm_mpn
 from tests import test_librarian as TL
 from tests.fixtures_lite import lite
@@ -40,7 +40,8 @@ LAN8720A-CP-TR LAN8720A        LAN8742AI-CZ-TR LAN8742A       LAN8710AI-EZK-TR L
 ESP32-S3-WROOM-1-N8 ESP32-S3-WROOM-1                          ESP32-C3-WROOM-02-H4 ESP32-C3-WROOM-02
 ESP32-C6-MINI-1-N4 ESP32-C6-MINI-1                            ESP32-WROOM-32E-N4 ESP32-WROOM-32E
 ESP32-S3FN8 ESP32-S3           ESP32-C3FH4 ESP32-C3           TJA1051T/3/1J TJA1051T-3         TJA1051TK/3/1J TJA1051TK-3
-PCF85063ATL/1,118 PCF85063ATL  NEO-M9N-00B NEO-M9N            MAX-M10S-00B MAX-M10S            NEO-M8N-0-10 NEO-M8N
+PCF85063ATL/1,118 PCF85063ATL  PCF8563T/5,518 PCF8563T        NEO-M9N-00B NEO-M9N              MAX-M10S-00B MAX-M10S
+ZED-F9P-02B-00 ZED-F9P         NEO-M8N-0-10 NEO-M8N
 FT230XS-R FT230XS              FT232RL-R FT232RL              TMC2209-LA-T TMC2209-LA          XC6206P332MR-G XC6206PxxxMR
 XL1509-5.0E1 XL1509-5.0        XL1509-ADJTRE1 XL1509-ADJ      TLP293(TPL,E TLP293              TLP2761(TP,E) TLP2761
 TLP291(GB) TLP291              EE2-5NU-L EE2-5NU              AQY282SX AQY282S                 AQY282EHAZ AQY282EHA
@@ -57,7 +58,7 @@ BC817-40,215 BC817             BC817W-25 BC817W               BC327-40 BC327    
 OTHER = """
 AMS1117-1.2 AMS1117-1.0 ESP32-S3-WROOM-1-N16R8 ESP32-WROOM-32E-N8R2 ESP32-S3R8 ESP32-S3FH4R2 ESP32-S3N8 ESP32-S3-WROOM-1U
 ESP32-S3-WROOM-1U-N8 ESP32-C3FH4AZ ESP32-C6-MINI-1U-N4 STM32G0B1KET6N MCP6001RT-I/OT MCP6001UT-I/OT BAT54WS 2N3904S TUSB320LAIRWBR
-LSM6DS3TR-C LSM6DS3USTR TLP250(TP1,F) TLP250(D4-TP1,F) TLP2761(LF4,E TLP291(TP1,E ATMEGA8A-PT TJA1021T/20/CM,118 PCF8563T/5,518
+LSM6DS3TR-C LSM6DS3USTR TLP250(TP1,F) TLP250(D4-TP1,F) TLP2761(LF4,E TLP291(TP1,E ATMEGA8A-PT TJA1021T/20/CM,118 NEO-M8Q-01A
 PCF8563T/F4,118 LM3670MF-1.2 BC847BS DMG2302UK-7 BAT54T1G LMR51430XDDCR LM2903BQDRQ1 LTC4364IMS-2#PBF AP2112K-3.3X AP2112K-3.3TRG1Q
 W25Q128JVSIQQ W25Q128JVSWQ ATMEGA328P-15AZ ATMEGA328P-MMU ATMEGA328P-MH MT41K256M16TW-107XYZ XC6206P332MR-GQ NRF52840-CKAA-R
 2N7002T-7-F SI5351A-B-GMX MMBT3904-13R EE2-5NUH AMS1117-3.3VX BC847BW BC847BT BC857BV BC817-40W BC847D BC327-60 BC547BTA BC327-40RL1G
@@ -97,11 +98,11 @@ def test_kicad_draws_no_other_part_under_a_number_the_list_calls_the_same():
 
 
 def test_a_code_is_its_own_makers():
-    M = OC.made_by
-    assert M("Diodes Incorporated", "DIODES") and M("Diodes Incorporated", "BCD Semi") and M("Diodes Incorporated", "Zetex")
-    assert not M("Diodes Incorporated", "UMW") and not M("Diodes Incorporated", "onsemi")
-    assert M("Microchip", "Atmel") and M("Trinamic", "Analog Devices") and M("KEMET", "TOKIN") and M("Nexperia", "NXP")
-    assert M("", "anyone")                                            # a row that is no one maker's: 3.3V for 3.3
+    by = OC.made_by
+    assert by("Diodes Incorporated", "DIODES") and by("Diodes Incorporated", "BCD Semi") and by("Diodes Incorporated", "Zetex")
+    assert not by("Diodes Incorporated", "UMW") and not by("Diodes Incorporated", "onsemi")
+    assert by("Microchip", "Atmel") and by("Trinamic", "Analog Devices") and by("KEMET", "TOKIN") and by("Nexperia", "NXP")
+    assert by("", "anyone")                                            # a row that is no one maker's: 3.3V for 3.3
 
 
 # ---------------------------------------------------------------- the letters name a package: the land KiCad draws for the symbol
@@ -109,9 +110,9 @@ def test_a_makers_package_letters_name_the_land():
     P = OC.package_code
     ti, sot5, so8 = "Texas Instruments", "SOT-23-5", SO8.split(":")[1]
     for maker, rest, land, code in (
-            (ti, "DBVR", "SOT-23-6", "DBV"), (ti, "IDBVR", sot5, "DBV"), (ti, "AIDGSR", "TSSOP-10_3x3mm_P0.5mm", "DGS"),
+            (ti, "DBVR", "SOT-23-6", "DBV"), (ti, "IDBVR", sot5, "DBV"), (ti, "IDGSR", "TSSOP-10_3x3mm_P0.5mm", "DGS"),
             (ti, "DR", so8, "D"), (ti, "DRG4", "SOIC-14_3.9x8.7mm_P1.27mm", "D"), (ti, "PWR", "TSSOP-16_4.4x5mm_P0.65mm", "PW"),
-            (ti, "DCKR", "SOT-353_SC-70-5", "DCK"), (ti, "AIDBZT", "SOT-23", "DBZ"), (ti, "QDBVRQ1", "SOT-23-6", "DBV"),
+            (ti, "DCKR", "SOT-353_SC-70-5", "DCK"), (ti, "IDBZT", "SOT-23", "DBZ"), (ti, "QDBVRQ1", "SOT-23-6", "DBV"),
             (ti, "RQMR", "Texas_RQM0029A_VQFN-29_4x4mm_P0.4mm", "RQM"), (ti, "RGTR", "VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm_ThermalVias", "RGT"),
             (ti, "DRTR", "Texas_DRT-3", "DRT"), (ti, "DWR", "SOIC-16W_7.5x10.3mm_P1.27mm", "DW"), (ti, "IPAGR", "TQFP-64_10x10mm_P0.5mm", "PAG"),
             (ti, "DCUR", "VSSOP-8_2.3x2mm_P0.5mm", "DCU"), (ti, "DCTR", "SSOP-8_2.95x2.8mm_P0.65mm", "DCT"), (ti, "P", "DIP-8_W7.62mm", "P"),
@@ -120,7 +121,7 @@ def test_a_makers_package_letters_name_the_land():
             ("Maxim Integrated", "MUD+T", "TSSOP-14_4.4x5mm_P0.65mm", "UD"), ("Maxim Integrated", "EUR+T", "SOT-23", "UR"),
             ("onsemi", "LT1G", "SOT-23", "LT1G"), ("Diodes Incorporated", "SE-7", "SOT-353_SC-70-5", "SE"),
             ("Diodes Incorporated", "W5-7", sot5, "W5"), ("Nexperia", "GW", "SOT-353_SC-70-5", "GW"), ("Nexperia", "GV", sot5, "GV"),
-            ("Nexperia", "DP", "TSSOP-8_3x3mm_P0.65mm", "DP"), ("Nexperia", "PW-Q100J", "TSSOP-16_4.4x5mm_P0.65mm", "PW"),
+            ("Nexperia", "PW-Q100J", "TSSOP-16_4.4x5mm_P0.65mm", "PW"),
             ("Nordic Semiconductor", "-QIAA-R", "Nordic_AQFN-73-1EP_7x7mm_P0.5mm", "QI")):
         assert P(maker, "X", rest, land) == code, (maker, rest, land, P(maker, "X", rest, land))
 
@@ -135,6 +136,9 @@ def test_letters_beside_the_package_code_or_another_land_name_nothing():
             (ti, "RTER", "VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm"), (ti, "RGER", "Texas_RGT0016A_VQFN-16-1EP_3x3mm_P0.5mm_EP1.45x1.45mm"),
             (ti, "DGSR", "VSSOP-8_3x3mm_P0.65mm"), (ti, "DBVR", ""), (ti, "R", sot5), (ti, "", sot5), (ti, "-I/SN", so8),
             (ti, "DT", so8), (ti, "PT", "DIP-8_W7.62mm"),                      # LM317MDT is a TO-252, LM358PT ST's TSSOP-8
+            (ti, "AIDBVR", sot5), (ti, "P", "DIP-8_W7.62mm_LongPads"), (ti, "N", "DIP-24_W7.62mm"),
+            ("Analog Devices", "BRZ", "SOIC-16_3.9x9.9mm_P1.27mm"),            # (its 16 leads come in the wide case too)
+            ("Nexperia", "DP", "TSSOP-8_3x3mm_P0.65mm"),                       # a gate's DP is SOT505-2, 4.0 mm over its leads
             ("Microchip", "R-I/OT", sot5), ("Microchip", "RT-I/OT", sot5), ("Microchip", "-I/SO", so8), ("Microchip", "-I/MF", so8),
             ("Analog Devices", "BRZ", "MSOP-8_3x3mm_P0.65mm"), ("Maxim Integrated", "EUR+T", sot5), ("Maxim Integrated", "ESA+T", "SOIC-14_3.9x8.7mm_P1.27mm"),
             ("onsemi", "LT1G", "D_SOD-123"), ("onsemi", "WT1G", "SOT-23"), ("STMicroelectronics", "DR", so8), ("", "DBVR", sot5), (None, "DBVR", sot5),
@@ -149,6 +153,26 @@ def test_a_grade_is_read_only_where_the_sheet_calls_it_one():
     P, ti, so8 = OC.package_code, "Texas Instruments", SO8.split(":")[1]
     assert P(ti, "TL072", "CDR", so8) == P(ti, "TL082", "BCDR", so8) == P(ti, "LM358", "ADR", so8) == "D"
     assert not P(ti, "SN74CBT3253", "CDR", so8) and not P(ti, "TL072", "XDR", so8) and not P(ti, "TL072", "HIDR", so8)
+    # INA226AI is the only INA226 there is; TI's LMV321A has other pins in the SOT-23-5 than the LMV321
+    for name, code, land in (("INA226", "AIDGSR", "TSSOP-10_3x3mm_P0.5mm"), ("REF3012", "AIDBZT", "SOT-23"), ("OPA365", "AIDBVR", "SOT-23-5"), ("LMV358", "AIDR", so8),
+                             ("LM358", "BIDR", so8), ("LM2903", "BQDRQ1", so8), ("LM339", "BIPWR", "TSSOP-14_4.4x5mm_P0.65mm"), ("LM2904", "BAIDR", so8)):
+        assert P(ti, name, code, land), (name, code)
+    assert not P(ti, "LMV321", "AIDBVR", "SOT-23-5") and not P(ti, "LMV331", "AIDBVR", "SOT-23-5") and not P(ti, "LM2903", "BTQDRQ1", so8)
+
+
+def test_the_letters_name_one_of_kicads_lands():
+    """KiCad has each DIP three times, plain, with long pads and with a socket: P means the plain one."""
+    lands = [n for n in _shipped().footprints if n.startswith(("SOIC-", "DIP-", "SOT-23", "TSSOP-", "VSSOP-", "MSOP-"))]
+    for name, code, leads, land in (("LM358", "P", 8, "DIP-8_W7.62mm"), ("LM358", "DR", 8, "SOIC-8_3.9x4.9mm_P1.27mm"), ("SN74HC595", "N", 16, "DIP-16_W7.62mm"),
+                                    ("LM358", "DR", 14, "SOIC-14_3.9x8.7mm_P1.27mm"), ("LM358", "DR", 5, ""), ("LM358", "X", 8, "")):
+        assert OC.land_of("Texas Instruments", name, code, lands, leads) == land, (name, code, leads)
+
+
+def test_whose_letters_they_are():
+    assert OC.letters_of("SN74HC00DR", "DR") == OC.letters_of("CD74HC4067M96", "M96") == "Texas Instruments"
+    assert OC.letters_of("74HC595D", "D") == OC.letters_of("74LVC1G17GW", "GW") == "Nexperia" and OC.letters_of("BSS138LT1G", "LT1G") == "onsemi"
+    assert not OC.letters_of("NE5532D", "D") and not OC.letters_of("74HCT04DR", "DR")
+    assert OC.anybodys("D") and OC.anybodys("CP") and not OC.anybodys("DR") and not OC.anybodys("DBVR") and not OC.anybodys("ID")
 
 
 # ---------------------------------------------------------------- what the line says must be known of the part
@@ -212,7 +236,8 @@ def _ready(tmp_path, lines, name, pins=8, land=SO8, datasheet=NXP, filters="", l
     if filters:
         text = text.replace('    (property "Description"', f'    (property "ki_fp_filters" "{filters}" (at 0 0 0) (effects (font '
                             '(size 1.27 1.27)) hide))\n    (property "Description"')
-    with mock.patch.dict(TL.FOOTS, {ref: _foot(ref.split(":")[1], *size) for ref, size in SMALL.items()}):
+    lands = {ref: _foot(ref.split(":")[1], *size) for ref, size in SMALL.items()}
+    with mock.patch.dict(TL.FOOTS, {**lands, "Package_TO_SOT_SMD:SOT-23": SP.build("SOT-23")[0]}):
         http = TL.FakeHTTP(syms={f"{lib}:{name}": text})
     for part in filter(None, (first, lines)):
         bom = "Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,Description,Voltage\n" + part + "\n"
@@ -268,13 +293,49 @@ def test_a_line_that_names_another_package_maker_or_part_stays_a_look(tmp_path):
 
 
 @lite
+def test_a_bare_d_or_p_counts_only_where_the_line_says_whose_it_is(tmp_path):
+    """NE5532D is TI's SOIC-8, and onsemi's with 16 pins; LM358P TI's DIP-8 and ST's TSSOP-8. DR is TI's alone."""
+    amp = dict(name="NE5532", land="", datasheet=TI, filters=OPS, desc="Dual Low-Noise Operational Amplifiers")
+    cases = (("U1,1,NE5532,,,NE5532D,,", False), ("U1,1,NE5532,,TI,NE5532D,,", True), ("U1,1,NE5532,SOIC-8,,NE5532D,,", True),
+             ("U1,1,NE5532,SO,,NE5532D,,", False), ("U1,1,NE5532,,onsemi,NE5532D,,", False), ("U1,1,NE5532,,,NE5532DR,,", True))
+    for (line, free), (_, status, why, item) in zip(cases, _each(tmp_path, [(line, amp) for line, _ in cases])):
+        assert (status == "ready") == free, (line, why, item["source"])
+
+
+@lite
+def test_one_makers_code_says_nothing_on_another_makers_symbol(tmp_path):
+    """KiCad drew LM329 from Linear's sheet and TI's LM329DZ/NOPB has other leads; a 2N7002 is a 2N7002 whoever makes it."""
+    tos = dict(pins=3, land="Package_TO_SOT_SMD:SOT-23")
+    cases = (("U1,1,LM329,,,LM329DZ/NOPB,,", dict(tos, name="LM329DZ", datasheet="https://www.analog.com/media/en/x.pdf"), False),
+             ("U1,1,LM329,,,LM329DZ/NOPB,,", dict(tos, name="LM329DZ", datasheet=TI), True),
+             ("Q1,1,2N7002,,,2N7002-7-F,,", dict(tos, name="2N7002", datasheet="https://www.onsemi.com/pub/x.pdf"), True))
+    for (line, _, free), (_, status, why, item) in zip(cases, _each(tmp_path, [case[:2] for case in cases])):
+        assert (status == "ready") == free, (line, why, item["source"])
+
+
+@lite
+def test_a_hold_says_what_the_line_says_and_what_is_known_of_the_part(tmp_path):
+    can, amp = dict(name="TJA1051T-3"), dict(name="LM358", land="", datasheet=TI, filters=OPS, desc="Dual Operational Amplifiers")
+    for (_, status, why, _), said, plain in zip(_each(tmp_path, (
+            ("U1,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1J,CAN 5V,", can), ("U1,1,TJA1051,SOIC-8,Acme Semi,TJA1051T/3/1J,,", can),
+            ("U1,1,LM358,DIP-8_W7.62mm,,LM358DR,,", amp))), (
+            "part kind: the BOM line says 5V but the text of KiCad symbol Test_Lib:TJA1051T-3 (TJA1051T/3/1J without '/1J') says nothing of it: ",
+            "maker: the BOM names Acme Semi but the part number TJA1051T/3/1J ends in NXP's letters '/1J': check whose part it is",
+            f"footprint: the BOM names DIP-8_W7.62mm but the letters 'DR' in its part number mean {SO8}: check which package"), (
+            "says nothing of it", "the part number TJA1051T/3/1J ends in NXP's letters", f"but the letters 'DR' in its part number mean {SO8}.")):
+        assert status == "held" and said in why, why
+        told = M.explain("verify: " + next(r for r in why.split("verify: ") if said in r).rstrip(" |"))
+        assert told["code"].startswith("librarian.") and plain in told["text"] and "variant" not in told["text"], told
+
+
+@lite
 def test_every_line_of_the_part_is_asked_and_asked_again_later(tmp_path):
     """A part is released on what its lines say then: a second line, or a word put in after the release, is asked too."""
     can, good = dict(name="TJA1051T-3"), "U1,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1J,CAN transceiver,"
     for line, status, why, _ in _each(tmp_path, (
             (f"{good}\nU2,1,TJA1051,SOIC-8,NXP,TJA1051T/3/1J,CAN 5V,", can), (f"{good}\nU2,1,TJA1051,SOIC-8,Acme Semi,TJA1051T/3/1J,CAN,", can))):
         assert status == "held" and "U2" in why, (line, why)
-    for i, (after, says) in enumerate(((good, ""), (good.replace("transceiver", "transceiver 5V"), "'5V'"), (good.replace("NXP", "Acme Semi"), "Acme Semi"))):
+    for i, (after, says) in enumerate(((good, ""), (good.replace("transceiver", "transceiver 5V"), "says 5V"), (good.replace("NXP", "Acme Semi"), "Acme Semi"))):
         d = tmp_path / f"again{i}"
         d.mkdir()
         status, why, _ = _ready(d, after, first=good, **can)
