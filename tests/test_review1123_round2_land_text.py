@@ -3,8 +3,13 @@ finding C3: "pad length and spacing share an x OR a y" was taken for one dimensi
 pads 90 degrees was "agreed" wherever the drawing prints the gap between the pads and the pad width beside them at
 one height (inductors, 0603 chips, SMA diodes alike), and the true read of the same drawing was "unchecked".
 Every layout is tried both ways: the true read and the read with the pad's two sizes swapped (centre distance worked
-out from the same printed gap). Plain functions: python3 -m tests.run_all test_review1123_round2_land_text"""
+out from the same printed gap).
+2026-12-07: the last layout that still agreed here (the pad length printed on both pads either side of the gap) is
+gone with the rest: bare numbers, wherever they stand, agree with no read. A number's role comes from the drawing's
+lines (ecadlib.land_drawing); the same lands drawn with their lines are tried at the end of this file.
+Plain functions: python3 -m tests.run_all test_review1123_round2_land_text"""
 from ecadlib import land_text as LT
+from tests.land_draw import land_sheet
 
 TITLE = (250.0, 600.0, "Recommended Land Pattern", 8.0, False)
 
@@ -151,7 +156,7 @@ def test_the_pad_length_on_both_pads_with_the_width_over_one_of_them():
     # 1.4 | 3.0 | 1.4 on one line, the width above the right pad's own number (TDK CLF's drawing)
     (l, w, g), body = IND
     runs = [run(259, 528, f"{l}"), run(287, 528, f"{g}"), run(315, 528, f"{l}"), run(317, 551, f"{w}")]
-    assert statuses(runs, (l, w, g), body) == ("agreed", "unchecked")
+    assert statuses(runs, (l, w, g), body) == ("unchecked", "unchecked")       # (agreed, unchecked) until 2026-12-07
 
 
 def test_pads_one_over_the_other_with_the_dimension_line_beside_them():
@@ -203,9 +208,9 @@ def test_no_ordinary_drawing_agrees_with_the_turned_read():
 
 
 def test_the_same_drawings_with_the_pad_length_on_both_pads():
-    # the pad length labelled on the other pad as well, on the first one's line: the true read agrees exactly where
-    # that line is the gap's, the turned read never
-    agreed = lines = 0
+    # the pad length labelled on the other pad as well, on the first one's line. Until 2026-12-07 the true read
+    # agreed exactly where that line is the gap's; Wurth's WE-LHMI sheet prints '2,5 | 2,95' on one line with 2,95
+    # the pad length and 8,4 over both, and by value the pad length was taken for the gap. No bare numbers agree
     for true, body in (IND, SMA, CHIP):
         l, w, g = true
         for what, runs, on_line in drawings(true):
@@ -214,8 +219,24 @@ def test_the_same_drawings_with_the_pad_length_on_both_pads():
                 run(2 * gap[0] - first[0], first[1], f"{l}")
             a, b = both(runs + [second], true, body)
             assert b["status"] == "unchecked", (true, what, b)
-            if true is not CHIP[0]:
-                lines += on_line
-                agreed += a["status"] == "agreed"
-                assert (a["status"] == "agreed") == on_line, (true, what, a)
-    assert agreed == lines and agreed >= 48, (agreed, lines)
+            assert a["status"] == "unchecked", (true, what, a)
+
+
+# ------------------------------------------------------------------ the same lands drawn with their lines
+def test_drawn_with_its_lines_the_true_read_agrees_and_the_turned_one_never():
+    for (l, w, g), body in (IND, SMA):
+        for upright in (False, True):
+            for show in (("pad length", "gap", "pad width"), ("gap", "span", "pad width"),
+                         ("pad length", "span", "pad width")):
+                for twice in (False, True):
+                    s, _, _ = land_sheet(l, w, g, upright=upright, show=show, both=twice)
+                    a = s.check(land(l, w, g + l, body))
+                    assert a["status"] == "agreed", ((l, w, g), upright, show, a)
+                    for c in (g + w, g + 2 * l - w, g + l):         # the centres worked out from gap, span, or kept
+                        b = s.check(land(w, l, c, body))
+                        assert b["status"] == "unchecked", ((l, w, g), upright, show, c, b)
+    # the review's 0603 (0.9 mm pads on a 1.6 mm body): the read itself is doubted for its body, as before
+    (l, w, g), body = CHIP
+    s, _, _ = land_sheet(l, w, g)
+    assert s.check(land(l, w, g + l, body))["status"] == "unchecked"
+    assert s.check(land(w, l, g + w, body))["status"] == "unchecked"

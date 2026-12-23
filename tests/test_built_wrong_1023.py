@@ -50,6 +50,10 @@ def test_a_sheet_headed_by_the_part_or_with_no_running_header_is_kept():
     assert D.sibling_sheet(texts(head("C8051F32x full speed USB MCU")), "C8051F320-GQ") is None
     assert D.sibling_sheet(texts(head("MAX22201-MAX22207 motor drivers")), "MAX22205") is None
     assert D.sibling_sheet(texts(head("MAX22201 motor driver")), "MAX22205")          # one sibling alone: refused
+    family = texts(head("ATtiny1614/1616/1617"))                # the letters printed once (Microchip, 2026-12-22)
+    assert D.sibling_sheet(family, "ATTINY1616-SNR") is None and D.sibling_sheet(family, "ATTINY1617-MNR") is None
+    assert D.sibling_sheet(family, "ATTINY1626-MU") and D.sibling_sheet(family, "ATTINY16167-X")
+    assert D.sibling_sheet(texts(head("ATmega324/32 AVR")), "ATMEGA328P-AU")
     # a header with no part number (maker, document number) says nothing
     assert D.sibling_sheet(texts(head("www.example.com Rev. 7, November 2024 SLVS321F")), "LP38693MP-1.8") is None
     assert D.sibling_sheet(texts([["2ED2184 (4) S06F (J)"]] * 2), "2ED21824S06J") is None   # too few pages to tell

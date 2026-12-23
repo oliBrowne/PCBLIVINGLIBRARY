@@ -109,6 +109,7 @@ def test_tantalums_build_on_their_case_with_their_own_polarized_symbol(tmp_path)
 def test_mechanical_symbol():
     M = SP.mechanical_symbol
     assert M("kicad:TestPoint:TestPoint_Pad_D1.0mm", "TP1", {"1"})[0] == "TestPoint"
+    assert M("kicad:TestPoint:TestPoint_Pad_D1.0mm", "J1", {"1"})[0] == "TestPoint"       # counted among the connectors
     assert M("kicad:MountingHole:MountingHole_3.2mm_M3_Pad_Via", "H1, H2", {"1"})[0] == "MountingHole_Pad"
     assert M("kicad:MountingHole:MountingHole_3.2mm_M3", "H1", set())[0] == "MountingHole"   # unplated: no pins
     assert M("kicad:Fiducial:Fiducial_1mm_Mask2mm", "FID1, FID2", set())[0] == "Fiducial"
@@ -120,7 +121,6 @@ def test_mechanical_symbol():
     for args in (("standard:Fuse:Fuse_1206_3216Metric", "R1", {"1", "2"}),       # not a fuse's designator
                  ("standard:Fuse:Fuse_1206_3216Metric", "F1, R1", {"1", "2"}),
                  ("kicad:TestPoint:TestPoint_2Pads_Pitch2.54mm_Drill0.8mm", "TP1", {"1", "2"}),
-                 ("kicad:TestPoint:TestPoint_Pad_D1.0mm", "J1", {"1"}),
                  ("easyeda:C123", "TP1", {"1"}), ("local:Mine:TP", "TP1", {"1"}),
                  ("kicad:Connector:Conn_01x01", "TP1", {"1"}), ("standard:Fuse:Fuse_1206_3216Metric", "", {"1", "2"})):
         assert M(*args)[0] is None, args
