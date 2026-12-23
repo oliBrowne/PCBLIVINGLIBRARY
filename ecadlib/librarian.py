@@ -4685,6 +4685,13 @@ class Run:
             # pictures and judged in code (ecadlib.pin_drawing), as a datasheet read's symbol is. Never after a doubt
             # (names printed with other numbers) or a disagreement: those stay with a person.
             d = None
+            if v["status"] == "unchecked" and not v.get("doubt") and data and not nocentre:
+                named = self.maker_named(st, sym_ref, mpn, once, sym, data, package_texts(land, case, device))
+                if named:
+                    st["tried"].append(f"kicad: {sym_ref} for {mpn} confirmed: {said} is its land {land}" +
+                                       (" (a package its footprint filters leave out)" if unfiltered else "") +
+                                       f", and with the maker's pin names its {len(once)} pins agree: {named} of {link}")
+                    return True
             if v["status"] == "unchecked" and not v.get("doubt") and data:
                 logic = logic_pins(chain) if sym_lib in LOGIC_LIBS else None
                 d = self.drawn_kicad_pins(st, item, row, mpn, pins, data, (land, case, device),
@@ -4703,6 +4710,44 @@ class Run:
                                                                   if unfiltered else "") +
                            f", and its {v['pins']} pins agree with the {v.get('where', 'pin table')} on page {v['page']} "
                            f"of {link}")
+        return True
+
+    def maker_named(self, st, sym_ref, mpn, pins, sym, data, packages):
+        """A symbol whose names are KiCad's own words for the maker's pins (ecadlib.maker_names: ULN2003A's I1 for TI's 1B,
+        a bar over a name printed without one): the maker's names, proved by the datasheet's pin table and its pinout
+        drawing, are written on this part's symbol. -> the words that say so, or '' (nothing written; the symbol stays
+        as KiCad has it)."""
+        from . import maker_names as MN
+        try:
+            types = {str(pr[1].get("num")): pr[1].get("type") for pr in sym["prims"] if pr[0] == "pin"}
+            if sym.get("parts", 1) > 1 or any(sym.get("prim_modes") or []):
+                return ""                                 # (gates of a multi-part symbol: which pin is which gate's is drawn)
+            names, why = MN.maker_names(data, pins, types, mpn, packages)
+        except Exception as e:                            # a check that breaks proves nothing
+            names, why = {}, f"the check failed: {type(e).__name__}: {str(e)[:80]}"
+        if not names or not self.write_pin_names(st, names):
+            why = "the names do not fit the drawn symbol, or it is shared" if names else why
+            st["tried"].append(f"kicad: {sym_ref} for {mpn}: not named as the maker names it ({why})")
+            return ""
+        return why
+
+    def write_pin_names(self, st, names):
+        """Write other names on pins of the part's own symbol ({number: name}); the record keeps them, so that the KiCad
+        export takes this symbol and not KiCad's (kicad_export.load_symbol). -> done?"""
+        rec = st.get("symbol") or {}
+        path = str(self.out / rec["file"]) if rec.get("file") else ""
+        sym = self.syms.get(path)
+        if not sym or rec.get("by") != st["name"] or rec.get("chosen") or st.get("kind") in SHARED_KINDS:
+            return False
+        prims = [(pr[0], dict(pr[1], name=names[str(pr[1].get("num"))]), *pr[2:])
+                 if pr[0] == "pin" and str(pr[1].get("num")) in names else pr for pr in sym["prims"]]
+        new = dict(sym, prims=prims)
+        if SL.text_problems(new) and not SL.text_problems(sym):
+            return False
+        AL.write_schlib(path, [new])
+        self.syms[path] = new
+        rec["pin_names"] = dict(names)
+        rec.setdefault("notes", []).append(f"{len(names)} pins named as the maker's datasheet names them, not as KiCad does")
         return True
 
     def text_gate_pins(self, st, sym_ref, mpn, pins, chain, data, v, packages=()):
@@ -9707,6 +9752,10 @@ def apply_state(item, st, ln):
                     item[k]["kicad_types"] = dict(st[k]["kicad_types"])
                 else:
                     item[k].pop("kicad_types", None)
+                if st[k].get("pin_names"):             # names the source does not have (write_pin_names)
+                    item[k]["pin_names"] = dict(st[k]["pin_names"])
+                else:
+                    item[k].pop("pin_names", None)
             if k == "footprint":
                 item[k]["kicad_mod"] = st[k].get("kicad_mod")
                 if st[k].get("mount_pads"):            # the pad table's own unnumbered mounting pads (R-SY-2)

@@ -2338,13 +2338,79 @@ def _row_bars(pdf_bytes, pins, pages):
 def page_figures(pdf_bytes, limit=80):
     """[(page, text)] of the pinout drawings in the PDF (figure_lines on each page's placed text), or [] when it
     cannot be read."""
-    out = [(i, f) for i, runs in page_runs(pdf_bytes, limit) for f in figure_lines(runs) + terminal_lines(runs)]
+    out = [(i, f) for i, runs in _seen_runs(pdf_bytes, page_runs(pdf_bytes, limit))
+           for f in figure_lines(runs) + terminal_lines(runs)]
     seen = set(out)
     for i, runs in glyph_runs(pdf_bytes, min(limit, GLYPH_PAGES)):     # the same drawings read glyph by glyph: what
         for f in figure_lines(runs) + terminal_lines(runs):              # pypdf joins ('12' for pins 1 and 2 an inch
             if (i, f) not in seen:                                       # apart, numbers in a form) comes apart here
                 seen.add((i, f))
                 out.append((i, f))
+    return out
+
+
+def _seen_runs(pdf_bytes, pages):
+    """page_runs' [(page, runs)] with the runs pypdf puts on a wrong line set where the page shows them: it gives the 'V'
+    of ST's 'V' + subscript 'CC' the height of the line before it (M24C02: 92 points up, so pin 8 read 'CC'). Only on
+    a page with a pinout drawing. pdfium's place for the characters decides (_on_their_line)."""
+    out, pdf = [], None
+    for i, runs in pages:
+        try:
+            if figure_lines(runs):
+                if pdf is None:
+                    import pypdfium2 as pdfium
+                    pdf = pdfium.PdfDocument(bytes(pdf_bytes))
+                runs = _on_their_line(runs, _char_origins(pdf[i - 1].get_textpage()))
+        except Exception:                              # (not looked at: pypdf's places, as they are)
+            pass
+        out.append((i, runs))
+    if pdf is not None:
+        pdf.close()
+    return out
+
+
+def _char_origins(tp):
+    """[(character, x, y)] of a pdfium text page's upright characters in their order, x and y where each is set (its
+    origin, as pypdf's runs have it)."""
+    import ctypes
+    import pypdfium2.raw as raw
+    out, x, y = [], ctypes.c_double(), ctypes.c_double()
+    for k in range(tp.count_chars()):
+        c = tp.get_text_range(k, 1)
+        if c.strip() and abs(raw.FPDFText_GetCharAngle(tp.raw, k)) <= 0.02 and raw.FPDFText_GetCharOrigin(tp.raw, k, x, y):
+            out.append((c, x.value, y.value))
+    return out
+
+
+def _on_their_line(runs, chars, near=0.6):
+    """The runs (x, y, text, size), each one that does not stand where it says moved up or down to its own characters:
+    the same text at the same x, at one other height only, a place no other run of that text has, and one right
+    before the next run, which does stand where the page shows it: 'V', then 'CC'. (A drawing that is a form pypdf gives at
+    the form's own place, all of it off by the same step: moving some of its runs would tear it apart.)"""
+    text, starts, at = "".join(c for c, _, _ in chars), {}, []
+    for k, (c, _, _) in enumerate(chars):
+        at += [k] * len(c)
+    first = {j: k for j, k in enumerate(at) if j == 0 or at[j - 1] != k}
+
+    def places(t):                                     # where the page prints t, on one line
+        if t not in starts:
+            starts[t], j = [], text.find(t) if t else -1
+            while j >= 0:
+                k, end = first.get(j), at[j + len(t) - 1]
+                if k is not None and all(abs(chars[m][2] - chars[k][2]) <= near for m in range(k, end + 1)):
+                    starts[t].append(chars[k][1:])
+                j = text.find(t, j + 1)
+        return starts[t]
+    same = lambda a, b: abs(a[0] - b[0]) <= near and abs(a[1] - b[1]) <= near
+    found = [places("".join(r[2].split())) for r in runs]
+    right = [r if any(same(r, p) for p in ps) else None for r, ps in zip(runs, found)] + [None]
+    out = []
+    for (x, y, t, sz), ps, here, after in zip(runs, found, right, right[1:]):
+        if not here and after and after[0] > x:
+            free = [p for p in ps if abs(p[0] - x) <= near and not any(same(r, p) for r in runs if r[2] == t)]
+            if len(free) == 1 and abs(after[1] - free[0][1]) <= 0.45 * sz and _gap(after, (x, y, t, sz)) <= 0.3 * sz:
+                y = free[0][1]
+        out.append((x, y, t, sz))
     return out
 
 
