@@ -106,6 +106,14 @@ a minor release may change command-line options and file formats.
   - A read whose pads were the only open question is released when the drawing says it is this part's and gives exactly
     those pads.
   - It costs one more AI look for each such part. `pad_drawing_check = "off"` under `[datasheet]` turns it off.
+  - A read you approve in the app, or send with `ecadlib datasheet batch`, needs the drawing as well. Such a part now also
+    gets the checks a normal run ends with (a package only the BOM names, clashes with the BOM line, KiCad's symbol
+    against the pin table); until now it was released without them. A plan made by an older version is held until you
+    run the BOM again; the paid read is kept.
+  - KiCad's footprints are looked up after every part has been read, with what the cost cap has left. The price shown
+    before the reads counts the looks at the parts they build.
+  - `ecadlib eval run` records the look and replays it. A recording made before has none, so its parts built from a read
+    are held in a replay with their PDF on hand; `pad_drawing_check = "off"` scores them as before.
   - Not covered: footprints from the built-in tables of standard packages, leads that go through the board, and which
     pin is on which pad.
 

@@ -326,6 +326,10 @@ CODES = {
     "librarian.check_failed": ("The {name} check could not read this BOM line, so the part is held.",
                                "Check the part by hand, then release it or fix the BOM line.",
                                [r"^(?:verify: )?check: the (?P<name>[a-z ]+) check could not read this line"]),
+    "datasheet.no_bom_line": ("This plan was made by an older ecadlib and does not keep the part's BOM line, so the checks "
+                              "against it were not run and the part is held.",
+                              "Run the BOM again. The datasheet read is kept, so it costs nothing.",
+                              [r"^(?:verify: )?check: this plan was made by an older ecadlib and does not keep the part's BOM line"]),
     "librarian.edits_unreadable": ("The footprint edits made by hand for this library cannot be read, so the part is "
                                    "held rather than built without them.",
                                    "Put back a good copy of footprint_edits.json, or move it away and make the edits "

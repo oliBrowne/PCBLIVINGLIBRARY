@@ -160,7 +160,9 @@ pad_drawing_check = "auto"  # "auto" (default) | "off"
 ```
 
 - It is one more request for each part it applies to, with up to 5 page pictures. It is cached, and it counts against `max_cost_usd`. A part
-  that something else already holds is not asked about. A saved look counts without a key too.
+  that something else already holds is not asked about. KiCad's footprints come last, after every part has been read, and
+  use what the cap has left: past it they are released with the warning. The price shown before the reads counts one look
+  for each part to read. A saved look counts without a key too.
 - Pads built from a read need a drawing that is surely this part's. The part is held when a page draws two packages, when
   the drawing does not say whose it is, when the maker's package drawing contradicts the maker's land, or when a printed
   number of the land was too hard to read. It is also held when pads with length and width swapped would fit as well.
