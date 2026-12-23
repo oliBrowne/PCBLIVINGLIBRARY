@@ -12,7 +12,7 @@ import re
 
 from . import providers as P
 
-_ARTICLE = re.compile(r"[A-Z0-9][A-Z0-9._-]*")
+_ARTICLE = re.compile(r"[A-Z0-9][A-Z0-9._-]*\+?")          # (a Mini-Circuits number ends in +: LFCN-1000+)
 
 
 def _core(s):
@@ -122,14 +122,41 @@ def _omron(s):
     return ["_".join(seg[:2]) if len(seg) > 2 and re.fullmatch(r"\d", seg[1]) else seg[0]]   # G5V-1-DC5, B3FS-1000P
 
 
-# JST's series sheets: the series as the part number writes it (after "B" and the number of contacts) -> its file.
-# GHS (side entry GH) and PHDSS (PHD side entry) are in their series' sheet. Listed one by one: an unlisted series is no guess
-_JST = {"PH": "ePH", "ZR": "eZR", "EH": "eEH", "XH": "eXH", "GH": "eGH", "GHS": "eGH", "PHD": "ePHD", "PHDSS": "ePHD"}
+# JST's series sheets: the series as the part number writes it (after "B" or "P" and the number of contacts) -> its
+# file. SRSS (SH), ZR (ZH) and the like are how a board part of that series is ordered. Each is in the links KiCad's own
+# JST footprints give (kicad-footprints 9.0.6; ZR in the part search's too, as eZR). Listed one by one: an unlisted series is no guess
+_JST = {"PH": "ePH", "EH": "eEH", "XH": "eXH", "GH": "eGH", "GHS": "eGH", "PHD": "ePHD", "PHDSS": "ePHD", "ZR": "eZH eZR",
+        "VH": "eVH", "SRSS": "eSH", "SURS": "eSUR", "SHLS": "eSHL", "ACHSS": "eACH", "ZESS": "eZE", "ZESK": "eZE",
+        "PUDSS": "ePUD", "JWPF": "eJWPF1", "NV": "eNV", "SFHRS": "eSFH", "LEASS": "eLEA", "AUHKS": "eAUH", "XAGKS": "eXAG"}
 
 
 def _jst(s):
-    m = re.match(r"[A-Z]{1,2}\d{1,3}B-([A-Z]+)(?:-|$)", s)
-    return [_JST[m.group(1)]] if m and m.group(1) in _JST else []
+    m = re.match(r"[A-Z]{1,2}\d{1,3}(?:B|P\d?|PS)-([A-Z]+)(?![A-Z])", s)     # BM02B-ACHSS-GAN-ETF, S4B-EH(LF)(SN), B2PS-VH
+    return _JST[m.group(1)].split() if m and m.group(1) in _JST else []
+
+
+def _amphenol_icc(s):
+    """The drawing is numbered as the part is, without its variant: 10118193-0001LF -> 10118193."""
+    m = re.fullmatch(r"(10\d{6})-[0-9A-Z]+", s)
+    return [m.group(1)] if m else []
+
+
+def _gct(s):
+    """USB4110-GF-A -> usb4110; a card or SIM socket's drawing goes by the number too (MEM2075, SIM8051)."""
+    m = re.match(r"(?:USB|MEM|SIM)\d{4}(?=-|$)", s)
+    return [m.group()] if m else []
+
+
+def _allegro(s):
+    m = re.match(r"((?:ACS|A)\d{3,5})(KMA)?(?=[A-Z]|$)", s)       # ACS758LCB-100U-PFF-T -> ACS758
+    return [m.group()] if m else []                       # the KMA package has its own sheet: ACS724KMATR-12AB-T
+
+
+def _espressif(s):
+    """A module's number without its flash and PSRAM (ESP32-C3-WROOM-02-N4), a chip's without its own (ESP32-S3FH4R2)."""
+    base = re.sub(r"-[NH]\d+[A-Z0-9]*$", "", s)
+    chip = re.match(r"ESP32-(?:S\d|C\d)(?=(?:[FHNR][A-Z0-9]*)?$)", base)
+    return [chip.group()] if chip else [base] if re.match(r"ESP32-.*(?:WROOM|MINI|WROVER)", base) else []
 
 
 up, low = str.upper, str.lower
@@ -147,6 +174,14 @@ PATTERNS = [
     ("Kingbright", "Kingbright", "https://www.kingbrightusa.com/images/catalog/SPEC/{}.pdf", lambda s: [s.replace("/", "-")], up),
     ("Omron", "Omron", "https://omronfs.omron.com/en_US/ecb/products/pdf/en-{}.pdf", _omron, low),
     ("JST", "JST", "https://www.jst-mfg.com/product/pdf/eng/{}.pdf", _jst, keep),
+    # the next six: the shape of the links KiCad's own symbols and footprints give for the maker's parts
+    ("Mini-Circuits", "Mini-Circuits", "https://www.minicircuits.com/pdfs/{}.pdf", lambda s: [s], up),
+    ("Amphenol ICC", "Amphenol ICC", "https://cdn.amphenol-icc.com/media/wysiwyg/files/drawing/{}.pdf", _amphenol_icc, keep),
+    ("GCT", "GCT", "https://gct.co/files/drawings/{}.pdf", _gct, low),
+    ("Allegro MicroSystems", "Allegro", "https://www.allegromicro.com/-/media/files/datasheets/{}-datasheet.ashx", _allegro, low),
+    ("Espressif", "Espressif", "https://www.espressif.com/sites/default/files/documentation/{}_datasheet_en.pdf", _espressif, low),
+    ("Samtec", "Samtec", "https://suddendocs.samtec.com/prints/{}-mkt.pdf",
+     lambda s: [s] if re.fullmatch(r"ASP-\d{6}-\d\d", s) else [], low),
     ("Nichicon", "Nichicon", "https://www.nichicon.co.jp/english/series_items/catalog_pdf/e-{}.pdf",
      lambda s: [s[:3]] if re.match(r"U[A-Z]{2}\d", s) else [], low),
     ("Same Sky", "Same Sky", "https://www.sameskydevices.com/product/resource/{}.pdf", lambda s: [s], low),
@@ -164,7 +199,7 @@ FOLDERS = [
     ("NDK", "NDK", re.compile(r"c_[A-Za-z0-9-]+_e"), "https://www.ndk.com/images/products/catalog/{}.pdf"),
     ("Abracon", "Abracon", re.compile(r"AST[A-Z0-9]+"), "https://abracon.com/Oscillators/{}.pdf"),
 ]
-GUESS = re.compile(r"^(?!LCSC )[\w &.]+ (?:datasheet URL pattern|file name on the maker's site) \(")
+GUESS = re.compile(r"^(?!LCSC )[\w &.-]+ (?:datasheet URL pattern|file name on the maker's site) \(")
 
 
 def _is(maker, names):
