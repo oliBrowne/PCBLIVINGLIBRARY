@@ -9344,11 +9344,18 @@ def _plan_line(it):
     return {"datasheet": par.get("Datasheet", ""), "lcsc": lcsc_number(it) or ""}, par.get("Manufacturer Part Number", "")
 
 
+def _kept_line(it, st):
+    """[BOM line, part search row] the part's run saved for a read that comes later, or None: an older plan has none, and those
+    of another part number (changed in the plan since) say nothing of this part."""
+    st = st or {}
+    return None if "bom_part" in st and _mpn_key(st["bom_part"]) != _mpn_key(_plan_line(it)[1]) else st.get("bom_line")
+
+
 def _saved_line(it, st):
     """(BOM line, part search row, MPN) a read of this part is asked with: those its run saved (what the part search says of the
     package is a second source the read is held against), with the links and numbers the plan has now."""
     ln, mpn = _plan_line(it)
-    saved, row = (st or {}).get("bom_line") or (None, None)
+    saved, row = _kept_line(it, st) or (None, None)
     return {**(saved or {}), **{k: v for k, v in ln.items() if v or not (saved or {}).get(k)}}, row or {}, mpn
 
 
@@ -9407,11 +9414,13 @@ def finish_filled(r, st, it):
     from . import librarian as L
     if not (st.get("symbol") and st.get("footprint")):
         return                                        # still open
-    ln, row = st.pop("bom_line", None) or (None, None)
+    ln, row = _kept_line(it, st) or (None, None)
+    st.pop("bom_line", None), st.pop("bom_part", None)
     if ln is None:
         st["build_rev"] = None                        # not built by this ecadlib's rules: the next run builds it again
-        st["verify"].append("check: this plan was made by an older ecadlib and does not keep the part's BOM line, so the "
-                            "checks against it were not run: run the BOM again (the read is kept, it costs nothing)")
+        st["verify"].append("check: this plan does not keep the part's BOM line (an older ecadlib made it, or the part number was "
+                            "changed since), so the checks against it were not run: run the BOM again, with the right part number "
+                            "(a read of the same part is kept, it costs nothing)")
         return
     try:
         r.finish_part(st, it, ln, row, L.passive_kind(it, ln, str(row.get("src_description") or "")))
@@ -9432,7 +9441,8 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None, looks=None):
     items = json.loads(plan_f.read_text(encoding="utf-8"))
     state_f = out / "librarian_state.json"
     state = json.loads(state_f.read_text(encoding="utf-8")) if state_f.exists() else {}
-    r = L.Run(out, reader.http, None, [], ["datasheet"], reader.key, rules=rules, reader=reader)
+    r = L.Run(out, reader.http, None, [], ["datasheet"], reader.key, Path(getattr(reader, "cache_dir", None) or out / "cache") /
+              "kicad_library_index.json", rules=rules, reader=reader)     # (the reader's cache: it holds the PDFs just read)
     r.looks = looks
     for st in state.values():                         # files other parts own are shared, never overwritten
         for k in ("symbol", "footprint"):
