@@ -693,6 +693,15 @@ def package_families(texts):
     return out
 
 
+def column_families(package):
+    """The families a table column's heading may name for this part: its land's, its case's and its device package's. The
+    case is often a group ('8-TSSOP, 8-MSOP' for TI's VSSOP): a text that names several families says nothing unless it
+    is the land (the first), or a VSSOP part was confirmed by the TSSOP column of a table that has no
+    VSSOP column (2026-12-23)."""
+    said = [package_families([t]) for t in package or ()]
+    return set().union(*[f for k, f in enumerate(said) if k == 0 or len(f) == 1])
+
+
 def _package_header(text, width):
     """The columns of the page's pin-table header that names one package per number column ('NAME SOT-23 SC70' for a
     two-column table -> [('SOT23', 'SOT-23'), ('SC70', 'SC70')]: family, as printed), or None: no such line, several different ones, or one whose
@@ -1378,7 +1387,7 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
             #                                            or a bar open says so, not 'the exposed pad is not printed')
         pins = [p for p in pins if p != ep]            # after the table that names the others agrees (_ep_printed)
     loose = loose_names(pins)
-    mine = package_families(package)
+    mine = column_families(package)
     best, agreed, conflicts, at = None, None, [], None     # at: the agreeing table's rows, column and page(s)
     cut = set()                                            # the rows of that page before which another table starts
     for i, (page, text) in enumerate(units):

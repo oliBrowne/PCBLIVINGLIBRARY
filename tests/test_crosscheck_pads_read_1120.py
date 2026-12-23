@@ -49,7 +49,8 @@ def test_a_second_read_of_the_body_does_not_confirm_read_pads(monkeypatch):
     assert "no source checked them" in CC.summary_line(out)  # and the review says why
     gull = {"name": "SOIC-8", "package_type": "gullwing", "pin_count": 8, "pitch": 1.27,
             "body_length": 4.9, "body_width": 3.9, "lead_span": 6.0}
-    assert _run(monkeypatch, gull)["status"] == "agreed"   # IPC pads from the agreed numbers: as before
+    assert _run(monkeypatch, gull, agreed=AGREED + ["pitch", "lead_span"])["status"] == "agreed"   # IPC pads from the agreed numbers
+    assert _run(monkeypatch, gull)["status"] == "self-checked"     # (the span both lands may differ in: read once only, 2026-12-23)
 
 
 @lite
