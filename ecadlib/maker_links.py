@@ -23,22 +23,75 @@ def _core(s):
     return key[:n] if n and n >= 5 else ""            # (1N40 of 1N4007G, 2N39 of 2N3904BU: no file of that name)
 
 
+def _chip(s, packages):
+    """A chip's number without its package code: with the die's letter when one stands before the code (PCAL6408APW ->
+    PCAL6408A, then PCAL6408), else the number alone (PCA9552BS -> PCA9552: BS is the package)."""
+    core = _core(s)
+    m = re.match(rf"([A-C]\d?)(?=(?:{packages})(?:[TR-]|$)|-|$)", s[len(core):]) if core and s.startswith(core) else None
+    if not core:                                       # too short to cut to its digits: LM75BDP -> LM75B
+        m = re.match(rf"([A-Z]{{2,}}\d{{2}}[A-C])(?:{packages})(?:TR|$)", s)
+        return [m.group(1)] if m else []
+    return [core + m.group(1), core] if m else [core]
+
+
+# Nexperia was NXP's discretes and logic until 2017, and BOMs give either name for both (providers.same_maker): each site is
+# asked only for what it has, and both only when the number starts with neither
+_NEXPERIAS = (r"74|HEF|[12]N\d|B(?:A[STVW]|C\d|C[VWX]|SS|UK|Z[TVX]|T\d)|P(?:BSS|DT|ESD|M[BDENPV]|SMN|TVS|U[MD]|CMF|SSI|RTR)|IP4|"
+              r"NMUX|GAN")
+_NXPS = r"LPC|MC|MK|MIMX|MMA|MPX|MPL|MFRC|PC[AFTU]|PN\d|TJA|UJA|TEA|TFA|SGTL|SC\d|S32|S9|SA\d|NT\dH|NTAG|KTY|BGA|DSP|CBTL"
+# Nexperia's packages for logic: 74HC161PW and 74LVC2T45DC are in 74HC161 and 74LVC2T45
+_LOGIC = r"(?:DB|DC|DP|D|PW|BQ|BX|BZ|GM|GN|GS|GT|GV|GW|GX|GF)"
+
+
 def _nexperia(s):
-    base = re.sub(r",\d{3}$", "", s)                   # the reel code: BSS138BK,215 -> BSS138BK
+    if re.match(_NXPS, s):
+        return []
+    base = re.sub(r",\d{3}$|/.*$", "", s)              # the reel code: BSS138BK,215, BSS138AKA/LF1R
+    m = re.fullmatch(rf"(74(?:(A?HC)T?|[A-Z]+))(\d[0-9A-Z]*?\d*A?){_LOGIC}?(?:[JHX]|(-Q100)[JHX]?)?", base)
+    if m:
+        family, joint, number, car = m.groups()
+        end, one = "_Q100" if car else "", family + number
+        # one sheet for the HC and the HCT part (74HC_HCT595), or the part's own (74HC161)
+        return ([f"74{joint}_{joint}T{number}{end}"] if joint else []) + [one + end]
+    m = re.match(rf"HEF4\d{{3}}B|NMUX\d+(?={_LOGIC}$)", base)    # HEF4051BT, NMUX1308PW
+    if m:
+        return [m.group()]
+    m = re.match(r"(BZ[VXT]\d{2,3}[HWJ]?)-?[ABC]\d", base)    # a Zener is in its series' sheet: BZV55-B10 -> BZV55_SER
+    if m:
+        return [m.group(1) + "_SER", base]
     return [base, re.sub(r"(?<=[A-Z0-9])[RXFJHZ]$", "", base)]   # its one-letter form: PMV16XNR, BUK7M10-40EX
+
+
+def _nxp(s):
+    """A chip's number (PCA9552, PCAL6408A), or for an LPC microcontroller its group: LPC1112 is in LPC111x, LPC55S69 in
+    LPC55S6x."""
+    if re.match(_NEXPERIAS, s):
+        return []
+    m = re.match(r"LPC\d{2}[A-Z]?\d{1,2}(?![\dX])", s)
+    return [m.group()[:-1] + "x"] if m else _chip(s, "BS|PW|TW|TL|TS|T|DP|DC|D|P|HK|HF|HN|GM")
 
 
 def _diodes(s):
     base = re.sub(r"(?:-(?:7|13)[A-Z]?)?(?:-F)?$", "", s)     # BSS138-7-F, SBR3U40P1-7
+    if re.match(r"(?:AP|AH|AL|AS|AZ|PAM|PI\d[A-Z])\d{3}", base):   # a chip: AP2112K-3.3 -> AP2112, AP7361C-33E -> AP7361C
+        return _chip(base, "[A-Z0-9]+")
     return [re.sub(r"T[AC]$", "", base), base]         # Zetex's reels: ZXMN3A01FTA
 
 
 def _onsemi(s):
     """A discrete's file keeps the reel (mmbt3904lt1) or only the package (ntr4003n); a chip's is the number
-    (mc74hc595a, ncp1117)."""
-    if re.match(r"(?:MC|LM|TL|UC)\d|NC[A-Z]|NL[ASUVX]|CAT|FS[AU]|FAN|FUSB|MAX", s):
-        return [re.sub(r"(?:DT|DW|DM|DB|D|M)?(?:T\d|TR|R2|RL)G$", "", s), _core(s)]
-    return [re.sub(r"G$", "", s), re.sub(r"(?:T\d|TR|R2|RL)G$", "", s)]
+    (mc74hc595a, ncp1117). The car versions (SZ..., NSV...) are in the plain one's sheet."""
+    s = re.sub(r"^(?:SZ|NSV)(?=[A-Z0-9]{5})", "", s)
+    gate = re.match(r"NC7[A-Z]+[A-Z0-9]*?\d(?=[A-Z]\d?[A-Z]?X$)", s)       # NC7NZ17K8X, NC7SZ125P5X
+    if gate:
+        return [gate.group()]
+    if re.match(r"(?:MC|LM|TL|UC)\d|NC[A-Z]|NC7|NL[ASUVX]|CAT|FS[AU]|FAN|FUSB|MAX", s):
+        cut = re.sub(r"(?:DT|DW|DM|DB|D|M)?(?:T\d|TR|R2|RL)G$", "", s)
+        return ([cut] if cut != s else []) + _chip(s, "DT|DW|DM|DB|D|P|N|MN|MU")
+    s = re.sub(r"-F\d{3}$", "", s)                     # Fairchild's packing: FDP075N15A-F102
+    own, plain = re.sub(r"G$", "", s), re.sub(r"(?:T\d|TR|R2|RL)G$", "", s)
+    # a part first sold on the bigger reel keeps it (mra4003t3), the others are in the small reel's file (mm5z4678t1)
+    return [own, plain + "T1"] if re.search(r"T[2-5]G$", s) else [own, plain]
 
 
 def _st(s):
@@ -87,7 +140,7 @@ PATTERNS = [
     ("Diodes Incorporated", "Diodes", "https://www.diodes.com/assets/Datasheets/{}.pdf", _diodes, up),
     ("onsemi", "onsemi", "https://www.onsemi.com/pdf/datasheet/{}-d.pdf", _onsemi, low),
     ("STMicroelectronics", "ST", "https://www.st.com/resource/en/datasheet/{}.pdf", _st, low),
-    ("NXP", "NXP", "https://www.nxp.com/docs/en/data-sheet/{}.pdf", lambda s: [_core(s)], up),
+    ("NXP", "NXP", "https://www.nxp.com/docs/en/data-sheet/{}.pdf", _nxp, keep),
     ("Molex", "Molex", "https://www.molex.com/pdm_docs/sd/{}_sd.pdf", _molex, keep),
     ("Wurth Elektronik", "Wurth", "https://www.we-online.com/components/products/datasheet/{}.pdf", _wurth, keep),
     ("Bourns", "Bourns", "https://www.bourns.com/docs/Product-Datasheets/{}.pdf", _bourns, up),

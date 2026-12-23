@@ -16,6 +16,11 @@ a minor release may change command-line options and file formats.
   privacy page (version 1.9) name the makers' sites asked this way. A PDF found by such a guess is read only when it names the part
   (not only as the one it replaces), or when it has no text to tell by and the file served is named for the whole part
   number (or the part's JST series). One that prints only the family's number is read last, and held for a person.
+- Those guesses use the makers' own file names more often, after a first run on 2,248 real BOM lines met many dead links:
+  Nexperia's joint sheets (74HC_HCT595) and logic without its package code, Zener series (BZV55_SER), NXP's LPC groups (LPC111x), Diodes' chips without
+  voltage and package (AP2112), onsemi's car versions (SZ, NSV) and bigger reels. NXP's and Nexperia's sites are each asked
+  only for the parts they have. Of the 2,029 datasheet links KiCad's symbols give for these four makers, 1,080 are now
+  among the guesses (674 before) and none is lost. Whether each link is alive today was not checked.
 - `scripts/datasheet_coldstart.py` measures what a new user gets: every part's datasheet downloaded into an empty
   cache, one line a part (which link, what happened, whether the PDF names the part). No model is asked.
 
@@ -710,6 +715,9 @@ a minor release may change command-line options and file formats.
   first member's own sheet, which held the ATtiny1616 and ATtiny1617.
 - Two agreeing reads no longer release a footprint when the BOM, the part search or the maker's ordering code names
   another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
+- Pin labels of two words that share the first one ("SEG D", "SEG E", "DIG 0" on a MAX7219) are placed by their own pin
+  numbers in the pinout drawing's text. They were cut to "SEG" and "DIG", so the drawing never confirmed such a chip, and
+  two of them exchanged were not seen there.
 - A library built before chokes and arrays had their own symbol file: such a released part keeps the shared one and its
   name, unless another part uses the same file. Those are built again, and a released one changes only once you approve it.
   A choke with no Value shows its part number on the schematic.
