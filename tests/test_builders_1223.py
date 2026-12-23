@@ -178,3 +178,24 @@ def test_the_outline_has_to_be_that_cases():
         assert diode(spec=spec) == none, spec
     assert diode(status="unchecked") == none and diode(agreed=("pin_count",)) == none
     assert diode(more=[{"source": "BOM package", "status": "disagreed"}]) == none
+
+
+# ---- a USB Micro-B land that numbers the shell's inner tabs 6 (KiCad's 10103594-0001LF)
+def micro_b(six=((-0.985, 1.385, 1.43, 2.5), (0.935, 1.385, 1.43, 2.5)), step=0.65, name="USB_Micro-B_Amphenol_10103594-0001LF_Horizontal",
+            sh=True, order="12345", ref="J38"):
+    from ecadlib import stdparts as SP
+    land = [[n, -1.325 + step * i, -1.765, 0.4, 1.65, 0, 0, 0] for i, n in enumerate(order)] + [["6", *p, 0, 0, 0] for p in six] + \
+        ([["SH", -2.875, -1.865, 2, 1.5, 0, 0, 0]] if sh else [])
+    return SP.mechanical_symbol(f"kicad:Connector_USB:{name}", ref, {p[0] for p in land}, "", land)[0]
+
+
+def test_micro_b_pad_6_is_the_shell_only_out_of_the_contact_row():
+    from ecadlib import stdparts as SP
+    assert micro_b() == "USB_Micro-B_Receptacle_Shell6_SH" and micro_b(order="54321") == "USB_Micro-B_Receptacle_Shell6_SH"
+    assert micro_b(sh=False) == "USB_Micro-B_Receptacle_Shell6"
+    for kw in ({"six": ((1.925, -1.765, 0.4, 1.65),)},                         # a sixth contact in the row
+               {"six": ((-0.985, 1.385, 0.4, 1.65),)}, {"six": ((3.0, -1.765, 1.43, 2.5),)}, {"step": 0.8}, {"order": "13245"}, {"ref": "U3"},
+               {"six": ((-0.985, 1.385, 1.43, 2.5), (1.925, -1.765, 0.4, 1.65))}, {"name": "USB3_Micro-B_Connfly_DS1104-01"}):
+        assert micro_b(**kw) is None, kw
+    text, name = SP.symbol_text("USB_Micro-B_Receptacle_Shell6_SH")
+    assert name == "USB_Micro-B_Receptacle_Shell6_SH" and '(number "6"' in text and '(number "SH"' in text and text.count('(name "Shield"') == 2

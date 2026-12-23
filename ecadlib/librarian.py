@@ -4338,7 +4338,8 @@ class Run:
             got.append(f"symbol {name} (2-pin {SP.SYMBOLS[name][2].lower()}, pads 1 and 2 of {fp_src.split(':')[-1]})")
         elif pads is not None:
             key, how = SP.mechanical_symbol(fp_src, ln.get("designator"), pads,
-                                            " ".join(str(x or "") for x in (ln.get("value"), desc, mpn, row.get("src_description"))))
+                                            " ".join(str(x or "") for x in (ln.get("value"), desc, mpn, row.get("src_description"))),
+                                            self.land_places(st) if "6" in pads and ":USB_Micro-B_" in fp_src else None)
             if key:                            # a fuse / test point / mounting hole on KiCad's own land of that kind
                 text, name = SP.symbol_text(key, mpn)
                 self.put_kicad_sym(st, [K._find_symbol(sexpr.parse(text), name)], sym_name, fp_name,
@@ -5505,6 +5506,13 @@ class Run:
         if text is None:
             return None
         return {m.group(1) for m in PAD_NUMBER.finditer(text) if m.group(1)}
+
+    def land_places(self, st):
+        """land_holes of the footprint built for a part, or None when it cannot be read."""
+        try:
+            return land_holes((self.out / st["footprint"]["kicad_mod"]).read_text(encoding="utf-8"))
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
 
     def many_pads(self, *names):
         """True when the KiCad land one of these BOM names is has more than two numbered pads."""
