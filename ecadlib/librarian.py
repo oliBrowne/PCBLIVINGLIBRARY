@@ -2630,6 +2630,8 @@ class Run:
                 return dict(none("KiCad's own footprints are compared only when you ask for it"), owed=True)
             if getattr(rd, "estimate_only", False):
                 return dict(none("an AI look at its datasheet costs money and waits for your yes"), owed=True)
+        if job is not None and job.get("sha256") and not job.get("data"):       # (free: asked again at the next run)
+            return dict(none("the datasheet the read was made from could not be fetched again"), owed=True)
         if job is not None:                           # never the name the read took: a wrong one would pick the same drawing
             return rd.drawings(job, job.get("package"))
         data, _ = self.datasheet_pdf(item, ln, row, st, mpn)
