@@ -105,6 +105,21 @@ def test_what_a_known_word_says_of_the_connector_is_compared():
     assert said(HEADER, "Relay", letters=False) == "Relay" and said(HEADER, "Motor", letters=False) == ""           # (K1 'Relay' is the relay)
 
 
+def test_words_are_asked_beside_each_other_and_in_the_designator():
+    """The next testers' lines (12-23): each says another connector than its footprint, in words that are known one by one."""
+    six = CN.pair(k("Connector:USB_C_Receptacle_PowerOnly_6P"), k("Connector_USB:USB_C_Receptacle_GCT_USB4125-xx-x_6P_TopMnt_Horizontal"))
+    strip = CN.pair(k("Connector_Generic_MountingPin:Conn_01x02_MountingPin"), k("Connector_Samtec_MicroMate:Samtec_T1M-02-X-S-RA_1x02-1MP_P1.0mm_Terminal_Horizontal"))
+    for f, text, words in ((six, "USB 2.0 Type-C receptacle", ["2.0"]), (six, "USB-C data", ["data"]), (six, "USB-C UART", ["UART"]), (six, "USB-C 5V power, 6P", []),       # (six contacts carry no data)
+                           (six, "USB Power-Only 6P Type-C Receptacle connector", []), (six, "USB 2.0-only 16P Type-C Receptacle connector", ["USB 2.0-only 16P Type-C Receptacle connector"]),
+                           (facts(HEADER), "TX RX GND 3V3 EN", ["TX RX GND 3V3 EN"]), (facts(HEADER), "5V/GND/SDA/SCL", []), (facts(BLOCK), "GND CANL CANH", ["GND CANL CANH"]),      # (more signals than contacts)
+                           (facts(SOCKET), "Relay Socket", ["Socket"]), (facts(SOCKET), "Key switch socket 1x4", ["socket", "Key"]), (strip, "12V Input Terminal", ["Terminal"]),
+                           (facts(HEADER), "-//-", ["-//-"]), (facts(HEADER), "#", ["#"]), (facts(HEADER), "\u2014", [])):                                # (a sign points at another cell, or marks this one)
+        assert CN.strangers(text, f) == words, (text, CN.strangers(text, f))
+    for ref, said in (("5V_ScrewTerm1", "Screw"), ("1X3SERVO1", "1X3"), ("JST_XH1", "JST"), ("AUDIO_HEADER1", None), ("SERVO1X4", None), ("5V_OUT1", None)):
+        found = CN.doubt(row_of({"designator": ref, "footprint": HEADER, "value": "Conn_01x04"}), facts(HEADER))
+        assert found == (said and ("Designator", said)), (ref, found)
+
+
 def test_copper_for_another_boards_connector_is_no_part():
     for lib, name, sym in (("Connector_Samtec_FSI", "Samtec_FSI-105-03-G-S-AD_1x05_P1.0mm_Vertical_Mate", "Conn_01x05"),
                            ("Connector_Samtec_HSEC8", "Samtec_HSEC8-110-01-X-DV_2x10_P0.8mm_Edge", "Conn_02x10_Odd_Even")):
@@ -158,27 +173,64 @@ def test_the_reader_keeps_the_whole_row_of_a_connector_without_a_part_number(tmp
     # what stands beside the table: a heading over the lines, a remark under them on a connector or on this line
     got = read("Reference,Value,Footprint", "Female headers,,", f"J1,UART,{HEADER}", f"J2,CAN,{HEADER}", "Mounting holes,,", ",,", "J2: use the long one,,", "J3,1k,")
     said = [[c for c in x["row"] if c[0] not in ("Reference", "Value", "Footprint")] for x in got if "row" in x]
-    assert said == [[["row 2", "Female headers"]], [["Designator", "use the long one"], ["row 2", "Female headers"]]], said
-    got = read("Reference,Value,Footprint", f"J1-J3,UART,{HEADER}", f"j5,CAN,{HEADER}", f"J7,SPI,{HEADER}", ",,", "J2: the long one,,", "J4 to J6 black,,")
-    assert [CN.doubt(x, facts(HEADER)) for x in got if "row" in x] == [("Designator", "the"), ("another line", "J4"), None], got       # (ranges on either side)
+    J2 = ["another line", "J2: use the long one"]                                              # (it may speak of more than it names: 'J1/2: the long one')
+    assert said == [[["row 2", "Female headers"], J2], [["Designator", "use the long one"], ["row 2", "Female headers"], J2]], said
+    for remark in ("J5: the long one", "J1/2 low profile", "J1,2 low profile", "J4 to J6 black", "J-1: low profile", "J5.: black", "all of them low profile", "SSW-104-01-G-S", "or"):
+        got = read("Reference,Value,Footprint", f"J1-J3,UART,{HEADER}", f"j5,CAN,{HEADER}", f"J7,SPI,{HEADER}", ",,", f'"{remark}",,')
+        assert all(CN.doubt(x, facts(HEADER)) for x in got if "row" in x), (remark, got)
+    for quiet in ("R1 to R4: 1%", "Resistors", "Mechanical", "IC's", "Component Count: 12", "Bill of Materials", "Date: 2026-12-23"):                  # says nothing of a connector
+        got = read("Reference,Value,Footprint", f"J1-J3,UART,{HEADER}", f'"{quiet}",,', "R1,1k,R_0603_1608Metric", '"R2,R3,R4",10k,R_0603_1608Metric')
+        assert not any(CN.doubt(x, facts(HEADER)) for x in got if "row" in x), (quiet, got)
     got = read("Reference,Value,Footprint", f"J1,UART,{HEADER}", *(f"Header {n},," for n in range(120)))
     assert CN.doubt(got[0], facts(HEADER)) == ("", "")                                       # a hundred headings: no parts list
     # a heading with a figure in it is read as a line of its own: it is one all the same
     for heading, word in (("6 pin female headers,,", "6 pin"), (",Sockets 1x4,", "Sockets"), (",,2.0mm pitch", "2.0mm pitch"), ("Section 3: JST,,", "Section"), ("2 rows,,", "2 rows")):
         got = read("Reference,Value,Footprint", heading, f"J1,UART,{HEADER}", "J8,Socket,", "R1,1k,R_0603_1608Metric")
         assert [CN.doubt(x, facts(HEADER)) for x in got if "row" in x] == [("another line", word)], (heading, got)
-    got = read("Reference,Value,Footprint", "Project 7,,", "Sheet 1 of 2,,", f"J1,UART,{HEADER}", "J8,Socket,", "R1,1k,R_0603_1608Metric")
+    got = read("Reference,Value,Footprint", "Project: 7,,", "Sheet: 1 of 2,,", f"J1,UART,{HEADER}", "J8,Socket,", "R1,1k,R_0603_1608Metric")
     assert [CN.doubt(x, facts(HEADER)) for x in got if "row" in x] == [None], got                       # a title says nothing of a connector
     # a second table under the first, with a header the reader knows or (its cells under the first one's titles) does not
-    for second, why in ((("Designator,Pins,Gender,Remark", "J1,6,female,x"), ("Value", "6")), (("Reference,Description", "J1,female 6 pin"), ("Description", "female")),
-                        (("Reference,Value,Footprint", f"J1,UART,{SOCKET}"), ("Footprint", "Connector_PinSocket_2.54mm:PinSocket_1x04_P2.54mm_Vertical"))):
+    for second, why, other in ((("Designator,Pins,Gender,Remark", "J1,6,female,x"), ("Value", "6"), ("another line", "Designator")), (("Reference,Description", "J1,female 6 pin"), ("Description", "female"), None),
+                               (("Reference,Value,Footprint", f"J1,UART,{SOCKET}"), ("Footprint", "Connector_PinSocket_2.54mm:PinSocket_1x04_P2.54mm_Vertical"), None)):
         got = read("Designator,Value,Footprint,MPN", f"J1,UART,{HEADER},", f"J2,CAN,{HEADER},", "", *second)
         found = {x["designator"]: CN.doubt(x, facts(HEADER)) for x in got if "row" in x}
-        assert found["J1"] == why and found["J2"] is None, (second, found)
+        assert found["J1"] == why and found["J2"] == other, (second, found)
     # KiCad's own list says every part twice, one by one and by value; the second time says nothing new
     got = read("Item,Qty,Reference(s),Value,LibPart,Footprint", f",,J1,UART,Connector_Generic:Conn_01x04,{HEADER}", f",,J2,UART,Connector_Generic:Conn_01x04,{HEADER}", "Collated Components:,,,,,",
                "Item,Qty,Reference(s),Value,LibPart,Footprint", f"1,2,\"J1, J2\",UART,Connector_Generic:Conn_01x04,{HEADER}")
     assert [CN.doubt(x, facts(HEADER)) for x in got if "row" in x] == [None] * 3, got
+
+
+@lite
+def test_what_the_reader_joins_leaves_out_or_never_sees_is_asked_or_waits(tmp_path):
+    """The next testers' lists (12-23): 74 of 146 let a connector out because its words stood where nobody looked."""
+    def read(text, name="b.csv"):
+        (tmp_path / name).write_text(text, encoding="utf-8")
+        return {x["designator"]: CN.doubt(x, facts(HEADER)) for x in T.read_bom(tmp_path / name)[0] if CN.named_land(x.get("footprint"))}
+    # a designator list wrapped onto the next row: what else that row says
+    assert read(f"Reference,Value,Footprint,Qty,Type\n\"J1, J2\",UART,{HEADER},3,\nJ3,,,,female\n") == {"J1, J2, J3": ("Type", "female")}
+    assert read(f"Reference,Value,Footprint,Qty,Type\n\"J1, J2\",UART,{HEADER},3,\nJ3,,,,\n") == {"J1, J2, J3": None}
+    # its own designator under a title says that title of it; the number of contacts under another title
+    head = f"Reference,Value,Footprint,Male,Female,No. of Pos\nJ1,UART,{HEADER},J1,,4\n"
+    assert read(head) == {"J1": None} and read(head.replace("J1,,4", ",J1,4")) == {"J1": ("Female", "female")} and read(head.replace(",4", ",6")) == {"J1": ("No. of Pos", "6 pins")}
+    # a row under the line that has no designator, or only a word for one
+    for row in (",,,SSW-104-01-G-S", "or,,,SSW-104-01-G-S", ",black,,", "alternative,female,,"):
+        assert read(f"Reference,Value,Footprint,MPN\nJ1,UART,{HEADER},\n{row}\nR1,1k,R_0603_1608Metric,\n")["J1"], row
+    assert read(f"Reference,Value,Footprint,MPN\nJ1,UART,{HEADER},\n\"BOOT, RESET\",SW_Push,SW_Push_SPST_NO_Alps_SKRK,\n") == {"J1": None}           # (another part's own line)
+    # of a web page only its table is read, of merged cells some: nobody knows what else such a list says
+    page = f"<html><body>%s<table><tr><th>Reference</th><th>Value</th><th>Footprint</th></tr><tr><td>J1</td><td>UART</td><td>{HEADER}</td></tr></table></body></html>"
+    assert read(page % "<p>All headers are female</p>", "b.html") == {"J1": ("", "")}
+    import openpyxl
+    for cells, text, said in (("E2:E4", "female", ("column 5", "female")), ("E2:F4", "female", ("", "")), ("E2:F4", "2", None), ("A1:D1", "Bill of Materials", None), ("A1:D1", "Everything through-hole", ("row 1", "Everything"))):
+        wb = openpyxl.Workbook()
+        rows = [["Reference", "Value", "Footprint", "Qty"], ["R1", "1k", "R_0603_1608Metric", 1], ["J1", "UART", HEADER, 1], ["J2", "CAN", HEADER, 1]]
+        for r in ([[]] if cells[1] == "1" else []) + rows:
+            wb.active.append(r)
+        wb.active[cells.split(":")[0]] = text
+        wb.active.merge_cells(cells)
+        wb.save(tmp_path / "b.xlsx")
+        got = {x["designator"]: CN.doubt(x, facts(HEADER)) for x in T.read_bom(tmp_path / "b.xlsx")[0] if CN.named_land(x.get("footprint")) and x["designator"] != "R1"}
+        assert got == {"J1": said, "J2": said}, (cells, text, got)
 
 
 @lite
@@ -194,9 +246,9 @@ def test_a_schematics_fields_are_asked_too(tmp_path):
 
 
 def test_the_footprints_name_makes_a_description():
-    for name, said in ((HEADER, "Pin header, 1x04, 2.54 mm pitch, vertical"), (JST, "Connector JST SH SM04B-SRSS-TB, 1x04, 1 mm pitch, horizontal"),
+    for name, said in ((HEADER, "Pin header, 1x04, 2.54 mm pitch, vertical"), (JST, "Connector JST SH SM04B-SRSS-TB, 1x04, mounting pins, 1 mm pitch, horizontal"),
                        (USB_C, "USB-C receptacle GCT USB4105-xx-A, 16P, top mounted, horizontal"), (BLOCK, "Terminal block Phoenix MKDS-1,5-2-5.08, 1x02, 5.08 mm pitch, horizontal"),
-                       ("Connector_PinSocket_2.54mm:PinSocket_1x08_P2.54mm_Vertical_SMD_Pin1Right", "Pin socket, 1x08, 2.54 mm pitch, vertical, SMD")):
+                       ("Connector_PinSocket_2.54mm:PinSocket_1x08_P2.54mm_Vertical_SMD_Pin1Right", "Pin socket, 1x08, 2.54 mm pitch, vertical, SMD, pin 1 right")):
         assert CN.words(k(name)) == said, (CN.words(k(name)), said)
 
 
@@ -204,7 +256,7 @@ def test_the_footprints_name_makes_a_description():
 @lite
 def test_a_connector_goes_out_without_a_part_number_and_says_so(tmp_path):
     got = build(tmp_path, [f"J1,UART,{JST},", f"J2,Conn_01x04,{HEADER},", f"J3,SM04B-SRSS-TB,{JST},"])
-    for name, said in (("UART", "Connector JST SH SM04B-SRSS-TB, 1x04, 1 mm pitch, horizontal"), ("Conn_01x04", "Pin header, 1x04, 2.54 mm pitch, vertical")):
+    for name, said in (("UART", "Connector JST SH SM04B-SRSS-TB, 1x04, mounting pins, 1 mm pitch, horizontal"), ("Conn_01x04", "Pin header, 1x04, 2.54 mm pitch, vertical")):
         it = got[name]
         assert it["status"] == "ready" and it["description"] == said and not it["par"].get("Manufacturer Part Number"), (name, why(it))
         assert any("Manufacturer Part Number is empty: a connector built from the footprint its line names" in w for w in it["release_check"]["warnings"]), it["release_check"]
@@ -217,8 +269,8 @@ def test_a_word_nobody_vouches_for_holds_and_is_quoted(tmp_path):
     rows = [f"J1,Micro USB,{JST},", f"J2,BMP280,{HEADER},", f"J3,UART,{HEADER},Female header 1x4", f"J4,CAN,{HEADER},Samtec TSW-104-07-F-S", "J5,Debug,PinHeader_1x04,"]
     got = {i["par"].get("Value"): i for i in build(tmp_path, rows).values()}
     assert {v: i["status"] for v, i in got.items()} == dict.fromkeys(("Micro USB", "BMP280", "UART", "CAN", "Debug"), "held"), {v: why(i) for v, i in got.items()}
-    for value, said in (("Micro USB", "the Value cell says 'Micro', which the footprint's name does not"), ("BMP280", "the Value cell says 'BMP280', which"), ("UART", "the Description cell says 'Female header', which"),
-                        ("CAN", "the Description cell says 'Samtec', which"), ("Debug", "the Footprint cell says 'PinHeader_1x04', which is not the whole name of KiCad's footprint")):
+    for value, said in (("Micro USB", "the Value cell says 'Micro', 'USB', which the footprint's name does not"), ("BMP280", "the Value cell says 'BMP280', which"), ("UART", "the Description cell says 'Female header', which"),
+                        ("CAN", "the Description cell says 'Samtec', 'TSW-104-07-F-S', which"), ("Debug", "the Footprint cell says 'PinHeader_1x04', which is not the whole name of KiCad's footprint")):
         assert f"Manufacturer Part Number is empty: {said}" in why(got[value]), why(got[value])
 
 
@@ -250,6 +302,20 @@ def test_a_line_edited_later_is_asked_again(tmp_path):
     held = build(tmp_path, bad)["UART"]
     assert held["status"] == "held" and "the Description cell says 'female header'" in why(held), why(held)
     assert build(tmp_path, ok)["UART"]["status"] == "ready"
+
+
+@lite
+def test_a_release_anyway_covers_what_it_said_and_no_word_more(tmp_path):
+    """The hold named the first word only, so a person's yes to 'GPS' let every later word through (testers 12-23: 13 of 15 edited lists)."""
+    first = [f"J1,GPS,{HEADER},"]
+    assert build(tmp_path, first)["GPS"]["status"] == "held"
+    assert build(tmp_path, first, allow=["GPS"], user="pat", reason="checked")["GPS"]["status"] == "ready"
+    for rows, said in (([f"J1,GPS,{HEADER},female header"], "the Description cell says 'female header'"), ([*first, f"J2,GPS,{HEADER},2x2 box"], "the Description cell of J2 says '2x2', 'box'")):
+        it = build(tmp_path, rows)["GPS"]
+        assert it["status"] == "held" and f"the Value cell says 'GPS' and {said}, which the footprint's name does not" in why(it), why(it)
+        assert build(tmp_path, first)["GPS"]["status"] == "ready"                              # what was let go stays so
+    it = build(tmp_path, [f"J1,GPS,{HEADER},{' '.join(f'word{n}' for n in range(20))}"])["GPS"]
+    assert "; 9 more words like these (" in why(it) and "word10" in why(it) and "word11" not in why(it), why(it)          # (a long remark is counted, and told apart)
 
 
 @lite

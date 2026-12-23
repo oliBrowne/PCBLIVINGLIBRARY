@@ -80,15 +80,22 @@ _FOR = """power supply psu pwr vcc vdd vss vee vin vout vbat vbus vsys vmot gnd 
 _THINGS = """relay relays buzzer speaker spk spkr mic microphone led leds rgb lamp light button buttons btn switch switches sw key keys encoder
     enc joystick pot probe sensor sensors sens"""
 _SIDES = "left right up down top bottom upper lower front back"      # ('Motor left'; beside a word for the connector: which side of it?)
+# the names of single contacts: more of them than the connector has are another one's ('GND VCC SCL SDA' on a 1x03)
+_PINS = """vcc vdd vss vee vin vout vbat vbus vsys gnd agnd dgnd pgnd tx rx txd rxd rts cts dtr swo swclk swdio rst nrst en sda scl mosi miso sck
+    cs ss canh canl int irq boot0"""
+_POWER = "power supply psu pwr vcc vdd vin vbus vsys gnd ground dc in input charge charger charging battery bat batt load solar"    # (a USB-C land with 6 contacts)
+_RADIO = "gps gnss lora lorawan lte gsm wifi wi-fi bluetooth ble bt zigbee"              # what an antenna's plug is for
 _COUNTED = "swd jtag icsp isp debug dbg updi prog program programming programmer"              # (a figure behind these counts contacts)
 _word = lambda words: "(?:" + "|".join(sorted(words.split(), key=len, reverse=True)) + ")"
-_FOR, _THINGS, _SIDES, _COUNTED = map(_word, (_FOR, _THINGS, _SIDES, _COUNTED))
+_FOR, _THINGS, _SIDES, _COUNTED, _PINS, _POWER, _RADIO = map(_word, (_FOR, _THINGS, _SIDES, _COUNTED, _PINS, _POWER, _RADIO))
+_PIN = re.compile(rf"(?:{_PINS}|gpio\d{{1,2}}|io\d{{1,2}}|\d{{1,2}}(?:\.\d)?v\d?)", re.I)
 _BETWEEN = re.compile(r"[\s_\-/,;:()\[\]&.|\"'#=]+")
 _DEGREES = r"[ -]?(?:\u00b0|deg(?:rees?)?)"
 # KiCad's own description of such a symbol
 _GENERIC = re.compile(r"(?i)Generic (?:(?:connectable )?(shielded )?(mounting pin )?connector|(screw terminal)), (single|double) row, (\d\d)x(\d\d)"
                       r"(?:, (?:odd/even|counter clockwise|top/bottom|row letter first|row letter last) pin numbering scheme[^,]*(?:, [^,]*?numbers\))?)?"
                       r"(?:, script generated(?: \(kicad-library-utils/schlib/autogen/connector/\))?)?")
+_USB_TEXT = re.compile(r"(?i)USB (?:(2\.0-only)|(Power-Only))(?: (\d+)P)? Type-C (Receptacle|Plug) connector")
 _ONCE = {"rows", "count", "pitch", "mils", "inch", "lies", "stands"}              # said twice, a cell speaks of two connectors ('1x4 + 1x4')
 
 
@@ -100,10 +107,11 @@ def _said_by_name(f):
     others = [n.split("_") for n, lib in kicad_names().items() if lib == f.lib and n != f.name and (not f.rows or _ROWS.search(n) and _ROWS.search(f.name)[0] in n)]
     any_letter = lambda p: re.search(r"x[x-]|-x", p) and not any(p in o for o in others)
     body = lambda p: "".join("[A-Z0-9]" if c == "x" and any_letter(p) else re.escape(c) for c in p).replace(r"U\.FL", r"U\.?FL")
-    pieces = sorted({p for p in f.name.split("_") if len(p) > 1 and not re.fullmatch(r"\d+x\d+.*|\d+P|P[\d.]+mm|Vertical|Horizontal|SMD|THT", p)}, key=len, reverse=True)
+    pieces = sorted({p for p in f.name.split("_") if len(p) > 1 and not re.fullmatch(r"\d+x\d+.*|\d+P|P[\d.]+mm|Vertical|Horizontal|SMD|THT|Terminal", p)}, key=len, reverse=True)
     usb, jst = re.match(r"USB_(?:(Micro|Mini)-)?([ABC])_", f.name), "JST" in f.lib
-    return [re.escape(f.name), re.escape(f.symbol), *([r"USB[ _-]?2(?:\.0)?|2\.0"] if f.usb and "USB3" not in f.name else []),
-            *([rf"{usb[1]}[ _-]?(?:USB|B)" if usb[1] else rf"(?:USB[ _-]?(?:Type[ _-]?)?|Type[ _-]?){usb[2]}"] if usb else []),
+    return [re.escape(f.name), "Conn_Coaxial(?:_Small)?" if f.coax else re.escape(f.symbol),
+            *([r"USB[ _-]?2(?:\.0)?|2\.0"] if f.usb and "USB3" not in f.name and f.count != 6 else []),
+            *([rf"USB[ _-]?{usb[1]}(?:[ _-]?(?:Type[ _-]?)?B)?|{usb[1]}[ _-]?(?:USB[ _-]?B|USB|B)" if usb[1] else rf"(?:USB[ _-]?(?:Type[ _-]?)?|Type[ _-]?){usb[2]}"] if usb else []),
             *(rf"{'(?:' + _series(f) + ')?' if jst else ''}{body(p)}(?:-S)?(?: ?\(LF\) ?\(SN\))?" for p in pieces),
             *("0?" + r"[-./, ]*".join(re.findall(r"[A-Za-z]+|\d+", p)) for p in pieces if re.search(r"\d", p) and "x" not in p and len(re.sub(r"[\W_]", "", p)) > 6),
             *(re.escape(h) for h in {re.split(r"[-,]", p)[0] for p in pieces} if re.fullmatch(r"(?=.*\d)\w{4,}", h))]
@@ -142,7 +150,7 @@ def _rules(f):
              (r"headers?", lambda m: f.header or f.idc, "name"), (r"(?:box|boxed|shrouded)(?=[ -]?header)|IDC", lambda m: f.idc, "name"),
              (r"terminals?|blocks?", lambda m: f.block, "name"), (r"mounting[ _]?pins?", lambda m: bool(re.search(r"\dMP(?=_|$)", f.name)), "name"),
              (r"FPC|FFC", lambda m: f.flat, "name"), (r"https?://(?:www\.)?usb\.org/\S*", lambda m: f.usb, "name"),       # (KiCad's symbols point there)
-             (r"antenna|ant|rf|coax(?:ial)?", lambda m: f.coax, "name"), (r"jumpers?|jmp", lambda m: f.header, "name"),
+             (rf"antenna|ant|rf|coax(?:ial)?|{_RADIO}", lambda m: f.coax, "name"), (r"jumpers?|jmp", lambda m: f.header, "name"),
              (r"(?:gpio|io|ios|gpios)\d{0,2}", yes, "for"), (r"ports?\d?", lambda m: "Plug" not in f.name, "for"), (r"(?:led|rgb|light)s?[ _-]?strips?\d?", yes, "for"),
              (rf"{_FOR}\d?", yes, "for"), (rf"{_THINGS}\d?", lambda m: bool(f.rows), "thing"),
              (rf"{_SIDES}\d?", lambda m: not f.flat and "Pin1" not in f.name, "side"),
@@ -150,21 +158,25 @@ def _rules(f):
     return [(re.compile(rf"(?:{rx})(?![^\W_]|[.,]\d)", re.I), fits, kind) for rx, fits, kind in rules]
 
 
-def unknown(text, f, letters=True):
-    """The first word of a cell that neither the footprint's name (f: pair) nor the lists above vouch for, '' when there is none. A bare
-    figure is the number of contacts behind a word for the connector, and any behind a word for its use. letters: the line's designators
-    are those of connectors; under any other ('K1') a 'Relay' is the relay."""
+def strangers(text, f, letters=True):
+    """The words of a cell that neither the footprint's name (f: pair) nor the lists above vouch for. A bare figure is the number of contacts
+    behind a word for the connector, and any behind a word for its use. letters: the line's designators are those of connectors; under any
+    other ('K1') a 'Relay' is the relay."""
+    from .bom_triage import DITTO
     text = unicodedata.normalize("NFKC", str(text or "")).strip()
     if text in ("~", "\u2013", "\u2014") or not text.strip("- "):
-        return ""
-    g = _GENERIC.fullmatch(text)
+        return []
+    g, u = _GENERIC.fullmatch(text), _USB_TEXT.fullmatch(text) if f.usb else None
     if g:
         has = lambda piece: bool(re.search(rf"\d{piece}(?=_|$)", f.name))
         fits = f.rows == (int(g[5]), int(g[6])) and (g[4].lower() == "single") == (f.rows[0] == 1) and (not g[1] or has("SH")) and (not g[2] or has("MP")) and (not g[3] or f.block)
-        return "" if fits else text[:60]
+    elif u:
+        fits = f.name.startswith(f"USB_C_{u[4].capitalize()}_") and bool(u[2]) == (f.count == 6) and int(u[3] or f.count or 0) == (f.count or 0)
+    if g or u or DITTO.fullmatch(text) or not re.search(r"[^\W_]", text):     # ('"' or '-//-' under a cell points at the line above)
+        return [] if (g or u) and fits else [text[:60]]
     if not hasattr(f, "rules"):
         f.rules = _rules(f)
-    at, last, heard = 0, "", {}
+    at, last, before, heard, out, pins = 0, "", "", {}, [], []
     while at < len(text):
         gap = _BETWEEN.match(text, at)
         if gap:
@@ -176,13 +188,30 @@ def unknown(text, f, letters=True):
             counter = last in ("for", "thing", "side")
             fits, kind = (lambda m: int(m[0]) < 10, "counter") if counter else (lambda m: last == "name" and int(m[0]) == f.count, "count")
         said = (m or re.compile(r"[^\s,;]+").match(text, at))[0][:60]
-        if not m or not fits(m) or kind in _ONCE and kind in heard or kind == "pitch" and last in ("for", "thing", "side") and not re.search(r"(?i)p", said):
-            return said                                           # ('Audio out 3.5mm' is a plug's size)
+        at += len(m[0]) if m else len(re.compile(r"[^\s,;]+").match(text, at)[0])
+        if (not m or not fits(m) or kind in _ONCE and kind in heard
+                or kind == "pitch" and last in ("for", "thing", "side") and not re.search(r"(?i)p", said)             # ('Audio out 3.5mm' is a plug's size)
+                or f.usb and f.count == 6 and kind in ("for", "thing", "side") and not re.fullmatch(rf"{_POWER}\d?", said, re.I)    # (it has no data)
+                or re.fullmatch(r"(?i)sockets?", said) and re.fullmatch(r"(?i)(?:relay|lamp|leds?|light|key|switch|sw)s?", before)):       # a relay's own socket
+            out.append(said)
+            last = before = ""
+            continue
         heard.setdefault(kind, said)
-        at, last = m.end(), kind
+        if _PIN.fullmatch(said):
+            pins.append(said)
+        last, before = kind, said
+    if len(pins) > (f.count or 99):
+        out.append(" ".join(pins)[:60])
     if "side" in heard and set(heard) - {"side", "for", "thing", "counter", "volt"}:
-        return heard["side"]
-    return heard["thing"] if "thing" in heard and (not letters or {"rows", "count"} & set(heard)) else ""
+        out.append(heard["side"])
+    if "thing" in heard and (not letters or {"rows", "count"} & set(heard)):
+        out.append(heard["thing"])
+    return out
+
+
+def unknown(text, f, letters=True):
+    """The first of them (strangers), '' when every word is known."""
+    return next(iter(strangers(text, f, letters)), "")
 
 
 # what the reader puts on a line beside its cells, and what says that a cell was not read as it stands
@@ -198,18 +227,22 @@ _OF_THE_SHEET = re.compile(r"(?:(?:{0}|{1}) )*(?:{0})(?: (?:{0}|{1}))*".format(*
     r"\d+ unit units per board boards pcb order ordered in on hand usd eur gbp cny rmb inr ext extended each min minimum max mid center centre ref pos mm mil "
     "checked needed required used buy for of the all jlc jlcpcb lcsc format number reference references design lot pc rs"))))
 _DAY = re.compile(r"\d{4}([-/.])\d\d?\1\d\d?(?:[ T][\d:.]+)?")
-_CONTACTS = re.compile(r"(?:(?:total )?(?:number|no|nr|num) of )?(?:total )?(?:pins?|positions?|contacts?|poles?|ways?)(?: (?:count|total|number|no|nr|qty))?")
+_CONTACTS = re.compile(r"(?:(?:(?:total )?(?:number|no|nr|num) )?of )?(?:total )?(?:pins?|positions?|contacts?|poles?|ways?)(?: (?:count|total|number|no|nr|qty))?|"
+                       r"(?:(?:(?:total )?(?:number|no|nr|num) )?of |total )pos|pos (?:count|total|qty)")
+_NAMES_IT = re.compile(r"(?<![^\W_])(?:ref(?:erence|s|des)*|desig(?:nators?|nations?)?|des|value|name|parts?|components?|top|bottom|s)(?![^\W_])")     # what a designator stands under
+# ... and what a designator itself says of the kind ('5V_ScrewTerm1', '1X3SERVO1', 'JST_XH2'): these words only, it may be called anything
+_IN_DESIGNATOR = re.compile(r"(?i)\d{1,2}x\d{1,2}|jst|molex|phoenix|usb|screw|term(?:inal)?|header|hdr|socket|skt|(?:fe)?male|plug|receptacle|jack|sma|u\.?fl|fpc|ffc|idc|xt\d0")
 _FIGURE = re.compile(r"[-+]?\d+(?:[.,]\d+)*\s?(?:mm|mil|\u00b0)?|yes|no|true|false|x", re.I)
 # the letters of a connector's designator ('J2', 'CN_1'); under others ('K1', 'SW3') a word for a part of its own means that part
 _LETTERS = re.compile(r"(?:J|P|X|CN|CON|CONN|JP|H|HD|HDR|TB|XS|XP|PL|SK)(?![A-Za-z])", re.I)
 
 
 def refs(line):
-    """The designators of a line, {'J1', 'J2'}, those of a range too; not what else its cell says ('J2 6-pin', 'J3, socket')."""
+    """The designators of a line, {'J1', 'J2'}, those of a range too; not what else its cell says ('J2 6-pin', 'J3, socket', 'J4*')."""
     from .bom_triage import ref_keys
     out = set()
     for item in re.split(r"[,;\n]+", str(line.get("designator") or "")):
-        words = [w.strip("():") for w in item.split()]
+        words = [m[0] if m else "" for m in (re.match(r"[\w.+-]*\w", w.strip("():")) for w in item.split())]
         first = re.match(r"[^\d\W]*", words[0])[0] if words else ""
         out |= {w for n, w in enumerate(words) if re.search(r"\d", w) and (not n or first and re.match(r"[^\d\W]*", w)[0] == first)}
     return out | ref_keys(" ".join(out), limit=999)
@@ -236,6 +269,8 @@ def _said(head, text, line):
     footprint's own cell and for one that only counts, dates, prices or places the row."""
     from . import bom_triage as T
     title, said = T._hnorm(head), " ".join(str(text).split())
+    if _CONTACTS.fullmatch(title) and _FIGURE.fullmatch(said):
+        return f"{said} pins"
     if title in ("count", "amount") and said.isdigit() and str(line.get("qty") or said) != said:         # (a second one beside 'Qty: 1')
         return f"{said} {head}"
     if said == " ".join(str(line.get("footprint")).split()) or not re.search(r"[^\W\d_]", said) and _OF_THE_SHEET.fullmatch(title) or _DAY.fullmatch(said):
@@ -244,8 +279,10 @@ def _said(head, text, line):
         return ""
     if (title in T.FIELDS["dnp"] or title in T.FIELDS["fitted"]) and T.only_a_mark(text):
         return ""
-    said = _without(said, refs(line))
-    return f"{said} {'pins' if _CONTACTS.fullmatch(title) else head}" if _FIGURE.fullmatch(said) else said
+    rest = _without(said, refs(line))
+    if not rest:                                                                             # (J1 in the column 'Female': that is what it is)
+        return _NAMES_IT.sub("", title)
+    return f"{rest} {head}" if _FIGURE.fullmatch(rest) else rest
 
 
 def told(line):
@@ -254,24 +291,37 @@ def told(line):
                                                                                 ("note", line.get("bom_hold") or line.get("bom_note"))]
 
 
-def doubt(line, f):
-    """What keeps a line without a part number from going out on the footprint it names, or None: (column, the cell's first word that nobody
-    vouches for: unknown). Its Footprint cell must name the footprint whole, and every other cell of its row, whatever its column, and every row
-    beside the table that speaks of connectors, hold known words only; ("", "") for a line that the reader holds, has a note on or gave no row."""
+def doubts(line, f):
+    """[(column, word)] of all that keeps a line without a part number from going out on the footprint it names. Its Footprint cell must name
+    the footprint whole, and every other cell of its row, whatever its column, and every row beside it that speaks of it hold known words
+    only (strangers). All of them, so that a person who lets the part go all the same has read them all and a later word asks again.
+    [("", "")] for a line that the reader holds, has a note on or gave no row."""
     if line.get("bom_hold") or line.get("bom_note"):
-        return "", ""
-    cell = str(line.get("footprint") or "").strip()
+        return [("", "")]
+    out, cell = {}, str(line.get("footprint") or "").strip()
     lib, _, name = cell.rpartition(":")
     if name != f.name or lib not in ("", f.lib):
-        return "Footprint", cell[:60]
+        out[cell[:60]] = "Footprint"
     for k, head in _NUMBERS.items():
         if not no_number(line.get(k)):
-            return head, str(line[k])[:60]
+            out.setdefault(str(line[k])[:60], head)
     if not line.get("row"):
-        return "", ""
+        return [(head, word) for word, head in out.items()] or [("", "")]
     letters = all(map(_LETTERS.match, refs(line)))
     cells = [(_TITLES.get(k, k.removeprefix("altium_").capitalize()), v) for k, v in line.items() if v and k not in (*_ASIDE, *_NUMBERS)]
-    return next(((str(head)[:40], word) for head, text in [*cells, *line["row"]] for word in [unknown(_said(head, text, line), f, letters)] if word), None)
+    for m in _IN_DESIGNATOR.finditer(" ".join(sorted(refs(line)))):
+        kind = {"hdr": "header", "skt": "socket", "screw": "terminal", "term": "terminal"}.get(m[0].lower(), m[0])
+        if strangers(kind, f):
+            out.setdefault(m[0], "Designator")
+    for head, text in [*cells, *line["row"]]:
+        for word in strangers(_said(head, text, line), f, letters):
+            out.setdefault(word, str(head)[:40])
+    return [(head, word) for word, head in out.items()]
+
+
+def doubt(line, f):
+    """The first of them (doubts), None when the line may go."""
+    return next(iter(doubts(line, f)), None)
 
 
 def words(footprint):
@@ -279,11 +329,13 @@ def words(footprint):
     land = _land(footprint)
     if not land:
         return ""
-    name = re.sub(r"_Pad[\d.x]+mm\w*|_HandSolder\w*|_Pin1(?:Left|Right)|-\d?MP(?=_|$)", "", land[1])
+    name = re.sub(r"_Pad[\d.x]+mm\w*|_HandSolder\w*", "", land[1])
+    name = re.sub(r"(_\d+x\d+)-(\d?)MP(?=_|$)", lambda m: f"{m[1]}_{m[2] + ' ' if m[2] > '1' else ''}mounting pins", name)
+    name = re.sub(r"_Pin1(Left|Right)(?=_|$)", lambda m: f"_pin 1 {m[1].lower()}", name)
     name = re.sub(r"_P(\d+)(?:\.(\d*?)0*)?mm(?=_|$)", lambda m: f"_{m[1]}{'.' + m[2] if m[2] else ''} mm pitch", name)
     head, tail = [], []
     for w in name.split("_"):
-        if re.fullmatch(r"\d+x\d+|[\d.]+ mm pitch|\d+P", w):
+        if re.fullmatch(r"\d+x\d+|[\d.]+ mm pitch|\d+P|(?:\d )?mounting pins|pin 1 \w+", w):
             tail.append(w)
         elif re.fullmatch(r"(?i)vertical|horizontal|\d+-degree|angled|straight|SMD|THT|TopMnt|EdgeMount|TopEntry|SideEntry", w):
             tail.append({"topmnt": "top mounted", "edgemount": "edge mount"}.get(w.lower(), w if w.isupper() else w.lower()))

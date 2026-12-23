@@ -31,7 +31,7 @@ and the release-check result), <out>/review.{md,csv}, <out>/release_check.{md,cs
 Resumable: <out>/librarian_state.json remembers finished parts (saved as the run goes, so a stopped or killed run
 keeps them too); a re-run skips them unless --refresh (all, or the named parts) or their BOM line changed. --allow
 PART is recorded in plan.json and survives re-runs, and so does a symbol or footprint chosen with `ecadlib resolve` (held parts: see ecadlib/resolve.py)."""
-import argparse, functools, gzip, hashlib, json, math, os, re, sys, time, unicodedata
+import argparse, functools, gzip, hashlib, json, math, os, re, sys, time, unicodedata, zlib
 from pathlib import Path
 
 import pandas as pd
@@ -2227,24 +2227,35 @@ def _clashes(st, item, ln, row, kind):
 
 def connector_lines(st, item, ln):
     """(footprint, None) when a plug, socket or pin header with no part number may go out on the footprint built (its source): every line of
-    the part names it and holds no word but those connectors.doubt knows. Else (None, what the first other line says; "" when the reader
-    holds that line itself); (None, None) for any other part. The release check goes by it (named_connector)."""
+    the part names it and holds no word but those connectors.doubts knows. Else (None, all the words they hold; "" when the reader holds one
+    of them itself); (None, None) for any other part. The release check goes by it (named_connector)."""
     from . import connectors as CN
     fp = st.get("footprint") or {}
     f = None if _mpn_of(item) else CN.pair((st.get("symbol") or {}).get("source"), fp.get("source"), fp.get("attr") or "")
     if not f:
         return None, None
+    said, seen = {}, []                                           # {what is wrong with it: {cell: [word]}}
     for x in (ln, *(x for x, _ in ln.get("other_lines") or ())):
         try:
-            said = CN.doubt(x, f)
+            found = CN.doubts(x, f)
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             return None, f"the line's words could not be compared with the footprint ({type(e).__name__})"
-        if said:
-            (head, word), des = said, "" if x is ln else f" of {str(x.get('designator') or '?')[:40]}"
-            which = "is not the whole name of KiCad's footprint" if head == "Footprint" else "nobody has looked up" if head in CN.NUMBERS else \
-                "the footprint's name does not"
-            return None, word and f"{head + ' of the list' if head.startswith('row ') else head if head == 'another line' else f'the {head} cell' + des} says {word!r}, which {which}"
-    return fp["source"], None
+        if ("", "") in found:
+            return None, ""
+        for head, word in found:
+            if word in seen:
+                continue
+            seen.append(word)
+            if len(seen) < 13:
+                which = "is not the whole name of KiCad's footprint" if head == "Footprint" else "nobody has looked up" if head in CN.NUMBERS else \
+                    "the footprint's name does not"
+                cell = head + " of the list" if head.startswith("row ") else head if head == "another line" else \
+                    f"the {head} cell" + ("" if x is ln else f" of {str(x.get('designator') or '?')[:40]}")
+                said.setdefault(which, {}).setdefault(cell, []).append(repr(word))
+    if not seen:
+        return fp["source"], None
+    more = [f"{len(seen) - 12} more words like these ({zlib.crc32(' '.join(seen).encode()):08x})"] if len(seen) > 12 else []     # (another one there asks again)
+    return None, "; ".join([" and ".join(f"{cell} says {', '.join(ws)}" for cell, ws in at.items()) + f", which {which}" for which, at in said.items()] + more)
 
 
 def _names_package(text, diode, kind):

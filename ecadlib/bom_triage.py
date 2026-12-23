@@ -904,6 +904,7 @@ def _read_csv(p, widths=None):
         width = max(len(r) for r in table)
         df = pd.DataFrame([r + [""] * (width - len(r)) for r in table], dtype=str)
         df.attrs["text"] = False                                          # cells come from the markup: nothing to mend
+        df.attrs["unread"] = True                                         # the page may say more round its table (_check_rows)
         if widths is not None:
             widths[:] = [len(r) for r in table]
         return df
@@ -1866,6 +1867,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                              "after the comma are in the wrong columns; quote the cell or fix the row")  # value / description
                                                               # left are shifted too: held, never built from them
         if all(_norm(cells[j]) == _norm(headers[j]) for j in col.values()):
+            aside.append((idx, [c for c, h in zip(as_is, headers) if _norm(c) != _norm(h)]))
             continue                                              # the header again (BOMs pasted together, page breaks)
         shop = None                                               # the column its LCSC number was read from
         if not d.get("lcsc") and not shifted:                     # Altium: Supplier 1 = LCSC, Supplier Part Number 1
@@ -1990,6 +1992,12 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
             if q and count_refs(prev["designator"]) < int(q.group(1)) and _same_classes(d["designator"], prev["designator"]) \
                     and count_refs(prev["designator"] + ", " + d["designator"]) <= int(q.group(1)):
                 prev["designator"] += ", " + d["designator"]            # designator list wrapped onto the next row
+                beside = [(j, c) for j, c in enumerate(as_is) if c and j not in (col["designator"], side)]
+                rest = " | ".join(f"{str(headers[j]).strip() or f'column {j + 1}'}: {c[:SAID_CELL_MAX]}" for j, c in beside if j in others)
+                if rest:                                          # (audit 2026-12-23: what else that row says was lost)
+                    prev["other_cells"] = " | ".join(x for x in (prev.get("other_cells"), rest) if x)
+                if "row" in prev:
+                    prev["row"] += [[str(headers[j]).strip() or f"column {j + 1}", c] for j, c in beside]
                 continue
         if _EXP.fullmatch(d.get("value", "")):                         # a CSV that kept Excel's 1e-07
             d["value"], hold = _exp_value(d["value"], d.get("designator", ""))
@@ -2060,9 +2068,11 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                                              if j < len(cells) and cells[j] and j != shop)
         if rest:                                                  # what the line says in columns no field reads
             d["other_cells"] = rest                               # (altium_export.to_rows compares them)
-        if connectors.no_number(d.get("mpn")) and connectors.named_land(d.get("footprint")):     # a connector may go out without a number, but only when no
-            d["row"] = [[str(h).strip() or f"column {j + 1}", c] for j, (h, c) in enumerate(zip(headers, as_is)) if c]    # cell of its row
-                                                                  # says more of it (connectors.doubt): every cell, as the sheet has it
+        if not raw.attrs.get("unread") and connectors.no_number(d.get("mpn")) and connectors.named_land(d.get("footprint")):
+            d["row"] = [[str(h).strip() or f"column {j + 1}", c] for j, (h, c) in enumerate(zip(headers, as_is)) if c]    # a connector may go out
+                                                                  # without a number, but only when no cell of its row says more of it
+                                                                  # (connectors.doubts): every cell, as the sheet has it. None: the list
+                                                                  # has text that reached no row
         cut = [] if shifted else [headers[j] for j in others if j < len(cells) and len(SS.unquote(cells[j])) > SAID_CELL_MAX]
         if cut:                                                   # round 2 of the 2026-11-23 review: a word after the
             d["bom_hold"] = "; ".join(x for x in (d.get("bom_hold"), (     # cut ('... tantalum') was lost silently
@@ -2080,19 +2090,34 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
     return lines, mapping
 
 
-_ON_CONNECTORS = re.compile(r"(?i)(?<![^\W_])(?:conn(?:ector)?|header|socket|plug|receptacle|terminal|jack|(?:fe)?male|pin|pitch|smd|smt|tht|"
-                            r"through[ -]?hole|surface[ -]?mount|right[ -]?angled?|horizontal|vertical|angled|straight|keyed|shrouded|row|\d+p|"
-                            r"jst|molex|phoenix|wago|hirose|samtec|amphenol|dupont|idc|fpc|ffc|xt\d0)s?(?![^\W_])")
+# rows of a sheet that say nothing of one part: a title, what KiCad's and KiBoM's scripts write round their tables, the name of a section
+_SHEET_ROWS = re.compile(r"(?i)[\W\d_]*|\W*(?:source|date|tool|generator|component count|sep|project|variant|revision|rev|page|sheet)\s*[:=].*|"
+                         r"\W*(?:(?:individual|collated) components|(?:(?:current|export|grouped|total|sum|the|full)\W+)*(?:bill of materials?|bom|parts? list)"
+                         r"(?:\W+(?:bom|export|total))*|total|sum)[\W\d]*|"
+                         r"\W*(?:(?:resistor|capacitor|inductor|coil|diode|led|transistor|mosfet|ic|integrated circuit|semiconductor|active|passive|component|part|"
+                         r"connector|crystal|oscillator|switche?|relay|fuse|module|sensor|mechanical|hardware|mounting hole|test point|misc|miscellaneous|other|and)(?:'?s)?\W*)+")
+_ON_CONNECTORS = re.compile(r"(?i)(?<![^\W_])(?:conn(?:ector)?|header|socket|plug|receptacle|terminal|jack|(?:fe)?male|pin|jst|molex)s?(?![^\W_])")
+
+
+def _parts_line(d, bare):
+    """Is this a part's own line, and not a heading or a remark the reader took for one? It has designators, or any name for one ('BOOT',
+    'REF**') beside a footprint's name; in a list without designators (bare) the footprint's name will do."""
+    refs = [t for t in re.split(r"[\s,;]+", str(d.get("designator") or "")) if t]
+    land = bool(re.fullmatch(r"(?=.*[\d_:])\S+", str(d.get("footprint") or "")))
+    return land if bare else bool(refs) and (land or all(re.fullmatch(r"[A-Za-z_]+\d+(?:[-.+]?\w+)*", t) for t in refs))
 
 
 def _tell_connectors(lines, aside):
-    """What the rows of a sheet that name no part say of connectors ('Female headers' over three of them), and what any other row says of a
-    line's designators ('J3-J5: use the long one' under the list, a second table with J3's pins), goes into the row of each connector line
-    without a part number, whose words connectors.doubt asks."""
+    """What the other rows of a sheet say of a connector line without a part number goes into its row, whose words connectors.doubts asks:
+    every other line of one of its designators, any part's line that names one, and each row that is no part's line and names a connector or
+    no part at all ('J1/2: use the long one' under the list, 'Female headers' over three of them, a number without a designator under one)."""
     if not any("row" in d for d in lines):
         return
     named = {id(d): {r.upper() for r in connectors.refs(d)} for d in lines}
-    ours, about = set().union(*(named[id(d)] for d in lines if "row" in d)), {}
+    bare = not any(d.get("designator") for d in lines)
+    own_line = {id(d): "row" in d or _parts_line(d, bare) for d in lines}
+    known, about = set().union(*(named[i] for i, own in own_line.items() if own)), {}
+    ours = set().union(*(named[id(d)] for d in lines if "row" in d))
 
     def tell(d, cells, refs):                                     # about: {designator, None for all: {cell: its line, None: several}}
         for ref in refs:
@@ -2100,22 +2125,26 @@ def _tell_connectors(lines, aside):
             for c in map(tuple, cells):
                 at[c] = d if at.get(c, d) is d else None
 
-    def of(text, heading):                                        # whom a text speaks of
-        found = {t.upper() for t in re.split(r"[^\w.+-]+", text)}
+    def of(text):                                                 # the designators a text names
+        found = {t.upper() for rx in (r"[^\w.+-]+", r"[\W_]+") for t in re.split(rx, text)}
         for pre, lo, hi in _ref_spans(text):
             found |= {f"{pre}{k}" for k in range(lo, hi + 1)} if pre and lo < hi < lo + 999 else set()
-        return ours & found | ({None} if heading and _ON_CONNECTORS.search(re.sub(r"https?:\S+", " ", text)) else set())
+        return known & found
 
+    def loose(head, text):                                        # a row that is no part's line
+        names = of(text)
+        if not _SHEET_ROWS.fullmatch(text) and (not names or names & ours or _ON_CONNECTORS.search(text)):
+            tell(None, [[head, text]], {None})
     for i, cells in sorted(aside):
-        text = " ".join(filter(None, cells))
-        tell(None, [[f"row {i + 1}", text]], of(text, True))
+        loose(f"row {i + 1}", " ".join(filter(None, cells)))
     for d in lines:
         said = {k: str(v) for k, v in d.items() if v and k not in ("row", "bom_hold", "bom_note", "dnp")}
-        heading = "row" not in d and (len(said) == 1 or not {"footprint", "mpn", "lcsc"} & said.keys()       # ('6 pin female headers')
-                                      and not ref_keys(said.get("designator")))
-        own, text = ours & named[id(d)], " ".join(said.values())
-        tell(d, connectors.about(d), own)
-        tell(d, [["another line", text]], of(text, heading) - own)
+        own, text = named[id(d)], " ".join(said.values())
+        tell(d, connectors.about(d), own & ours)
+        if own_line[id(d)]:
+            tell(d, [["another line", text]], (of(text) & ours) - own)
+        else:
+            loose("another line", text)
     for d in lines:
         if "row" in d:
             heard = [about.get(ref, {}) for ref in (*sorted(named[id(d)]), None)]
@@ -2291,6 +2320,9 @@ def _fill_merged(df, full, kept, spans, h, columns=None):
                 n += 1
             if str(vf).strip() and not str(full.iat[k, c0]).strip():
                 full.iat[k, c0] = vf
+    df.attrs["unread"] = full.attrs["unread"] = any(            # a text over rows that got no copy of it (_check_rows)
+        re.search(r"[^\W\d_]", str(full.iat[pos[r0], c0])) and not str(full.iat[pos[r], c0]).strip()
+        for r0, c0, r1, c1 in spans if r0 in pos and c0 < full.shape[1] for r in range(r0 + 1, r1 + 1) if r in pos)
     return n
 
 
@@ -2358,6 +2390,7 @@ def _bom_sheet(p, sheets, columns=None, keep_hidden=False, layout=None):
     if n:
         print(f"  note: {Path(p).name}: {n} cell(s) merged down over several rows were read into each of those rows "
               "(one part on several rows)", file=sys.stderr)
+    out.attrs["unread"] = any(t[3].attrs.get("unread") or t[3].attrs.get("sparse") for t in [best] + same)
     if keep_hidden:
         out.attrs["hidden_cols"] = sorted(set().union(*(t[6] for t in [best] + same)))
     return out
