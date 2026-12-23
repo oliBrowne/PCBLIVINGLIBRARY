@@ -2782,7 +2782,7 @@ class Run:
         stop = None
         if job is None and getattr(rd, "assistant", None) is None:       # (a read's PDF is here: the look says itself)
             stop = "no AI key to read the drawing with" if not getattr(rd, "key", None) else \
-                "KiCad's own footprints are compared only when you ask for it" if not AC.looks_wanted(self.rules, getattr(self, "looks", None)) else \
+                "library footprints are compared only when you ask for it" if not AC.looks_wanted(self.rules, getattr(self, "looks", None)) else \
                 "an AI look at its datasheet costs money and waits for your yes" if getattr(rd, "estimate_only", False) else None
             if stop and not DRD.saved_look(rd, mpn):
                 return dict(none(stop), owed=True)
@@ -4746,7 +4746,7 @@ class Run:
             self.looks_after.pop(0)
 
     def say_looks_cost(self):
-        """What the looks at KiCad's footprints can cost, said before the first is sent: they are paid, though the parts
+        """What the looks at library footprints can cost, said before the first is sent: they are paid, though the parts
         themselves came free from the library."""
         from . import ai_cost as AC, drawing_read as DRD
         rd = self.reader
@@ -4758,7 +4758,7 @@ class Run:
                  if not DRD.saved_look(rd, str(_par(item).get("Manufacturer Part Number") or "").strip())]
         if names:
             self.log(f"  {AC.looks_text(names, getattr(rd, 'model', None), self.rules)} The cost cap holds for them too; "
-                     'pad_drawing_check = "reads" under [datasheet] leaves KiCad\'s footprints out.')
+                     'pad_drawing_check = "reads" under [datasheet] leaves library footprints out.')
 
     @staticmethod
     def _more_inputs(st, record):

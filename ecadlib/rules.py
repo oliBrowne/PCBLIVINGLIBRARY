@@ -1089,7 +1089,7 @@ HELP = {
     "datasheet.web_search_max_uses": "most searches per part (default 3; 0 = none)",
     "datasheet.cross_check_model": "model for the second read (\"\" = the model whose answer is checked; endpoint:model works)",
     "datasheet.agreeing_reads": "release | hold: a part your assistant read twice with the same answer is released, flagged as not checked by a person (release, the default), or waits for your look (hold)",
-    "datasheet.pad_drawing_check": "auto | reads (KiCad's own footprints only when you ask for it, or an assistant does within a cap you set yourself) | off: before a part is released, its finished pads are compared in code with the numbers a separate look copies from the maker's land and package drawings (ecadlib.drawing_check)",
+    "datasheet.pad_drawing_check": "auto | reads (library footprints, KiCad's or a standard package's, only when you ask for it, or an assistant does within a cap you set yourself) | off: before a part is released, its finished pads are compared in code with the numbers a separate look copies from the maker's land and package drawings (ecadlib.drawing_check)",
     "datasheet.pin_drawing_check": "auto | off: a symbol whose pinout the PDF only draws is read again from pictures of the drawing and checked in code (ecadlib.pin_drawing)",
     "ai.temperature": "auto: temperature 0 (+ seed) where the model takes one; Claude 4.7+/5.x reject it and get nothing | "
                       "off | a number 0-2",

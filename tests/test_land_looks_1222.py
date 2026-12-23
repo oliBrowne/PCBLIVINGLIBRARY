@@ -283,7 +283,7 @@ def test_the_looks_at_kicads_footprints_are_a_choice_of_their_own(tmp_path, monk
     ask = {"datasheet": {"pad_drawing_check": "reads"}}
     with_, without = AC.quote(est, {}, offer=True), AC.quote(est, ask, offer=True)
     assert with_["offer"]["on"] and with_["names"] == ["A", "K1", "K2"] and not without["offer"]["on"] and without["names"] == ["A"]
-    assert "Also compare 2 KiCad footprints" in with_["offer"]["text"] and "offer" not in AC.quote(est, {})
+    assert "Also compare 2 library footprints" in with_["offer"]["text"] and "offer" not in AC.quote(est, {})
     assert with_["offer"]["other"]["usd"] == without["usd"] == AC.quote(est, {}, looks=False)["usd"] < with_["usd"]
     assert without["offer"]["other"]["usd"] == with_["usd"] == AC.quote(est, ask, looks=True)["usd"]
     assert "pad drawing" in without["text"]                                                # the read's own look stays with the read

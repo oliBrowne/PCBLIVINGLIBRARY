@@ -47,7 +47,7 @@ async function local(browser, width) {
     await p.route("**/api/ai/read", r => { sent.push(r.request().postDataJSON()); r.fulfill({ status: 400, contentType: "application/json", body: '{"error": "stop here"}' }); });
     await p.evaluate(q => showAi(q), cfg.quote);
     const both = await text(p, "#aibox");
-    check("the box names the looks and their price" + w, /Also compare 2 KiCad footprints/.test(both) && await p.isChecked("#ailooks"), both);
+    check("the box names the looks and their price" + w, /Also compare 2 library footprints/.test(both) && await p.isChecked("#ailooks"), both);
     await p.uncheck("#ailooks");
     const one = await text(p, "#aibox");
     check("the price follows the box" + w, one !== both && !(await p.isChecked("#ailooks")) && await p.evaluate(() => document.activeElement.id) === "ailooks", one);

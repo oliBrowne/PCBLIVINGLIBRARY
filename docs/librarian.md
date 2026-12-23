@@ -156,11 +156,11 @@ built. It copies each printed dimension with what it measures. `ecadlib.drawing_
 
 ```toml
 [datasheet]
-pad_drawing_check = "auto"  # "auto" (default) | "reads": KiCad's own footprints only when you ask | "off"
+pad_drawing_check = "auto"  # "auto" (default) | "reads": library footprints (KiCad's, standard packages) only when you ask | "off"
 ```
 
 - It is one more request for each part it applies to, with up to 5 page pictures. It is cached, and it counts against `max_cost_usd`. A part
-  that something else already holds is not asked about. KiCad's footprints come last, after every part has been read, and
+  that something else already holds is not asked about. Library footprints come last, after every part has been read, and
   use what the cap has left: past it they are released with the warning. A saved look counts without a key too.
 - With a key set, a part whose footprint comes from KiCad's library therefore costs a look as well. The page, Altium, KiCad
   and `ecadlib datasheet estimate` name these looks and their price, and buy them only after your yes; until then the part is
