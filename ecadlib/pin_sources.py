@@ -1124,7 +1124,8 @@ def _pin_lists(pdf_bytes, pins, kw):
 _PAD_MARK = r"(?:#\s*|\b(?:pins?|pads?|terminals?)\s*(?:no\.?\s*)?#?\s*)"
 _PAD_SET = rf"(?P<pads>{_PAD_MARK}\d(?!\d)(?:\s*(?:,\s*and|,|and|&|/)\s*{_PAD_MARK}?\d(?!\d))*)"
 _PAD_SAYS = (
-    (re.compile(_PAD_SET + r"\s*(?:are|is)\s+not\s+connected\b", re.I), "nc"),
+    (re.compile(_PAD_SET + r"\s*(?:are|is)\s+not\s+connected\b(?!\s+(?:to|with)\s+(?!(?:the\s+|a\s+)?(?:GND|ground|case|cover|lid)\b))",
+                re.I), "nc"),
     (re.compile(_PAD_SET + r"\s*(?:are|is)\s+(?:floating|left\s+open|no\s+connection)\b", re.I), "nc"),
     (re.compile(_PAD_SET + r"\s*(?:are|is)\s+(?:internally\s+)?connected\s+(?:to|with)\s+(?:the\s+|a\s+)?(?:metal\s+)?"
                            r"(?:cover|case|lid|shield|ground|GND)\b", re.I), "gnd"),
@@ -1239,7 +1240,7 @@ def _numbered_as_the_land(runs):
     return (4, 3, 1, 2) in seen and seen <= _LAND_VIEWS
 
 
-def crystal_pads(pdf_bytes, n):
+def crystal_pads(pdf_bytes, n, compared=False):
     """What the PDF's text says each of a crystal's / resonator's n pads is: ({pad: 'x' | 'gnd' | 'nc'}, page, a
     'where' text), or None when it does not say it for every pad, or says anything that does not fit:
       - a marked pad given a supply / enable / output / thermistor role anywhere (an oscillator's sheet)
@@ -1249,7 +1250,8 @@ def crystal_pads(pdf_bytes, n):
         would become the crystal's)
       - in the end exactly two crystal terminals
       - four pads: the page of a note must show its '#1' .. '#4' numbered as the land numbers them
-        (_numbered_as_the_land), and so must the labelled drawing (_pad_labels)."""
+        (_numbered_as_the_land), and so must the labelled drawing (_pad_labels). compared: the caller held the sheet's
+        own pad numbers against the land's, place by place (librarian Run.crystal_by_its_land): not asked again."""
     said, first = {}, None
     drawn = dict(PT.glyph_runs(pdf_bytes))             # {page: its text where it is printed}
 
@@ -1265,7 +1267,7 @@ def crystal_pads(pdf_bytes, n):
         notes, legend = _pad_notes(flat), _pad_legend(flat, n)
         if notes is None or legend is None:
             return None
-        if n == 4 and (notes or legend) and not _numbered_as_the_land(drawn.get(page) or ()):
+        if n == 4 and (notes or legend) and not compared and not _numbered_as_the_land(drawn.get(page) or ()):
             return None                                # four pads: the sheet's numbers must be the land's (see there)
         take(page, notes, "note on the crystal's pads")
         take(page, legend, "terminal list")
@@ -1284,12 +1286,12 @@ def crystal_pads(pdf_bytes, n):
     return roles, first[0], first[1]
 
 
-def _crystal(pdf_bytes, pins, description):
+def _crystal(pdf_bytes, pins, description, compared=False):
     """The symbol of a crystal or resonator (the part search's description says so: pin_drawing.kind_of; never an
     oscillator) against crystal_pads: every pad's ROLE must be the text's (crystal terminal, ground / case, not
     connected), else 'disagreed' (the text gives a pad another role). A read that names any pin something else (VCC,
-    OE, a name that says nothing) is not compared; one whose crystal is not on the standard pads is never agreed
-    with."""
+    OE, a name that says nothing) is not compared; one whose crystal is not on the standard pads is agreed with only
+    where the caller has compared how the land numbers its pads (compared: crystal_pads)."""
     from . import pin_drawing as PD
     n = len(pins or ())
     if PD.kind_of(description) != "crystal" or n not in (3, 4) \
@@ -1301,7 +1303,7 @@ def _crystal(pdf_bytes, pins, description):
         if role is None or "~{" in str(name or ""):            # (a barred name: no crystal's pad)
             return None
         mine[int(num)] = "x" if role == "x" else "nc" if _NC_NAME.search(str(name or "")) else "gnd"
-    got = crystal_pads(pdf_bytes, n)
+    got = crystal_pads(pdf_bytes, n, compared)
     if not got:
         return None
     if got[0] != mine:                                 # the text says which pads are the crystal's, and not as the read
@@ -1312,7 +1314,7 @@ def _crystal(pdf_bytes, pins, description):
     # only the standard pattern (pin_drawing.XTAL_PADS: the crystal on pads 1 and 3), the one KiCad's generic crystal
     # lands and symbols are numbered for. A sheet that puts the crystal on other pads (1 and 4, two pads of one side)
     # may well be right, but then how the land numbers its pads decides the board, and nothing here compares that
-    if sorted(k for k, r in mine.items() if r == "x") != sorted(int(k) for k in PD.XTAL_PADS.get(n) or ()):
+    if not compared and sorted(k for k, r in mine.items() if r == "x") != sorted(int(k) for k in PD.XTAL_PADS.get(n) or ()):
         return None
     return {"status": "agreed", "pins": n, "page": got[1], "where": got[2], "via": "the page's text"}
 

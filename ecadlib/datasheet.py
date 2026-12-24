@@ -4385,6 +4385,9 @@ POLARITY_SAID = re.compile(
     r"\bmark(?:ed|ing)?[\s-]*(?:side|end|terminal|pad|pin|lead)s?\b|\bmarks?\s+the\s+(?:input|output)\b|"
     r"\b(?:current|flow)\s+direction\b|\bdirection\s+of\s+(?:the\s+)?(?:current|flow)\b|"
     r"\bindex\b|\bdot\b|\bband\b|\bstripe\b|\bnotch|\bchamfer|\bbevel|\borientation\b|asymmetr|\bkeyed\b")
+# a read's note that says the sheet prints none ('No pin numbers or polarity are printed'): these words alone say no polarity
+POLARITY_NONE = re.compile(r"(?i)\bno\s+(?:pin|pad|terminal)\s+(?:numbers?|names?|marks?)\s+(?:or|nor|and)\s+polarity\s+(?:is|are)\s+"
+                           r"(?:printed|shown|marked|given)\b")
 # a pad's label that is a polarity or a terminal's name by itself: "A" / "K", "A1" / "K1", "+" / "-", "+V", "IN" /
 # "OUT", "VIN", "GND", "LINE" / "LOAD", "P1"
 POLARITY_LABEL = re.compile(r"(?i)^\s*(?:pad|pin|terminal)?\s*[-_#]?\s*\(?\s*(?:[AKC]\d?|[+\u2212-]\s*v?|v\s*[+\u2212-]|an|ca|"
@@ -4530,7 +4533,8 @@ def polarity_marks(spec, ext):
         rows = [t.get("default_pad")] + list(t.get("pads") or ()) + list(t.get("arrays") or ()) if t else []
         labels += [q.get("label") for q in rows if isinstance(q, dict) and q.get("label")]
     for where, text in said + [("pad label", x) for x in labels]:
-        m = POLARITY_SAID.search(str(text or "")) or (where == "pad label" and POLARITY_LABEL.match(str(text or "")))
+        text = POLARITY_NONE.sub(" ", str(text or ""))
+        m = POLARITY_SAID.search(text) or (where == "pad label" and POLARITY_LABEL.match(text))
         if m and f"{where}: {m.group(0).strip()!r}" not in out:
             out.append(f"{where}: {m.group(0).strip()!r}")
     return out
