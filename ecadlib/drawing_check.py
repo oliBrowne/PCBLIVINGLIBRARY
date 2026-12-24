@@ -462,7 +462,7 @@ def check(pads, drawing, swapped=False):
     n = drawing.get("pads_drawn")
     if not pads:
         return {"status": "unproven", "why": ["the footprint has no pads"]}
-    if n and n not in _pads_counted(pads) and not drawing.get("generic"):
+    if n and n not in _pads_counted(pads) and not drawing.get("generic") and not _row_said(pads, drawing):
         return {"status": "differs", "why": [f"the drawing shows {n} pads, the footprint has {len(pads)}"]}
     if _pieces_differ(pads, drawing):
         return {"status": "differs", "why": [_pieces_differ(pads, drawing)]}
@@ -647,7 +647,7 @@ def _leads(pads, dims, turned, makers=False):
         if single:
             row = leads
         # the last pads of the rows on the other two sides, lying across: no row of this axis (a module with pads on three sides)
-        across = lambda r: all(p["s"][1 - ax] > p["s"][ax] and abs(p["c"][1 - ax]) + p["s"][1 - ax] / 2 > side_out - .35 for p in r)
+        across = lambda r: all(p["s"][1 - ax] > p["s"][ax] + SAME and abs(p["c"][1 - ax]) + p["s"][1 - ax] / 2 > side_out - .35 for p in r)
         ends = [[p for p in row if (p["c"][ax] > 0) == s] for s in (False, True)]
         if not tab and not single and (not all(ends) or across(ends[0]) != across(ends[1])):
             open_.append("two opposite rows of pads")
@@ -742,6 +742,23 @@ def _whole(found):
     return out
 
 
+ONE_NUMBER = 0.12     # mm between two distances that either may be: a lead is then no more than half of it off its pad
+
+
+def _pair_apart(land):
+    """How far apart the two pads of a three-pad land's pair stand, as a printed measure, when each one's distance from the centre
+    line is printed ("0.95" to either side and "2" between the rows: Vishay's SOT-23), or None. Which of the two numbers is the pair's and
+    which the rows' the look does not say, so only where they are as good as one (SOT-23, never SC-70), and as the range of both."""
+    dims = [d for d in land.get("dims") or () if d.get("kind") in ("half_centres", "centres", "inner", "outer", "row_length")]
+    got = [{(d.get("axis"), d.get("value")) for d in dims if d["kind"] == k} for k in ("half_centres", "centres")]
+    if land.get("unit") != "mm" or land.get("pads_drawn") != 3 or len(dims) != sum(d["kind"] in ("half_centres", "centres") for d in dims) or [len(g) for g in got] != [1, 1]:
+        return None
+    (a, half), (b, rows) = (next(iter(g)) for g in got)
+    if {a, b} != {"horizontal", "vertical"} or not half or not rows or abs(2 * half - rows) > ONE_NUMBER:
+        return None
+    return {"value": None, "min": min(2 * half, rows), "max": max(2 * half, rows), "text": ""}
+
+
 def _from_lands(outlines, lands):
     """This part's outline drawings with the pitch and the thermal pad's size its land drawing prints and they do not (Sensirion
     gives the centre pad on the land only). Only for a footprint taken by its name, which the land did not make. A land in
@@ -755,6 +772,9 @@ def _from_lands(outlines, lands):
             pitch = [x for x in o.get("dims") or () if x.get("kind") == "pitch"]
             if "lead_pitch" not in have and len({(x.get("value"), x.get("min"), x.get("max")) for x in pitch}) == 1:
                 dims.append(dict(pitch[0], kind="lead_pitch", axis=None))
+            row = _pair_apart(o)
+            if row and not have & {"lead_pitch", "lead_row_length"} and not pitch:
+                dims.append(dict(row, kind="lead_row_length", axis=None))
             if "exposed_size" not in have:
                 dims += [x for x in o.get("dims") or () if x.get("kind") == "exposed_size"]
             dims += [dict(x, kind="land_pad_size") for x in o.get("dims") or () if x.get("kind") == "pad_size"]    # (a long pad the maker prints)
@@ -762,11 +782,25 @@ def _from_lands(outlines, lands):
     return out
 
 
+LETTER = re.compile(r"^\s*[A-Za-z]{1,2}\b[^=]*=\s*(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*\)?\s*$")       # "pl ±0,15 (pl = 3.5)", "L = 5": never "REF (5.08)"
+
+
+def _letter_is(d):
+    """A measure printed as a series' letter with this part's own value beside it."""
+    m = LETTER.match(str(d.get("text") or ""))
+    return bool(m) and isinstance(d.get("value"), (int, float)) and abs(float(m[1].replace(",", ".")) - d["value"]) < 1e-6
+
+
 def _row_said(pads, drawing):
     """A series' hole pattern that prints this part's own row ("pl = 5" beside a pitch of 5: two holes): the two numbers say how
-    many holes there are, so the break in the drawn row leaves nothing open. One row of drilled pads, one pitch, one length."""
-    kinds = sorted(d.get("kind") for d in drawing.get("dims") or [] if d.get("kind") != "body")
-    if not _holes_only(pads, drawing) or kinds != ["hole", "pitch", "row_length"]:       # (anything else may be a second row or a peg)
+    many holes there are, so the break in the drawn row leaves nothing open. One row of drilled pads, one pitch, one length. Where the look
+    counted the series' holes ("1", a hole, "End" over "pl = 3.5"), they stand in one row, and the length is a letter with this
+    part's value: it is no count of this part's."""
+    kinds, n = sorted(d.get("kind") for d in drawing.get("dims") or [] if d.get("kind") != "body"), drawing.get("pads_drawn")
+    rows = [r for r in (drawing.get("pins") or {}).values() if r]
+    series = n and drawing.get("pad_shape") in ("plain", "unclear") and all(any(p["hole"]) for p in pads) and len(rows) == 1 and len(rows[0]) == n \
+        and any(d.get("kind") == "row_length" and _letter_is(d) for d in drawing.get("dims") or [])
+    if not (series or _holes_only(pads, drawing)) or kinds != ["hole", "pitch", "row_length"]:       # (anything else may be a second row or a peg)
         return False
     pitch, length = [next(d.get("value") for d in drawing["dims"] if d["kind"] == k) for k in ("pitch", "row_length")]
     across = min(max(p["c"][ax] for p in pads) - min(p["c"][ax] for p in pads) for ax in (0, 1))
@@ -1001,7 +1035,7 @@ def _one_part(pads, lands, outlines):
     return got["status"] == "agrees" or got["status"] == "unproven" and got["why"] == ["the leads' width"]
 
 
-def verdict(pads, drawings, named=False, bare=0, ends=False):
+def verdict(pads, drawings, named=False, bare=0, ends=False, sided=False):
     """What the maker's drawings (drawing_read.read) say of these pads -> {"status", "why", "page", "land", "leads"}:
 
     maker     the pads are the maker's own printed copper
@@ -1020,7 +1054,9 @@ def verdict(pads, drawings, named=False, bare=0, ends=False):
     named: the footprint was taken by its name, not built from a read of this datasheet (_from_lands).
     "unread": the pages of plain lands with this many pads that print letters only, when no number of any land was read.
     bare: how many locating holes it has beside its pads (`pegs`); "pegs" gives it back: where they are was not compared.
-    ends: it matters from which end the pads are counted (crosscheck.ends_open): "numbers" is said of two pads too, and "ends" gives it back."""
+    ends: it matters from which end the pads are counted (crosscheck.ends_open): "numbers" is said of two pads too, and "ends" gives it back.
+    sided: two pads under a housing on one side of them (crosscheck.one_sided): only a land that prints both numbers the other way round is
+    said, as "differs"."""
     if drawings.get("status") != "read":
         return {"status": "waiting" if drawings.get("status") == "waiting" else "none",
                 "why": [str(drawings.get("why") or "no drawing")], "page": None, "land": None, "leads": None, "off": None}
@@ -1032,7 +1068,7 @@ def verdict(pads, drawings, named=False, bare=0, ends=False):
     unread = [] if any(d.get("dims") for d in copies) or leads and leads["status"] == "differs" else \
         [d.get("page") for d in copies if d.get("pad_shape") == "plain" and d.get("page") and d.get("pads_drawn") in _pads_counted(pads)]
     out = {"land": land and land["status"], "leads": leads and leads["status"], **({"unread": unread} if unread else {}), "off": (land or {}).get("off"), "pads": len(pads), "pegs": bare,
-           "numbers": numbers(pads, drawings, ends) if ends or len(pads) > 2 else None, **({"ends": True} if ends else {})}
+           "numbers": numbers(pads, drawings, ends) if ends or len(pads) > 2 else "differs" if sided and numbers(pads, drawings, True) == "differs" else None, **({"ends": True} if ends else {})}
     if out["land"] == "agrees":
         said = [check_leads(pads, in_mm(d))["status"] for d in _whole([d for d in outlines if d.get("for_part") == "yes"])]
         return dict(out, status="maker", why=[], page=lp, turned=bool(land.get("turned")) and _uneven(pads),

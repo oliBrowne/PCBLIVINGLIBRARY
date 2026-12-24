@@ -1113,6 +1113,12 @@ a minor release may change command-line options and file formats.
 - A bar over one function of a pin's name (DS3231's INT/SQW) is read when the datasheet prints it with a font of its own.
 - KiCad's active-low bars always stay; a symbol that differs from the datasheet only by such a bar is confirmed
   only when the sheet's own words call that pin active low.
+- The look at the drawing understands a series' hole pattern with this part's own row, and a SOT-23's leads measured from the
+  middle.
+- Second reads that give a two-row no-lead body's sides by their letters no longer disagree when its pins fit only one way. A pin
+  row that prints a name both with and without a bar proves neither.
+- A two-pin part whose housing stands on one side is held when the maker's land prints both pad numbers the other way round, also
+  when its pins are only called 1 and 2.
 - Sheets that also sell a reversed-polarity version, and lands drawn from the solder side, prove no pad order. A fixed-voltage
   regulator never takes the adjustable version's pin drawing.
 

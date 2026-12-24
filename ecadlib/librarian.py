@@ -4208,7 +4208,8 @@ class Run:
             v = self.maker_drawings(st, item, ln, row, mpn, land, *([job] if read else []))
             if "lands" in v:
                 owed = v.get("owed")
-                looked, v = v, DC.verdict(DC.pads_of(text), v, named=not read, bare=DC.pegs(text), **({"ends": True} if read and st.get("pads_ends") else {}))
+                looked, v = v, DC.verdict(DC.pads_of(text), v, named=not read, bare=DC.pegs(text), **({"ends": True} if read and st.get("pads_ends") else {}),
+                                                **({"sided": True} if read and st.get("pads_sided") else {}))
                 if v.get("pegs") and DC.pegs_drawn(text, looked):
                     v["pegs_drawn"] = True
                 if owed:
@@ -7300,7 +7301,7 @@ class Run:
         cc, fp = res.get("cross_check") or {}, st.get("footprint") or {}
         rd = getattr(self, "reader", None)
         st["pads_listed"] = CC.pads_read(res.get("spec"))     # (for kicad_land_drawn too: their numbers are the read's own)
-        st["pads_ends"] = CC.ends_open(res)
+        st["pads_ends"], st["pads_sided"] = CC.ends_open(res), CC.one_sided(res)
         st.pop("land_witness", None)
         if fp.get("kicad_mod"):                       # (and what a source that is no read said of these very pads)
             from . import kicad_land_check as KL
@@ -7331,7 +7332,7 @@ class Run:
             st["tried"].append(f"pad drawing: {look['why']}")
             return
         text = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
-        v = DC.verdict(DC.pads_of(text), look, bare=DC.pegs(text), ends=st["pads_ends"])
+        v = DC.verdict(DC.pads_of(text), look, bare=DC.pegs(text), ends=st["pads_ends"], sided=st["pads_sided"])
         if "differs" in (v["status"], v.get("land"), v.get("numbers")) or v["status"] == "maker" and (v.get("turned") or not v["own"]):
             drawn["land"] = True                      # it speaks against the read: no second model settles that (second_model_agrees)
         if numbers and v["status"] == "leads" and KL.judge_read(v, True)[0] == KL.FITS:
