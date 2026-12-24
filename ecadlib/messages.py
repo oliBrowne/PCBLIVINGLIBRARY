@@ -358,6 +358,12 @@ CODES = {
                                        "Pick the footprint too, or compare this one with the datasheet and release the part yourself.",
                                        [r"^(?:verify: )?package: the land built \((?:\w+:)*(?P<land>[^:()]+)\) is the one of (?P<sym>\S+), "
                                         r"a near match of (?P<mpn>.+?) that somebody replaced by another symbol"]),
+    "librarian.symbol_contradicts_itself": ("KiCad's symbol {sym} names the footprint {land}, but its own description names {said}. Nothing else says which "
+                                            "package {mpn} has.",
+                                            "Look the package up in the part's datasheet. If the footprint is wrong, pick the right one; if it is right, release "
+                                            "the part yourself.",
+                                            [r"^(?:verify: )?package: KiCad's symbol (?P<sym>\S+) names the footprint (?P<land>\S+), but its own description "
+                                             r"names (?P<said>.+?), and nothing else says which of the two (?P<mpn>.+?) comes in \(land built: "]),
     "librarian.picked_symbol_land": ("The symbol that was picked, {picked}, is drawn for {sym}, but the footprint built is {have}. Another "
                                      "package can have its pins in another order.",
                                      "Check in the datasheet which package the part comes in and which pin is which there. Then pick the right "

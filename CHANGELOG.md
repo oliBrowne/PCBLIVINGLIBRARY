@@ -182,6 +182,14 @@ a minor release may change command-line options and file formats.
   number the number decides. **0.4.1 released such parts:** the next run of the list, or `ecadlib release-check`, holds the ones in your library.
 - `ATMEGA328P` beside the part number ATMEGA8-16AU is held, and so is an ATMEGA32U4 described as `ATMEGA8 microcontroller`: a chip's
   name with one digit was not compared with the part number.
+- **A chip waits when KiCad contradicts itself about its package.** 88 of KiCad's 18,186 symbols that name a footprint describe another package in
+  their own words, and either of the two can be the wrong one: Si8663BD-B-IS names the narrow SOIC-16 and says SOIC-16W (it is wide), BAT54S names
+  SOT-23 and says SOT-323 (it is SOT-23). Such a part goes out only when the list, the part search, the part number or the maker's datasheet says which
+  of the two it is. A word that fits both settles nothing (`TQFP-100` is 12 and 14 mm wide), nor does KiCad's own footprint name in the list, which
+  comes from the same symbol. With a DigiKey or Mouser key the wrong ones were held already. **Without a key, 0.4.1 released these 16 on a wrong
+  footprint:** MSP430G2111IN14, G2121IN14, G2131IN14, G2211IN14, G2221IN14 and G2231IN14, MSP430F1122IPW and F1132IPW, PIC18F96J60-I/PF, PIC18F96J65-I/PF
+  and PIC18F97J60-I/PF, LT1307CMS8, LT1307BCMS8, Si8663BD-B-IS, Si8663BD-AS and TMC2224-LA. A part you already released stays as it is; run the list
+  with `--refresh PART` to have it asked about.
 - **A line of the parts list is checked against its part number, field by field.** Value, chip size, voltage, tolerance and
   dielectric are read from the maker's own order code and from the part search, and a part that is worse than its line (a
   6.3 V capacitor for "50V") or is another part is held with both sides named. So is a line whose words say the opposite of

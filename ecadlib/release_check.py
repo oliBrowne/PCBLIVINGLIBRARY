@@ -415,6 +415,7 @@ DOUBTS = (("symbol", "kicad:", re.compile(r"symbol (\S+) matched by .*check")),
           # librarian.package_unconfirmed: the land the BOM named, built with nothing else to confirm it (its source
           # whole, so the note goes once a person picks another footprint)
           ("footprint", "", re.compile(r"package: only this BOM says which package .+? has \(its .+; land built: (.+?)\) and ")),
+          ("footprint", "", re.compile(r"package: KiCad's symbol \S+ names the footprint .+ \(land built: (.+?)\): ")),
           ("footprint", "", re.compile(r"package: the part search's listing of .+? says .+, which is not the land built \((.+?)\): compare")))
 
 
@@ -929,8 +930,8 @@ def _check_item(item, base=".", rules=None):
                     "connector built from the footprint its line names"
                 warns.append(f"{k} is empty: a {built}; fill it before ordering ([release] mpn = \"hold\" holds the part instead)")
             elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
-                    generic_doubt(item):                      # a no-MPN R / C whose BOM line is not understood whole
-                hold = generic_doubt(item)                    # (librarian.passive_kind): names the word
+                    (item.get("generic_hold") or two_readings(item)):     # a no-MPN R / C whose BOM line is not understood whole
+                hold = item.get("generic_hold") or two_readings(item)     # (librarian.passive_kind): names the word
                 add("fields", f"{k}: {hold}" if hold.startswith("the part number cell") else f"{k} is empty: {hold}")
             elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
                     (item.get("librarian") or {}).get("connector_doubt"):
@@ -971,14 +972,18 @@ def _check_item(item, base=".", rules=None):
     return fails, warns, info
 
 
-def generic_doubt(item):
-    """Why a resistor or capacitor without a part number is no generic one, or None: the word of its BOM line the librarian
-    recorded (item['generic_hold']), or what this version says to the Value and description of one an older version built
-    ('R100' reads two ways)."""
-    from . import stdparts as SP
+def two_readings(item):
+    """Why a resistor that an older version released with a Value like 'R100' is held now (generic_passive_hold: 100 ohm or 0.1 ohm), or None. Only
+    that: a word that version did not know either held the part for its empty part number, and a release-anyway is matched on that hold's very words."""
+    from .altium_export import description_value
+    from .kicad_index import r_in_front
+    from .stdparts import generic_passive_hold
     value = next((str(p.get("value") or "") for p in item.get("parameters") or [] if p.get("name") == "Value"), "")
-    return item.get("generic_hold") or (item.get("librarian") or {}).get("passive") and SP.generic_passive_hold(
-        str(item.get("folder") or ""), value, "", [item.get("description")]) or None
+    folder = str(item.get("folder") or "")
+    if not (item.get("librarian") or {}).get("passive") or "Resistor" not in folder or \
+            not r_in_front(value.strip() or description_value(str(item.get("description") or ""), "Resistors")):
+        return None
+    return generic_passive_hold(folder, value, "", [item.get("description")])
 
 
 def generic_passive(item):
@@ -988,6 +993,7 @@ def generic_passive(item):
     Review 2026-11-23 (1.1): only a part whose BOM line was understood whole. The librarian records why not in
     item['generic_hold'] (it reads every cell of the line); here the item's own Value must be understood whole too and
     its description must not say polarized or more than two terminals, so a plan from any route is judged the same."""
+    from . import stdparts as SP
     from .kicad_index import parse_value
     lib = item.get("librarian") or {}
     sym = str((item.get("symbol") or {}).get("ref") or "")
@@ -998,7 +1004,8 @@ def generic_passive(item):
     return bool(lib.get("passive")) and bool((item.get("footprint") or {}).get("file")) and \
         bool({"Resistor", "Capacitor", "Resistors", "Capacitors"} & set(kind)) and \
         not re.search(r"polar|tantal|elec|\bCP\b|^CP_|_CP_|CP_Elec|CP_EIA", sym + " " + fp, re.I) and \
-        parse_value(value) is not None and not re.search(r"--|-$|^-", name) and not generic_doubt(item)
+        parse_value(value) is not None and not re.search(r"--|-$|^-", name) and \
+        not item.get("generic_hold") and not SP.generic_passive_hold(kind[1], value, "", [item.get("description")])
     #   (a value read, a name with no gap, every word of the line understood)
 
 

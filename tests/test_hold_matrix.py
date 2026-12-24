@@ -329,6 +329,9 @@ row("librarian.symbol_match", KICAD, "a suffix that may be another variant", bom
 row("librarian.bom_vs_symbol_footprint", KICAD, "the BOM names another package than KiCad's symbol",
     bom={"Footprint": "TSSOP-8_4.4x3mm_P0.65mm"},
     lands={"Package_SO:TSSOP-8_4.4x3mm_P0.65mm": SP.build("TSSOP-8_4.4x3mm_P0.65mm")[0]})
+row("librarian.symbol_contradicts_itself", KICAD, "KiCad's own description names another package than the footprint of its symbol", bom={"Footprint": ""},
+    kicad={"Regulator_Test:TPS1234DSG": TL.ksym("TPS1234DSG", EIGHT, footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+                                                datasheet="https://example.com/tps1234.pdf", desc="Test regulator, DIP-8")})
 ORDERED = good("a number with its maker's package letters after KiCad's name", KICAD,
     bom={"Value": "TPS1235DR", "MPN": "TPS1235DR", "Manufacturer": "TI", "Footprint": "", "Datasheet": ""},
     kicad={"Regulator_Test:TPS1235": TL.ksym("TPS1235", EIGHT, footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
