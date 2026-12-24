@@ -2257,7 +2257,7 @@ def land_leads(text):
     sizes = sorted(max(p["w"] * p["h"] for p in ps) for ps in pins.values())
     n = len(pins)
     leads = {n, sum(len(ps) for ps in pins.values()), *([n - 1] if sizes[-1] > 2 * sizes[len(sizes) // 2 - 1 if n % 2 == 0 else len(sizes) // 2] or n % 2 and n > 3 else []),
-             *([n + 1] if any(len(ps) > 1 for ps in pins.values()) else []), *([max(map(int, pins))] if all(p.isdigit() for p in pins) else [])}
+             *([n + 1] if any(len(ps) > 1 for ps in pins.values()) else []), *([max(map(int, pins))] if all(p.isdecimal() for p in pins) else [])}
     return {"leads": sorted(leads - {0}), "holes": "all" if set(pins) <= drilled else "some" if drilled else "none"}
 
 
@@ -2279,7 +2279,7 @@ def leads_clash(st, ln, before=()):
             return (f"footprint: the land built is {built} ({'through hole' if smd else 'surface mount'}) but the BOM line says "
                     f"{'surface mount' if smd else 'through hole'} ({shown[:60]!r}): check which part the line is")
         many = {int(n) for n in _LEADS.findall(said)} - {0, 1}
-        if not many and fp.get("leads") == [2] and not any(str(c or "").startswith("part kind: ") for c in before):                      # (beside a resistor or a capacitor; package_clash compares the lands of chips)
+        if not many and fp.get("leads") == [2] and not any(str(c or "").startswith("part kind: ") for c in before):       # (package_clash compares a chip's)
             many = {int(a or b) for a, b in _PACKED.findall(said)} - {0, 1, 2}
         own = {*(fp.get("leads") or ()), *map(int, re.findall(r"-(\d{1,3})(?=[-_]|$)", built))}         # (a PowerPAK_SO-8 has 5 numbers)
         if many and fp.get("leads") and not many & own and not re.match("Connector|TerminalBlock|Crystal|Oscillator", lib):

@@ -943,7 +943,7 @@ def _not_put_out(text):
 def fixed_output(number, text=""):
     """The voltages a regulator of a fixed output or a voltage reference gives, by its number or by the text that knows it (KiCad's): 3.3 for AMS1117-3.3,
     for 'Fixed Output 3.3V' and for a TPS73633DBV, 'Low Drop 3.3V Regulator'; an empty set when it is adjustable or neither says."""
-    number, text = re.sub(r"\s", "", str(number).upper()), re.sub(r"(?<=\d),(?=\d)", ".", str(text or ""))
+    number, text = re.sub(r"\s", "", str(number).upper()), re.sub(r"(?<=\d),(?=\d)", ".", str(text or "")[:2000])
     own = None if _ZENER.match(number) or _JEDEC.match(number) else _fixed_volts(number)
     if own or not re.search(r"(?i)regul|LDO|low[- ]drop|DC[-/ ]?(?:to )?DC|buck|boost|step[- ]?(?:up|down)|converter|voltage reference|shunt ref", text) or re.search(r"(?i)\badj|variable|programmable", text):
         return {own} - {None}
@@ -961,7 +961,7 @@ def other_output(text, own):
     """The voltage a text gives a regulator to put out when it is none of its `own`: 9 for '9V output', 'Vout = 9V', '12V to 9V' or '9V regulator'
     beside one of 3.3 V, 5 for 'LDO 5V 1A'; None when it names the right one too, or only what the part is fed with or the most it takes (the
     second of two ratings: '1A 15V LDO')."""
-    text = re.sub(r"(?<=\d),(?=\d)", ".", text)
+    text = re.sub(r"(?<=\d),(?=\d)", ".", text[:2000])
     down = {float(b) if not c else float(f"{b}.{c}") for a, b, c in _A_RANGE.findall(text) if float(a) > float(b)}
     rest = _not_put_out(text)
     out, all_ = down | _volts(_PUTS_OUT.findall(rest)), {float(a or c or f"{b}.{d}") for a, b, d, c in _VOLTS_NAMED.findall(rest)}

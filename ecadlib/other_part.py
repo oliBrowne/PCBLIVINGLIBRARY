@@ -41,6 +41,7 @@ _PACKAGE = re.compile(rf"(?i)(?<![a-z\d])(?:(?:{_LEADED}|SC|TO|DO)-?\d+(?:-\d+)?
 _CATALOGUE = re.compile(r"(?:IC|TRANS|MOSFET|DIODE|RES|CAP|IND|FIXED IND|FERRITE|FUSE|CRYSTAL|LED|SWITCH|RELAY|SENSOR|XTAL|TVS|BRIDGE RECT|OPTOISO\w*|VARISTOR|THERM\w*|INDUCTOR|CONN|IGBT|TRIAC|RF|TRANSFORMER|BUZZER) [A-Z\d]")
 _CHIP = re.compile(r"(?:SMD )?(?:IC|Integrated Circuits?)$|IC [A-Z][A-Z/]+ [A-Z\d]")               # ('IC TXRX/ETHERNET 10/100', where no word of it is a kind we know)
 _CHIP_SIZE = re.compile(r"(?<![\d.])(?:01005|0201|0402|0603|0805|1206|1210|1812|2010|2512)(?![\d.])")
+_UNITS = {"R": "Resistors", "R_US": "Resistors", "C": "Capacitors", "C_Polarized": "Capacitors", "L": "Inductors"}
 _VALUE = re.compile(r"(?i)(?<![a-z\d.])\d+(?:[.,]\d+)? ?(?:[munpµ]f|[unpµm]h|[kmg]?(?:ohms?|[ωΩ]))(?![a-z\d])")
 # a plug's or a switch's line names what is behind it ('Hall sensor', 'LED power injection', 'FPGA JTAG'), so it takes more to tell: these cannot be there ..
 _NEVER_PLUGGED = {kind for kind, *_ in PK.KINDS} - set(
@@ -75,17 +76,18 @@ def _bare(text):
 
 def _on_a_passive(symbol, text, values):
     facts = next((f for rx, f in PK._GENERAL if rx.match(symbol)), "")
-    own = next((rx for sym, rx in _OWN if sym.match(symbol)), None)
+    own, raw = next((rx for sym, rx in _OWN if sym.match(symbol)), None), text.lower()
     if not facts or not own:
         return ""
-    if symbol[:1] == "R":                                       # (the shunt itself; 'current sense amplifier' is a chip)
+    unit = _UNITS.get(symbol)
+    if unit == "Resistors":                                     # (the shunt itself; 'current sense amplifier' is a chip)
         text = re.sub(r"(?i)current[ -]sens(?:e|ing)(?![ -]*(?:amp|monitor|ic\b|transduc))", " sense ", text)
-    two_ended = symbol[:1] in "RCL" and not symbol.startswith("LED") or symbol.startswith("FerriteBead")
-    if two_ended:                                               # ('LT6202 output series isolator')
+    passive = unit or symbol.startswith("FerriteBead")
+    if passive:                                                 # ('LT6202 output series isolator')
         text = re.sub(r"(?i)(?<!opto-)(?<!opto)(?<!photo)(?<!photo-)(?<!digital )(?<!channel )isolators?(?![a-z])", " isolation ", text)
     said = _bare(text)
     head, sure = SP._ITS_FEATURES.split(said)[0], bool(_PACKAGE.search(said))
-    kind = PK.other_kind(PK.plain(SP._where_it_sits(said)) if symbol[:1] in "RC" and two_ended else said, facts)
+    kind = PK.other_kind(PK.plain(SP._where_it_sits(said)) if unit in ("Resistors", "Capacitors") else said, facts)
     if not kind and symbol.startswith("LED") and (other := PK.diode_kind(said)) in ("Zener", "Schottky", "TVS"):
         kind = f"{other} diode"
     if not kind and (sure or _CATALOGUE.match(text.strip())):   # ('IC GATE OR 1CH 3-INP SC70-6': whatever kind stands anywhere in it)
@@ -93,10 +95,10 @@ def _on_a_passive(symbol, text, values):
         kind = named[0] if named and not {k for _, k in _kinds(facts)} & set(named) else ""
     if not kind and _CHIP.match(text.strip()) and not (_JOB.search(head) or _PIN.search(head)):
         kind = "chip"
-    if not kind or own.search(head) or "puffer" in text.lower() or two_ended and kind == "filter":
+    if not kind or own.search(head) or passive and kind == "filter" or unit == "Capacitors" and "puffer" in raw:         # ('Puffer', which is a chip in English)
         return ""
     ohms = kind in ("potentiometer", "thermistor", "bead", "photodiode", "varistor")                       # (these have some as well)
-    if any(v in values and (not ohms or v == 0) for v in _values(symbol, head)):
+    if any(v in values and (not ohms or v == 0) for v in _values(unit, head)):
         return ""
     if sure:
         return kind
@@ -114,10 +116,9 @@ def _on_a_passive(symbol, text, values):
     return kind
 
 
-def _values(symbol, text):
+def _values(unit, text):
     from .altium_export import description_values
-    cat = {"R": "Resistors", "C": "Capacitors", "L": "Inductors"}.get(symbol[:1]) if not symbol.startswith("LED") else None
-    return {float(v) for c, v in description_values(text, cat, loose=True) if c == cat} if cat else set()
+    return {float(v) for c, v in description_values(text, unit, loose=True) if c == unit} if unit else set()
 
 
 def _on_a_plug(words, text, not_a_kind=()):
@@ -146,7 +147,7 @@ def _on_a_plug(words, text, not_a_kind=()):
 def of_another(source, text, values=()):
     """The kind of part a description is of when that is another than the one drawn ('linear regulator' for 'IC REG LDO 5V SOT-89-3' on a capacitor), ''
     when it is of this one or does not say. source: the symbol's ('kicad:Device:C'); values: this part's own, in ohms, farads or henries."""
-    library, name, text = ([""] + str(source or "").split(":"))[-2], str(source or "").split(":")[-1], str(text or "")
+    library, name, text = ([""] + str(source or "").split(":"))[-2], str(source or "").split(":")[-1], str(text or "")[:2000]
     if library.startswith("Connector") or library == "standard" and re.match("Conn|USB", name):
         return _on_a_plug(_PLUGS, text)
     if library == "Switch":

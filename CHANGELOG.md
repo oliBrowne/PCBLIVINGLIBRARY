@@ -152,7 +152,10 @@ a minor release may change command-line options and file formats.
   (`thermistor NTC` drew a thermistor), `green` beside a red LED, `5 A` beside a 3 A fuse, `16 MHz` beside a 12 MHz crystal,
   `USB`, `XH` or `5.08mm` beside a JST PH connector, a polarized symbol beside a ceramic's number, a resistor on `U3`. The
   words are read in eight languages (`ecadlib/part_words.py`). A numbered resistor described as `feedback divider top` gets
-  its symbol now.
+  its symbol now. And a description that belongs to another part: `IC REG LDO 5V SOT-89-3` on a capacitor's line or `RES 10K 1%
+  0603` on a connector's (`LDO output cap` and `Hall sensor` hold nothing), `14 pin` or `through hole` beside a footprint of 8
+  surface pads, `5V output` beside a 3.3 V regulator, all of them also as a column of their own (`Number of Pins: 14`), and a
+  shop's order code with another part's name in it.
 - `Désignation` beside a column of values is read as the description, and a German `Bauteil` column of `R1, R2` as the designators.
 - A resistor, capacitor or coil without a part number is filed with the ratings its list gives in columns of their own: `4u7` beside
   Dielectric X7R, Tolerance 10% and Voltage 16V was `CAP 4.7uF 0603`, and nobody could tell from the library which one to buy. Two
