@@ -3865,8 +3865,10 @@ class Run:
             mark = None if read else KL.land_print(text, mpn)
             v = self.maker_drawings(st, item, ln, row, mpn, land, *([job] if read else []))
             if "lands" in v:
-                owed = v.get("owed")
-                looked, v = v, DC.verdict(DC.pads_of(text), v, named=not read, bare=DC.pegs(text), **({"ends": True} if read and st.get("pads_ends") else {}),
+                from . import sheet_says as SY
+                owed, pads = v.get("owed"), DC.pads_of(text)
+                v = SY.settled(v, (job or {}).get("data"), mpn)               # (a read's own PDF only)
+                looked, v = v, DC.verdict(pads, v, named=not read, bare=DC.pegs(text), **({"ends": True} if read and st.get("pads_ends") else {}),
                                                 **({"sided": True} if read and st.get("pads_sided") else {}))
                 if v.get("pegs") and DC.pegs_drawn(text, looked):
                     v["pegs_drawn"] = True
