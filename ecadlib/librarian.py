@@ -3098,11 +3098,11 @@ def called_clash(st, ln, before=()):
         return None
     own = _own_values(ln)
     henry = lambda t: any(c == "Inductors" for c, _ in description_values(t, "Inductors")) and not description_values(t, "Resistors")
-    for said in PK.what_cells(ln):
+    for said in PK.what_cells(ln, kinds=True):
         where = "BOM description" if said == str(ln.get("description") or "") else "BOM line's"
         if src[-1] == "FerriteBead" and henry(said):                                   # (a bead is bought by its ohms at 100 MHz)
             return f"part kind: the symbol drawn is a ferrite bead's but the {where} {said[:60]!r} is an inductance: check which part the BOM line is"
-        if other := PK.not_a(src[-1], said) or _number_of(ln) and other_part.of_another(source, said, own):
+        if other := not PK.circuit(said) and (PK.not_a(src[-1], said) or _number_of(ln) and other_part.of_another(source, said, own)):
             return (f"part kind: the symbol drawn is {'a switch' if src[1] == 'Switch' else PK.shows(src[-1]) or 'a connector'}'s but the {where} {said[:60]!r} names "
                     f"{_an(other)} {other}: check which part the BOM line is")
     return None
@@ -3411,7 +3411,7 @@ def order_code_clash(st, ln, row):
         return (f"maker: the part search lists {listed} for {by['mpn']} but its letters '{by['code']}' are {by['maker']}'s: "
                 "check whose part it is")
     every = (str(ln.get("value") or "").replace("_", " "), ln.get("description"), *(f"{h}: {v}" for h, v in other_cells(ln).items() if not admin_header(h)))
-    said = next(filter(None, (*(OC.unknown_words(cell, by["facts"]) for cell in every if by["code"]), *(OC.other_kind(cell, by["facts"]) for cell in PK.what_cells(ln)))), "")
+    said = next(filter(None, (*(OC.unknown_words(cell, by["facts"]) for cell in every if by["code"]), *(OC.other_kind(cell, by["facts"]) for cell in PK.what_cells(ln, kinds=True)))), "")
     whole = f" ({by['mpn']} without '{by['code']}')" if by["code"] else ""
     return f"part kind: the BOM line says {said} but the text of KiCad symbol {by['symbol']}{whole} says nothing of it: check the part number" if said else None
 
@@ -3432,7 +3432,7 @@ def designator_clash(st, ln):
         if any(len(norm_mpn(mpn)) - len(n) < 5 for n in names):                       # (SS12D07VG6, a switch, is no SS12)
             libs = {{"transistor": "Transistor_FET", "regulator": "Regulator_Linear"}.get(k, k) for k in kinds}
     lib = PK.generic_library((st.get("symbol") or {}).get("source")) if not libs else ""
-    if lib == "Resistor" and (MD.decode(mpn) or {"value": passive_value(str(ln.get("value") or "").split(" ")[0], "Resistors")})["value"] == 0:
+    if lib == "Resistor" and (MD.decode(mpn) or {"value": passive_value(ln.get("value") or "", "Resistors")})["value"] == 0:
         lib = ""                                                                      # (a 0 ohm link stands in for whatever was drawn there)
     if lib:                                                                           # (a TVS on the plain diode's symbol, on U3)
         libs = {lib}

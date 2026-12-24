@@ -609,13 +609,15 @@ one that says what the part is for, holds nothing.
 
 * **Description, Type, Category:** another kind of part (`Zener` beside a 1N4148W, `op amp` beside a timer; the kinds are in
   `ecadlib/part_kinds.py`), another voltage, memory size or number of parts in the package, or nothing but another part's
-  number (`BAT54C` beside a BAT54S). `LED driver` and `for ESP32` say what it works with, not what it is. A plain resistor's
-  number is a resistor whatever the words say: `NTC divider` holds nothing, `thermistor NTC` does. Read in English, German,
-  French, Spanish, Portuguese, Italian, Russian and Chinese (`ecadlib/part_words.py`).
+  number (`BAT54C` beside a BAT54S). `LED driver`, `for ESP32` and `turns off the LDO` say what it works with, not what it is.
+  A plain resistor's number is a resistor whatever the words say: `NTC divider` holds nothing, `thermistor NTC` does. Some lists
+  are sorted by the blocks of the board (`Category: Sensors` on a pull-up), so a `Category` or `Class` counts only when it names a
+  resistor, capacitor, coil or bead, or a transistor's or diode's type (`NPN`, `Zener`). Read in English, German, French,
+  Spanish, Portuguese, Italian, Russian and Chinese (`ecadlib/part_words.py`).
 * **A description of another part** beside a resistor, capacitor, coil, LED, plug or switch: `IC REG LDO 5V SOT-89-3` on a
   capacitor, `RES 10K 1% 0603` on a connector (`ecadlib/other_part.py`). One that also says what the passive is or does holds
   nothing (`LDO output cap`, `MOSFET gate pull-down`, `crystal load`), and neither does what a plug leads to (`Hall sensor`,
-  `LED power`).
+  `LED power`), what an LED shows (`GPS lock`) or the converter a coil is in (`boost 5V`).
 * **Leads and mounting:** `14 pin` or `through hole` beside a footprint of 8 surface pads. A thermal pad or a tab may be counted
   or not.
 * **Output voltage:** `5V output` or `12V to 5V` beside a 3.3 V regulator or reference. What it is fed with (`from 12 V`,

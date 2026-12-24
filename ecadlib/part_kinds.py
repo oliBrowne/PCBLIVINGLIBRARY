@@ -110,7 +110,8 @@ _USES = [(re.compile(library), _word(words)) for library, words in (
 _WITH_IT = re.compile(r"(?i)(?:[ -][\w-]+)?[ -](?:(?P<supply>supply|supplies|rails?|power|pwr)|enable|select|config\w*|boot|strap\w*|reset|auto-?reset|backpack|adapter|shield|flasher|blinker|dimmer|backlight|string|bypass|"
                       r"isolation|termination|node|storage|replacement|programming|control|use|usage)" + _NOUN)
 # what stands behind one of these is what the part works with, not what it is ('CAN transceiver for the RS485 board')
-_WORKS_WITH = re.compile(r"(?i)(?<![\w-])(?:for|(?<!usb )(?<!analog )(?<!digital )(?<!dc )to(?! ?[+-]?\d)|from|of|with|(?<!gate )and(?! gate| (?:power|voltage) monitor)|(?<!gate )or(?! gate)|at|(?:drive|feed|power)s|supplies|via|on|near|by)(?![\w-])[^,;]*"
+_WORKS_WITH = re.compile(r"(?i)(?<![\w-])(?:for|(?<!usb )(?<!analog )(?<!digital )(?<!dc )to(?! ?[+-]?\d)|from|of|with|(?<!gate )and(?! gate| (?:power|voltage) monitor)|(?<!gate )or(?! gate)|at|(?:drive|feed|power|enable|disable|control|protect|reset|wake)s|supplies|via|on|near|by|"
+                         r"follow(?:s|ing)|after|before|behind|turns(?= (?:on|off|the))|switches(?= (?:the|an?|(?:\w+ )?[a-z]{1,3}\d+)\b))(?![\w-])[^,;]*"
                          r"|\bw/[^,;]*|\([^()]*\)|\[[^]]*\]")
 _MAKER_DIODES = re.compile(r"(?i)^diodes(?= (?:inc|incorporated|zetex|\d?[a-z]+\d))")                       # 'Diodes 2N7002K-7': the maker
 _PLAIN = str.maketrans({**dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"), **dict.fromkeys("\u200b\ufeff\u2060\u00ad"), "_": " "})
@@ -218,6 +219,9 @@ def asks_more(line, facts):
 # a column that says what the part is, by its title; any other says what it is for as often ('Subsystem: GPS', 'Populate FPGA spin', 'Role')
 _WHAT_IT_IS = re.compile(r"(?<![a-z])(?:desc\w*|types?|categor\w*|class\w*|kinds?|famil(?:y|ies)|components?|parts?|devices?|details?|items?|products?|articles?|topolog(?:y|ies)|what it is|"
                          r"beschr\w*|bezeichn\w*|design\w+|descri\w+|opis|omschr\w*|beskr\w*|описание|наименование|тип|说明|描述|类型|名称|品名|规格)(?![a-z])")
+# .. but these sort the list, by kinds of part or by the blocks of the board ('Category: Sensors' on a pull-up; 1 real list of 11): there only what no block is called by tells
+_IT_SORTS, _NO_BLOCK = re.compile(r"(?<![a-z])(?:categor\w*|class\w*)(?![a-z])"), {"resistor", "capacitor", "inductor", "bead"}
+_ITS_TYPE = re.compile(r"(?i)(?<![a-z])(?:npn|pnp|[np][- ]?ch(?:an(?:nel)?)?|[np][- ]?mos(?:fets?)?|zeners?|schottky|resettable)(?![a-z])")
 
 
 def symbol_words(name, own=""):
@@ -270,9 +274,10 @@ def drawn_apart(name, built):
     return (a, b) if a and b and a != b and not like else None
 
 
-def what_cells(line):
+def what_cells(line, kinds=False):
     """The texts of a parts list's line that say what the part is: its Value, its description, the name of the symbol it was drawn with and the
-    columns titled so (Type, Category, Detail)."""
+    columns titled so (Type, Category, Detail), one that sorts the list (_IT_SORTS) for a passive's name or the type of a diode or transistor alone.
+    kinds: only the cells from which to take what kind of part it is, so not 'Category: NPN' (a base resistor's block)."""
     from .bom_triage import _ALTERNATE_HEADER, _camel_header, _fold, admin_header, line_cells
     cells = [str(line.get(k) or "") for k in ("value", "description")]
     for role, head, cell in line_cells(line):
@@ -280,7 +285,8 @@ def what_cells(line):
         if role == "symbol":
             cells.append(symbol_words(cell, line.get("mpn") or line.get("value")))
         elif role == "said" and _WHAT_IT_IS.search(title) and not _ALTERNATE_HEADER.search(title) and not admin_header(head):
-            cells.append(cell)
+            if not _IT_SORTS.search(title) or any(kind in _NO_BLOCK and says.search(plain(cell)) for kind, says, _ in KINDS) or not kinds and _ITS_TYPE.search(plain(cell)):
+                cells.append(cell)
     return [c for c in cells if c.strip()]
 
 
@@ -407,6 +413,13 @@ def not_a(symbol, text):
             left = says.sub(" ", left)
     left = _FILLER.sub(" ", _STATES.sub(" ", _BUS.sub(" ", left)))
     return "" if any(not re.fullmatch(r"[\W\d.%]+", w) and not _CASE.fullmatch(w) and not _FIGURE.fullmatch(w) for w in re.split(r"[\s,;/()]+", left) if w) else kind
+
+
+def circuit(text):
+    """Whether a text names the switching converter a coil, a diode or a capacitor is in: 'boost 5V', 'buck', 'SMPS 24 V 2 A'. A chip's text says more
+    ('buck converter', 'synchronous buck 3A')."""
+    words = [w for w in re.split(r"[\s,;/()-]+", re.sub(r"(?i)(?<=\d) (?=m?[va](?![a-z]))", "", before_use(text))) if w]
+    return any(re.fullmatch("(?i)smps|buck|boost", w) for w in words) and all(re.fullmatch("(?i)smps|buck|boost", w) or _FIGURE.fullmatch(w) for w in words)
 
 
 def names_only(text):

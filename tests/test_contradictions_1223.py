@@ -904,3 +904,66 @@ def test_a_description_of_another_part_holds_a_resistor(tmp_path):
     right = ("MOSFET gate pull-down", "LED current limit", "LDO enable", "comparator hysteresis, 10k")
     for (status, why), text in zip(_built(tmp_path / "right", *(row.format(text) for text in right)), right):
         assert status == "ready", (text, why)
+
+
+CLOCK = "Timer RTC ; Accurate I2C-Integrated RTC/TCXO/MEMS Resonator, SOIC-8 ; RTC TCXO Realtime Time Clock MEMS I2C ; DS3231MZ"
+FET = "Transistor FET ; 0.22A Id, 50V Vds, N-Channel MOSFET, SOT-23 ; N-Channel MOSFET ; BSS138"
+
+
+def test_a_category_is_the_block_of_the_board_as_often_as_the_part():
+    """'Category: Sensors' on the pull-up of a sensor held it (review of 2026-12-24), as did 'EEPROM' on the one of eleven real lists that sorts so. Only a
+    passive's name tells there, and the type of a transistor or diode (NPN, Zener), which no block is called by."""
+    from ecadlib import librarian as L, part_kinds as PK
+    line = lambda title, cell, **k: {"value": "4.7k", "mpn": "ERJ-6ENF4701V", "description": "RES 4.7K 1% 0805", "other_cells": f"{title}: {cell}", **k}
+    drawn = {"symbol": {"source": "kicad:Device:R"}}
+    for title in ("Category", "Component Category", "Kategorie", "Class"):
+        for cell in ("Sensors", "Sensor", "Regulators", "Display", "Relays", "Connectors", "LEDs", "Microcontroller", "Amplifiers", "Ethernet", "EEPROM", "Battery charger", "Crystal", "Motor driver", "MOSFETs"):
+            assert not L.called_clash(drawn, line(title, cell)), (title, cell)
+    for title, cell in (("Category", "Capacitors"), ("Category", "Ceramic Capacitors"), ("Class", "Inductor"), ("Type", "LDO regulator"), ("Component", "Sensor"), ("Part type", "MOSFET")):
+        assert "check which part" in str(L.called_clash(drawn, line(title, cell))), (title, cell)
+    chip = lambda title, cell: L.order_code_clash({"symbol": {"source": "kicad:Comparator:LM393"}, "order_code": {"symbol": "Comparator:LM393", "mpn": "LM393", "code": "", "facts": "Comparator ; Dual Comparators ; cmp ; LM393"}},
+                                                  line(title, cell, value="LM393", mpn="LM393", description="Dual comparator"), {})
+    assert not any(chip("Category", cell) for cell in ("Sensors", "Power supply", "Microcontroller", "Relays", "Motor control", "Battery charger", "LDO"))
+    assert all("part kind" in str(chip(*c)) for c in (("Category", "Resistors"), ("Type", "CAN transceiver"), ("Type", "Sensor")))
+    both = ["4.7k", "RES 4.7K 1% 0805"]
+    assert PK.what_cells(line("Category", "PNP transistors")) == [*both, "PNP transistors"] and PK.what_cells(line("Category", "PNP transistors"), kinds=True) == both
+    assert all(PK.what_cells(line("Category", cell)) == both for cell in ("ESD protection", "RGB LEDs", "Negative supply", "10A motor driver", "Inverter", "100V side", "Sensors"))
+
+
+@lite
+def test_a_line_sorted_by_blocks_is_released(tmp_path):
+    head = HEAD.replace("Remark", "Category")
+    rows = [(row, cell) for row in ("U1,1,LM393,SOIC-8_3.9x4.9mm_P1.27mm,Texas Instruments,LM393,Dual comparator,,{}", "R1,1,,R_0603_1608Metric,Yageo,RC0603FR-0710KL,RES 10K,,{}")
+            for cell in ("Sensors", "Regulators", "Relays", "Resistors", "Capacitors")]
+    for (status, why), (row, cell) in zip(_built(tmp_path, *(row.format(cell) for row, cell in rows), head=head), rows):
+        assert (status == "held") == (cell == "Capacitors" or cell == "Resistors" and row[0] == "U"), (row[:2], cell, why)
+
+
+def test_a_part_named_behind_a_verb_is_the_one_it_works_on():
+    """'turns off the backlight LDO' beside a BSS138, 'wakes the MCU each hour' beside a clock chip (stress test of 2026-12-24)."""
+    from ecadlib import order_codes as OC, part_kinds as PK
+    ams = AMS.replace("AMS1117-3.3", "AP2112K-3.3")
+    for facts, right, wrong in (
+            (FET, ("turns off the backlight LDO", "switches the PNP Q7", "enables the buck converter", "turns on relay K2", "protects the op amp", "sits before the LDO"),
+             ("LDO, turns off at 3 V", "PNP, switches the relay", "op amp after the DAC", "PNP switch", "Zener protects the MCU")),
+            (CLOCK, ("wakes the MCU each hour", "wakes up the microcontroller", "resets the MCU"), ("microcontroller, wakes each hour", "EEPROM behind the MCU")),
+            (ams, ("3.3 V, follows 5V buck", "post regulator after boost", "LDO behind the buck converter", "LDO following a DC-DC converter"), ("buck converter after the fuse", "op amp following the DAC", "boost, controls the LED"))):
+        for text in right:
+            assert not OC.other_kind(text, facts) and not PK.apart(text, facts), (text, OC.other_kind(text, facts), PK.apart(text, facts))
+        for text in wrong:
+            assert OC.other_kind(text, facts) or PK.apart(text, facts), text
+
+
+def test_a_converter_a_coil_is_in_and_what_an_led_shows():
+    """'boost 5V' on a coil names the circuit, 'boost converter 5V' a chip; 'GPS lock' and 'heartbeat MCU' are what an LED tells (stress test of 2026-12-24)."""
+    from ecadlib import librarian as L
+    asked = lambda symbol, text: L.called_clash({"symbol": {"source": f"kicad:Device:{symbol}"}}, {"value": "", "mpn": "SRN6045TA-100M", "description": text})
+    for symbol, right, wrong in (
+            ("L", ("boost 5V", "buck 3.3V 2A", "buck", "step-up 12V", "SMPS"), ("boost converter 5V", "buck regulator", "synchronous buck 3A", "step-down converter 3A", "LDO 3.3V", "buck-boost controller")),
+            ("D_Schottky", ("buck", "boost 12V"), ("boost converter IC", "buck regulator 3A", "synchronous step-down converter")),
+            ("LED", ("GPS lock", "heartbeat MCU", "MCU heartbeat", "MCU alive", "sensor active", "relay on", "GPS fix"), ("GPS module", "MCU", "GPS receiver, fast lock", "microcontroller 48 MHz", "relay 5V")),
+            ("R", ("EEPROM address A0 high", "EEPROM address A0", "MCU boot0", "MCU BOOT0 low"), ("EEPROM 256Kbit", "EEPROM with address pins", "MCU"))):
+        for text in right:
+            assert not asked(symbol, text), (symbol, text, asked(symbol, text))
+        for text in wrong:
+            assert "check which part" in str(asked(symbol, text)), (symbol, text)

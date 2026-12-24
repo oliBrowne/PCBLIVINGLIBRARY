@@ -863,7 +863,8 @@ class Guard:
                     for p in self._paths(t["item"]) | self._paths_of(t["head"]):
                         held_files.setdefault(p, name)
                     grew = True
-        if self.chosen_by and self.mode == "gate":     # a person's own choice (never of another part whose BOM line changed)
+        if (self.chosen_by or self.writer == "resolve") and self.mode == "gate":     # a person's own choice (never of another
+            # part whose BOM line changed), or an assistant's pick, which only waits: who approves it sees what is asked of it
             from . import release_check as RC
             picked = [t for name, t in todo.items() if t["dec"]["action"] == "hold"
                       and (name in self.built or not self.line_change(name))]
@@ -876,7 +877,7 @@ class Guard:
                     t["asked"] = {"looks": looks, "verify": list(t["item"].get("verify") or []), "rerun_clashes":
                                   list(RC.recorded_build(name, self.base).get("rerun_clashes") or [])}
             bad = self._holds(got)
-            for t in picked if self.policy["approvers"] <= 1 else ():
+            for t in picked if self.chosen_by and self.policy["approvers"] <= 1 else ():
                 if not bad:                    # the choice is the approval
                     t["approved"] = True
                 else:                          # like `part approve`: a version that fails the release check is not
@@ -1447,7 +1448,7 @@ class Guard:
         if prev and name not in self.built:                        # (an edit of the released files says nothing of it)
             edited = prev.get("edited") or edited
         if prev and digest in self.ledger.digests(prev) and (prev.get("edited") or "") == edited:
-            if self.chosen_by and prev.get("asked") != t.get("asked"):      # the same pick made again: what is asked now
+            if (self.chosen_by or self.writer == "resolve") and prev.get("asked") != t.get("asked"):     # the same pick again: what is asked now
                 prev["asked"] = t.get("asked")
                 self.ledger.save_proposal(prev)
             if t.get("refused"):
@@ -1535,8 +1536,8 @@ def review_digest(lg, part, group=None):
 
 
 def asked_of(prop):
-    """What the release check asks of a footprint a person picked for a released part and that waits as this change (the
-    BOM line contradicts it): approving the change answers it (change_cli._answer_looks). -> the texts"""
+    """What the release check asks of a footprint or symbol a person or an assistant picked for a released part and that waits as
+    this change (the BOM line contradicts it): approving the change answers it (change_cli._answer_looks). -> the texts"""
     return [str(m).removeprefix("verify: ") for m in (prop.get("asked") or {}).get("looks") or []]
 
 
