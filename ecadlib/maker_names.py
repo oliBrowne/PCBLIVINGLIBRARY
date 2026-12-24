@@ -126,8 +126,12 @@ def table_names(data, pins, types, part, package):
 
 
 _PLAIN = frozenset("""a an the is are as this pin pins signal input output inputs outputs i o io active low open drain collector logic
-    digital level ttl cmos compatible asserted enable chip select reset shutdown shut down interrupt alert fault flag error clear
-    write protect ready busy request schmitt trigger internal pullup pull up""".split())
+    digital level ttl cmos compatible schmitt trigger internal pullup pull up""".split())
+# words that are a function of their own: heard only of a pin with that name ("The fault output is active low" says nothing of EN)
+_FUNCTIONS = tuple((frozenset(names.split()), frozenset(words.split())) for names, words in (
+    ("EN ENABLE CE OE", "enable"), ("CS CE SS", "chip select"), ("OE", "output enable"), ("RST RESET MR CLR", "reset clear"), ("SHDN SD SHUTDOWN", "shutdown shut down"),
+    ("INT IRQ INTERRUPT", "interrupt request"), ("ALERT ALRT", "alert"), ("FAULT FLT FLAG FLG", "fault flag error"), ("WP", "write protect"),
+    ("RDY READY BUSY", "ready busy")))
 
 
 _DEVICE = re.compile(r"(?<![A-Za-z0-9])(?=[A-Z0-9]*\d{3})[A-Z]{1,6}\d[A-Z0-9]{2,}(?![a-z])")       # a part number of any device
@@ -139,13 +143,14 @@ def _low_in_words(num, name, say, texts, theirs):
     configured' say it of something else. (pin_sources.low_unmarked objects and hears more; here the words prove a bar only KiCad has.)"""
     from . import pin_sources as PS
     mine = {p for p, low in PS._name_parts(name) if low}
+    plain = _PLAIN.union(*(w for names, w in _FUNCTIONS if mine & names))
     others = {p for x in theirs.values() for p, _ in PS._name_parts(x)} - mine
 
     def says(part, named):
         words = re.findall(r"[^\W_]+(?:_[^\W_]+)*", re.sub(r"\bpull-(?=up)", "pull ", part))
         found = {PT.norm_name(w) for w in words}
         return bool(PS._SAID_LOW.search(part)) and (named or mine <= found) and not {PT.norm_name(w) for w in words if w.isupper() and len(w) > 1} & others \
-            and all(w.lower() in _PLAIN or PT.norm_name(w) in mine for w in words)
+            and "?" not in part and all(w.lower() in plain or PT.norm_name(w) in mine for w in words)
     if any(says(part, True) for part in re.split(r"(?<=[.;])\s+", str(say or ""))) and not _DEVICE.search(str(say)):
         return True
     for text in (texts.values() if isinstance(texts, dict) else texts or ()):
