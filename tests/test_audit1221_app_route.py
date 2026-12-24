@@ -339,8 +339,8 @@ def test_the_same_bom_line_without_a_key_keeps_the_released_part(tmp_path, monke
 
 @lite
 def test_an_edited_bom_line_that_could_not_be_built_again_is_held(tmp_path, monkeypatch):
-    for cell, new in (("footprint", "SOT-323"), ("mpn", "AO3400A"), ("value", "2N7002"), ("lcsc", "C15127"),
-                      ("datasheet", "https://x.example/b.pdf")):
+    for cell, new in (("footprint", "SOT-323"), ("mpn", "AO3400A"), ("value", "2N7002"),
+                      ("datasheet", "https://x.example/b.pdf")):      # (the LCSC cell: test_followup_1223)
         lib = _demo(tmp_path)
         for tried in ("needs datasheet reader (no API key): ds.pdf (link)", "cross-check (auto): disagreed: package type"):
             _, items = RB._run(lib, _lose_symbol(dict(LINE, **{cell: new}), tried))

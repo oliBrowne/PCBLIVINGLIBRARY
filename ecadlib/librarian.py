@@ -1318,8 +1318,8 @@ def passive_kind(item, ln=None, search=""):
         or not ceramic and SP.says_polarized(desc, value, *cells) or SP.says_polarized(SP.cap_words(search))
         or (mpn and SP.POLAR_CAP.match(SP._norm(mpn))) or (code and code["kind"] == "CP"))
     if ln is not None:                       # decided from the BOM line; a caller with no line keeps what it decided
-        hold = None if mpn or polar else SP.generic_passive_hold(cat, value, desc, own, by_role)   # (round 3: each
-        #                                      cell is read by what its column is: stdparts.cell_hold)
+        hold = None if mpn or polar else SP.generic_passive_hold(cat, value, desc, own, by_role) or (   # (round 3: each
+            cat in ("Resistors", "Capacitors") and MD.two_ratings(ln, cat[0]) or None)      # cell is read by what its column is: stdparts.cell_hold)
         said = next((t for t in (value, desc, *cells) if SP.says_polarized(t)), "") if polar and not mpn else ""
         if said:                             # 'C1, 10uF tantalum, 1206': the word that makes it a polarized part
             hold = (f"the BOM line says {SP.polar_word(said)!r} ({said.strip()[:60]!r}): a "
@@ -1330,7 +1330,8 @@ def passive_kind(item, ln=None, search=""):
             item.pop("generic_hold", None)
     if item.get("generic_hold") and not mpn and not polar:
         return None
-    if cat in ("Resistors", "Capacitors", "Inductors", "Diodes") and SP.multi_terminal(desc, value, *counted, search):
+    if cat in ("Resistors", "Capacitors", "Inductors", "Diodes") and SP.multi_terminal(
+            desc, value, *counted, search, plain=cat == "Resistors" and not mpn):
         return None                          # (search too: 'CMC 370MA 2LN' on a line that says only its part number is a
         #                                      common-mode choke, never KiCad's two-pin inductor on a four-pad land)
     if cat in ("Thermistors", "Varistors"):  # altium_export.sensor_folder filed it: NTC / PTC / VAR, TH (type unsaid)
@@ -9771,14 +9772,15 @@ def built_from(st):
                                                  *((k, line.get(k)) for k in ("description", "manufacturer") if line)]}
 
 
-BUILD_REV = 10             # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
+BUILD_REV = 11             # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
 #                            4: EasyEDA asked last, so a part held on EasyEDA is built again from the other sources;
 #                            5: EasyEDA's land refused for a lead a held read lists, and asked after a batch read;
 #                            6: a choke or array has its own symbol file, not the one plain parts share;
 #                            7: a held part's saved state gets the datasheet read's summary for its Description;
 #                            8: curved, cut and slanted KiCad pads, copper round unplated holes and paste on plated ones, for Altium;
 #                            9: a maker's ordering letters after KiCad's name read from its list, so such a part is no longer held;
-#                            10: a ceramic's or a coil's own number decides its symbol, not a word on the line)
+#                            10: a ceramic's or a coil's own number decides its symbol, not a word on the line;
+#                            11: a passive's ratings from columns of their own in its Description, parts held for no reason freed)
 
 
 def _built_now(st, rules):
@@ -10046,8 +10048,37 @@ def passive_description(item, st, ln):
     value = RU.fmt_number(v, cat, "si_unit") + ("Ω" if cat == "Resistors" else "")
     if two_readings(raw):                                           # '4,700 pF' is held, 4.7 pF or 4.7 nF: as the BOM has it
         value = re.match(r"[\d,\s]+\w*", raw).group(0)
-    return " ".join(x for x in (f["cat3"], value, f["tolerance"], f["voltage"], f["dielectric"],
-                                f["power"], pkg) if x)
+    beside = _ratings_beside(item, ln, cat)
+    return " ".join(x for x in (f["cat3"], value, *(f[k] or beside.get(k) for k in ("tolerance", "voltage", "dielectric", "power")), pkg) if x)
+
+
+def _ratings_beside(item, ln, cat):
+    """The ratings a part without a number gets in columns of their own, on any of its lines (mpn_decode.ratings_beside); {} for one with a
+    number, which says what it is. Two lines that say two are held (altium_export.to_rows)."""
+    from . import mpn_decode as MD, release_check as RC
+    kind, out = {"Resistors": "R", "Capacitors": "C", "Inductors": "L"}.get(cat), {}
+    if kind and not RC._filled(_par(item).get("Manufacturer Part Number")):
+        for line in (ln, *(x for x, _ in ln.get("other_lines") or ())):
+            for k, v in MD.ratings_beside(line, kind).items():
+                out[k] = out.get(k) or v
+    return out
+
+
+def _with_ratings(item, ln):
+    """The BOM's own words for a resistor, capacitor or inductor without a part number ('Ceramic capacitor'), and behind them the ratings that
+    only a column of their own says ('Ceramic capacitor 10% 16V X7R'). A voltage in the words may be the circuit's ('3.3V rail')."""
+    from . import mpn_decode as MD
+    from .change_diff import electrical_facts
+    cat, desc = str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1], str(item.get("description") or "").strip()
+    beside = {k: v for k, v in _ratings_beside(item, ln, cat).items() if v}
+    if not beside:
+        return desc
+    kind = {"Resistors": "R", "Inductors": "L"}.get(cat, "C")
+    value, words = (MD.ratings_in(t, "", kind) for t in (ln.get("value"), desc))
+    volts = {v for v, unit in electrical_facts(desc) if unit == "V"}
+    new = [v for k, v in beside.items() for short in [{"tolerance": "tol", "voltage": "volts", "dielectric": "diel", "power": "watts"}[k]]
+           if value.get(short) is None and (MD.ratings_in(v, "", kind)[short] not in volts if short == "volts" else words.get(short) is None)]
+    return " ".join([desc, *new])
 
 
 def _land_source(fp):
@@ -10305,7 +10336,9 @@ def apply_state(item, st, ln):
         _set_par(item, "Library Credit", "; ".join(v for v, _ in credits)); fields["Library Credit"] = "; ".join(w for _, w in credits)
     if not str(item.get("description") or "").strip() and "description" in st.get("found", {}):
         item["description"], fields["Description"] = st["found"]["description"]
-    if not str(item.get("description") or "").strip():          # no source gave one: a passive's own BOM line, else
+    if str(item.get("description") or "").strip():
+        item["description"] = _with_ratings(item, ln)
+    else:                                                       # no source gave one: a passive's own BOM line, else
         desc = passive_description(item, st, ln)                # empty (held: a person types it); never made up
         if desc:
             item["description"], fields["Description"] = desc, "the BOM line's value and package"
@@ -10692,7 +10725,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         # decisions people recorded while this run looked parts up (the web UI,
         old = _fresh_decisions(old, plan_f)    # `ecadlib approve`) are kept, not overwritten with the run's old copy
         for it in items:
-            apply_state(it, state[it["name"]], _line_for(it, *own_lines[it["name"]])[0])
+            apply_state(it, state[it["name"]], dict(_line_for(it, *own_lines[it["name"]])[0], other_lines=asked[it["name"]][0].get("other_lines")))
             for k in DECISIONS:                                  # decisions people made survive re-runs
                 if old.get(it["name"], {}).get(k):
                     it[k] = old[it["name"]][k]
