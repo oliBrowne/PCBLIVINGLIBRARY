@@ -1929,6 +1929,8 @@ def _package_spans(text):
 # part's package, recognised or not ('ZQX package (XYZ3904)', 'MMXYZ3904 (ZQX)'), may print another variant's order.
 _PART_NO = re.compile(r"(?<![A-Za-z0-9])\d{0,2}[A-Z]{1,6}\d{2,}[A-Z0-9]*(?=x*(?![A-Za-z0-9]))")
 _NOT_PART = re.compile(r"^(?:Q[12]0[01]|UL94\w*|(?:ISO|IEC|EN|MIL|JESD|JEP|EIA|IPC|DIN|STD|MSL)\d+\w*)$")   # AEC-Q101, UL94V-0
+# the sheet's own number, said to be one ('Document number: DS31830 Rev. 11 - 2'), is no part's
+_DOC_NO = re.compile(r"(?i)\bdocument\s+(?:number|no\.?)\s*:?\s*$")
 TITLE = 4                 # the printed lines at the top of a page that are its title
 # Words that stand beside a package's name and are none themselves. A word not here, in a package claim, is taken
 # for a package name: 'leaded', 'radial', 'Flat', 'ZQX'.
@@ -1946,7 +1948,8 @@ def _part_numbers(text):
     inside = [(a, b) for a, b, _, _ in _package_spans(text)]
     return [(m.start(), m.end(), m.group()) for m in _PART_NO.finditer(text)
             if not _NOT_PART.match(m.group()) and not package_words(m.group())
-            and not any(a <= m.start() < b for a, b in inside)]
+            and not any(a <= m.start() < b for a, b in inside)
+            and not _DOC_NO.search(text[:m.start()])]
 
 
 def _listed(line):

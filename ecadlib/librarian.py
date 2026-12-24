@@ -5397,7 +5397,7 @@ class Run:
     def pinout_agrees(self, st, item, ln, row, mpn, text, name):
         """A family-table pinout (SOT-23 regulators, transistors: makers differ) confirmed by this MPN's datasheet: its
         named pins all agree, in one column of one table, with the PDF's text layer (ecadlib.pin_text) -> True."""
-        from . import pin_sources as PS
+        from . import pin_drawing as PD, pin_sources as PS, stdparts as SP
         try:
             sym = K.convert_symbol([K._find_symbol(sexpr.parse(text), name)], name, None, (), None, [])
             pins = [(pr[1].get("num"), pr[1].get("name")) for pr in sym["prims"] if pr[0] == "pin"]
@@ -5407,6 +5407,18 @@ class Run:
         case = search_case(row)
         packages = package_texts((st.get("footprint") or {}).get("source"), case, row.get("src_package_device") if case else "")
         v = few_named(PS.check_library(data, pins, part=mpn, package=packages), pins)
+        if data and v["status"] == "unchecked" and not v.get("doubt") and norm_mpn(row.get("src_mpn") or "") == norm_mpn(mpn or "") \
+                and not row.get("src_several"):     # no pin table: the letters on the outline, where the text places them
+            what = SP.transistor_type(row.get("src_description"))
+            land = str((st.get("footprint") or {}).get("source") or "").split(":")[-1]
+            try:
+                got = self.letters_drawn(data, what, mpn, land, []) if what else None
+            except Exception:                         # noqa: BLE001 -- a check that breaks confirms nothing
+                got = None
+            if got and [(str(n), PD.role(x)) for n, x in sorted(pins, key=lambda p: str(p[0]))] == list(zip("123", got[0])):
+                st["tried"].append(f"standard: pinout {name} for {mpn} confirmed: pins 1, 2, 3 are {', '.join(got[0])}: "
+                                   f"{got[2]} on page {got[1]} of {link}, which is this package's usual order")
+                return True
         if v["status"] != "agreed":
             if data:                             # (no PDF: nothing was compared, nothing to say)
                 st["tried"].append(f"standard: pinout {name} for {mpn}: its PDF pin table did not confirm it "
@@ -5543,8 +5555,13 @@ class Run:
         try:
             orders = PT.pin_orders_pdf(data, "GSD" if what.endswith("MOS") else "BEC", part=mpn,
                                        package=(land,) if land else (), doubts=doubts)
+            drawn = None if orders or doubts else self.letters_drawn(data, what, mpn, land, doubts)
         except Exception:
             return None
+        if drawn:
+            st["tried"].append(f"standard: {mpn} ({what}): pins 1, 2, 3 are {', '.join(drawn[0])}: {drawn[2]} on page "
+                               f"{drawn[1]} of {link}, which is this package's usual order")
+            return drawn[0]
         if len(orders) != 1:
             st["tried"].append(f"standard: {mpn} ({what}): its datasheet's text does not settle the pin order "
                                f"({doubts[0] if doubts else ' and '.join(orders) + ' both agree' if orders else 'no pin table or drawing read'})")
@@ -5552,6 +5569,25 @@ class Run:
         st["tried"].append(f"standard: {mpn} ({what}): pins 1, 2, 3 are {', '.join(orders[0])} in {link}, and in no "
                            "other order")
         return orders[0]
+
+    @staticmethod
+    def letters_drawn(data, what, mpn, land, doubts):
+        """The order a three-lead outline drawn with letters only gives (pin_drawing.letters_order), when the sheet and
+        that page are this part's and its package's alone (pin_text.package_doubt; else the reason in doubts) and no
+        sentence gives a pin another name -> (order, page, how) or None."""
+        from . import pin_drawing as PD, pin_text as PT
+        if not PD.THREE_LEAD.search(str(land or "")):
+            return None
+        texts = PT.page_texts(data)
+        got = PD.letters_order(data, "GSD" if what.endswith("MOS") else "BEC")
+        if not got:
+            return None
+        why = PT.package_doubt(texts, got[1], (land,), 3, part=mpn) or \
+            PD.said_otherwise([texts[k] for k in sorted(texts)], mpn, dict(zip("123", got[0])))
+        if why:
+            doubts.append(f"its outline drawing gives {', '.join(got[0])}, but {why}")
+            return None
+        return got
 
     def so8_order(self, st, item, ln, row, mpn, what):
         """A single MOSFET's SO-8 pin order ('SSSGDDDD') when this MPN's own datasheet agrees with it and with none of

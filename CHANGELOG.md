@@ -1089,6 +1089,10 @@ a minor release may change command-line options and file formats.
   when its pins are only called 1 and 2.
 - Sheets that also sell a reversed-polarity version, and lands drawn from the solder side, prove no pad order. A fixed-voltage
   regulator never takes the adjustable version's pin drawing.
+- A transistor drawn with G, S and D (or B, E and C) on a SOT-23 outline and no pin numbers takes that order when the
+  letters' places in the PDF's text give the package's usual one and `Top View`, never `Bottom View`, is printed by that
+  drawing (DMG3415U, DMP2035U, DMG2305UX). Letters that are only part of a picture still hold the part, whatever two reads
+  say. A sheet's own document number is no longer taken for another part's number.
 
 ## [0.4.2] - 2026-12-21
 

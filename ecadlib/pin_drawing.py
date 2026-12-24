@@ -1034,6 +1034,74 @@ def outline(packages):
     return "three" if THREE_LEAD.search(t) else "front" if FRONT_ROW.search(t) else ""
 
 
+# ---------------------------------------------------------------- letters on a three-lead outline, from the text layer
+def _triangles(words, names):
+    """The three single letters `names` drawn as a three-lead outline's: two on one line across or down the page, the
+    third at the same distance from both, off to one side -> [(letters counter-clockwise from the lead after the lone
+    one, (left, bottom, right, top) of the three)]. A circuit symbol's letters (gate beside, drain over source) are not."""
+    at = {n: [w for w in words if w[0] == n] for n in names}
+    out = []
+    for lone in names:
+        a, b = [n for n in names if n != lone]
+        for p in at[a]:
+            for q in at[b]:
+                for z in at[lone]:
+                    if max(w[5] for w in (p, q, z)) > 1.5 * min(w[5] for w in (p, q, z)):
+                        continue                       # letters of one drawing are of one size
+                    dx, dy, mx, my = q[1] - p[1], q[2] - p[2], (p[1] + q[1]) / 2, (p[2] + q[2]) / 2
+                    row, far = max(abs(dx), abs(dy)), (z[1] - mx, z[2] - my)
+                    if not 15 <= row <= 120 or min(abs(dx), abs(dy)) > 0.08 * row:
+                        continue
+                    along, off = (far[0], far[1]) if abs(dx) > abs(dy) else (far[1], far[0])
+                    if abs(along) > 0.08 * row or not 0.4 * row <= abs(off) <= 1.8 * row:
+                        continue
+                    ccw = dx * far[1] - dy * far[0] > 0    # the lone lead is to the left of the way from p to q
+                    xs, ys = [w[1] for w in (p, q, z)], [w[2] for w in (p, q, z)]
+                    out.append(((a + b if ccw else b + a) + lone, (min(xs), min(ys), max(xs), max(ys))))
+    return out
+
+
+def letters_order(data, names):
+    """The order of a plain transistor's three terminals on pins 1, 2, 3 ('GSD', 'BEC') that a SOT-23 class outline drawn
+    with letters and no numbers gives, read from the PDF's text layer with no model -> (order, page, how) or None.
+
+    By the package's standard the lone lead is 3, and seen from above the other two follow it counter-clockwise. The
+    letters' own places on the page give the order; what a drawing with no numbers leaves open is only the view it is
+    drawn from. Taken when all of these agree:
+      - every such outline of the first two pages gives one and the same order (the letters of a circuit symbol, whose
+        gate or base stands alone, are no outline unless a view is printed by them);
+      - the order is the one KiCad's generic symbol of the kind draws (STANDARD: MOSFET G S D, transistor B E C). A view
+        taken wrongly turns two pins round and gives S G D or E B C, so a mirrored drawing never fits it;
+      - 'Top View' is printed under (or over) the very drawing, and 'Bottom View' nowhere on its page;
+      - a person sees these letters on the page (pin_sources.scanned: no OCR text under a scan).
+    onsemi's sheets, which print no view, are case_style's. A sheet whose letters are part of a picture gives nothing here,
+    whatever a reader says it saw (DMG6968U).
+    What it cannot see: a part with its two pins the other way round whose sheet calls a drawing from below a top view."""
+    want = next((p for (k, o), ps in STANDARD.items() for p in ps if o == "three" and sorted(p.values()) == sorted(names)), None)
+    if not want or not data:
+        return None
+    want = "".join(want[n] for n in "123")
+    from .pin_sources import scanned
+    from .pin_text import page_texts
+    texts, found, views = page_texts(data), [], {}
+    for page in (1, 2):
+        words = page_words(data, page)
+        views[page] = [(a[0].lower(), (a[3] + b[4]) / 2, a[2]) for a in words for b in words
+                       if a[0].lower() in ("top", "bottom") and b[0].lower() == "view" and abs(a[2] - b[2]) < 3 and 0 < b[3] - a[4] < 8]
+        found += [(order, page, box) for order, box in _triangles(words, tuple(names))]
+    under = lambda page, box: [v for v, x, y in views[page] if box[0] - 10 <= x <= box[2] + 10
+                               and (0 < box[1] - y < 40 or 0 < y - box[3] < 40)]
+    # (a circuit symbol's gate or base stands alone beside its other two letters: no outline, unless a view is printed by it)
+    found = [f for f in found if f[0][2] == want[2] or under(*f[1:])]
+    if {o for o, *_ in found} != {want}:
+        return None
+    for order, page, box in found:
+        if not any(v == "bottom" for v, *_ in views[page]) and "top" in under(page, box) and \
+                not re.search(r"(?i)\bbottom\s*(?:side\s*)?view\b", str(texts.get(page) or "")) and not scanned(data, [page], list(names)):
+            return order, page, "the outline's letters under 'Top View'"
+    return None
+
+
 QUIET_WORDS = re.compile(r"GND|GROUND|\bCASE\b|\bCOVER\b|\bLID\b|\bN\.?C\b|NOT\s*CONNECTED|NO\s*CONNECT|"
                          r"NO\s*INTERNAL\s*CONNECTION|FLOATING|\bVSS\b|\bSHIELD", re.I)
 XTAL_WORDS = re.compile(r"CRYSTAL|XTAL|\bHOT\b|\bOSC|\bX\s*(IN|OUT|\d)\b|RESONATOR|ELECTRODE", re.I)
