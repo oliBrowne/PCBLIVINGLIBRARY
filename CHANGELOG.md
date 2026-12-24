@@ -1080,6 +1080,8 @@ a minor release may change command-line options and file formats.
   not twice.
 - Two pads that a datasheet read gives with their round cut-out (Würth WE-TPC coils) now agree with a second read, which can
   only give the rectangles round them, when the datasheet's own drawing shows that cut and prints its radius.
+- A body outline that a read draws a quarter turned on its own pads is held, where its leads' span or pads on four sides show
+  it. Two reads that take the body's sizes by letter (D, E) agreed on it before.
 - A bar over one function of a pin's name (DS3231's INT/SQW) is read when the datasheet prints it with a font of its own.
 - KiCad's active-low bars always stay; a symbol that differs from the datasheet only by such a bar is confirmed
   only when the sheet's own words call that pin active low.

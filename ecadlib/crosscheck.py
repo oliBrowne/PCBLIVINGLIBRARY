@@ -160,6 +160,27 @@ def critical(spec, round_cut=False):
     return out
 
 
+def drawn_across(first, second):
+    """Does the body the read draws on its own pads lie a quarter turned there, though the second read gives the same pads the
+    same way up and the same two sizes in the same order? Two reads that take D and E by letter agree on the order, which
+    says nothing of the drawing's x and y. True only where something shows it:
+    - pads on all four sides that end at the edges of the body turned (LAND_PAST) and not at those of the body as read;
+    - the second read called it a part with leads and gave the span over their tips: the body's width (E1) is then the size
+      along that span, its length (D) the one along the rows, and its pads reach over the span along one axis only."""
+    body, pads, theirs = first.get("body_drawn"), first.get("pad_layout"), second.get("pad_layout")
+    if not body or not pads or not theirs or abs(body[0] - body[1]) <= 0.2:
+        return False
+    ends = lambda ps: [max(p[i] + p[i + 2] / 2 for p in ps) - min(p[i] - p[i + 2] / 2 for p in ps) for i in (1, 2)]
+    size, span = [second.get(k) for k in ("body_length", "body_width")], second.get("lead_span")
+    if second.get("package_type") == "gullwing" and span and None not in size and abs(size[0][0] - size[1][0]) > 0.2:
+        over = [e >= span[0] - 0.1 for e in ends(theirs)]
+        return over[0] != over[1] and size[1][0] <= span[0] + 0.1 and \
+            ((size[1][0] > size[0][0]) == over[0]) != (body[0] > body[1])        # (over[0]: the leads point along x)
+    got, tall = ends(pads), [p[4] > p[3] for p in pads]
+    fits = lambda dims: all(d - 0.1 <= g <= d + LAND_PAST for g, d in zip(got, dims))
+    return any(tall) and not all(tall) and fits(body[1::-1]) and not fits(body[:2])
+
+
 def other_way_unbuildable(spec):
     """True for a two-row no-lead package (qfn, rows on two sides only, an exposed pad, no pad table, no land of its
     own) that builds as read and whose exposed pad, turned a quarter with the body (rows kept), would leave the rows no
@@ -1518,6 +1539,9 @@ def compare(first, second, kind="read", tab_left_out=False):
                 rec["land_open"] = "the corners cut off its pads; the second read's copy has others"
             else:
                 put("pads", *alike)
+                if alike[0] and not turned and drawn_across(first, second):
+                    put("body_axes", False, "%.2f x %.2f mm (across x down)" % first["body_drawn"][:2],
+                        "the pads show it lies the other way round")
         elif second.get("blank_pads") and not first.get("pad_cuts"):
             ok, a, b, how = pads_by_place(first["pad_layout"], second["blank_pads"], quarter_turns(first, second, turned),
                                           numbers_free(first, second))
