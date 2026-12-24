@@ -72,7 +72,7 @@ from us.
 | Item | Issue | Label |
 |---|---|---|
 | P11. Sign the Windows installer (**on hold** until the maintainer picks it up again) | [#48](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/48) | feature |
-| P12. Show the cost before every AI step in Altium, KiCad and the web UI (shipped in v0.4.0; not yet tried in Altium or KiCad) | [#49](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/49) | feature |
+| P12. Show the cost before every AI step in Altium, KiCad and the web UI (shipped in v0.4.0, still without the web searches for missing datasheets; not yet tried in Altium or KiCad) | [#49](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/49) | feature |
 | P13. Decide on the experimental Fusion / EAGLE and EasyEDA Pro exports: **removed** (2026-10-18) | [#50](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/50) | docs |
 | P14. One-page guide from installer to a BOM in Altium 365 (shipped in v0.4.0: docs/START_HERE.md) | [#51](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/51) | docs |
 

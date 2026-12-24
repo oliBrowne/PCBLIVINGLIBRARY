@@ -54,13 +54,13 @@ NOT_ASKED = {
 # Every module that builds a request to an AI model -> words that both privacy texts must have for what it sends
 # (2026-12-24: the house style guide sent parts of the user's own library, and neither text said so).
 AI_REQUESTS = {
-    "ecadlib/datasheet.py": r"[Dd]atasheet pages",
+    "ecadlib/datasheet.py": r"[Dd]atasheet pages.*link of a datasheet that (ecadlib|the Software) cannot download itself goes to Claude",
     "ecadlib/crosscheck.py": r"[Dd]atasheet pages",                       # the second read of the same pages
     "ecadlib/llm/rails.py": r"[Dd]atasheet pages",                        # the same read in small steps
     "ecadlib/drawing_read.py": r"maker's drawings",
     "ecadlib/pin_drawing.py": r"\bpins\b.{0,60}maker's drawings|up to 3 pages for the pins",
     "ecadlib/visual_check.py": r"for the visual check",
-    "ecadlib/ds_search.py": r"Claude's web search",
+    "ecadlib/ds_search.py": r"Claude's web search \(.*price .{0,120}leaves them out",       # ai_cost.quote does not count it
     "ecadlib/house_style.py": r"name, description, parameters and footprint name of up to 8",
 }
 NO_AI_REQUEST = {

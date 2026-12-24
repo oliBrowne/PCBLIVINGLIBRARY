@@ -305,7 +305,7 @@ would otherwise have no datasheet is searched for.
 
 **It is billed to your own API key: about $0.03 a part** (Haiku 5.5, measured 2026-10-22: $1.04 for 41 parts). It
 counts toward `max_cost_usd`, each search is a line in `cost.jsonl`, and the part's review says its datasheet was
-found by a search. To turn it off, set `web_search = false`; for one run, set `ECADLIB_NO_WEB_SEARCH=1`.
+found by a search. The price shown before a paid step leaves out these searches and the reads of what they find. To turn it off, set `web_search = false`; for one run, set `ECADLIB_NO_WEB_SEARCH=1`.
 
 ```toml
 [datasheet]
@@ -316,7 +316,7 @@ web_search_package = false # the second search below, for a package drawing the 
 web_search_pinout = true   # the third, for a BGA part's pin-out file when its product page links none: on
 ```
 
-- One short request per part names the MPN, the BOM's maker and the package, and asks for direct PDF links: the
+- One short request per part names the MPN (for a line without one, its Value), the BOM's maker and the package, and asks for direct PDF links: the
   maker's own first, then a major distributor's copy. Each link is only a candidate: it is downloaded the usual way
   and kept only if it is a PDF that names the part.
 - The cost (tokens plus $10 per 1,000 searches; about $0.03 to $0.36 a part on Opus 5.5 in the 2026-10-21 test, mostly
@@ -325,8 +325,8 @@ web_search_pinout = true   # the third, for a BGA part's pin-out file when its p
 - A link found is kept in `<out>/datasheet/web_search.json`, so the part is not searched again. A search that ran and
   found no PDF of the part is kept there too, for 30 days, so a part with no datasheet anywhere is not paid for on
   every run (delete its entry to search sooner). A search that failed (the API was down) is tried again next run.
-- The search needs a Claude model and key: with another provider it fails with a note and the part goes on as
-  before. `--offline` never searches.
+- ecadlib searches only when Claude through Anthropic is the model you picked: with another provider, a local model or
+  Bedrock no search is made and the part goes on as before. `--offline` never searches.
 - The links are downloaded in this order: the maker's own site (a label of the host starts with the maker's name),
   then a major distributor's copy (Mouser, DigiKey, Arrow, Farnell, LCSC, ...), then any other site. A mirror's copy
   can be an old revision, so it is used only when no better copy gives the part's PDF.

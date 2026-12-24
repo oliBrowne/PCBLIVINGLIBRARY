@@ -197,7 +197,7 @@
     </div>
     <ol class="wk-steps" data-scene="altium" aria-label="In Altium Designer">
       <li><h3>Check the project's BOM</h3><p>ecadlib › Check this project BOM reads the open project and finds what your library is missing.</p></li>
-      <li><h3>See the price, then say yes</h3><p>Free sources go first. When only the datasheet is left, you see the model and the price, and nothing is sent until you click.</p></li>
+      <li><h3>See the price, then say yes</h3><p>Free sources go first. When only the datasheet is left, you see the model and the price, and nothing is sent until you click. Finding and reading missing datasheets comes on top, within the maximum you agreed to.</p></li>
       <li><h3>Drawn, then held for you</h3><p>ecadlib draws the part from the datasheet and checks it. A part drawn wholly by AI usually waits: compare it with the drawing, then release it with your reason.</p></li>
       <li><h3>Place it like any part</h3><p>TLC5951DAP is in Components with its symbol and footprint. Its pins land on your wires, and Update PCB brings the footprint.</p></li>
     </ol>
@@ -225,7 +225,7 @@
           <div class="big"><dt>A 500-part library, from scratch</dt><dd>≈ $36</dd></div>
           <div><dt>Keeping it up to date</dt><dd>≈ $0</dd></div>
         </dl>
-        <p class="billfoot mono">With Claude Sonnet 5.6, the default. The read was measured in December 2026; checking the pads against the maker's drawing, about $0.04 a part, is an estimate. The BOM and the library assume that one part in five needs its datasheet read and two in five have a KiCad or standard footprint to check. Leave that check out, or use no key, and those parts are free. <code>ecadlib datasheet estimate my_bom.csv</code> shows the cost first, and <code>max_cost_usd</code> caps it. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/costs.md">Every model, side by side</a>: that table counts a single AI answer for each part it reads and no check of the pads, so its figures are lower.</p>
+        <p class="billfoot mono">With Claude Sonnet 5.6, the default. The read was measured in December 2026; checking the pads against the maker's drawing, about $0.04 a part, is an estimate. The BOM and the library assume that one part in five needs its datasheet read and two in five have a KiCad or standard footprint to check. Leave that check out, or use no key, and those parts are free. Web searches for missing datasheets, about $0.02 to $0.04 each, come on top. <code>ecadlib datasheet estimate my_bom.csv</code> shows the cost first, without those searches, and <code>max_cost_usd</code> caps all of it. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/costs.md">Every model, side by side</a>: that table counts a single AI answer for each part it reads and no check of the pads, so its figures are lower.</p>
       </div>
     </div>
     <div class="reveal">

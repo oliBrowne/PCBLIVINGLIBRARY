@@ -22,8 +22,10 @@ ecadlib librarian BOM.xlsx --refresh
 
 On ecadlib's page that is **Redo all**. If you gave a folder with `-o` before, give the same one. ecadlib then builds every part again,
 holds what it doubts and says why. What it holds can still be right, and the old version stays in your library until you decide. With an
-AI key this costs money again: about 4 cents for a part from a library, about 27 cents for one built from its datasheet. The page asks
-first, the command line shows the price and goes on.
+AI key this costs money again: about 4 cents for a part from a library, about 27 cents for one built from its datasheet. The page shows
+the price and asks first. With Claude, that price leaves out web searches for missing datasheets (about 2 to 4 cents each) and the reads of
+what they find, but all of it stays within the maximum you agree to. The command line does not ask; it stops at $10 a run unless you set
+another limit (`max_cost_usd` under `[datasheet]`).
 
 To ask only about the parts below, write their names behind it, as they stand in your list:
 
@@ -114,6 +116,12 @@ run holds them too: write `100R` or `0.1R` in your list.
 
 Update with `pip install -U ecadlib`, or on Windows with the installer from the release page.
 
+- **If you used 0.4.1 with a model on your own computer, look at your Anthropic account.** When a Claude key was stored as well, or
+  `ANTHROPIC_API_KEY` was set on that computer, ecadlib also searched the web with Claude, although the price said $0: once for each part
+  without a datasheet, about 2 to 4 cents each, with that part's number. On the ecadlib page and in Altium and KiCad nothing limited this;
+  the command line stopped at $10 a run. `datasheet/cost.jsonl` in the library's folder lists every search with its cost. With OpenAI, Gemini
+  or another provider it searched too, within the amount you had agreed to. 0.4.0 did all this only with `web_search = true`. Now ecadlib
+  searches only when Claude is the model you picked, and a price of $0 means that nothing is spent.
 - **More parts can wait for you.** A package that only your list names waits until a part search or the part number
   confirms it: a free DigiKey or Mouser key does that. Lines that contradict their part number wait as well, and so do
   resistors written `R100` without a part number and chips whose KiCad symbol contradicts itself about the package.
@@ -457,10 +465,13 @@ the part below it, this one is right.
   person; that holds for parts drawn wholly by AI, and it now says how many went out without one. Beside the 998-line
   replay stands what 1,434 real lists gave that ecadlib was not tuned on: 33% ready. The privacy texts say what is sent to
   compare a finished part's pads and pins with the maker's drawings, also for parts from KiCad's library, and that the Edge or Chrome
-  on your computer was only driven up to version 0.4.1. They no longer name SnapMagic and SamacSys, which never got anything. Two things
-  they had left out are there now. When you let AI write your house style guide (`--ai`, or its box on the ecadlib page), names,
-  descriptions and parameters of parts from your own library are sent to it. And for a line without a part number, the part searches
-  get the name in its Value or library reference. A new test asks for words in both texts for every request to an AI model.
+  on your computer was only driven up to version 0.4.1. They no longer name SnapMagic and SamacSys, which never got anything.
+- **The privacy texts say what they had left out.** When you let AI write your house style guide (`--ai`, or its box on the ecadlib
+  page), names, descriptions and parameters of parts from your own library are sent to it. For a line without a part number, the part
+  searches and the AI get the name in its Value, the part searches also the one in its library reference. The link of a datasheet that ecadlib cannot
+  download goes to Claude, which tries to fetch it; up to 0.4.1 also a link to your own network, or one with a key or a signature in
+  it. And the price shown before a paid step leaves out Claude's web searches for missing datasheets and the reads of what they find;
+  the pages on cost say so too. A new test asks for words in both texts for every request to an AI model.
 - **The advice on a held part works, and is the same everywhere.** The page, the release check, `ecadlib review`, your
   assistant and the Altium and KiCad windows now give one cause and one next step for a hold, in the same words. A
   column of values read as part numbers, an order number, a cell that holds the whole line and a package KiCad has under

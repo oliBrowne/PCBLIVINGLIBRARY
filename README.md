@@ -241,7 +241,7 @@ the official KiCad libraries, ecadlib's standard packages, the datasheet reader 
 writes the Altium files, a `plan.json` and a review, then runs the release check.
 
 ```
-ecadlib datasheet estimate my_bom.csv            # optional: what the AI reads would cost, before anything is sent
+ecadlib datasheet estimate my_bom.csv            # optional: what the AI reads would cost, without web searches for datasheets
 ecadlib librarian my_bom.csv                     # writes ecadlib_workspace/librarian/my_bom (the init workspace)
 ecadlib status                                   # ready, held, waiting for sign-off
 ```
@@ -343,7 +343,7 @@ What has been measured so far:
 | When | What |
 |---|---|
 | Next: v0.5.0 (planned for 2026-11-30, not reached yet) | A proven BOM-to-Altium 365 flow: a fresh benchmark on parts the code was not tuned on, a full BOM released to a real workspace and placed in Altium Designer, house style tried on a real company library |
-| v0.6.0, due 2027-01-15 | Easy to adopt: a signed Windows installer. The cost is shown before every AI step since v0.4.0, but not yet tried in Altium and KiCad |
+| v0.6.0, due 2027-01-15 | Easy to adopt: a signed Windows installer. The cost is shown before every AI step since v0.4.0, still without the web searches for missing datasheets, and not yet tried in Altium and KiCad |
 | Parked | A library agent that opens review pull requests, and two-way Altium 365 sync (kept on a branch until the core flow is proven) |
 | Out of scope | Assembly output for a fab house, SPICE models, pricing and stock, a hosted service |
 

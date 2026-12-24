@@ -90,7 +90,7 @@ parts and counts them: already in your library, found in a public library, or mi
 ecadlib's standard packages, then the AI datasheet reader, and EasyEDA/LCSC last. The dialog shows its progress live.
 
 Before any datasheet is read by AI, the dialog shows the model and the estimated cost ("3 parts need the datasheet
-read by AI (claude-sonnet-5-6): about $0.50, at most $2.65") and waits for you. Say no and those parts stay held. Afterwards it shows what the reads really cost. [api-keys.md](api-keys.md) has the details.
+read by AI (claude-sonnet-5-6): about $0.50, at most $2.65") and waits for you. Say no and those parts stay held. With Claude, a yes also covers finding and reading datasheets that are missing: that comes on top of the estimate, within the most it names. Afterwards it shows what everything really cost. [api-keys.md](api-keys.md) has the details.
 
 Every part then goes through the release check (pins match pads, footprint rules, 3D height, fields). Parts that
 pass are **ready**; the others are **held**, and the dialog says how many and why.
