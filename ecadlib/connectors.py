@@ -17,7 +17,7 @@ _ROWS = re.compile(r"_(\d{1,2})x(\d{1,3})(?=[-_]|$)")            # '_1x04', '_2x
 _PITCH = re.compile(r"_P(\d+(?:\.\d+)?)mm")
 # the symbols that claim nothing but the numbers of the contacts, and those whose contacts a standard names
 _COUNTS = re.compile(r"(?:kicad:Connector(?:_Generic(?:_MountingPin|_Shielded)?)?|standard):(?:Conn|Screw_Terminal)_(\d\d)x(\d\d)(?:_\w+)?")
-_USB = re.compile(r"(?:kicad:Connector|standard):(?:(USB_C_Receptacle|USB_C_Plug)(?:_[\w.]+)?|(USB3?_[AB])|USB_B_(Micro|Mini)|USB_(Micro)-B_Receptacle)")
+_USB = re.compile(r"(?:kicad:Connector|standard):(?:(USB_C_Receptacle|USB_C_Plug)(?:_[\w.]+)?|(USB3?_[AB])|USB_B_(Micro|Mini)|USB_(Micro)-B_Receptacle(?:_Shell6(?:_SH)?)?)")
 _COAX = re.compile(r"kicad:Connector:Conn_Coaxial(?:_Small)?")
 
 
@@ -120,7 +120,7 @@ def _said_by_name(f):
     usb, jst = re.match(r"USB_(?:(Micro|Mini)-)?([ABC])_", f.name), "JST" in f.lib
     return [re.escape(f.name), "Conn_Coaxial(?:_Small)?" if f.coax else re.escape(f.symbol),
             *([r"USB[ _-]?2(?:\.0)?|2\.0"] if f.usb and "USB3" not in f.name and f.count != 6 else []),
-            *([rf"USB[ _-]?{usb[1]}(?:[ _-]?(?:Type[ _-]?)?B)?|{usb[1]}[ _-]?(?:USB[ _-]?B|USB|B)" if usb[1] else rf"(?:USB[ _-]?(?:Type[ _-]?)?|Type[ _-]?){usb[2]}"] if usb else []),
+            *([rf"USB[ _-]?{usb[1]}(?:[ _-]?(?:Type[ _-]?)?B)?|{usb[1]}[ _-]?(?:USB[ _-]?B|USB|B)|USB[ _-]B[ _-]{usb[1]}" if usb[1] else rf"(?:USB[ _-]?(?:Type[ _-]?)?|Type[ _-]?){usb[2]}"] if usb else []),
             *(rf"{'(?:' + _series(f) + ')?' if jst else ''}{body(p)}(?:-S)?(?: ?\(LF\) ?\(SN\))?" + (r"(?!-\w)" if re.search(r"\d", p) else "") for p in pieces),
             *("0?" + figures(p) + r"(?![-,./]\w)" for p in pieces if re.search(r"\d", p) and "x" not in p and len(re.sub(r"[\W_]", "", p)) > 6),
             *(re.escape(h) + (rf"(?:-0*{f.count}P?)?" if f.count else "") + r"(?![-,./]\w)" for h in {re.split(r"[-,]", p)[0] for p in pieces} if re.fullmatch(r"(?=.*\d)\w{4,}", h))]

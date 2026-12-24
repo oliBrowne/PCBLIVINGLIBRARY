@@ -3540,8 +3540,8 @@ _IN_OR_OUT = re.compile(r"(?i)^V?(I|O)(?:N|UT)?$")                              
 
 def drawn_differs(chain, ref, pins, facts):
     """Why KiCad's symbol `ref` is another part's than the one with these pins ({number: name}) and this text (_kicad_facts), '' for a stand-in:
-    another kind of part, output voltage or number of them in it, other pins. One more pin past the last (a chip's pad) or an unnumbered
-    one (a connector's shell) is no difference. Of a general symbol (Device: D_TVS, Q_NPN) with no pin numbers only the kind counts."""
+    another kind of part, output voltage or number of them in it, other pins. One more pin past the last (a chip's pad) or a connector's
+    shell is no difference. Of a general symbol (Device: D_TVS, Q_NPN) with no pin numbers only the kind counts."""
     from . import crosscheck as X, order_codes as OC, part_kinds as PK
     props = K._props(chain)
     text = f"{props.get('Description') or ''} ; {props.get('ki_keywords') or ''}"
@@ -3558,7 +3558,8 @@ def drawn_differs(chain, ref, pins, facts):
         return NOT_COMPARED
     if general and (not any(n.isdecimal() for n in theirs) or set(theirs.values()) == {"A1", "A2"}):         # (D_TVS has two anodes, whatever its part)
         return ""
-    alone = {n for n in set(pins) ^ set(theirs) if n.isdecimal() or not re.fullmatch(r"(?i)MP\d*|SH\d*|S\d*|EP|PAD|TAB", n)}
+    alone = {n for n in set(pins) ^ set(theirs) if (n.isdecimal() or not re.fullmatch(r"(?i)MP\d*|SH\d*|S\d*|EP|PAD|TAB", n)) and
+             not re.fullmatch(r"(?i)shield|shell", str({**theirs, **pins}[n]))}          # (a socket's shell: 6 on KiCad's older USB lands, SH on the newer)
     if alone and alone != {str(min(len(pins), len(theirs)) + 1)}:
         return f"{len(theirs)} pins, not {len(pins)}" if len(theirs) != len(pins) else \
             f"its pins are numbered {', '.join(list(theirs)[:4])}, not {', '.join(list(pins)[:4])}"
@@ -6199,6 +6200,8 @@ class Run:
         whys = []
         for ref in refs:
             try:
+                if st["symbol"].get("pin_names"):                      # (its pins took the maker's names: write_pin_names)
+                    pins = {str(n): s for n, s in chain_pins(K.load_symbol(own, self.http)[0], own)}
                 whys.append(drawn_differs(K.load_symbol(ref, self.http)[0], ref, pins, _kicad_facts(st).get("facts")))
             except Exception:                              # noqa: BLE001 -- not fetched or not readable: a person looks
                 whys.append(NOT_COMPARED)

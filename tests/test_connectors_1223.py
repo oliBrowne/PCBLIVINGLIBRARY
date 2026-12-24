@@ -42,7 +42,8 @@ def test_only_these_pairs_of_symbol_and_footprint_go_without_a_part_number():
     header10 = "Connector_PinHeader_2.54mm:PinHeader_2x05_P2.54mm_Vertical"
     for sym, fp in ((GENERIC, HEADER), (k("Connector_Generic:Conn_02x05_Odd_Even"), header10), (SYMBOLS[JST], JST), (k("Connector:Conn_01x04_Pin"), HEADER),
                     (SYMBOLS[SOCKET], SOCKET), (SYMBOLS[BLOCK], BLOCK), ("standard:Conn_01x04_MountingPin", JST), (SYMBOLS[USB_C], USB_C), (SYMBOLS[UFL], UFL),
-                    (k("Connector:USB_B_Micro"), "Connector_USB:USB_Micro-B_Molex_47346-0001"), ("standard:USB_Micro-B_Receptacle", "Connector_USB:USB_Micro-B_Molex_47346-0001")):
+                    (k("Connector:USB_B_Micro"), "Connector_USB:USB_Micro-B_Molex_47346-0001"), ("standard:USB_Micro-B_Receptacle", "Connector_USB:USB_Micro-B_Molex_47346-0001"),
+                    ("standard:USB_Micro-B_Receptacle_Shell6_SH", "Connector_USB:USB_Micro-B_Amphenol_10103594-0001LF_Horizontal")):
         assert CN.pair(sym, k(fp)), (sym, fp)
     for sym, fp in ((GENERIC, header10), (k("Connector_Generic:Conn_01x10"), header10), (k("Connector:Conn_01x04_Socket"), HEADER), (k("Connector:Conn_01x04_Pin"), SOCKET),
                     (k("Connector:Conn_01x04_Male"), SOCKET), (k("Connector:Conn_01x04_Female"), HEADER), (k("Connector:USB_B_Micro"), HEADER),
@@ -136,6 +137,7 @@ def test_a_makers_number_typed_whole_is_one_word():
             ("Connector_Coaxial:SMA_Amphenol_132134-10_Vertical", SYMBOLS[UFL], ("132134-10",), ("132134", "132134-11")),
             ("Connector_Coaxial:SMA_Amphenol_132134_Vertical", SYMBOLS[UFL], ("132134",), ("132134-10",)),
             ("Connector_USB:USB_Micro-B_Amphenol_10118194-0001LF_Horizontal", k("Connector:USB_B_Micro"), ("10118194-0001LF",), ("10118194",)),
+            ("Connector_USB:USB_Micro-B_Amphenol_10103594-0001LF_Horizontal", "standard:USB_Micro-B_Receptacle_Shell6_SH", ("USB_B_Micro", "USB Micro-B", "10103594-0001LF"), ("10103594-5V",)),
             (XT60, counts[2], ("XT60-M", "XT60"), ("XT60-F",)), ("Connector_Harwin:Harwin_LTek-Male_2x02_P2.00mm_Vertical", k("Connector_Generic:Conn_02x02_Odd_Even"), ("LTek-Male 4P",), ("Harwin LTek-Male 04",))):
         f = CN.pair(symbol, k(land))
         for text in known:

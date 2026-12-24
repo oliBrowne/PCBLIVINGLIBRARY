@@ -444,6 +444,25 @@ def test_a_finished_part_waits_for_kicad_to_compare_its_symbol(tmp_path):
     assert "could not be compared" in _again(tmp_path / "new", drawn, http=Silent(syms=SYMS))[1] and _again(tmp_path / "new", drawn) == ("ready", "")
 
 
+@lite
+def test_a_symbol_with_its_makers_pin_names_is_compared_by_kicads_own(tmp_path, monkeypatch):
+    """A ULN2003A whose symbol took TI's names (1B for KiCad's I1) was held beside KiCad's ULN2003: 'its pin 1 is I1, not 1B'."""
+    from ecadlib import librarian as L
+    compare = L.Run.drawn_as
+    http = TL.FakeHTTP(syms={k: v.replace('"P1"', '"I1"').replace('"P8"', '"O1"') for k, v in SYMS.items()})
+
+    def named_first(run, st, ln, finished=False):
+        if not st["symbol"].get("pin_names"):
+            assert run.write_pin_names(st, {"1": "1B", "8": "1C"}) and run.symbol_pins(st)["1"] == "1B"
+        compare(run, st, ln, finished)
+    monkeypatch.setattr(L.Run, "drawn_as", named_first)
+    for name, held in (("LM2903", False), ("LM339", True)):
+        (tmp_path / name).mkdir()
+        for _ in range(2):
+            status, why = _again(tmp_path / name, RIGHT.format(name, ""), http=http)
+            assert (f"drawn with the symbol {name}" in why) == held == (status == "held"), (name, status, why)
+
+
 # ------------------------------------------------------------------ general symbols and a family's name
 def test_kicads_general_symbols_are_compared_by_kind_only():
     from ecadlib import librarian as L, kicad_import as K
@@ -459,6 +478,20 @@ def test_kicads_general_symbols_are_compared_by_kind_only():
     assert differs("Device:Q_NPN", {"1": "B", "2": "E", "3": "C"}, npn) == ""
     assert differs("Device:Q_NPN", {"1": "B", "2": "E", "3": "C"}, npn.replace("NPN", "PNP"))
     assert differs("Device:Q_NPN_EBC", {"1": "B", "2": "E", "3": "C"}, npn)                                # (its pins are numbered, and others)
+
+
+def test_a_sockets_shell_is_no_contact_whatever_its_number():
+    """KiCad's USB_B_Micro has the shell as SH, the symbol made for its older lands as 6 and SH: '6 pins, not 7' on two real lines."""
+    from ecadlib import librarian as L, kicad_import as K, stdparts as SP
+    names = {"1": "VBUS", "2": "D-", "3": "D+", "4": "ID", "5": "GND"}
+    text = TL.ksym("USB_B_Micro", [*names, "SH"], "J", desc="USB Micro Type B connector").replace('"PSH"', '"Shield"')
+    for n, name in names.items():
+        text = text.replace(f'"P{n}"', f'"{name}"')
+    http = TL.FakeHTTP(syms={"Connector:USB_B_Micro": text})
+    differs = lambda pins: L.drawn_differs(K.load_symbol("Connector:USB_B_Micro", http)[0], "Connector:USB_B_Micro", pins, None)
+    for key in ("USB_Micro-B_Receptacle", "USB_Micro-B_Receptacle_Shell6", "USB_Micro-B_Receptacle_Shell6_SH"):
+        assert differs({p[0]: p[1] for p in SP.SYMBOLS_USB[key][4]}) == "", key
+    assert differs({**names, "6": "VBUS", "7": "GND"}) and differs({**names, "4": "GND", "5": "ID"}) and differs({n: names[n] for n in "123"})
 
 
 @lite
