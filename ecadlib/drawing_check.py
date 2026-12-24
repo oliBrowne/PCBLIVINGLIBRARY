@@ -609,15 +609,27 @@ def _one_row(leads, eps, ax):
     return len(leads) > 2 and not eps and max(p["c"][ax] for p in leads) - min(p["c"][ax] for p in leads) <= SAME
 
 
+LEAST = re.compile(r"\bmin\b\.?\)?\s*$", re.I)
+
+
+def _least(dim):
+    """Is this printed size only the least one, "0.75 MIN", with the number given as the size as well or not?"""
+    least = dim.get("min")
+    return dim.get("max") is None and (dim.get("value") is None or
+                                       least is not None and dim["value"] == least and bool(LEAST.search(str(dim.get("text") or ""))))
+
+
 def _leads(pads, dims, turned, makers=False):
     """-> (how many pads a printed span reaches, what is wrong, what is open), the drawing as printed or turned. makers: `_one_part`."""
     bad, open_, names, tabbed = [], [], ("horizontal", "vertical"), False
     leads, eps = [p for p in pads if not p["ep"]], [p for p in pads if p["ep"]]
     if any(any(p["hole"]) for p in leads):
         return 0, [], ["leads that go through the board"]
-    dims = [d for d in dims if d.get("kind") != "lead_length" or d.get("value") is not None or d.get("max") is not None]
+    feet = [d for d in dims if d.get("kind") == "lead_length" and _least(d)]                      # ("0.75 MIN": no length)
+    dims = [d for d in dims if d not in feet]
+    least = max((d["min"] for d in feet if d.get("min") is not None), default=None)
     printed = [d["value"] for d in dims if d.get("kind") == "land_pad_size" and isinstance(d.get("value"), (int, float))]
-    any_width, any_foot, seen = _range(dims, "lead_width"), _range(dims, "lead_length"), set()    # ("0.2 MIN": no length)
+    any_width, any_foot, seen = _range(dims, "lead_width"), _range(dims, "lead_length"), set()
     drawn = lambda a: names[1 - a if turned else a]
     for ax in (0, 1):
         span = _range(dims, "lead_span", drawn(ax))
@@ -643,6 +655,8 @@ def _leads(pads, dims, turned, makers=False):
         side_out = max(abs(p["c"][1 - ax]) + p["s"][1 - ax] / 2 for p in leads)
         body = _range(dims, "body", drawn(ax))
         flush = body is not None and abs(sum(body) - sum(span)) / 2 <= 2 * SAME    # terminals that end where the body does, no leads
+        if least and not foot and body and not flush:
+            foot = least, max(least, (sum(span) - sum(body)) / 4)     # that long or longer, and no longer than up to the body
         single = makers and flush and _one_row(leads, eps, ax)       # (a resonator's: each runs under the body from edge to edge)
         if single:
             row = leads

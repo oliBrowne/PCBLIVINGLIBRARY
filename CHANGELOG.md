@@ -1096,6 +1096,8 @@ a minor release may change command-line options and file formats.
 - One row of three or more pads, numbered from end to end, where the maker's land prints no numbers at them: a second read that
   gives every pad the same place and size no longer ends in a hold when the separate look at the drawing copies the numbers
   from another view and they are the read's own (CSTNE8M00G550000R0).
+- The check against the leads' drawing took a foot printed only as a least length ("0.75 MIN") for its real length and called the
+  maker's own land wrong (LM317DCYR). The foot now counts as that long up to the edge of the body.
 
 ## [0.4.2] - 2026-12-21
 

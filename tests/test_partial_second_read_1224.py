@@ -1,10 +1,9 @@
 """Right parts held because a second read "agrees on only part of the numbers" (2026-12-24): one row of pads whose land prints no
-numbers
-With the wrong land that must stay held.
+numbers, and a leads' drawing that gives a foot by its least length only. Each with the wrong land that must stay held.
 Plain functions: python3 -m tests.run_all test_partial_second_read_1224"""
 import copy
 
-from ecadlib import crosscheck as CC, librarian as L
+from ecadlib import crosscheck as CC, drawing_check as DC, librarian as L
 from tests import test_drawing_check_1222 as T
 from tests.fixtures_lite import lite
 from tests.test_cross_1222 import confirmed, message, run, table
@@ -82,3 +81,31 @@ def test_the_look_has_to_print_the_reads_own_numbers(monkeypatch):
         land = dict(ROW_LAND, dims=[x if k == i else y for k, y in enumerate(ROW_LAND["dims"])])
         assert look(["3", "2", "1"], land) == "self-checked", x
 
+
+# --- a foot printed as "0.75 MIN" (TI's SOT-223)
+def sot223(foot, body=3.5, inner=1.825, outer=3.975, w=.95, pitch=2.3, **land):
+    at, long_ = (inner + outer) / 2, outer - inner
+    pads = [pad(-at, y * pitch, long_, w, str(i + 1)) for i, y in enumerate((-1, 0, 1))] + [dict(pad(at, 0, long_, 3.25, "4"), ep=True)]
+    dims = [dim("lead_span", H, None, 6.7, 7.3), dim("lead_width", V, None, .66, .84), dim("lead_pitch", V, 2.3),
+            dim("exposed_size", V, None, 2.9, 3.1)] + foot + ([dim("body", H, None, body - .2, body + .2)] if body else [])
+    return DC.check_leads(pads, {"pads_drawn": 4, "unit": "mm", "for_part": "yes", "dims": dims})
+
+
+def foot(value, lo, hi=None, text=""):
+    return [dict(dim("lead_length", H, value, lo, hi), text=text)]
+
+
+LEAST = foot(.75, .75, text="0.75 MIN")
+
+
+def test_the_least_length_of_a_foot_is_not_its_length():
+    assert sot223(LEAST)["status"] == sot223(foot(None, .75))["status"] == "agrees", sot223(LEAST)
+    for real in (foot(.75, None, text="0.75"), foot(None, .65, .85, "0.65-0.85")):                  # a length, and this pad runs under the body
+        assert any("inside the lead's foot" in w for w in sot223(real)["why"]), real
+
+
+def test_a_pad_the_least_foot_does_not_fit_differs():
+    assert sot223(LEAST, body=None, inner=1.3)["status"] == "unproven"                              # (no body to stop at: a length nobody printed)
+    for k in ({"inner": 1.3}, {"body": 5.2, "inner": 1.6}, {"inner": 3.2}, {"outer": 4.6}, {"outer": 3.2}, {"w": .5}, {"pitch": 1.5}, {"pitch": 2.54}):
+        assert sot223(LEAST, **k)["status"] == "differs", (k, sot223(LEAST, **k))
+    assert sot223(foot(2.2, 2.2, text="2.2 MIN"))["status"] == "differs"                             # its pad starts too far out
