@@ -358,6 +358,12 @@ CODES = {
                                        "Pick the footprint too, or compare this one with the datasheet and release the part yourself.",
                                        [r"^(?:verify: )?package: the land built \((?:\w+:)*(?P<land>[^:()]+)\) is the one of (?P<sym>\S+), "
                                         r"a near match of (?P<mpn>.+?) that somebody replaced by another symbol"]),
+    "librarian.symbol_contradicts_itself": ("KiCad's symbol {sym} names the footprint {land}, but its own description names {said}. Nothing else says which "
+                                            "package {mpn} has.",
+                                            "Look the package up in the part's datasheet. If the footprint is wrong, pick the right one; if it is right, release "
+                                            "the part yourself.",
+                                            [r"^(?:verify: )?package: KiCad's symbol (?P<sym>\S+) names the footprint (?P<land>\S+), but its own description "
+                                             r"names (?P<said>.+?), and nothing else says which of the two (?P<mpn>.+?) comes in \(land built: "]),
     "librarian.picked_symbol_land": ("The symbol that was picked, {picked}, is drawn for {sym}, but the footprint built is {have}. Another "
                                      "package can have its pins in another order.",
                                      "Check in the datasheet which package the part comes in and which pin is which there. Then pick the right "
@@ -599,7 +605,7 @@ CODES = {
                           [r"^(?:fields: Manufacturer Part Number is empty|verify: BOM line .+?): (?P<detail>the (?:BOM line's )?"
                            r"(?:Value|Description) .+?(?:is not read as a multiplier|names more than one value|is not decided|"
                            r"(?:only repeats|begins with) (?:the|another) line's designator|cannot be read with the unit of its column|has its unit in a column of its own|"
-                           r"reads two ways in a file).*)"]),
+                           r"reads two ways(?: in a file|, \S+ ohm or )).*)"]),
     "bom.designators": ("The designators of this BOM line do not go together: {detail}.",
                         "Give each kind of part and each value its own line and each designator one line, then run again.",
                         [r"^verify: BOM line .+?: (?P<detail>(?:the designators .+? are of \d+ kinds|designator \S+ is on "

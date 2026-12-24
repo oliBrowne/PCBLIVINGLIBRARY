@@ -319,6 +319,9 @@ EXAMPLES = {
                                       "Regulator_Test:TPS1234DSG, a near match of TPS1234DSGQ that somebody replaced by another symbol, and "
                                       "nothing else says which package TPS1234DSGQ has: pick its footprint too, or compare the land with the "
                                       "datasheet and release the part yourself",
+    "librarian.symbol_contradicts_itself": "verify: package: KiCad's symbol MCU_Texas_MSP430:MSP430G2231IN14 names the footprint TSSOP-14_4.4x5mm_P0.65mm, but its own "
+                                           "description names a 14-pin DIP outline, and nothing else says which of the two MSP430G2231IN14 comes in (land built: "
+                                           "kicad:Package_SO:TSSOP-14_4.4x5mm_P0.65mm): check which package the part has",
     "librarian.picked_symbol_land": "verify: footprint: the symbol picked (Regulator_Test:TPS1234DGK) is drawn for MSOP-8_3x3mm_P0.65mm but the land built is "
                                     "SOIC-8_3.9x4.9mm_P1.27mm: check which package the part has",
     "librarian.package_not_plain": "verify: package: the part search's listing of KSP2222ATA says formed ('TO-226-3, "

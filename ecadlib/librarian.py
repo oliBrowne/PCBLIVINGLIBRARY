@@ -44,7 +44,7 @@ from .fsutil import write_text_atomic
 from .httpcache import CachedHTTP
 from . import crosscheck as CC, holds as HL, messages as M, sheetsafe as SS
 from . import fp_tidy as FT, symbol_layout as SL
-from .kicad_index import DECIMAL_COMMA, DECIMAL_POINT, KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, plain_land, two_readings
+from .kicad_index import DECIMAL_COMMA, DECIMAL_POINT, KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, plain_land, r_in_front, two_readings
 from .order_codes import ONSEMI_CASE
 from .part_words import english
 
@@ -2596,12 +2596,18 @@ def _read_confirms(row, item, ln, mpn, shape):
     return True if codes and PX.names_read(codes[:1], shape) else None
 
 
-def _mpn_names_package(st, item, ln, row, built, diode, kind):
+def _listing_says_which(row, built, other, diode, kind):
+    """True when a part search's listing of this very part says the land built and not the package KiCad's own description names (_says_which)."""
+    return bool(row) and not (row.get("src_several") or easyeda_case(row) or _search_refuses(row, built)) and any(
+        _says_which(row.get(k), built, other, diode, kind) for k in ("src_package", "src_package_device", "src_package_said", "src_description"))
+
+
+def _mpn_names_package(st, item, ln, row, built, diode, kind, other=""):
     """True when the part number's own code names the land built: a chip size its maker's rule reads (RC0603...,
     LTST-C193...; only a maker the line or the part search names, review 2026-12-06), a thermistor / varistor
     series' size on a line of that kind, a tantalum case, an IC maker's ordering code whose package is the land
     built (TI 'DR' on a SOIC land, never on SOT-23-8). Its size code says nothing of the terminals, so not when the
-    part search refuses the plain land (_search_refuses)."""
+    part search refuses the plain land (_search_refuses). other: the code must rule this package out too (_says_which)."""
     from . import stdparts as SP, mpn_decode as MD
     if _search_refuses(row, built):
         return False
@@ -2618,7 +2624,8 @@ def _mpn_names_package(st, item, ln, row, built, diode, kind):
         return bool(d and d["kind"] == "CP" and d.get("case") and d["case"].split("-")[0] == built.split("-")[1])
     pins = _built_pins(built)
     code = next((c for m in makers if pins and (c := MD.ic_package(mpn, m, pins))), None)
-    if not code or not _names_built(code[0], built, diode, kind):
+    if not code or not _names_built(code[0], built, diode, kind) or \
+            other and not _says_which(re.sub(r"\b\d+-(?=[A-Z])", "", code[0]), built, other, diode, kind):      # (its count is the land's own)
         return False
     # the code names the outline, not how many leads (TI's D is SOIC-8, -14 and -16): never against a listing's count
     texts = [(row or {}).get(k) for k in ("src_package", "src_package_device")] if not (row or {}).get("src_several") else []
@@ -2759,6 +2766,81 @@ def contacts_clash(st, item, row, pads):
     return _not_built(st, item, what)
 
 
+# another package's word than a small outline's, a quad's or a DIP's that _families_named does not read: 'DIL-14', 'CERDIP', 'PLCC-28', 'SOT-23', 'WLCSP'
+_ANOTHER = re.compile(r"(?i)(?<![A-Z])(?:(?P<dip>[A-Z]{0,3}DI[LP]|CERDIP)|[A-Z]?SI[LP]|ZIP|SOJ|[A-Z]{0,2}LCC|[A-Z]{0,3}[BL]GA|[A-Z]{0,3}CSP|WLP|T?SOT|SOD|SC[-_ ]?\d\d|TO-\d|(?-i:TO)[_ ]?\d{2,3}|D2?PAK)"
+                      r"(?![A-Z])")
+
+
+def _gives_body(text, built, pitch=False):
+    """True when a text says how large the body of this land is and names no other size: '16-SOIC (0.154", 3.90mm Width)', 'SOIC-16N', 'SOIC-16 150mil',
+    'TQFP-100 12x12'. 'SOIC-16' alone is what lists and part searches write for a wide one too, '4 mm clearance' is no width, '(12x12, 14x14)' says two.
+    pitch: the other package is as wide and differs in the length and the pitch, so one of those two is asked for ('TSSOP-20 P0.65')."""
+    _, _, width, body = _families_named(built)[0]
+    near = lambda x, *have: any(h and abs(x - h) <= 0.3 for h in have)
+    pairs = [sorted(map(float, m.groups())) for m in re.finditer(r"(?<![\w.])(\d+(?:\.\d+)?) ?[x\u00d7*] ?(\d+(?:\.\d+)?)(?![\d.])", text.replace("_", " "), re.I)]
+    pairs = [p for p in pairs if p[1] >= 1.3]                          # (no 0.5 x 1.2 mm of a pad)
+    wide = [f[2] for f in _families_named(text) if f[2]] + [float(x) * 0.0254 for x in re.findall(r"(?i)(?<![\w.])(\d{3}) ?mil(?![a-z])", text.replace("_", " "))]
+    if any(not body or not (near(a, min(body)) and near(b, max(body))) for a, b in pairs) or not all(near(w, width, *(body or ())) for w in wide):
+        return False
+    if pitch:
+        said, mine = ({float(x) for x in re.findall(r"(?<![\d.])0?\.\d+", t)} for t in (text, built))
+        return said == mine if said else bool(pairs)
+    narrow = _SO_NARROW.search(text) and not re.search(r"(?i)(?<![a-z])(?:wide|WB)(?![a-z])", text)
+    return bool(pairs or wide or narrow)
+
+
+def _names_another(text, built, other, diode, kind):
+    """True when a text names a package that is not the land built: the one of KiCad's own description (other) in its words, another body width, or an outline,
+    a count of leads or a land that the text does not give the land built beside."""
+    plain, dk, mine = _plain_counts(text), "D" if diode else kind, next((f[0] for f in _families_named(built)), None)
+    return any(re.search(rf"(?<![A-Za-z\d]){re.escape(o)}(?!\d)", t) for o in other.split("/") for t in (text, plain)) or _other_width(text, built) or \
+        bool(mine) and any(not (mine == "DIP" and w["dip"]) for w in _ANOTHER.finditer(text)) or \
+        _names_package(plain, diode, dk) and not (_names_built(plain, built, diode, dk) or cell_names_land(text, built, kind) or
+                                                  built in _lands_named(plain, diode, kind=dk, may=True))
+
+
+def _says_which(text, built, other, diode=False, kind=None):
+    """True when a text names the land built and leaves no room for the package KiCad's own description names (other: says_other_package): it names one
+    outline, and gives of what the two differ in the land's own and nothing else: the count of leads ('TSSOP' is TSSOP-20 and TSSOP-28, 'DPAK' has 3 leads
+    or 5), the size of the body ('TQFP-100' is 12 and 14 mm wide), the pitch (a TVSOP-20 is a TSSOP-20 with 0.4 mm)."""
+    from .altium_export import _ipc_land
+    raw = str(text or "").strip()
+    raw = re.sub(r"(?i)(?<=\d) ?mm(?= ?[x\u00d7*] ?\d)", "", _ipc_land(raw) or raw)                          # ('12 mm x 12 mm')
+    text, mine = _plain_counts(raw), next((f[:2] for f in _families_named(built)), None)
+    if _other_count(text, built) or _names_another(raw, built, other, diode, kind):
+        return False
+    m = re.fullmatch(r"an? (\d+)-pin (\w+) outline(?: [\d.x]+ mm(?: wide)?)?|SO(?:IC|P)?-?(\d+)W|TVSOP-?(\d+)", other)
+    theirs = (("SO", int(m[3])) if m[3] else ("TSSOP", int(m[4])) if m[4] else (m[2], int(m[1]))) if m else None
+    if mine:                                       # with its count of leads, or the outline alone where the other is no such outline
+        said = _families_named(text)
+        if any(f[:2] != mine for f in said) or not said and mine[0] not in _bare_families(text):
+            return False
+        if mine == theirs:
+            return bool(said) and _gives_body(raw, built, bool(m[4]))
+        return bool(said) or not theirs or theirs[0] not in _bare_families(text)
+    same = re.match(r"(T?SOT|TO)-(\d{2,3})(?:-(\d))?(?!\d)", built)                 # one outline with another count of leads: TSOT-23-5, TSOT-23-6
+    if same and re.search(rf"\b{same[1]}-{same[2]}(?!\d)", other):
+        return set(re.findall(rf"(?<![A-Za-z]){same[1]}-?{same[2]}-(\d)(?!\d)", text)) == {same[3] or "3"}
+    if other in _TWO_MAKERS and (not re.search(_TWO_MAKERS[other][0], text) or re.search(_TWO_MAKERS[other][1], text)):
+        return False
+    lands = lambda t: _lands_named(t, diode, kind=kind, may=True)
+    return (_names_built(text, built, diode, kind) or cell_names_land(raw, built, kind)) and not (lands(text) - {built}) & lands(other)
+
+
+def _list_names_land(ln, land, kind, diode, other):
+    """True when the list's own line says that the part comes on this KiCad land and not in the other package (_says_which): a footprint or package
+    cell, or its description or value. Not a cell that is KiCad's own name of the land: a list made with KiCad has that from the symbol."""
+    from . import stdparts as SP
+    from .bom_triage import package_cells
+    built, cells = land.split(":")[-1], [str(ln.get("footprint") or "").strip(), *(str(c or "").strip() for _, c in package_cells(ln))]
+    copied = {land, *([built] if re.search(r"\dmm", built) else [])}
+    words = [str(ln.get(k) or "").strip() for k in ("description", "value")]
+    if any(len(t) > SP.TEXT_MAX or _names_another(t, built, other, diode, kind) for t in cells + words if t):
+        return False                               # (it names both)
+    said = [c for c in cells if c and c not in copied and cell_names_land(c, built, kind)] + [t for t in words if _names_built(t, built, diode, "D" if diode else kind)]
+    return any(_says_which(t, built, other, diode, kind) for t in said)
+
+
 def package_unconfirmed(st, item, ln, row, kind, pdf=None, unnumbered=False, pair=None):
     """'package: ...' when a part with a maker part number was built on a land that only its own BOM line names, and nothing
     independent says the BOM is right. New real BOMs 2026-12-06: B130LAW-7-F (a SOD-123 part) built on the BOM's SOD-323,
@@ -2772,7 +2854,8 @@ def package_unconfirmed(st, item, ln, row, kind, pdf=None, unnumbered=False, pai
     - the part number's own size or package code when it names that land;
     - KiCad's own symbol-and-land pair (also when the BOM names the land that KiCad's symbol, or the symbol in the user's
       own library, carries in its Footprint property), or its land named after this very part. Not the land of a near match
-      that a person replaced (replaced_guess): that one is asked about where the BOM names no package too;
+      that a person replaced (replaced_guess), nor of a symbol whose own description names another package
+      (says_other_package): those are asked about where the BOM names no package too;
     - a bridge case the datasheet's own words name (KiCad's land for it, built from the read: stdparts.bridge_rescue checks
       the BOM names no other case and the read's body is the case's);
     - a row of the part's own datasheet lists the part number with the package built, size variant included
@@ -2809,29 +2892,37 @@ def package_unconfirmed(st, item, ln, row, kind, pdf=None, unnumbered=False, pai
     diode = kind in ("D", "LED") or built.startswith("D_")
     dk = "D" if diode else kind
     hint, guess = str(st.get("hint_fp") or "").split(":")[-1].strip(), replaced_guess(st)
+    other = str(hint_by(st).get("says") or "") if hint and hint == built and not guess else ""       # (says_other_package)
     if not read or built:
-        if st.get("kicad_pair") or any("its maker's own land, no look needed" in str(t) for t in st.get("tried") or []):
+        if st.get("kicad_pair") and not other or any("its maker's own land, no look needed" in str(t) for t in st.get("tried") or []):
             return None
         if st.get("bridge_case_read") and (SP.bridge_case_of(built) or ("",))[0] == st["bridge_case_read"]:
             return None                            # a bridge case the datasheet's own words name, its body KiCad's for
             #                                        the case (put_datasheet: stdparts.bridge_rescue): not the BOM's alone
-        if hint and hint == built and not guess and str(sym.get("source") or "").startswith(("kicad:", "local:")):
+        if hint and hint == built and not guess and not other and str(sym.get("source") or "").startswith(("kicad:", "local:")):
             return None                            # the symbol for this part (KiCad's, or the user's own library's)
                                                    # names the same land in its Footprint property
         if src.startswith("kicad:") and (land_named_after(src[len("kicad:"):], mpn, kind, search_case(row)) or
                                          _land_of_number(src[len("kicad:"):], mpn)):
             return None                            # the land the BOM names is KiCad's land for this very part number
-        if _search_confirms(row, built, diode, dk) or _mpn_names_package(st, item, ln, row, built, diode, dk):
+        if (_listing_says_which(row, built, other, diode, dk) if other else _search_confirms(row, built, diode, dk)) or \
+                _mpn_names_package(st, item, ln, row, built, diode, dk, other):
             return None
         # a listing whose two cells give the outline together ('16-VFQFN Exposed Pad' and '16-VQFN (3x3)'): the pins, the
         # body and that there is a pad, but not the pad's size, which only the read of the datasheet can say: its own
         # numbers must name this very land (st["read_land"])
-        if case_fits_land(search_case(row), str(row.get("src_package_device") or ""), built, SP.kicad_names()) and \
+        if not other and case_fits_land(search_case(row), str(row.get("src_package_device") or ""), built, SP.kicad_names()) and \
                 not _search_refuses(row, built) and ("EP" not in built or _one_land(st.get("read_land"), built)):
             return None
     said_read = _read_confirms(row, item, ln, mpn, shape) if shape else None
     if said_read or any(str(v).startswith("footprint") for v in st.get("verify") or []):
         return None                                # (or already held for its land)
+    if other:
+        if _list_names_land(ln, str(st["hint_fp"]).strip(), kind, diode, other) or \
+                pdf and said_read is not False and other not in _TWO_MAKERS and _datasheet_confirms(st, item, row, mpn, built, diode, dk, pdf, shape):
+            return None
+        return (f"package: KiCad's symbol {hint_symbol(st).partition(':')[2]} names the footprint {built}, but its own description names {other}, and "
+                f"nothing else says which of the two {mpn} comes in (land built: {src}): check which package the part has")
     said = _bom_package_text(item, ln, diode, dk)
     if read and said and _names_part_only(ln.get("footprint") or (item.get("footprint") or {}).get("kicad"), mpn):
         said = _bom_package_text(dict(item, footprint={}), dict(ln, footprint=None), diode, dk)
@@ -3647,6 +3738,44 @@ def hint_by(st):
         return st.get("hint_by") or {}
     said = next((m for t in st.get("tried") or [] if (m := re.fullmatch(r"kicad: symbol (\S+) \((.*)\)", str(t)))), None)     # (a record of 0.4.1)
     return {"symbol": f"kicad:{said[1]}", **({"doubt": said[2]} if "check" in said[2] else {})} if said else {}
+
+
+# package names in KiCad's descriptions that no reader of a list's words knows, and what the name of a footprint must have for each: a TVSOP is a TSSOP with 0.4 mm
+# pitch, DO-213AA is the small MELF, and four or six leads bent flat from a DIP (SMDIP) are no small outline (compared with all 18,186 symbols, 2026-12-24)
+_KICAD_WORDS = ((r"TVSOP-?\d+", r"_P0\.4mm"), (r"DO-?213-?AA", r"MiniMELF"), (r"DO-?213-?AB", r"(?<!Mini)(?<!Micro)MELF"), (r"S[OS]\w{0,3}-?\d+", r"^(?!SMDIP)"))
+# "MELF" alone is DO-213AA at Microchip and the larger DO-213AB at others: (what a text must say of the land built, what it must not say) for the name in KiCad's words
+_MELF = [r"(?i)DO-?213-?AB", r"(?i)DO-?213-?AA|mini-?melf|SOD-?80|LL-?34"]
+_TWO_MAKERS = {"DO-213AA": _MELF, "DO-213AB": _MELF[::-1]}
+
+
+def says_other_package(ref, props):
+    """What KiCad's own description of a symbol names when that is another package than the footprint the same symbol names ('a 14-pin DIP outline' for
+    MSP430G2231IN14 on TSSOP-14, 'SOIC-16W' for Si8663BD-B-IS on the 3.9 mm SOIC-16), else ''. Either of the two can be the wrong one, so such a symbol
+    does not confirm its own footprint (package_unconfirmed). Not a count its land's name says too (DIP-7 of DIP-8-N7, which leaves one lead out; a
+    MSOP-16(12) of MSOP-12-16), nor a package among several (TO-220/TO-263)."""
+    words, full = str(props.get("Description") or ""), str(props.get("Footprint") or "").strip()
+    built, lib = full.split(":")[-1], str(ref).split(":")[0]
+    words = re.sub(r"\bSOWB-?(?=\d)", "SOIC-", words)                              # (TI's wide SOIC, for MSP430F1122IDW)
+    mine = next(iter(_families_named(built)), None)
+    wide = re.search(r"\bSO(?:IC|P)?-?\d{1,2}W\b", words)
+    if wide and mine and mine[0] == "SO" and mine[2] and mine[2] < 5:
+        return wide[0]
+    for word, fits in _KICAD_WORDS:
+        said = re.search(rf"\b{word}\b", words)
+        if built and said and not re.search(fits, built):
+            return said[0]
+    if re.match(r"TO-\d+", built) and re.search(rf"\b{re.match(r'TO-[0-9]+', built)[0]}\b", words):
+        return ""
+    name = re.split(r"_(?=[\d.]+x[\d.]+mm|[WP][\d.]+mm)", built)[0]                 # the land's name up to its sizes: every lead count it gives
+    counts = {int(n) for n in re.findall(r"(?<![A-Za-z\d])\d+(?![A-Za-z\d])", name)}
+    counts |= {mine[1] - 1} if mine and re.search(r"-N\d+$", name) else set()
+    if mine and any(f[0] == mine[0] and f[1] != mine[1] and f[1] in counts for f in _families_named(words)):
+        return ""
+    folder = "Diodes" if lib == "Diode" else "Transistors" if lib.startswith("Transistor") else "ICs"
+    said = _outline_clash({"footprint": {"source": f"kicad:{full}"}}, {"folder": folder, "parameters": []}, {"description": words}, {},
+                          {"Diode": "D", "LED": "LED"}.get(lib))
+    m = re.search(r" (?:names|says) (.+?) \(", said or "")
+    return m[1] if m else ""
 
 
 def hint_symbol(st):
@@ -4673,7 +4802,8 @@ class Run:
                     st["verify"].append(f"symbol {sym_ref} matched by {how}, but the MPN also fits {other}, whose "
                                         f"pinout differs (check the variant)")
             if st["hint_fp"]:                      # whose land that is, and whether its name was only a near match (replaced_guess)
-                st["hint_by"] = {"symbol": f"kicad:{sym_ref}", **({"doubt": how} if len(st["verify"]) > had else {})}
+                says = says_other_package(sym_ref, props) if own and st["hint_fp"] == props.get("Footprint") else ""
+                st["hint_by"] = {"symbol": f"kicad:{sym_ref}", **({"doubt": how} if len(st["verify"]) > had else {}), **({"says": says} if says else {})}
             if pick and pick != f"kicad:{sym_ref}":
                 del st["verify"][had:]             # (another symbol is drawn: the question is about the land only, package_unconfirmed's)
             if own and not st.get("order_code"):   # (a line that calls it another kind of part: order_code_clash)
@@ -9507,6 +9637,74 @@ def _sizes_said(text):
                   for m in re.finditer(r"(?<![\w.])(\d+(?:\.\d+)?) ?(mm|mil)(?![a-z])", t, re.I)]
 
 
+# a package's name that comes with several counts of leads: a family (SOIC, TSSOP), an outline with a number of its own (SOT-23, SC-70, TO-252; NXP's SOT96-1 is one name)
+_FAMILY = rf"(?:{'|'.join(sorted(_FAMILY_KIND, key=len, reverse=True))}|[A-Z]{{0,4}}(?:SO[PJF]?|QF[NP]|DFN|SON|DIP|LCC|[BL]GA|CSP)|ML[FP]Q?|D2?PAK)(?![A-Za-z])"
+_NUMBERED = (r"(?:SOT-?(?!23|89|223)\d{2,4}-[1-4](?!\d)|(?:T?SOT[-_ ]?\d{2,4}|TO-\d{1,3}|(?-i:TO)[_ ]?\d{2,3}|SC[-_ ]?\d\d)(?:[A-Z]{1,2}(?![A-Z0-9])|(?!\d)))")
+_OUTLINE = rf"(?:{_FAMILY}|{_NUMBERED})"
+_NO_SIZE = r"(?![\d.]|[ _]?(?:mm|mils?|[x\u00d7*] ?\d))"
+_COUNTS = [(re.compile(rx, re.I), to) for rx, to in (
+    (rf"(?<![A-Z0-9])({_OUTLINE})[-_ ]?(\d{{1,3}})\s*(?:/|&|\bor\b|\band\b)\s*(\d{{1,3}}){_NO_SIZE}", r"\1-\2 / \1-\3"),               # 'TSSOP-20/28'
+    (rf"(?<![\w.-])(\d{{1,3}})\s*(?:/|&|\bor\b)\s*(\d{{1,3}})[-_ ]?({_OUTLINE})(?![A-Z0-9])", r"\3-\1 / \3-\2"),                     # '20/28-TSSOP'
+    (rf"(?<![A-Z0-9])({_OUTLINE})-?(\d{{1,3}})(?!W(?![A-Z])|mm|mil|x\d)[A-Z]{{1,4}}(?![A-Z0-9])", r"\1-\2"),                          # 'MSOP-8L', 'SOIC-8N'
+    (rf"(?<![A-Z0-9])({_OUTLINE})\s*(?:\(\s*(\d{{1,3}})\s*\)|/(\d{{1,3}}){_NO_SIZE})", lambda m: f"{m[1]}-{m[2] or m[3]}"),            # 'MSOP (8)', 'MSOP/8'
+    (rf"(?<![\w.-])(\d{{1,3}})[ _]({_OUTLINE})(?![A-Z0-9]|[-_ ]?\d)", r"\2-\1"))]                                                     # '8 MSOP'
+_LEADS_SAID = re.compile(r"(?i)(?<![A-Z0-9.])([2-9]|[1-9]\d{1,2})[-_ ]?(?:L(?:DS?|EAD(?:S|ED)?)?|P(?:INS?)?)(?![A-Z0-9]|\s*\+\s*tab)[-_ ,]*")
+_NO_COUNT = re.compile(rf"(?i)(?<![A-Z0-9])({_OUTLINE})(?![A-Z0-9]|[-_ ]?\d)")
+
+
+def _plain_counts(text):
+    """A text with every count of leads it gives beside a package's name written so that _families_named and package_words read it: 'MSOP-8L', '8LD MSOP',
+    'MSOP (8)', '8-lead MSOP', 'MSOP, 8 pins' as 'MSOP-8', '20/28-TSSOP' as 'TSSOP-20 / TSSOP-28'. Those two take a bare count only, and a name whose count
+    they do not read names every count (review of #535)."""
+    for rx, to in _COUNTS:
+        text = rx.sub(to, text)
+    said = list(dict.fromkeys(_LEADS_SAID.findall(text)))
+    if not said:
+        return text
+    rest = _LEADS_SAID.sub(" ", text)
+    named, n = _NO_COUNT.subn(lambda m: " / ".join(f"{m[1]}-{k}" for k in said), rest)
+    first = re.search(rf"(?i)(?<![A-Z0-9]){_OUTLINE}", rest)
+    return named if n else rest + "".join(f" / {first[0]}-{k}" for k in said) if first else text
+
+
+def _counts_beside(text):
+    """(the counts of leads a text gives beside a package's name, the bare numbers in it that are no size, no rating and no name's own): 'SOT-23-5' gives 5,
+    'SOIC - 14' gives none and holds 14."""
+    fam, num = "\x01", "\x02"                                                # (a character no text has, for each name)
+    text = re.sub(rf"(?i)(?<![A-Z]){_NUMBERED}", num, re.sub(rf"(?i)(?<![A-Z]){_FAMILY}", fam, text.replace("_", " ")))
+    said = [m[m.lastindex] for m in re.finditer(
+        rf"{fam}[-. ]?(\d{{1,3}})(?=W?(?![A-Za-z0-9])){_NO_SIZE}|{num}[-. ]?(\d{{1,2}})(?![A-Za-z0-9]){_NO_SIZE}"
+        rf"|(?<![A-Za-z0-9.{fam}{num}-])(?:(\d{{1,3}})[- ]?(?={fam})|(\d{{1,2}})[- ]?(?={num}))", text)]
+    bare = re.findall(rf"(?<![A-Za-z0-9.,@x\u00d7*])(?<![A-Za-z]-)(?<![x\u00d7*] )([2-9]|[1-9]\d{{1,2}})(?![A-Za-z0-9]| ?=){_NO_SIZE}(?! ?(?:[VAW%\"\u00b0]|[kMG]?Hz)(?![a-z]))", text)
+    return {int(n) for n in said}, {int(n) for n in bare if len(n) < 3 or fam in text}
+
+
+def _other_count(text, land):
+    """True when a text (_plain_counts) gives a count of leads that is not this land's ('SOT-223-5' on the one with three and a tab), or gives none and holds a
+    bare number that no reader here explains ('SOIC - 14'). A tab and an exposed pad are counted by one maker and not by the next."""
+    from . import stdparts as SP
+    if not re.search(_OUTLINE, land):
+        return False
+    own, pads = _counts_beside(_plain_counts(land))[0], SP.spec_pins(land)
+    fits = own | {pads} - {None}
+    if re.search(r"(?<![A-Z])(?:SOT-?(?:223|89)|TO-?(?:25[12]|26[1-8])|D2?PAK)", land):
+        fits |= {n + k for n in own for k in (1, -1)} or {n - 1 for n in fits}
+    elif re.search(r"-\dEP(?:_|$)", land):
+        fits |= {n + 1 for n in fits}
+    said, bare = _counts_beside(text)
+    return bool(fits and (said or bare) - fits)
+
+
+def _other_width(text, land):
+    """True when a text says another body width than a small outline's land has: 'SOIC-16W', 'SOIC-16 7.5mm' on the 3.9 mm one."""
+    mine = _families_named(land)
+    if not mine or mine[0][0] != "SO" or not mine[0][2]:
+        return False
+    wide, has = mine[0][2] >= (5 if mine[0][1] == 8 or re.search(r"\dW_", land) else 7), _sizes_said(land)     # (wide is 7.5 mm; a SOIC-8W and KiCad's own 16W may be 5.3)
+    return bool((_SO_NARROW if wide else _SO_WIDE).search(text)) or \
+        bool(has) and any(min(abs(x - y) for y in has) > 0.3 for x in _sizes_said(text) if x > 3.5)      # (no pitch, no height)
+
+
 def cell_names_land(cell, land, kind=None):
     """True when a BOM's footprint cell names this KiCad land's package, however little it says: the land's own name
     with or without its library, the same land written another way (altium_export.lands_differ), its hand-solder or
@@ -9521,18 +9719,17 @@ def cell_names_land(cell, land, kind=None):
         return False
     if _sits_another_way(said, land):
         return False
-    mine = _families_named(land)
-    if mine and mine[0][0] == "SO" and mine[0][2]:          # (wide is 7.5 mm; a SOIC-8W and KiCad's own 16W may be 5.3)
-        wide = mine[0][2] >= (5 if mine[0][1] == 8 or re.search(r"\dW_", land) else 7)
-        if (_SO_NARROW if wide else _SO_WIDE).search(said):
-            return False
+    if _other_count(_ipc_land(said) or _plain_counts(said), land):
+        return False
+    if _other_width(said, land):
+        return False
     if not lands_differ(land, said):
         return True
     diode = kind in ("D", "LED") or land.startswith("D_")
     if any(SP.POWER_PKG.search(t) or POWER_LAND.search(t) for t in (land, said)):
         return land in _lands_named(said, diode, kind="D" if diode else kind)     # 'PowerPAK SO-8' is no SOIC-8: its drain
     said = _ipc_land(said) or _distributor_alias(said)                            # pad lies under the body
-    has = _sizes_said(land)
+    has, mine = _sizes_said(land), _families_named(land)
     if has and any(min(abs(x - y) for y in has) > 0.3 for x in _sizes_said(said)):
         return False                                    # '3x3mm' on the 2.5 mm LGA, '208mil' on the 3.9 mm SOIC
     # KiCad's P0.5mm (0.4 and 0.45 mm are made too), W7.62mm (a DIP's rows), EP4x4mm; EasyEDA's P0.50, EP4.0
@@ -10790,6 +10987,8 @@ def passive_description(item, st, ln):
     value = RU.fmt_number(v, cat, "si_unit") + ("Ω" if cat == "Resistors" else "")
     if two_readings(raw):                                           # '4,700 pF' is held, 4.7 pF or 4.7 nF: as the BOM has it
         value = re.match(r"[\d,\s]+\w*", raw).group(0)
+    if cat == "Resistors" and r_in_front(raw) and not RC._filled(_par(item).get("Manufacturer Part Number")):
+        value = raw.split()[0]                                      # (and 'R100', 100 or 0.1 ohm)
     beside = _ratings_beside(item, ln, cat)
     return " ".join(x for x in (f["cat3"], value, *(f[k] or beside.get(k) for k in ("tolerance", "voltage", "dielectric", "power")), pkg) if x)
 

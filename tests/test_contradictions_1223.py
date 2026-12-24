@@ -118,7 +118,7 @@ _chip = lambda name, desc, pins=8: TL.ksym(name, [str(i) for i in range(1, pins 
 SYMS = {"Comparator:LM393": _chip("LM393", "Low-Power, Low-Offset Voltage, Dual Comparators, SOIC-8"), "Comparator:LM339": _chip("LM339", "Quad comparators, SOIC-14", 14),
         "Comparator:LM2903": _chip("LM2903", "Low-Power, Low-Offset Voltage, Dual Comparators, SOIC-8"),
         "74xx:74HC14": _chip("74HC14", "Hex inverter schmitt trigger"), "74xx:74LS08": _chip("74LS08", "Quad And2"), "74xx:74LS14": _chip("74LS14", "Hex inverter schmitt trigger"),
-        "Regulator_Linear:TPS73633DBV": _chip("TPS73633DBV", "Cap free NMOS 400mA LDO, Low Drop 3.3V Regulator, SOT-23-5"),
+        "Regulator_Linear:TPS73633DBV": _chip("TPS73633DBV", "Cap free NMOS 400mA LDO, Low Drop 3.3V Regulator, SOIC-8"),
         "Reference_Voltage:REF3033": _chip("REF3033", "3.3V 50-ppm/°C Max, 50-µA, CMOS Voltage Reference, SOT-23-3"),
         "Device:C": TL.ksym("C", ["1", "2"], "C", desc="Unpolarized capacitor")}
 HEAD = "Designator,Qty,Value,Footprint,Manufacturer,MPN,Description,LibRef,Remark"
