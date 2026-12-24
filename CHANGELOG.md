@@ -19,8 +19,11 @@ pins, could end up with no net in Altium. The pads of such pins are then not con
   and 0.3.1 also did it with 23 more, among them the bare ESP32-S3 chip (not the WROOM module), CH340K and CH32V203C.
   [All 58 symbols with their pins](#altium-symbols-with-pins-on-no-net-made-by-030-to-041). KiCad libraries are not affected.
 - **Such a part in your library.** An update alone does not repair it. Run your list again with 0.4.2: it holds the part
-  and names the pins. Build the part again (`ecadlib librarian BOM --refresh PART`), approve the change
-  (`ecadlib part approve`), then sync your Altium library or push to Altium 365 again.
+  and names the pins. Build the part again (`ecadlib librarian BOM --refresh PART`), look at the change and approve it
+  (**Approve the update** on ecadlib's page; in a terminal, `ecadlib part status plan.json` shows the change and the command).
+  Then sync your Altium library or push to Altium 365 again. Until then the old symbol stays there and can still be placed.
+- **In Altium 365, from version 0.3.0 or 0.3.1.** A push does not replace such a part, and ecadlib says so: replace its symbol
+  there by hand.
 - **Such a part in a design.** Update it from the library, then check that every pin in the list has its net.
 - **A board that is already made.** Look at these pads. They have no connection unless somebody drew one by hand.
 - **How we know.** We read back the files that each version writes and compared them with KiCad's library. What Altium does
@@ -36,8 +39,8 @@ pins, could end up with no net in Altium. The pads of such pins are then not con
 - **Every line is compared with its part number.** When the value, the size, the voltage or the words of a line belong to
   another part than its number, the part is held and the reason names both.
 - **Pads are compared with the maker's drawing.** Pads built from a datasheet are released without you only when a
-  separate AI look at the maker's drawing confirms them. With an AI key, KiCad's and the standard footprints are compared
-  too, as far as the datasheet draws them.
+  separate check confirms them against that drawing or the maker's table of pad sizes. With an AI key, KiCad's and the
+  standard footprints are compared with the drawing too, as far as the datasheet has one.
 - **Claude Sonnet 5.6 is the default model.** Reading a part's datasheet cost about 23 cents in our runs of December, against
   44 with Claude Opus 5.5; the look at the pads adds about 4 cents (an estimate). A model you picked stays picked.
 - Old Excel lists (`.xls`) and lists saved as a web page are read.
@@ -74,7 +77,8 @@ KiCad draws some supply and ground pins on one spot, shows one of them, hides th
 hidden ones into the Altium symbol without a net, so by Altium's manual their pads stay unconnected. 0.4.2 joins them to
 the pin that is shown. The names are those of KiCad's library; a small `x` stands for any letter or digit. These parts are
 rare: in 589 real parts lists of open-source boards (24,151 parts), three released parts came from such a symbol.
-`ecadlib release-check plan.json` names the ones in a library without building anything.
+`ecadlib release-check plan.json` names the ones in a library and holds them, without building anything. What to do about
+them stands above, under *In short*.
 
 Versions 0.3.0, 0.3.1, 0.4.0 and 0.4.1:
 
@@ -116,7 +120,8 @@ Versions 0.3.0, 0.3.1, 0.4.0 and 0.4.1:
 | Regulator_Switching:LM76005 | SW: 2-5 |
 | Switch:SW_MEC_5G | A: 2; B: 4 |
 
-Versions 0.3.0 and 0.3.1 only:
+Versions 0.3.0 and 0.3.1 only. In a library of theirs the first run can also hold a few good parts, because these versions did
+not store which pins KiCad marks as not connected. Building those again releases them.
 
 | KiCad's symbol | Pins with no net in Altium |
 |---|---|
