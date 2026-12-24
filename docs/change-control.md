@@ -44,9 +44,12 @@ revision ready while the change waits.
 A symbol or footprint picked (`ecadlib resolve`) while a corrected line's change waits goes onto the part that change
 built, not onto the released one.
 
-A symbol you pick for a released part can wait with a question about its footprint (it is drawn for another package). The
-footprint you pick next, the one the part has or another, is the answer: the two are released together. While a pick waits,
-the released part stays as it is, also when a later run builds the part again; a pick you rejected is not built again.
+A symbol you pick for a released part can wait with a question about its package (it is drawn for another one). The
+footprint you pick next, the one the part has or another, is the answer: the two are released together. Pick the symbol
+the part has again, and the other one no longer waits. Resistors, capacitors and coils share one symbol file, so there a
+waiting symbol is decided for all of them, with `part approve` or `part reject`. While a pick waits, the released part
+stays as it is, also when a later run builds the part again. A pick you rejected or took back with `part revert` is not
+built again, and what you had picked and released before it stays; to have it after all, pick it again.
 
 ## What counts as a change
 

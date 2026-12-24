@@ -4148,9 +4148,7 @@ class Run:
         try:                                        # Oliver 12-06: a package only the BOM names is held, with the reason
             doubt = None if picked else \
                 self.diode_pair_doubt(st, ln, row, str(_par(item).get("Manufacturer Part Number") or "").strip()) \
-                or package_unconfirmed(st, item, ln, row, kind,   # (st: a maker land a read confirmed is not asked)
-                                       pdf=lambda: self.package_pdf(item, ln, row, st),
-                                       unnumbered=not RU.asks_part_number(getattr(self, "rules", None)), pair=pair)
+                or self.package_asked(st, item, ln, row, kind, pair)
             if fp.get("kicad_mod") and st.get("symbol") and not doubt and not picked:
                 doubt = listing_clash(st, item, row, (self.out / fp["kicad_mod"]).read_text(encoding="utf-8"), ln)
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
@@ -4203,7 +4201,27 @@ class Run:
         if not src.startswith(("kicad:", "standard:")):              # (a name that says little, or none: its pads too)
             built = {"datasheet": "the one read from the datasheet", "easyeda": f"EasyEDA's {built}"}.get(src.split(":")[0], built) + (
                 f" ({EK.pads_said(pads)})" if pads else "")
-        return f"footprint: the symbol picked is drawn for {drawn.split(':')[-1]} but the land built is {built}: check which package the part has"
+        which = ", ".join(x for x in (ref.partition(":")[2], HL.map_said(sym)) if x)        # (a yes for this symbol is none for the next one)
+        return f"footprint: the symbol picked ({which}) is drawn for {drawn.split(':')[-1]} but the land built is {built}: check which package the part has"
+
+    def older_pick(self, st, item, ln, row, kind):
+        """The questions about the footprint beside a symbol that somebody picked, for a part that this run does not build: 0.4.1 released it and
+        asked nothing (its record has no `own_land`). They go into the record as if it had been built now, so they are asked once."""
+        sym, fp = st.get("symbol") or {}, st.get("footprint") or {}
+        if not sym.get("chosen") or "own_land" in sym or not str(sym.get("source") or "").startswith(("kicad:", "local:")) or \
+                fp.get("chosen") and fp.get("chosen_by") != "assistant":
+            return
+        if sym.get("pin_map") or sym["source"] != hint_symbol(st):
+            st.pop("kicad_pair", None)                   # (0.4.1 left it: no longer KiCad's own symbol on the land that symbol names)
+        ask = self.picked_sym_land(st, kind) or replaced_guess(st) and self.package_asked(st, item, ln, row, kind)
+        if ask and HL.PICK_ASKS.match(ask) and ask not in st["verify"]:
+            st["verify"].append(ask)
+
+    def package_asked(self, st, item, ln, row, kind, pair=None):
+        """package_unconfirmed, with this part's datasheet and the rules of this library."""
+        return package_unconfirmed(st, item, ln, row, kind,   # (st: a maker land a read confirmed is not asked)
+                                   pdf=lambda: self.package_pdf(item, ln, row, st),
+                                   unnumbered=not RU.asks_part_number(getattr(self, "rules", None)), pair=pair)
 
     def same_picked_land(self, sym_src, drawn, src, pads, kind):
         """True when the land built (src, its pads) is the one that the library of a picked symbol names (drawn): by KiCad's names of the two when
@@ -11343,8 +11361,6 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             if (was.get("symbol") or {}).get("ref") and was["symbol"].get("file") == st["symbol"]["file"]:   # kept as built, so
                 it["symbol"]["ref"] = was["symbol"]["ref"]          # under the Library Ref its file holds: not a new one this
                 it["comment"] = was.get("comment", it.get("comment"))       # run's words would give it (the part search silent today)
-            for k in ("symbol", "footprint"):
-                r.written.setdefault(str(out / st[k]["file"]), st[k])
             # review 2026-12-06 (R3): the fingerprint leaves out the cells only the clash holds read (description,
             # manufacturer, the part search's row), so a ready part stays as built; the holds are asked again
             # a half a person picked that waits for its approval, or was rejected, is not the released part's: that one is
@@ -11353,11 +11369,14 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
                     and (was.get("source") or {}).get(k) not in (None, st[k].get("source"))}
             picks = {k: st[k] for k in kept}
             st.update({k: v for k, v in kept.items() if v})
+            for k in ("symbol", "footprint"):              # (what the file on disk is, for the parts that share it)
+                r.written.setdefault(str(out / st[k]["file"]), st[k])
             kind = passive_kind(it, ln, str(row.get("src_description") or ""))
             r.drawn_as(st, ln, finished=True)
             line_clashes(st, it, ln, row, kind, rerun=True)
             own = r.own_land_hold(st, it, ln, row, kind)
             _keep_holds(st, [*waits, *([own] if own else [])])
+            r.older_pick(st, it, ln, row, kind)
             st.update(picks)
             if (st.get("land_check") or {}).get("owed"):  # finished but for the look: no key was set, or only its price was asked
                 r.looks_after.append((st, it, ln, row))
@@ -11366,11 +11385,11 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     redone = [old[it["name"]] for it, *_ in todo if it["name"] in old]
     if redone:                                 # a hand edit of a released part is held (kept) before it is built again
         gate.keep_edits(redone)
-    keeps = {}
+    keeps, released = {}, {}
     for it, *_ in todo:
         old_st = state.get(it["name"]) or {}
-        picked = gate.picks_kept(it["name"], {k for k in ("symbol", "footprint") if (old_st.get(k) or {}).get("chosen")})
-        keeps[it["name"]] = keep = {k: old_st[k] for k in ("symbol", "footprint") if k in picked and (out / old_st[k]["file"]).exists()}
+        released[it["name"]] = gate.released_picks(it["name"], old_st)
+        keeps[it["name"]] = keep = {k: rec for k, rec in gate.picks_kept(it["name"], old_st).items() if (out / rec["file"]).exists()}
         for rec in keep.values():          # a chosen file another part shares is reused, never overwritten by its fetch
             r.written.setdefault(str(out / rec["file"]), rec)
         if "footprint" in keep and old_st.get("symbol"):
@@ -11409,6 +11428,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             _keep_holds(st, waits)
             if edit_of(it):                        # (a part whose land another source gave asked no edit: built all the same)
                 st["edit"] = FE.stamp(edit_of(it))
+            if released[it["name"]]:
+                st["released_picks"] = released[it["name"]]
             state[it["name"]] = st
             if progress is not None:
                 gone = [k for k in ("symbol", "footprint") if not st.get(k)]

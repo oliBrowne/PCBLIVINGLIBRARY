@@ -30,14 +30,22 @@ ASSISTANT_PICK = re.compile(r"your assistant picked the (symbol|footprint) ")
 
 # what the librarian's last step (Run.finish_part) asks about the footprint beside a symbol that somebody picked: it is asked of that symbol, never
 # of the released part that has another one (change_gate, librarian.pick_waits), and a footprint that a person picks answers it (resolve.choose)
-PICK_ASKS = re.compile(r"footprint: the symbol picked is drawn for |package: the land built \(\S+\) is the one of \S+, a near match of .+ that "
-                       r"somebody replaced by another symbol")
+PICK_ASKS = re.compile(r"footprint: the symbol picked \(.+\) is drawn for |package: the land built \(\S+\) is the one of \S+, a near match of .+ "
+                       r"that somebody replaced by another symbol")
+# ... and what is asked of any part whose sources name two packages: the footprint a person picks is the answer to it too
+PACKAGE_ASKS = re.compile(r": check which package the \w+ has$")
+
+
+def map_said(rec):
+    """'pin map 1->2, 2->1' of a picked symbol's build record, "" for one with none."""
+    pm = ", ".join(f"{a}->{b}" for a, b in (rec.get("pin_map") or {}).items())
+    return f"pin map {pm}" if pm else ""
 
 
 def assistant_pick(kind, rec):
     """The hold for one half (`rec`: its build record) an assistant picked."""
-    pm = ", ".join(f"{a}->{b}" for a, b in (rec.get("pin_map") or {}).items())
-    return (f"your assistant picked the {kind} {rec.get('source')}{f' (pin map {pm})' if pm else ''}, no person has: "
+    pm = map_said(rec)
+    return (f"your assistant picked the {kind} {rec.get('source')}{f' ({pm})' if pm else ''}, no person has: "
             "compare it with the datasheet")
 
 

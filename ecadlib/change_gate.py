@@ -389,6 +389,7 @@ class Guard:
         self.built, self.skipped = set(), set()   # parts this run built / left as librarian_state.json has them: said by
         #                                           the builder (BUILDERS) before it settles
         self.picks = set()                     # parts this run built with a symbol / footprint that somebody picked (picks_kept)
+        self.halves = ()                       # ... and the halves that a pick is of (resolve)
         self._lock = None
         self._begun = False                    # begin() ran: what the writer found on disk was checked there
         self.whole = None                      # the whole plan, as begin() was given it
@@ -811,6 +812,7 @@ class Guard:
             if self._is_head(new, head):
                 self._rating_put_back(it, head)
                 self._rebuilt_as_head(it, head)
+                self._picked_as_head(it, head)
                 self._note_rebuilt(it, head)
                 self._mark_unchanged(it, head)
                 self._settle_sides(it, head, new)
@@ -837,7 +839,7 @@ class Guard:
                     if c.get("area") == "model":
                         c["least"] = "hold"
             dec = decide(changes, self.policy, self.mode)
-            rej = self.ledger.rejected(it["name"], new["hashes"]["digest"], new) if dec["action"] == "hold" else None
+            rej = self._rejected(it["name"], new) if dec["action"] == "hold" else None
             todo[it["name"]] = {"item": it, "head": head, "fp": new, "changes": changes, "dec": dec, "rejected": rej}
         for t in todo.values():                # a recipe edited beside an edited library file: not released
             if t["dec"]["action"] == "hold" or self.mode == "observe":
@@ -845,7 +847,7 @@ class Guard:
             why = recipe_unmatched(t["item"], t["head"], self.base, rewrote=self._rewrote)
             if why:
                 t["dec"] = dict(t["dec"], action="hold", why=why + list(t["dec"].get("why") or []))
-                t["rejected"] = self.ledger.rejected(t["item"]["name"], t["fp"]["hashes"]["digest"], t["fp"])
+                t["rejected"] = self._rejected(t["item"]["name"], t["fp"])
         self._check_releases([t for t in todo.values() if t["dec"]["action"] != "hold"])
         for name, t in todo.items():
             if t["dec"]["action"] == "hold":
@@ -989,7 +991,7 @@ class Guard:
                 continue
             why = f"fails the release check ({', '.join(chk.get('hold_reasons') or []) or 'held'})"
             t["dec"] = dict(t["dec"], action="hold", why=[why] + list(t["dec"].get("why") or []))
-            t["rejected"] = self.ledger.rejected(t["item"]["name"], t["fp"]["hashes"]["digest"], t["fp"])
+            t["rejected"] = self._rejected(t["item"]["name"], t["fp"])
 
     @_locked_step
     def restyle(self, before, after):
@@ -1162,20 +1164,33 @@ class Guard:
         return out
 
     def build_held(self, part):
-        """The digest of this part's last build when it was held and never released, else "": librarian_state.json then
-        describes that build while the files on disk are the released ones, so the two are never put together (review
-        2026-12-22: the next free click released the old pins under the new datasheet's name)."""
-        since = set()
-        for e in reversed(self.ledger.history(part)):
+        """The digest of this part's last build when what is released is another one, else "": it was held and never released, or
+        released and taken back since (`part revert`). librarian_state.json then describes that build while the files on disk are the
+        released ones, so the two are never put together (review 2026-12-22: the next free click released the old pins under the new
+        datasheet's name)."""
+        lines, later = self.ledger.history(part), []
+        while lines:
+            e = lines.pop()
+            if e.get("writer") in BUILDERS and (e.get("event") in (*LG.RELEASES, "rebuilt", "superseded") or
+                                                e.get("event") == "hold" and e.get("built", True)):     # (no "built": an older ecadlib's line)
+                break
             if e.get("event") in LG.RELEASES:
-                since |= self.ledger.digests(e)
-            if e.get("writer") not in BUILDERS:
-                continue
-            if e.get("event") == "hold" and e.get("built", True):      # (no "built": an older ecadlib's line)
-                return "" if e.get("digest") in since else e.get("digest")
-            if e.get("event") in (*LG.RELEASES, "rebuilt", "superseded"):
-                return ""
-        return ""
+                later.insert(0, e)
+        else:
+            return ""
+        out = e["event"] != "hold"
+        if out and not any(x["event"] == "revert" for x in later):
+            return ""
+        if e["event"] == "superseded":                     # (built as the released revision again)
+            e = next((x for x in reversed(lines) if x.get("event") in LG.RELEASES), e)
+        its = self.ledger.digests(e)
+        for x in later:
+            now = self.ledger.digests(x)
+            if x["event"] == "revert" or now & its:
+                out = bool(now & its)
+            elif out:                                      # (its style, or an edit by hand: still that build)
+                its |= now
+        return "" if out else e.get("digest")
 
     def line_change(self, part):
         """The change of the released revision that a corrected BOM line made and nobody has rejected, or None."""
@@ -1187,19 +1202,48 @@ class Guard:
         head, prop = self.ledger.head(part), self.ledger.proposal(part)
         return prop if head and prop and not prop.get("rejected") and prop.get("base") == head.get("revision") else None
 
-    def picks_kept(self, part, halves):
-        """The picked halves that a new build of this part keeps (librarian). The files on disk are the released ones, so of a pick that was
-        never released the change's own files are put there first while it waits, and nothing is kept once somebody rejected it (review
-        2026-12-24: the next build gave the released drawing the name of the symbol that had been refused)."""
+    def _rejected(self, part, fp):
+        """The line with which somebody rejected this very change (ledger.rejected), or None. A person who picks what was rejected again takes
+        that no back (review 2026-12-24: it stayed, and the footprint picked next went under the symbol that was to be replaced); your
+        assistant's pick and a new build do not."""
+        return None if self.chosen_by and part in self.built else self.ledger.rejected(part, fp["hashes"]["digest"], fp)
+
+    def picks_kept(self, part, rec):
+        """The picked halves of this build record that a new build of the part keeps (librarian) -> {half: its record}. The files on disk are the
+        released ones, so of a pick that was never released the change's own files are put there first while it waits. Once somebody rejected it,
+        the picks of the released part are kept in its place (review 2026-12-24: the next build gave the released drawing the name of the symbol
+        that had been refused, and then had forgotten what the person had picked and released before)."""
+        halves = {k: rec[k] for k in ("symbol", "footprint") if (rec.get(k) or {}).get("chosen")}
         held = self.build_held(part) if halves else ""
         if held:
             prop = self.open_change(part)
             if not prop or prop.get("digest") != held:
-                return set()
+                return self.picks_out(part, rec)
             self.ledger.restore_files({k: r for k, r in (prop.get("files") or {}).items()
                                        if ("footprint" if k == "kicad_mod" else k) in halves}, self.base)
         self.picks |= {part} if halves else set()
         return halves
+
+    def picks_out(self, part, rec):
+        """The picked halves of the released part, as the record of another build of it carries them (released_picks) -> {half: its record}."""
+        was, head = rec.get("released_picks") or {}, self.ledger.head(part)
+        then = self.ledger.revision(part, was["revision"]) if was and head else None
+        return {k: r for k, r in was["halves"].items() if self.same_half(then, head, k)} if then else {}
+
+    def released_picks(self, part, rec):
+        """What picks_out reads, for the record that takes this one's place: {"revision": the released one, "halves": those of it that
+        somebody picked}, off the record where it describes the released part and as it carries it where not. None: there is none."""
+        if self.build_held(part):
+            return rec.get("released_picks")
+        head, halves = self.ledger.head(part), {k: dict(rec[k]) for k in ("symbol", "footprint") if (rec.get(k) or {}).get("chosen")}
+        if "footprint" in halves and rec.get("symbol"):
+            halves["footprint"].setdefault("chosen_under", rec["symbol"].get("source"))         # (librarian.picked_under)
+        return {"revision": head["revision"], "halves": halves} if head and halves else None
+
+    def same_half(self, a, b, k):
+        """True when two revisions (or a change that waits) have the same symbol / footprint (k): from one source, with the same pins / pads."""
+        row = lambda e: ((self.ledger.fingerprint(e) or {}).get(k) or {}).get("pins" if k == "symbol" else "pads")       # (a pin map: other pins)
+        return (a.get("source") or {}).get(k) == (b.get("source") or {}).get(k) and row(a) == row(b)
 
     @staticmethod
     def _of_the_pick(t, looks):
@@ -1404,6 +1448,19 @@ class Guard:
             self.log(f"  change clear {it['name']:<28} the held change ({CD.summary(prop.get('changes') or [])})"
                      f" is gone: rebuilt as released r{head.get('revision')}")
 
+    def _picked_as_head(self, it, head):
+        """A person picked the symbol / footprint that the released part has already (resolve): another one that waits in its place is off the
+        table (review 2026-12-24: a yes for it later put that drawing out under the released one's name). Not where the change is decided with
+        another part's (they share the file): it waits on for the two, since a yes for the other part would write that file."""
+        prop = self.ledger.proposal(it["name"]) if self.halves and self.chosen_by and it["name"] in self.built else None
+        if not prop or prop.get("base") != head.get("revision") or prop.get("writer") not in BUILDERS or \
+                len(proposal_group(self.ledger, it["name"])) > 1:
+            return
+        if not all(self.same_half(prop, head, k) for k in self.halves):
+            self.ledger.append({"event": "superseded", "part": it["name"], "digest": prop.get("digest"), "revision": head.get("revision"),
+                                "writer": self.writer, "by": self.who(), "reason": f"picked the released {' and '.join(self.halves)} again"})
+            self.ledger.drop_proposal(it["name"])
+
     def _mark_unchanged(self, it, head):
         prop = self.ledger.proposal(it["name"])
         if prop and prop.get("base") == head.get("revision"):
@@ -1474,13 +1531,13 @@ class Guard:
         edited = self._bom_edited(it, head) if head else ""        # the change comes from a corrected BOM line
         if prev and name not in self.built:                        # (an edit of the released files says nothing of it)
             edited = prev.get("edited") or edited
-        if prev and digest in self.ledger.digests(prev) and (prev.get("edited") or "") == edited:
+        if prev and digest in self.ledger.digests(prev) and (prev.get("edited") or "") == edited and not (prev.get("rejected") and not t["rejected"]):
             if (self.chosen_by or self.writer == "resolve" or t.get("asked")) and prev.get("asked") != t.get("asked"):
                 prev["asked"] = t.get("asked")                     # the same pick again: what is asked now
                 self.ledger.save_proposal(prev)
             if t.get("refused"):
                 self._refused(prev, t["refused"])
-            return prev
+            return self._built_as(prev)
         chosen = self.chosen_by and not t.get("refused")    # a refused choice is not counted as an approval
         prop = {"part": name, "base": base, "digest": digest, "writer": self.writer, "by": self.who(),
                 "at": LG.now(), "fingerprint": self.ledger.put_json(fp), "files": self.ledger.snapshot_files(it, self.base),
@@ -1494,13 +1551,23 @@ class Guard:
                 "used_in": [p for p, *_ in LG.used_in(self.folder, name)], **({"twin": t["twin"]} if t.get("twin") else {})}
         self.ledger.save_proposal(prop)
         if not t["rejected"]:
+            no = self.ledger.rejected(name, digest, fp)            # (a person picked it again: _rejected)
             self.ledger.append({"event": "hold", "part": name, "base": base, "digest": digest,
                                 "writer": self.writer, "by": prop["by"], "classes": prop["classes"],
                                 "changes": [{"class": c["class"], "text": c["text"]} for c in changes], "why": dec["why"],
                                 **({"built": name in self.built} if self.writer in BUILDERS else {}),
+                                **({"takes_back": no.get("at")} if no else {}),
                                 **({"twin": t["twin"]} if t.get("twin") else {})})
         if t.get("refused"):
             self._refused(prop, t["refused"])
+        return self._built_as(prop)
+
+    def _built_as(self, prop):
+        """The ledger says that this change is the part's last build (build_held), also when it was there before: another part that shares the file
+        brought it, or somebody rejected it (review 2026-12-24: the next build took the pick for the released part's own)."""
+        if self.writer in BUILDERS and prop["part"] in self.built and not self.build_held(prop["part"]):
+            self.ledger.append({"event": "hold", "part": prop["part"], "base": prop["base"], "digest": prop["digest"], "writer": self.writer,
+                                "by": self.who(), "why": "built again as the change that " + ("was rejected" if prop.get("rejected") else "waits"), "built": True})
         return prop
 
     def _refused(self, prop, refused):

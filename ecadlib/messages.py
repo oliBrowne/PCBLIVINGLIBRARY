@@ -358,11 +358,11 @@ CODES = {
                                        "Pick the footprint too, or compare this one with the datasheet and release the part yourself.",
                                        [r"^(?:verify: )?package: the land built \((?:\w+:)*(?P<land>[^:()]+)\) is the one of (?P<sym>\S+), "
                                         r"a near match of (?P<mpn>.+?) that somebody replaced by another symbol"]),
-    "librarian.picked_symbol_land": ("The symbol that was picked is drawn for {sym}, but the footprint built is {have}. Another package can "
-                                     "have its pins in another order.",
+    "librarian.picked_symbol_land": ("The symbol that was picked, {picked}, is drawn for {sym}, but the footprint built is {have}. Another "
+                                     "package can have its pins in another order.",
                                      "Check in the datasheet which package the part comes in and which pin is which there. Then pick the right "
                                      "footprint or symbol, or release the part yourself if both are right.",
-                                     [r"^(?:verify: )?footprint: the symbol picked is drawn for (?P<sym>.+?) but the land built is "
+                                     [r"^(?:verify: )?footprint: the symbol picked \((?P<picked>.+?)\) is drawn for (?P<sym>.+?) but the land built is "
                                       r"(?P<have>.+?): check which package"]),
     "librarian.package_not_plain": ("{who} says {said}, and the footprint built ({land}) is another form of it.",
                                     "Compare the footprint with the datasheet, then pick the right one or release the "

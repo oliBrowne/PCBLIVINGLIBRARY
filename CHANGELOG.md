@@ -1226,12 +1226,15 @@ a minor release may change command-line options and file formats.
   its own datasheet lists in another package). Pick the footprint too, the one built or another, and these questions are settled: the
   part goes out and later runs do not ask again. A footprint you picked is no longer held because the symbol names another one. A part
   that is released already stays as it is while the symbol waits, and the footprint you pick releases the two together. Every version up
-  to 0.4.1 released such parts: **if you picked symbols by hand, compare the footprints of those parts with the datasheet once.**
+  to 0.4.1 released such parts. **The next run of your list asks about the ones that are in your library**, each once: pick the footprint
+  or release the part as it is, and it goes out again.
 - `librarian BOM --refresh PART` draws a symbol you picked by hand anew from its library, with its pin map. Until now it stayed as an
   older version had drawn it, and the part was proposed without its footprint, 3D model and datasheet link.
-- A pick for a released part that still waits (its pins do not fit, or a question is open) is built again as what you picked, and one
-  that you rejected does not come back. Every version up to 0.4.1 released the old drawing under the name of the refused symbol as soon
-  as the description of the part changed.
+- A pick for a released part that still waits (its pins do not fit, or a question is open) is built again as what you picked. One that
+  you rejected, or took back with `ecadlib part revert`, does not come back unless you pick it again, and what you had picked and
+  released before it stays. Every version up to 0.4.1 released the old drawing under the name of the refused symbol as soon as the
+  description of the part changed. Picking the released symbol again ends the wait of another one. Resistors, capacitors and coils
+  share one symbol file: there a waiting symbol is decided for all of them (`ecadlib part approve` or `part reject`).
 
 ## [0.4.2] - 2026-12-21
 

@@ -76,7 +76,7 @@ def test_a_hidden_pin_on_no_net_holds_the_part(tmp_path):
     for name in ("", "~"):
         assert held(tmp_path, _1_1=gate + pin("MP", name, 2.54, 0, hide=True)) == "hidden in the Altium symbol and joined to no net: unnamed (MP)", name
     said = M.explain("pins: hidden in the Altium symbol and joined to no net: G (8)")
-    assert said["code"] == "pins.hidden_pin" and all(w in said["fix"] for w in ("--refresh PART", "part approve", "choose symbol")), said
+    assert said["code"] == "pins.hidden_pin" and all(w in said["fix"] for w in ("--refresh PART", "part approve")), said
 
 
 @lite

@@ -712,18 +712,19 @@ def _waiting(gate, part, held):
 
 
 def _asks_land(gate, it, held, state):
-    """The symbol (its build record) that a person picked for a released part and that waits with a question about its footprint, or None. The
-    footprint a person picks next is the answer, so the two are one pick: on the released part alone it would be the new land under the
-    symbol that was to be replaced, and the question would stay. So it is where the released part has that symbol and what waits is the same
-    one drawn anew (librarian.picked_sym_again). Not one your assistant picked: nobody said yes to that yet."""
+    """The symbol (its build record) that a person picked for a released part and that waits with a question about its footprint or package, or
+    None. The footprint a person picks next is the answer, so the two are one pick: on the released part alone it would be the new land under
+    the symbol that was to be replaced, and the question would stay. So it is where the released part has that symbol and what waits is the
+    same one drawn anew (librarian.picked_sym_again). Not one your assistant picked: nobody said yes to that yet."""
     from . import change_gate as CG
     prop, rec = gate.open_change(it["name"]) if held else None, ((state or {}).get(it["name"]) or {}).get("symbol") or {}
     same = rec.get("source") == (it.get("source") or {}).get("symbol")
     if not prop or prop.get("digest") != held or not rec.get("chosen") or not (same or rec.get("chosen_by") == "person") \
-            or not str(rec.get("source")).startswith(("kicad:", "local:")):
+            or not str(rec.get("source")).startswith(("kicad:", "local:")) \
+            or same and gate.same_half(prop, gate.ledger.head(it["name"]), "symbol"):       # (only its footprint waits: nothing to draw)
         return None
     asked = [*CG.asked_of(prop), *((it.get("verify") or []) if same else [])]
-    return rec if any(HL.PICK_ASKS.match(str(q)) for q in asked) else None
+    return rec if any(HL.PICK_ASKS.match(str(q)) or HL.PACKAGE_ASKS.search(str(q)) for q in asked) else None
 
 
 def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, user=None, approve=True):
@@ -763,15 +764,21 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
                 and (base / it[d[0]]["file"]).is_file() and _plain_map(it[d[0]].get("pin_map")) == _plain_map(d[2])]
         done = [d for d in done if d not in same]
     st = {"name": part, "tried": [], "review": [], "verify": [], "found": {}, "hint_fp": "", **((state or {}).get(part) or {})}
+    head, prop, out = gate.ledger.head(part), gate.open_change(part) if held else None, gate.picks_out(part, st) if held else {}
     for k in KINDS:                            # the build record; a half it has not, or (the record is a waiting change's
-        r = st.get(k) or {}                    # and the pick changes the released part) not the released one: the plan's
-        if not r or held and done and not waiting and not (r.get("chosen") and r.get("file") == it[k].get("file")
-                                                           and r.get("source") == (it.get("source") or {}).get(k)):
-            st[k] = _plan_half(it, k)
+        r = st.get(k) or {}                    # and the pick changes the released part) not the released one: what the part's
+        if not r or held and done and not waiting:                                      # own picks were, or the plan's
+            own = lambda x: x.get("chosen") and x.get("file") == it[k].get("file") and x.get("source") == (it.get("source") or {}).get(k)
+            its = gate.same_half(prop, head, k) if prop else not r.get("pin_map")       # (the plan does not say whose pin map it has)
+            st[k] = next((dict(x) for x in (out.get(k) or {}, r if its else {}) if own(x)), None) or _plan_half(it, k)
+            if r and st[k] and not st[k].get("chosen"):
+                st[k].pop("pin_map", None)     # (the plan item keeps the map of the change that waits)
     before = copy.deepcopy(st), list(it.get("verify") or [])
-    rec, was_built = (state or {}).get(part) or {}, [before[0]]
-    if held and all(rec.get(k) for k in KINDS) and any(rec[k] != st[k] for k in KINDS):     # (what the last run asked, it asked of these)
-        was_built.append(dict(before[0], **{k: copy.deepcopy(rec[k]) for k in KINDS}))
+    if was := gate.released_picks(part, before[0]):
+        st["released_picks"] = was
+    last, was_built = (state or {}).get(part) or {}, [before[0]]
+    if held and all(last.get(k) for k in KINDS) and any(last[k] != st[k] for k in KINDS):     # (what the last run asked, it asked of these)
+        was_built.append(dict(before[0], **{k: copy.deepcopy(last[k]) for k in KINDS}))
     if state is not None and part in state:
         state[part] = st
     shared_with = lambda k: [i["name"] for i in items if i is not it and i[k].get("file") and
@@ -844,7 +851,7 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
     if shared:
         notes.append(f"{kind} file is shared with {', '.join(shared)}: " +
                      (f"they now use this {kind} too" if kind == "symbol" else "the same pads"))
-    halves, head = [k for k, _, _ in done], gate.ledger.head(part)
+    halves = [k for k, _, _ in done]
     moved = head and gate._bom_edited(it, head)     # its BOM line was corrected: what the pick replaced is not the released
     if done:                                        # part's, so what was said of it goes whatever the gate decides
         _last_checks(it, st, was_built, halves, approve, src, base)
@@ -852,8 +859,11 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
             RC.clear_doubts(e, it["source"], halves)
     if state is not None:                      # the gate's own release check reads the record's holds from the file
         write_text_atomic(state_f, json.dumps(state, indent=2))
-    gate.built = {part}
+    gate.built, gate.halves = {part}, tuple(halves)
     gated = gate.settle([it] + [i for i in items if i["name"] in rewritten])
+    if state is not None and held and not waiting and head and not any(r["part"] == part for r in gated) and gate.build_held(part):
+        # what the part has already, picked while another build waits or was refused: the record stays that one's, with this pick for the part
+        state[part] = dict(last, released_picks={"revision": head["revision"], "halves": {**out, **{k: st[k] for k in halves}}})
     for r in gated:
         if r["action"] == "hold" and r.get("refused"):
             notes.append(f"change to released {r['part']} r{r['revision']} not applied ({r['summary']}): {r['refused']}; "

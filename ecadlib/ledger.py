@@ -529,7 +529,8 @@ f"{self.path}:{n}: a broken ledger line ({ex}); nothing was changed",
         return sorted({e["part"] for e in self.lines() if e.get("event") in RELEASES})
 
     def rejected(self, part, digest, fp=None):
-        """The reject line for this proposed digest after the part's head, or None. fp: the proposed fingerprint,
+        """The reject line for this proposed digest after the part's head, or None: no longer once a person picked what it
+        rejected again (a hold line that `takes_back` that one: change_gate._rejected). fp: the proposed fingerprint,
         to match a reject line recorded by an older ecadlib (another fingerprint schema, so another digest): its
         snapshot is fingerprinted again, or (a line with no snapshot) its stored fingerprint is compared on what that
         schema recorded."""
@@ -543,6 +544,8 @@ f"{self.path}:{n}: a broken ledger line ({ex}); nothing was changed",
             if after and e.get("event") == "reject" and (e.get("digest") == digest or fp is not None
                                                          and self._same_proposal(e, fp)):
                 hit = e
+            elif hit and e.get("event") == "hold" and e.get("takes_back") == hit.get("at"):
+                hit = None
         return hit
 
     def _same_proposal(self, e, fp):
