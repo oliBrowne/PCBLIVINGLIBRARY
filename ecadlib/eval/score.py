@@ -179,7 +179,7 @@ def active_low(s, names=()):
     base, st = pin_low(n)
     if st == "suffix_n" and any(str(n or "").strip().upper() == base.upper() + "_P" for n in names):
         return False
-    return st is not None
+    return st is not None or bool(re.fullmatch(r"~\{[A-Za-z]{2,}\}[A-Za-z0-9]+", n))      # '~{INT}SQW': marked, in part
 
 
 VOLTS_RX = re.compile(r"\(?\s*(\d+)\.(\d+)\s*V\s*\)?")   # "AVDD (1.8V)": KiCad writes the voltage as a suffix, AVDD_1V8

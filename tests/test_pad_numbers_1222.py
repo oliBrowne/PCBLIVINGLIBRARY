@@ -270,3 +270,64 @@ if __name__ == "__main__":
     import sys
     from tests import run_all
     sys.exit(run_all.main(["test_pad_numbers_1222"]))
+
+
+# ---------------------------------------------------------------- a land drawn from the solder side
+MIRRORED = [8, 7, 6, 5, 1, 2, 3, 4]
+
+
+def test_a_land_seen_from_below_numbers_no_pad():
+    below = dict(ROWS, left=ROWS["right"], right=ROWS["left"])
+    for title in ("PCB layout (bottom view)", "Recommended land, solder side", "P.C.B. holes viewed from below", "Land pattern - underside", "Hole layout (back side)",
+                  "PCB mounting holes (soldering side view)", "Copper side", "Mirrored land", "Leiterplatte, L\u00f6tseite", "\u710a\u63a5\u9762"):
+        look = seen(lands=[land(below, title=title)])
+        for nums in (SO8, MIRRORED):
+            v = DC.verdict(numbered(soic(), nums), look)
+            assert (v["status"], v["numbers"]) == ("maker", "open") and KL.judge_read(v, True)[0] == KL.HELD, (title, nums)
+            assert KL.judge(v, "SOIC-8")[0] == KL.FITS                                    # KiCad's own numbers were not the question
+    for title in ("PCB layout (top view)", "Solder pads", "Recommended solder land", "PC board layout, side entry type", "for 0.56 uH and below", ""):
+        assert say(SO8, land(title=title)) == "match" and say(MIRRORED, land(title=title)) == "differs", title
+
+
+def test_the_looks_notes_may_say_that_the_land_is_seen_from_below():
+    said = lambda note: DC.numbers(numbered(soic(), SO8), seen(lands=[land()], notes=note))
+    for note in ("The land drawing is captioned bottom view.", "No list. The PCB holes are drawn as seen from the solder side"):
+        assert said(note) == "open", note
+    for note in ("", "The outline shows the underside. The land prints its numbers.", "The land is printed below the outline"):
+        assert said(note) == "match", note
+    a = answer()
+    a["notes"] = "The land is a bottom view"
+    assert DR.parse(message(a), [29, 30])["notes"] == a["notes"]
+
+
+def test_an_outline_still_numbers_the_pads_beside_a_land_from_below():
+    look = seen(lands=[land(title="bottom view")], outlines=[dict(SOIC_LEADS, pins=ROWS, view="top")])
+    assert DC.numbers(numbered(soic(), SO8), look) == "match" and DC.numbers(numbered(soic(), MIRRORED), look) == "differs"
+
+
+# ---------------------------------------------------------------- two named pads under a housing on one side
+def test_two_ends_that_matter_need_their_printed_numbers():
+    two = lambda a, b: [pad(-1, 0, 1.2, 1.7, num=a), pad(1, 0, 1.2, 1.7, num=b)]
+    draw = {"page": 1, "unit": "mm", "for_part": "yes", "pads_drawn": 2, "dims": [dim("pad_size", H, 1.2), dim("pad_size", V, 1.7), dim("centres", H, 2.0)]}
+    rows = lambda **k: dict({s: [] for s in ROWS}, **k)
+
+    def held(pads, ends=True, **k):
+        v = DC.verdict(pads, seen(lands=[dict(draw, **k)]), ends=ends)
+        assert v["status"] == "maker"
+        return KL.judge_read(v, True)[0] == KL.HELD
+    for pins in (rows(), rows(left=["1"], right=[""]), rows(left=["+"], right=["-"])):
+        assert held(two("1", "2"), pins=pins) and held(two("2", "1"), pins=pins) and not held(two("1", "2"), ends=False, pins=pins), pins
+    for pins in (rows(left=["1"], right=["2"]), rows(bottom=["1", "2"])):
+        assert not held(two("1", "2"), pins=pins) and held(two("2", "1"), pins=pins)       # never by half a turn
+        assert held(two("1", "2"), pins=pins, title="solder side")
+    # a land that prints every number the other way round differs, and no other source outweighs it
+    seen_by = {"numbers": "KiCad land", "row": {"row": "X", "page": 1}}
+    line = lambda *n: [pad(2 * i - len(n) + 1, 0, 1.2, 1.7, num=x) for i, x in enumerate(n)]
+    for n in (2, 3, 5):
+        nums = [str(i + 1) for i in range(n)]
+        for back in (False, True):
+            v = DC.verdict(line(*nums[::-1 if back else 1]), seen(lands=[dict(draw, pads_drawn=n, pins=rows(bottom=nums))]), ends=True)
+            assert v["numbers"] == ("differs" if back else "match") and (KL.judge_read(v, True, seen_by)[0] == KL.HELD) is back, (n, back)
+    v = DC.verdict(two("2", "1"), seen(lands=[dict(draw, pins=rows(bottom=["1", ""]))]), ends=True)
+    assert v["numbers"] == "open" and KL.judge_read(v, True, seen_by)[0] == KL.FITS          # one number alone: KiCad's land settles it
+    assert KL.judge_read(dict(v, status="unproven", numbers="differs", unread=[1]), True, seen_by)[0] == KL.HELD

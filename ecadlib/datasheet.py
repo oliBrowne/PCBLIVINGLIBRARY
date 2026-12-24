@@ -4839,6 +4839,10 @@ def active_low_from_pdf(res, job):
         res["symbol"]["pins"] = pins
         res["needs_review"].append("pin names the datasheet prints with a bar over them, marked active low: "
                                    + ", ".join(done))
+    told = PT.nc_orders(data, [(p.get("num"), p.get("name")) for p in res["symbol"]["pins"]])
+    if told:
+        res["symbol"]["pins"] = [dict(p, name=told.get(str(p.get("num")).strip(), p.get("name"))) for p in res["symbol"]["pins"]]
+        res["needs_review"].append(f"no-connect pins the datasheet orders connected to ground, named so: {', '.join(told)}")
 
 
 def md(v):
@@ -6674,14 +6678,27 @@ def pdf_link(html, base, docs=False, part=None):
     return sorted(links, key=key)[0]
 
 
+_TEXTS = {}                                           # sha256 of a PDF -> _pypdf_texts (the last one)
+
+
+def _pypdf_texts(data):
+    """Every page's text as pypdf reads it, kept for the PDF at hand: select_pages and _own_number_pages both ask."""
+    key = hashlib.sha256(bytes(data)).hexdigest()
+    got = _TEXTS.get(key)
+    if got is None:
+        import pypdf
+        got = [(pg.extract_text() or "") for pg in pypdf.PdfReader(io.BytesIO(data)).pages]
+        _TEXTS.clear()
+        _TEXTS[key] = got
+    return got
+
+
 def select_pages(data, budget):
     """Pages most likely to hold the package drawing, land pattern and pin table, by text (needs pypdf):
     keyword hits and the page after each (drawings run over), plus pages 1-3 (pinout). 1-based, sorted;
     None when there is no text layer or nothing matched."""
     try:
-        import pypdf
-        rd = pypdf.PdfReader(io.BytesIO(data))
-        texts = [(pg.extract_text() or "") for pg in rd.pages]
+        texts = _pypdf_texts(data)
     except Exception:
         return None
     score = {}
@@ -6700,11 +6717,26 @@ def select_pages(data, budget):
     return sorted(best)
 
 
-def prepare(data, pages=None, auto_pages=40, max_pages=MAX_PAGES, first=None):
+def _own_number_pages(data, part, keep):
+    """The one or two pages that print the whole part number, when none of the pages picked does: the row of an ordering
+    table or product selector that says what this very number is ('STM6601AQ2BDM6F  EN' beside the EN-bar of the next).
+    More than two such pages: a list repeated all over the sheet, no such row."""
+    want = re.sub(r"\s+", "", str(part or "")).upper()
+    if len(want) < 8:
+        return []
+    try:
+        own = [k for k, t in enumerate(_pypdf_texts(data), 1) if want in re.sub(r"\s+", "", t).upper()]
+    except Exception:
+        return []
+    return own if len(own) <= 2 and not set(own) & set(keep) else []
+
+
+def prepare(data, pages=None, auto_pages=40, max_pages=MAX_PAGES, first=None, part=None):
     """PDF bytes -> (bytes to send, page map or offset, pages hint for the prompt, note).
     pages: (a, b) chosen by a person. Otherwise a PDF over auto_pages pages (or over the size/page limits) is cut
     to the pages select_pages finds; the page map turns page numbers back into the original file's.
-    first: pages a cut must keep (the pages an earlier, narrower try sent), ahead of select_pages' own."""
+    first: pages a cut must keep (the pages an earlier, narrower try sent), ahead of select_pages' own.
+    part: the part number; a cut that leaves out every page that prints it takes them too (_own_number_pages)."""
     if pages:
         cut = trim(data, pages)
         if cut is None:
@@ -6722,6 +6754,9 @@ def prepare(data, pages=None, auto_pages=40, max_pages=MAX_PAGES, first=None):
             extra = [p for p in keep or [] if p not in must]   # misses image-only pages (TLC5951DAP p51, the land
             keep = sorted(must + extra[:cap - len(must)])      # pattern: 10-22, the whole-PDF retry cut to 22 pages
                                                                # without the 49-52 the first try had sent)
+        own = _own_number_pages(data, part, keep) if keep else []
+        if own:
+            keep = sorted(keep[:max_pages - len(own)] + own)
         if keep:
             try:
                 cut = trim(data, keep)
@@ -8227,7 +8262,7 @@ class Reader:
             auto = self.auto_pages
             if auto and level and lv is None and base["levels"][level - 1] is None:   # the whole PDF after its cut
                 auto = max(auto, self.page_budget or 0)                               # (_or_whole)
-            sent, offset, hint, note = prepare(base["data"], base["pages"], auto, page_limit(model), earlier)
+            sent, offset, hint, note = prepare(base["data"], base["pages"], auto, page_limit(model), earlier, base["part"])
             src = ("base64", sent)
             prov["note"] = note + (" (the picked pages could not be cut from this PDF)" if isinstance(lv, list) else "")
         if src[0] == "base64":
@@ -8478,6 +8513,7 @@ class Reader:
             e = CC.held(cc)
             e.read_pins = read_pin_numbers(res)       # the leads the read lists: a later source's land is checked against
             e.read_groups = read_pin_groups(res)      # them (librarian.easyeda_land), the read itself is not built
+            e.res = res                               # (librarian.round_lamp: KiCad's own land, nothing from the read)
             raise e
         return res
 

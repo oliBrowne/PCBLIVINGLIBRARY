@@ -1093,6 +1093,25 @@ a minor release may change command-line options and file formats.
   One such answer used to leave the part without the symbol and footprint KiCad has. If the server still does not answer,
   the held part says so and to run again, not that there is no symbol for it. The next run builds such a part again, also
   when another source had given its footprint.
+- Pin tables: another package's pad row, a sister device's rows or bar, and "IOx" names no longer hold a right symbol. A
+  no-connect pin the maker orders grounded is named GND/N.C. Long datasheets always send the page with the full part number.
+- KiCad symbols matched by name are confirmed from more datasheets (tables in two halves, "nRST", letters a PDF puts on the
+  wrong line, other dies' pages left out) and take the maker's pin names when its table and drawing both print them.
+- Pin names are also proved from the drawing captioned for the part among its sisters', onsemi's pin style list (MOSFETs), a
+  trimmer's numbered schematic and a single diode's drawn symbol.
+- Two reads that agree on pad numbers no longer prove which side the drawing was seen from: both had taken a choke's
+  underside for its top. Such a part waits for the drawing's own printed numbers. Differences that build nothing (an outline
+  over the leads, a pad called "3,8", + and - as numbers, a cut corner) no longer count as disagreement.
+- Pads built from a datasheet are released in more cases where the maker's drawing proves them: long switch pads, one-row
+  resonators, locating holes and pad numbers KiCad's land confirms, and capacitor land tables.
+- Parts whose reads were right are now built: round cut-outs in two-pad lands, holes printed at each pad, 3 and 5 mm LEDs,
+  plain diodes with a named case, USB Micro-B shell pad 6, lettered audio jack pads. A body side with a tolerance grows once,
+  not twice.
+- A bar over one function of a pin's name (DS3231's INT/SQW) is read when the datasheet prints it with a font of its own.
+- KiCad's active-low bars always stay; a symbol that differs from the datasheet only by such a bar is confirmed
+  only when the sheet's own words call that pin active low.
+- Sheets that also sell a reversed-polarity version, and lands drawn from the solder side, prove no pad order. A fixed-voltage
+  regulator never takes the adjustable version's pin drawing.
 
 ## [0.4.2] - 2026-12-21
 

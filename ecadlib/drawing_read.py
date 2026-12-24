@@ -92,7 +92,7 @@ def version():
 HEADING = re.compile(r"(?m)^\s*\d+(?:\.\d+)+\.?\s+\d{1,3}[ -]?(?:pin|lead|ball|terminal)s?\b", re.I)       # "39.3 20-Pin SOIC"
 
 
-def _own_count(texts, rows, own):
+def _own_count(texts, rows, own, package=None):
     """(this package's pages, a land first; the pages of another number of leads) for a sheet that draws one family in
     several sizes ("39.2 14-Pin SOIC", "39.3 20-Pin SOIC"): by the family's name alone the first of them was taken. After a
     numbered heading a page with no package and no count of its own goes on with it: Microchip prints a drawing on three
@@ -100,6 +100,8 @@ def _own_count(texts, rows, own):
     where no page is titled with this package's own count."""
     from . import ds_route as DR
     counts = {int(k) for t in own for _, k in [DR._fam_n(t)] if k}
+    if len(own) == 1:                                 # ("SOT-23-5": the family is SOT23, its leads a number of their own)
+        counts |= DR.outline_counts(package or "").get(next(iter(own)), set())
     said = [{int(m[1]) for m in DR._COUNT_RX.finditer(t)} for t in texts]
     draws = lambda i: (rows[i]["drawing"] or rows[i]["land"]) and not rows[i]["toc"] and not rows[i]["noise"]
     mine = [i for i in range(len(texts)) if rows[i]["solo"] and draws(i) and said[i] & counts and not said[i] - counts]
@@ -133,9 +135,18 @@ def pages(texts, part=None, package=None, cited=()):
     worded = sorted((i + 1 for i, t in enumerate(texts) if LAND_PAGE.search(t or "") and not rows[i]["toc"]),
                     key=lambda p: -len(LAND_PAGE.findall(texts[p - 1])))
     cited = [p for p in dict.fromkeys(cited) if isinstance(p, int) and 1 <= p <= n][:3]
-    mine, other = _own_count(texts, rows, own)
+    mine, other = _own_count(texts, rows, own, package)
     lands, worded, draws = [[p for p in x if p not in other] for x in (lands, worded, draws)]
     out = list(dict.fromkeys([*cited, *mine[:4], *lands[:3], *worded[:0 if lands else 2], *draws[:2], *worded, *lands, *draws]))[:MAX_PAGES]
+    if not str(package or "").strip() and sum(len(LAND_PAGE.findall(texts[p - 1])) for p in out) > 1 and \
+            not any(DR.package_tokens(texts[p - 1]) for p in out):
+        # several lands and no package's name to choose by, here or on their pages (a switch, a connector): with room left, the
+        # page that says what the letters of the part number order ("SMTR92: Surface mount G-type", PTS645), and the one that
+        # prints this number
+        for cat in ("ordering", "mpn"):
+            best = max(range(n), key=lambda i: (rows[i][cat] if not rows[i]["toc"] and not rows[i]["noise"] else 0, -i))
+            if rows[best][cat] >= 4 and len(out) < MAX_PAGES and best + 1 not in out:
+                out.append(best + 1)
     return sorted(out) or (list(range(1, n + 1)) if n <= MAX_PAGES else [])
 
 
@@ -214,6 +225,8 @@ def parse(msg, page_list=()):
                                "for_part": d.get("for_part") if d.get("for_part") in ("yes", "no") else "unclear",
                                "generic": d.get("generic") is True, **shape,
                                "pads_drawn": count(n)})
+    if got.get("notes"):
+        out["notes"] = str(got["notes"])
     return out
 
 
