@@ -102,3 +102,30 @@ def test_a_pad_left_out_of_the_read_is_missed():
     ask = lambda data, ps=pins, v=v: PS._pad_left_out(data, v, ps, 8, "XP1584EN-LF-Z", ("8-SOIC Exposed Pad", "8-SOICE"))      # noqa: E731
     assert ask(page(True)) and not ask(page(False))
     assert not ask(page(True), pins + [("9", "GND")])
+
+
+# ---------------------------------------------------------------- the drawing: a label of several words
+def _two(second="HOLD#"):
+    """Two outlines side by side, 1 to 4 and 8 to 5: the last word of the left one's pin 7 stands nearer to the right one's 2."""
+    left = ["CE#", "SO", "WP#", "GND"]
+    words = []
+    for x0, lab in ((150, ["HOLD#", "(IO3)"]), (330, [second, "(IO3)"])):
+        for k in range(4):
+            y = 600 - 25 * k
+            words += [W(str(k + 1), x0, y), W(str(8 - k), x0 + 50, y)] + left_of([left[k]], x0 - 8, y)
+            words += right_of([["VCC"], lab, ["SCK"], ["SI"]][k], x0 + 58, y)
+    # the left outline's '(IO3)' ends just before the right outline's label of pin 2
+    return words
+
+
+def test_a_label_is_measured_as_a_whole():
+    m = {"1": "CE#", "2": "SO", "3": "WP#", "4": "GND", "5": "SI", "6": "SCK", "7": "HOLD# (IO3)", "8": "VCC"}
+    words = [w if w[0] != "(IO3)" or w[1] > 300 else (w[0], w[1] + 45, w[2], w[3] + 45, w[4] + 45, w[5]) for w in _two()]
+    words = [w if w[0] != "HOLD#" or w[1] > 300 else (w[0], w[1] + 45 - 22, w[2], w[3] - 0, w[4] + 45, w[5]) for w in words]
+    ask = lambda mm, ws=words: PD.placed_names(b"", [1], mm, lambda d, p: ws, dual=True)      # noqa: E731
+    assert ask(m) is None, ask(m)
+    for a, b in (("7", "6"), ("7", "2"), ("7", "8"), ("1", "2")):
+        assert ask({**m, a: m[b], b: m[a]}), (a, b)
+    # ... and the other outline naming its pin 7 otherwise is still seen
+    other = [w if w[0] != "HOLD#" or w[1] < 300 else W("SCK", w[1], w[2]) for w in _two()]
+    assert ask(m, other)

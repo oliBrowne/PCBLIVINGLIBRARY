@@ -2573,6 +2573,18 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
         unsure = [set() for _ in every]                # per drawing: (pin, function) whose printed mark cannot be told
         bars = False                                   # the page's drawn bars (read when first asked; None: unreadable)
         spans, runs = _spans(raw), None                # runs: word -> the runs of words it is one of (when first asked)
+
+        wide = _wider(spans)
+
+        def label_of(w, owners):
+            """The longest run of words that `w` is one of and that is a copy of the very same pin's name ('RESET#(IO3)' for
+            its '(IO3)'): a label is measured from its own near end, and not a word of it from the word's, which may
+            stand nearer to a number of the drawing beside it (IS25LP128F). The run is looked at as a name of its own too."""
+            longer = [r for r in wide.get(w[-1], ()) if len(r[7]) > len(w[7]) and r[-1] <= w[-1]
+                      and r[-1] + len(r[7]) >= w[-1] + len(w[7])]
+            mine = [r for r in longer if {num for num, nm in named.items() if _signed(r[0]) in nm or num in owns
+                                          and owns[num] & {_signed(a) for a in _alternates(r[0])}} == set(owners)]
+            return max(mine, key=lambda r: len(r[7]), default=w)
         for w in spans:
             if w[0].isdecimal():
                 continue
@@ -2608,7 +2620,8 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 far = [((q[1] - w[1]) ** 2 + (q[2] - w[2]) ** 2, q[0] != pad[0]) for q in numw]
                 if min(far)[1] is False:
                     continue
-            at = [_beside(w, q) for q in numw]         # the nearest number, one on the label's own line first
+            whole_label = label_of(w, owners)
+            at = [_beside(whole_label, q) for q in numw]       # the nearest number, one on the label's own line first
             i = min(range(len(nums)), key=lambda q: (at[q][0] ** 2 + (OFF_LINE * at[q][1]) ** 2,
                                                      (nums[q][1] - w[1]) ** 2 + (nums[q][2] - w[2]) ** 2))
             along, off = at[i]

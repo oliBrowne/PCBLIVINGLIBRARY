@@ -304,6 +304,8 @@ a minor release may change command-line options and file formats.
   package. A symbol that has such a pad all the same, or any pad under a SOT-23, SC-70 or SOT-5xx, is held.
 - A symbol without an exposed pad is held when the leads agree with a drawing or a list and the sheet's ruled pin table has
   a row for the pad.
+- A pinout drawing beside another one: a label in several words ("HOLD# or RESET# (IO3)") belongs to the pin its near end
+  stands at, not to one of the next drawing that its last word is closer to.
 - Values as people write them are read: "10 kOm", "1 Meg", "5.1 kR", "100 nanofarad", "0,1uF", "10'000", and a unit that stands
   in the column's heading. So are the BOM KiCad's PCB editor writes, the lists of EAGLE and KiBoM, Markdown tables, a table
   below a page of notes, and a second table on one sheet.
