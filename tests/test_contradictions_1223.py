@@ -218,7 +218,9 @@ def test_the_kind_a_schematic_symbols_name_shows():
     from ecadlib import mpn_decode as MD, part_kinds as PK
     for name, built in (("C_Small", "R"), ("R-US_0207/10", "C"), ("MOTO_GPS_CAPACITOR", "R_US"), ("LED", "D_Schottky"), ("D_Zener", "LED"), ("L", "Crystal"), ("Q_NPN_BEC", "D"), ("Res3", "C")):
         assert PK.drawn_apart(name, built), (name, built)
-    for name, built in (("R_US", "R"), ("Cap Semi", "C"), ("C_Polarized", "C"), ("D", "LED"), ("LED_ARGB", "LED"), ("R", "FerriteBead"), ("L_Small", "FerriteBead"), ("CMP-1591-00004-1", "R"),
+    for name, built in (("R_Potentiometer", "R_US"), ("Thermistor_NTC", "R"), ("Varistor", "C"), ("D", "Fuse"), ("R", "Polyfuse"), ("Fuse_Small", "R"), ("Relay_SPDT", "Q_NPN_BEC")):
+        assert PK.drawn_apart(name, built), (name, built)
+    for name, built in (("R_Small", "Thermistor_NTC"), ("R", "Varistor"), ("Polyfuse", "Fuse"), ("PTC", "Polyfuse"), ("R_US", "R"), ("Cap Semi", "C"), ("C_Polarized", "C"), ("D", "LED"), ("LED_ARGB", "LED"), ("R", "FerriteBead"), ("L_Small", "FerriteBead"), ("CMP-1591-00004-1", "R"),
                         ("CRCW060310R0FKEA", "R"), ("Basic", "C"), ("LM358", "R"), ("C", "LM393"), ("CAP1203", "R")):
         assert not PK.drawn_apart(name, built), (name, built)
     assert MD._other_ending("FT232RQ", "FT232RL") and MD._other_ending("CH340G", "CH340C")
@@ -470,9 +472,33 @@ def test_a_diode_with_a_general_symbol_on_a_chips_designator():
     """281 diodes, 444 LEDs, 13 transistors and 60 crystals of real lists: none on another's letter."""
     from ecadlib import librarian as L
     for source, ref, held in (("standard:D_TVS", "U3", True), ("standard:D_Zener", "U1", True), ("kicad:Device:LED", "R5", True), ("standard:Q_NMOS_GSD", "D4", True), ("standard:D_TVS", "D3", False), ("standard:D_TVS", "TVS1", False),
-                              ("kicad:Device:LED", "D5", False), ("kicad:Device:LED", "LED2", False), ("kicad:Device:Crystal", "Y1", False), ("kicad:Device:Crystal", "X1", False), ("standard:Q_NPN_BEC", "Q2", False), ("kicad:Device:R", "U7", False)):
+                              ("kicad:Device:LED", "D5", False), ("kicad:Device:LED", "LED2", False), ("kicad:Device:Crystal", "Y1", False), ("kicad:Device:Crystal", "X1", False), ("standard:Q_NPN_BEC", "Q2", False)):
         why = L.designator_clash({"symbol": {"source": source}}, {"designator": ref, "mpn": "ZZTOP24A", "value": "x"})
         assert bool(why) == held, (source, ref, why)
+    # 8,418 released resistors, capacitors and fuses of real lists: a 0 ohm link in place of a coil or a diode, a load resistor RL4, a capacitor C_D1
+    r, c, f = ("kicad:Device:R_US", "RC0603FR-0710KL", "10k"), ("kicad:Device:C", "GRM188R71C104KA01D", "100nF"), ("standard:Polyfuse", "MF-MSMF050-2", "0.5A")
+    zero = ("kicad:Device:R_US", "RC0603JR-070RL", "0R")
+    for (source, mpn, value), ref, held in ((r, "U7", True), (r, "Q3", True), (r, "Y1", True), (c, "U6", True), (c, "FB8", True), (c, "J2", True), (f, "R22", True), (f, "U4", True), (r, "R1, R2", False), (r, "RL4", False), (r, "L3", False),
+                                            (r, "RSENSE1", False), (c, "C_D1,C_D2", False), (c, "CIN1", False), (f, "F1", False), (zero, "J5", False), (zero, "U3", False), (zero, "L1", False)):
+        why = L.designator_clash({"symbol": {"source": source}}, {"designator": ref, "mpn": mpn, "value": value})
+        assert bool(why) == held, (source, ref, why)
+
+
+def test_a_passive_described_as_nothing_but_another_kind():
+    """5,934 different texts beside passives, diodes, LEDs and connectors of real lists: none of a released part is held."""
+    from ecadlib import part_kinds as PK
+    for symbol, texts in (("R_US", ("NTC thermistor", "thermistor NTC", "varistor 14V", "potentiometer", "trimmer 10k", "crystal", "diode", "relay", "buck converter", "voltage reference", "flash memory", "fuse 1A", "Schottky diode 40V 1A", "LED red 0603",
+                                    "IR LED 940nm", "op amp", "MOSFET N-CH 60V 300MA SOT23", "USB load switch", "Кварц 16МГц")),
+                          ("C", ("crystal", "diode", "varistor", "relay", "ferrite bead")), ("Fuse", ("TVS", "ferrite bead", "resistor", "diode")), ("Polyfuse", ("NTC thermistor", "varistor")),
+                          ("Crystal", ("capacitor", "resistor", "MCU")), ("FerriteBead", ("fuse", "resistor 120R")), ("L", ("crystal", "transformer", "buck")), ("LED", ("LED driver", "photodiode")), ("Conn_01x04", ("resistor", "crystal"))):
+        for text in texts:
+            assert PK.not_a(symbol, text), (symbol, text)
+    for symbol, texts in (("R_US", ("RES 10K OHM 1% 1/10W 0603", "LDO input", "P-FET gate pull-up", "Comparator IN+ hysteresis", "LCD VCC = 5 V", "Heater LED resistor", "crystal load", "op amp gain", "ADC filter", "FPGA config", "USB D+ series", "for the crystal")),
+                          ("C", ("LDO output", "MCU decoupling", "op amp supply", "crystal load", "buck boot", "CAP CER 0.1UF 16V X7R 0603")), ("Fuse", ("FUSE BRD MNT 3A 32VAC 63VDC 1206", "USB fuse")), ("Polyfuse", ("PTC RESET FUSE 13.2V 500MA 1812", "PTC thermistor")),
+                          ("Crystal", ("resonator 12MHz", "oscillator 12MHz", "MCU crystal")), ("FerriteBead", ("inductor 10uH", "USB filter")), ("L", ("buck converter inductor", "common mode choke")), ("LED", ("power LED", "IR LED 940nm", "status")),
+                          ("Conn_01x04", ("Thermistor", "relay", "OLED", "GPS antenna", "LED strip")), ("LM393", ("resistor",))):
+        for text in texts:
+            assert not PK.not_a(symbol, text), (symbol, text, PK.not_a(symbol, text))
 
 
 # ------------------------------------------------------------------ short remarks, and other languages beside a part number
@@ -514,3 +540,46 @@ def test_a_passive_and_an_led_described_in_another_language():
     for text, said in (("rote LED 0603", "red LED 0603"), ("LED grün", "LED green"), ("红色发光二极管", "red LED"), ("светодиод зелёный", "LED green"), ("红外发射管 LED", "infrared 发射管 LED"), ("CONN HEADER VERT 2POS", "CONN HEADER VERT 2POS"),
                        ("ROT ENCODER", "ROT ENCODER"), ("蓝牙模块", "蓝牙模块"), ("Кварц 16МГц", "crystal 16MHz")):
         assert english(text) == said, (text, english(text))
+
+
+# ------------------------------------------------------------------ passives, whose number states their value
+@lite
+def test_a_value_cell_that_holds_the_number_leaves_the_description_to_compare(tmp_path):
+    """A list with the part number under Value and under MPN: '22k' beside a 10k's number was compared with nothing."""
+    r, c = "R{0},1,RC0603FR-0710KL,R_0603_1608Metric,Yageo,RC0603FR-0710KL,{1},,{2}", "C{0},1,GRM188R71C104KA01D,C_0603_1608Metric,Murata,GRM188R71C104KA01D,{1},,{2}"
+    u = "R{0},1,0603WAF1002T5E,R_0603_1608Metric,UNI-ROYAL,0603WAF1002T5E,{1},,{2}"
+    z = "R{0},1,RC0603JR-070RL,R_0603_1608Metric,Yageo,RC0603JR-070RL,{1},,{2}"
+    rows = [(r, "RES 22K OHM 1% 1/10W 0603", "", True), (r, "22k", "", True), (r, "22 k", "", True), (r, "1 MOhm 1%", "", True), (r, "R 4k7 0603", "", True), (r, "", "use 22k", True), (r, "", "100R", True), (c, "1uF 16V", "", True),
+            (c, "CAP 105 16V", "", True), (c, "", "use 1uF", True), (u, "100kΩ ±1%", "", True), (z, "10k", "", True), (z, "0R jumper", "use 10R", True),
+            (r, "RES 10K OHM 1% 1/10W 0603", "", False), (r, "10 k 1%", "10k", False), (r, "pull-up", "", False), (c, "CAP CER 0.1UF 16V X7R 0603", "", False), (c, "CAP CER 104 16V", "use 100nF", False),
+            (u, "10kΩ ±1%", "", False), (z, "RES 0 OHM JUMPER 1/10W 0603", "", False)]
+    for i, (row, desc, note, held) in enumerate(rows):
+        (tmp_path / str(i)).mkdir()
+        [(status, why)] = _built(tmp_path / str(i), row.format(1, desc, note))
+        assert ("names another value" in why) == held and (held or row is c or status == "ready"), (row[:24], desc, note, status, why)      # (no land for C here)
+
+
+def test_what_an_leds_a_fuses_and_a_crystals_number_states():
+    from ecadlib import mpn_decode as MD
+    for kind, numbers in (("an LED", {"LTST-C190KRKT": "red", "LTST-C190TBKT": "blue", "859-LTST-C170TGKT": "green", "LTST-C191KFKT": "orange", "150060RS75000": "red", "150060YS75000": "yellow", "KT-0603R": "red", "19-217/GHC-YR1S2/3T": "green",
+                                      "APT1608SURCK": "red", "KP-3216MGC": "green"}), ("a fuse", {"0466003.NR": 3, "0467005.NRHF": 5, "0451.500MRL": 0.5, "Littelfuse 0466002.NR": 2, "MF-MSMF050-2": 0.5, "1206L150THWR": 1.5, "0ZCG0260BF2B": 2.6}),
+                          ("a crystal", {"ABLS-12.000MHZ-B4-T": 12e6, "7M-16.000MAAJ-T": 16e6, "7A-28.63636MAAJ-T": 28.63636e6, "FC-135 32.7680KA-AC0": 32768, "NX3225SA-16MHZ": 16e6, "NX2016SA-32M-EXS00A-CS06465": 32e6, "CSTNE8M00G55": 8e6, "XRCPB32M000F2P0R0": 32e6})):
+        for number, what in numbers.items():
+            assert MD.stated(number, kind) == {what}, (number, MD.stated(number, kind))
+    for kind, number in (("an LED", "598-8150-107F"), ("an LED", "HSMH-C150"), ("a fuse", "PRG18BB330MS1RB"), ("a crystal", "X322516MLB4SI"), ("a crystal", "402C37.3728"), ("a crystal", "Q13FC13500004"), ("a resistor", "RC0603FR-0710KL")):
+        assert not MD.stated(number, kind), (number, MD.stated(number, kind))
+
+
+def test_two_cells_that_state_another_colour_current_or_frequency():
+    from ecadlib import librarian as L
+    led, fuse, ptc, xtal = "kicad:Device:LED", "standard:Fuse", "standard:Polyfuse", "standard:Crystal"
+    for source, mpn, value, desc, held in (
+            (led, "LTST-C190KRKT", "", "LED GREEN CLEAR 0603 SMD", True), (led, "150060GS75000", "150060GS75000", "blue", True), (led, "HSMH-C150", "RED", "LED GREEN 0603", True), (led, "", "LED_RED", "green LED", True),
+            (led, "LTST-C190KRKT", "RED", "LED RED CLEAR 0603 SMD", False), (led, "LTST-C190KSKT", "", "amber LED", False), (led, "150060VS75000", "", "LED yellow-green", False), (led, "HSMH-C150", "", "power LED", False), (led, "", "RED/GREEN", "green LED", False),
+            (fuse, "0466003.NR", "", "FUSE BRD MNT 5A 32VAC 1206", True), (fuse, "0466003.NR", "500mA", "", True), (fuse, "3413.0327.11", "3A", "fuse 1A", True), (fuse, "0466003.NR", "3A", "3 A fast", False), (fuse, "0466003.NR", "", "input fuse", False),
+            (ptc, "MF-MSMF050-2", "", "PTC RESET FUSE 6V 2A 1812", True), (ptc, "MF-MSMF260-2", "", "Fuse PTC 2.6A (hold) 5.2A (trip) 6V 1812", False), (ptc, "MF-MSMF050-2", "500mA", "polyfuse 0.5A", False),
+            (xtal, "ABLS-12.000MHZ-B4-T", "", "crystal 8MHz", True), (xtal, "ABLS-12.000MHZ-B4-T", "", "32.768kHz crystal", True), (xtal, "X322516MLB4SI", "16MHz", "CRYSTAL 25.0000MHZ 18PF SMD", True), (xtal, "X322516MLB4SI", "12M", "16 MHz", True),
+            (xtal, "7M-16.000MEEQ-T", "7M-16.000MEEQ-T", "Crystal 16MHz 10ppm", False), (xtal, "TXC: 7A-28.63636MAAJ-T", "28.6363MHz / 18pF", "", False), (xtal, "NX2012SA-32.768K-STD-MUB-1", "32kHz", "", False), (xtal, "", "12MHz", "for the 868 MHz radio, 12 MHz", False),
+            ("kicad:Device:R_US", "RC0603FR-0710KL", "10k", "LED red", False), ("kicad:Transistor_FET:AO3400A", "AO3400A", "3A", "5.7A", False)):
+        why = L.figure_clash({"symbol": {"source": source}}, {"designator": "X1", "mpn": mpn, "value": value, "description": desc})
+        assert bool(why) == held, (mpn, value, desc, why)

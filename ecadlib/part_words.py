@@ -87,7 +87,8 @@ _WORDS = (
     ("ferrite bead ", r"ferrit-?perlen?|perles? (?:de )?ferrites?|perlas? de ferrita|ferrite perle|ферритов\w+ (?:бусин\w*|фильтр\w*|шарик\w*)|磁珠"),
     ("varistor ", r"варистор\w*|压敏电阻|varistance"), ("thermistor ", r"hei[sß]+leiter|kaltleiter|thermistances?|termistor(?:es|i|e)?|термистор\w*|терморезистор\w*|热敏电阻"),
     ("potentiometer ", r"potentiom[eè]tres?|potenci[oó]metros?|potenziometr[io]|poti|trimmpoti?|потенциометр\w*|подстроечн\w+(?: резистор\w*)?|переменн\w+ резистор\w*|电位器|可调电阻"),
-    ("fuse ", r"(?:schmelz|fein)?sicherung(?:en)?|polyfuses?|fusibles?(?! res)|предохранител\w*|保险丝|自恢复保险(?:丝)?"),
+    ("resettable fuse ", r"polyfuses?|(?:selbst)?r[uü]ckstell\w+ sicherung(?:en)?|fusibles? r[eé]\w*armables?|самовосстанавлива\w+ предохранител\w*|自恢复保险(?:丝)?"),
+    ("fuse ", r"(?:schmelz|fein)?sicherung(?:en)?|fusibles?(?! res)|предохранител\w*|保险丝"),
     ("decoupling capacitor ", r"(?:abblock|entkoppl?ungs|st[uü]tz)-?kondensator(?:en)?|condensateurs? de d[eé]couplage|condensador(?:es)? de desacopl[eo]|condensator[ei] di disaccoppiamento|"
                               r"(?:блокировочн\w+|развязывающ\w+) конденсатор\w*|去耦电容|旁路电容"),
     ("tantalum capacitor ", r"tantal(?:-?kondensator(?:en)?|-?elko)?|condensateurs? (?:au )?tantale|condensador(?:es)? de t[aá]ntalo|condensator[ei] al tantalio|танталов\w+(?: конденсатор\w*)?|钽电容"),
@@ -130,6 +131,10 @@ def _bounded(theirs):
 
 _TABLE = [(ours, re.compile("(?i)" + (theirs if "()" in theirs else _bounded(theirs)))) for ours, theirs in _WORDS]          # (one with a () has its own)
 _ANY = re.compile("|".join(rx.pattern.removeprefix("(?i)") for _, rx in _TABLE), re.I)
+
+
+# how lists head a column for remarks
+REMARKS = r"notes?|remarks?|hints?|bemerkung\w*|anmerkung\w*|hinweise?|remarques?|notas?|observa\w+|osservazion[ei]|opmerking\w*|uwagi|примечани\w+|备注|備註|注释|备考|備考|メモ"
 
 
 @functools.lru_cache(maxsize=8192)

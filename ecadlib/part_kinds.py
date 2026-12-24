@@ -6,7 +6,7 @@ The table is what makers' catalogues call a part, with the KiCad libraries whose
 symbols: a library vouches for a kind when at least 3 % of its parts carry the word. Words of other languages are read in English (part_words)."""
 import re
 
-from .part_words import english
+from .part_words import REMARKS, english
 
 _word = lambda rx: re.compile(rf"(?i)(?<![a-z])(?:{rx})(?![a-z])")
 _INSIDE = r"MCU|CPU|DSP|FPGA|CPLD|GPU|RF (?:Module|Bluetooth|WiFi|ZigBee)|Security"                       # a chip with a bit of everything in it
@@ -79,7 +79,7 @@ KINDS = [(kind, _word(said), re.compile(rf"(?i)(?:{libraries})\b")) for kind, sa
     ("capacitor", r"^(?:smd |smt )?cap(?:acitors?)?|(?:ceramic|tantalum|electrolytic|film|polymer|decoupling|bypass|bulk)[ -]cap(?:acitor)?s?|mlcc|capacitors?" + _NOUN, "Device"),
     ("resistor", r"^(?:smd |smt )?res(?:istors?)?|(?:chip|film|current sense|shunt)[ -]resistors?|resistors?(?: (?:arrays?|networks?|packs?))?" + _NOUN, "Device"),
     ("inductor", r"^(?:smd |smt )?(?:fixed ind|inductors?)|power inductors?|(?:inductors?|chokes?)" + _NOUN, "Device"),
-    ("crystal", r"^(?:smd |smt |quartz )?(?:crystal|xtal|quartz)(?! osc)|crystals?" + _NOUN, "Device|Oscillator"), ("bead", r"^(?:smd |smt )?ferrites?|ferrite beads?", "Device"),
+    ("crystal", r"^(?:smd |smt |quartz )?(?:crystal|xtal|quartz)(?! osc)|crystals?" + _NOUN, "Device|Oscillator"), ("bead", r"ferrite beads?|^(?:smd |smt )?ferrites?", "Device"),
     ("varistor", r"varistors?|movs?(?= *(?:$|[,;(\d]))", "Device|Power Protection"), ("thermistor", r"thermistors?|ntc(?= *(?:$|[,;(\d]))", "Device|Sensor Temperature"),
     ("supervisor", r"supervisors?|(?:reset|voltage) (?:ic|monitor|detector|generator)s?", "Power|MCU|Battery Management|Timer|Sensor"),
     ("current monitor", r"(?:curr(?:ent)?|power|energy)(?:(?:[ -]and[ -]|/)(?:power|voltage))?[ -]monitors?|current[ -]sens\w+(?: amp\w*)?", "Sensor (?:Current|Energy)|Amplifier (?:Current|Difference)|Power|Battery Management"),
@@ -92,7 +92,7 @@ _CLOSE = {tuple(p.split(">")) for p in (
     "load switch>TVS|load switch>gate driver|solder jumper>connector|supervisor>current monitor|supervisor>timer|timer>supervisor|DRAM>RAM|op amp>current monitor|crystal>oscillator|oscillator>PLL|PLL>oscillator|oscillator>timer|"
     "oscillator>real-time clock|DC-DC converter>charge pump|DC-DC converter>battery charger|DC-DC converter>transformer|fuse>load switch|photodiode>optocoupler|triac>optocoupler|relay>optocoupler|LED>display|"
     "display>LED|TVS>filter|filter>TVS|gate driver>motor driver|gate driver>optocoupler|battery charger>load switch|ADC>audio codec|DAC>audio codec|audio codec>DAC|audio codec>ADC|RS-485>RS-232|RS-232>RS-485|"
-    "CAN>CAN transceiver|Ethernet>transformer|USB bridge>RS-232").split("|")}
+    "CAN>CAN transceiver|Ethernet>transformer|USB bridge>RS-232|level shifter>RS-232").split("|")}
 # what no use turns into another part: a transistor may be there to switch or to shift levels, a 'gate resistor' is none
 _THINGS = {"resistor", "capacitor", "inductor", "bead", "crystal", "fuse", "connector", "varistor", "thermistor", "potentiometer", "shift register"}
 # what a list says a part is there for, in the libraries whose parts are used so: 'K1 relay driver' is a transistor, 'Hall sensor ESD clamp' a diode
@@ -107,7 +107,7 @@ _USES = [(re.compile(library), _word(words)) for library, words in (
     (_GATES, r"buffer|driver|inver\w+|gate|level[ -]\w+|expand\w*"))]
 # a noun behind the kind that is no kind: what the part works with ('FPGA core supply', 'LCD backpack', 'RS485 enable'). A regulator makes a supply ('LDO power supply')
 _WITH_IT = re.compile(r"(?i)(?:[ -][\w-]+)?[ -](?:(?P<supply>supply|supplies|rails?|power|pwr)|enable|select|config\w*|boot|strap\w*|reset|auto-?reset|backpack|adapter|shield|flasher|blinker|dimmer|backlight|string|bypass|"
-                      r"isolation|termination|node|storage|replacement|programming|control)" + _NOUN)
+                      r"isolation|termination|node|storage|replacement|programming|control|use|usage)" + _NOUN)
 # what stands behind one of these is what the part works with, not what it is ('CAN transceiver for the RS485 board')
 _WORKS_WITH = re.compile(r"(?i)(?<![\w-])(?:for|(?<!usb )(?<!analog )(?<!digital )(?<!dc )to(?! ?\d)|from|of|with|and(?! gate)|or(?! gate)|at|(?:drive|feed|power)s|supplies|via|on|near|by)(?![\w-])[^,;]*"
                          r"|\bw/[^,;]*|\([^()]*\)|\[[^]]*\]")
@@ -224,14 +224,16 @@ def symbol_words(name, own=""):
 
 # the passive, diode or transistor a schematic symbol's name shows: KiCad's R_US and C_Small, Eagle's R-EU_0603, 'Res3', a library's own 'MY_CAPACITOR'
 _SHOWS = [(kind, re.compile(rf"(?i)^(?:{short})(?![a-z\d])|(?<![a-z])(?:{word})(?![a-z])")) for kind, short, word in (
+    ("a potentiometer", r"pot\d?|r_trim\w*|r_var\w*", "potentiometers?|trimpot|trimmer(?!_?c)"), ("a thermistor", "ntc|r_ntc", "thermistors?"), ("a varistor", "mov", "varistors?"),
+    ("a fuse", "f|ptc_fuse", "(?:poly|resettable_?)?fuses?"), ("a relay", "k", "relays?"),
     ("a resistor", r"r|res\d?", "resistors?"), ("a capacitor", r"cp?\d?|cap\d?|cpol", "capacitors?"), ("an inductor", r"l|ind\d?", "inductors?"),
     ("an LED", r"led\d?", "leds?"), ("a diode", "d", "diodes?"), ("a transistor", "q", "mosfets?|transistors?"), ("a crystal", "xtal", "crystal"),
     ("a ferrite bead", "fb", "ferrite[ _]?bead"))]
 
 
 # the letters such a part's designator has, and the KiCad library its general symbol would be in
-_KIND_OF = {"a resistor": ("R", ""), "a capacitor": ("C", ""), "an inductor": ("L", ""), "an LED": ("LED", "LED"), "a diode": ("D", "Diode"), "a transistor": ("Q", "Transistor_BJT"),
-            "a crystal": ("Y", "Oscillator"), "a ferrite bead": ("FB", "")}
+_KIND_OF = {"a resistor": ("R", "Resistor"), "a capacitor": ("C", "Capacitor"), "an inductor": ("L", ""), "an LED": ("LED", "LED"), "a diode": ("D", "Diode"), "a transistor": ("Q", "Transistor_BJT"),
+            "a crystal": ("Y", "Oscillator"), "a ferrite bead": ("FB", ""), "a fuse": ("F", "Fuse"), "a potentiometer": ("R", ""), "a thermistor": ("R", ""), "a varistor": ("R", ""), "a relay": ("K", "")}
 
 
 def shows(symbol):
@@ -240,18 +242,20 @@ def shows(symbol):
 
 
 def generic_library(source):
-    """The KiCad library a diode, LED, transistor or crystal built with a general symbol (standard:D_TVS, kicad:Device:LED) would be in; '' for any other."""
+    """The KiCad library a diode, LED, transistor or crystal built with a general symbol (standard:D_TVS, kicad:Device:LED) would be in, a
+    resistor's, capacitor's or fuse's own word (_LETTERS knows it); '' for any other."""
     return _KIND_OF.get(shows(source), ("", ""))[1] if re.match(r"standard:|kicad:Device:", str(source or "")) else ""
 
 
 def drawn_apart(name, built):
     """(what a schematic symbol's name shows, what the symbol built (its source) shows) when they are two kinds of part: ('a capacitor', 'a resistor')
     for C and R_US, ('a resistor', 'a part of KiCad's library Transistor_FET') for R and BSS138; None for one kind, a name that shows none, an LED
-    drawn as a plain diode, a ferrite bead drawn as an inductor or a resistor."""
+    drawn as a plain diode, a ferrite bead drawn as an inductor or a resistor, a thermistor or varistor drawn as a resistor."""
     a, b, library = shows(name), shows(built), re.match(r"kicad:(?!Device:)([^:]+):", str(built or ""))
     if a and not b and library and not next(known for letters, _, known in _LETTERS if re.fullmatch(letters, _KIND_OF[a][0])).match(library[1]):
         return a, f"a part of KiCad's library {library[1]}"
-    like = (a, b) == ("a diode", "an LED") and not re.search("(?i)zener|schottky|tvs", name) or "a ferrite bead" in (a, b) and {a, b} & {"an inductor", "a resistor"}
+    like = (a, b) == ("a diode", "an LED") and not re.search("(?i)zener|schottky|tvs", name) or "a ferrite bead" in (a, b) and {a, b} & {"an inductor", "a resistor"} \
+        or a == "a resistor" and b in ("a thermistor", "a varistor")
     return (a, b) if a and b and a != b and not like else None
 
 
@@ -272,11 +276,11 @@ def what_cells(line):
 # the letters of a designator, what they stand for, and the KiCad libraries (beside the general ones) whose parts real lists put there: of 3,343
 # lines on 476 lists 3 do otherwise, each a single transistor on U
 _LETTERS = [(letters, what, re.compile(rf"(?:Device|power|Connector|Mechanical|Simulation|{libraries})")) for letters, what, libraries in (
-    ("R", "a resistor", "Sensor|Potentiometer"), ("C", "a capacitor", "Battery$"), ("L", "an inductor", "RF|Transformer|Filter"), ("FB", "a ferrite bead", "Filter"),
-    ("D|VD|CR|ZD|DZ|LED|TVS", "a diode", "Diode|LED|Power_(?:Protection|Management)|Reference|Triac|Sensor_(?:Optical|Proximity)|Display|Filter"),
+    ("R", "a resistor", "Sensor|Potentiometer|Resistor"), ("C", "a capacitor", "Battery$|Capacitor"), ("L", "an inductor", "RF|Transformer|Filter|Resistor"), ("FB", "a ferrite bead", "Filter|Resistor"),
+    ("D|VD|CR|ZD|DZ|LED|TVS", "a diode", "Diode|LED|Power_(?:Protection|Management)|Reference|Triac|Sensor_(?:Optical|Proximity)|Display|Filter|Resistor"),
     ("Q|VT", "a transistor", "Transistor|Triac|Reference|Power_Management|Relay_Solid|Oscillator|Sensor_(?:Optical|Proximity)"),     # (Q: a quartz too)
     ("T|TR", "a transistor or transformer", "Transistor|Transformer|Triac|Reference|Power_Management|Relay|Sensor|Filter"),
-    ("U|IC|DA|DD", "a chip", r"(?!Diode$|Transistor_(?:BJT|FET|IGBT)$|Triac)"), ("Y|XTAL|OSC", "a crystal", "Oscillator|Timer"), ("F|FU", "a fuse", "Fuse|Power_|Filter|RF_Filter"),
+    ("U|IC|DA|DD", "a chip", r"(?!Diode$|Transistor_(?:BJT|FET|IGBT)$|Triac|Resistor$|Capacitor$|Fuse$)"), ("Y|XTAL|OSC", "a crystal", "Oscillator|Timer"), ("F|FU", "a fuse", "Fuse|Power_|Filter|RF_Filter|Resistor"),
     ("K|RL|RLY", "a relay", "Relay"), ("SW|BTN", "a switch", "Switch|Sensor|Relay|Jumper"), ("JP|SJ|TP", "a jumper or test point", "Jumper"),
     ("J|P|CN|CON|XS|XP", "a connector", "Jumper|RF|MCU_Module|Sensor|Audio|Switch|Converter|Battery|Relay|Display|Motor|Power_Protection"))]
 
@@ -323,11 +327,10 @@ def asks_for(text):
 
 # a figure of a part: volts, a capacitance, ohms, an inductance ('must be 50V', 'use 1uF'). It stands, as does a chip's size, in many a column
 # ('Stock: 5.2K', 'Case Code (Metric): 0603' of an 0201), so it is a remark on the part only under a title for remarks or after a word that tells to
-_FIGURE = re.compile(r"(?i)[-+]?\d+(?:[.,]\d+)?(?:k?v(?:dc)?|[munpµμ]f|[unpµμm]h|[kmg]?(?:ohms?|[ωΩ])|k|[kr]\d+)|\d+v\d+")
+_FIGURE = re.compile(r"(?i)[-+]?\d+(?:[.,]\d+)?(?:k?v(?:dc)?|[munpµμ]f|[unpµμm]h|[kmg]?(?:ohms?|[ωΩ])|[kr]\d*|m?a|[km]hz|(?:pin|way)s?|pos)|\d+v\d+")
 
 
-_REMARK_TITLE = re.compile(r"(?i)(?<![a-z])(?:notes?|remarks?|comments?|hints?|bemerkung\w*|anmerkung\w*|hinweise?|kommentar\w*|remarques?|commentaires?|notas?|observa\w+|comentarios?|osservazion[ei]|"
-                           r"примечани\w+|комментари\w+|备注|注释|备考)(?![a-z])")
+_REMARK_TITLE = re.compile(rf"(?i)(?<![a-z])(?:{REMARKS}|comments?|kommentar\w*|commentaires?|comentarios?|комментари\w+)(?![a-z])")
 
 
 _TOLD = re.compile(r"(?i)(?<![\w-])(?:use|(?:must|should|shall) be|need(?:s|ed)?|chang(?:e|ed)|replaced?|swap(?:ped)?|instead|fit|mount|take|order|buy|correct(?:ed)?|wrong|incorrect|now|actually|really)(?![\w-])")
@@ -344,7 +347,7 @@ def statement(text, title=""):
     for m in _STATES.finditer(said):
         left.append(said[at:m.start()])
         at, known = m.end(), known or bool(m["kind"])
-    for piece in re.split(r"[\s,;/]+", re.sub(r"(?<=\d) (?=(?:k?v|[munpµ]?[fh]|[kmg]?(?:ohms?|Ω))(?![\w-]))", "", " ".join([*left, said[at:]]), flags=re.I)):
+    for piece in re.split(r"[\s,;/]+", re.sub(r"(?<=\d) (?=(?:k?v|[munpµ]?[fh]|[kmg]?(?:ohms?|Ω)|m?a|[km]hz|(?:pin|way)s?|pos)(?![\w-]))", "", " ".join([*left, said[at:]]), flags=re.I)):
         if _FIGURE.fullmatch(piece) or piece and SP.chip_size(piece):
             figures.append(piece)
         elif piece and (_CASE.fullmatch(piece) or any(SP.named_package(piece)) or any(SP.ic_package(piece, defaults=False))):
@@ -361,6 +364,38 @@ _BUS = re.compile(r"(?i)(?<![\w-])(?:i[2²]c|spi|qspi|uart|usart|usb(?: ?[123](?
                   r"[±+-]?\d+(?:[.,]\d+)? ?(?:[munpkMG]?(?:V|A|W|Hz|F|H|bit|b|B|Ω|ohms?)|%|°C|mm|mil))(?![\w-])")
 
 
+# what a passive, a diode or an LED built with a general symbol ('Device:R') is, in the words of a text on it (other_kind), and what lists call such parts too
+_GENERAL = [(re.compile(rx), facts) for rx, facts in (
+    ("R(?:_US)?$", "Resistor"), ("C(?:_Polarized)?$", "Capacitor"), ("L$", "Inductor"), ("FerriteBead$", "Ferrite bead ; inductor"), ("Fuse$", "Fuse"), ("Polyfuse$", "Resettable fuse ; PTC thermistor"),
+    ("Varistor$", "Varistor ; ESD suppressor"), ("Thermistor_NTC$", "NTC thermistor ; temperature sensor"), ("Thermistor_PTC$", "PTC thermistor ; resettable fuse"), ("Crystal", "Crystal ; oscillator"), ("LED$", "LED"),
+    ("D(?:_.*)?$", "Diode ; TVS ESD protection"), ("Conn_0", "Connector"))]
+# what else a text on such a part says that is no other part of the circuit: how it is built, mounted or packed
+_FILLER = _word(r"red|green|blue|white|yellow|amber|orange|infrared|ir|uv|clear|diffused|generic|standard|general|purpose|fast|slow|blow|power|mount(?:ed|ing)?|surface|through|hole|common|mode|fixed|variable|adjustable|small|signal|ntc|"
+                r"axial|radial|ultra|super|high|low|speed|quartz|passive|module|component|part|array|network|ceramic|tantalum|electrolytic|film|metal|thick|thin|precision|memory|header|receptacle|vert(?:ical)?|r/a|angle|male|female|"
+                r"plug|socket|pos|way|rows?|\d+ ?nm|usb-?[abc]|type-?[abc]|holder|terminals?|screw|block|reset|[np]-?ch\w*")
+
+
+_NTC_OR_PTC = ((("NTC", _word("ntc")), ("PTC", _word("ptc"))),)
+
+
+def not_a(symbol, text):
+    """The kind of part a text names, and nothing else, when a part built with this general symbol is another: 'varistor', 'crystal 16MHz' beside a
+    resistor; '' for one that says what the passive is there for ('LDO input', 'crystal load')."""
+    from .stdparts import _where_it_sits
+    facts = next((facts for rx, facts in _GENERAL if rx.match(str(symbol))), "")
+    said, left = plain(_where_it_sits(text) if facts in ("Resistor", "Capacitor") else text), plain(text)
+    if "TC " in facts and (pair := apart(said, facts, _NTC_OR_PTC)):                              # ('NTC thermistor' beside a PTC fuse)
+        return pair[0]
+    kind = other_kind(said, facts) if facts else ""
+    if not kind or facts == "Connector" and kind not in ("resistor", "capacitor", "inductor", "crystal", "bead", "varistor"):    # (J3 'Thermistor': for one)
+        return ""
+    for _ in range(2):                                                               # ('NTC thermistor': the first word stands alone only now)
+        for _, says, _ in KINDS:
+            left = says.sub(" ", left)
+    left = _FILLER.sub(" ", _STATES.sub(" ", _BUS.sub(" ", left)))
+    return "" if any(not re.fullmatch(r"[\W\d.%]+", w) and not _CASE.fullmatch(w) and not _FIGURE.fullmatch(w) for w in re.split(r"[\s,;/()]+", left) if w) else kind
+
+
 def names_only(text):
     """The part number a description gives when all else it holds is what kind of part that is: 'GD32F103C8T6 MCU', '25LC256 SPI EEPROM'; '' for
     any other ('MP2359 freewheeling Schottky diode' beside an SS34: the chip it works with)."""
@@ -371,3 +406,48 @@ def names_only(text):
         said = says.sub(" ", said)
     said = statement(_BUS.sub(" ", said))
     return said[1] if said else ""
+
+
+# what texts call a kind of connector, and the KiCad libraries with such lands (a land's own name may say it too: 'JAE_SIM_Card')
+_CONNECTORS = [(kind, re.compile(rf"(?:{libraries})"), _word(said)) for kind, libraries, said in (
+    ("a USB connector", "Connector_USB", r"(?:micro|mini)[- ]?usb(?:[- ]?[ab])?|usb[- ]?(?:\d(?:\.\d)? )?(?:type[- ]?)?[abc]|usb (?:conn\w*|receptacle|port|jack|socket|plug)|type[- ]c"),
+    ("a terminal block", "TerminalBlock|Connector_(?:Phoenix|Wire)", "terminal[- ](?:block|strip)s?|screw[- ]terminals?"),
+    ("a pin header", "Connector_(?!PinSocket|USB|Coaxial|Barrel|RJ|Audio|Card|Video|Dsub)", "(?:pin|male) headers?"),
+    ("a plug", "TerminalBlock|Connector(?!_PinSocket)", "male"), ("a socket", "TerminalBlock|Connector(?!_PinHeader)", "female|sockets?|receptacles?"),
+    ("a coaxial connector", "Connector_(?:Coaxial|Audio)", r"sma|u\.?fl|i-?pe?x|mhf\d?|bnc|mm?cx|coax\w*(?![ _]power)|(?:rf|antenna) conn\w*"),
+    ("a card socket", "Connector_(?:Card|Hirose)", r"(?:micro|mini|nano)?[- ]?(?:sd|sim|tf)[- ]?cards?|micro-?sd|card (?:socket|conn\w*|slot|holder|reader)"),
+    ("a barrel jack", "Connector_BarrelJack", r"barrel(?: ?jack)?|(?:dc|power) (?:power )?jack|coax\w*[ _]power"), ("a modular jack", "Connector_RJ", r"rj[- ]?\d\d|magjack|modular jack"),
+    ("a flat cable's connector", "Connector_(?:FFC|Hirose|Molex|JST|TE|Amphenol|JAE|Wuerth)", "ffc|fpc|zif"), ("a video connector", "Connector_Video", "hdmi|displayport|dvi"),
+    ("an audio jack", "Connector_Audio", r"(?:audio|headphone|phone|stereo) (?:jack|conn\w*|plug|socket)|jack 3[.,]5|3[.,]5 ?mm (?:audio |stereo )?jack"),
+    ("a D-sub", "Connector_Dsub", r"d-?sub\w*|d[be]-?(?:9|15|25)|hd-?15"), ("a JST connector", "Connector_JST", "jst"),
+    ("a battery holder", "Battery", r"battery holders?|coin cell\w*"), ("a fuse holder", "Fuse", r"fuse ?holders?|fuse clips?"))]
+# the series of a maker whose lands carry its name: JST's two letters behind the maker's name or before the pitch, Molex's and AMASS's own words
+_SERIES = re.compile(r"(?i)(?<![a-z\d])(?:jst[ _-]*(?P<a>PH|XH|SH|GH|ZH|EH|VH|XA|PA|ACH|SUR|PHD|ZE|PUD|VL)(?![a-z])|(?P<b>PH|XH|SH|GH|ZH|EH|VH|XA|ZE)[ -]?(?=\d[.,]\d)|"
+                     r"(?P<c>pico-?blade|kk[- ]?(?:254|396)|micro-?fit|mini-?fit|spox|nano-?fit|pico-?clasp|pico-?lock|pico-?ezmate|dura-?clik|slimstack|xt-?(?:30|60|90))(?![a-z]))")
+_USB_TYPE = [(kind, _word(said)) for kind, said in (("USB_C", r"(?:usb[- ]?\d?(?:\.\d)?[- ]?)?type[- ]?c|usb[- ]?c"), ("USB_Micro", "micro[- ]?usb|usb[- ]?micro"), ("USB_Mini", "mini[- ]?usb|usb[- ]?mini"),
+                                                    ("USB_A", r"(?:usb[- ]?\d?(?:\.\d)?[- ]?)?type[- ]?a|usb[- ]?a"), ("USB_B", r"(?<!micro[- ])(?<!mini[- ])(?:type[- ]?b|usb[- ]?b)"))]
+_PITCHES = (0.3, 0.35, 0.4, 0.5, 0.635, 0.65, 0.8, 1, 1.2, 1.25, 1.27, 1.5, 2, 2.2, 2.5, 2.54, 3, 3.3, 3.5, 3.81, 3.96, 4.2, 5, 5.08, 6.35, 7.5, 7.62, 10, 10.16)
+_IN_MM = re.compile(r"(?i)(?<![\w.,x*×/])(\d{1,2}(?:[.,]\d{1,3})?) ?mm(?![\w²^]|[ -]*(?:wires?|cables?|high|height|tall|long|length|wide|width|stack\w*|jack|x\b))")
+
+
+def other_connector(source, text):
+    """What a text says a connector is when the land built (its source, 'kicad:Connector_JST:JST_PH_...') is another's: 'a USB connector' beside a JST
+    land, 'of the XH series' beside JST_PH, 'of 5.08 mm pitch' beside P5.00mm; '' when the two agree or the text names none. Of 1,160 texts on
+    connectors of real lists none that fits is taken for another."""
+    library, _, land = str(source or "").removeprefix("kicad:").partition(":")
+    if not re.match("Connector|TerminalBlock", library):
+        return ""
+    text, name, bare = english(str(text or "")), re.sub("[_-]", " ", land), lambda t: re.sub(r"[\W_]", "", t).upper()
+    said = [(kind, libraries, says) for kind, libraries, says in _CONNECTORS if says.search(text)]
+    if said and not any(libraries.match(library) or says.search(name) for _, libraries, says in said):
+        return said[0][0]
+    series = [next(filter(None, m.groups())) for m in _SERIES.finditer(text)]
+    if series and _SERIES.search(land) and not any(bare(x) in (bare(land) if len(x) > 3 else land.split("_")) for x in series):
+        return f"of the {series[0]} series"
+    types = [kind for kind, says in _USB_TYPE if says.search(text)] if library == "Connector_USB" else []
+    if types and not any(land.replace("USB3", "USB").startswith(kind) for kind in types):
+        return f"a {types[0].replace('_', ' ')}"
+    own = re.search(r"_P(\d+(?:\.\d+)?)mm", land)
+    mm = [float(x.replace(",", ".")) for x in _IN_MM.findall(text)] if own else []
+    usual = [x for x in mm if any(abs(x - p) < 0.005 for p in _PITCHES)]
+    return f"of {usual[0]:g} mm pitch" if usual and not any(abs(x - float(own[1])) < 0.055 for x in mm) else ""

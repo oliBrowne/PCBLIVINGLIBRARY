@@ -1210,10 +1210,37 @@ def fill_lines(lines):
         if reads and not any(_near(x, d["value"]) for x in reads):
             _hold(ln, f"Value {value} but the part number {mpn} is {text} by its {d['series']} code: one of the two is "
                       "wrong; fix the BOM line")      # (JLCPCB: Value 430 on a 43 kOhm 0603WAF4302T5E was released)
-        elif not reads and cat == "Resistors" and re.match(r"\d", value):
+        elif not reads and cat == "Resistors" and re.match(r"\d", value) and re.sub(r"\W", "", value.upper()) != re.sub(r"\W", "", mpn.upper()):
             _hold(ln, f"Value {value} does not read as the part number's value: {mpn} is {text} by its {d['series']} "
                       "code: fix the BOM line")
     return filled
+
+
+# --- what the number of an LED, a fuse or a crystal states -------------------------------------------------------------
+# an LED's colour: each code stands beside its colour on real lists (Lite-On, Würth, KENTO, Everlight, Kingbright; 2026-12-23)
+_LED_CODES = [(re.compile(rx), dict(p.split("=") for p in colours.split())) for rx, colours in (
+    (r"LTST-[A-Z]\d{3}[KT]?([A-Z])KT", "G=green R=red C=red B=blue S=yellow F=orange"), (r"150\d{3}([A-Z])S\d{5}", "G=green V=green R=red B=blue Y=yellow A=amber"),
+    (r"KT-\d{4}([A-Z])", "R=red G=green B=blue W=white Y=yellow"), (r"1[5-9]-2\d\d/([A-Z])\w*C-", "G=green B=blue Y=yellow R=red"),
+    (r"(?:AP|KP)[A-Z]{0,3}-?\d{4}(SUR|EC|L?CG|[ZSM]G|L?SY)(?=C)", "SUR=red EC=red CG=green LCG=green ZG=green SG=green MG=green SY=yellow LSY=yellow"))]
+# a fuse's amperes: Littelfuse's four signs behind the series (0466003.NR), and the hold current of a resettable one in hundredths (MF-MSMF050, 1206L150)
+_FUSE_CODES = ((re.compile(r"0\d{3}((?=.{4})\d{0,3}\.\d{0,3})(?=[A-Z])"), 1), (re.compile(r"(?:MF-[A-Z]{1,6}|\d{4}L|SMD\d{4}P|0ZC[A-Z]0)(\d{3})(?!\d)"), 100))
+
+
+def stated(mpn, kind):
+    """What an LED's, a fuse's or a crystal's part number states of it by its maker's code or in clear: {'red'} for 150060RS75000, {3.0} (amperes) for
+    0466003.NR, {12e6} (hertz) for ABLS-12.000MHZ-B4-T and CSTNE12M0G55; an empty set when it states nothing the tool knows."""
+    number = re.sub(r"^(?:[A-Z][A-Z -]*[:\s]\s*|\d{3}-(?=[A-Z]{3}))", "", str(mpn or "").strip().upper())          # ('Littelfuse 0466003.NR', Mouser's 859-LTST...)
+    if kind == "an LED":
+        return {colours[m[1]] for rx, colours in _LED_CODES if (m := rx.match(number)) and m[1] in colours}
+    if kind == "a fuse":
+        return {float(m[1]) / per for rx, per in _FUSE_CODES if (m := rx.match(number)) and m[1] != "."}
+    if kind != "a crystal":
+        return set()
+    out = {float(m[1]) * (1e3 if m[2] == "K" or not m[2] and m[1].startswith("32.768") else 1e6) for m in re.finditer(r"(?<![\dA-Z.])(\d{1,3}\.\d{3,6})(?!\d) ?([MK]?)", number)}
+    out |= {float(m[1] or m[2]) * 1e6 for m in re.finditer(r"(?<![\d.])(\d{1,3}) ?MHZ|(?<=-)(\d{1,3})M(?=-|$)", number)}
+    if m := re.match(r"(?:CST|XRC)[A-Z]*(\d{1,2})M(\d{1,3})", number):                     # (Murata: 8M00 is 8.00 MHz)
+        out.add(float(f"{m[1]}.{m[2]}") * 1e6)
+    return out
 
 
 # --- whose number it is ------------------------------------------------------------------------------------------------

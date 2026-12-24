@@ -56,6 +56,7 @@ import argparse, functools, gzip, json, math, os, re, sys, unicodedata
 from pathlib import Path
 
 from . import footprint_gen as F
+from .part_words import REMARKS
 
 TABLE = Path(__file__).with_name("package_specs") / "standard.json.gz"
 KICAD_NAMES = Path(__file__).with_name("package_specs") / "kicad_footprint_names.txt.gz"   # every kicad-footprints name
@@ -1000,7 +1001,7 @@ def header_words(header, lower=True):
 # varistor', '**no thermistor**', 'Pull-up NTC' (_BESIDE before it), 'NTC on the cell' (it is on something else).
 _OTHER_R = (r"(?:[np]tcs?|thermistors?|varistors?|movs?|vdrs?|ldrs?|trimmers?|trim[ -]?pots?|poten[tcz]io?met\w+|pots?|potis?|"
             r"rheostats?|arrays?|networks?|r-?packs?|(?:widerstands)?netzwerke?)(?![\w-]*[^\W\d])")
-_NOTE_HEADER = re.compile(r"(?<![a-z])(?:notes?|remarks?|info\w*|function|purpose|usage|used|role)(?![a-z])")
+_NOTE_HEADER = re.compile(rf"(?<![a-z])(?:{REMARKS}|info\w*|function|purpose|usage|used|role)(?![a-z])")
 _NOTE_PART = re.compile(
     rf"(?i)(?P<before>.*?)(?<![\w-])(?P<part>{_OTHER_R}(?:[\s/]+{_OTHER_R})*)(?P<after>(?:\s+(?:resistors?|sensors?|fuses?|type|"
     r"temp\w*|sm[dt]|chip|ohms?|beta|b=?\d\S*|[@~±+]*\d\S*|[@~±+]+))*[\s.!?*]*"
