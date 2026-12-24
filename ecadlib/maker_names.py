@@ -201,7 +201,7 @@ def drawn_as(data, mapping, pins, part, package):
     found = [] if why else [f for f in found if any(max(abs(a - b) for a, b in zip(f[1], box)) < 1 for box in _outline_boxes(look, f[0], len(mapping)))]
     if not found:
         return None, why or "no pinout drawing prints the names around its outline"
-    why = PD.another_name(look, part, package, pages, found, mapping.values()) or PD.said_otherwise(look.texts, part, mapping)
+    why = PD.another_name(look, part, package, pages, found, mapping.values()) or PD.denied(look.texts, part, mapping)
     if not why and pages != PD.own_text_pages(look, data, part, package):
         why = PD.not_alone(look, pages)
     return (None, why) if why else (found[0][0], None)
