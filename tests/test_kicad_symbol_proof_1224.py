@@ -1,7 +1,7 @@
 """KiCad's symbol proved by the maker's own page (2026-12-24): a table's column for this part's package beside others that
 give the same numbers, a pad labelled in the middle of the drawing, drawings captioned for other packages or devices.
 Each with planted wrong ones that stay held. Plain functions, no pytest."""
-from ecadlib import pin_drawing as PD, pin_sources as PS, pin_text as PT
+from ecadlib import drawing_caption as DC, pin_drawing as PD, pin_sources as PS, pin_text as PT
 
 # ---------------------------------------------------------------- a column per package, its numbers alike (LM1117)
 LAND = ("Package_TO_SOT_SMD:SOT-223-3_TabPin2", "TO-261-4, TO-261AA")
@@ -120,3 +120,58 @@ def test_the_pads_name_in_the_middle_of_the_drawing_is_its_net():
     assert not labelled(["PADDLE", "GROUND"], "AGND") and not labelled(["GND"], "VSS")
     near = quad(QFN, []) + [word("GND", 115.0, 220.0)]                          # a lead's label printed inside
     assert not PD.pad_labelled(b"", [1], "GND", 24, "XY8081RNA", words_of=lambda d, p: near)
+
+
+# ---------------------------------------------------------------- whose pages (MAX485)
+FIG = "Figure {}. {} Pin Configuration and Typical Operating Circuit"
+LIST = "ORDERING XY481ESA XY485ESA XY488ESA. The XY481, XY485, XY488 and XY490 are transceivers."
+
+
+def test_a_page_captioned_for_other_devices_is_not_this_parts():
+    one, two = FIG.format(1, "XY481/XY483/XY485"), FIG.format(2, "XY488/XY490")
+    pages = lambda *t, part="XY485ESA+", extra="": DC.headed_pages(list(range(1, len(t) + 1)), part, OURS, [*t, LIST + extra])
+    assert pages(one, two, "") == [1, 3]
+    assert pages("", two) == [1, 2] and pages(one, one) == [1, 2]                # nothing says which page is this part's
+    assert pages(one + "\n" + two, two) == [1, 2]                                # its page draws the others' too
+    assert pages(one, "see " + two) == [1, 2] and pages(one, two + "\n" + one) == [1, 2]
+    assert pages(one, two, part="XY488ESA+") == [2]                              # the sister keeps its own page
+    assert pages(one, two, part="XY4851ESA+") == [1, 2]
+    assert pages(one, two, extra="\nXY485ESA: reversed pinout") == [1, 2]        # a variant with its own pins
+    assert pages(one, two, extra="\nThe pins of the XY485 differ.") == [1, 2]
+
+
+def judged(pages, names, read=None, words="", part="XY485ESA+"):
+    """judge() of a symbol with the names (a '/' before one: active low), on made-up pages {page: (text, words)}."""
+    read = read or names
+    rd = {"instructions": [], "found": True, "title": "DIP/SO", "view": "top", "printed": True, "notes": "", "connections": {},
+          "terminals": [{"number": str(i + 1), "label": x, "side": "left" if i < 4 else "right", "position": i + 1 if i < 4 else 8 - i}
+                        for i, x in enumerate(read)]}
+    texts = {p: t for p, (t, _) in pages.items()} | {len(pages) + 1: LIST + words}
+    pins = [(str(i + 1), "~{" + x[1:] + "}" if x[0] == "/" else x) for i, x in enumerate(names)]
+    was = PD.page_words, DC.page_texts, PT.page_texts
+    from ecadlib import pdf_overline as PO
+    bars, PO.page_bars = PO.page_bars, lambda d, p: {}
+    PD.page_words, DC.page_texts, PT.page_texts = (lambda d, p: pages[p][1]), (lambda d: list(texts.values())), (lambda d: texts)
+    try:
+        return PD.judge(rd, pins, "other", OURS, b"%PDF", list(pages), texts=texts, part=part)
+    finally:
+        PD.page_words, DC.page_texts, PT.page_texts = was
+        PO.page_bars = bars
+
+
+def test_the_page_captioned_for_the_part_confirms_beside_a_sisters():
+    so, sister = "RO EN DE DI GND A B VCC".split(), "VCC RO DI GND Y Z B A".split()
+    text = lambda n, dev, names: FIG.format(n, dev) + "\n" + " ".join(names)
+    pages = {1: (text(1, "XY481/XY485", so), dual(so, caption="DIP/SO") + dual(so[-2:] + so[:-2], y=200.0, caption="\u00b5MAX")),
+             2: (text(2, "XY488/XY490", sister), dual(sister, caption="DIP/SO"))}
+    v = judged(pages, so)
+    assert v["status"] == "agreed", v
+    plain = dict(pages)
+    plain[2] = (" ".join(sister), pages[2][1])                                   # the sister's page not captioned
+    assert judged(plain, so)["status"] != "agreed"
+    for wrong in (sister, so[-2:] + so[:-2], so[4:] + so[:4], ["EN", "RO"] + so[2:]):    # sister, uMAX, turned, two swapped
+        assert judged(pages, wrong)["status"] != "agreed"
+        assert judged(pages, so, read=wrong)["status"] != "agreed" and judged(pages, wrong, read=so)["status"] != "agreed"
+    assert judged(pages, so, part="XY488ESA+")["status"] != "agreed"
+    low = judged(pages, so, words="\nEN is an active low input.")
+    assert low["status"] != "agreed" and "active low" in low["why"], low

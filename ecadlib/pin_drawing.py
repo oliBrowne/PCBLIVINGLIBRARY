@@ -2952,9 +2952,23 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
             miss = text_names(texts, page_list, spelt, None if placed else data) if data is not None else \
                 "no PDF to check the names in"
             if not miss:
-                place = lambda **kw: placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0,
-                                                  quad=quad_row(packages), pins=pins, packages=packages, found=found, pad=centre, middle=middle_said, **kw)
-                miss = (place(title=rd["title"]) if captioned is None else "asked of the captioned drawing") if placed is None else placed(mapping)
+                place = lambda pp=page_list, **kw: placed_names(
+                    data, pp, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0, quad=quad_row(packages), pins=pins,
+                    packages=packages, found=found, pad=centre, middle=middle_said, **kw)
+
+                def unmarked():                        # what a drawing taken by its caption or its middle alone must pass
+                    from . import pin_sources as PS
+                    low = PS.low_unmarked(data, pins, texts.values() if isinstance(texts, dict) else ())
+                    return low and f"the PDF calls {', '.join(low[:4])} active low, and the symbol does not mark it"
+                miss = (place() if captioned is None else "asked of the captioned drawing") if placed is None else placed(mapping)
+                if not miss and middle_said:
+                    miss = unmarked()
+                if miss and placed is None and not centre and captioned is None:     # other packages' outlines, and other
+                    from . import drawing_caption as DC                              # devices' pages, told by their captions
+                    del found[:]
+                    if not place(DC.headed_pages(page_list, part, packages, DC.page_texts(data), [s for _, s in pins]) if part
+                                 else page_list, title=rd["title"]):
+                        miss = unmarked()
                 if miss and placed is None and not centre:     # sisters' drawings on the page: in the one captioned as
                     captioned = captioned or _captioned(data, page_list, part, packages, rd)      # this part's alone
                     if captioned:
@@ -2964,10 +2978,7 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
                                      bars_of=PO.page_bars)
                         if not miss and not any(q[0] == captioned.page for q in found):
                             miss = "the names were not placed in the drawing captioned as this part's"
-                        if not miss:
-                            from . import pin_sources as PS
-                            low = PS.low_unmarked(data, pins, texts.values() if isinstance(texts, dict) else ())
-                            miss = low and f"the PDF calls {', '.join(low[:4])} active low, and the symbol does not mark it"
+                        miss = miss or unmarked()
         except Exception as e:                         # a page check that breaks confirms nothing
             miss = f"the page's own text could not be checked ({type(e).__name__}: {str(e)[:120]})"
         if miss:

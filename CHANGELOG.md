@@ -287,6 +287,9 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
+- Of several pinout pages, those whose figures are captioned for other devices alone ('Figure 2. MAX488/MAX490 Pin
+  Configuration') no longer object to the one page captioned for the part. A drawing taken by its caption, or by its pad's
+  label alone, does not confirm a symbol that leaves out an active-low mark the PDF's words ask for.
 - The exposed pad's net may be printed as its label in the middle of the pinout drawing ('PADDLE GROUND (ON BOTTOM OF
   CHIP)', KSZ8081): only when nothing else but the part's name stands there.
 - A pinout drawing captioned with the part's own package confirms KiCad's symbol though the page also draws another
