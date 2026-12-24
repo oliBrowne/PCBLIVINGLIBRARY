@@ -40,6 +40,10 @@ def named_land(cell):
     return (have, name) if re.match(r"Connector|TerminalBlock", have) and lib in ("", have) else None
 
 
+# what stands on the board for a cable's plug has pins, though its name does not say so
+_FOR_A_CABLE = re.compile(r"JST_|Molex_(?:KK-|Micro-Fit|Mini-Fit|Nano-Fit|Micro-Latch|MicroClasp|PicoBlade|SPOX|SL_)|PhoenixContact_(?:MC|G?MSTB)")
+
+
 def pair(symbol, footprint, attr=""):
     """What a pair of KiCad's symbol and footprint (their sources, 'kicad:Library:Name') says of a connector that is complete without a
     part number, or None: as many contacts in the symbol as in the footprint's name, no socket on a header's land and a screw terminal only
@@ -54,8 +58,9 @@ def pair(symbol, footprint, attr=""):
     f = SimpleNamespace(lib=lib, name=name, symbol=drawn, rows=None, count=None, pitch=float(pitch[1]) if pitch else None, idc=lib == "Connector_IDC",
                         header="PinHeader" in lib, socket="PinSocket" in lib, block=lib.startswith("TerminalBlock"), coax=lib == "Connector_Coaxial",
                         flat=lib == "Connector_FFC-FPC", usb=lib == "Connector_USB", smd="SMD" in name or "smd" in attr, lies=bool(re.search(r"Horizontal|Angled", name)),
-                        stands="Vertical" in name, male=bool(re.search(r"PinHeader|IDC-Header|Male|Plug|-M(?=[_-])", name)),
-                        female=bool(re.search(r"PinSocket|Female|Receptacle|-FB?(?=[_-])", name)))
+                        stands="Vertical" in name, cable=bool(_FOR_A_CABLE.match(name)))
+    f.male = f.cable or bool(re.search(r"PinHeader|IDC-Header|Male|Plug|-M(?=[_-])", name))
+    f.female = f.flat or bool(re.search(r"PinSocket|Female|Receptacle|-FB?(?=[_-])", name))                 # (a flat cable is put into it)
     f.holes = "THT" in name or not f.smd and ("through_hole" in attr or f.header or f.idc or f.socket or f.block)
     counts, usb = _COUNTS.fullmatch(symbol), _USB.fullmatch(symbol)
     if counts and rows and _LIBRARY.fullmatch(lib):
@@ -157,8 +162,8 @@ def _rules(f):
              (r"SMD|SMT|surface[ -]mount(?:ed)?", lambda m: f.smd, "mount"), (r"P?TH|THT|thr(?:ough|u)[ -]?hole", lambda m: f.holes, "mount"),
              (r"single[ -]row", row(1), "row"), (r"(?:double|dual)[ -]row", row(2), "row"), (r"odd[ _/]even", row(2), "row"),
              (r"female[ -]?(?:pin[ -]?)?headers?|(?:pin[ -]?)?headers?[ ,-]*female", lambda m: f.socket, "name"),
-             (r"female|receptacles?", lambda m: f.female, "name"), (r"(?:pin[ -]?)?sockets?", lambda m: f.socket, "name"),
-             (r"male", lambda m: f.male, "name"), (r"pins?|pin[ -]?headers?", lambda m: f.header, "name"), (r"plugs?", lambda m: "Plug" in f.name, "name"),
+             (r"female|receptacles?", lambda m: f.female, "name"), (r"(?:pin[ -]?)?sockets?", lambda m: f.socket or f.flat, "name"),
+             (r"male", lambda m: f.male, "name"), (r"pin[ -]?headers?", lambda m: f.header, "name"), (r"pins?", lambda m: f.header or f.cable, "name"), (r"plugs?", lambda m: "Plug" in f.name, "name"),
              (r"headers?", lambda m: f.header or f.idc, "name"), (r"(?:box|boxed|shrouded)(?=[ -]?header)|IDC", lambda m: f.idc, "name"),
              (r"terminals?|blocks?", lambda m: f.block, "name"), (r"mounting[ _]?pins?", lambda m: bool(re.search(r"\dMP(?=_|$)", f.name)), "name"),
              (r"FPC|FFC", lambda m: f.flat, "name"), (r"https?://(?:www\.)?usb\.org/\S*", lambda m: f.usb, "name"),       # (KiCad's symbols point there)

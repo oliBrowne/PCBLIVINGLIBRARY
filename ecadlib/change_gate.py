@@ -336,6 +336,19 @@ def _same_cell(name, a, b, own=False):
     return a == b or name not in ("value", "datasheet") and "".join(a.split()).casefold() == "".join(b.split()).casefold()
 
 
+def _same_part_said(name, now, was):
+    """Both lines carry the same part number, so it says which part they are: an LCSC number that only one of them gives (an
+    older ecadlib did not read every title of that column) and a value that reads the same (1nF / 1n) are no other part
+    (review 2026-12-23: an update from 0.4.1 held 14 parts of two real lists that nobody had touched)."""
+    from .altium_export import _fields_differ
+    from .bom_triage import placeholder_mpn
+    mpn = str(now.get("mpn") or "").strip()
+    if not mpn or placeholder_mpn(mpn) or not _same_cell("mpn", mpn, was.get("mpn")):
+        return False
+    a, b = (str(x.get(name) or "").strip() for x in (now, was))
+    return name == "lcsc" and not (a and b) or name == "value" and bool(a and b) and not _fields_differ("Value", a, b)
+
+
 def not_read_this_run(it):
     """Whether this librarian run left the part's datasheet unread (NOT_READ) and got no read back for it (no
     READ_BACK line, no cross-check that disagreed)."""
@@ -795,6 +808,7 @@ class Guard:
                     continue
             new = FP.of_item(it, self.base)
             if self._is_head(new, head):
+                self._rating_put_back(it, head)
                 self._rebuilt_as_head(it, head)
                 self._note_rebuilt(it, head)
                 self._mark_unchanged(it, head)
@@ -812,6 +826,7 @@ class Guard:
                 continue
             changes = CD.diff(old, new, (head.get("source"), it.get("source"))) if old else [{"class": "electrical", "area": "ledger", "what": "fingerprint",
                                                        "old": None, "new": None, "text": "the released fingerprint is missing"}]
+            changes = self._rating_of_before(it, old, new) + changes
             self._settle_sides(it, head, new, old)  # also before a pass / warn release: it must not snapshot an edited
             if not changes:                         # recipe or STEP beside a .PcbLib that is still the released one
                 self._mark_unchanged(it, head)
@@ -1198,6 +1213,37 @@ class Guard:
         self.log(f"  change clear {it['name']:<28} the held change ({CD.summary(prop.get('changes') or [])}) is gone: "
                  f"the BOM line it was built from ({prop['edited']}) is")
 
+    def _rating_of_before(self, it, old, new):
+        """[the change] of a part without a part number to another rating than an earlier release of it stated, when the released description states
+        none (change_diff._other_ratings): 16V, then no voltage, then 25V is another part as much as in one step."""
+        said = lambda fp: str(((fp or {}).get("fields") or {}).get("Description") or "")
+        if not old or any(str((fp.get("identity") or {}).get("mpn") or "").strip() for fp in (old, new)):
+            return []
+        now, had = CD.stated_ratings(said(new)), CD.stated_ratings(said(old))
+        left = {u for u in now if now[u] and not had[u]}
+        for e in reversed(self.ledger.releases(it["name"])[:-1]) if left else ():
+            was = said(self.ledger.fingerprint(e))
+            then = {u: v for u, v in CD.stated_ratings(was).items() if u in left and v}
+            if any(v != now[u] for u, v in then.items()):
+                return [{"class": "identity", "area": "fields", "what": "Description", "old": was, "new": said(new), "text": f"field Description changed from "
+                         f"{was!r} (revision {e.get('revision')}) to {said(new)!r} (another rating, and no part number says which part it is)"}]
+            left -= set(then)
+        return []
+
+    def _rating_put_back(self, it, head):
+        """A waiting change of nothing but the rating a part without a part number is described with (change_diff._fields), once this run read
+        the released one from the BOM line again: the change is of a line that is gone."""
+        prop = self.ledger.proposal(it["name"]) if it["name"] in self.skipped or it["name"] in self.built else None
+        if not prop or prop.get("base") != head.get("revision") or prop.get("writer") not in BUILDERS or not prop.get("changes") or \
+                any((c.get("area"), c.get("what")) != ("fields", "Description") for c in prop["changes"]):
+            return
+        self.ledger.append({"event": "superseded", "part": it["name"], "digest": prop.get("digest"),
+                            "revision": head.get("revision"), "writer": self.writer, "by": self.who(),
+                            "reason": "its BOM line says the released rating again"})
+        self.ledger.drop_proposal(it["name"])
+        self.log(f"  change clear {it['name']:<28} the held change ({CD.summary(prop['changes'])}) is gone: its BOM line says the "
+                 "released rating again")
+
     def _keep_head(self, it, head, lost):
         """A rebuild of a released part that built no symbol / footprint at all: the released revision is kept (its files
         and plan fields back) with no held change. A half that is gone is no change anyone can approve (the release
@@ -1234,7 +1280,8 @@ class Guard:
         own = any(str((x.get("source") or {}).get("footprint") or "").startswith("local:") for x in (it, head))
 
         def other(w):
-            return [k for k in now if (k not in WORDS or words and k in w) and not _same_cell(k, now[k], w.get(k), own)]
+            return [k for k in now if (k not in WORDS or words and k in w) and not _same_cell(k, now[k], w.get(k), own)
+                    and not _same_part_said(k, now, w)]
         if not all(other(w) for w in lines):
             return ""
         return ", ".join(f"{lines[-1].get(k) or 'empty'} -> {now[k] or 'empty'}" for k in other(lines[-1]))

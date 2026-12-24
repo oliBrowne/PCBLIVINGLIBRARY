@@ -139,6 +139,16 @@ a minor release may change command-line options and file formats.
   or amperes than its number has (`60V 2A` beside a B240A, which is a 40 V one). A part whose first line gives no footprint is
   compared with the one a later line names. A KiCad netlist (`.net`) is read with the Description typed on the schematic, not the
   symbol library's.
+- A resistor, capacitor or coil without a part number is filed with the ratings its list gives in columns of their own: `4u7` beside
+  Dielectric X7R, Tolerance 10% and Voltage 16V was `CAP 4.7uF 0603`, and nobody could tell from the library which one to buy. Two
+  lines of one part that say two ratings are held, and so is one line that does (16V in the description, 25V under Voltage, or `16V
+  ceramic 25V` in one cell). A released one whose rating changes waits for approval, also when the list gave none for a run in between.
+- An update no longer holds a released part because ecadlib now reads more of its line (an LCSC number beside an unchanged part number,
+  `1nF` for `1n`), because of a word for the circuit in a resistor's or a capacitor's description (`USB-C configuration resistor`,
+  `feedback divider top`; `LDO` alone still holds it, and so does `divider module`), or because a maker has two names (Royal Ohm / Uni-Royal). A part that kept its name when its value was typed another way keeps it on every
+  later run.
+- Two lines that went out wrong are held: a 1N4001 (50 V) beside `1000V 1A`, and a coil's part number beside `ferrite bead`, which was
+  drawn as a bead.
 - More resistors whose Value is a plain number are read as ohms. A price or stock column (`Unit Price (USD)`) no longer
   stops it, a part number that says the same resistance settles it, `220R`, `49.9` and `22` on other lines count as much
   as `10k` does, and an odd value (`400`) no longer makes the whole list one of chip codes; `472` still does. Where
@@ -302,6 +312,31 @@ a minor release may change command-line options and file formats.
 - A Phoenix Contact terminal block whose hole plan is drawn with a broken row has its holes counted by the sheet's own
   product data (positions, one row, one pin a potential, pitch and hole), when the plan prints the same pitch and hole
   (1729128).
+- A symbol file taken from KiCad by a near name carries the part's own description where the parts list or the part search
+  gives one, not KiCad's text about the sister part (MAX485ESA+ said "±15kV ESD protection", which is the MAX485E's).
+- Of several pinout pages, those whose figures are captioned for other devices alone ('Figure 2. MAX488/MAX490 Pin
+  Configuration') no longer object to the one page captioned for the part. A drawing taken by its caption, or by its pad's
+  label alone, does not confirm a symbol that leaves out an active-low mark the PDF's words ask for.
+- The exposed pad's net may be printed as its label in the middle of the pinout drawing ('PADDLE GROUND (ON BOTTOM OF
+  CHIP)', KSZ8081): only when nothing else but the part's name stands there.
+- A pinout drawing captioned with the part's own package confirms KiCad's symbol though the page also draws another
+  package's outline, captioned as such (MAX485: DIP/SO beside uMAX), or prints the names in a block diagram (IR2104).
+  An outline no caption names still objects.
+- A pin table with a column per package whose columns give the same numbers (TI's LM1117: TO-252, WSON, SOT-223, TO-263)
+  is read in the column headed for the part's own package; it was held as 'headed for another package'. A tab that column
+  numbers as one more lead (SOT-223: VOUT 2, 4) has to be on the pin the land has its tab on.
+- A pin name with an active-low mark on its second function only ("DOUT//RDY") is compared as printed. A mark on a name with
+  a sign or brackets ("/-In", "/REFIN1(+)", "/DO (IO1)") counts as one: a bar that the sheet does not print was confirmed.
+- A pin table's exposed pad with a dash for its number and the words "DRB package only" no longer holds a part in another
+  package. A symbol that has such a pad all the same, or any pad under a SOT-23, SC-70 or SOT-5xx, is held.
+- A symbol without an exposed pad is held when the leads agree with a drawing or a list and the sheet's ruled pin table has
+  a row for the pad.
+- A pinout drawing beside another one: a label in several words ("HOLD# or RESET# (IO3)") belongs to the pin its near end
+  stands at, not to one of the next drawing that its last word is closer to.
+- A pinout drawing that prints a dot or a triangle where pin 1's number would stand, and 2 to the last, is read, when it says
+  top or bottom view and the numbers run round it that way. Names in a block diagram do not doubt the page's one drawing
+  captioned for the part's five-lead package.
+- A pinout drawing that leaves the exposed pad out no longer holds a part whose pin table, on another page, has the pad.
 - Values as people write them are read: "10 kOm", "1 Meg", "5.1 kR", "100 nanofarad", "0,1uF", "10'000", and a unit that stands
   in the column's heading. So are the BOM KiCad's PCB editor writes, the lists of EAGLE and KiBoM, Markdown tables, a table
   below a page of notes, and a second table on one sheet.

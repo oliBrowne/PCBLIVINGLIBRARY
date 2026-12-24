@@ -179,6 +179,9 @@ def active_low(s, names=()):
     base, st = pin_low(n)
     if st == "suffix_n" and any(str(n or "").strip().upper() == base.upper() + "_P" for n in names):
         return False
+    if st is None and re.search(r"[+\-\u2212\u2013]", n):          # a signed name marked all the same ('/-IN', '/REFIN1(+)', '+IN#')
+        st = pin_low(re.sub(r"\([+\-\u2212\u2013]\)|[+\-\u2212\u2013]", "", n))[1]
+        st = None if st == "suffix_n" else st
     return st is not None or bool(re.fullmatch(r"~\{[A-Za-z]{2,}\}[A-Za-z0-9]+", n))      # '~{INT}SQW': marked, in part
 
 
