@@ -33,7 +33,8 @@ agree, each independent of the others:
                                   word of the PDF's text on the drawing's page (a name no text layer carries is held).
                               Of any kind: the drawing's own heading, caption or printed name names this part and its
                               package, or none (another_name); and no sentence of the PDF gives this part's pins other
-                              names (said_otherwise).
+                              names, for a transistor no words of it another terminal to a pin number (denied; asked as
+                              well where pins come from a table or the text: pin_sources, librarian).
 
   A drawing that prints no pin numbers, or does not say which view it is, confirms nothing, whatever kind of part it
   is (2026-12-22): the numbers worked out under (a) are then only shown beside the reason for the hold.
