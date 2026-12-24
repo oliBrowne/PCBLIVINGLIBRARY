@@ -286,12 +286,17 @@ SECOND_SOURCE_RE = re.compile(r"(manufacturer part number|manufacturer_part_numb
                               r"mpn|manufacturer|mfr|mfg)[ _#-]*([2-9]|\d\d+)")
 
 
-def _other_ratings(a, b):
-    """Whether two descriptions of a part without a part number state another voltage, tolerance, power or dielectric: a rating that only one
-    of them states is no change, and a voltage that no part is sold for ('3.3V rail') is the circuit's."""
+def stated_ratings(text):
+    """{unit: the voltages, tolerances, watts or dielectrics} the description of a part without a part number states; not the voltage of a circuit
+    ('10V rail') nor one that no part is sold for."""
     from .stdparts import _VOLTS
-    fa, fb = ({unit: {v for v, u in facts if u == unit and (unit != "V" or v in _VOLTS)} for unit in ("V", "%", "W")}
-              | {"dielectric": {v for v, u in facts if u == "dielectric"}} for facts in (electrical_facts(a), electrical_facts(b)))
+    facts = electrical_facts(re.sub(r"(?i)[-+]?\d+(?:[.,]\d+)? ?V(?:DC)?[ -](?:rail|supply|input|output|bus|line|net|side|in|out)(?![a-z])", " ", str(text or "")))
+    return {unit: {v for v, u in facts if u == unit and (unit != "V" or v in _VOLTS)} for unit in ("V", "%", "W", "dielectric")}
+
+
+def _other_ratings(a, b):
+    """Whether two such descriptions state another rating; one that only one of them states is no change (but see change_gate._rating_of_before)."""
+    fa, fb = stated_ratings(a), stated_ratings(b)
     return any(fa[u] and fb[u] and fa[u] != fb[u] for u in fa)
 
 

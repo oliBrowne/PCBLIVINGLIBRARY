@@ -141,11 +141,11 @@ a minor release may change command-line options and file formats.
   symbol library's.
 - A resistor, capacitor or coil without a part number is filed with the ratings its list gives in columns of their own: `4u7` beside
   Dielectric X7R, Tolerance 10% and Voltage 16V was `CAP 4.7uF 0603`, and nobody could tell from the library which one to buy. Two
-  lines of one part that say two ratings are held, and so is one line that does (16V in the description, 25V under Voltage). A released
-  one whose rating changes waits for approval.
+  lines of one part that say two ratings are held, and so is one line that does (16V in the description, 25V under Voltage, or `16V
+  ceramic 25V` in one cell). A released one whose rating changes waits for approval, also when the list gave none for a run in between.
 - An update no longer holds a released part because ecadlib now reads more of its line (an LCSC number beside an unchanged part number,
   `1nF` for `1n`), because of a word for the circuit in a resistor's or a capacitor's description (`USB-C configuration resistor`,
-  `feedback divider top`; `LDO` alone still holds it), or because a maker has two names (Royal Ohm / Uni-Royal). A part that kept its name when its value was typed another way keeps it on every
+  `feedback divider top`; `LDO` alone still holds it, and so does `divider module`), or because a maker has two names (Royal Ohm / Uni-Royal). A part that kept its name when its value was typed another way keeps it on every
   later run.
 - Two lines that went out wrong are held: a 1N4001 (50 V) beside `1000V 1A`, and a coil's part number beside `ferrite bead`, which was
   drawn as a bead.

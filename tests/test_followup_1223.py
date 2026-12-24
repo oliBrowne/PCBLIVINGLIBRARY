@@ -121,7 +121,7 @@ def test_what_a_resistor_is_there_for_says_nothing_against_a_plain_one():
 def test_a_passive_described_only_as_another_part_is_held():
     """'5.1k, 0603' described as 'LDO', 'USB' or 'I2C EEPROM' came out as a plain resistor once those words said nothing (stress test 2026-12-23):
     they are left out only where the text also says what the resistor or capacitor is or does there."""
-    for said, word in (("LDO", "LDO"), ("LDO regulator", "LDO"), ("USB", "USB"), ("USB-C", "USB-C"), ("I2C EEPROM", "I2C"), ("MCU", "MCU"), ("SPI flash", "SPI"), ("ADC", "ADC"),
+    for said, word in (("LDO", "LDO"), ("LDO regulator", "LDO"), ("CAN bus termination module", "CAN"), ("USB", "USB"), ("USB-C", "USB-C"), ("I2C EEPROM", "I2C"), ("MCU", "MCU"), ("SPI flash", "SPI"), ("ADC", "ADC"),
                        ("USB current limit switch", "USB"), ("LDO regulator, 5V output", "LDO"), ("DAC, 16 bit", "DAC"), ("CAN bus transceiver", "CAN"), ("USB ESD protection", "USB"),
                        # what a chip has or is, not what a resistor does
                        ("LDO with reset", "LDO"), ("LDO with enable", "LDO"), ("LDO with soft start", "LDO"), ("LDO with output discharge", "LDO"), ("LDO reset supervisor", "LDO"),
@@ -142,7 +142,8 @@ def test_a_resistor_of_a_voltage_divider_is_a_plain_one():
     for said in ("feedback divider top", "voltage divider", "divider", "VBUS sense divider", "Battery ADC divider upper (1% for measurement accuracy)", "Voltage-divider low-side resistor",
                  "15 k, divider top", "Pot divider", "potential divider"):
         assert SP.unread_words(said, "R") == [], (said, SP.unread_words(said, "R"))
-    for said in ("Voltage divider 10k/10k", "divider 10:1", "Voltage divider, matched", "divider array", "dual divider", "divider network", "current sense divider 4T", "divider 1k + 9k"):
+    for said in ("Voltage divider 10k/10k", "divider 10:1", "Voltage divider, matched", "divider array", "dual divider", "divider network", "current sense divider 4T", "divider 1k + 9k",
+                 "divider module", "divider ratio 10"):
         assert SP.unread_words(said, "R"), said
     assert SP.unread_words("divider", "C")
 
@@ -222,10 +223,15 @@ def test_one_rating_in_two_spellings_and_a_column_of_another_voltage_are_no_cont
                     ("C", line("1nF", "1kV", Voltage="1000")), ("C", line("10uF", "16 volts", Voltage="16")), ("C", line("10uF", Voltage="16V", Test_voltage="40V")),
                     ("C", line("10uF", Voltage="16V", Working_voltage="5V")), ("C", line("10uF", "25V", Applied="12V")), ("C", line("10uF", Voltage="25V", **{"Voltage_(applied)": "12V"})),
                     ("R", line("10k", Power="0.1W", Dissipation="12mW")), ("R", line("10k", "1/16W", Power="0.063W")),
-                    ("R", line("10k", Voltage="3.3V", Max_Voltage="75V")), ("C", line("10uF", "16V", Voltage="5V"))):
+                    ("R", line("10k", Voltage="3.3V", Max_Voltage="75V")), ("C", line("10uF", "16V", Voltage="5V")), ("R", line("10k", "1/16W", Power="0.06W")),
+                    ("C", line("10uF", "16V/25V ceramic", Voltage="25V")), ("C", line("10uF", "16V or 25V")), ("C", line("10uF", "X5R/X7R", Dielectric="X7R")), ("R", line("10k", "1/16W (63mW)")),
+                    ("C", line("10uF 25V", "Ceramic 25V X5R for 12V input")), ("C", line("10uF", "16V", Notes="derated: 25V part on 12V"))):
         assert not MD.two_ratings(x, kind), (x, MD.two_ratings(x, kind))
     for kind, x in (("C", line("10uF 6V3", Voltage="16V")), ("C", line("10uF/6V3", "ceramic capacitor 10V")), ("C", line("1kV 1nF", "2kV ceramic")), ("C", line("10uF", "16V", Voltage_Rating="25 VDC")),
-                    ("C", line("10uF", "condensateur 16 V", Tension="25V")), ("C", line("10uF", "16V X7R", Notes="must be 25V")), ("R", line("10k", "1/10W", Max_Power="1/4W"))):
+                    ("C", line("10uF", "condensateur 16 V", Tension="25V")), ("C", line("10uF", "16V X7R", Notes="must be 25V")), ("R", line("10k", "1/10W", Max_Power="1/4W")),
+                    ("R", line("10k", "1/16W", Power="1/10W")), ("C", line("10uF", Voltage="16V", Notes="use 50V part")),
+                    # both in one cell, each with a word of its own
+                    ("C", line("10uF", "16V ceramic 25V")), ("C", line("10uF", "X7R ceramic X5R")), ("R", line("10k", "1/4W resistor 1/10W"))):
         assert MD.two_ratings(x, kind), x
 
 
@@ -236,12 +242,12 @@ def test_a_part_without_a_number_whose_rating_changes_is_another_part():
         CD._fields({"identity": {"mpn": mpn}, "fields": {"Description": a}}, {"identity": {"mpn": mpn}, "fields": {"Description": b}}, out)
         return [(c["class"], c["text"]) for c in out]
     for a, b in (("CAP 4.7uF 16V X7R 0603", "CAP 4.7uF 25V X7R 0603"), ("CAP 4.7uF X7R 0603", "CAP 4.7uF X5R 0603"), ("Ceramic capacitor 10%", "Ceramic capacitor 20%"),
-                 ("RES 10k 0.1W 0603", "RES 10k 0.25W 0603")):
+                 ("RES 10k 0.1W 0603", "RES 10k 0.25W 0603"), ("bulk 16V", "bulk 25V")):
         (cls, text), = said(a, b)
         assert cls == "identity" and "another rating" in text, (a, b, cls, text)
         assert said(a, b, "GRM188R61E475KE11D")[0][0] == "cosmetic"                      # its number says which part it is
     for a, b in (("CAP 4.7uF 0603", "CAP 4.7uF 16V X7R 0603"), ("CAP 4.7uF 16V 0603", "CAP 4.7uF 0603"), ("Ceramic, 3.3V rail 10V", "Ceramic, 5V rail 10V"),
-                 ("CAP 4.7uF 16V COG 0603", "capacitor 4.7uF 16 VDC NP0")):
+                 ("CAP 4.7uF 16V COG 0603", "capacitor 4.7uF 16 VDC NP0"), ("5V rail bypass 16V", "10V rail bypass 16V")):
         assert [c for c, _ in said(a, b)] == ["cosmetic"], (a, b, said(a, b))
 
 
@@ -260,7 +266,22 @@ def test_a_voltage_changed_after_the_release_waits_and_put_back_it_is_gone(tmp_p
         assert (status, said, state) == ("ready", "CAP 4.7uF 16V 0603", "held") and "25V" in why and "another rating" in why, (status, said, state, why)
     assert once("16V") == once("16 V") == released         # the line is as it was: nothing waits
     assert once("25V")[2] == "held"
-    assert once("")[:3] == ("ready", "CAP 4.7uF 0603", None)      # less said is no other part
+    assert once("")[:3] == ("ready", "CAP 4.7uF 0603", None)      # less said is no other part ..
+    for _ in range(2):                                     # .. but what it was released with first is not forgotten (second reader, 2026-12-24)
+        status, said, state, why = once("25V")
+        assert (status, said, state) == ("ready", "CAP 4.7uF 0603", "held") and "16V" in why and "25V" in why, (status, said, state, why)
+    assert once("16V") == once("16 V") == released
+
+
+@lite
+def test_a_note_with_two_voltages_is_not_two_lines_of_one_part(tmp_path, monkeypatch):
+    """'BOM lines C1 and C1 .. are described differently (Notes 50V vs 12V)': one line, compared with itself. Two of 589 real lists had one."""
+    head = ["Designator", "Value", "Footprint", "Voltage", "Notes"]
+    item, = _run(tmp_path, head, ["C1", "100n", C0603, "50V", "rated 50V, runs at 12V"])
+    assert item["status"] == "ready", _why(item)
+    (tmp_path / "two").mkdir()
+    items = _run(tmp_path / "two", head, ["C1", "100n", C0603, "", "on the 50V side"], ["C2", "100n", C0603, "", "on the 12V side"])
+    assert all(i["status"] == "held" and "C1 and C2" in _why(i) for i in items), [_why(i) for i in items]
 
 
 def test_a_parts_number_says_its_ratings_not_the_column():

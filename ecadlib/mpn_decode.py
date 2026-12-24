@@ -277,7 +277,7 @@ _ELSEWHERE_HEADER = re.compile(r"\b(?:lt|deliver\w*|dates?|weeks?|cw|bin|shelf|l
 # .. and one that describes the part, whatever other words the cell has ('RES 10K 1W 1%' under Details)
 _SPEC_HEADER = re.compile(r"\b(?:details?|spec\w*|param\w*|characteristics?|attributes?|ratings?)\b")
 # the words a note asks for a rating with ('must be 50V', 'min. 50 V or higher')
-_ASKING = frozenset("must should has have to be min minimum at least rated rating or higher more better above needs need required use only type "
+_ASKING = frozenset("must should has have to be min minimum at least rated rating or higher more better above needs need required use only type part "
                     "volts volt voltage dc ac working wv vmin vmax watts watt power dielectric".split())
 
 
@@ -386,6 +386,20 @@ _OWN_TITLE = re.compile(r"(?:(?:volt(?:age|s)?|v|vdc|dc|(?:nenn)?spannung|tensio
                         r"dielectric\w*|temp\w*|char\w*|coeff?\w*|tempco|tcc?|rat(?:ed|ing|ings)|nom(?:inal)?|max(?:imum)?|part|component|capacitor|resistor|of|the)(?: |$))+")
 
 
+def _two_in_one(text, unit, own):
+    """(a, b): two ratings of one kind that a text states apart, each with a word of its own ('16V ceramic 25V', '1/4W resistor 1/10W'); None for one
+    rating, or for a list of allowed ones ('16V/25V', 'X5R or X7R'). own: the values that are the part's, not the circuit's."""
+    figure = lambda m: (float(m[1]) / float(m[2]) if m[2] else float(m[1].replace(",", "."))) * (1e-3 if m[3] else 1)
+    read = {"V": (r"(\d+(?:[.,]\d+)?)(k?)V", lambda m: float(m[1].replace(",", ".")) * (1e3 if m[2] else 1)), "W": (r"(\d+(?:[.,]\d+)?)(?:/(\d+))? ?(m?)W(?![a-z])", figure),
+            "dielectric": ("|".join(sorted({*DIELECTRICS, *SAME_DIELECTRIC}, key=len, reverse=True)), lambda m: SAME_DIELECTRIC.get(m[0].upper(), m[0].upper()))}
+    said = [(m, read[unit][1](m)) for m in re.finditer(rf"(?i)(?<![\w.,/])(?:{read[unit][0]})", text)] if unit in read else []
+    said = [(m, v) for m, v in said if unit == "W" or v in own]
+    for (m, a), (n, b) in zip(said, said[1:]):
+        if a != b and not (unit == "W" and abs(a - b) < 0.05 * max(a, b)) and re.search(r"(?i)(?<![a-z])(?!(?:or|to|bis|oder|ou)(?![a-z]))[a-z]{2,}", text[m.end():n.start()]):
+            return a, b
+    return None
+
+
 def two_ratings(line, kind):
     """The line of a resistor or capacitor without a part number states a rating twice and not the same one ("the BOM line says 16V in its description
     and 25V in the column 'Voltage' ..."): it is built from these words alone, and no one can tell which is meant (stress test 2026-12-23). A lowest
@@ -393,6 +407,7 @@ def two_ratings(line, kind):
     from . import stdparts as SP
     from .change_diff import electrical_facts
     said = {"V": [], "%": [], "W": [], "dielectric": []}
+    show = lambda unit, values: " / ".join(sorted(v if unit == "dielectric" else f"{v:g}{unit}" for v in values))
     beside = [c for c in _rating_cells(line, kind, supply=False)
               if _OWN_TITLE.fullmatch(_title(c[1])) or (SP._NOTE_HEADER.search(_title(c[1])) or _SPEC_HEADER.search(_title(c[1]))) and _only_a_rating(c[2], kind)]
     for where, head, cell in (("its Value", "", line.get("value")), ("its description", "", line.get("description")), *beside):
@@ -404,13 +419,15 @@ def two_ratings(line, kind):
         for unit, values in got.items():
             if values:
                 said[unit].append((where, values, bool(_AT_LEAST.search(text))))
+            if values and not _AT_LEAST.search(text) and (two := _two_in_one(text, unit, values)):
+                return (f"the BOM line says {show(unit, two[:1])} and {show(unit, two[1:])} in {where}: with no part number the part is not released as a "
+                        "generic one; correct one of the two, or give its part number")
     better = {"V": lambda a, b: min(a) >= min(b), "W": lambda a, b: min(a) >= min(b), "%": lambda a, b: max(a) <= max(b),
               "dielectric": lambda a, b: min(map(DIELECTRICS.index, a)) >= min(map(DIELECTRICS.index, b))}
-    show = lambda unit, values: " / ".join(sorted(v if unit == "dielectric" else f"{v:g}{unit}" for v in values))
     for unit, each in said.items():
         for i, (where, a, low) in enumerate(each):
             for there, b, least in each[i + 1:]:
-                if not a & b and not (unit == "W" and abs(min(a) - min(b)) < 0.03 * min(a)) and not (least and better[unit](a, b) or low and better[unit](b, a)):
+                if not a & b and not (unit == "W" and abs(min(a) - min(b)) < 0.05 * max(*a, *b)) and not (least and better[unit](a, b) or low and better[unit](b, a)):
                     return (f"the BOM line says {show(unit, a)} in {where} and {show(unit, b)} in {there}: with no part number the part is not released as a "
                             "generic one; correct one of the two, or give its part number")
     return ""
