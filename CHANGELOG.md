@@ -124,6 +124,14 @@ a minor release may change command-line options and file formats.
   `FT232RL USB UART`. A Zener's voltage is read from every way its number says it (ZMM18, BZX84C12, 1N4742A, MMSZ5242B), and
   `5.0` with no unit counts too. A part of another kind in the description (`3.3 V LDO for ESP32-S3`) or one this part replaces is
   no contradiction: none of 5,876 described lines of the 589 real lists is held for it.
+- A plug, socket, pin header or terminal block with no part number is released, with a note to fill the number in, when its
+  line names KiCad's footprint whole (`Connector_JST:JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical`), its symbol has the same contacts,
+  and nothing the list says of it (any cell of the line, another row with its designator, a heading or a remark) adds to that
+  name. The name becomes the description. Any other word holds it and is quoted: `female` on a pin header, `6 pin` on a 1x04,
+  `DF3EA-04P-2V` on the footprint of the `-2H`, `BMP280`, a word nobody listed. `[release] mpn = "hold"` holds all of them as before.
+- A part without a number keeps its name when its list comes back in another order. Of two connectors called `UART` the name went to
+  whichever stood first, so the released one was held as a changed part. Read again in another order, 15 of 585 real lists still move
+  a name to another part (60 before).
 - A line whose words say another kind of part than its number is held, and the number decides what is drawn. `4.7uF tant` made a
   Murata GRM, a ceramic, a polarized capacitor and released it; so did `electrolytic`, and "ferrite bead" made a bead of a coil.
   Also held: `film` beside a ceramic's number, a ceramic's words beside a tantalum's, `RS485 transceiver` or `op amp` beside a CAN chip

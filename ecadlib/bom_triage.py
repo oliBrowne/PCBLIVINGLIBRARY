@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import providers as P, sheetsafe as SS
+from . import connectors, providers as P, sheetsafe as SS
 from .fsutil import report_file
 from .httpcache import CachedHTTP
 from .kicad_index import KiCadIndex, norm_mpn, package_of, parse_value, two_readings
@@ -229,16 +229,24 @@ def _other_columns(df, headers, used):
     out = []
     for j, h in enumerate(headers):
         nh = _hnorm(h)
-        if j in used or not (nh or _fold(h)) or "<" in str(h) or nh in FIELDS["designator"] or nh in FIELDS["qty"] \
-                or _PLACE_HEADER.fullmatch(nh):                   # (_hnorm keeps no letter of '\u7c7b\u578b', '\u0422\u0438\u043f')
-            continue
-        cells = [str(c).strip() for c in df.iloc[:, j]] if j < df.shape[1] else []
-        nums = [int(c) for c in cells if re.fullmatch(r"\d{1,6}", c)]
-        if nums and len(nums) == sum(map(bool, cells)) and (
-                nh == "id" or len(nums) >= 3 and all(b - a == 1 for a, b in zip(nums, nums[1:]))):
-            continue                                              # 1, 2, 3 ..., or numbers under 'Id': the sheet's own
+        if j in used or not (nh or _fold(h)) or "<" in str(h) or place_header(h) or _row_counter(df, j, nh):
+            continue                                              # (_hnorm keeps no letter of '\u7c7b\u578b', '\u0422\u0438\u043f')
         out.append(j)
     return out
+
+
+def place_header(header):
+    """The header of a column that says where a part sits, which row it is, how many there are or what they are called."""
+    nh = _hnorm(header)
+    return nh in FIELDS["designator"] or nh in FIELDS["qty"] or bool(_PLACE_HEADER.fullmatch(nh))
+
+
+def _row_counter(df, j, nh):
+    """True for a column of the sheet's own numbers: 1, 2, 3 ..., or any under 'Id' (nh: its header, normalised)."""
+    cells = [str(c).strip() for c in df.iloc[:, j]] if j < df.shape[1] else []
+    nums = [int(c) for c in cells if re.fullmatch(r"\d{1,6}", c)]
+    return bool(nums) and len(nums) == sum(map(bool, cells)) and (
+        nh == "id" or len(nums) >= 3 and all(b - a == 1 for a, b in zip(nums, nums[1:])))
 
 
 def other_cells(line):
@@ -341,7 +349,7 @@ def _blank_long_cells(df, caps, long_cells):
 # what read_bom itself puts on a line (notes, hold reasons, the cells of unmapped columns joined): not a cell
 # (and not the designator list: a spreadsheet's cell is capped above; a schematic reader joins the references of
 # one part itself, and thousands of test points on one line are an ordinary line; its readers are linear)
-_NOT_CELLS = ("bom_note", "bom_hold", "other_cells", "designator")
+_NOT_CELLS = ("bom_note", "bom_hold", "other_cells", "row", "designator")
 
 
 def cap_lines(lines):
@@ -896,6 +904,7 @@ def _read_csv(p, widths=None):
         width = max(len(r) for r in table)
         df = pd.DataFrame([r + [""] * (width - len(r)) for r in table], dtype=str)
         df.attrs["text"] = False                                          # cells come from the markup: nothing to mend
+        df.attrs["unread"] = True                                         # the page may say more round its table (_check_rows)
         if widths is not None:
             widths[:] = [len(r) for r in table]
         return df
@@ -1482,18 +1491,20 @@ def _read_bom(path, columns=None, rules=None, root=None):
                       ("the file is not UTF-8 and its text looks garbled (Chinese, Japanese or Cyrillic?): save it as "
                        "'CSV UTF-8' and run again; or " if raw.attrs.get("garbled") else "") + "name a column MPN (or Manufacturer Part Number), Designator or Value; or map your headers in "
                       'ecadlib.toml, e.g. [bom.columns] mpn = "Part No"')
-    lines, all_fields = [], {}
-    for at, end in _tables(p, raw, hdr_row, marked, columns):
+    lines, all_fields, tables = [], {}, list(_tables(p, raw, hdr_row, marked, columns))
+    aside = [(i, [str(c).strip() for c in raw.iloc[i]]) for i in range(len(raw)) if not any(at <= i < end for at, end in tables)]
+    for at, end in tables:
         own = at == hdr_row
         got, fields = _read_table(p, raw, at, end, headers if own else [str(h).strip() for h in raw.iloc[at]], two if own else None,
-                                  columns, widths, shown, long_cells)
+                                  columns, widths, shown, long_cells, aside=aside)
         lines += got
         all_fields = {**all_fields, **fields} if own else {**fields, **all_fields}   # (the main table's header names)
+    _tell_connectors(lines, aside)
     _warn_unmatched_columns(p, headers, columns)
     return lines, all_fields
 
 
-def _read_table(p, raw, hdr_row, end, headers, two, columns, widths, shown, long_cells):
+def _read_table(p, raw, hdr_row, end, headers, two, columns, widths, shown, long_cells, aside=None):
     """(lines, mapping) of one table of a sheet: its header row, its rows up to end, its own columns."""
     df = raw.iloc[hdr_row + (2 if two else 1):end].copy()
     df.columns = headers
@@ -1518,7 +1529,7 @@ def _read_table(p, raw, hdr_row, end, headers, two, columns, widths, shown, long
     if named:
         mapping["value"] = named
     return _check_rows(p, raw, df, headers, mapping, widths, hdr_row, two, shown, long_cells, symbol_part=symbol_part,
-                       columns=columns)
+                       columns=columns, aside=aside)
 
 
 # a heading over a table of parts that are not the board's: said of them anywhere in it, or as its subject (outside the
@@ -1633,7 +1644,7 @@ def _reader_rows(p, lines, mapping):
     ('DNP', 'X (DNP)') is no part number read otherwise."""
     import pandas as pd
     from .kicad_index import norm_mpn
-    cells = [ln.pop("cells", None) or {} for ln in cap_lines(lines)]
+    cells, marks = [ln.pop("cells", None) or {} for ln in cap_lines(lines)], [ln.pop("marks", None) or {} for ln in lines]
     fields, names = list(mapping), list(dict.fromkeys(n for c in cells for n in c))
     headers = [mapping[f] for f in fields] + names
     text = lambda f, v: ("yes" if v else "") if f == "dnp" else str(v or "")
@@ -1643,6 +1654,12 @@ def _reader_rows(p, lines, mapping):
     _blank_long_cells(df, {j: CELL_MAX_ANY for j in range(len(fields), len(headers))}, long_cells)
     read, mapping = _check_rows(p, df, df, headers, mapping, long_cells=long_cells, sheet=False)
     out = []
+    for d, more in zip(read, marks, strict=True):
+        if "row" in d:                               # (what a 'Mount' or 'DNP' field says beside yes and no; the Altium reader
+            d["row"] += [[k, v] for k, v in more.items()]                  # drops it, so its connectors wait for a part number)
+            if p.suffix.lower() in (".prjpcb", ".schdoc", ".bomdoc"):
+                del d["row"]
+    _tell_connectors(read, [])
     for ln, d in zip(lines, read, strict=True):
         typed, now = _MPN_DNP.sub("", ln.get("mpn", "")), d.get("mpn", "")
         said = "the MPN cell" in str(d.get("bom_hold"))          # (_check_rows holds this cell: one sentence is enough)
@@ -1661,13 +1678,14 @@ def _reader_rows(p, lines, mapping):
 
 
 def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, shown=None, long_cells=None, sheet=True,
-                symbol_part=None, columns=None):
+                symbol_part=None, columns=None, aside=None):
     """(lines, mapping) of the rows of df: every check a BOM line gets, whatever read it (review 2026-12-21, BOM-13: a
     KiCad or Altium line got none of them). p: the file (for its name); raw: the whole sheet, for how it was read
     (attrs); widths, hdr_row, two, shown, long_cells: what _read_bom found out about the sheet; sheet=False: the rows
     are the lines of a schematic reader (_reader_rows), each a part: none is a totals row, and its designators are
     joined by the reader, so not capped. symbol_part: the column of KiBoM's 'Part' (_part_is_symbols), or None.
-    columns: the rules' [bom] columns (a field named there has one column, whatever others are called)."""
+    columns: the rules' [bom] columns (a field named there has one column, whatever others are called). aside:
+    the list that gets the rows which name no part (_tell_connectors)."""
     from .stdparts import _kinds_of, coded_values, header_unit, one_number, thousands_point
     text_src = bool(raw.attrs.get("text"))
     shown, long_cells = shown or {}, {} if long_cells is None else long_cells
@@ -1717,8 +1735,10 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
     coded = coded_values(headers[col["value"]], zip(df.iloc[:, col["value"]], df.iloc[:, col["designator"]] if "designator" in col else [""] * len(df))) \
         if "value" in col else ()
     lines, skipped, unseen = [], 0, 0
+    aside = [] if aside is None else aside
     for idx, row in df.iterrows():
         cells = [str(x).strip() for x in row]
+        as_is = [SS.unquote(shown[(idx, j)] or f"{c} ?" if (idx, j) in shown else c).strip() for j, c in enumerate(cells)]     # (as Excel shows it)
         note, shifted = [], False
         too_long = long_cells.get(idx) or []                      # cells of this row emptied above: the line is held
         n = max((j + 1 for j, c in enumerate(cells) if c), default=0)
@@ -1838,6 +1858,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
             continue
         if not any(d.values()):
             unseen += any(cells[j] for j in unread)
+            aside.append((idx, as_is))
             continue
         if shifted:
             for f in ("mpn", "footprint", "lcsc", "manufacturer", "libref", "datasheet"):
@@ -1846,6 +1867,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                              "after the comma are in the wrong columns; quote the cell or fix the row")  # value / description
                                                               # left are shifted too: held, never built from them
         if all(_norm(cells[j]) == _norm(headers[j]) for j in col.values()):
+            aside.append((idx, [c for c, h in zip(as_is, headers) if _norm(c) != _norm(h)]))
             continue                                              # the header again (BOMs pasted together, page breaks)
         shop = None                                               # the column its LCSC number was read from
         if not d.get("lcsc") and not shifted:                     # Altium: Supplier 1 = LCSC, Supplier Part Number 1
@@ -1970,6 +1992,12 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
             if q and count_refs(prev["designator"]) < int(q.group(1)) and _same_classes(d["designator"], prev["designator"]) \
                     and count_refs(prev["designator"] + ", " + d["designator"]) <= int(q.group(1)):
                 prev["designator"] += ", " + d["designator"]            # designator list wrapped onto the next row
+                beside = [(j, c) for j, c in enumerate(as_is) if c and j not in (col["designator"], side)]
+                rest = " | ".join(f"{str(headers[j]).strip() or f'column {j + 1}'}: {c[:SAID_CELL_MAX]}" for j, c in beside if j in others)
+                if rest:                                          # (audit 2026-12-23: what else that row says was lost)
+                    prev["other_cells"] = " | ".join(x for x in (prev.get("other_cells"), rest) if x)
+                if "row" in prev:
+                    prev["row"] += [[str(headers[j]).strip() or f"column {j + 1}", c] for j, c in beside]
                 continue
         if _EXP.fullmatch(d.get("value", "")):                         # a CSV that kept Excel's 1e-07
             d["value"], hold = _exp_value(d["value"], d.get("designator", ""))
@@ -1995,11 +2023,13 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
             d["qty"] = q.group(1)                                        # designator is 1,000 = 1 piece
         if sheet and (_is_total(d) or not any(v for f, v in d.items() if f not in ("qty", "dnp", "fitted", "bom_note", "bom_hold")
                                    and not (f == "designator" and not re.search(r"[^\s,;]", v)))):
+            aside.append((idx, as_is))
             continue                                                     # 'Total;;;12' footer / a bare sum, not a part;
             # nor a row of empty cells whose Designator is only ',,' (a real export's first row: it became a held
             # part with no name, which the commands that read the plan back then refused)
         if _not_a_part(d):                                               # 'Resistors' heading, 'Notes: ...' row
             skipped += 1
+            aside.append((idx, as_is))
             continue
         said = dnp_written(d) or ("MPN" if d.pop("mpn_dnp", False) else "")   # Value 'DNP' / '10k (DNF)', MPN 'DNP' / 'X (DNP)'
         if "dnp" in d or "fitted" in d:
@@ -2038,6 +2068,11 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                                              if j < len(cells) and cells[j] and j != shop)
         if rest:                                                  # what the line says in columns no field reads
             d["other_cells"] = rest                               # (altium_export.to_rows compares them)
+        if not raw.attrs.get("unread") and connectors.no_number(d.get("mpn")) and connectors.named_land(d.get("footprint")):
+            d["row"] = [[str(h).strip() or f"column {j + 1}", c] for j, (h, c) in enumerate(zip(headers, as_is)) if c]    # a connector may go out
+                                                                  # without a number, but only when no cell of its row says more of it
+                                                                  # (connectors.doubts): every cell, as the sheet has it. None: the list
+                                                                  # has text that reached no row
         cut = [] if shifted else [headers[j] for j in others if j < len(cells) and len(SS.unquote(cells[j])) > SAID_CELL_MAX]
         if cut:                                                   # round 2 of the 2026-11-23 review: a word after the
             d["bom_hold"] = "; ".join(x for x in (d.get("bom_hold"), (     # cut ('... tantalum') was lost silently
@@ -2053,6 +2088,70 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
     if unseen:
         print(f"  note: {p.name}: {unseen} row(s) have text only in columns that were not read: left out", file=sys.stderr)
     return lines, mapping
+
+
+# rows of a sheet that say nothing of one part: a title, what KiCad's and KiBoM's scripts write round their tables, the name of a section
+_SHEET_ROWS = re.compile(r"(?i)[\W\d_]*|\W*(?:source|date|tool|generator|component count|sep|project|variant|revision|rev|page|sheet)\s*[:=].*|"
+                         r"\W*(?:(?:individual|collated) components|(?:(?:current|export|grouped|total|sum|the|full)\W+)*(?:bill of materials?|bom|parts? list)"
+                         r"(?:\W+(?:bom|export|total))*|total|sum)[\W\d]*|"
+                         r"\W*(?:(?:resistor|capacitor|inductor|coil|diode|led|transistor|mosfet|ic|integrated circuit|semiconductor|active|passive|component|part|"
+                         r"connector|crystal|oscillator|switche?|relay|fuse|module|sensor|mechanical|hardware|mounting hole|test point|misc|miscellaneous|other|and)(?:'?s)?\W*)+")
+_ON_CONNECTORS = re.compile(r"(?i)(?<![^\W_])(?:conn(?:ector)?|header|socket|plug|receptacle|terminal|jack|(?:fe)?male|pin|jst|molex)s?(?![^\W_])")
+
+
+def _parts_line(d, bare):
+    """Is this a part's own line, and not a heading or a remark the reader took for one? It has designators, or any name for one ('BOOT',
+    'REF**') beside a footprint's name; in a list without designators (bare) the footprint's name will do."""
+    refs = [t for t in re.split(r"[\s,;]+", str(d.get("designator") or "")) if t]
+    land = bool(re.fullmatch(r"(?=.*[\d_:])\S+", str(d.get("footprint") or "")))
+    return land if bare else bool(refs) and (land or all(re.fullmatch(r"[A-Za-z_]+\d+(?:[-.+]?\w+)*", t) for t in refs))
+
+
+def _tell_connectors(lines, aside):
+    """What the other rows of a sheet say of a connector line without a part number goes into its row, whose words connectors.doubts asks:
+    every other line of one of its designators, any part's line that names one, and each row that is no part's line and names a connector or
+    no part at all ('J1/2: use the long one' under the list, 'Female headers' over three of them, a number without a designator under one)."""
+    if not any("row" in d for d in lines):
+        return
+    named = {id(d): {r.upper() for r in connectors.refs(d)} for d in lines}
+    bare = not any(d.get("designator") for d in lines)
+    own_line = {id(d): "row" in d or _parts_line(d, bare) for d in lines}
+    known, about = set().union(*(named[i] for i, own in own_line.items() if own)), {}
+    ours = set().union(*(named[id(d)] for d in lines if "row" in d))
+
+    def tell(d, cells, refs):                                     # about: {designator, None for all: {cell: its line, None: several}}
+        for ref in refs:
+            at = about.setdefault(ref, {})
+            for c in map(tuple, cells):
+                at[c] = d if at.get(c, d) is d else None
+
+    def of(text):                                                 # the designators a text names
+        found = {t.upper() for rx in (r"[^\w.+-]+", r"[\W_]+") for t in re.split(rx, text)}
+        for pre, lo, hi in _ref_spans(text):
+            found |= {f"{pre}{k}" for k in range(lo, hi + 1)} if pre and lo < hi < lo + 999 else set()
+        return known & found
+
+    def loose(head, text):                                        # a row that is no part's line
+        names = of(text)
+        if not _SHEET_ROWS.fullmatch(text) and (not names or names & ours or _ON_CONNECTORS.search(text)):
+            tell(None, [[head, text]], {None})
+    for i, cells in sorted(aside):
+        loose(f"row {i + 1}", " ".join(filter(None, cells)))
+    for d in lines:
+        said = {k: str(v) for k, v in d.items() if v and k not in ("row", "bom_hold", "bom_note", "dnp")}
+        own, text = named[id(d)], " ".join(said.values())
+        tell(d, connectors.about(d), own & ours)
+        if own_line[id(d)]:
+            tell(d, [["another line", text]], (of(text) & ours) - own)
+        else:
+            loose("another line", text)
+    for d in lines:
+        if "row" in d:
+            heard = [about.get(ref, {}) for ref in (*sorted(named[id(d)]), None)]
+            if any(len(at) > 99 for at in heard):                 # (no parts list: nobody can say which of them speaks of this line)
+                del d["row"]
+            else:
+                d["row"] += [list(c) for c in dict.fromkeys(c for at in heard for c, x in at.items() if x is not d) if list(c) not in d["row"]]
 
 
 _COUNT = r"\d{1,18}"            # a quantity or a designator's number: digits a person types. Python refuses int() of
@@ -2221,6 +2320,9 @@ def _fill_merged(df, full, kept, spans, h, columns=None):
                 n += 1
             if str(vf).strip() and not str(full.iat[k, c0]).strip():
                 full.iat[k, c0] = vf
+    df.attrs["unread"] = full.attrs["unread"] = any(            # a text over rows that got no copy of it (_check_rows)
+        re.search(r"[^\W\d_]", str(full.iat[pos[r0], c0])) and not str(full.iat[pos[r], c0]).strip()
+        for r0, c0, r1, c1 in spans if r0 in pos and c0 < full.shape[1] for r in range(r0 + 1, r1 + 1) if r in pos)
     return n
 
 
@@ -2288,6 +2390,7 @@ def _bom_sheet(p, sheets, columns=None, keep_hidden=False, layout=None):
     if n:
         print(f"  note: {Path(p).name}: {n} cell(s) merged down over several rows were read into each of those rows "
               "(one part on several rows)", file=sys.stderr)
+    out.attrs["unread"] = any(t[3].attrs.get(k) for t in [best] + same for k in ("unread", "sparse", "broken"))
     if keep_hidden:
         out.attrs["hidden_cols"] = sorted(set().union(*(t[6] for t in [best] + same)))
     return out
@@ -3125,7 +3228,7 @@ def _xlsx_frames(p, shown=False):
             for i in z.infolist():
                 if i.filename.startswith("xl/worksheets/") and i.filename.endswith(".xml"):
                     x = z.read(i)
-                    has_f = has_f or bool(re.search(rb"<(?:\w+:)?f[ >/]", x))
+                    has_f = has_f or bool(re.search(rb"<(?:\w+:)?f[ >/]|\bt=[\"']e[\"']", x))        # (or a formula's error, pasted as a value)
                     rows = [int(r[:10]) for r in re.findall(rb"<(?:\w+:)?row\b[^>]*?\br=\"(\d+)\"", x)] or [0]   # [:10]: int()'s digit limit
                     cols = [_col_no(c) for c in set(re.findall(rb"<(?:\w+:)?c\b[^>]*?\br=\"([A-Z]+)\d+\"", x))] or [0]
                     grid = max(grid, max(rows) * max(cols))
@@ -3161,7 +3264,10 @@ def _xlsx_frames(p, shown=False):
         except Exception:
             pass
         raise ValueError(f"{p}: not a readable Excel workbook ({type(e).__name__}: {e})") from e
-    unc = _uncached_formulas(p) if has_f else {}
+    broken = set()
+    unc = _uncached_formulas(p, broken) if has_f else {}
+    for n, df in frames:
+        df.attrs["broken"] = bool({n, None} & broken)                    # '#REF!' was read as an empty cell: nobody knows what it says (_bom_sheet)
     return [(n, df, unc.get(n, [])) for n, df in frames]
 
 
@@ -3190,14 +3296,15 @@ def _sparse_frames(p, shown=False):
     return out
 
 
-def _uncached_formulas(p):
+def _uncached_formulas(p, broken=None):
     """{sheet name: [cells holding a formula with no saved result]}: pandas / openpyxl read those as empty (and
-    cannot tell them from a saved empty text, so the sheet XML is read)."""
+    cannot tell them from a saved empty text, so the sheet XML is read). broken: as for xlsx_sheets; None in it when they could not be read."""
     out = {}
     try:
-        _BI().xlsx_sheets(p, uncached=out)
+        _BI().xlsx_sheets(p, uncached=out, broken=broken)
     except ValueError:                                    # unreadable for the plain reader: nothing more to say
-        pass
+        if broken is not None:
+            broken.add(None)
     return out
 
 
@@ -3233,6 +3340,7 @@ def _xls_frames(p, shown=False):
             df.attrs["sparse"] = True
         else:
             df = pd.DataFrame([[_xl_text(v) for v in row] + [""] * (width - len(row)) for row in rows], dtype=object)
+        df.attrs["broken"] = any(v != v for row in rows for v in row)    # a formula's error ('#REF!'), as in _xlsx_frames
         out.append((name, df, []))
     return out, hidden, merged
 
@@ -3320,6 +3428,12 @@ def clean_marks(lines):
 def warn_dnp_written(designator, cell, flag_state="the DNP column is empty"):
     """The Value / MPN cell says DNP but the explicit DNP flag does not: the line is treated as DNP, and said so."""
     print(f"  warning: {designator}: {cell} says DNP but {flag_state}: treated as DNP; check the BOM", file=sys.stderr)
+
+
+def only_a_mark(cell):
+    """True for a cell under a DNP or Fitted title that says yes, no or nothing, and no more ('x', 'DNP', 'fitted')."""
+    cell = _norm(cell)
+    return not cell or cell in ("x", "yes", "y", "1", "true") or any(p.fullmatch(cell) for p in (DNP_MARK, DNP_SHORT, _CLEAR_WORDS, _FITTED_WORDS))
 
 
 def dnp_cell(v, column="dnp"):

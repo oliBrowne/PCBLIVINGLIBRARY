@@ -527,6 +527,13 @@ def to_rows(lines, triage=None, rules=None, prior=None):
     now = lambda p: norm_mpn(p["mpn"]) or (v if (v := norm_mpn(p.get("value") or "")) in present and v not in unnumbered else "")
     # keyed folded, as Altium compares part numbers: a new 'RES-0603-10K' must not take a released 'RES-0603-10k' (R-B2-4)
     reserved = {n.casefold(): (n, now(p)) for n, p in prior.items() if now(p) in present}
+    # ... and the name of a part without a number with its Value and land: of two lines 'UART' it is the one that the name was made for
+    spot = lambda value, land: (str(value or "").strip(), str(land or "").split(":")[-1].casefold())
+    here = {spot(ln.get("value"), ln.get("footprint")) for ln in lines if not number_of(ln)}
+    made_for = {n: at for n, p in prior.items() if not now(p) and all(at := spot(p.get("value"), p.get("land"))) and at in here}
+    owner = {n.casefold(): at for n, at in made_for.items()}
+    in_folder = lambda f: str(f or "").rstrip("/").split("/")[-1].casefold()
+    filed = {(n, at, in_folder(prior[n].get("folder"))) for n, at in made_for.items()}
     for i, ln in enumerate(lines, 1):
         if ln.get("dnp") and not any(str(ln.get(f) or "").strip() for f in ("mpn", "value", "footprint", "lcsc",
                                                                            "libref", "description", "digikey")):
@@ -584,19 +591,24 @@ def to_rows(lines, triage=None, rules=None, prior=None):
         if key and key in canon:
             pn = canon[key]
         else:
-            was = _respelt(prior, key, value, ln.get("manufacturer", ""),
-                           RU.folder_for(cat, rules) if rules is not None else cat, fp_ref) if key and prior else None
+            folder = RU.folder_for(cat, rules) if rules is not None else cat
+            was = _respelt(prior, key, value, ln.get("manufacturer", ""), folder, fp_ref) if key and prior else None
             if was and was != pn and _safe_name(was, []) == was:
                 pn = was                        # the released name stays with its part (R-FL-4)                                   # no MPN: the footprint tells two parts apart unless the name has the
             ident = key or ("" if pkg and pkg in pn else fp_ref)              # package (RES-0603-10k) already
+            at = spot(ln.get("value"), fp_ref) if ident and not key else None
+            long = _safe_name(f"{pn}-{fp_ref}".replace(" ", ""), [])        # (as the second of two is named, below)
+            if (long, at, in_folder(folder)) in filed and (_safe_name(pn, []), at, in_folder(folder)) not in filed:
+                pn = long
             # Altium part numbers ignore case: names are compared folded, and a name spelt another way is another
             # part (RES-2512-10m is 10 mOhm, RES-2512-10M 10 MOhm), never one name in two cases (R-FX10-7, R-BF-9)
             # folded as stored: _safe_name spells Ω as Ohm, so 'RES-0Ω' and 'RES-0OHM' are one name in Altium
             ident, fold = (ident, "" if key else pn), _safe_name(pn, []).casefold()
             held = reserved.get(fold)
-            if held and fold not in seen and key != held[1]:
+            mine = held and key == held[1] and (at is None or owner.get(fold, at) == at)
+            if held and fold not in seen and not mine:
                 seen[fold] = None               # held for the part released under this name, further down the BOM
-            if held and seen.get(fold) is None and key == held[1]:
+            if mine and seen.get(fold) is None:
                 seen[fold], pn = ident, held[0]     # the released part keeps its name as released
             if seen.setdefault(fold, ident) != ident:   # same synthetic PN, different part (100nF 16V vs 50V; a 10k
                 pn = f"{pn}-{name_mpn or fp_ref}".replace(" ", "")              # SMD and a 10k axial): keep both
