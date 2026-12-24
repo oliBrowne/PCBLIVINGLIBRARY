@@ -436,7 +436,7 @@ the part below it, this one is right.
   the 328 of 331 measures and what is only a note. The setup page says what checking a BOM sends and how to switch it off.
 - **The website shows what really happens.** The front page now has the numbers of the 21 December live run (81 of 110
   parts right, 4 built wrong and held, nearly every part a model draws waiting for a person) and of the replay of a
-  998-line BOM (727 ready), what a datasheet read cost in the December runs (44 cents a part with Claude Opus 5.5, 23
+  998-line BOM (822 ready), what a datasheet read cost in the December runs (44 cents a part with Claude Opus 5.5, 23
   with Sonnet 5.6) and the order ecadlib looks for parts in. The Altium and KiCad walkthrough shows ecadlib's own words,
   the price, the hold and the release by a person. [docs/benchmark.md](docs/benchmark.md) lists every miss of both live
   runs, and neither the front page nor the README gives the internal test's 95 of 110 any more. The privacy page and
@@ -450,6 +450,13 @@ the part below it, this one is right.
   package's name that ecadlib does not know ("SMA, flat leads", "SOIC-8 EIAJ").
 - **The website's opening animation is 30 % shorter**: 6 screens of scrolling on a laptop, not 8.5. The first and last
   screen and the moves between the beats lost the most, the six steps about a fifth.
+- **The website and the privacy page (version 1.11) describe this version.** What a BOM costs is given for Claude Sonnet 5.6,
+  the default, and counts the look that compares pads with the maker's drawing: about $3.60 for 50 lines (it was $4.40, with Opus
+  5.5 and without that look). The walkthrough shows the new price and what the part's reads really cost, $0.23. The
+  downloads are 71 MB for Windows and up to 60 MB with pip. The page said that a part drawn by AI "nearly always" waits for a
+  person; that holds for parts drawn wholly by AI, and it now says how many went out without one. Beside the 998-line
+  replay stands what 1,434 real lists gave that ecadlib was not tuned on: 33% ready. The privacy texts say which datasheet pages the look sends, that the Edge or
+  Chrome on your computer was only driven up to version 0.4.1, and no longer name SnapMagic and SamacSys, which never got anything.
 - **The advice on a held part works, and is the same everywhere.** The page, the release check, `ecadlib review`, your
   assistant and the Altium and KiCad windows now give one cause and one next step for a hold, in the same words. A
   column of values read as part numbers, an order number, a cell that holds the whole line and a package KiCad has under

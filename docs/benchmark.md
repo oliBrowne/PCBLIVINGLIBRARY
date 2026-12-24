@@ -94,26 +94,66 @@ This is the same tuned set as below, so expect less on parts of your own. An int
 sub-agents in place of the API, scored 95 after many rounds of fixes against the same saved reads. Fresh reads did not
 repeat it: the same kind of test scored 80 on 21 December. The live run is the number to go by.
 
-## A 998-line BOM replayed on 2026-12-21: 727 parts ready
+## A 998-line BOM replayed on 2026-12-24: 822 parts ready
 
 The whole pipeline, run offline on a BOM of 998 real parts from many makers, with the datasheets, the distributors'
-answers and the AI reads saved from earlier runs (the reads are Claude sub-agents' of December, on the pages and
-instructions ecadlib sends). It shows how many parts get through with no person's look, **not** how many are right: ready
-means that the part passed ecadlib's own checks, and the 727 were not compared with their datasheets one by one.
+answers and the AI reads saved from earlier runs (nearly all are Claude Opus sub-agents', on the pages ecadlib
+sends; the whole list has not been run with Claude Sonnet 5.6, the default). It shows how many parts get through
+with no person's look, **not** how many are right: ready means that the part passed ecadlib's own checks. This run
+did not compare the parts with their datasheets; another test did, see below.
 
-| Why the other 271 wait for a person | Parts |
+**Expect less on a BOM of your own.** This list is a clean one, with a part number on nearly every line that needs
+one (72 of the ready lines are fiducials, test points and mounting holes), and ecadlib was tuned on it: on 21
+December it gave 727. 1,434 parts lists of open-source boards from GitHub that it was not tuned on (38,250 parts,
+more than half of the lists without a column of part numbers), run on the same day with KiCad's library and the
+standard packages alone (no AI key, no part search), gave 33% ready.
+
+**Seven of those ready parts were wrong.** Every ready part was gone through by program and by eye. That showed two
+resistors written `R100` and `R150` that mean 100 and 150 ohm, two lines that name two different chips, and three
+parts for which KiCad's own symbol names the wrong footprint. The last change before this release holds all seven.
+We know of none left in these lists, but the pins of their chips were only read through, not compared with the
+makers' sheets one by one.
+
+**Are the ready parts right?** On 23 and 24 December the ready parts with a part number, 708 at that time, were
+compared with their makers' datasheets. AI readers read each sheet without knowing what ecadlib had built, and a
+program compared their answers with the finished part. For about 520 of them the part's own sheet could be had. No
+wrong pin number and no pad that misses its lead turned up; of the 288 parts compared on the second day, 59 have
+pads that differ from the ones the maker prints, by up to about 0.5 mm. Two parts had the symbol of another kind of
+part, and four diodes had wrong names on their pins (the drawing and the pin numbers were right). Both are repaired
+for every part built from now on; a part that is in a library already keeps its symbol until it is built again. For
+the other parts there was no sheet to be had, or only a sister part's.
+
+That comparison has limits. AI readers can misread too, and ecadlib's code has changed since. Of the chip resistors,
+capacitors and coils only size and value were compared where the maker prints no pads. The bars over active-low pin
+names were not compared on the second day.
+
+200 parts of the 998, picked at random, were set aside on 21 December to be counted only: 148 were ready then, 162
+are now. That is no clean test, because other work on ecadlib since then may have looked at some of them.
+
+Every question about a part was answered once. With the answers saved before 24 December 2026 alone, 800 parts are
+ready; 28 parts had a question that nobody had answered, and Claude Sonnet 5.6 answered those on that day. The web
+search for datasheets was off, and a read could take up to 60 pages at once, where ecadlib sends 6 first and more
+when something is missing. Up to 68 of the ready parts used a PDF that was put there for the run; on your own BOM
+ecadlib has to get it itself, or the part waits.
+
+AI drew the symbol or the footprint of 150 parts. 96 of them went out with no person's look; of the 41 where it drew
+both, 9. 35 ready parts have pads built from a read: a separate look at the maker's drawing confirmed 32 of them,
+and 3 are the row of the maker's table of pad sizes that the part number belongs to (their drawing carries only
+letters).
+
+| Why the other 176 wait for a person | Parts |
 |---|---|
-| Nothing but the assistant's own two reads vouches for the part | 79 |
-| The datasheet read fails one of its checks | 57 |
-| KiCad's symbol was matched by name only | 47 |
-| No distributor answer in the saved run | 31 |
+| Nothing but the assistant's own two reads vouches for the part | 41 |
+| The datasheet read fails one of its checks | 41 |
 | The two reads disagree | 27 |
-| KiCad's footprint was matched by name only | 8 |
-| No datasheet PDF could be had | 7 |
-| Other | 15 |
+| No distributor lists the part number in the saved run | 20 |
+| KiCad's symbol was matched by name only, or its variant is not confirmed | 15 |
+| The BOM and the part search name different makers | 12 |
+| The pads could not be shown to match the maker's drawing | 11 |
+| No datasheet could be had | 3 |
+| Other | 6 |
 
-The saved reads are older than the last change to the reading instructions. ecadlib would have asked for 227 of the parts
-again; this run took the saved answers as they were.
+Most of the saved reads are older than the last change to the reading instructions; this run took them as they were.
 
 ## Live run of 2026-12-08: 72 of 110 parts right (65 %)
 

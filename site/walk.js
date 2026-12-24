@@ -3,8 +3,8 @@
 // The symbol and footprint are ecadlib's own generator output (hero-data.js). The ecadlib window copies the real Altium
 // form, KiCad window and review page: same header, rows, buttons and words, with fewer lines and less waiting. The run is
 // ecadlib's own with KiCad's library left out ([sources] order = ["standard", "datasheet", "easyeda"]): with it, this part
-// comes from there and nothing is read. The prices are this part's too: about $0.48 and at most $6.53 is what ecadlib
-// quotes for it, $0.74 is what its read cost on 8 December 2026 (Claude Opus 5.5).
+// comes from there and nothing is read. The prices are this part's too: about $0.28 and at most $5.59 is what ecadlib
+// quotes for it, $0.23 is what its 3 AI answers cost on 21 December 2026 (Claude Sonnet 5.6).
 import { FOOTPRINT, SYMBOL } from "./hero-data.js";
 
 const root = document.querySelector("[data-wk]");
@@ -106,19 +106,19 @@ async function closeDlg() { const d = dlg(); d.classList.add("out"); await wait(
 async function seconds(label, from, to, step, ms) { for (let s = from; s <= to; s += step) { status(`${label} (${s} s)`); await wait(ms); } }
 
 /* ---------------- what both tools share: the price, the read, the review page ---------------- */
-const MODEL = "claude-opus-5-5", LIMIT = "limit of $1.00 ([datasheet] ask_above_usd)";
+const MODEL = "claude-sonnet-5-6", LIMIT = "limit of $1.00 ([datasheet] ask_above_usd)";
 const WHY = "The footprint and symbol came from a model reading the datasheet, so a person has to check before it is released (2 items flagged).";
-const COST = [["AI estimate", "about $0.48"], ["AI cost", "$0.74 (4 reads)", true]];
+const COST = [["AI estimate", "about $0.28"], ["AI cost", "$0.23 (3 reads)", true]];
 /** The AI step under a held result: the price, the click, and the second yes when the most it can cost is over the limit. */
 async function approve(k) {
-  note(`AI step: 1 part needs the datasheet read by AI (${MODEL} at api.anthropic.com): about $0.48, at most $6.53 (with the cross-check's second read). That is more than your ${LIMIT}.<br>Nothing is sent until you click.`);
-  buttons("Read with AI (about $0.48)", "Not now");
+  note(`AI step: 1 part needs the datasheet read by AI (${MODEL} at api.anthropic.com): about $0.28, at most $5.59 (with the cross-check's second read and a look at the pad drawing). That is more than your ${LIMIT}.<br>Nothing is sent until you click.`);
+  buttons("Read with AI (about $0.28)", "Not now");
   await camOn(D(".notes"), 1.5, 0, -10);
   say("You see the model and the price first. Nothing is sent until you click.");
   if (S.last === k) return;
   await wait(2200);
   const p = D(".btns .p"); p.classList.add("hot"); await click(p);
-  const ask = popup("wk-msg", `<b>ecadlib</b><p>Reading the datasheets can cost up to $6.53 with ${MODEL}, more than your ${LIMIT}. Go ahead anyway?</p><div><span>Yes</span><span>No</span></div>`);
+  const ask = popup("wk-msg", `<b>ecadlib</b><p>Reading the datasheets can cost up to $5.59 with ${MODEL}, more than your ${LIMIT}. Go ahead anyway?</p><div><span>Yes</span><span>No</span></div>`);
   say("It asks again when the most it could cost is over your limit.");
   await wait(1900); await click($("span", ask)); ask.remove(); say("");
 }

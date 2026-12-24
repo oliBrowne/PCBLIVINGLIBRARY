@@ -96,7 +96,7 @@
           <ul class="xh-facts">
             <li>free, no paid tier</li><li>your API key, any model</li><li>runs on your machine</li><li>about $4 for a 50-line BOM, paid to your provider</li>
           </ul>
-          <p class="xh-cap">The footprint (from TI's drawing) and the symbol (from the part's pin list) are ecadlib's own output for TLC5951DAP; the BOM and the Altium panel are an example. KiCad's library has this part, so ecadlib would normally take it from there, free. It is left out here so that the part gets drawn.</p>
+          <p class="xh-cap">The footprint (from TI's drawing) and the symbol (from the part's pin list) are ecadlib's own output for TLC5951DAP; the BOM and the Altium panel are an example. KiCad's library has this part, so ecadlib would normally take it from there. It is left out here so that the part gets drawn.</p>
         </div>
       </div>
 
@@ -124,7 +124,7 @@
     <div class="head reveal">
       <p class="eyebrow"><span class="num">02</span>Footprints</p>
       <h2>Drawn from the datasheet,<br>to IPC-7351B.</h2>
-      <p class="sub">These are not illustrations: <code>ecadlib footprint</code> made each one from the package numbers shown with it. When the maker recommends its own pads, ecadlib uses those instead. A part from EasyEDA is the last resort: its pads are compared with the standard ones for that package, and it always waits for you to check it.</p>
+      <p class="sub">These are not illustrations: <code>ecadlib footprint</code> made each one from the package numbers shown with it. When the maker recommends its own pads, ecadlib uses those instead. Pads read from a datasheet are released without you only after a separate check has confirmed them against the maker's drawing or its table of pad sizes; with an AI key, KiCad's and standard footprints are compared too, as far as the datasheet draws them. A part from EasyEDA is the last resort: its pads are compared with the standard ones for that package, and it always waits for you to check it.</p>
     </div>
     <div class="fpwrap reveal">
       <div class="spec">
@@ -153,7 +153,7 @@
     </div>
     <div class="grid2" id="benchmark">
       <article class="card reveal"><p class="mono n">live run · 21 Dec 2026</p><h3>81 of 110 parts right</h3><p>58 from datasheets that Claude Sonnet 5.6 read, 23 from standard packages without AI. Of the rest, 21 were not built, 4 were built wrong and held, and 4 could not be checked. We tuned ecadlib on these parts, so expect less on yours.</p></article>
-      <article class="card reveal"><p class="mono n">replay · 21 Dec 2026</p><h3>727 of 998 parts ready</h3><p>A 998-line BOM of real parts, run again offline with saved datasheets and AI answers. Ready means the part passed ecadlib's own checks, not that anyone compared it with its datasheet. The other 271 wait for a person, each with its reason.</p></article>
+      <article class="card reveal"><p class="mono n">replay · 24 Dec 2026</p><h3>822 of 998 parts ready</h3><p>A 998-line BOM of real parts, run again offline with saved datasheets and AI answers, nearly all of them by Claude Opus and not by Sonnet, the default. Ready means the part passed ecadlib's own checks, not that anyone compared it with its datasheet. The other 176 wait for a person, each with its reason. AI drew the symbol or footprint of 150 parts, and 96 of those are ready with no person having looked. We tuned ecadlib on this list too, so expect less on yours. On 1,434 lists of open-source boards that we had not tuned it on, with no AI key and no part search, 33% of the parts were ready.</p></article>
     </div>
   </section>
 
@@ -198,13 +198,13 @@
     <ol class="wk-steps" data-scene="altium" aria-label="In Altium Designer">
       <li><h3>Check the project's BOM</h3><p>ecadlib › Check this project BOM reads the open project and finds what your library is missing.</p></li>
       <li><h3>See the price, then say yes</h3><p>Free sources go first. When only the datasheet is left, you see the model and the price, and nothing is sent until you click.</p></li>
-      <li><h3>Drawn, then held for you</h3><p>ecadlib draws the part from the datasheet and checks it. A part drawn by AI nearly always waits: compare it with the drawing, then release it with your reason.</p></li>
+      <li><h3>Drawn, then held for you</h3><p>ecadlib draws the part from the datasheet and checks it. A part drawn wholly by AI usually waits: compare it with the drawing, then release it with your reason.</p></li>
       <li><h3>Place it like any part</h3><p>TLC5951DAP is in Components with its symbol and footprint. Its pins land on your wires, and Update PCB brings the footprint.</p></li>
     </ol>
     <ol class="wk-steps" data-scene="kicad" aria-label="In KiCad">
       <li><h3>Press the ecadlib button</h3><p>It sits on the PCB editor's toolbar after one press of Add to KiCad on ecadlib's setup page.</p></li>
       <li><h3>Type the part number</h3><p>Add part from MPN asks for the manufacturer part number, and the maker if you know it.</p></li>
-      <li><h3>See the price, then check the part</h3><p>Nothing is sent until you click. A part drawn by AI nearly always waits for you: the review page says why and links its datasheet, and you release it there.</p></li>
+      <li><h3>See the price, then check the part</h3><p>Nothing is sent until you click. A part drawn wholly by AI usually waits for you: the review page says why and links its datasheet, and you release it there.</p></li>
       <li><h3>Placed on your board</h3><p>Add it once more and the footprint lands in the middle of the board. Its symbol is in the project's own library: reopen the project to find it.</p></li>
     </ol>
   </section>
@@ -218,13 +218,14 @@
       <div class="bill" role="group" aria-label="What it costs to run">
         <p class="billhead mono"><span>What it costs to run</span><span>you pay your provider · we take $0</span></p>
         <dl>
-          <div><dt>Parts from a library, passives, EasyEDA</dt><dd>$0</dd></div>
-          <div><dt>A part read from its datasheet</dt><dd>≈ $0.44 <small>$0.23 with Sonnet 5.6</small></dd></div>
-          <div class="big"><dt>A 50-line BOM</dt><dd>≈ $4.40</dd></div>
-          <div class="big"><dt>A 500-part library, from scratch</dt><dd>≈ $44</dd></div>
+          <div><dt>Your own library, chip resistors and capacitors</dt><dd>$0</dd></div>
+          <div><dt>Checking a KiCad or standard footprint</dt><dd>≈ $0.04 <small>$0.09 with Opus 5.5</small></dd></div>
+          <div><dt>A part read from its datasheet</dt><dd>≈ $0.27 <small>$0.53 with Opus 5.5</small></dd></div>
+          <div class="big"><dt>A 50-line BOM</dt><dd>≈ $3.60</dd></div>
+          <div class="big"><dt>A 500-part library, from scratch</dt><dd>≈ $36</dd></div>
           <div><dt>Keeping it up to date</dt><dd>≈ $0</dd></div>
         </dl>
-        <p class="billfoot mono">Measured in December 2026 with Claude Opus 5.5, the default. The BOM and the library assume that one part in five needs its datasheet read. <code>ecadlib datasheet estimate my_bom.csv</code> shows the cost first, and <code>max_cost_usd</code> caps it. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/costs.md">Every model, side by side</a>.</p>
+        <p class="billfoot mono">With Claude Sonnet 5.6, the default. The read was measured in December 2026; checking the pads against the maker's drawing, about $0.04 a part, is an estimate. The BOM and the library assume that one part in five needs its datasheet read and two in five have a KiCad or standard footprint to check. Leave that check out, or use no key, and those parts are free. <code>ecadlib datasheet estimate my_bom.csv</code> shows the cost first, and <code>max_cost_usd</code> caps it. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/costs.md">Every model, side by side</a>.</p>
       </div>
     </div>
     <div class="reveal">
@@ -242,7 +243,7 @@
         <pre class="mono" id="aiconf"><span class="c"># ecadlib.toml: the default, nothing to change</span>
 [ai]
 provider = "anthropic"
-model = "claude-opus-5-5"</pre>
+model = "claude-sonnet-5-6"</pre>
       </div>
     </div>
   </section>
@@ -273,7 +274,7 @@ model = "claude-opus-5-5"</pre>
       </article>
     </div>
     <div class="grid3">
-      <article class="card reveal"><p class="mono n">web ui</p><h3>A local page</h3><p><code>ecadlib ui</code>: drop in a BOM (CSV, Excel <code>.xlsx</code> or <code>.xls</code>), see why each part is held, and release it.</p></article>
+      <article class="card reveal"><p class="mono n">web ui</p><h3>A local page</h3><p><code>ecadlib ui</code>: drop in a BOM (CSV, Excel <code>.xlsx</code> or <code>.xls</code>), see why each part is held, and release it. A list without part numbers works too: what ecadlib cannot identify waits for you.</p></article>
       <article class="card reveal"><p class="mono n">mcp</p><h3>An agent's tools</h3><p><code>ecadlib mcp</code>: an AI assistant such as Claude Code checks a BOM in conversation, and can read the datasheets itself with no API key.</p></article>
       <article class="card reveal"><p class="mono n">cli</p><h3>Scripts and CI</h3><p>The main commands take <code>--json</code>, for CI or a weekly job.</p></article>
     </div>
@@ -298,11 +299,11 @@ model = "claude-opus-5-5"</pre>
     <div class="head reveal">
       <p class="eyebrow"><span class="num">09</span>Quick start</p>
       <h2>Try it in two minutes, no keys.</h2>
-      <p class="sub">On Windows, take the <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/releases/latest">installer</a>: under Assets, the file that ends in <code>.exe</code>, 92 MB. It is not signed yet, so Windows warns you: click More info, then Run anyway. On a Mac or Linux, or if you like a terminal:</p>
+      <p class="sub">On Windows, take the <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/releases/latest">installer</a>: under Assets, the file that ends in <code>.exe</code>, 71 MB. It is not signed yet, so Windows warns you: click More info, then Run anyway. On a Mac or Linux, or if you like a terminal:</p>
     </div>
     <div class="term reveal">
       <div class="termbar mono"><span class="lights"><i></i><i></i><i></i></span><span>~/libraries</span><button class="ghost copy" type="button" data-copy="cmds">copy</button></div>
-<pre class="mono" id="cmds"><span class="c"># Python 3.10 or newer, about 110 MB to download</span>
+<pre class="mono" id="cmds"><span class="c"># Python 3.10 or newer, up to 60 MB to download</span>
 pip install ecadlib
 <span class="c"># a 7-part example, offline: some ready, some held</span>
 ecadlib demo
@@ -311,6 +312,7 @@ ecadlib start</pre>
     </div>
     <p class="sub reveal">Optional: free DigiKey, Mouser and Nexar keys let ecadlib identify more parts and find their datasheets. <a href="/keys">Get the keys, step by step</a>.</p>
     <p class="sub reveal">No AI key? With <code>ecadlib librarian my_bom.csv <span>--read-with-assistant</span></code> an AI assistant you already use reads the datasheets (Claude Code, Claude Desktop and Codex can do it over MCP). A part that passes every check and a second, separate read is released, marked as not checked by a person. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY#no-api-key">How it works</a>.</p>
+    <p class="sub reveal">Did version 0.4.1 or older make parts for you? Some parts came out wrong: on the footprint of another package, with swapped pins or, in Altium, with supply pins connected to nothing. An update alone does not repair them. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/CHANGELOG.md#parts-that-041-or-older-made-look-at-these-first">Which parts, and what to do</a>.</p>
   </section>
 </main>
 

@@ -41,6 +41,19 @@ python3 -m http.server -d site 8000      # then http://localhost:8000
 * `og.jpg`: the picture a link to the site shows in chat. Rebuild after changing the hero: `node scripts/build_site_og.cjs`.
 * `robots.txt`, `sitemap.xml`: for search engines. A new page goes in the sitemap.
 
+## With each release
+
+These texts say what the program does and costs, and go out of date with it. They change in the pull request that goes out with the
+release and not before, because `main` is live at once:
+
+* `index.html`: the size of the installer and of the `pip` download, the default model (also in the settings example) and what a part
+  costs with it (also in the last card of the opening), the numbers of the 998-line replay (README.md and
+  docs/benchmark.md give the same ones), how often a part drawn by AI waits.
+* `walk.js`: the price and the words of the AI step, which are what `ecadlib.ai_cost.quote` says for TLC5951DAP with the default model,
+  and what its reads cost in a paid run.
+* `privacy.html` and `PRIVACY.md`, with a new version line: what goes where. Something a release stops doing stays there as "up to
+  version X", because people go on using older versions.
+
 ## Publishing
 
 `vercel.json` at the repository root tells Vercel to serve `site/` as plain static files (no install, no build). Every
