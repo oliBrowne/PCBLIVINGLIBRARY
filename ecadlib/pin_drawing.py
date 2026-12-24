@@ -1185,10 +1185,13 @@ def tied_otherwise(texts, order, bare=True):
             if len(name) == 1 and (not name.isupper() or name not in order):
                 continue
             quantity = bool(t[1] and _QUANTITY.match(text, t.end()))
-            near = []
+            near, row = [], False
             for a, b, n, said in nums:
                 gap = text[b:t.start()] if b <= t.start() else text[t.end():a] if a >= t.end() else None
-                if gap is None or len(gap) > 45 or quantity and not said or not (bare or said or gap.strip() or text[a - 1:a] == "#"):
+                if gap is None or len(gap) > 45 or quantity and not said:
+                    continue
+                if not (bare or said or gap.strip() or text[a - 1:a] == "#"):
+                    row = row or "\n" not in gap       # ('3 Drain', a row of the sheet's table ...
                     continue
                 if len(name) == 1 and not said and re.search(r"[\n,;\u2014]", gap):
                     continue                           # a letter of a drawing under a line that ends in a number; the unit
@@ -1196,7 +1199,8 @@ def tied_otherwise(texts, order, bare=True):
                 if a >= t.end() and not said and text[b:b + 1] in (".", ")", ":") and text[a - 1:a] != "(" and re.match(r" |[A-Za-z]", text[b + 1:]):
                     continue                           # '1. Gate 2. Source', '1.Gate 2.Source': a list's number is of the name after it
                 if _LINK.fullmatch(gap) or said and (b <= t.start() or t[1] and len(gap) <= 25 and "\n" not in gap) and not re.search(r"[.;]\s|\d", gap) and not _TERMINALS.search(gap):
-                    near.append((len(gap.strip()), n, text[min(a, t.start()):max(b, t.end())], a < t.start()))
+                    near.append((len(gap.strip()), n, text[min(a, t.start()):max(b, t.end())], a < t.start(), "\n" in gap))
+            near = [x for x in near if not (row and x[4])]     # ... whose name is not the one of 'Pin 1' on the next line)
             near = [x for x in near if x[0] == min(near)[0]]
             if near and not any(order[int(n) - 1] == name[0].upper() for _, n, *_ in near):
                 return " ".join(near[0][2].split())

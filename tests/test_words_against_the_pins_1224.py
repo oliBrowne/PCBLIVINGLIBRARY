@@ -37,8 +37,9 @@ def test_words_on_any_page_win_over_a_pin_table():
             order, library, why = asked(text, same_page=same)
             assert (order, library) == (None, False), (text, same, why)
     for text in FITS:
-        order, library, why = asked(text)
-        assert (order, library) == ("GSD", True), (text, why)
+        for same in (False, True):                     # (under the table: '3 Drain', and the next line begins 'Pin 1 = G')
+            order, library, why = asked(text, same_page=same)
+            assert (order, library) == ("GSD", True), (text, same, why)
 
 
 def test_the_reason_quotes_the_words():
