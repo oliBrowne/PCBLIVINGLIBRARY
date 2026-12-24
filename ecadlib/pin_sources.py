@@ -1340,9 +1340,13 @@ def _name_parts(name, names=()):
             continue
         depth += (c == "{") - (c == "}" and depth > 0)
         pieces[-1] += c
+    for k in range(len(pieces) - 1, 1, -1):            # 'DOUT//RDY': the first slash parts two functions, the second marks
+        if not pieces[k - 1].strip() and pieces[k].strip() and any(p.strip() for p in pieces[:k - 1]):     # RDY active low
+            pieces[k - 1:k + 1] = ["/" + pieces[k].strip()]
     out = []
-    for piece in pieces:
-        low = whole or active_low(piece)
+    lead = len(pieces) > 1 and not pieces[0].strip() and bool(pieces[1].strip())
+    for k, piece in enumerate(pieces):                 # ('/ALERT/TACH': the slash before the first function marks that one, as
+        low = whole or active_low(piece) or lead and k == 1                                # _run_parts reads it on the page)
         out += [(PT.norm_name(p), low) for p in piece.split("/") if PT.norm_name(p)]
     return out
 

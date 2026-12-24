@@ -527,7 +527,7 @@ def _spelt(row):
     """The names a row's name cell may spell: as printed, and without a footnote's mark."""
     s, (pad, own) = _name_text(row), _pad_words(row)
     lines = ["".join(w["text"] for w in ln) for ln in row["name"]]       # a function a line: 'P0.00' over 'XL1'
-    return [s] + (["/".join(lines)] if len(lines) > 1 else []) + ([_NOTE.sub("", s)] if _NOTE.search(s) else []) + ([own] if pad and own else [])
+    return [s] + (["/".join([ln.removesuffix("/") for ln in lines[:-1]] + lines[-1:])] if len(lines) > 1 else []) + ([_NOTE.sub("", s)] if _NOTE.search(s) else []) + ([own] if pad and own else [])
 
 
 def _for_part(row, part):
