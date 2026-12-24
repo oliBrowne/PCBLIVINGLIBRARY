@@ -903,13 +903,17 @@ def _check_item(item, base=".", rules=None):
                 warns.append(f"{k} is empty: no source named the maker; fill it before ordering "
                              "([release] manufacturer = \"hold\" holds the part instead)")
             elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
-                    generic_passive(item) and (rules.get("release") or {}).get("mpn", "warn") != "hold":
-                warns.append(f"{k} is empty: a generic part built from its value and size; fill it before ordering "
-                             "([release] mpn = \"hold\" holds the part instead)")
+                    (rules.get("release") or {}).get("mpn", "warn") != "hold" and (generic_passive(item) or named_connector(item)):
+                built = "generic part built from its value and size" if generic_passive(item) else \
+                    "connector built from the footprint its line names"
+                warns.append(f"{k} is empty: a {built}; fill it before ordering ([release] mpn = \"hold\" holds the part instead)")
             elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
                     item.get("generic_hold"):                 # a no-MPN R / C whose BOM line is not understood whole
                 hold = item["generic_hold"]                   # (librarian.passive_kind): names the word
                 add("fields", f"{k}: {hold}" if hold.startswith("the part number cell") else f"{k} is empty: {hold}")
+            elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
+                    (item.get("librarian") or {}).get("connector_doubt"):
+                add("fields", f"{k} is empty: {item['librarian']['connector_doubt']}")
             elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and item.get("mpn_cell"):
                 add("fields", f"{k}: the part number cell says {', '.join(repr(x[:60]) for x in item['mpn_cell'][:3])}, which "
                               "is not read as a maker's part number: put the part's number in it; if it is the number, "
@@ -967,6 +971,14 @@ def generic_passive(item):
         parse_value(value) is not None and not re.search(r"--|-$|^-", name) and \
         not item.get("generic_hold") and not SP.generic_passive_hold(kind[1], value, "", [item.get("description")])
     #   (a value read, a name with no gap, every word of the line understood)
+
+
+def named_connector(item):
+    """A plug, socket or pin header without a part number whose every line names its KiCad footprint and says nothing else of it: the
+    librarian compared them with the footprint item['librarian']['connector'], the part still has that one, and its symbol goes with it."""
+    from .connectors import pair
+    src = item.get("source") or {}
+    return bool((item.get("librarian") or {}).get("connector") == src.get("footprint") and pair(src.get("symbol"), src.get("footprint")))
 
 
 def publish_problems(item, base=".", rules=None, policy=None, warned=None):

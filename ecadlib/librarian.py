@@ -31,7 +31,7 @@ and the release-check result), <out>/review.{md,csv}, <out>/release_check.{md,cs
 Resumable: <out>/librarian_state.json remembers finished parts (saved as the run goes, so a stopped or killed run
 keeps them too); a re-run skips them unless --refresh (all, or the named parts) or their BOM line changed. --allow
 PART is recorded in plan.json and survives re-runs, and so does a symbol or footprint chosen with `ecadlib resolve` (held parts: see ecadlib/resolve.py)."""
-import argparse, functools, gzip, hashlib, json, math, os, re, sys, time, unicodedata
+import argparse, functools, gzip, hashlib, json, math, os, re, sys, time, unicodedata, zlib
 from pathlib import Path
 
 import pandas as pd
@@ -1413,13 +1413,16 @@ def _line_for(item, lines, rows):
 
 def _other_lines(ln, lines, rows, told=None):
     """[[line, row]] of a part's lines that say something no line before them says (first ln, the one it is built from): an
-    empty cell says nothing, nor do a designator, a quantity, a link and a column on how a part is bought. They go along as
-    ln["other_lines"], and line_clashes asks each. told: {_looked_up_by: what an earlier run's part search said}."""
+    empty cell says nothing, nor do a designator, a quantity, a link and a column on how a part is bought (all of it counts for a
+    connector without a part number: connectors.told). They go along as ln["other_lines"], and line_clashes asks each. told:
+    {_looked_up_by: what an earlier run's part search said}."""
+    from . import connectors
     from .bom_triage import admin_header, other_cells
 
     def says(x):
         cells = [(k, x.get(k)) for k in ("mpn", "value", "footprint", "manufacturer", "description", "lcsc", "libref")]
         cells += [(f"column {h}", v) for h, v in other_cells(x).items() if not admin_header(h)]
+        cells += connectors.told(x) if ln.get("row") else []
         return {(k, " ".join(str(v).split()).casefold()) for k, v in cells if str(v or "").strip()}
     heard, out = says(ln), []
     for x, row in zip(lines, rows):
@@ -2221,6 +2224,39 @@ def _clashes(st, item, ln, row, kind):
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             out.append(f"check: the {name} check could not read this line ({type(e).__name__}): check the part by hand")
     return out
+
+
+def connector_lines(st, item, ln):
+    """(footprint, None) when a plug, socket or pin header with no part number may go out on the footprint built (its source): every line of
+    the part names it and holds no word but those connectors.doubts knows. Else (None, all the words they hold; "" when the reader holds one
+    of them itself); (None, None) for any other part. The release check goes by it (named_connector)."""
+    from . import connectors as CN
+    fp = st.get("footprint") or {}
+    f = None if _mpn_of(item) else CN.pair((st.get("symbol") or {}).get("source"), fp.get("source"), fp.get("attr") or "")
+    if not f:
+        return None, None
+    said, seen = {}, []                                           # {what is wrong with it: {cell: [word]}}
+    for x in (ln, *(x for x, _ in ln.get("other_lines") or ())):
+        try:
+            found = CN.doubts(x, f)
+        except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
+            return None, f"the line's words could not be compared with the footprint ({type(e).__name__})"
+        if ("", "") in found:
+            return None, ""
+        for head, word in found:
+            if word in seen:
+                continue
+            seen.append(word)
+            if len(seen) < 13:
+                which = "is not the whole name of KiCad's footprint" if head == "Footprint" else "nobody has looked up" if head in CN.NUMBERS else \
+                    "the footprint's name does not"
+                cell = head + " of the list" if head.startswith("row ") else head if head == "another line" or head.startswith("the title ") else \
+                    f"the {head} cell" + ("" if x is ln else f" of {str(x.get('designator') or '?')[:40]}")
+                said.setdefault(which, {}).setdefault(cell, []).append(repr(word))
+    if not seen:
+        return fp["source"], None
+    more = [f"{len(seen) - 12} more words like these ({zlib.crc32(' '.join(seen).encode()):08x})"] if len(seen) > 12 else []     # (another one there asks again)
+    return None, "; ".join([" and ".join(f"{cell} says {', '.join(ws)}" for cell, ws in at.items()) + f", which {which}" for which, at in said.items()] + more)
 
 
 def _names_package(text, diode, kind):
@@ -3270,6 +3306,7 @@ def line_clashes(st, item, ln, row, kind, rerun=False):
     now = list(dict.fromkeys(c for c in [size] + _clashes(cst, item, ln, row, kind) if c))
     others = _other_clashes(cst, item, ln, now)
     package_asked_once(st, now)
+    st["connector"], st["connector_doubt"] = connector_lines(st, item, ln)
     if row.get("src_lcsc") or row.get("src_lcsc_mpn") and _passive(item) not in _KIND_WORD:
         st["lcsc_compared"] = ln.get("lcsc")            # (lcsc_unread: no "not compared" note, on a later run either)
     if row.get("src_lcsc_mpn"):
@@ -3451,7 +3488,9 @@ class Run:
                       lambda m: m.group(1) + '"' + stem.replace('"', '\\"') + '"', text, count=1)
         kmod.write_text(text, encoding="utf-8", newline="\n")
         AL.write_pcblib(pcb, [fp], RU.layers(self.rules))
+        attr = re.search(r"\(attr ([^()]*)\)", text)             # ('smd', 'through_hole', 'exclude_from_bom')
         st["footprint"] = {"source": source, "file": self.rel(pcb), "kicad_mod": self.rel(kmod), "notes": notes, "by": st["name"],
+                           **({"attr": attr[1]} if attr else {}),
                            "name": name, "hash": h, "hash_v": FS.HASH_V, "height": fp.get("height_mm") or None, **renamed,
                            "pads": sum(1 for p in fp["pads"] if p.get("designator")),
                            **({"mount_pads": explicit_mount_pads(spec)} if explicit_mount_pads(spec) else {}),
@@ -10270,6 +10309,9 @@ def apply_state(item, st, ln):
         desc = passive_description(item, st, ln)                # empty (held: a person types it); never made up
         if desc:
             item["description"], fields["Description"] = desc, "the BOM line's value and package"
+        elif st.get("connector") or st.get("connector_doubt") is not None:
+            from .connectors import words
+            item["description"], fields["Description"] = words(st["footprint"].get("source")), "the footprint's name"
     if not str(item.get("description") or "").strip() and "datasheet_description" in st.get("found", {}):
         said = st["found"]["datasheet_description"]             # the read's own summary, last of all, and only if it
         if description_fits(said[0], item, ln, st) and not (st.get("two_reads_only") and DESC_NEEDS_OTHER_PROOF):                 # agrees with what was built (package, kind of part)
@@ -10305,6 +10347,9 @@ def apply_state(item, st, ln):
         item["librarian"]["land_check"] = dict(st["land_check"])
     if st.get("kicad_pair"):
         item["librarian"]["kicad_pair"] = st["kicad_pair"]
+    for k in ("connector", "connector_doubt"):    # the footprint every line of a connector without a part number names, or what holds it
+        if st.get(k):
+            item["librarian"][k] = st[k]
 
 
 def review_rows(items):
