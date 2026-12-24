@@ -42,6 +42,57 @@ def test_words_on_any_page_win_over_a_pin_table():
             assert (order, library) == ("GSD", True), (text, same, why)
 
 
+def test_a_whole_list_however_it_is_written():
+    """Three numbers and three names in turn are a list of pins, whatever stands between them, and so are a row of three numbers and a
+    row of three names (61 further ways to write one and the stress test's, 12 of them unheard by the patterns of the first version)."""
+    wrong = ("1 S 2 G 3 D", "1S 2G 3D", "1.S 2.G 3.D", "S-1 G-2 D-3", "1 source, 2 gate, 3 drain", "pin configuration (1 S, 2 G, 3 D)", "P1 S P2 G P3 D",
+             "No. 1 source No. 2 gate No. 3 drain", "Source 1; gate 2; drain 3", "Source 1.Gate 2.Drain 3.", "1 S source 2 G gate 3 D drain", "S1 G2 D3",
+             "Pin No. 1 2 3 Symbol S G D", "Function Source Gate Drain Pin 1 2 3", "1 2 3 S G D", "1 2 3 Source Gate Drain", "S G D 1 2 3",
+             "Source Gate Drain 1 2 3", "3 2 1 D G S", "1 S 2 G 3 D 1 G 2 S 3 D", "1 G 2 S 3 D 1 S 2 G 3 D")
+    right = ("1 G 2 S 3 D", "1G 2S 3D", "1.G 2.S 3.D", "G-1 S-2 D-3", "1 gate, 2 source, 3 drain", "3 D 1 G 2 S", "D 3 G 1 S 2", "1 G gate 2 S source 3 D drain",
+             "G1 S2 D3", "Pin No. 1 2 3 Symbol G S D", "1 2 3 G S D", "Gate Source Drain 1 2 3", "3 2 1 D S G", "1 G 2 S 3 D 1 G 2 S 3 D",
+             "G 1 S 2 D 3 G", "D 1 G 2 S 3 D",         # the numbers and letters of an outline, and one letter of the circuit symbol before or after them
+             "S1 G1 D1 S2 G2 D2")                      # the names of a pair's terminals
+    for text in wrong:
+        assert PD.tied_otherwise([text], "GSD") and PD.tied_otherwise([text], "GSD", bare=False), text
+        assert not PD.tied_otherwise([text], "SGD", bare=False) or text.count("3") > 1, text
+        for same in (False, True):
+            order, library, why = asked(text, same_page=same)
+            assert (order, library) == (None, False), (text, same, why)
+    for text in right:
+        order, library, why = asked(text)
+        assert (order, library) == ("GSD", True), (text, why)
+    for text in ("1 G gate\n2 S source\n3 D drain 1", "1. Gate 2. Source 3. Drain 1", "1. Gate\n2. Source\n3. Drain\n1"):      # (Nexperia's, and the
+        assert not PD.tied_otherwise([text], "GSD", bare=False), text                                               # drawing's '1' behind it)
+        for order in ("DGS", "GDS", "SGD", "SDG", "DSG"):
+            assert PD.tied_otherwise([text], order, bare=False) and PD.tied_otherwise([text], order), (text, order)
+    apart = lines(("1", "2", "3"), ("D",), ("G",), ("S",))          # the numbers under an outline and the letters down a circuit symbol
+    assert asked(apart)[:2] == ("GSD", True) and asked(lines(("1", "2", "3"), ("S", "G", "D")))[:2] == (None, False)
+
+
+def test_numbers_and_names_as_makers_in_asia_print_them():
+    """Circled and full-width numbers, and the terminals' Chinese and Japanese names (no font of a made-up page has them)."""
+    for text in ("\u2460Source \u2461Gate \u2462Drain", "\u2776 S \u2777 G \u2778 D", "\uff11\uff1a\uff33 \uff12\uff1a\uff27 \uff13\uff1a\uff24",
+                 "1.\u6e90\u6781 2.\u6805\u6781 3.\u6f0f\u6781", "\u7ba1\u811a1\uff1a\u6e90\u6781", "1\u3001\u6e90\u6975 2\u3001\u9598\u6975 3\u3001\u6c72\u6975",
+                 "\u5f15\u811a 1 \u4e3a\u6e90\u6781", "\u6805\u6781\u548c\u6e90\u6781\u4e92\u6362", "1:\u30bd\u30fc\u30b9 2:\u30b2\u30fc\u30c8 3:\u30c9\u30ec\u30a4\u30f3"):
+        assert PD.denied([text], PART, GSD) and PD.tied_otherwise([text], "GSD"), text
+    for text in ("\u2460Gate \u2461Source \u2462Drain", "1.\u6805\u6781 2.\u6e90\u6781 3.\u6f0f\u6781", "\u7ba1\u811a1\uff1a\u6805\u6781", "\u6805\u6781\u7535\u538b 2 V",
+                 "\u6f0f\u6e90\u7535\u538b\u3000\uff13\uff10 V"):
+        assert not PD.denied([text], PART, GSD) and not PD.tied_otherwise([text], "GSD"), text
+    bec = {"1": "B", "2": "E", "3": "C"}
+    assert PD.denied(["1.\u53d1\u5c04\u6781 2.\u57fa\u6781 3.\u96c6\u7535\u6781"], "XYT3904", bec) and not PD.denied(["1.\u57fa\u6781 2.\u53d1\u5c04\u6781 3.\u96c6\u7535\u6781"], "XYT3904", bec)
+
+
+def test_more_words_about_the_order():
+    """From the review and the stress test of the first version."""
+    for text in ("Pin 1 in this package is the source", "Pin 1 in SOT-23: Source", "Lead 1 in Fig. 2 is the source", "SOT-23: S G D", "SOT-23: SGD",
+                 "Pinout differs from the table above", "The pin order is different", "Gate = middle lead", "Gate: centre lead"):
+        assert PD.tied_otherwise([text], "GSD"), text
+        for same in (False, True):
+            order, library, why = asked(text, same_page=same)
+            assert (order, library) == (None, False), (text, same, why)
+
+
 def test_the_reason_quotes_the_words():
     _, _, why = asked("In this version gate and source are swapped.")
     assert why.count("the sheet's text says 'gate and source are swapped'") == 2, why
@@ -56,9 +107,15 @@ def test_the_variant_the_words_name():
 def test_what_right_sheets_print_beside_their_numbers():
     """Read on 36 transistors' real sheets (onsemi, Nexperia, Toshiba, Diodes): none may be held for these."""
     for text in ("1 G gate 2 S source 3 D drain", "Drain Gate 3 1 2Source", "1.Gate 2.Source 3.Drain", "Drain mounting pad 1 cm2",
-                 "mounted on a pad for the drain of 1 cm2", "device mounted on a drain pad 1 in2"):
+                 "mounted on a pad for the drain of 1 cm2", "device mounted on a drain pad 1 in2", "SOT-23: G S D",
+                 # rare, from the stress test: a duty cycle, a circuit's name, words about leads that are not their order
+                 "Duty cycle D = 1", "for use in a current mirror", "alternate lead finish available", "parts with different lead lengths",
+                 "The gate is driven with inverted signal", "Connect the gate to pin 2 of U1", "different hFE groups per pin code",
+                 "tape rotated 180, pin 1 at the sprocket holes"):
         order, library, why = asked(text)
         assert (order, library) == ("GSD", True), (text, why)
+    order, library, why = asked("D = 1, G = 2, S = 3")
+    assert (order, library) == (None, False), why
     for page in (CASE, lines(("Pin Configuration",), ("S",), ("G",), ("D",)), lines(("Drain",), ("3",), ("1",), ("2",), ("Gate",), ("Source",))):
         order, library, why = asked(page)
         assert (order, library) == ("GSD", True), (page, why)

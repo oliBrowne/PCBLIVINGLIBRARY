@@ -1148,8 +1148,9 @@ a minor release may change command-line options and file formats.
   otherwise: a sentence that names the part and its pin, or an ending the sheet sells as the reversed pinout. For a
   transistor any place counts that puts a pin number beside another terminal ("pin 1 is the source", "1 - Emitter,
   2 - Base, 3 - Collector") or speaks of swapped pins. Until now only pins read off an outline drawing were compared
-  with the sheet's words. The rows of the sheet's own table, the words of its drawing and the list of lead orders a maker
-  prints with a case ("STYLE 6: PIN 1. BASE") are no contradiction.
+  with the sheet's words. A list of all three pins is read however it is written ("1S 2G 3D", "1 2 3 S G D", circled
+  numbers, Chinese or Japanese names), beside a letter drawing too. The rows of the sheet's own table, the words of its
+  drawing and the list of lead orders a maker prints with a case ("STYLE 6: PIN 1. BASE") are no contradiction.
 
 ## [0.4.2] - 2026-12-21
 

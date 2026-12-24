@@ -1116,23 +1116,29 @@ _QUANTITY = re.compile(r"[\s-]*(?:(?:to|or|and|cut-?off|leakage|forward|reverse|
                        r"(?:gate|source|drain|base|emitter|collector|current|voltage|charge|resistance|capacitance|threshold|saturation|leakage|"
                        r"breakdown|dissipation|diode|time|ratings?|pulsed?|cut-?off|terminal\s+current)\b", re.I)
 # a pin number: one named so ('pin 1', 'Lead no. 2', 'terminals 3'), or a bare digit that is no value, note or figure
-_PIN_NO = re.compile(r"\b(?:pins?|terminals?|leads?|pads?|electrodes?|pinning|pinout)[\s:=(]*(?:(?:no|number|nr)\b\.?\s*|#\s*)?([123])(?![\w%\u00b0]|[.,]\d|\s?(?:[cm]m|in|inch)(?![A-Za-z]))", re.I)
+_PIN_NO = re.compile(r"\b(?:pins?|terminals?|leads?|pads?|electrodes?|pinning|pinout)[\s:=(]*(?:(?:no|number|nr)\b\.?\s*|#\s*)?([123])(?![\w%\u00b0]|[.,]\d|"
+                     r"\s?[cm]m(?![A-Za-z])|\s?inch|\s?in\s?(?:2(?!\w)|[\u00b2^x\u00d7,.)]|sq|$))", re.I)
 _DIGIT = re.compile(r"(?<![\w.,/+\u2212\u2013%<>-])([123])(?![\w%\u00b0]|[.,]\d|\s?(?:[munpk\u00b5\u03bc]?[AVWF]|[munp\u00b5\u03bc]s|mm|in|kg|K|x|X|\u00b0|%)(?![A-Za-z]))")
 _NO_PIN = re.compile(r"(?:\b(?:notes?|figs?|figures?|tables?|pages?|sections?|steps?|rev|revision|of|see|item|version)\b[\s.:(#]*|[<>\u2264\u2265]\s*|(?<!\b[GSDBEC])(?<!\b[GSDBEC]\s)(?<!gate)(?<!gate\s)(?<!source)(?<!source\s)(?<!drain)(?<!drain\s)(?<!base)(?<!base\s)"
                      r"(?<!emitter)(?<!emitter\s)(?<!collector)(?<!collector\s)=\s*|\d\s*[-\u2013]\s*)$", re.I)
 _LINK = re.compile(r"[\W_]{0,4}(?:(?:is|are|on|at|to|the|pin|lead|terminal)\b[\W_]{0,3}){0,3}", re.I)
 _ROW_OF = r"(?:pins?|pinning|pinout|leads?|terminals?|electrodes?|left\s+to\s+right)"
-_IN_TURN = re.compile(r"\b" + _ROW_OF + r"\b[^.;]{0,40}?(?<![A-Za-z])(gate|source|drain|base|emitter|collector|[GSDBEC])(?:\s*[-\u2013,/|]\s*|\s+(?:and\s+)?)(?:and\s+)?"
+_CASE_OF = r"\b(?:SOT|SC|TO|SST|DFN)[\s-]?\d[\w-]*\s?[:=]\s?"            # 'SOT-23: S G D'
+_IN_TURN = re.compile(r"(?:\b" + _ROW_OF + r"\b[^.;]{0,40}?|" + _CASE_OF + r")(?<![A-Za-z])(gate|source|drain|base|emitter|collector|[GSDBEC])(?:\s*[-\u2013,/|]\s*|\s+(?:and\s+)?)(?:and\s+)?"
                       r"(gate|source|drain|base|emitter|collector|[GSDBEC])(?:\s*[-\u2013,/|]\s*|\s+(?:and\s+)?)(?:and\s+)?"
                       r"(gate|source|drain|base|emitter|collector|[GSDBEC])(?![A-Za-z])", re.I)
-_CHANGED = r"(?:revers\w*|swap\w*|exchang\w*|interchang\w*|invert(?:ed)?|opposite|turned|flipped|rotated|non-?\s?standard|alternat\w*|unusual|different)"
-_SWAPPED = r"(?:swapped|exchanged|interchanged|reversed|inverted|flipped|transposed|rotated)"
-_EXCHANGED = re.compile(r"\b(?:transpos\w*|mirror(?:ed)?\b|mirror[\s-]image|not\s+pin(?:[\s-]*to[\s-]*pin)?[\s-]*compatible)|\b" + _CHANGED +
-                        r"\b[^.;]{0,20}\b(?:pin\w*|leads?|terminals?)\b|\b(?:pin\w*|leads?|terminals?|gate|source|drain|base|emitter|collector)\b[^.;]{0,40}\b"
+_CHANGED = r"(?:revers\w*|swap\w*|exchang\w*|interchang\w*|invert(?:ed)?|opposite|turned|flipped|(?<!tape\s)rotated|non-?\s?standard|alternat\w*|unusual|different)"
+_SWAPPED = r"(?:swapped|exchanged|interchanged|reversed|inverted(?!\s+(?:signal|input|logic|drive|pulse|pwm))|flipped|transposed|rotated)"
+_SIDE = r"(?:left|right|top|bottom|middle|cent(?:er|re))"
+_EXCHANGED = re.compile(r"\b(?:transpos\w*|(?<!current\s)mirror(?:ed)?\b|mirror[\s-]image|not\s+pin(?:[\s-]*to[\s-]*pin)?[\s-]*compatible)|\b" + _CHANGED +
+                        r"\b[^.;]{0,20}\b(?:pin\w*|leads?|terminals?)\b(?!\s+(?:finish|lengths?|plating|codes?)\b)|"
+                        r"\bpin(?:out|ning|s|\s+(?:order|configuration|assignment|arrangement|connections?))\b[^.;]{0,30}\bdiffer(?:s|ent|ently)?\b|"
+                        r"\b(?:pin\w*|leads?|terminals?|gate|source|drain|base|emitter|collector)\b[^.;]{0,40}\b"
                         + _SWAPPED + r"\b|\b" + _SWAPPED + r"\s+(?:the\s+)?(?:gate|source|drain|base|emitter|collector)\b|(?-i:\b[GSDBEC]\b)[^.;]{0,20}\b" + _SWAPPED +
                         r"\b|\b" + _SWAPPED + r"\s+(?-i:[GSDBEC])\b|\bexcept\s+(?:for\s+)?(?:the\s+)?(?:pin\w*|leads?|gate|source|drain|base|emitter|collector)\b|"
                         # a lead named by its place or by a letter, where no number says which it is
-                        r"\b(?:left|right|top|bottom|middle|cent(?:er|re))(?:\s+(?:pin|lead|terminal))?\s*[:=]\s*(?:gate|source|drain|base|emitter|collector)\b|"
+                        r"\b" + _SIDE + r"(?:\s+(?:pin|lead|terminal))?\s*[:=]\s*(?:gate|source|drain|base|emitter|collector)\b|"
+                        r"\b(?:gate|source|drain|base|emitter|collector)\s*[:=]\s*(?:the\s+)?" + _SIDE + r"\b|"
                         r"\b(?:(?:pin|lead|terminal)\s+(?-i:[ABC])|(?-i:I{1,3}))\s*[:=]\s*(?:gate|source|drain|base|emitter|collector)\b|"
                         r"\b(?:quelle|senke)\s*[:=]\s*(?:pin\s*)?\d", re.I)
 _NAME = r"(gate|source|drain|base|emitter|collector|(?-i:[GSDBEC]))"
@@ -1143,38 +1149,121 @@ _IN_PAIRS = re.compile(r"(?<![\w.])([123])" + _AND + r"([123])(?:" + _AND + r"([
 # three letters in a row before the word: 'S/G/D pinout', 'SGD pin order'
 _LETTERS_FOR = re.compile(r"(?<![\w/-])([GSDBEC])[\s/,-]{0,2}([GSDBEC])[\s/,-]{0,2}([GSDBEC])(?i:[\s-]+(?:pin|lead|terminal)\w*)")
 # ... after it, 'lead order SGD', or in brackets, '(S, G, D)'
-_LETTERS_OF = re.compile(r"(?i:\b" + _ROW_OF + r"\b[^.;]{0,20}?)(?<![\w/-])([GSDBEC])([GSDBEC])([GSDBEC])(?![\w/-])|"
+_LETTERS_OF = re.compile(r"(?i:\b" + _ROW_OF + r"\b[^.;]{0,20}?|" + _CASE_OF + r")(?<![\w/-])([GSDBEC])([GSDBEC])([GSDBEC])(?![\w/-])|"
                          r"\(\s*([GSDBEC])\s*[,/-]\s*([GSDBEC])\s*[,/-]\s*([GSDBEC])\s*\)")
 _ORDINALS = tuple((re.compile(rf"\b(?:(pins?|leads?|terminals?)\s+{one}|{first}\s+(pin|lead|terminal))\b", re.I), f"pin {k}")
                   for k, one, first in ((1, "one", "first"), (2, "two", "second"), (3, "three", "third")))
 
 
-# three numbers and three names in turn with nothing between them: '1 S 2 G 3 D', 'SOURCE 1 GATE 2 DRAIN 3'
-_WHOLE_LIST = (re.compile(r"(?<![\w.])([123])\s+" + _NAME + r"\s+([123])\s+" + _NAME + r"\s+([123])\s+" + _NAME + r"(?![A-Za-z])", re.I),
-               re.compile(r"(?<![A-Za-z])" + _NAME + r"\s+([123])\s+" + _NAME + r"\s+([123])\s+" + _NAME + r"\s+([123])(?![\w.])", re.I))
+# numbers and names as makers in Asia print them: circled and full-width characters, the terminals in Chinese and Japanese
+_ASCII = {**{0xFEE0 + c: chr(c) for c in range(0x21, 0x7F)}, 0x3000: " ", 0x3001: ",", 0x3002: ". ",
+          **{first + k: f" {k + 1} " for first in (0x2460, 0x2474, 0x2488, 0x24F5, 0x2776, 0x2780, 0x278A) for k in range(3)}}
+_IN_ENGLISH = tuple((re.compile(words), f" {plain} ") for words, plain in (
+    (r"\u6e90[\u6781\u6975]|\u30bd\u30fc\u30b9", "source"), (r"[\u6805\u67f5\u95f8\u9598][\u6781\u6975]|\u30b2\u30fc\u30c8", "gate"),
+    (r"[\u6f0f\u6c72][\u6781\u6975]|\u30c9\u30ec\u30a4\u30f3", "drain"), (r"\u57fa[\u6781\u6975]|\u30d9\u30fc\u30b9", "base"),
+    (r"[\u53d1\u767c]?\u5c04[\u6781\u6975]|\u30a8\u30df\u30c3\u30bf\u30fc?", "emitter"),
+    (r"\u96c6[\u7535\u96fb]?[\u6781\u6975]|\u30b3\u30ec\u30af\u30bf\u30fc?", "collector"),
+    (r"[\u5f15\u7ba1\u9488\u91dd\u63a5][\u811a\u8173]|[\u811a\u8173]\u4f4d|\u7aef\u5b50|\u30d4\u30f3", "pin"),
+    (r"\u4e3a|\u70ba|\u662f", "is"), (r"\u548c|\u4e0e|\u8207", "and"), (r"\u4e92[\u6362\u63db]|[\u5bf9\u5c0d][\u8c03\u8abf]|[\u8c03\u8abf][\u6362\u63db]", "swapped")))
+# 'pin 1 in SOT-23 is ...', 'lead 1 in Fig. 2: ...'
+_IN_CASE = re.compile(r"\s+in\s+(?:(?:the|this)\s+)?(?:(?:SOT|SC|TO|SST|DFN)[\s-]?\d[\w-]*|fig(?:ure|\.)?\s*\d+)(?:\s+(?:package|case|outline))?(?=\s*[:=]|\s+is\b)", re.I)
+_ANOTHERS = re.compile(r"\b(?:pin|terminal)\s*\d+\s+of\s+(?:the\s+)?(?:U|IC)\s?\d+", re.I)       # 'connect the gate to pin 2 of U1'
+
+# an item of a list of pins, a number or a terminal's name or letter, and what may stand between two items of one list
+_ITEM = re.compile(r"(?:(?<![\w.,/+\u2212<>])P?|(?-i:(?<=[GSDBEC]))(?<![A-Za-z0-9][GSDBEC]))([123])(?!\d|[.,]\d)(?=(?-i:[GSDBEC])(?!\w)|[\W_]|$)|"
+                   r"(?<![A-Za-z])(gate|source|drain|base|emitter|collector)(?![A-Za-z])|(?<![A-Za-z.]{2})(?<![A-Za-z])(?-i:([GSDBEC]))(?![A-Za-z])", re.I)
+_COLUMN = r"(?:symbols?|names?|functions?|signals?|descriptions?|designations?|connections?|electrodes?)"
+_BETWEEN = re.compile(r"[\s.,;:/()\[\]=#|\u2013\u2014-]*(?:\b(?:pins?|no|nr|numbers?|leads?|terminals?|is|are|the|and|" + _COLUMN + r")\b[\s.,;:/()\[\]=#|\u2013\u2014-]*){0,3}", re.I)
+_NUMBERS = re.compile(r"\b(?:pins?|no|nr|numbers?|leads?|terminals?)\b", re.I)
+
+
+def _pin_lists(text, order):
+    """(the words of a list that gives pins 1, 2 and 3 all three terminals in another order than `order`, or None; `text` without the
+    lists that give `order`). Three numbers and three names in turn are a list whatever stands between them ('1 S 2 G 3 D', 'S-1 G-2
+    D-3', '(1 S, 2 G, 3 D)', 'S1 G2 D3'), and so are a row of numbers and a row of names ('1 2 3 S G D'), each on one line or with
+    headings that say so ('Pin No. 1 2 3 Symbol S G D'). Where the names run on ('G 1 S 2 D 3 G', an outline and a letter of the
+    circuit symbol) the way of reading that gives `order` is the list's, unless the other one fits the lines and the full stops
+    better ('1. G' / '2. S' / '3. D', and a drawing's '1' behind it, is no 'G 2, S 3, D 1')."""
+    runs, last = [[]], None
+    for m in _ITEM.finditer(text):
+        item = ("n" if m[1] else "t", m[1] or (m[2] or m[3])[0].upper(), m.start(), m.end())
+        gap = text[last:item[2]] if last is not None else ""
+        if last is not None and (len(gap) > 40 or not _BETWEEN.fullmatch(gap)):
+            runs.append([])
+        if runs[-1] and runs[-1][-1][:2] == item[:2] and item[0] == "t":            # ('1 G gate': one name)
+            runs[-1][-1] = (*runs[-1][-1][:3], item[3])
+        else:
+            runs[-1].append(item)
+        last = item[3]
+    said = []
+    for run in runs:
+        kinds, fits, other = "".join(x[0] for x in run), [], []
+        for i in range(len(run) - 5):
+            six = run[i:i + 6]
+            if kinds[i:i + 6] in ("ntntnt", "tntntn"):
+                pairs = [sorted(six[k:k + 2]) for k in (0, 2, 4)]
+            elif kinds[i:i + 6] in ("nnnttt", "tttnnn"):
+                before, between = text[max(0, six[0][2] - 16):six[0][2]], text[six[2][3]:six[3][2]]
+                numbers, names = (before, between) if six[0][0] == "n" else (between, before)
+                if any("\n" in text[six[k][2]:six[k + 2][3]] for k in (0, 3)) and \
+                        not (_NUMBERS.search(numbers) and re.search(rf"(?i)\b{_COLUMN}\b", names)):
+                    continue                           # the numbers of an outline and the letters down a circuit symbol
+                pairs = [sorted(x) for x in zip(six[:3], six[3:])]
+            else:
+                continue
+            each = {n[1]: name[1] for n, name in pairs}
+            if len(each) == 3 and sorted(each.values()) == sorted(order):
+                strain = kinds[i + 1] != kinds[i] and sum(      # pairs across two lines, or whose number has the next name's full stop
+                    "\n" in text[min(n[3], name[3]):max(n[2], name[2])] or name[2] < n[2] and text[n[2] - 1:n[2]] != "(" and
+                    bool(re.match(r"[.):](?: |[A-Za-z])", text[n[3]:n[3] + 2])) for n, name in pairs)
+                (fits if all(order[int(n) - 1] == x for n, x in each.items()) else other).append((i, strain))
+        for i, strain in other:
+            if not any((i - k) % 2 and abs(i - k) < 6 and s <= strain for k, s in fits):
+                return " ".join(text[run[i][2]:run[i + 5][3]].split()), text
+        said += [(run[i][2], run[i + 5][3]) for i, _ in fits]
+    for a, b in reversed(said):                        # (two of them may share a pair: blanks keep the places)
+        text = text[:a] + "\n" * (b - a) + text[b:]
+    return None, text
+
+
 _STYLE = re.compile(r"\bSTYLE\s*(\d+)\s*:")
 _STYLE_ITEM = re.compile(r"(?:\bPIN\s*)?(?<![\w.])\d{1,2}\s*\.\s*(?:BASE|EMITTER|COLLECTOR|GATE|SOURCE|DRAIN)\b")
+# 'D = 1' is a duty cycle where no other terminal is given a number so
+_DUTY = re.compile(r"(?<![\w.])D\s?=\s?1(?![\w.])")
+_GIVEN_SO = re.compile(r"(?<![\w.])(?:[GS]|(?i:gate|source))\s?=\s?[123](?![\w.])")
 
 
 def tied_otherwise(texts, order, bare=True):
     """Words of a page that may give a pin another terminal than `order` ('GSD': the gate is pin 1) does, or None. Letters
     by a drawing are taken only where the sheet's text says nothing else, about this part or any: every place that has a
-    pin number and a terminal's name (or its letter) next to each other must fit this order. A name between two numbers
-    belongs to the nearer; where both are as near, all such names of a page go to the number before or all to the one after. An order in letters or words after 'pins', 'leads' ...
-    must be this one, and no text may speak of swapped or mirrored pins. Doubt holds: a footnote read as a pin costs a
-    look at the page, a sentence not heard costs a wrong part.
+    pin number and a terminal's name (or its letter) next to each other must fit this order. A list of all three is read as one
+    (_pin_lists). Elsewhere a name between two numbers belongs to the nearer; where both are as near, all such names of a page
+    go to the number before or all to the one after. An order in letters or words after 'pins', 'leads' or a case ('SOT-23: S G D')
+    must be this one, and no text may speak of swapped or mirrored pins. Doubt holds: a footnote read as a pin costs a look at
+    the page, a sentence not heard costs a wrong part.
     bare=False, for a sheet that does number its pins (denied): a number and a name with nothing but space between them say
-    nothing unless all three stand in turn, since the rows of its own table ('1 G gate 2 S source') and the text of its drawing
-    ('Gate 3 1 2 Source') put them side by side; nor does the list of orders a maker prints with a case ('STYLE 6: PIN 1. BASE ...')."""
+    nothing unless all three stand in turn, since the text of its drawing puts them side by side ('Gate 3 1 2 Source'); nor
+    does the list of orders a maker prints with a case ('STYLE 6: PIN 1. BASE ...')."""
     for text in texts:
-        if not bare and len(set(_STYLE.findall(str(text or "")))) > 1:
+        text = str(text or "")
+        if not text.isascii():
+            text = text.translate(_ASCII)
+            for rx, plain in _IN_ENGLISH:
+                text = rx.sub(plain, text)
+        if not bare and len(set(_STYLE.findall(text))) > 1:
             text = _STYLE_ITEM.sub(" ", text)
-        text = "\n".join(" ".join(re.sub(r"(?:\.\s?){2,}|\u2026+", " " if bare else " : ", x).split()) for x in str(text or "").splitlines())
+        text = "\n".join(" ".join(re.sub(r"(?:\.\s?){2,}|\u2026+", " " if bare else " : ", x).split()) for x in text.splitlines())
         for rx, plain in _ORDINALS:
             text = rx.sub(plain, text)
+        text = _ANOTHERS.sub(";", _IN_CASE.sub("", text))
         m = _EXCHANGED.search(text)
         if m:
             return m[0]
+        listed, text = _pin_lists(text, order)
+        if listed:
+            return listed
+        if not _GIVEN_SO.search(text):
+            text = _DUTY.sub(" ", text)
         named = [(m.start(), m.end(), m[1], True) for m in _PIN_NO.finditer(text)]
         inside = lambda i: any(a <= i < b for a, b, *_ in named)
         nums = sorted(named + [(m.start(), m.end(), m[1], False) for m in _DIGIT.finditer(text)
@@ -1199,8 +1288,9 @@ def tied_otherwise(texts, order, bare=True):
                 if a >= t.end() and not said and text[b:b + 1] in (".", ")", ":") and text[a - 1:a] != "(" and re.match(r" |[A-Za-z]", text[b + 1:]):
                     continue                           # '1. Gate 2. Source', '1.Gate 2.Source': a list's number is of the name after it
                 if _LINK.fullmatch(gap) or said and (b <= t.start() or t[1] and len(gap) <= 25 and "\n" not in gap) and not re.search(r"[.;]\s|\d", gap) and not _TERMINALS.search(gap):
-                    near.append((len(gap.strip()), n, text[min(a, t.start()):max(b, t.end())], a < t.start(), "\n" in gap))
-            near = [x for x in near if not (row and x[4])]     # ... whose name is not the one of 'Pin 1' on the next line)
+                    near.append((len(gap.strip()), n, text[min(a, t.start()):max(b, t.end())], a < t.start(), said and "\n" not in gap))
+            near = [x for x in near if x[4] or not row]        # ... whose name is not the one of 'Pin 1' on the next line, nor
+                                                       # of the 2 in '1 gate, 2 source')
             near = [x for x in near if x[0] == min(near)[0]]
             if near and not any(order[int(n) - 1] == name[0].upper() for _, n, *_ in near):
                 return " ".join(near[0][2].split())
@@ -1212,11 +1302,6 @@ def tied_otherwise(texts, order, bare=True):
             g = [x for x in m.groups()[:3] if x], [x for x in m.groups()[3:] if x]
             if len(g[0]) == len(g[1]) and any(order[int(n) - 1] != x[0].upper() for n, x in zip(*g)):
                 return " ".join(m[0].split())
-        for rx, k in zip(() if bare else _WHOLE_LIST, (0, 1)):
-            for m in rx.finditer(text):
-                each = {m[i + k]: m[i + 1 - k][0].upper() for i in (1, 3, 5)}
-                if sorted(each) == ["1", "2", "3"] and sorted(each.values()) == sorted(order) and any(order[int(n) - 1] != x for n, x in each.items()):
-                    return " ".join(m[0].split())
         for m in (*_IN_TURN.finditer(text), *_LETTERS_FOR.finditer(text), *_LETTERS_OF.finditer(text)):
             if not bare and "\n" in text[next(a for a, _ in m.regs[1:] if a >= 0):m.end()]:       # (the letters of a drawing, each on its own line)
                 continue
