@@ -116,7 +116,7 @@ _WORDS = (
     ("yellow ", r"gelbe?[rsn]?(?= led)|(?<=led )gelbe?|jaunes?|amarill[oa]|amarel[oa]|giall[oa]|ж[её]лт(?:ый|ого|ая|ые)|黄色?"),
     ("white ", r"(?:wei(?:ß|ss)e?[rsn]?|blanc(?:he)?s?)(?= led)|(?<=led )(?:wei(?:ß|ss)e?|blanc(?:he)?s?)|blanc[oa]|bianc[oa]|branc[oa]|бел(?:ый|ого|ая|ые)|白色?"),
     # what stands before a use
-    (" for ", r"f[uü]r|pour|para|для|voor|dla|用于"), (" with ", r"(?-i:mit|avec|с)(?= )"), (" and ", r"(?-i:und|et|и)(?= )"), (" or ", r"(?-i:oder|ou|или)(?= )"), (" from ", r"(?-i:von|aus|от)(?= )"),
+    (" for ", r"f[uü]r|pour|para|для|voor|dla|用于"), (" with ", r"(?-i:mit|avec|с)(?= )"), (" and ", r"(?-i:und|et|и)(?= )"), (" or ", r"(?-i:oder|ou|или)(?= )"), (" from ", r"(?-i:von|aus|от)(?= )"), (" to ", r"(?<!\d )(?-i:к|ко)(?= [а-яё])"),
     # units
     *((rf"\1{ours}", rf"(?<=\d)()\s?{theirs}(?![а-яёa-z])") for ours, theirs in (("V", "В(?:ольт)?"), ("mA", "мА"), ("A", "А(?:мпер)?"), ("mW", "мВт"), ("W", "Вт"), ("uF", "мкФ"),
                                                                             ("nF", "нФ"), ("pF", "пФ"), ("MHz", "МГц"), ("kHz", "кГц"), ("uH", "мкГн"), ("kohm", "[кk]Ом"), ("Mohm", "МОм"), ("ohm", "Ом"))))

@@ -341,6 +341,12 @@ row("librarian.symbol_match", ORDERED, "letters on nobody's list", bom={"MPN": "
 NO_CASE = {"src_package": "", "src_description": ""}
 row("librarian.line_size_clash|verify.other", KICAD, "the description says 0.65 mm pitch, the land has 1.27", says="0.65 mm pitch",
     bom={"Description": "Test regulator 0.65mm pitch"})
+row("librarian.leads_clash", KICAD, "the description says 14 pins, the land has 8", bom={"Description": "Test regulator, 14 pin"})
+row("librarian.leads_clash", KICAD, "a column says through hole, the land has surface pads", line={"other_cells": "Mounting Type: Through Hole"})
+row("librarian.words_clash", ORDERED, "a column of the output voltage says 5 V, KiCad's text 3.3 V", line={"other_cells": "Voltage - Output (Min/Fixed): 5V"})
+row("librarian.words_clash", KICAD, "the line says 5 V out, KiCad's text 3.3 V", bom={"Description": "Buck regulator, 5V output"},
+    kicad={"Regulator_Test:TPS1234DSG": TL.ksym("TPS1234DSG", EIGHT, footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+                                                datasheet="https://example.com/tps1234.pdf", desc="Buck regulator, fixed 3.3V output")})
 row("librarian.other_makers_land", SS34, "KiCad drew Vishay's package, the BOM's part is onsemi's, no source names its case",
     bom={"Manufacturer": "onsemi"}, search=dict(NO_CASE, src_manufacturer="onsemi"))
 row("librarian.diode_series_land", SS34, "no source names the case, KiCad has one land for the whole series", search=NO_CASE)

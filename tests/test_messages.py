@@ -272,6 +272,8 @@ EXAMPLES = {
                                    "for SS35 confirms it: compare with the datasheet",
     "librarian.bom_vs_symbol_footprint": "footprint: the BOM names QFN-48-1EP_7x7mm but the symbol's Footprint property is "
                                          "LQFP-48_7x7mm: check which package the part has",
+    "librarian.leads_clash": "footprint: the land built is SOIC-8_3.9x4.9mm_P1.27mm (8 pins) but the BOM line says 14 pins ('Pins: 14'): check which "
+                             "part the line is",
     "librarian.chip_size_clash": "footprint: the land built is 0402 (C_0402_1005Metric) but the BOM description says 0603 "
                                  "('CAP CER 0.1UF 50V X7R 0603'): check which size the part is",
     "librarian.size_code_clash": "footprint: the land built is 0402 (R_0402_1005Metric) but the part number NCP18XH103F03RB "

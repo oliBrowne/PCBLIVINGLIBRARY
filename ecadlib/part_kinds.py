@@ -11,7 +11,7 @@ from .part_words import REMARKS, english
 _word = lambda rx: re.compile(rf"(?i)(?<![a-z])(?:{rx})(?![a-z])")
 _INSIDE = r"MCU|CPU|DSP|FPGA|CPLD|GPU|RF (?:Module|Bluetooth|WiFi|ZigBee)|Security"                       # a chip with a bit of everything in it
 _GATES = r"74\w*|4xxx\w*|Logic(?! LevelTranslator)"
-_END = r"(?= *(?:$|[,;(/]))"                       # the last word of a phrase: the noun ('pressure sensor', not 'sensor supply')
+_END = r"(?= *(?:$|[,;(/]|rohs\b))"                     # the last word of a phrase: the noun ('pressure sensor', not 'sensor supply')
 _NOUN = r"(?: (?:sot\S*|\d[\w.,-]*))*" + _END      # (with figures or a package behind it: 'buck 3.3V 1A')
 # (the kind, how a line says it (makers' and DigiKey's words), the libraries, by the beginning of their name, whose parts are called so)
 KINDS = [(kind, _word(said), re.compile(rf"(?i)(?:{libraries})\b")) for kind, said, libraries in (
@@ -24,12 +24,12 @@ KINDS = [(kind, _word(said), re.compile(rf"(?i)(?:{libraries})\b")) for kind, sa
      r"Transistor|Driver (?:FET|Motor)|Relay SolidState|Power Management"),
     ("transistor", r"transistors?|trans(?= (?:npn|pnp))|npn|pnp|bjts?|darlingtons?|igbts?(?! (?:gate )?(?:driver|drvr))|j-?fets?(?![ -](?:input|op))", r"Transistor|Isolator|Sensor (?:Optical|Proximity)|Driver"),
     ("triac", r"triacs?(?! (?:driver|output))|thyristors?|scrs?(?= *(?:$|[,;(\d]))", "Triac|Relay SolidState|Isolator"),
-    ("fuse", r"(?<!e-)(?<!electronic )(?:poly|pptc |ptc |resettable )?fuses?" + _NOUN + "|pptc|ptc resettable", "Device|Power (?:Management|Protection)|Regulator Current"),
+    ("fuse", r"(?<!e-)(?<!electronic )(?:poly|pptc |ptc |resettable )?fuses?" + _NOUN + r"|(?<!e-)(?<!electronic )fuses?(?=(?:,? \d[\w.]*)* (?:(?:fast|slow|quick|time)[- ](?:act|blow|delay|lag)))|pptc|ptc resettable", "Device|Power (?:Management|Protection)|Regulator Current"),
     ("gate driver", r"(?:mosfet|fet|gate|igbt|half-?bridge)[ -](?:gate[ -])?(?:drivers?|drvr)", "Driver|Amplifier Audio|Transistor Power Module|Isolator|Regulator Controller"),
     ("driver", r"(?:relay|solenoid|coil|lamp|low[ -]side|high[ -]side|line|segm\w*) (?:drivers?|drvr)|drvr (?=\d* ?segm)|led (?:backlight )?(?:drivers?|drvr)",
      _GATES + "|Driver|Transistor|Interface|Isolator|Power|Regulator|Converter|Display|Relay SolidState|MCU"),
     ("linear regulator", r"ldos?|low[ -]drop-?out|linear (?:voltage )?reg\w*|reg linear", "Regulator Linear|Power Management"),
-    ("DC-DC converter", r"(?:buck|boost|step-?(?:up|down)|dc[ -/]?(?:to[ -])?dc)(?:[ -/](?:buck|boost))?[ -](?:switching |voltage )?(?:power )?(?:conv\w*|contr\w*|reg\w*|module)|conv dc-?dc|reg (?:buck|boost)|switching (?:voltage )?reg\w*"
+    ("DC-DC converter", r"(?:buck|boost|cuk|sepic|step-?(?:up|down)|dc[ -/]?(?:to[ -])?dc)(?:[ -/](?:buck|boost))?[ -](?:switching |voltage )?(?:power )?(?:conv\w*|contr\w*|reg\w*|module)|conv dc-?dc|reg (?:buck|boost)|switching (?:voltage )?reg\w*"
                         r"|smps|(?:buck|boost)(?:[ -]boost)?" + _NOUN, "Regulator (?!Linear)|Converter|Driver LED|Battery Management"),
     ("charge pump", r"charge[ -]pumps?|switched[ -]cap\w*|voltage (?:inverter|doubler)s?", "Regulator (?!Linear)|Converter|Driver|Interface|Power|Amplifier|Battery|LED|Display"),
     ("regulator", r"(?<!no )(?<!monitor )(?:voltage |linear |switching )?regulators?|(?:ic|voltage|lin|[\d.]+v) reg|reg linear", r"Regulator|Converter|Driver LED|Battery Management|Reference"),
@@ -41,7 +41,7 @@ KINDS = [(kind, _word(said), re.compile(rf"(?i)(?:{libraries})\b")) for kind, sa
     ("op amp", r"op(?:erational)?[ -]?amp(?:s|lifiers?)?", "Amplifier"),
     ("comparator", r"comparators?|(?:dual|quad|single) comp", "Comparator|Power Supervisor|Amplifier Current"),
     ("amplifier", r"(?<!operational )(?<!op )(?:pre-?)?amplifiers?|pre-?amps?|rf driver|transimpedance|tia", "Amplifier|RF(?! Filter)|Audio|Isolator|Analog|Video|Interface Optical|Comparator|Sensor (?:Current|Temperature)"),
-    ("logic gate", r"(?:n?and|x?n?or|logic|buffer|inverter|trigger|function)[ -]gates?|(?:ic|gate) (?:n?and|x?n?or)|ic logic|logic ic|(?:single|dual|triple|quad) (?:\d-?in(?:put)? )?(?:n?and|x?n?or)", _GATES + "|Logic|Interface LineDriver|Interface(?= ;)"),
+    ("logic gate", r"(?:n?and|x?n?or|logic|buffer|inverter|trigger|function)[ -]gates?|(?:ic|gate) (?:n?and|x?n?or)|ic logic|logic ic|(?:single|dual|triple|quad) (?:\d-?inp?(?:ut)? )?(?:n?and|x?n?or)(?: gates?)?", _GATES + "|Logic|Interface LineDriver|Interface(?= ;)"),
     ("buffer", r"buff(?:er)?s?|line drivers?", _GATES + "|Logic|Amplifier|Analog(?= ;)|Buffer|Interface|Timer|Comparator|Isolator|Oscillator|Memory|Audio|Video"),
     ("shift register", r"shift[ -]reg(?:ister)?s?|ic sr", _GATES), ("flip-flop", r"flip-?flops?", _GATES),
     ("inverter", r"(?<!non-)(?<!non )(?:hex |schmitt )?inverters?|ic inv", _GATES),
@@ -110,7 +110,7 @@ _USES = [(re.compile(library), _word(words)) for library, words in (
 _WITH_IT = re.compile(r"(?i)(?:[ -][\w-]+)?[ -](?:(?P<supply>supply|supplies|rails?|power|pwr)|enable|select|config\w*|boot|strap\w*|reset|auto-?reset|backpack|adapter|shield|flasher|blinker|dimmer|backlight|string|bypass|"
                       r"isolation|termination|node|storage|replacement|programming|control|use|usage)" + _NOUN)
 # what stands behind one of these is what the part works with, not what it is ('CAN transceiver for the RS485 board')
-_WORKS_WITH = re.compile(r"(?i)(?<![\w-])(?:for|(?<!usb )(?<!analog )(?<!digital )(?<!dc )to(?! ?\d)|from|of|with|and(?! gate)|or(?! gate)|at|(?:drive|feed|power)s|supplies|via|on|near|by)(?![\w-])[^,;]*"
+_WORKS_WITH = re.compile(r"(?i)(?<![\w-])(?:for|(?<!usb )(?<!analog )(?<!digital )(?<!dc )to(?! ?[+-]?\d)|from|of|with|(?<!gate )and(?! gate| (?:power|voltage) monitor)|(?<!gate )or(?! gate)|at|(?:drive|feed|power)s|supplies|via|on|near|by)(?![\w-])[^,;]*"
                          r"|\bw/[^,;]*|\([^()]*\)|\[[^]]*\]")
 _MAKER_DIODES = re.compile(r"(?i)^diodes(?= (?:inc|incorporated|zetex|\d?[a-z]+\d))")                       # 'Diodes 2N7002K-7': the maker
 _PLAIN = str.maketrans({**dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"), **dict.fromkeys("\u200b\ufeff\u2060\u00ad"), "_": " "})
@@ -216,7 +216,7 @@ def asks_more(line, facts):
 
 
 # a column that says what the part is, by its title; any other says what it is for as often ('Subsystem: GPS', 'Populate FPGA spin', 'Role')
-_WHAT_IT_IS = re.compile(r"(?<![a-z])(?:desc\w*|types?|categor\w*|class\w*|kinds?|famil(?:y|ies)|components?|parts?|devices?|details?|items?|products?|articles?|what it is|"
+_WHAT_IT_IS = re.compile(r"(?<![a-z])(?:desc\w*|types?|categor\w*|class\w*|kinds?|famil(?:y|ies)|components?|parts?|devices?|details?|items?|products?|articles?|topolog(?:y|ies)|what it is|"
                          r"beschr\w*|bezeichn\w*|design\w+|descri\w+|opis|omschr\w*|beskr\w*|описание|наименование|тип|说明|描述|类型|名称|品名|规格)(?![a-z])")
 
 
@@ -435,7 +435,7 @@ _CONNECTORS = [(kind, re.compile(rf"(?:{libraries})"), _word(said)) for kind, li
     ("a D-sub", "Connector_Dsub", r"d-?sub\w*|d[be]-?(?:9|15|25)|hd-?15"), ("a JST connector", "Connector_JST", "jst"),
     ("a battery holder", "Battery", r"battery holders?|coin cell\w*"), ("a fuse holder", "Fuse", r"fuse ?holders?|fuse clips?"))]
 # the series of a maker whose lands carry its name: JST's two letters behind the maker's name or before the pitch, Molex's and AMASS's own words
-_SERIES = re.compile(r"(?i)(?<![a-z\d])(?:jst[ _-]*(?P<a>PH|XH|SH|GH|ZH|EH|VH|XA|PA|ACH|SUR|PHD|ZE|PUD|VL)(?![a-z])|(?P<b>PH|XH|SH|GH|ZH|EH|VH|XA|ZE)[ -]?(?=\d[.,]\d)|"
+_SERIES = re.compile(r"(?i)(?<![a-z\d])(?:jst[ _-]*(?P<a>PH|XH|SH|GH|ZH|EH|VH|XA|PA|ACH|SUR|PHD|ZE|PUD|VL)(?![a-z])|(?P<b>PH|XH|SH|GH|ZH|EH|VH|XA|ZE)[ -]?(?=\d[.,]\d| ?series(?![a-z]))|"
                      r"(?P<c>pico-?blade|kk[- ]?(?:254|396)|micro-?fit|mini-?fit|spox|nano-?fit|pico-?clasp|pico-?lock|pico-?ezmate|dura-?clik|slimstack|xt-?(?:30|60|90))(?![a-z]))")
 _USB_TYPE = [(kind, _word(said)) for kind, said in (("USB_C", r"(?:usb[- ]?\d?(?:\.\d)?[- ]?)?type[- ]?c|usb[- ]?c"), ("USB_Micro", "micro[- ]?usb|usb[- ]?micro"), ("USB_Mini", "mini[- ]?usb|usb[- ]?mini"),
                                                     ("USB_A", r"(?:usb[- ]?\d?(?:\.\d)?[- ]?)?type[- ]?a|usb[- ]?a"), ("USB_B", r"(?<!micro[- ])(?<!mini[- ])(?:type[- ]?b|usb[- ]?b)"))]

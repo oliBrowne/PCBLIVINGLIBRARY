@@ -117,6 +117,9 @@ SO8 = "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
 _chip = lambda name, desc, pins=8: TL.ksym(name, [str(i) for i in range(1, pins + 1)], footprint=SO8, datasheet="https://www.ti.com/lit/ds/symlink/x.pdf", desc=desc)
 SYMS = {"Comparator:LM393": _chip("LM393", "Low-Power, Low-Offset Voltage, Dual Comparators, SOIC-8"), "Comparator:LM339": _chip("LM339", "Quad comparators, SOIC-14", 14),
         "Comparator:LM2903": _chip("LM2903", "Low-Power, Low-Offset Voltage, Dual Comparators, SOIC-8"),
+        "74xx:74HC14": _chip("74HC14", "Hex inverter schmitt trigger"), "74xx:74LS08": _chip("74LS08", "Quad And2"), "74xx:74LS14": _chip("74LS14", "Hex inverter schmitt trigger"),
+        "Regulator_Linear:TPS73633DBV": _chip("TPS73633DBV", "Cap free NMOS 400mA LDO, Low Drop 3.3V Regulator, SOT-23-5"),
+        "Reference_Voltage:REF3033": _chip("REF3033", "3.3V 50-ppm/°C Max, 50-µA, CMOS Voltage Reference, SOT-23-3"),
         "Device:C": TL.ksym("C", ["1", "2"], "C", desc="Unpolarized capacitor")}
 HEAD = "Designator,Qty,Value,Footprint,Manufacturer,MPN,Description,LibRef,Remark"
 RIGHT = "U1,1,LM393,SOIC-8_3.9x4.9mm_P1.27mm,Texas Instruments,LM393,Dual comparator,{},{}"
@@ -139,6 +142,15 @@ def test_a_line_drawn_with_the_symbol_of_another_part_is_held(tmp_path):
         tmp_path, *(RIGHT.format(name, "") for name in ("LM393", "LM339", "LM2903", "MY_COMPARATOR_8", "LM393DR2G")))
     assert (own, standin, unknown, ending) == ("ready",) * 4, (more, end)
     assert other == "held" and "was drawn with the symbol LM339, another part than its number LM393:" in why, why
+
+
+@lite
+def test_a_logic_symbol_of_another_family_is_compared_by_its_function(tmp_path):
+    """KiCad has the 74LS08 and no 74HC08: 74HC08 as the symbol of an SN74HC14 said nothing."""
+    row = "U1,1,SN74HC14DR,SOIC-8_3.9x4.9mm_P1.27mm,Texas Instruments,SN74HC14DR,Hex inverter,{},"
+    (gate, why), *right = _built(tmp_path, *(row.format(name) for name in ("74HC08", "74HC14", "74AHC14", "SN74HC14")))
+    assert gate == "held" and "was drawn with the symbol 74HC08, another part than its number SN74HC14DR:" in why, why
+    assert [status for status, _ in right] == ["ready"] * 3, right
 
 
 @lite
@@ -652,6 +664,15 @@ def test_two_types_of_one_maker_a_letter_apart():
     assert not MD.two_parts("NCP1117", "NCV1117ST33T3G") and MD.two_parts("NCP1117", "NCV1086")                                  # (onsemi's NCV is its NCP for cars)
 
 
+def test_a_suppliers_order_code_that_holds_another_parts_name():
+    from ecadlib import mpn_decode as MD
+    for mpn, head, code, held in (("1N4148W", "DigiKey Part Number", "BAT54W-FDICT-ND", True), ("LM393", "Mouser Part Number", "595-NE555DR", True), ("CH340G", "Digikey", "FT232RL-REELCT-ND", True), ("LM393DR", "Mouser", "595-LM339DR", True),
+                                  ("1N4148W", "DigiKey Part Number", "1N4148W-FDICT-ND", False), ("LM555CM", "Mouser", "595-NE555DR", False), ("MMBT3904", "DigiKey", "2N3904-ND", True), ("LM358DR", "DigiKey", "296-1014-1-ND", False),
+                                  ("CP2102N-A02-GQFN24R", "Mouser", "634-CP2102NA02QFN24R", False), ("SS14", "Digi-Key", "F4201-ND", False)):
+        why = MD.order_code_clash({"mpn": mpn, "value": mpn, "other_cells": f"{head}: {code}"})
+        assert ("name two different parts" in why) == held, (mpn, code, why)
+
+
 @lite
 def test_a_remark_that_is_a_colour_or_a_sisters_number(tmp_path):
     """'red' under Notes beside a green LED, 'SMBJ24CA' beside an SMBJ24A, 'use 22k' beside a 10k (titles in other languages too)."""
@@ -669,6 +690,90 @@ def test_a_remark_that_is_a_colour_or_a_sisters_number(tmp_path):
         assert not PK.statement(text, title), (text, title)
 
 
+# ------------------------------------------------------------------ columns of one figure, pins, mounting and output voltages (own trials 2026-12-23)
+def test_a_column_of_one_figure_in_the_words_of_a_description():
+    from ecadlib import param_columns as PC
+    for title, cell, said in (("Output Voltage", "5V", "5V output"), ("Voltage - Output (Min/Fixed)", "3.3 V", "3.3V output"), ("Vout [mV]", "1800", "1.8V output"), ("VDS", "-20 V", ""), ("Vdss", "60V", "60V"),
+                              ("Rated Voltage", "50V DC", "50V"), ("Current Rating (Amps)", "2A", "2A"), ("Current (mA)", "500", "500mA"), ("Frequency (MHz)", "16", "16MHz"), ("Frequency", "12 MHz", "12MHz"),
+                              ("Memory Size", "128Mb (16M x 8)", "128Mb"), ("Number of Channels", "4", "4 channel"), ("Resolution (Bits)", "12", "12-bit"), ("Pitch", "0.100\" (2.54mm)", "2.54mm pitch"), ("Pitch (mm)", "1.27", "1.27mm pitch"),
+                              ("Positions", "6", "6 pos"), ("Pins", "14", "14 pin"), ("No. of Pins", "8.0", "8 pin"), ("PinCount", "8 pins", "8 pin"), ("Gender", "Female", "female"), ("Series", "XH", "XH series"),
+                              ("Wavelength - Dominant", "470nm", "blue"), ("Wavelength", "625 nm", "red"), ("Wavelength", "495nm", "")):
+        assert PC.says(title, cell) == said, (title, cell, PC.says(title, cell))
+    for title, cell in (("Output Voltage", "1.2V ~ 5.5V"), ("Output Voltage", "Adjustable"), ("Output Voltage", "3.3V, 5V"), ("Input Voltage", "5V"), ("Supply Voltage", "5V"), ("Voltage - Input (Max)", "15V"), ("Pins", "8 / 14"),
+                        ("Pins used", "4"), ("Pin", "PA3"), ("Quantity", "4"), ("Current - Quiescent", "5 mA"), ("Quiescent Current", "5 mA"), ("Dropout Voltage", "1.1V"), ("Unit Price", "5"), ("Stock", "128"), ("Frequency", ""), ("Layer", "2")):
+        assert not PC.says(title, cell), (title, cell, PC.says(title, cell))
+    assert PC.only_mounting("Surface Mount") and PC.only_mounting("SMD") and PC.only_mounting("插件") and not PC.only_mounting("SMD-8") and not PC.only_mounting("SMT line 2")
+
+
+@lite
+def test_a_column_of_one_figure_that_contradicts_the_part_holds_its_line(tmp_path):
+    """The exports of distributors, Altium and part databases have a column for each figure. Of 76 wrong cells of such columns 51 went out."""
+    row = "U1,1,LM393,SOIC-8_3.9x4.9mm_P1.27mm,Texas Instruments,LM393,Dual comparator,{}"
+    for i, (title, wrong, right) in enumerate((("Pins", "14", "8"), ("Mounting Type", "Through Hole", "Surface Mount"), ("Number of Channels", "4", "2"), ("Pitch (mm)", "0.65", "1.27"))):
+        (tmp_path / f"c{i}").mkdir()
+        (bad, why), (good, more) = _built(tmp_path / f"c{i}", row.format(wrong), row.format(right), head=HEAD.replace("LibRef,Remark", title))
+        assert bad == "held" and f"'{title}: {wrong}'" in why and why.count("check") == 1, (title, why)
+        assert good == "ready", (title, more)
+
+
+def test_how_many_leads_a_land_may_be_said_to_have():
+    """Its numbered pads, with or without a middle pad or a tab; a ball grid's row G is no peg."""
+    from pathlib import Path
+    from ecadlib import librarian as L
+    lands = Path(__file__).parent / "fixtures" / "kicad_golden"
+    for name, leads, holes in (("SOIC-8_3.9x4.9mm_P1.27mm", [8], "none"), ("SOT-223-3_TabPin2", [2, 3, 4], "none"), ("QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm", [32, 33], "none"), ("DIP-8_W7.62mm", [8], "all"),
+                               ("TO-220-3_Vertical", [3], "all"), ("BGA-256_17.0x17.0mm_Layout16x16_P1.0mm_Ball0.5mm_Pad0.4mm_NSMD", [256], "none"), ("JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal", [4], "none")):
+        assert L.land_leads((lands / f"{name}.kicad_mod").read_text(encoding="utf-8")) == {"leads": leads, "holes": holes}, name
+    pads = '(footprint "X" (layer "F.Cu") {})'.format
+    smd, tht = '(pad "{}" smd rect (at {} 0) (size 1 1) (layers "F.Cu" "F.Mask"))'.format, '(pad "{}" thru_hole circle (at {} 5) (size 1 1) (drill 0.6) (layers "*.Cu" "*.Mask"))'.format
+    assert L.land_leads(pads(smd(1, 0) + smd(2, 2) + tht("SH", 0) + tht("SH", 4))) == {"leads": [2], "holes": "some"}        # (a shield's plated legs)
+    assert L.land_leads(pads(smd(1, 0) + smd(1, 2) + smd(2, 4) + smd(2, 6))) == {"leads": [2, 3, 4], "holes": "none"}         # (a push button's four legs)
+    assert L.land_leads(pads("")) == {}
+
+
+def test_pins_and_mounting_in_the_words_of_a_line():
+    from ecadlib import librarian as L
+    says = lambda land, leads, holes, text, **more: L.leads_clash({"footprint": {"source": f"kicad:{land}", "leads": leads, "holes": holes}}, {"designator": "U1", "mpn": "LM393", "description": text, **more}) or ""
+    so8, dip8 = ("Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", [8], "none"), ("Package_DIP:DIP-8_W7.62mm", [8], "all")
+    assert "(8 pins) but the BOM line says 14 pins ('comparator, 14 pin')" in says(*so8, "comparator, 14 pin") and "says 16 pins" in says(*so8, "16-lead comparator")
+    assert "(surface mount) but the BOM line says through hole" in says(*so8, "comparator THT") and "(through hole) but the BOM line says surface mount" in says(*dip8, "SMD comparator")
+    assert "says 14 pins ('Pins: 14')" in says(*so8, "", other_cells="Pins: 14") and "says through hole ('Mounting: THT')" in says(*so8, "", other_cells="Mounting: THT")
+    for land, text in ((so8, "8 pin comparator"), (so8, "comparator SMD"), (so8, "comparator, SMD and THT versions"), (so8, "16 pin header"), (so8, "0.5 pin"), (dip8, "through-hole"), (dip8, "DIP 8-pin"),
+                       (("Package_SO:PowerPAK_SO-8_Single", [4, 5, 6, 9], "none"), "MOSFET 8 pin"), (("Package_TO_SOT_SMD:SOT-223-3_TabPin2", [2, 3, 4], "none"), "LDO 4 pin"), (("Crystal:Crystal_SMD_3225-4Pin", [4], "none"), "2 pin crystal"),
+                       (("Connector_USB:USB_Micro-B", [5], "some"), "USB socket through hole legs"), (("Connector_JST:JST_PH", [4], "all"), "for a 6 pin cable"), (("Package_SO:X", None, None), "14 pin THT")):
+        assert not says(*land, text), (land, text, says(*land, text))
+
+
+def test_the_voltage_a_regulator_or_a_reference_puts_out():
+    """Only voltages up to 5 V were compared, and the words 'output' and 'Vout' said nothing: 'AMS1117-3.3, 9V output' and '12V to 5V' came out ready."""
+    from ecadlib import mpn_decode as MD
+    drop = "Regulator Linear ; Cap free NMOS 400mA Low Drop 3.3V Regulator, SOT-23-5"
+    for number, text, own in (("AMS1117-3.3", "", {3.3}), ("L7805CV", "Regulator Linear ; Positive 1.5A 35V Linear Regulator, Fixed Output 5V, TO-220", {5}), ("R-78HB24-0.3", "", set()), ("TPS73633DBVR", drop, {3.3}), ("TPS62162DSGR", "Regulator Switching ; 1A Step-Down Converter, fixed 3.3V output, 3-17V input voltage", {3.3}),
+                              ("REF3033AIDBZR", "Reference Voltage ; 3.3V 50-ppm Max CMOS Voltage Reference", {3.3}), ("AP1117-ADJ", "Regulator Linear ; 1A Low Dropout regulator, positive, adjustable output", set()), ("LM393", "Comparator ; 36V Dual Comparators", set()),
+                              ("LM2596S-ADJ", "Regulator Switching ; Adjustable 3A Step-Down Voltage Regulator", set()), ("AP3441SHE", "Regulator Switching ; 3A step-Down DC-DC 1Mhz buck converter, Input 2.7 to 5.5V, Output: 0.6 to V_{IN}", set())):
+        assert MD.fixed_output(number, text) == own, (number, MD.fixed_output(number, text))
+    for own, texts in ({3.3}, ("9V output", "Vout = 9V", "output 1,8V", "12V fixed", "12V to 5V", "5V to 1.8V", "9V regulator", "LDO 5V 1A", "LDO 1.8V", "12 V LDO")), ({5}, ("12V regulator", "regulator 9V", "24V to 12V", "Vout: 3.3V")), \
+            ({2.5}, ("3.3V reference", "voltage reference 5V")):
+        for text in texts:
+            assert MD.other_output(text, own) is not None, (own, text)
+    for own, texts in ({3.3}, ("3.3V output", "LDO 3V3", "12V to 3.3V", "from 12 V", "VIN 5V", "input 5V, output 3.3V", "1A 15V LDO", "3.3V 1A LDO 15V", "dropout 1.1V", "4.5V-18V input", "max 18V", "powered from 5 V", "LDO", "Vref 1.25V", "1.2V to 5.5V")), \
+            ({5}, ("12V to 5V", "regulator 5V 1A", "35V 1.5A", "input 7-35V")), ({2.5}, ("2.5V reference", "reference 2.5V 0.1%", "supply up to 18V")):
+        for text in texts:
+            assert MD.other_output(text, own) is None, (own, text, MD.other_output(text, own))
+
+
+@lite
+def test_an_output_voltage_that_kicads_text_denies_holds_the_line_once(tmp_path):
+    ldo, ref = "U1,1,{},SOIC-8_3.9x4.9mm_P1.27mm,Texas Instruments,TPS73633DBV,{},,", "U1,1,,SOIC-8_3.9x4.9mm_P1.27mm,Texas Instruments,REF3033AIDBZR,{},,"
+    held = _built(tmp_path, ldo.format("", "LDO 1.8V"), ldo.format("5V", "LDO"), ldo.format("", "12V to 9V"), ref.format("2.5V reference"))
+    for (status, why), said in zip(held, ("1.8 V out", "5V", "9 V out", "2.5 V out")):
+        assert status == "held" and f"{said} but the text of KiCad symbol" in why and "says 3.3 V" in why and why.count("check the part number") == 1, (said, why)
+    (tmp_path / "right").mkdir()
+    texts = ("LDO 3.3V 400mA", "from 12 V to 3.3 V", "Питание только от 5 В", "LDO, 5V input")
+    for (status, why), text in zip(_built(tmp_path / "right", *(ldo.format("", f'"{t}"') for t in texts)), texts):
+        assert status == "ready", (text, why)
+
+
 def test_words_for_fuses_and_line_drivers_that_are_right():
     from ecadlib import part_kinds as PK
     from ecadlib.part_words import english
@@ -683,3 +788,49 @@ def test_a_bead_symbol_makes_a_bead_of_a_number_nobody_knows():
     part = lambda mpn: {"parameters": [{"name": "Manufacturer Part Number", "value": mpn}], "description": ""}
     for mpn, symbol, bead in (("GZ1608D601TF", "FerriteBead", True), ("GZ1608D601TF", "Device:Ferrite_Bead_Small", True), ("GZ1608D601TF", "L", False), ("SRN4018-4R7M", "FerriteBead", False), ("BLM18PG121SN1D", "L", True)):
         assert Run.ferrite(part(mpn), {"designator": "L1", "mpn": mpn, "value": "600R", "libref": symbol}) == bead, (mpn, symbol)
+
+
+def test_a_description_of_another_part_beside_a_passive_or_a_plug():
+    """'IC REG LDO 5V SOT-89-3' on a capacitor's or a connector's line came out ready: only a text that was nothing but the other part's name was
+    compared. A passive's own text may name another part, for it says what the passive is there for."""
+    from ecadlib.other_part import of_another as of
+    r, c, coil, bead, led, ntc, fuse, diode, xtal = (f"kicad:Device:{s}" for s in ("R_US", "C", "L", "FerriteBead", "LED", "Thermistor_NTC", "Fuse", "D_Schottky", "Crystal_GND24"))
+    plug, usb, button = "standard:Conn_01x04", "kicad:Connector:USB_C_Receptacle_USB2.0_16P", "kicad:Switch:SW_Push"
+    chips = ("IC REG LDO 5V SOT-89-3", "Linear Voltage Regulator IC Positive Fixed 1 Output 3.3V 500mA 8-SOIC", "IC GATE OR 1CH 3-INP SC70-6", "N-channel MOSFET 30V 5A SOT-23", "Quad op amp, rail to rail, TSSOP-14",
+             "TVS DIODE 5V 10V SOD523", "Dual 2-input XOR gate", "CAN transceiver", "2-channel level shifter SOT-23-8")
+    for source, texts in ((r, chips), (c, (*chips, "FERRITE BEAD 600 OHM 0603 1LN", "Ultra low capacitance ESD protection diode, SOT-143", "Buck converter, 3 A, current limit, soft-start")), (coil, chips), (bead, chips),
+                          (led, ("ESD Protection Diode", "N-channel MOSFET 30V 5A SOT-23", "RES 10K OHM 1% 1/10W 0603")), (ntc, chips[:4]), (fuse, chips[:4]), (diode, ("CAN transceiver", "RES 10K OHM 1% 1/10W 0603")), (xtal, chips[:4]),
+                          (plug, (*chips, "RES 10K OHM 1% 1/10W 0603", "Thick Film Resistors 1/16watt 20Kohms 1%", "MLCC X7R 4.7uF 25V 10%, ceramic capacitor")), (usb, chips), (button, (*chips, "CAP CER 0.1UF 50V X7R 0603"))):
+        for text in texts:
+            assert of(source, text), (source, text)
+    # as real lists say it (1,250 of them), and as others may
+    for source, texts in (
+            (r, ("MOSFET gate pull-down", "P-FET gate pull-up to +5V", "LED1 current limit (6.4mA)", "Comparator IN+ hysteresis leg", "Comparator ~33mV positive-feedback hysteresis (Basic)", "FPGA oscillator source termination", "status LED", "op amp gain",
+                 "Relay driver base pull-down (relay stays off during boot/reset)", "LT6202 output series isolator", "ADC VREF buffer isolation (prevents oscillation with cap load)", "GP18 -> regulator ON/OFF pins; metal film 0.25W 1%", "MOSFET gate",
+                 "Current-sense resistor 0.56 ohm 2512", "LCD VCC = 5 V (default)", "Relay normally-open feedback pull-up", "Level probe oscillator feedback", "LDO enable", "RES 10K OHM 1% 1/10W 0603", "NTC divider bottom")),
+            (c, ("LDO output cap", "Crystal load", "GPS Filter", "Charge pump 22nF 50V X7R", "Mains EMI filter", "Puffer für Sendespitzen", "BNO055 IMU bulk decoupling (per datasheet)", "U7 buffer-supply decoupling", "1 нФ C0G ±5%, таймеры LM3429",
+                 "Thermistor filter cap", "Relay FB2 RC filter", "buck input", "op amp supply bypass", "220 мкФ / 50 В: по 2 у LED, 1 у buck, конденсатор")),
+            (coil, ("Buck inductor", "DC-DC converter choke", "CAN EMI filter", "LDO input filter")), (bead, ("MCU VREF+/VDDA filter", "Thermistor pull-up filter", "ferrite for the PLL supply", "ADC reference section isolation")),
+            (led, ("MCU status LED", "charger status", "IR LED 940nm for the photodiode", "relay on indicator")), (fuse, ("0.2 A hold: a shorted cable cannot pull down the MCU", "buck input, slow")), (xtal, ("RTC crystal 32.768 kHz", "MCU clock")),
+            (diode, ("Schottky, buck catch diode", "relay flyback", "Fan PWM/тахо, в дополнение к последовательным резисторам", "MOSFET gate clamp")),
+            (plug, ("Nextruder Hall sensor (1=3V3,2=OUT,3=GND)", "LED power injection (see §5)", "FPGA JTAG and configuration debug", "optional 10k NTC (103AT) from battery pack", "SH1106/SSD1306 I2C OLED", "1x16 female header - FPGA module socket",
+                    "Ethernet 10/100 (RJ45 with magnetics)", "Wi-Fi / Bluetooth module (USB), 4-pin 1.25 mm", "MAX98357A I2S Class-D amplifier module (3 W speaker)", "CONN IC DIP SOCKET 8POS TIN", "Temp Sensors", "IR / LED / key board, 6-pin 1.25 mm")),
+            (usb, ("USB-C with 5.1k resistors", "Power plus native USB Serial/JTAG", "charging input")),
+            (button, ("DPDT Slide Switch", "MCU nRST and BOOT0 Tactile Switch, SPST, SMD-4P", "SWITCH TACTILE SPST-NO 0.05A 16V", "Reset button for the MCU"))):
+        for text in texts:
+            assert not of(source, text), (source, text, of(source, text))
+    assert of(r, "safety: 10k comparator") and not of(r, "comparator, 10k", {10000.0}) and of(r, "potentiometer 10k", {10000.0})       # its own value, which a potentiometer may have as well
+    assert not of("kicad:Regulator_Linear:AMS1117-3.3", "op amp") and not of("", "op amp") and not of(c, "")
+
+
+@lite
+def test_a_description_of_another_part_holds_a_resistor(tmp_path):
+    row = 'R1,1,,R_0603_1608Metric,Yageo,RC0603FR-0710KL,"{}",,'
+    wrong = (("IC REG LDO 5V SOT-89-3", "names a linear regulator"), ("Buck converter 3A, soft-start", "names a DC-DC converter"), ("SMD IC Interface;QFN-24", "(2 pins) but the BOM line says 24 pins"),
+             ("CAN transceiver", "names a CAN transceiver"))
+    for (status, why), (text, said) in zip(_built(tmp_path, *(row.format(text) for text, _ in wrong)), wrong):
+        assert status == "held" and said in why and why.count("check which part") == 1, (text, why)
+    (tmp_path / "right").mkdir()
+    right = ("MOSFET gate pull-down", "LED current limit", "LDO enable", "comparator hysteresis, 10k")
+    for (status, why), text in zip(_built(tmp_path / "right", *(row.format(text) for text in right)), right):
+        assert status == "ready", (text, why)

@@ -272,6 +272,10 @@ CODES = {
                                   "Check which of the two is right, then correct the BOM line or pick the right footprint.",
                                   [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the BOM line says "
                                    r"(?:the part is )?(?P<said>.+? mm(?: pitch)?) \("]),
+    "librarian.leads_clash": ("The footprint built is {have}, but the BOM line says {said}.",
+                              "Check which part and which package the line is, then fix its part number, its footprint or its words.",
+                              [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the BOM line says "
+                               r"(?P<said>\d+ pins|surface mount|through hole) \("]),
     "librarian.chip_size_clash": ("The footprint built is a {have} chip, but the BOM's {where} says {said}.",
                                   "Check which size the part is, then fix the BOM's footprint or its {where}.",
                                   [r"^(?:verify: )?footprint: the land built is (?P<have>\S+) \(\S+\) but the BOM "

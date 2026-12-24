@@ -1,0 +1,154 @@
+"""Whether a description is of another part than the passive, the diode, the plug or the switch on its line: 'IC REG LDO 5V SOT-89-3' beside a
+capacitor's number, 'RES 10K 1% 0603' beside a connector's.
+
+A list names other parts beside a passive all the time, for it says what the passive is there for: 'LDO output cap', 'MOSFET gate pull-down', 'crystal
+load'. So a word for another part is no reason to hold a line. On 5,964 lines of resistors, capacitors, coils and beads of 1,250 real lists 83 different
+descriptions name another part, and all right ones but one also say what the passive is (its name, dielectric or value) or what it does or where it sits,
+the last word behind the other part's name. A text that says neither is the other part's. A chip has facts to compare with (part_kinds.other_kind)."""
+import re
+
+from . import part_kinds as PK, stdparts as SP
+
+# not a word for this part in 'no external capacitor', 'switched capacitor', 'low capacitance', 'cap-free'
+_CHIPS_OWN = r"(?<!external )(?<!internal )(?<!integrated )(?<!built-in )(?<!switched )(?<!switched-)(?<!no )(?<!low )(?<!junction )(?<!input )(?<!gate )"
+# (general symbols, the words that show a text is on such a part whatever other part it names)
+_OWN = [(re.compile(symbol), re.compile(f"(?i){_CHIPS_OWN}(?:{words})")) for symbol, words in (
+    (r"R(?:_US)?$", r"resist|r[ée]sist|widerst|(?<![a-z])res(?![a-z])|电阻|電阻|(?:metal|thick|thin|carbon)[ -]film|резист"),
+    (r"C(?:_Polarized)?$", r"capacit(?!ive)|condens|kondens|mlcc|(?<![a-z])caps?(?![a-z]|[ -](?:free|less))|电容|電容|(?<![a-z\d])(?:x[5678][rstp]|y5v|c0g|np0|cog)(?![a-z\d])|(?<![a-z])elko|puffer|конденс|байпас"),
+    (r"L$", r"induct|chokes?(?![a-z])|coils?(?![a-z])|drossel|spule|(?<![a-z])ind(?![a-z])|电感|電感|дросс"),
+    (r"FerriteBead", r"bead|ferrit|磁珠|induct|chokes?(?![a-z])"),
+    (r"(?:Poly)?[Ff]use", r"fuse|sicherung|предохр|(?<![a-z])ptc|保险|hold|trip|slow|fast|медлен|быстр|breaking"),
+    (r"Varistor", r"varist|(?<![a-z])movs?(?![a-z])|surge|esd|clamp|protect|transient|suppress|压敏"),
+    (r"Thermistor", r"therm|(?<![a-z])[np]tc(?![a-z])|temp|heat|热敏"),
+    (r"Crystal", r"crystal|xtal|quar[tz]z?|resonat|[mk]hz|clock|(?<![a-z])osc|кварц|晶振|(?<![a-z])[hl]se(?![a-z])"),
+    (r"LED", r"(?<![a-z])leds?(?![a-z])|light|lamp|indicat|status|leucht|发光|светод|diffus|\d ?nm(?![a-z])|mcd"),
+    (r"D_|D$", r"diod|二极管|диод|rectif|schottky|zener|(?<![a-z])tvs|esd|clamp|protect|surge|fly-?back|free-?wheel|reverse|or-?ing|boot|catch|snubb|suppress|стабил|polarity|vari|tuning"))]
+# what a passive does ('gate pull-up', 'IMU bulk decoupling') ..
+_JOB = re.compile(r"(?i)pull|strap|terminat|divid|bias|discharg|bleed|snubb|damp|settling|bypass|de-?coupl|coupling|abblock|entkoppl|puffer|bulk|reservoir|smooth|compensati|filter|hysteresis|feedback|gate drive|isolat|delay|"
+                  r"timing|debounc|jumper|link|(?<![a-z])(?:sens(?:e|ing)|limit\w*|series|shunt|nr|ss|soft-?start|leg|(?<!\dv )(?:in|out)put(?= *$)|load(?= *$)|"
+                  r"(?:vcc|vdda?|avdd|vref|vbus|vin|vout|gnd|supply|rail)(?= *(?:$|[=\d+-])))(?![a-z])|(?<![a-z])ldo[ /-]+(?:in|out)put")
+# .. the pin it is at or the setting it makes, the last word ('MOSFET gate', 'op amp gain')
+_PIN = re.compile(r"(?i)(?<![a-z])(?:gates?|base|source|drain|collector|emitter|anode|cathode|gain|threshold|offset|loop|frequency|current|voltage|set(?:ting|point)?|program\w*|adjust\w*|address|in|out|inputs?|outputs?|contrast|"
+                  r"shield|noise|ripple|hold-?up|back-?up|start-?up|tuning|trim|coil|contacts?|pins?|side|bus|line|net|path|leg|top|bottom|upper|lower)(?= *$)")
+# .. and what no chip's catalogue text says in a phrase without a name ('.., current limit' does)
+_JOB_ALONE = re.compile(r"(?i)pull[ -]?(?:up|down)|strap|terminat|snubb|bypass|de-?coupl|coupling|abblock|entkoppl|puffer|bulk|reservoir|smooth|bleed|debounc|damping|divider|jumper|"
+                        r"(?<![a-z])(?:rc|emi|esd|noise) filter|(?<![\d.])0 ?(?:ohm|Ω)")
+_CHIP_FIGURE = re.compile(r"(?i)\d ?(?:[munkµ]?[vaw]|[kmg]?hz|bits?|ch\w*|pins?)(?![a-z])")                        # 'LDO 3 A output current'
+_BETWEEN = re.compile(r"(?<![A-Za-z-])(?:in|across|between|into|through|is|are)(?![A-Za-z+-])")                    # ('IN+' is a pin)
+# another part's text for sure: a chip's package, the way distributors begin their texts ('IC REG LINEAR', 'RES 10K OHM')
+_LEADED = r"T?SOT|SOD|SOIC|SO|H?[TQMV]?S?SOP|[A-Z]{0,2}(?:QFN|DFN|QFP|SON|BGA|LGA)|P?DIP"
+_PACKAGE = re.compile(rf"(?i)(?<![a-z\d])(?:(?:{_LEADED}|SC|TO|DO)-?\d+(?:-\d+)?|\d{{1,3}}-(?:{_LEADED}))(?![a-z\d])")                       # 'SOT-23-5', '16-SOIC'
+_CATALOGUE = re.compile(r"(?:IC|TRANS|MOSFET|DIODE|RES|CAP|IND|FIXED IND|FERRITE|FUSE|CRYSTAL|LED|SWITCH|RELAY|SENSOR|XTAL|TVS|BRIDGE RECT|OPTOISO\w*|VARISTOR|THERM\w*|INDUCTOR|CONN|IGBT|TRIAC|RF|TRANSFORMER|BUZZER) [A-Z\d]")
+_CHIP = re.compile(r"(?:SMD )?(?:IC|Integrated Circuits?)$|IC [A-Z][A-Z/]+ [A-Z\d]")               # ('IC TXRX/ETHERNET 10/100', where no word of it is a kind we know)
+_CHIP_SIZE = re.compile(r"(?<![\d.])(?:01005|0201|0402|0603|0805|1206|1210|1812|2010|2512)(?![\d.])")
+_VALUE = re.compile(r"(?i)(?<![a-z\d.])\d+(?:[.,]\d+)? ?(?:[munpµ]f|[unpµm]h|[kmg]?(?:ohms?|[ωΩ]))(?![a-z\d])")
+# a plug's or a switch's line names what is behind it ('Hall sensor', 'LED power injection', 'FPGA JTAG'), so it takes more to tell: these cannot be there ..
+_NEVER_PLUGGED = {kind for kind, *_ in PK.KINDS} - set(
+    "LED|sensor|temperature sensor|motion sensor|GNSS receiver|radio|display|microphone|relay|motor driver|battery charger|development board|FPGA|microcontroller|thermistor|potentiometer|photodiode|buzzer|transformer|Ethernet|"
+    "CAN|RS-485|RS-232|connector|solder jumper|test point|driver|filter|USB bridge|real-time clock|secure element".split("|"))
+# .. and these words are its own: all of them, and those that also clear a catalogue's text ('CONN IC DIP SOCKET 8POS')
+_PLUGS = (re.compile(r"(?i)conn|header|headr|socket|jack|plug|recept|terminal|buchse|stecker|klemm|steck|leiste|разъ|клемм|端子|连接器|連接器|插|排针|排母|holder|cable|crimp|(?<![a-z])(?:hdr|wires?|wiring|pitch|mat(?:e|es|ing)|slot|card|edge|"
+                     r"modules?|boards?|shields?|probes?|antenn\w*|jst|molex|fpc|ffc|sma|u\.?fl|rj-?\d+|d-?sub|usb|pogo|\d+ ?p(?:os|ins?|ositions?)?|\d+ ?ways?)(?![a-z])"),
+          re.compile(r"(?i)conn(?![a-z])|connect|header|headr|socket|jack|plug|recept|terminal|holder|cable|(?<![a-z])hdr"))
+_SWITCHES = (re.compile(r"(?i)switch|butt?on|taster|schalter|кнопк|开关|開關|按键|tact|(?<![a-z])(?:[sd]p[sd]t|sp\dt|dip|reed|toggle|slide|rotary|encoder|push|keys?|reset|boot|actuator|joystick|knob)(?![a-z])"),
+             re.compile(r"(?i)(?<!load )(?<!load-)(?<!analog )(?<!power )(?<!rf )(?<!side )switch(?!ing|ed)|butt?on|tact|(?<![a-z])(?:toggle|slide|rotary|encoder|joystick|knob)(?![a-z])"))
+
+
+def _kinds(text):
+    return [(m.end(), kind) for kind, says, _ in PK.KINDS for m in says.finditer(text)]
+
+
+def _phrases(text):
+    return re.split(r"[,;:]|\.(?!\d)|(?<!\S)-(?!\S)", text)
+
+
+def _joined(between):
+    """Whether two words are of one phrase by what stands between them: a few words and none like 'for', 'in', 'across'."""
+    words = f"x{between}y"
+    return len(PK.before_use(words).split()) == len(words.split()) < 6 and not _BETWEEN.search(between)
+
+
+def _bare(text):
+    """A text in English without what stands in brackets."""
+    return re.sub(r" +", " ", re.sub(r"\([^()]*\)|\[[^\]]*\]", " ", PK.plain(text))).strip()
+
+
+def _on_a_passive(symbol, text, values):
+    facts = next((f for rx, f in PK._GENERAL if rx.match(symbol)), "")
+    own = next((rx for sym, rx in _OWN if sym.match(symbol)), None)
+    if not facts or not own:
+        return ""
+    if symbol[:1] == "R":                                       # (the shunt itself; 'current sense amplifier' is a chip)
+        text = re.sub(r"(?i)current[ -]sens(?:e|ing)(?![ -]*(?:amp|monitor|ic\b|transduc))", " sense ", text)
+    two_ended = symbol[:1] in "RCL" and not symbol.startswith("LED") or symbol.startswith("FerriteBead")
+    if two_ended:                                               # ('LT6202 output series isolator')
+        text = re.sub(r"(?i)(?<!opto-)(?<!opto)(?<!photo)(?<!photo-)(?<!digital )(?<!channel )isolators?(?![a-z])", " isolation ", text)
+    said = _bare(text)
+    head, sure = SP._ITS_FEATURES.split(said)[0], bool(_PACKAGE.search(said))
+    kind = PK.other_kind(PK.plain(SP._where_it_sits(said)) if symbol[:1] in "RC" and two_ended else said, facts)
+    if not kind and symbol.startswith("LED") and (other := PK.diode_kind(said)) in ("Zener", "Schottky", "TVS"):
+        kind = f"{other} diode"
+    if not kind and (sure or _CATALOGUE.match(text.strip())):   # ('IC GATE OR 1CH 3-INP SC70-6': whatever kind stands anywhere in it)
+        named = [k for _, k in _kinds(PK.plain(text))]
+        kind = named[0] if named and not {k for _, k in _kinds(facts)} & set(named) else ""
+    if not kind and _CHIP.match(text.strip()) and not (_JOB.search(head) or _PIN.search(head)):
+        kind = "chip"
+    if not kind or own.search(head) or "puffer" in text.lower() or two_ended and kind == "filter":
+        return ""
+    ohms = kind in ("potentiometer", "thermistor", "bead", "photodiode", "varistor")                       # (these have some as well)
+    if any(v in values and (not ohms or v == 0) for v in _values(symbol, head)):
+        return ""
+    if sure:
+        return kind
+    if kind == "LED" and not (_CATALOGUE.match(text.strip()) or _CHIP_SIZE.search(said) or re.search(r"(?i)\d ?nm(?![a-z])|emitting|mcd", said)):
+        return ""                                               # (written beside the resistor that serves it, without a word more)
+    for phrase in _phrases(head):
+        end = max((e for e, _ in _kinds(phrase)), default=None)
+        if end is None:
+            if _JOB_ALONE.search(phrase):
+                return ""
+        elif any(m.start() >= end - 1 and _joined(phrase[end:max(end, m.start())]) for m in _JOB.finditer(phrase)):
+            return ""
+        elif (m := _PIN.search(phrase)) and m.start() >= end and not _CHIP_FIGURE.search(phrase[end:m.start()]) and _joined(phrase[end:m.start()]):
+            return ""
+    return kind
+
+
+def _values(symbol, text):
+    from .altium_export import description_values
+    cat = {"R": "Resistors", "C": "Capacitors", "L": "Inductors"}.get(symbol[:1]) if not symbol.startswith("LED") else None
+    return {float(v) for c, v in description_values(text, cat, loose=True) if c == cat} if cat else set()
+
+
+def _on_a_plug(words, text, not_a_kind=()):
+    some, clear = words
+    said = _bare(text)
+    head = SP._ITS_FEATURES.split(said)[0]
+    named = [k for _, k in _kinds(said) if k not in not_a_kind]
+    if not named:
+        return ""
+    catalogue = _CATALOGUE.match(text.strip())
+    if catalogue and not re.match("CONN|SWITCH|LED", catalogue[0]) or _PACKAGE.search(said) or _CHIP_SIZE.search(said):
+        return "" if clear.search(head) else named[0]
+    if some.search(head):
+        return ""
+    if passive := next((k for k in named if k in ("resistor", "capacitor", "inductor", "bead") and _VALUE.search(said)), None):
+        return passive                                          # ('Thick Film Resistors 1/16watt 20Kohms 1%')
+    phrase = PK.before_use(_phrases(head)[0])                   # nothing but the part, its figures and its package: 'CAN transceiver', 'N-channel MOSFET 30V'
+    kinds = [x for x in _kinds(phrase) if x[1] in _NEVER_PLUGGED and x[1] not in not_a_kind]
+    if not kinds:
+        return ""
+    end, kind = max(kinds)
+    left = PK._FILLER.sub(" ", PK._BUS.sub(" ", phrase[end:]))
+    return kind if all(re.fullmatch(r"[\W\d.%]+", w) or PK._CASE.fullmatch(w) or PK._FIGURE.fullmatch(w) for w in left.split()) else ""
+
+
+def of_another(source, text, values=()):
+    """The kind of part a description is of when that is another than the one drawn ('linear regulator' for 'IC REG LDO 5V SOT-89-3' on a capacitor), ''
+    when it is of this one or does not say. source: the symbol's ('kicad:Device:C'); values: this part's own, in ohms, farads or henries."""
+    library, name, text = ([""] + str(source or "").split(":"))[-2], str(source or "").split(":")[-1], str(text or "")
+    if library.startswith("Connector") or library == "standard" and re.match("Conn|USB", name):
+        return _on_a_plug(_PLUGS, text)
+    if library == "Switch":
+        return _on_a_plug(_SWITCHES, text, ("multiplexer", "connector"))
+    return _on_a_passive(name, text, values) if library in ("Device", "standard") else ""

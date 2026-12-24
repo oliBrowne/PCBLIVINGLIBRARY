@@ -855,7 +855,7 @@ _LIKE = re.compile(r"(?i)replac|instead|compat|equiv|alternat|similar|sibling|su
 # ('LDO 3.3V 1A', '1117-5.0', 'ZENER5V1')
 _SAYS_VOLTS = re.compile(r"-(\d{1,2}\.\d)(?!\d)|(?<!\d)(\d{1,2}V\d)(?!\d)")
 _NO_OUTPUT = re.compile(r"(?i)[\d.]+ ?V? ?(?:to|-|\u2013|~|\.\.+) ?[\d.]+ ?V(?:DC)?\b|[\d.]+ ?V(?:DC)? (?:(?:[a-z]+ ){1,3}(?=in(?:put)?\b))?(?:drop|in|max|min|ref)\w*|"      # a range, an input, a
-                        r"\b(?:drop\w*|v?in(?:put)?|max\w*|min\w*|v?ref\w*)(?: voltage| of|:| =)* ?[\d.]+ ?V")                      # dropout, a reference
+                        r"\b(?:(?<!low )(?<!low-)drop\w*|v?in(?:put)?|max\w*|min\w*|v?ref\w*)(?: voltage| of|:| =)* ?[\d.]+ ?V")                      # dropout, a reference
 _VOLTS_NAMED = re.compile(r"(?i)(?<![\d.])(\d{1,2}(?:\.\d+)?)\s?V(?:DC)?(?![a-z\d])|(?<![\d.])(\d{1,2})V(\d)(?!\d)|(?<=[a-z\d])-(\d{1,2}\.\d)(?![\d.])")
 
 
@@ -914,8 +914,59 @@ def _fixed_volts(number):
         return dict(enumerate(map(float, volts), first)).get(int(jedec[2]))
     if whole:
         return float(whole[1])
-    said = {a or b.replace("V", ".") for a, b in _SAYS_VOLTS.findall(number)}
+    said = {a or b.replace("V", ".") for a, b in _SAYS_VOLTS.findall("" if number.startswith("R-78") else number)}       # (R-78HB24-0.3: amperes)
     return float(said.pop()) if len(said) == 1 and len(re.findall(r"\d\.\d", number)) <= 1 and not re.search(r"ESD|TVS", number) else None
+
+
+_A_VOLT = r"(?<![A-Za-z\d.])(\d{1,2}(?:\.\d+)?) ?V(?:DC)?(?:(\d{1,2})(?![\d.]))?(?![a-z\d])"
+_TO = r" ?(?:to|-+>?|\u2192|=+>|\.\.+|~|\u2013) ?"
+_A_RANGE = re.compile(rf"(?i)(?<![\w.])(\d+(?:\.\d+)?) ?V?(?:DC)?{_TO}(?:max(?:imum)? )?(\d+(?:\.\d+)?) ?V(?:DC)?(\d)?(?![a-z\d])")
+_PUTS_OUT = re.compile(rf"(?i){_A_VOLT}[ ,/]{{0,2}}(?:DC )?(?:(?:positive |negative )?fixed(?! (?:LDO|input))|v?out(?:puts?)?(?![a-z]))|"
+                       rf"(?<![a-z])(?:fixed|v_?o(?:ut)?|outputs?|out)(?:[ :=,]+(?:output|voltage|volts?|vo(?:ut)?|positive|negative|of|is|at|fixed))*[ :=,-]*{_A_VOLT}")
+_REGULATOR = re.compile(rf"(?i)(?:(?<!A )(?<!A, )(?<!A,)|(?<=\bA )){_A_VOLT}(?:[ ,]+\d+(?:\.\d+)? ?m?A)?[ ,]+(?:(?:fixed|linear|positive|negative|voltage|low[- ]?drop(?:out)?|buck|boost|step-?(?:down|up)) )*(?:regulators?|reg|ldo|converters?|buck|supply|(?:(?:shunt|series|precision|micropower|voltage) )*(?:references?|v?ref))(?![a-z])|"
+                        rf"(?<![a-z])(?:regulator|reg|ldo|reference|v?ref)[ :,-]+{_A_VOLT}|^\W*{_A_VOLT}\W*$")
+_FED = re.compile(r"(?i)\b(?:from|(?:powered|supplied|fed|driven|runs?|running|works?|operates?)(?: (?:only|directly|by|from|off|with|at|on))+|v?_?in(?:put)?(?: voltage)?|max(?:imum)?|up to)(?: (?:only|directly|a|an|the|its|max|of|voltage))*[ :=]*"
+                  r"(?:\d+(?:\.\d+)? ?V? ?(?:to|-|\u2013|~|\.\.+) ?)?\d+(?:\.\d+)? ?V(?:DC)?(?![a-z\d])")
+
+
+def _volts(found):
+    return {float(f"{a}.{b}") if b else float(a) for g in found for a, b in zip(g[::2], g[1::2]) if a}
+
+
+def _not_put_out(text):
+    """A text on a regulator or a voltage reference without its ranges, what it is fed with, the most it takes and, for a regulator, its reference."""
+    if re.search(r"(?i)(?<![a-z])ref(?:erences?)?(?![a-z])", text) and not re.search(r"(?i)regul|LDO|drop|buck|boost|converter", text):
+        text = re.sub(r"(?i)(?<![a-z])ref(?:erences?)?(?![a-z])", "output", text)
+    return _FED.sub(" ", _NO_OUTPUT.sub(" ", _A_RANGE.sub(" ", text)))
+
+
+def fixed_output(number, text=""):
+    """The voltages a regulator of a fixed output or a voltage reference gives, by its number or by the text that knows it (KiCad's): 3.3 for AMS1117-3.3,
+    for 'Fixed Output 3.3V' and for a TPS73633DBV, 'Low Drop 3.3V Regulator'; an empty set when it is adjustable or neither says."""
+    number, text = re.sub(r"\s", "", str(number).upper()), re.sub(r"(?<=\d),(?=\d)", ".", str(text or ""))
+    own = None if _ZENER.match(number) or _JEDEC.match(number) else _fixed_volts(number)
+    if own or not re.search(r"(?i)regul|LDO|low[- ]drop|DC[-/ ]?(?:to )?DC|buck|boost|step[- ]?(?:up|down)|converter|voltage reference|shunt ref", text) or re.search(r"(?i)\badj|variable|programmable", text):
+        return {own} - {None}
+    plain = _not_put_out(text)
+    named = _volts(re.findall(rf"(?i){_A_VOLT}", plain))
+    if len(named) == 1 and re.search(r"(?i)voltage reference|shunt ref", text):
+        return named
+    if fixed := re.search(r"(?i)fixed|\d ?V(?:DC)? output", plain) and _volts(_PUTS_OUT.findall(plain)):
+        return fixed
+    code = lambda v: rf"{v:.1f}|{v:g}V|{int(v)}V{round(v * 10) % 10}|{round(v * 10):02d}(?:0\d?)?" + (rf"|(?<!\d){int(v):02d}|-{int(v)}(?!\d)" if v == int(v) else "")
+    return {v for v in named if re.search(rf"(?<=[A-Z\d-])(?:{code(v)})(?!\d)", number)}
+
+
+def other_output(text, own):
+    """The voltage a text gives a regulator to put out when it is none of its `own`: 9 for '9V output', 'Vout = 9V', '12V to 9V' or '9V regulator'
+    beside one of 3.3 V, 5 for 'LDO 5V 1A'; None when it names the right one too, or only what the part is fed with or the most it takes (the
+    second of two ratings: '1A 15V LDO')."""
+    text = re.sub(r"(?<=\d),(?=\d)", ".", text)
+    down = {float(b) if not c else float(f"{b}.{c}") for a, b, c in _A_RANGE.findall(text) if float(a) > float(b)}
+    rest = _not_put_out(text)
+    out, all_ = down | _volts(_PUTS_OUT.findall(rest)), {float(a or c or f"{b}.{d}") for a, b, d, c in _VOLTS_NAMED.findall(rest)}
+    said = out or {v for v in all_ if v <= 5} | _volts(_REGULATOR.findall(rest))
+    return min(said) if own and said and not any(abs(v - o) <= 0.05 * o for v in (down or said | all_) for o in own) else None
 
 
 # one diode or two in the package: BAT54 beside BAT54A / C / S, BAS40 beside BAS40-04 / -05 / -06; one transistor or two: 2N7002 beside
@@ -1045,10 +1096,11 @@ def words_clash(line):
         elif fixed and zener and not cell:
             volts = [float(f"{a or c}.{b or d}" if b or d else a or c) for a, b, c, d in _ZENER_SAID.findall(re.sub(r"(?<=\d),(?=\d)", ".", text))]
             is_ = volts and not any(0.945 * fixed <= v <= 1.065 * fixed for v in volts) and f"{fixed:g}V"           # ('19.1V Zener', the most a C18 has)
-        elif fixed:                                   # ('12V to 3.3V' names the number's own too; '5.0' under Value is volts)
-            volts = [float(a or c or f"{b}.{d}") for a, b, d, c in _VOLTS_NAMED.findall(text if cell else _NO_OUTPUT.sub(" ", re.sub(r"(?<=\d),(?=\d)", ".", text)))]
-            volts = [v for v in volts if cell or v <= 5]           # (above that a description gives the most it takes: '1A 15V LDO')
-            volts += [float(text.replace(",", "."))] if cell and re.fullmatch(r"\d{1,2}[.,]\d{1,2}", text) else []
+        elif fixed and not cell:
+            is_ = other_output(text, {fixed}) is not None and f"{fixed:g}V"
+        elif fixed:                                   # ('5.0' under Value is volts)
+            volts = [float(a or c or f"{b}.{d}") for a, b, d, c in _VOLTS_NAMED.findall(text)]
+            volts += [float(text.replace(",", "."))] if re.fullmatch(r"\d{1,2}[.,]\d{1,2}", text) else []
             is_ = volts and not any(abs(v - fixed) <= 0.05 * fixed for v in volts) and f"{fixed:g}V"
         if is_:
             return f"{named} but the part number {mpn} is {is_} by its series code: one of the two is wrong; fix the BOM line"
@@ -1089,8 +1141,8 @@ _DK_SHORT = re.compile(r"(?i)(?:P|RHM|311-|541-)(\d+(?:\.\d+)?)([KM]?)[A-Z]{1,3}
 def _another_ordered(line, head, cell, mouser=False):
     """The distributor's order code in a cell that holds another part's number than the line's own ('MMSS8550-H-TPMSCT-ND', a PNP,
     beside an SS8050; '863-BSS84LT1G' beside a BSS138), or ''. What stands before DigiKey's ending can be DigiKey's own (X1018-ND,
-    F4201-ND), so only a number _two_types knows to be another counts; behind Mouser's digits stands the maker's, and beside a
-    number read from the Value (mpn_from) it is the better witness: there any other one does."""
+    F4201-ND), so only a number _two_types or KiCad (_two_names) knows to be another counts; behind Mouser's digits stands the maker's,
+    and beside a number read from the Value (mpn_from) it is the better witness: there any other one does."""
     from . import bom_triage as T
     mpn, head = str(line.get("mpn") or "").strip(), T._hnorm(T._camel_header(head))
     for tok in re.split(r"[\s,;]+", T._WEB_WORD.sub(" ", cell)) if mpn else ():
@@ -1098,9 +1150,19 @@ def _another_ordered(line, head, cell, mouser=False):
         core = re.sub(r"(?i)(?:CT|TR|DKR|-\d)?-ND$", "", re.sub(r"^\d{2,4}-(?=[A-Za-z\d]{4})", "", tok))
         if seller and T.value_number(core)[0] and _apart(core, mpn):
             how = _two_types(core, mpn)
-            if how == "two" or not how and seller == "Mouser" and line.get("mpn_from"):
+            if how == "two" or not how and (seller == "Mouser" and line.get("mpn_from") or _two_names(core, mpn)):
                 return tok
     return ""
+
+
+def _two_names(a, b):
+    """True for the numbers of two parts KiCad's library has both, with other digits behind their first letters: BAT54W / 1N4148W (not
+    NE555 / LM555, one type of two makers). Of 1,617 order codes with a maker's number on 1,250 real lists it holds none that is right."""
+    from .librarian import _kicad_kind
+    a, b = (re.sub(r"^\d{2,3}-(?=[A-Z])", "", str(t).upper()) for t in (a, b))
+    x, y = (re.match(r"\d?[A-Z]+(\d+)", re.sub(r"\W", "", t)) for t in (a, b))
+    names, own = _kicad_kind(a)[0], _kicad_kind(b)[0]
+    return bool(x and y and x[1] != y[1] and names and own and not names & own)
 
 
 def order_code_clash(line, own=""):

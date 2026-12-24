@@ -215,7 +215,8 @@ _TELLING = _rows(
 # what stands on a line and says nothing of which part it is: a link, a package that ends in A, "100@10mA,1V" (measured at), "3.8V to 32V
 # input", and the title of a column that holds another voltage or current than the part's own
 _LITTLE = re.compile(r"(?i)https?://\S+|\bwww\.\S+|\bSC-?\d+A?\b|\S*\s?@\s?\(?[\d.]+ ?[a-zµμ%Ω℃°]+\)?(?:, ?[\d.]+ ?[a-zµμ]+)*"
-                     r"|(?:[\d.]+ ?V? ?(?:-|~|to) ?)?[\d.]+ ?V(?: [a-z]+){0,3} ?in(?:put)?\b")
+                     r"|(?:[\d.]+ ?V? ?(?:-|~|to) ?)?[\d.]+ ?V(?: [a-z]+){0,3} ?in(?:put)?\b"
+                     r"|\b(?:from|(?:powered|supplied|fed|driven|runs?|running|works?|operates?)(?: (?:only|directly|by|from|off|with|at|on))+)(?: (?:only|directly|a|an|the))* ?[\d.]+ ?V(?:DC)?(?![a-z\d])(?! ?to\b)")
 _OTHER_VALUE = re.compile(r"(?i)^[^:]*\b(?:supply|input|max|min|gate|vgs|drive|threshold|forward|isolation|ripple|test|stock|price)\b[^:]*: ")
 
 

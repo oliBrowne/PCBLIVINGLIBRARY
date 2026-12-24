@@ -2234,6 +2234,60 @@ def side_looking_clash(st, item, ln, row):
     return None
 
 
+_SURFACE = re.compile(r"(?i)(?<![\w-])(?:surface[- ]?mount(?:ed|ing|able)?|smd|smt)(?![\w-])|贴片|贴装")
+_HOLES = re.compile(r"(?i)(?<![\w-])(?:through[- ]?holes?|thru[- ]?holes?|tht|pth)(?![\w-])|插件|直插|通孔")
+_LEADS = re.compile(r"(?i)(?<![\w.,/+-])(\d{1,3})(?:[- ]?(?:pins?|leads?)(?![\w-])(?! ?(?:gpio|i/?os?\b|ports?|expander|headers?|conn\w*|sockets?|cables?|fans?|plugs?|jacks?|buttons?|display|lcd|interface|bus|out))|脚)")
+
+# a chip's package by its number of leads: 'SOT-23-5', 'SOIC-8', '16-TSSOP'
+_PACKED = re.compile(r"(?i)(?<![a-z\d])(?:(?:(?:T?SOT|SC)-?\d{2,3}-|(?:SOIC|SO|H?[TQMV]?S?SOP|[A-Z]{0,2}(?:QFN|DFN|QFP|SON|BGA|LGA)|P?DIP)-?)(\d{1,3})|(\d{1,3})-(?:SOIC|SO|H?[TQMV]?S?SOP|[A-Z]{0,2}(?:QFN|DFN|QFP|SON|BGA|LGA)|P?DIP))(?![a-z\d])")
+
+
+def land_leads(text):
+    """{"leads": [the numbers of leads a land may be said to have], "holes": "all", "none" or "some"} of a .kicad_mod text: its numbered pads,
+    without a big middle one or with a tab that carries another's number, the highest number where one is left out, every pad of a switch.
+    A surface pad's vias are no holes, a shield's or a peg's plated ones are ("some")."""
+    by, copper = {}, [p for p in sexpr.pads(sexpr.parse(text)) if p["type"] != "np_thru_hole" and any("Cu" in str(lay) for lay in p["layers"])]
+    for p in copper:
+        by.setdefault(str(p["number"]).strip(), []).append(p)
+    grid = len({n[0] for n in by if re.fullmatch(r"[A-Z]\d{1,2}", n)}) > 5                    # (G1 is a ball there, no peg)
+    pins = {n: ps for n, ps in by.items() if n and (grid or not _MECH_PAD.fullmatch(n))}
+    if not pins:
+        return {}
+    drilled = {n for n, ps in by.items() if all(p["type"] == "thru_hole" for p in ps)}
+    sizes = sorted(max(p["w"] * p["h"] for p in ps) for ps in pins.values())
+    n = len(pins)
+    leads = {n, sum(len(ps) for ps in pins.values()), *([n - 1] if sizes[-1] > 2 * sizes[len(sizes) // 2 - 1 if n % 2 == 0 else len(sizes) // 2] or n % 2 and n > 3 else []),
+             *([n + 1] if any(len(ps) > 1 for ps in pins.values()) else []), *([max(map(int, pins))] if all(p.isdigit() for p in pins) else [])}
+    return {"leads": sorted(leads - {0}), "holes": "all" if set(pins) <= drilled else "some" if drilled else "none"}
+
+
+def leads_clash(st, ln, before=()):
+    """'footprint: ...' when the BOM line's words or a column of its own ('Pins: 14', 'Mounting Type: Through Hole') give the part another number of
+    leads than the land built has, or holes where every pad is a surface one (or the other way round). Of 16,758 lines of 589 real lists 67 name
+    a number and 940 how it is mounted: none that was released is another. A connector's contacts are _positions_clash's, a crystal's _crystal_clash's.
+    before: what the other checks said of this line, one of which may have named the other part already."""
+    from . import param_columns as PC
+    from .bom_triage import line_cells
+    from .part_kinds import before_use
+    fp = st.get("footprint") or {}
+    built, lib = _named_land(fp) or "the datasheet's", _named_lib(fp)
+    texts = [(t, before_use(t)) for t in (str(ln.get("description") or ""), str(ln.get("value") or ""))]
+    texts += [(f"{head.strip()}: {cell.strip()}", PC.says(head, cell) or (cell if PC.only_mounting(cell) else "")) for role, head, cell in line_cells(ln) if role in ("said", "admin")]
+    for shown, said in texts:
+        smd, tht = bool(_SURFACE.search(said)), bool(_HOLES.search(said))
+        if smd != tht and fp.get("holes") == ("all" if smd else "none"):
+            return (f"footprint: the land built is {built} ({'through hole' if smd else 'surface mount'}) but the BOM line says "
+                    f"{'surface mount' if smd else 'through hole'} ({shown[:60]!r}): check which part the line is")
+        many = {int(n) for n in _LEADS.findall(said)} - {0, 1}
+        if not many and fp.get("leads") == [2] and not any(str(c or "").startswith("part kind: ") for c in before):                      # (beside a resistor or a capacitor; package_clash compares the lands of chips)
+            many = {int(a or b) for a, b in _PACKED.findall(said)} - {0, 1, 2}
+        own = {*(fp.get("leads") or ()), *map(int, re.findall(r"-(\d{1,3})(?=[-_]|$)", built))}         # (a PowerPAK_SO-8 has 5 numbers)
+        if many and fp.get("leads") and not many & own and not re.match("Connector|TerminalBlock|Crystal|Oscillator", lib):
+            return (f"footprint: the land built is {built} ({fp['leads'][0] if len(fp['leads']) == 1 else ' or '.join(map(str, fp['leads']))} pins) but the BOM line says "
+                    f"{min(many)} pins ({shown[:60]!r}): check which part the line is")
+    return None
+
+
 def _clashes(st, item, ln, row, kind, remarks=True):
     """Every source-clash note for a built part; a check that fails on an odd line holds the part (never stops the
     run). remarks: the line's other cells are read too (remark_clash asks these same checks what one says)."""
@@ -2245,7 +2299,7 @@ def _clashes(st, item, ln, row, kind, remarks=True):
                           ("part figures", figure_clash, (st, ln)), ("part name", other_part_clash, (st, ln)),
                           ("designator", designator_clash, (st, ln)), ("schematic symbol", drawn_clash, (st, ln)),
                           *([("remark", remark_clash, (st, item, ln, row, kind))] if remarks else []),
-                          ("land size", land_text_clash, (st, item, ln)),
+                          ("land size", land_text_clash, (st, item, ln)), ("leads", leads_clash, (st, ln, out)),
                           ("mounting", side_looking_clash, (st, item, ln, row)),
                           ("value", value_clash, (item, ln, row)), ("rating", rating_clash, (item, ln, row, st)),
                           ("maker", maker_clash, (ln, row)), ("ordering letters", order_code_clash, (st, ln, row)),
@@ -2254,6 +2308,8 @@ def _clashes(st, item, ln, row, kind, remarks=True):
             out.append(f(*args))
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             out.append(f"check: the {name} check could not read this line ({type(e).__name__}): check the part by hand")
+    if any(" V out but the text of KiCad symbol " in str(c) for c in out):          # (said once: 'says 5V but the text ... says nothing of it')
+        out = [c for c in out if not re.match(r"part kind: the BOM line says [\d.,]+ ?V\w* but the text of KiCad symbol .* says nothing of it", str(c))]
     return out
 
 
@@ -3022,21 +3078,32 @@ def symbol_clash(st, row, ln=None):
     return None
 
 
+def _own_values(ln):
+    """The ohms, farads or henries of a line's part, by its number and its Value cell."""
+    from .altium_export import description_values
+    from .mpn_decode import decode
+    got = (decode(_number_of(ln)) or {}).get("value")
+    cell = [v for cat in ("Resistors", "Capacitors", "Inductors") for c, v in description_values(str(ln.get("value") or ""), cat, loose=True) if c == cat]
+    return {float(v) for v in (*cell, *([f"{got:.6g}"] if isinstance(got, float) else []))}
+
+
 def called_clash(st, ln, before=()):
     """'part kind: ...' when a cell of the line is nothing but the name of another kind of part than the general symbol drawn shows ('varistor'
     beside a resistor: part_kinds.not_a). before: what the other checks said of this line, one of which may have named the two already."""
-    from . import part_kinds as PK
+    from . import other_part, part_kinds as PK
     from .altium_export import description_values
-    src = str((st.get("symbol") or {}).get("source") or "").split(":")
-    if src[:-1] not in (["standard"], ["kicad", "Device"], ["kicad", "Connector_Generic"]) or any(str(c or "").startswith("part kind: ") for c in before):
+    source = str((st.get("symbol") or {}).get("source") or "")
+    src = source.split(":")
+    if not re.match(r"standard:|kicad:(?:Device|Switch|Connector\w*):", source) or any(str(c or "").startswith("part kind: ") for c in before):
         return None
+    own = _own_values(ln)
     henry = lambda t: any(c == "Inductors" for c, _ in description_values(t, "Inductors")) and not description_values(t, "Resistors")
     for said in PK.what_cells(ln):
         where = "BOM description" if said == str(ln.get("description") or "") else "BOM line's"
         if src[-1] == "FerriteBead" and henry(said):                                   # (a bead is bought by its ohms at 100 MHz)
             return f"part kind: the symbol drawn is a ferrite bead's but the {where} {said[:60]!r} is an inductance: check which part the BOM line is"
-        if other := PK.not_a(src[-1], said):
-            return (f"part kind: the symbol drawn is {PK.shows(src[-1]) or 'a connector'}'s but the {where} {said[:60]!r} names "
+        if other := PK.not_a(src[-1], said) or _number_of(ln) and other_part.of_another(source, said, own):
+            return (f"part kind: the symbol drawn is {'a switch' if src[1] == 'Switch' else PK.shows(src[-1]) or 'a connector'}'s but the {where} {said[:60]!r} names "
                     f"{_an(other)} {other}: check which part the BOM line is")
     return None
 
@@ -3045,7 +3112,7 @@ _LED_COLOUR = re.compile(r"(?i)(?<![A-Za-z])(?<!rohs )(?<!rohs/)(?<!free )(red|g
                          r"(?! (?:compound|product|partner|package))")
 # the voltages a text gives ('3V3', '5.1V', '5VWM')
 _VOLT = re.compile(r"(?<![A-Za-z0-9.,])(\d+(?:[.,]\d+)?) ?[Vv](?:(\d{1,2})(?!\d))?")
-_OUT_VOLT = re.compile(rf"(?i)\bREG(?:ULATOR)? (?:[A-Z]+ ){{0,3}}(?P<a>{_VOLT.pattern})|(?P<b>{_VOLT.pattern})[ ,]{{0,2}}(?:fixed|out(?:put)?)\b|"
+_OUT_VOLT = re.compile(rf"(?i)\bREG(?:ULATOR)? (?:[A-Z]+ ){{0,3}}(?P<a>{_VOLT.pattern})|(?P<b>{_VOLT.pattern})[ ,]{{0,2}}(?:fixed(?! LDO)|out(?:put)?)\b|"
                        rf"\b(?:fixed|output)(?: (?:output|voltage|positive|negative|of))*,? (?P<c>{_VOLT.pattern})")
 
 
@@ -3153,7 +3220,7 @@ def words_clash(st, item, ln, row):
     2026-12-22). What the part is: the part search's text, the text of the line's own LCSC number, the KiCad symbol of
     this very number. A cell or a text that names both of a pair settles nothing (part_kinds.apart). The name of the symbol the
     line was drawn with is read as well: Q_NPN_BEC beside a 2N7002, D_Zener beside a 1N4148W."""
-    from . import part_kinds as PK
+    from . import mpn_decode as MD, part_kinds as PK
     value, cells = str(ln.get("value") or "").strip(), PK.what_cells(ln)
     alone = re.sub(r"[_+/;±]|,(?!\d)", " ", _BY_VOLT.sub(" ", value)).strip()      # ('5,1V': a decimal comma)
     asked = _volts_of(alone) if re.fullmatch(rf"{_VOLT.pattern}(?: ?DC)?", alone) else set()
@@ -3178,8 +3245,13 @@ def words_clash(st, item, ln, row):
             own, listed = _numbers_of(unit, value) if _ONE_NUMBER[unit].fullmatch(value) else [], _numbers_of(unit, text)
             if own and listed and not any(abs(own[0] - v) <= 0.01 * max(own[0], v) for v in listed):
                 return f"part kind: the BOM's value is {value} but the {where} {text[:60]!r} names another: check the part number"
+        own = MD.fixed_output(_number_of(ln), known)
+        for v in (MD.other_output(PK.plain(said), own) for said in cells if said != value) if not MD.fixed_output(_number_of(ln)) else ():
+            if v is not None:                                          # (a voltage the number itself says: mpn_decode.words_clash)
+                return (f"part kind: the BOM line says {v:g} V out but the {where} {text[:60]!r} says {', '.join(f'{o:g} V' for o in sorted(own))}: "
+                        "check the part number")
         if asked:
-            volts, (under, over) = _own_volts(text), (0, 0.03)
+            volts, (under, over) = own or _own_volts(text), (0, 0.03)
             if re.search(r"(?i)\bTVS\b|suppress|transil", text):       # a TVS by its breakdown voltage, or by the rail it is on
                 under, over = 0.1, 0.3
             if volts and not any(abs(v - w) <= 0.03 * w for v in asked for w in volts) \
@@ -3383,8 +3455,9 @@ def _drawn_names(ln):
 def remark_clash(st, item, ln, row, kind):
     """The clash of a cell beside the description that says which part this is: one that tells to use another ('use BSS84', part_kinds.asks_for)
     or holds nothing but another part's number, a kind, a voltage or a package ('BAT54C', 'P-channel', '5V version', 'TSSOP': part_kinds.statement),
-    which is read as if it were the description. What a longer remark says is as often of the circuit, an alternative or another board."""
-    from . import mpn_decode as MD, part_kinds as PK, stdparts as SP
+    which is read as if it were the description. So is a column of one figure ('Output Voltage: 5V', param_columns.says). What a longer remark
+    says is as often of the circuit, an alternative or another board."""
+    from . import mpn_decode as MD, param_columns as PC, part_kinds as PK, stdparts as SP
     from .bom_triage import _ALTERNATE_HEADER, _camel_header, _fold, line_cells
     mpn, silent = _number_of(ln), None
 
@@ -3393,8 +3466,17 @@ def remark_clash(st, item, ln, row, kind):
         own = [f"BOM line {ln.get('designator') or '?'}: {c}" for c in (MD.words_clash(x), MD.wiring_clash(x)) if c]
         return [c for c in (*_clashes(st, _as_line(item, x), x, row, kind, False), chip_size_clash(st, _as_line(item, x), x, row)) if c] + own
 
+    def heard(text):
+        nonlocal silent
+        silent = asked("") if silent is None else silent
+        return next((c for c in asked(text) if c not in silent), None)
+
     for role, head, cell in line_cells(ln) if mpn else ():
         title = _fold(_camel_header(head))
+        figure, shown = PC.says(head, cell) if role in ("said", "admin") else "", repr(f"{head.strip()}: {cell.strip()}"[:60])
+        if figure and (c := heard(figure)):                                    # ('Output Voltage: 5V')
+            c = c.replace(repr(figure), shown)
+            return re.sub(r"\b(BOM(?: line's)?|the) description", r"\1 column", c if shown in c else re.sub(r"(the BOM line says .+?) but ", lambda m: f"{m[1]} ({shown}) but ", c, count=1), count=1)
         if role not in ("said", "admin", "maker") or _ALTERNATE_HEADER.search(title):
             continue
         code, says = PK.asks_for(cell), PK.statement(cell, title)
@@ -3404,11 +3486,8 @@ def remark_clash(st, item, ln, row, kind):
         if code and MD.part_relation(code, mpn) != "same" and (MD._apart(code, mpn) or MD._other_ending(code, mpn)):
             return (f"part number: the BOM line's remark {cell.strip()[:60]!r} names {code}, another part than its number {mpn}: check which of the "
                     "two the line is, then fix the BOM line")
-        if says and not says[1]:
-            silent = asked("") if silent is None else silent
-            for c in asked(says[0]):
-                if c not in silent:
-                    return re.sub(r"\b(BOM(?: line's)?|the) description", r"\1 remark", c, count=1)
+        if says and not says[1] and (c := heard(says[0])):
+            return re.sub(r"\b(BOM(?: line's)?|the) description", r"\1 remark", c, count=1)
     return None
 
 
@@ -3753,7 +3832,7 @@ class Run:
         st["footprint"] = {"source": source, "file": self.rel(pcb), "kicad_mod": self.rel(kmod), "notes": notes, "by": st["name"],
                            **({"attr": attr[1]} if attr else {}),
                            "name": name, "hash": h, "hash_v": FS.HASH_V, "height": fp.get("height_mm") or None, **renamed,
-                           "pads": sum(1 for p in fp["pads"] if p.get("designator")),
+                           "pads": sum(1 for p in fp["pads"] if p.get("designator")), **land_leads(text),
                            **({"mount_pads": explicit_mount_pads(spec)} if explicit_mount_pads(spec) else {}),
                            **({"model": {"source": f"easyeda:{model['ref']['uuid']}", "url": model["ref"]["url"],
                                          "title": model["ref"]["title"], "credit": EC.CREDIT}} if model else {})}
