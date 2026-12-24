@@ -1078,6 +1078,8 @@ a minor release may change command-line options and file formats.
 - Parts whose reads were right are now built: round cut-outs in two-pad lands, holes printed at each pad, 3 and 5 mm LEDs,
   plain diodes with a named case, USB Micro-B shell pad 6, lettered audio jack pads. A body side with a tolerance grows once,
   not twice.
+- Two pads that a datasheet read gives with their round cut-out (Würth WE-TPC coils) now agree with a second read, which can
+  only give the rectangles round them, when the datasheet's own drawing shows that cut and prints its radius.
 - A bar over one function of a pin's name (DS3231's INT/SQW) is read when the datasheet prints it with a font of its own.
 - KiCad's active-low bars always stay; a symbol that differs from the datasheet only by such a bar is confirmed
   only when the sheet's own words call that pin active low.

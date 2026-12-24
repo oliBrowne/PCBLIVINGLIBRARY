@@ -6838,9 +6838,8 @@ class Run:
     def maker_cut(self, st, res, job, text):
         """The two pads just built, with the round cut-out the datasheet draws in them (cut_land); else as they are."""
         from . import cut_land as CU
-        pages = sorted({*cited_pages(res), *(p for p in res["sidecar"].get("land_pages") or () if isinstance(p, int))})[:8]
         try:
-            got = CU.printed(job.get("data"), res["spec"], pages)
+            got = CU.printed(job.get("data"), res["spec"], land_pages(res))
             done = got and CU.cut(text, got[0])
         except Exception as e:                        # noqa: BLE001 -- plain pads stay held by the drawing's radius
             st["tried"].append(f"cut-out pads: the check could not run ({type(e).__name__})")
@@ -9620,6 +9619,12 @@ def cited_pages(res):
     dims = ((res or {}).get("sidecar") or {}).get("dimensions") or {}
     got = [d["page"] for d in dims.values() if isinstance(d, dict) and isinstance(d.get("page"), int)]
     return sorted(set(got), key=lambda p: (-got.count(p), p))
+
+
+def land_pages(res):
+    """The pages a read took its dimensions and its land from, in their order, eight at most."""
+    side = (res or {}).get("sidecar") or {}
+    return sorted({*cited_pages(res), *(p for p in side.get("land_pages") or () if isinstance(p, int))})[:8]
 
 
 def cross_check_state(cc):

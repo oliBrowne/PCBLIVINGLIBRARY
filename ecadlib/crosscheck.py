@@ -108,7 +108,7 @@ def _val(v):
     return None
 
 
-def critical(spec):
+def critical(spec, round_cut=False):
     """The numbers a footprint stands on, from a footprint_gen spec (a read's, or a standard table entry), with the
     exposed pad the way footprint_gen.build lays it (orient_ep): the check compares what would be built."""
     from . import footprint_gen as FG
@@ -137,7 +137,7 @@ def critical(spec):
     out["sides"] = sides(spec)
     out["pads_read"] = pads_read(spec)
     out["pad_cuts"] = []
-    out["pad_layout"] = pad_layout(spec, cuts=out["pad_cuts"])
+    out["pad_layout"] = pad_layout(spec, cuts=out["pad_cuts"], round_cut=round_cut)
     out["blank_pads"] = None if out["pad_layout"] else pad_layout(spec, blank=True)    # pads the drawing gives no number
     out["land_seen"] = pad_layout(spec, blank=True)
     out["holes_built"], out["holes_seen"] = hole_layout(spec, first=True), hole_layout(spec)
@@ -574,7 +574,7 @@ def cuts_alike(first, second, turns):
     return None
 
 
-def pad_layout(spec, blank=False, cuts=None):
+def pad_layout(spec, blank=False, cuts=None, round_cut=False):
     """A pad table's pads as built (footprint_adv.table_layout: mm, KiCad frame, the view and axes applied, each pad's
     quarter-turn rotation applied to its size), centred on the pads' extent so two reads with other origins compare:
     [(number, x, y, w, h)], or None, and then no pad is checked (the part stays held, #279) for: no table, one that
@@ -582,7 +582,8 @@ def pad_layout(spec, blank=False, cuts=None):
     drill is compared), a polygon (only its extent would be), a pad turned other than by quarter turns, a pad with no
     number (which pin goes where is not said: VEML7700, hand check 2026-11-23). blank: pads with no number are kept,
     under "" (pads_by_place compares them). cuts: a list that gets the corners cut off a pad whose polygon is otherwise its
-    box ([(number, x, y, corner, cut along x, cut along y)]: _cut_box); that pad is then laid out as its box."""
+    box ([(number, x, y, corner, cut along x, cut along y)]: _cut_box); that pad is then laid out as its box.
+    round_cut: so are two pads with a round cut-out that the PDF's own lines have proved (cut_land.table_drawn)."""
     t = spec.get("pad_table") if isinstance(spec, dict) else None
     if not isinstance(t, dict) or not (_table_size(t) or 0) or _table_size(t) > MAX_TABLE_PADS:
         return None
@@ -594,7 +595,7 @@ def pad_layout(spec, blank=False, cuts=None):
     out, cut = [], []
     for p in pads:
         rot = p.get("rot") or 0
-        corners = _cut_box(p) if p.get("poly") and cuts is not None and p.get("kind") == "smd" else None
+        corners = [] if p.get("poly") and round_cut else _cut_box(p) if p.get("poly") and cuts is not None and p.get("kind") == "smd" else None
         if p.get("kind") != "smd" or p.get("poly") and corners is None or not _num(rot) or float(rot) % 90:
             return None
         if not (blank or str(p.get("num") or "").strip()) or not all(_num(p.get(k)) for k in ("x", "y", "w", "h")):
@@ -2667,7 +2668,8 @@ def run(reader, job, res, model):
             if getattr(reader, "assistant", None) is not None:   # your assistant's look at the pinout drawing is the
                 out["reads_release"] = reads_mode(reader.cfg) == "release"   # second agreeing read here (2026-12-12's
         return out                                    # rule was left out for a part that needs only its symbol)
-    first = critical(res["spec"])
+    from . import cut_land as CU, librarian as L
+    first = critical(res["spec"], round_cut=CU.table_drawn(job.get("data"), res["spec"], L.land_pages(res)))
     first["polar"] = polar_part(job, res)
     # a terminal block's positions have no function: where the pages print no numbers, any order along the row is right
     first["unmarked"] = not job.get("search_several") and bool(TERMINAL_BLOCK.search(str(job.get("search_description") or "")))
