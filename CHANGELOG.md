@@ -309,6 +309,7 @@ a minor release may change command-line options and file formats.
 - A pinout drawing that prints a dot or a triangle where pin 1's number would stand, and 2 to the last, is read, when it says
   top or bottom view and the numbers run round it that way. Names in a block diagram do not doubt the page's one drawing
   captioned for the part's five-lead package.
+- A pinout drawing that leaves the exposed pad out no longer holds a part whose pin table, on another page, has the pad.
 - Values as people write them are read: "10 kOm", "1 Meg", "5.1 kR", "100 nanofarad", "0,1uF", "10'000", and a unit that stands
   in the column's heading. So are the BOM KiCad's PCB editor writes, the lists of EAGLE and KiBoM, Markdown tables, a table
   below a page of notes, and a second table on one sheet.

@@ -2216,7 +2216,7 @@ def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False, pin_count=N
     """A text verdict `v` and what the pin table says read by its ruled lines (ecadlib.pin_grid): that reader is asked
     when the text settled nothing and has no doubt, or doubts only which number column is this part's (check's
     'columns': two columns answer, or none does on every row, MIXED), or found nothing against the read but the exposed pad's own number, its name being a lead's too ('pad':
-    'GND 4, connect the exposed pad to pin 4'): there its agreement counts when it stands on that same table's page.
+    'GND 4, connect the exposed pad to pin 4'): there its agreement counts (for a doubt about the columns or rows: when it stands on that same table's page).
     Its own doubt is one, whatever the text said. And when the text's one objection is that rows name the symbol's no-connect
     pins ('rows'), and in the agreeing ruled table these are another column's rows, the dash of this part's cell lost
     on the line (pin_grid._rows_of_others)."""
@@ -2225,7 +2225,9 @@ def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False, pin_count=N
         return v
     from . import pin_grid
     w = pin_grid.check(pdf_bytes, pins, part, package, blank, pin_count, rows=v.get("rows") or (), barred=barred)
-    if not w or w["status"] == "agreed" and only and v.get("page") not in w["pages"]:
+    # ('pad': every lead agreed on that page and it prints no number for the pad, a drawing with no word of it: the pin
+    # table on another page may give it; 'columns' and 'rows': the doubt is about that page's own table)
+    if not w or w["status"] == "agreed" and only and not v.get("pad") and v.get("page") not in w["pages"]:
         return v
     if w["status"] == "agreed" or w.get("doubt") and not only:
         return w

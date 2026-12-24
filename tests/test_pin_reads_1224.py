@@ -176,3 +176,14 @@ def test_names_with_no_numbers_do_not_void_the_drawing_captioned_for_this_packag
     assert ask(_five(caption="") + more)                                 # no caption
     assert ask(_five() + more + [W("SOT-23-5", 400.0, 60.0)])            # the unnumbered one may be this part's own outline
     assert ask(_five(caption="SC-70-5") + more)
+
+
+# ---------------------------------------------------------------- the pad on another page than the drawing
+def test_the_drawing_leaves_the_pad_out_and_the_table_on_another_page_has_it():
+    pins = [("1", "SW"), ("2", "EN"), ("3", "COMP"), ("4", "FB"), ("5", "GND"), ("6", "FREQ"), ("7", "VIN"), ("8", "BST"), ("9", "GND")]
+    v = {"status": "disagreed", "page": 1, "pad": True, "why": "page 1 prints GND=9 with other numbers", "missed": ["9"]}
+    rows = [(nm if nm != "GND" else "GND\nExposed\nPad", n, "Text about the pin") for n, nm in pins[:8]]
+    data = _pdf([(60, 700, 9, "TOP VIEW")], [(60, 714, 10, "PIN FUNCTIONS")] + _grid(("Name", "SOIC Pin #", "Description"), rows, (80, 70, 300)))
+    ask = lambda ps: PT.by_lines(data, v, ps, "XP1584EN-LF-Z", ('8-SOIC (0.154", 3.90mm Width) Exposed Pad', "8-SOICE"), True, 8)["status"]      # noqa: E731
+    assert ask(pins) == "agreed"
+    assert ask(_rename(pins, "9", "VIN")) != "agreed" and ask(_swap(pins, "1", "2")) != "agreed"
