@@ -91,3 +91,14 @@ def test_a_pad_the_table_gives_to_another_package_by_its_code():
         assert _grid_says(_mux(say), MUX, "TPS2113APWR", pw) != "agreed", say
     assert _ask(_mux("DRB package only."), MUX, "TPS2113ADRBR", ("8-SON (3x3)", "8-VDFN Exposed Pad")) != "agreed"
     assert _ask(_mux("DRB package only. Connect to GND."), MUX + [("9", "GND")], "TPS2113APWR", pw, 8) != "agreed"
+
+
+def test_a_pad_left_out_of_the_read_is_missed():
+    """The drawing's top view shows eight leads, and they agree: the pin table's row for the pad says one is missing."""
+    pins = [("1", "SW"), ("2", "EN"), ("3", "COMP"), ("4", "FB"), ("5", "GND"), ("6", "FREQ"), ("7", "VIN"), ("8", "BST")]
+    rows = lambda pad: [(nm + ("\nExposed\nPad" if pad and nm == "GND" else ""), n, "Text about the pin") for n, nm in pins]      # noqa: E731
+    page = lambda pad: _pdf([(60, 714, 10, "PIN FUNCTIONS")] + _grid(("Name", "SOIC Pin #", "Description"), rows(pad), (80, 70, 300)))      # noqa: E731
+    v = {"status": "agreed", "page": 1, "where": "pin drawing"}
+    ask = lambda data, ps=pins, v=v: PS._pad_left_out(data, v, ps, 8, "XP1584EN-LF-Z", ("8-SOIC Exposed Pad", "8-SOICE"))      # noqa: E731
+    assert ask(page(True)) and not ask(page(False))
+    assert not ask(page(True), pins + [("9", "GND")])

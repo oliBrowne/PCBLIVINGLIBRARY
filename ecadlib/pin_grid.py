@@ -1027,9 +1027,9 @@ def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None, p
                 pads = [r for r in pads if not _others_pad(r, k)]        # one, its number under another: that package's row
             tab = lambda r: re.match(r"(?i)\W*(?:mb|mounting|tab)\b", r["nums"][k]) and PT.norm_name(_pad_words(r)[1]) in called
             if not pad and not all(tab(r) for r in pads):                # (a D2PAK's tab is its pin 2: 'mb D' beside '2 D')
-                return {"status": "other", "why": "it prints an exposed pad, and the symbol has no pin for it"}
+                return {"status": "other", "pad": True, "why": "it prints an exposed pad, and the symbol has no pin for it"}
             if not pad and not pads and not (_heads(t, k) & families & _NO_PAD) and pad_nets([r["say"] for r in t["rows"]], pins):
-                return {"status": "other", "why": "one of its rows ties an exposed pad to a pin, and the symbol has no pin for the pad"}
+                return {"status": "other", "pad": True, "why": "one of its rows ties an exposed pad to a pin, and the symbol has no pin for the pad"}
             return _against(t, k, got, pads, by, pad, pins, part, drawn, nets, blank, captioned, barred)
     return {"status": "other", "why": why}
 
@@ -1197,7 +1197,7 @@ def check(pdf_bytes, pins, part=None, package=(), blank=True, pin_count=None, ro
         return {"status": "unchecked", "doubt": True, "page": t["page"], "why": f"page {t['page']}'s ruled pin table: {got['why']}"}
     if not agreed:
         return {"status": "unchecked", "page": other[0]["page"], "why": f"page {other[0]['page']}'s ruled pin table: "
-                f"{other[1]['why']}"} if other else None
+                f"{other[1]['why']}", **({"left_out": True} if other[1].get("pad") else {})} if other else None
     t, got = agreed
     if rows and not _rows_of_others(t, got["column"], rows):
         return None
