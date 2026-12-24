@@ -44,6 +44,10 @@ revision ready while the change waits.
 A symbol or footprint picked (`ecadlib resolve`) while a corrected line's change waits goes onto the part that change
 built, not onto the released one.
 
+A symbol you pick for a released part can wait with a question about its footprint (it is drawn for another package). The
+footprint you pick next, the one the part has or another, is the answer: the two are released together. While a pick waits,
+the released part stays as it is, also when a later run builds the part again; a pick you rejected is not built again.
+
 ## What counts as a change
 
 Each part gets a fingerprint read from its files (`ecadlib part fingerprint FILE...`). It is the same for KiCad and

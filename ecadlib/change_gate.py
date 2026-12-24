@@ -39,7 +39,7 @@ import json, os, re
 from pathlib import Path
 
 from . import change_diff as CD, fingerprint as FP, held_out, ledger as LG
-from .holds import CHANGE_HOLD
+from .holds import CHANGE_HOLD, PICK_ASKS
 from . import __version__
 from .cliutil import part_cmd, shell_word
 
@@ -388,6 +388,7 @@ class Guard:
         self.written = {}                      # library file path -> (sha, recipe / STEP shas) as this writer wrote them
         self.built, self.skipped = set(), set()   # parts this run built / left as librarian_state.json has them: said by
         #                                           the builder (BUILDERS) before it settles
+        self.picks = set()                     # parts this run built with a symbol / footprint that somebody picked (picks_kept)
         self._lock = None
         self._begun = False                    # begin() ran: what the writer found on disk was checked there
         self.whole = None                      # the whole plan, as begin() was given it
@@ -863,17 +864,18 @@ class Guard:
                     for p in self._paths(t["item"]) | self._paths_of(t["head"]):
                         held_files.setdefault(p, name)
                     grew = True
-        if (self.chosen_by or self.writer == "resolve") and self.mode == "gate":     # a person's own choice (never of another
-            # part whose BOM line changed), or an assistant's pick, which only waits: who approves it sees what is asked of it
+        if (self.chosen_by or self.writer == "resolve" or self.picks) and self.mode == "gate":     # a person's own choice (never of another
+            # part whose BOM line changed), or an assistant's pick, which only waits, or one of these built again (librarian): who approves it
+            # sees what is asked of it
             from . import release_check as RC
             picked = [t for name, t in todo.items() if t["dec"]["action"] == "hold"
-                      and (name in self.built or not self.line_change(name))]
+                      and (name in self.picks if self.picks else name in self.built or not self.line_change(name))]
             got = self._probe(picked)
             for t in picked:                   # what `part approve` answers with the change (change_cli._answer_looks)
                 name = t["item"]["name"]
                 looks = [m for m in ((got.get(name) or {}).get("release_check") or {}).get("failures") or []
                          if m.startswith("verify: ")]
-                if looks:
+                if looks and (not self.picks or self._of_the_pick(t, looks)):
                     t["asked"] = {"looks": looks, "verify": list(t["item"].get("verify") or []), "rerun_clashes":
                                   list(RC.recorded_build(name, self.base).get("rerun_clashes") or [])}
             bad = self._holds(got)
@@ -1177,9 +1179,34 @@ class Guard:
 
     def line_change(self, part):
         """The change of the released revision that a corrected BOM line made and nobody has rejected, or None."""
+        prop = self.open_change(part)
+        return prop if prop and prop.get("edited") else None
+
+    def open_change(self, part):
+        """The change of the released revision that waits and nobody has rejected, or None."""
         head, prop = self.ledger.head(part), self.ledger.proposal(part)
-        return prop if head and prop and prop.get("edited") and not prop.get("rejected") \
-            and prop.get("base") == head.get("revision") else None
+        return prop if head and prop and not prop.get("rejected") and prop.get("base") == head.get("revision") else None
+
+    def picks_kept(self, part, halves):
+        """The picked halves that a new build of this part keeps (librarian). The files on disk are the released ones, so of a pick that was
+        never released the change's own files are put there first while it waits, and nothing is kept once somebody rejected it (review
+        2026-12-24: the next build gave the released drawing the name of the symbol that had been refused)."""
+        held = self.build_held(part) if halves else ""
+        if held:
+            prop = self.open_change(part)
+            if not prop or prop.get("digest") != held:
+                return set()
+            self.ledger.restore_files({k: r for k, r in (prop.get("files") or {}).items()
+                                       if ("footprint" if k == "kicad_mod" else k) in halves}, self.base)
+        self.picks |= {part} if halves else set()
+        return halves
+
+    @staticmethod
+    def _of_the_pick(t, looks):
+        """True when these are the questions about the footprint beside a picked symbol and the released part has another symbol: they are asked
+        with the change, not of the released part (librarian.pick_waits)."""
+        return all(PICK_ASKS.match(m.removeprefix("verify: ")) for m in looks) and \
+            (t["item"].get("source") or {}).get("symbol") != (t["head"].get("source") or {}).get("symbol")
 
     def put_in_place(self, it, prop):
         """A waiting change's files and fields where the released ones are, for a pick that goes onto it (resolve):
@@ -1448,8 +1475,8 @@ class Guard:
         if prev and name not in self.built:                        # (an edit of the released files says nothing of it)
             edited = prev.get("edited") or edited
         if prev and digest in self.ledger.digests(prev) and (prev.get("edited") or "") == edited:
-            if (self.chosen_by or self.writer == "resolve") and prev.get("asked") != t.get("asked"):     # the same pick again: what is asked now
-                prev["asked"] = t.get("asked")
+            if (self.chosen_by or self.writer == "resolve" or t.get("asked")) and prev.get("asked") != t.get("asked"):
+                prev["asked"] = t.get("asked")                     # the same pick again: what is asked now
                 self.ledger.save_proposal(prev)
             if t.get("refused"):
                 self._refused(prev, t["refused"])

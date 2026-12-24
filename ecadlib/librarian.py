@@ -31,7 +31,7 @@ and the release-check result), <out>/review.{md,csv}, <out>/release_check.{md,cs
 Resumable: <out>/librarian_state.json remembers finished parts (saved as the run goes, so a stopped or killed run
 keeps them too); a re-run skips them unless --refresh (all, or the named parts) or their BOM line changed. --allow
 PART is recorded in plan.json and survives re-runs, and so does a symbol or footprint chosen with `ecadlib resolve` (held parts: see ecadlib/resolve.py)."""
-import argparse, functools, gzip, hashlib, json, math, os, re, sys, time, unicodedata, zlib
+import argparse, functools, glob, gzip, hashlib, json, math, os, re, sys, time, unicodedata, zlib
 from pathlib import Path
 
 import pandas as pd
@@ -2759,7 +2759,7 @@ def contacts_clash(st, item, row, pads):
     return _not_built(st, item, what)
 
 
-def package_unconfirmed(st, item, ln, row, kind, pdf=None, unnumbered=False):
+def package_unconfirmed(st, item, ln, row, kind, pdf=None, unnumbered=False, pair=None):
     """'package: ...' when a part with a maker part number was built on a land that only its own BOM line names, and nothing
     independent says the BOM is right. New real BOMs 2026-12-06: B130LAW-7-F (a SOD-123 part) built on the BOM's SOD-323,
     SS34FA on SMC, an 0603 land for a 1206 fuse; the BOM was wrong about its own part and no rule could know. Oliver
@@ -2771,7 +2771,8 @@ def package_unconfirmed(st, item, ln, row, kind, pdf=None, unnumbered=False):
       outline (case_fits_land) while the datasheet read's own numbers name that land, exposed pad included;
     - the part number's own size or package code when it names that land;
     - KiCad's own symbol-and-land pair (also when the BOM names the land that KiCad's symbol, or the symbol in the user's
-      own library, carries in its Footprint property), or its land named after this very part;
+      own library, carries in its Footprint property), or its land named after this very part. Not the land of a near match
+      that a person replaced (replaced_guess): that one is asked about where the BOM names no package too;
     - a bridge case the datasheet's own words name (KiCad's land for it, built from the read: stdparts.bridge_rescue checks
       the BOM names no other case and the read's body is the case's);
     - a row of the part's own datasheet lists the part number with the package built, size variant included
@@ -2807,14 +2808,14 @@ def package_unconfirmed(st, item, ln, row, kind, pdf=None, unnumbered=False):
         return _not_built(st, item, f"{form} ({said[:80]!r})", who)
     diode = kind in ("D", "LED") or built.startswith("D_")
     dk = "D" if diode else kind
+    hint, guess = str(st.get("hint_fp") or "").split(":")[-1].strip(), replaced_guess(st)
     if not read or built:
         if st.get("kicad_pair") or any("its maker's own land, no look needed" in str(t) for t in st.get("tried") or []):
             return None
         if st.get("bridge_case_read") and (SP.bridge_case_of(built) or ("",))[0] == st["bridge_case_read"]:
             return None                            # a bridge case the datasheet's own words name, its body KiCad's for
             #                                        the case (put_datasheet: stdparts.bridge_rescue): not the BOM's alone
-        hint = str(st.get("hint_fp") or "").split(":")[-1].strip()
-        if hint and hint == built and str(sym.get("source") or "").startswith(("kicad:", "local:")):
+        if hint and hint == built and not guess and str(sym.get("source") or "").startswith(("kicad:", "local:")):
             return None                            # the symbol for this part (KiCad's, or the user's own library's)
                                                    # names the same land in its Footprint property
         if src.startswith("kicad:") and (land_named_after(src[len("kicad:"):], mpn, kind, search_case(row)) or
@@ -2836,13 +2837,18 @@ def package_unconfirmed(st, item, ln, row, kind, pdf=None, unnumbered=False):
         said = _bom_package_text(dict(item, footprint={}), dict(ln, footprint=None), diode, dk)
     if read and not said:                          # words the read was told of, that no table land is named by ('BGA-209')
         said = next((f"description {t!r}" for t in [description_package(item, ln, "")] if t), "")
-    if not said:                                   # the BOM names no package: the land is not the BOM's word
+    lost = not (said or pair) and guess and hint and hint == built      # (it came with a near match that is not the part's symbol any more; pair:
+    #                                                                      asked about already, as another land than the picked symbol's)
+    if not said and not lost:                      # the BOM names no package: the land is not the BOM's word
         return None
     if pdf and said_read is not False and _datasheet_confirms(st, item, row, mpn, built, diode, dk, pdf, shape):
         return None
     what = mpn if not nameless else str(ln.get("value") or "").strip() or f"the part at {str(ln.get('designator') or '?')[:40]}"
     head = f"package: only this BOM says which package {what} has (its {said}; land built: {src}) and "
     by_hand = "compare the land with the datasheet and release the part yourself"
+    if lost:
+        return (f"package: the land built ({src}) is the one of {guess['symbol'].split(':', 1)[1]}, a near match of {what} that somebody replaced by "
+                f"another symbol, and nothing else says which package {what} has: pick its footprint too, or {by_hand}")
     if nameless:
         return head + f"the BOM line has no part number to look it up by: fill in the part number, or {by_hand}"
     listed = next((str(row.get(k)).strip()[:60] for k in ("src_package", "src_package_device", "src_description")
@@ -3627,6 +3633,46 @@ def picked_under(st):
     return str(rec.get("chosen_under") or "") if rec.get("chosen") and rec.get("chosen_by") != "assistant" else ""
 
 
+def picked_land(chain):
+    """The land its library names for a symbol somebody picked, '' for one of two pins or fewer: no package has those in another order."""
+    from .resolve import symbol_pins
+    pins, props = symbol_pins(chain)
+    return str(props.get("Footprint") or "").strip() if len(pins) > 2 else ""
+
+
+def hint_by(st):
+    """Whose Footprint property st["hint_fp"] is, also where somebody picked another symbol to be drawn: {"symbol": the one found by the part's number,
+    "doubt": how its name was matched, when that needs a look}. {}: none was found."""
+    if st.get("hint_by") or not st.get("hint_fp"):
+        return st.get("hint_by") or {}
+    said = next((m for t in st.get("tried") or [] if (m := re.fullmatch(r"kicad: symbol (\S+) \((.*)\)", str(t)))), None)     # (a record of 0.4.1)
+    return {"symbol": f"kicad:{said[1]}", **({"doubt": said[2]} if "check" in said[2] else {})} if said else {}
+
+
+def hint_symbol(st):
+    """The symbol found by the part's number (hint_by), or the one it has."""
+    return str(hint_by(st).get("symbol") or (st.get("symbol") or {}).get("source") or "")
+
+
+def pick_waits(it, st, prop):
+    """A symbol somebody picked waits as a change (prop) while the released part has another one: what is asked of its footprint with that change
+    (change_gate: `asked`) is not asked of the released part too. Off the plan item and the build record, as after the pick itself
+    (resolve.choose). -> True when there was such a question."""
+    from .change_gate import asked_of
+    asked = {q for q in asked_of(prop or {}) if HL.PICK_ASKS.match(q)} if (it.get("change") or {}).get("state") == "held" else set()
+    mine = [e for e in (it, st) if asked & set(map(str, e.get("verify") or []))]
+    for e in mine:
+        e["verify"] = [v for v in e["verify"] if str(v) not in asked]
+    return bool(mine)
+
+
+def replaced_guess(st):
+    """hint_by(st) when that symbol was only a near match of the part's number and somebody picked another one in its place, else None: its land has
+    nobody's word any more (review 2026-12-24: the SOIC-8 of the symbol that was replaced went out under the MSOP-8 variant's)."""
+    by, sym = hint_by(st), st.get("symbol") or {}
+    return by if by.get("doubt") and sym.get("chosen") and sym.get("source") != by["symbol"] else None
+
+
 def package_asked_once(st, clashes):
     """A datasheet read that a second source confirmed in everything but the package (the BOM, the part search or the part
     number names another one: crosscheck.package_doubt) waits for that one question. When the line checks ask it in
@@ -3913,9 +3959,40 @@ class Run:
         self.put_sym(st, sym, source, notes,
                      kicad_types=kicad_chain_types(chain) if source.startswith(("kicad:", "local:")) else None)
 
+    def put_picked_sym(self, st, item, chain, source, pin_map=None):
+        """A symbol somebody picked (`ecadlib resolve`), as its library draws it: written at the pick, and once more when a person asks for the
+        part to be built again (picked_sym_again)."""
+        shared, notes, own = st["kind"] in SHARED_KINDS, [], source.startswith(("kicad:", "local:"))
+        sym = K.convert_symbol(chain, item["symbol"]["ref"], None if shared else item["footprint"]["ref"],
+                               kicad_params(_par(item).get("Manufacturer Part Number", ""), shared, source.startswith("kicad:")), pin_map, notes)
+        if pin_map:
+            notes.append("pin map " + ", ".join(f"{a}->{b}" for a, b in pin_map.items()))
+        self.put_sym(st, sym, source, notes,      # a KiCad symbol's power_out / no_connect, for the KiCad export's read-back
+                     kicad_types=kicad_chain_types(chain, pin_map) if own else None)
+        st["symbol"].update(chosen=True, **({"own_land": picked_land(chain)} if own else {}), **({"pin_map": dict(pin_map)} if pin_map else {}))
+
+    def picked_sym_again(self, st, item, kind, again):
+        """A symbol somebody picked stays when its part is built again. again (--refresh: a person asks for it): it is converted anew, so that a
+        newer converter reaches it (review 2026-12-24: the advice to build the part again did nothing for it), unless its file is another
+        part's too. A library that does not answer leaves it as it was picked."""
+        from .resolve import load
+        rec = st["symbol"]
+        path = str(self.out / rec["file"])
+        if not again or self.written.get(path) is not rec or kind in SHARED_KINDS or not str(rec.get("source") or "").startswith(("kicad:", "local:")):
+            return
+        try:
+            chain = load(rec["source"], "symbol", self)[0]
+            del self.written[path]
+            self.put_picked_sym(st, item, chain, rec["source"], rec.get("pin_map"))
+            st["symbol"].update({k: rec[k] for k in ("chosen_by",) if rec.get(k)})
+        except Exception as e:                           # noqa: BLE001 -- the file as it was picked stays
+            st["symbol"] = self.written[path] = rec
+            st["tried"].append(f"resolve: {rec['source']} could not be read again ({type(e).__name__}): kept as it was picked")
+
     # ---- per part
-    def resolve(self, item, ln, row, keep=None):
-        """keep: halves a person chose with `ecadlib resolve` ({kind: state record}); they are not re-fetched."""
+    def resolve(self, item, ln, row, keep=None, again=False):
+        """keep: halves a person chose with `ecadlib resolve` ({kind: state record}); they are not re-fetched (again: a symbol is,
+        picked_sym_again)."""
         par = _par(item)
         mpn = par.get("Manufacturer Part Number", "")
         st = {"name": item["name"], "symbol": None, "footprint": None, "tried": [], "review": [], "verify": [],
@@ -3958,6 +4035,13 @@ class Run:
         except Exception as e:
             st["tried"].append(f"local library: failed ({type(e).__name__}: {e})")
             checks_cut_short(st, had, "the local library", e)   # what an error cut short is never released unseen
+        if (st["symbol"] or {}).get("chosen"):
+            self.picked_sym_again(st, item, kind, again)
+            if st["footprint"] and "kicad" in self.sources:      # both halves are somebody's: no source is asked below, but what KiCad says of
+                try:                                              # the number (its datasheet link) is the part's as before
+                    self.src_kicad(st, item, ln, row, kind, mpn, fp_name, sym_name)
+                except Exception as e:                            # noqa: BLE001
+                    st["tried"].append(f"kicad: failed ({type(e).__name__}: {e}{_where(e)})")
         self.note_read_pins(st, None)                    # (an earlier pass's read of this part is not this one's)
         plan = build_order(self.sources, facts=True)    # EasyEDA builds last (build_order); at its own place in the
         for i, s in enumerate(plan):                     # order it gives only its facts ("easyeda-facts")
@@ -4039,12 +4123,16 @@ class Run:
         clashes, a package only the BOM names, the part's description. Called through sources_done only, and again by
         the app's second step on the state of the first, so these see the land as built; a line said before is not
         said twice. -> st"""
-        bom_fp = str(ln.get("footprint") or "").strip()
-        if st.get("hint_fp") and bom_fp and not cell_names_land(bom_fp, st["hint_fp"], kind) and not (
+        bom_fp, fp, sym = str(ln.get("footprint") or "").strip(), st.get("footprint") or {}, st.get("symbol") or {}
+        mpn, cell = package_line(item, ln)
+        was = fp.get("chosen_for") or [None, None]
+        settled = was[0] == mpn and same_land_cell(was[1], cell)      # a person picked the footprint, for this very line
+        if st.get("hint_fp") and not settled and not replaced_guess(st) and bom_fp and not cell_names_land(bom_fp, st["hint_fp"], kind) and not (
                 st.get("listed_land") and cell_names_land(bom_fp, st["listed_land"], "D")):   # R-BF-5: the BOM's land is
             by = st.get("order_code") or {}                                                          # built; the symbol
             other = (f"footprint: the BOM names {bom_fp} but " + (                                   # says another
-                f"the letters '{by['code']}' in its part number mean" if by.get("land") else "the symbol's Footprint property is")
+                f"the letters '{by['code']}' in its part number mean" if by.get("land") else "the symbol found for this part number names"
+                if sym.get("chosen") and sym.get("source") != hint_symbol(st) else "the symbol's Footprint property is")
                 + f" {st['hint_fp']}: check which package the part has")
             if other not in st["verify"]:
                 st["verify"].append(other)
@@ -4053,16 +4141,16 @@ class Run:
         # maker land was confirmed to be that package's): a clash the standard land had still holds the part
         self.drawn_as(st, ln)
         line_clashes(st, item, ln, row, kind)                 # the line's own sources disagree: never the first read's
-        fp = st.get("footprint") or {}              # (a person's pick settles it; an assistant's is held for its land)
-        mpn, cell = package_line(item, ln)
-        was = fp.get("chosen_for") or [None, None]
-        picked = fp.get("chosen_by") == "assistant" or was[0] == mpn and same_land_cell(was[1], cell)
+        pair = self.picked_sym_land(st, kind)
+        if pair and pair not in st["verify"]:
+            st["verify"].append(pair)
+        picked = settled or fp.get("chosen_by") == "assistant"        # (an assistant's is held for its land)
         try:                                        # Oliver 12-06: a package only the BOM names is held, with the reason
             doubt = None if picked else \
                 self.diode_pair_doubt(st, ln, row, str(_par(item).get("Manufacturer Part Number") or "").strip()) \
                 or package_unconfirmed(st, item, ln, row, kind,   # (st: a maker land a read confirmed is not asked)
                                        pdf=lambda: self.package_pdf(item, ln, row, st),
-                                       unnumbered=not RU.asks_part_number(getattr(self, "rules", None)))
+                                       unnumbered=not RU.asks_part_number(getattr(self, "rules", None)), pair=pair)
             if fp.get("kicad_mod") and st.get("symbol") and not doubt and not picked:
                 doubt = listing_clash(st, item, row, (self.out / fp["kicad_mod"]).read_text(encoding="utf-8"), ln)
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
@@ -4088,6 +4176,54 @@ class Run:
             if size and not str(size).startswith("conflict"):
                 st["found"].setdefault("description", (f"{what}, {size}", "the part number's series and the land built"))
         return st
+
+    def picked_sym_land(self, st, kind):
+        """'footprint: ...' when somebody picked a symbol that its library draws for another land than the one built, else None. The land built
+        can still be the one of the symbol that was replaced, and a package can number its pins in another order (review 2026-12-24: such a
+        part went out with no question). No list of what is another package: it says what is the same (same_picked_land). Not asked of a
+        symbol whose library names no land, of the one the part's own number finds (asked as of any part), nor beside a footprint that a
+        person picked too."""
+        from . import easyeda_check as EK
+        from .resolve import load
+        sym, fp = st.get("symbol") or {}, st.get("footprint") or {}
+        ref, src = str(sym.get("source") or ""), str(fp.get("source") or "")
+        if not sym.get("chosen") or not ref.startswith(("kicad:", "local:")) or not fp.get("kicad_mod") or ref == hint_by(st).get("symbol") or \
+                fp.get("chosen") and fp.get("chosen_by") != "assistant":
+            return None
+        pads, drawn = EK._pads((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), "a land that could not be looked up"
+        try:
+            if "own_land" not in sym:                    # (picked under 0.4.1, which did not keep it)
+                sym["own_land"] = picked_land(load(ref, "symbol", self)[0])
+            drawn = sym["own_land"]
+            if not drawn or self.same_picked_land(ref, drawn, src, pads, kind):
+                return None
+        except Exception:                                # noqa: BLE001 -- a land that cannot be read is not shown to be the same
+            pass
+        built = src.split(":")[-1]
+        if not src.startswith(("kicad:", "standard:")):              # (a name that says little, or none: its pads too)
+            built = {"datasheet": "the one read from the datasheet", "easyeda": f"EasyEDA's {built}"}.get(src.split(":")[0], built) + (
+                f" ({EK.pads_said(pads)})" if pads else "")
+        return f"footprint: the symbol picked is drawn for {drawn.split(':')[-1]} but the land built is {built}: check which package the part has"
+
+    def same_picked_land(self, sym_src, drawn, src, pads, kind):
+        """True when the land built (src, its pads) is the one that the library of a picked symbol names (drawn): by KiCad's names of the two when
+        each means the other's package (as finish_part asks a BOM's name) and they have the same pad numbers (a SOT-223's tab is pad 4 or
+        pad 2), and a land that has no name of KiCad's by its pads, numbered and placed alike."""
+        from . import easyeda_check as EK, stdparts as SP
+        from .kicad_import import load_footprint
+        own, built, (lib, _, name) = sym_src.startswith("local:"), src.split(":")[-1], drawn.rpartition(":")
+        if own and src == f"local:{drawn}":
+            return True
+        mine = next((p for r in self.libs or () for p in Path(r).rglob(f"{glob.escape(name)}.kicad_mod") if p.parent.name == f"{lib}.pretty"), None) \
+            if own else None
+        lib = lib or str(SP.kicad_names().get(name) or "")
+        named = not mine and src.startswith(("kicad:", "standard:")) and SP.kicad_names().get(name) == lib
+        if named and plain_land(built) == plain_land(name):
+            return True
+        a, b = pads, EK._pads(mine.read_text(encoding="utf-8") if mine else load_footprint(f"{lib}:{name}", self.http)[0])
+        if named:
+            return cell_names_land(built, name, kind) and cell_names_land(name, built, kind) and {p[0] for p in a} == {p[0] for p in b}
+        return EK._many_pads_fit(a, b, True) and EK._many_pads_fit(b, a, True)
 
     def own_land_hold(self, st, item, ln, row, kind):
         """The hold of a footprint from the person's own library that is not the package named (own_land_clash), or None; the
@@ -4118,12 +4254,12 @@ class Run:
         part is held. The suffix alone never holds: most are only a reel's. Asked of a PDF on hand (the name's own check,
         variant_agrees, has just had it); nothing is downloaded for it."""
         from . import package_text as PX
-        sym, fp = st.get("symbol") or {}, st.get("footprint") or {}
-        ref, land = str(sym.get("source") or ""), str(fp.get("source") or "")
+        fp = st.get("footprint") or {}
+        ref, land = hint_symbol(st), str(fp.get("source") or "")      # (picking another symbol does not change whose land it is)
         mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()
         hint = str(st.get("hint_fp") or "").split(":")[-1]
         if not ref.startswith("kicad:") or not land.startswith(("kicad:", "standard:")) or not mpn or not hint or \
-                hint != land.split(":")[-1] or sym.get("chosen") or fp.get("chosen"):
+                hint != land.split(":")[-1] or fp.get("chosen"):
             return
         name = ref.split(":")[-1]
         if norm_mpn(name) == norm_mpn(mpn) or not norm_mpn(mpn).startswith(norm_mpn(name)):
@@ -4331,17 +4467,21 @@ class Run:
 
     def local(self, st, row, kind, fp_name, sym_name):
         ls, lf = (row.get("local_symbol") or "").split(" ")[0], (row.get("local_footprint") or "").split(" ")[0]
-        if ls and not kind and not st["symbol"]:
+        pick = (st["symbol"] or {}).get("chosen")            # (somebody picked another one to be drawn: src_kicad)
+        if ls and not kind and (pick or not st["symbol"]):
             lib, name = ls.split(":", 1)
             f = next((p for r in self.libs for p in Path(r).rglob(f"{lib}.kicad_sym")), None)
             if f:
                 chain, _ = K.load_symbol(f"{f}:{name}", None)
                 st["hint_fp"] = K._props(chain).get("Footprint", "")
-                self.put_kicad_sym(st, chain, sym_name, fp_name, f"local:{ls}")
-                self.note_content(st, "symbol", ls)
+                if not pick:
+                    self.put_kicad_sym(st, chain, sym_name, fp_name, f"local:{ls}")
+                    self.note_content(st, "symbol", ls)
                 how = re.search(r"\((.*)\)\s*$", row.get("local_symbol") or "")
-                if how and "check" in how.group(1):      # matched on the Comment / Value, the MPN a variant (R-BF-6)
-                    st["verify"].append(f"symbol {ls} matched by {how.group(1)}")
+                doubt = how.group(1) if how and "check" in how.group(1) else ""       # matched on the Comment / Value,
+                if doubt and (not pick or st["symbol"]["source"] == f"local:{ls}"):   # the MPN a variant (R-BF-6)
+                    st["verify"].append(f"symbol {ls} matched by {doubt}")
+                st["hint_by"] = {"symbol": f"local:{ls}", **({"doubt": doubt} if doubt else {})}
         if lf and lf in self.index.footprints and not st["footprint"]:
             text = Path(self.index.footprints[lf]["path"]).read_text(encoding="utf-8")
             spec = SPECS / f"{lf.split(':')[-1]}.json"
@@ -4402,12 +4542,15 @@ class Run:
         return SP.is_ferrite(ln.get("designator"), words, _par(item).get("Manufacturer Part Number", ""))
 
     def src_kicad(self, st, item, ln, row, kind, mpn, fp_name, sym_name):
+        """KiCad's library. A symbol somebody picked stays the part's (pick), but the part number is looked up all the same: what came with KiCad's
+        own symbol of it when the part was first built (its land, its datasheet link, the questions about its name) comes again, so the part
+        stays the one that was picked (review 2026-12-24: it was built again without its footprint)."""
         lib = self.kicad()
         if not lib.symbols:
             st["tried"].append(f"kicad: library index unavailable ({lib.error})")
             return
         sym_ref = how = fp_ref = fp_how = None
-        own = False
+        own, pick = False, st["symbol"]["source"] if not kind and (st["symbol"] or {}).get("chosen") else None
         if kind:
             sym_ref, how = PASSIVE[kind][0], "generic passive symbol"
             if kind in SENSOR_KINDS:
@@ -4443,15 +4586,15 @@ class Run:
                                        f"not guessed as {guess.split(':')[-1]} by package")
                 else:
                     fp_ref, fp_how = lib.footprint(guess), f"by package {pkg}"
-        elif not st["symbol"]:
+        elif not st["symbol"] or pick and not st.get("hint_by"):       # (the person's own library has this part: local)
             sym_ref, how = lib.find_symbol(mpn)
             own = bool(sym_ref)                        # this part's own symbol, not a generic one
             if sym_ref and "after the maker's name" in how:
                 how = self.maker_named(ln, row, how)
-            if not sym_ref:
+            if not sym_ref and not pick:
                 sym_ref, how = lib.generic_connector(ln.get("value", ""))
         chain = None
-        if sym_ref and not st["symbol"]:
+        if sym_ref and (pick or not st["symbol"]):
             named = []
             chain, _ = K.load_symbol(sym_ref, self.http, notes=named)
             st["tried"] += [f"kicad: {n}" for n in named]
@@ -4488,9 +4631,11 @@ class Run:
                 st["found"].setdefault(key, (props["Description"], f"KiCad symbol {sym_ref}"))  # part's own text first; "Generic
                 # connector ..., script generated" describes the symbol, not this part
             near = not shared and "(check the variant)" in how
-            self.put_kicad_sym(st, chain, sym_name, None if shared else fp_name, f"kicad:{sym_ref}", kicad_params(mpn, shared),
-                               description=str(item.get("description") or (row or {}).get("src_description") or "").strip() if near else "")
+            if not pick:
+                self.put_kicad_sym(st, chain, sym_name, None if shared else fp_name, f"kicad:{sym_ref}", kicad_params(mpn, shared),
+                                   description=str(item.get("description") or (row or {}).get("src_description") or "").strip() if near else "")
             st["tried"].append(f"kicad: symbol {sym_ref} ({how})")
+            had = len(st["verify"])
             if "(check the package)" in how and self.package_tag_agrees(st, item, ln, row, kind, mpn, sym_ref):
                 pass                               # MPN + the package tag of its own land, which the case names
             elif "(check the case)" in how and self.case_agrees(st, item, ln, row, kind, mpn, sym_ref):
@@ -4507,6 +4652,10 @@ class Run:
                 if other:
                     st["verify"].append(f"symbol {sym_ref} matched by {how}, but the MPN also fits {other}, whose "
                                         f"pinout differs (check the variant)")
+            if st["hint_fp"]:                      # whose land that is, and whether its name was only a near match (replaced_guess)
+                st["hint_by"] = {"symbol": f"kicad:{sym_ref}", **({"doubt": how} if len(st["verify"]) > had else {})}
+            if pick and pick != f"kicad:{sym_ref}":
+                del st["verify"][had:]             # (another symbol is drawn: the question is about the land only, package_unconfirmed's)
             if own and not st.get("order_code"):   # (a line that calls it another kind of part: order_code_clash)
                 st["order_code"] = {"symbol": sym_ref, "mpn": mpn, "code": "", "facts": _symbol_facts(sym_ref, props, mpn, row)}
             left = lib.left_open(mpn, sym_ref, f"{ln.get('description') or ''} {ln.get('other_cells') or ''}",
@@ -4567,8 +4716,8 @@ class Run:
                         st["verify"].append(other)
                 elif why == "BOM footprint name" and st["hint_fp"] and not cell_names_land(cand, st["hint_fp"], kind):
                     self.listed_diode_land(st, item, ln, row, mpn, sym_ref, chain)     # (the listing may name the BOM's)
-                if cand == lib.footprint(st["hint_fp"]) and \
-                        str((st.get("symbol") or {}).get("source") or "").startswith("kicad:"):
+                if cand == lib.footprint(st["hint_fp"]) and str((st.get("symbol") or {}).get("source") or "").startswith("kicad:") and \
+                        (not pick or pick == hint_symbol(st) and not st["symbol"].get("pin_map")):
                     st["kicad_pair"] = cand            # KiCad's own symbol-and-land pair, whoever names the land (release
                     #                                    check: its N.C. pads, and which end pad 1 is)
                 return
@@ -5013,7 +5162,7 @@ class Run:
         it, by the part search's listing (_search_confirms: its case, or a description that names the land). A part
         already held for its land is not held twice."""
         from . import stdparts as SP
-        src, sym = (str((st.get(k) or {}).get("source") or "") for k in ("footprint", "symbol"))
+        src, sym = str((st.get("footprint") or {}).get("source") or ""), hint_symbol(st)
         land = src.split(":")[-1]
         if not src.startswith(("kicad:", "standard:")) or not sym.startswith("kicad:") \
                 or land != str(st.get("hint_fp") or "").split(":")[-1] \
@@ -5039,8 +5188,7 @@ class Run:
         listed_by = str(row.get("src_manufacturer") or "").strip()
         if not chain or not sym_ref or not str(sym_ref).startswith("Diode:") or not hint.startswith("D_") \
                 or not bom_maker or (listed_by and not P.same_maker(bom_maker, listed_by)) \
-                or not str((st.get("symbol") or {}).get("source") or "").startswith("kicad:") \
-                or norm_mpn(row.get("src_mpn") or "") != norm_mpn(mpn or ""):
+                or not hint_symbol(st).startswith("kicad:") or norm_mpn(row.get("src_mpn") or "") != norm_mpn(mpn or ""):
             return None
         case = search_case(row)                    # '' when several makers list it or no listing gave a case
         land = SP.footprint_for(["", case], "D", mpn)[0] if case else None
@@ -11046,9 +11194,10 @@ def handoff_says(reader, progress):
 def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_index=False, allow=(), offline=False,
         cache="out/http_cache", rate=0.5, providers=None, http=None, api_key=None, log=print, gen_step=True,
         rules=None, user=None, datasheet_batch=False, reader=None, progress=None, reason="",
-        generated=(), lookup=None):
+        generated=(), lookup=None, keep_picked=False):
     """Whole pipeline; returns the plan items. datasheet_batch: parts that reach the datasheet source are read as one
-    Message Batch after every other source ran (reader: a ready datasheet.Reader, e.g. for --no-wait / --estimate). refresh: None = resume, [] = redo all, [names] = redo those.
+    Message Batch after every other source ran (reader: a ready datasheet.Reader, e.g. for --no-wait / --estimate). refresh: None = resume, [] = redo all, [names] = redo those
+    (keep_picked: not a symbol that somebody picked: `ecadlib rebuild`, whose lock has no inputs for it).
     rules: library rules (a loaded dict or a path); None uses the ecadlib.toml found from `out` (defaults when none).
     sources: None = the rules' [sources] order. user: who gives the --allow (default: approvals.identity()); reason:
     why (recorded with the user in the ledger: release_check.record_allow).
@@ -11220,8 +11369,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     keeps = {}
     for it, *_ in todo:
         old_st = state.get(it["name"]) or {}
-        keeps[it["name"]] = keep = {k: old_st[k] for k in ("symbol", "footprint")
-                                    if (old_st.get(k) or {}).get("chosen") and (out / old_st[k]["file"]).exists()}
+        picked = gate.picks_kept(it["name"], {k for k in ("symbol", "footprint") if (old_st.get(k) or {}).get("chosen")})
+        keeps[it["name"]] = keep = {k: old_st[k] for k in ("symbol", "footprint") if k in picked and (out / old_st[k]["file"]).exists()}
         for rec in keep.values():          # a chosen file another part shares is reused, never overwritten by its fetch
             r.written.setdefault(str(out / rec["file"]), rec)
         if "footprint" in keep and old_st.get("symbol"):
@@ -11248,7 +11397,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             elif len(todo) > 3:
                 log(f"  [{n}/{len(todo)}] {it['name']}")
             with rec.part(it["name"]):
-                st = r.resolve(it, ln, row, keeps[it["name"]])
+                st = r.resolve(it, ln, row, keeps[it["name"]], again=not keep_picked and refresh is not None and (not refresh or it["name"] in refresh))
             if (no := KL.earlier_no(state.get(it["name"]))) and not st.get("land_check"):   # (its look comes after the reads)
                 st["land_before"], noes[it["name"]] = no, state[it["name"]]
             letters = (state.get(it["name"]) or {}).get("order_code") or {}
@@ -11332,6 +11481,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
                 clash = symbol_clash(kept, asked[it["name"]][1], {"lcsc": asked[it["name"]][0].get("lcsc")})
                 if clash and clash not in (it.get("verify") or []):
                     it["verify"] = [*(it.get("verify") or []), clash]
+        if any([pick_waits(it, state.get(it["name"]) or {}, gate.ledger.proposal(it["name"])) for it in items if it["name"] in gate.picks]):
+            write_text_atomic(state_f, json.dumps(state, indent=2))
         t_check = time.time()
         TI.record(out, "build", t_build, t_check, parts=len(todo))
         checks = RC.apply(items, out, allow, rules=rules)

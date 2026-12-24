@@ -1213,12 +1213,25 @@ a minor release may change command-line options and file formats.
   on one spot, shows one and hides the others; every version up to 0.4.1 wrote the hidden ones without a net, so their pads stay
   open and nothing says so. They are joined to the shown pin now, as in KiCad.
   **An update does not repair a part you already have, it holds it and names the pins.** Build it again with
-  `ecadlib librarian BOM --refresh PART`, then approve the change with `ecadlib part approve`. A symbol you picked yourself is not
-  built again that way: pick it again (`ecadlib resolve PLAN --part PART choose symbol ID`). On a board that already uses such a
+  `ecadlib librarian BOM --refresh PART`, then approve the change with `ecadlib part approve`. On a board that already uses such a
   part, check that the pins named have their net. If your library was made by 0.3.0 or 0.3.1, run your list twice: the first run
   also holds a few parts that are right (STM32F205), because those versions did not keep which pins KiCad marks as not connected.
 - The release check holds every part whose Altium symbol hides a pin and joins it to no net, also a symbol of your own. Pins called
   NC or NIC and those KiCad marks as not connected may stay hidden.
+- **Picking another symbol for a held part no longer lets a wrong footprint out.** Many parts get the footprint that KiCad names in
+  the symbol its name search found. When that symbol was only a near match and you picked another one (`ecadlib resolve`, or Pick in
+  the review), the part went out ready with the footprint of the symbol you had just replaced: a SOIC-8 land under the symbol of the
+  MSOP-8 variant. Now you are asked, and so you are whenever the library draws the symbol you picked for another footprint than the
+  one built. A picked symbol also no longer lifts a question about the footprint itself (an SS34 whose maker nobody names, a part that
+  its own datasheet lists in another package). Pick the footprint too, the one built or another, and these questions are settled: the
+  part goes out and later runs do not ask again. A footprint you picked is no longer held because the symbol names another one. A part
+  that is released already stays as it is while the symbol waits, and the footprint you pick releases the two together. Every version up
+  to 0.4.1 released such parts: **if you picked symbols by hand, compare the footprints of those parts with the datasheet once.**
+- `librarian BOM --refresh PART` draws a symbol you picked by hand anew from its library, with its pin map. Until now it stayed as an
+  older version had drawn it, and the part was proposed without its footprint, 3D model and datasheet link.
+- A pick for a released part that still waits (its pins do not fit, or a question is open) is built again as what you picked, and one
+  that you rejected does not come back. Every version up to 0.4.1 released the old drawing under the name of the refused symbol as soon
+  as the description of the part changed.
 
 ## [0.4.2] - 2026-12-21
 

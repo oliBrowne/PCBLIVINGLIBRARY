@@ -28,6 +28,11 @@ CHANGE_HOLD = "change control:"
 # passes it (MCP test 2026-12-22: any candidate put on a held part released it, a 0402 resistor land on an inductor)
 ASSISTANT_PICK = re.compile(r"your assistant picked the (symbol|footprint) ")
 
+# what the librarian's last step (Run.finish_part) asks about the footprint beside a symbol that somebody picked: it is asked of that symbol, never
+# of the released part that has another one (change_gate, librarian.pick_waits), and a footprint that a person picks answers it (resolve.choose)
+PICK_ASKS = re.compile(r"footprint: the symbol picked is drawn for |package: the land built \(\S+\) is the one of \S+, a near match of .+ that "
+                       r"somebody replaced by another symbol")
+
 
 def assistant_pick(kind, rec):
     """The hold for one half (`rec`: its build record) an assistant picked."""
