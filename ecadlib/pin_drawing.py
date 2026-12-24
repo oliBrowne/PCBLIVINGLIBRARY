@@ -1170,28 +1170,43 @@ _IN_CASE = re.compile(r"\s+in\s+(?:(?:the|this)\s+)?(?:(?:SOT|SC|TO|SST|DFN)[\s-
 _ANOTHERS = re.compile(r"\b(?:pin|terminal)\s*\d+\s+of\s+(?:the\s+)?(?:U|IC)\s?\d+", re.I)       # 'connect the gate to pin 2 of U1'
 
 # an item of a list of pins, a number or a terminal's name or letter, and what may stand between two items of one list
-_ITEM = re.compile(r"(?:(?<![\w.,/+\u2212<>])P?|(?-i:(?<=[GSDBEC]))(?<![A-Za-z0-9][GSDBEC]))([123])(?!\d|[.,]\d)(?=(?-i:[GSDBEC])(?!\w)|[\W_]|$)|"
-                   r"(?<![A-Za-z])(gate|source|drain|base|emitter|collector)(?![A-Za-z])|(?<![A-Za-z.]{2})(?<![A-Za-z])(?-i:([GSDBEC]))(?![A-Za-z])", re.I)
+_WHOLE = ("gate", "source", "drain", "base", "emitter", "collector")
+_ITEM = re.compile(r"(?:(?<![\w.,/+\u2212<>])P?|(?-i:(?<=[GSDBEC])|(?<=[GSDBEC]/))(?<![A-Za-z0-9][GSDBEC])(?<![A-Za-z0-9][GSDBEC]/)|" +
+                   "|".join(f"(?<={x})|(?<={x}/)" for x in _WHOLE) + r")([123])(?!\d|[.,]\d)(?=(?-i:[GSDBEC])(?!\w)|(?:" + "|".join(_WHOLE) + r")(?![A-Za-z])|[\W_]|$)|"
+                   r"(?<![A-Za-z])(" + "|".join(_WHOLE) + r")(?![A-Za-z])|(?<![A-Za-z.]{2})(?<![A-Za-z])(?-i:([GSDBEC]))(?![A-Za-z])", re.I)
 _COLUMN = r"(?:symbols?|names?|functions?|signals?|descriptions?|designations?|connections?|electrodes?)"
 _BETWEEN = re.compile(r"[\s.,;:/()\[\]=#|\u2013\u2014-]*(?:\b(?:pins?|no|nr|numbers?|leads?|terminals?|is|are|the|and|" + _COLUMN + r")\b[\s.,;:/()\[\]=#|\u2013\u2014-]*){0,3}", re.I)
 _NUMBERS = re.compile(r"\b(?:pins?|no|nr|numbers?|leads?|terminals?)\b", re.I)
+
+
+def _strain(text, pairs, last):
+    """How far this way of reading a list is from the way lists are written. A number and its name stand joined or tied by a mark
+    (0: '1G', '1-G', '1 = G', '1 is G'), side by side (1), parted by a comma or an 'and' (2), by a semicolon or the end of the line
+    (3); 2 more where the numbers do not run in turn, and 2 where the last name is a quantity's first word ('Drain current')."""
+    apart = 0
+    for n, name in pairs:
+        gap = text[min(n[3], name[3]):max(n[2], name[2])]
+        apart += 3 if re.search(r"[\n;|]", gap) else 2 if re.search(r",|\band\b", gap, re.I) else \
+            0 if re.fullmatch(r"[-\u2013./]?|\s?[=:]\s?|\s[-\u2013]\s|\s(?:is|are)\s", gap, re.I) else 1
+    quantity = last[0] == "t" and last[4] - last[2] > 1 and _QUANTITY.match(text[last[4]:].partition("\n")[0])
+    return apart + 2 * ("".join(n[1] for n, _ in pairs) not in ("123", "321")) + 2 * bool(quantity)
 
 
 def _pin_lists(text, order):
     """(the words of a list that gives pins 1, 2 and 3 all three terminals in another order than `order`, or None; `text` without the
     lists that give `order`). Three numbers and three names in turn are a list whatever stands between them ('1 S 2 G 3 D', 'S-1 G-2
     D-3', '(1 S, 2 G, 3 D)', 'S1 G2 D3'), and so are a row of numbers and a row of names ('1 2 3 S G D'), each on one line or with
-    headings that say so ('Pin No. 1 2 3 Symbol S G D'). Where the names run on ('G 1 S 2 D 3 G', an outline and a letter of the
-    circuit symbol) the way of reading that gives `order` is the list's, unless the other one fits the lines and the full stops
-    better ('1. G' / '2. S' / '3. D', and a drawing's '1' behind it, is no 'G 2, S 3, D 1')."""
+    headings that say so ('Pin No. 1 2 3 Symbol S G D'). Where they run on ('1. G 2. S 3. D 1', the last of them an outline's), a list
+    may be read two ways. The one that gives another order counts unless one that gives `order` is plainly the better (_strain): 'Drain
+    1, Gate 2, Source 3. Drain current' is no '1 G, 2 S, 3 D', and where both are as good there is a doubt."""
     runs, last = [[]], None
     for m in _ITEM.finditer(text):
-        item = ("n" if m[1] else "t", m[1] or (m[2] or m[3])[0].upper(), m.start(), m.end())
+        item = ("n" if m[1] else "t", m[1] or (m[2] or m[3])[0].upper(), m.start(), m.end(), m.end())
         gap = text[last:item[2]] if last is not None else ""
         if last is not None and (len(gap) > 40 or not _BETWEEN.fullmatch(gap)):
             runs.append([])
         if runs[-1] and runs[-1][-1][:2] == item[:2] and item[0] == "t":            # ('1 G gate': one name)
-            runs[-1][-1] = (*runs[-1][-1][:3], item[3])
+            runs[-1][-1] = (*runs[-1][-1][:3], item[3], runs[-1][-1][4])
         else:
             runs[-1].append(item)
         last = item[3]
@@ -1205,7 +1220,7 @@ def _pin_lists(text, order):
             elif kinds[i:i + 6] in ("nnnttt", "tttnnn"):
                 before, between = text[max(0, six[0][2] - 16):six[0][2]], text[six[2][3]:six[3][2]]
                 numbers, names = (before, between) if six[0][0] == "n" else (between, before)
-                if any("\n" in text[six[k][2]:six[k + 2][3]] for k in (0, 3)) and \
+                if any("\n" in text[six[k][2]:six[k + 2][4]] for k in (0, 3)) and \
                         not (_NUMBERS.search(numbers) and re.search(rf"(?i)\b{_COLUMN}\b", names)):
                     continue                           # the numbers of an outline and the letters down a circuit symbol
                 pairs = [sorted(x) for x in zip(six[:3], six[3:])]
@@ -1213,12 +1228,11 @@ def _pin_lists(text, order):
                 continue
             each = {n[1]: name[1] for n, name in pairs}
             if len(each) == 3 and sorted(each.values()) == sorted(order):
-                strain = kinds[i + 1] != kinds[i] and sum(      # pairs across two lines, or whose number has the next name's full stop
-                    "\n" in text[min(n[3], name[3]):max(n[2], name[2])] or name[2] < n[2] and text[n[2] - 1:n[2]] != "(" and
-                    bool(re.match(r"[.):](?: |[A-Za-z])", text[n[3]:n[3] + 2])) for n, name in pairs)
+                strain = kinds[i + 1] != kinds[i] and _strain(text, pairs, six[-1])
                 (fits if all(order[int(n) - 1] == x for n, x in each.items()) else other).append((i, strain))
-        for i, strain in other:
-            if not any((i - k) % 2 and abs(i - k) < 6 and s <= strain for k, s in fits):
+        begins = dict(fits)
+        for i, strain in other:                        # (where two right lists meet, '1 G 2 S 3 D 1 G 2 S 3 D', none begins at the first D)
+            if not any((i - k) % 2 and abs(i - k) < 6 and s < strain or k < i < k + 6 and k + 6 in begins for k, s in fits):
                 return " ".join(text[run[i][2]:run[i + 5][3]].split()), text
         said += [(run[i][2], run[i + 5][3]) for i, _ in fits]
     for a, b in reversed(said):                        # (two of them may share a pair: blanks keep the places)
