@@ -141,7 +141,19 @@ def pin_low(name):
         m = re.fullmatch(rx, n)
         if m:
             return m.group(1), st
-    return n, None
+    m = re.fullmatch(r"~\{([A-Za-z]{2,})\}(OUT|IN|LO|\d{1,2})", n, re.I)      # '~{PB}OUT': the bar drawn over a name's main
+    if m:                                                        # letters, its small ones left bare (ST's PB_OUT, VCC_LO)
+        return m.group(1) + m.group(2), "overbar"
+    return n, None                                               # (part_low: '~{RD}WR', '~{INT}SQW' are two functions)
+
+
+def part_low(name):
+    """A name whose bar is over some of its letters only ('~{INT}SQW', '~{RD}WR', 'PB~{OUT}', Altium's 'I\\N\\T\\SQW'),
+    written one way; None for any other name. No mark of a whole name says the same."""
+    n = re.sub("(?:[A-Za-z0-9](?:\u0305|\\\\))+", lambda m: "~{" + re.sub(r"[^A-Za-z0-9]", "", m.group()) + "}", str(name or "").strip())
+    if pin_low(n)[1] or not re.fullmatch(r"[A-Za-z0-9]*(?:~\{[A-Za-z0-9]+\}[A-Za-z0-9]*)+", n) or not re.search("[A-Za-z]", re.sub(r"~\{[^{}]*\}", "", n)):
+        return None
+    return n.upper()
 
 
 def pin_render(base, style):

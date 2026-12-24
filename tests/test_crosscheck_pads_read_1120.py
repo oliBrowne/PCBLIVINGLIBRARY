@@ -17,6 +17,11 @@ class Reader:
     cfg = {"cross_check": "auto"}
 
 
+def _numbers_left(out):
+    """The pads themselves are confirmed; only from which side both reads saw the pad numbers is open (2026-12-23)."""
+    return out["status"] == "self-checked" and out["numbers_left"] and out["uncompared"] == ["pad_numbers"] and "pads" not in out
+
+
 AGREED = ["package_type", "pin_count", "body_length", "body_width"]
 
 
@@ -69,7 +74,7 @@ def test_a_pad_table_that_fits_the_package_is_checked_by_the_second_read(monkeyp
                *({"number": str(i + 5), "x": 1.45, "y": -0.75 + 0.5 * i, "w": 0.8, "h": 0.3} for i in range(4)),
                {"number": "9", "x": 0, "y": 0, "w": 1.6, "h": 2.4}]}}
     monkeypatch.setattr(CC, "table_fits", lambda spec: True)
-    assert _run(monkeypatch, qfn, agreed=AGREED + list(CC.TABLE_CHECKED_BY))["status"] == "agreed"
+    assert _numbers_left(_run(monkeypatch, qfn, agreed=AGREED + list(CC.TABLE_CHECKED_BY)))
     assert _run(monkeypatch, qfn)["status"] == "unchecked"     # the body alone: not the pads
 
 
@@ -85,5 +90,5 @@ def test_a_footprint_built_from_a_standard_table_is_not_held_for_the_reads_pads(
 def test_the_land_drawings_printed_numbers_confirm_a_pad_table(monkeypatch):
     land = {"source": "pdf land text", "against": "the land drawing's text", "status": "agreed", "compared": ["land"],
             "agreed": ["land"], "disagreed": [], "not_compared": []}
-    assert _run(monkeypatch, SIT, [land])["status"] == "agreed"
+    assert _numbers_left(_run(monkeypatch, SIT, [land]))
     assert _run(monkeypatch, SIT, [dict(land, same_pages="web search (x)")])["status"] != "agreed"

@@ -21,7 +21,9 @@ always unchecked. Pins named N.C. / NC / DNC are not looked for by name (tables 
 "NC 1, 5, 8"), but once the named pins agree the table's row for such a pin's number must be a no-connect row
 (_quiet; no row the check recognises for it: unchecked), and the active-low marks are compared on their own
 (_marks)."""
+import functools
 import re
+import threading
 import unicodedata
 
 EMPTY = {"—", "–", "-", "--", "‒", "N/A", "NA"}     # a dash in a table column: no pin in that package
@@ -1058,7 +1060,7 @@ def sister_doubt(page_texts, v, part):
            f"{', '.join(sorted({t for _, t in named})[:4])}, not for this part"
 
 
-def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):
+def _quiet(quiet, pins, rows, col, pages, loose=(), cut=(), ordered=()):
     """The pins the symbol calls NC, or leaves without a name, confirmed too (review 2026-11-23, 1.10: they were
     dropped before comparing, so a read that called EN and FB 'NC' agreed on the six pins left). In the table the
     named pins agreed with (its rows from the first to the last matched one, and the rows next to them of the same
@@ -1136,7 +1138,7 @@ def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):
     while hi + 1 < len(rows) and len(cells[hi + 1]) == wide and part(hi + 1) == own:
         hi += 1
     first = sum(1 for k in set(hit) if rows[k][1][0][0] == 0) * 2 > len(set(hit))     # the table prints the number first
-    named, blank, unseen, elsewhere, must = [], [], [], [], []
+    named, blank, unseen, elsewhere, must, rows_held = [], [], [], [], [], []
     title = lambda k: " ".join(rows[k][0][:rows[k][1][0][0]] or rows[k][0][rows[k][1][-1][0] + 1:][:1])
     for n, nm in quiet:
         # another pin table on the page (two or more of the named pins agree in it too) that names this number
@@ -1151,6 +1153,10 @@ def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):
                        and lead(k) and str(n) in _numbers(cells[k][col - lead(k)]) for k in range(lo, hi + 1)):
                 unseen.append(f"pin {n}")
             continue
+        if n in ordered:
+            if not all(tied(k) for k in mine):
+                named.append(f"pin {n} {title(mine[0])} with no order to connect it")
+            continue
         other = [k for k in mine if not nc_row(k)]
         if not other:
             continue                                   # no-connect rows only: confirmed
@@ -1161,6 +1167,8 @@ def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):
             continue                                   # connect it, not as a name (review 2026-12-09, 8)
         if _NC_ROW.match(what.strip(" .,;:()")):       # a no-connect name, and a row that gives the pin a net or a function
             what += f" ('{' '.join(c[nums[-1][0] + 1:][:6])}')"
+        if nm:
+            rows_held += [(n, title(k)) for k in other]
         (named if nm else blank).append(f"pin {n} {what}")
     if must:
         return {"status": "disagreed", "page": page,
@@ -1168,7 +1176,7 @@ def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):
                        f"must be connected ('{must[0][1]}'), and the symbol calls "
                        f"{'it' if len(must) == 1 else 'them'} not connected"}
     if named:
-        return {"status": "disagreed", "page": page,
+        return {"status": "disagreed", "page": page, "rows": rows_held,      # (rows: by_lines)
                 "why": f"page {page}'s table names {', '.join(named[:4])}, and the symbol calls "
                        f"{'it' if len(named) == 1 else 'them'} not connected"}
     if blank:
@@ -1370,22 +1378,23 @@ def _ep_printed(ep, texts):
 MIXED = "the numbers are in different columns of the table (a mix of packages?)"
 
 
-def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), bars=None, blank=False, _ep=True):
+def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), bars=None, blank=False, ordered=(), _ep=True):
     """page_texts: {page number: text}; pins: [(num, name)]; figures: [(page, text)] of pinout drawings
     (figure_lines), each read as a table of its own; bars: bar_rows for these pages, when there is a PDF (the bars
     drawn over active-low names: _marks); pin_count: the package's, when known; part: the part number,
     when known (a table on another page titled only for other devices of the family is then not a doubt about the
     agreeing table titled for this part) -> verdict dict (see the
     module doc). A table elsewhere that names these pins otherwise but prints a pin number above this part's highest
-    (TL074's 20-pin LCCC table after its 14-pin SOIC one) is another package's: it is not a doubt about this one."""
+    (TL074's 20-pin LCCC table after its 14-pin SOIC one) is another package's: it is not a doubt about this one.
+    ordered: the no-connect pins the symbol ties to its ground as the maker orders it (nc_orders): the row must say so."""
     pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or [] if str(n).strip()]
     ep = _ep_pin(pins, pin_count) if _ep else None     # (from every pin: a no-connect left out is never the pad)
     tab = _ep == "tab"                                 # a maker that counts the metal tab among the pins: only the
     if _ep and not ep and isinstance(pin_count, int):  # tab's own row, by the maker's word for it, stands for it
         ep = _ep_pin(pins, pin_count - 1)
         if ep and not tab:                             # (it only ever adds an agreement: else the plain verdict stands)
-            v = check(page_texts, pins, figures, pin_count, part, package, bars, blank, _ep=False)
-            w = check(page_texts, pins, figures, pin_count, part, package, bars, blank, _ep="tab") \
+            v = check(page_texts, pins, figures, pin_count, part, package, bars, blank, ordered=ordered, _ep=False)
+            w = check(page_texts, pins, figures, pin_count, part, package, bars, blank, ordered=ordered, _ep="tab") \
                 if v["status"] == "unchecked" and not v.get("doubt") else v
             return w if w["status"] == "agreed" else v
     every = pins                                       # (the plain check below gets the no-connects too)
@@ -1400,13 +1409,13 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
     if not any(str(t or "").strip() for _, t in units):
         return {"status": "unchecked", "why": "the PDF has no text layer (scanned?)"}
     if ep:                                             # the exposed pad, printed by name with no number: matched
-        v = check(page_texts, every, figures, pin_count, part, package, bars, blank, _ep=False) if _ep is True else {}
+        v = check(page_texts, every, figures, pin_count, part, package, bars, blank, ordered=ordered, _ep=False) if _ep is True else {}
         if v.get("missed") == [ep[0]] and any(norm_name(nm) == norm_name(ep[1]) for n, nm in pins if n != ep[0]):
             # the one difference is a pad that carries a lead's name (GND on 6 and on the pad): the table prints the
             # name with the lead's number and gives the pad no number. No difference once the other pins agree and
             # the page says the pad is that ground ("Thermal Pad - Connect this pad to GND pin": pad_is_ground); but
             # an un-numbered pad row confirms no net either (review B, 2026-12-06): left for the drawing's second read
-            w = check(page_texts, every, figures, pin_count, part, package, bars, blank, _ep="tied")
+            w = check(page_texts, every, figures, pin_count, part, package, bars, blank, ordered=ordered, _ep="tied")
             return v if w["status"] != "agreed" else {
                 "status": "unchecked", "page": w["page"],
                 "why": f"page {w['page']}'s table names {len(pins) - 1} of {len(pins)} pins: the exposed pad "
@@ -1528,7 +1537,7 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
             return {"status": "unchecked", "page": agreed["page"], "doubt": True,
                     "why": f"page {agreed['page']} names a range of pins, and the PDF prints {', '.join(other[:4])} beside "
                            "other numbers of it"}
-        return _quiet(quiet, pins, *at, loose=loose, cut=cut) or _marks(pins, *at, bars=bars) or agreed
+        return _quiet(quiet, pins, *at, loose=loose, cut=cut, ordered=ordered) or _marks(pins, *at, bars=bars) or agreed
     if best is None:
         return {"status": "unchecked", "why": "no pin table found in the text layer"}
     out = {"status": "unchecked", "why": best[2] or f"page {best[0]} names {best[1]} of {len(pins)} pins"}
@@ -2106,27 +2115,79 @@ def pin_orders_pdf(pdf_bytes, names, part=None, package=None, doubts=None):
 # A line that heads a pin table: its title ('Pin Functions', 'TABLE 3-1: PIN FUNCTION TABLE', 'Pin description') or
 # its row of column names ('PIN NAME', 'NO. NAME', 'Pin Symbol Description'). A drawing's caption ('Pin
 # configuration', 'Figure 2') is none.
-def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False):
+def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False, ordered=(), barred=()):
     """check() on a PDF: its text layer's tables and its pinout drawings (page_figures). No PDF: unchecked.
-    package: this part's land name and case texts (a table with one column per package then checks its column)."""
+    package: this part's land name and case texts (a table with one column per package then checks its column).
+    barred: the numbers of pins given here without the bar their symbol has (maker_names): a row may call those active low."""
     if not pdf_bytes:
         return {"status": "unchecked", "why": "none of the part's datasheet links gave a PDF to check it against"}
     v = check(page_texts(pdf_bytes), pins, figures=page_figures(pdf_bytes), pin_count=pin_count, part=part,
-              package=package, bars=lambda pages: bar_rows(pdf_bytes, pages), blank=blank)
-    return by_lines(pdf_bytes, v, pins, part, package, blank, pin_count)
+              package=package, bars=lambda pages: bar_rows(pdf_bytes, pages), blank=blank, ordered=ordered)
+    return by_lines(pdf_bytes, v, pins, part, package, blank, pin_count, barred)
 
 
-def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False, pin_count=None):
+# a no-connect row whose whole text is the order to ground the pin: nothing beside it ('or left open') is passed over
+_ORDER = re.compile(r"(?i)(?:no(?:t|n)?[\s-]*(?:internal(?:ly)?\s*)?connect(?:ion|ed)?\s*[.;,:]?\s*)?(?:(?:this|these|the)\s+pins?\s+)?"
+                    r"(?:must|shall|should)\s+be\s+(?:connected|tied|soldered)\s+to\s+(?:the\s+)?(ground|gnd|vss)\s*(?:pin|plane)?\s*\.?")
+_ORDERED = re.compile(r"(?i)([A-Z][A-Z0-9]*)/(N\.?C\.?|DNC|RESERVED|RSVD)")
+
+
+def _grounds(pins):
+    """{name: as the symbol writes it} of the ground and VSS pins. A VSS is no ground: it may be a negative supply."""
+    return {norm_name(nm): nm for _, nm in pins if re.fullmatch(r"[APDS]?GND\d?|VSS[AD]?", norm_name(nm))}
+
+
+def nc_orders(pdf_bytes, pins):
+    """{pin number: 'GND/N.C.'} for the no-connect pins the maker orders grounded ('5-12 | N.C. | No Connection. Must be
+    connected to ground.', DS3231): a symbol that says N.C. alone lets its user leave them open. Read from a ruled pin table
+    with one number column that holds this symbol's numbers and no others; the row's whole text is that order (_ORDER), and
+    the symbol has one ground name only. 'Ground' is never a VSS, which may be a negative supply: only 'to VSS' names that."""
+    pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()]
+    idle, ground = {n: nm for n, nm in pins if NC.match(nm)}, _grounds(pins)
+    if not pdf_bytes or not idle or len(ground) != 1:
+        return {}
+    from . import pin_grid
+    try:
+        found, out = pin_grid.tables(pdf_bytes), {}
+    except Exception:                                  # (a PDF that cannot be read gives no order)
+        return {}
+    for t in found:
+        rows = pin_grid._column(t, 0)[0] if len(t["heads"]) == 1 and not t["unclear"] else {}
+        if set(rows) != {n for n, _ in pins}:
+            continue
+        # another pin whose row says it is a ground ('6 | AG | Analog ground'): which one 'ground' means is not told
+        more = any(re.match(r"(?i)\W*(?:\w+[\s-]+){0,2}ground\b", str(r["say"])) for n, nm in pins if n not in idle
+                   and norm_name(nm) not in ground for r in rows[n])
+        for n, nm in idle.items():
+            said = [_ORDER.fullmatch(r["say"].strip()) for r in rows[n] if _NC_ROW.match(pin_grid._name_text(r).strip(" .,;:"))]
+            if len(rows[n]) == len(said) == 1 and said[0] and \
+                    ("GND" in next(iter(ground)) and not more if said[0].group(1).lower() == "ground" else norm_name(said[0].group(1)) in ground):
+                out[n] = f"{next(iter(ground.values()))}/{nm}"
+    return out
+
+
+def carried_orders(pdf_bytes, pins):
+    """A symbol's pins, those named by nc_orders with the row's own name again -> (the pins, the numbers of those)."""
+    named = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()]
+    bare = [(n, m.group(2) if (m := _ORDERED.fullmatch(nm)) else nm) for n, nm in named]
+    told = nc_orders(pdf_bytes, bare) if bare != named else {}
+    told = {n for n, nm in named if told.get(n) == nm}
+    return [q if q[0] in told else p for p, q in zip(named, bare)] if told else pins, frozenset(told)
+
+
+def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False, pin_count=None, barred=()):
     """A text verdict `v` and what the pin table says read by its ruled lines (ecadlib.pin_grid): that reader is asked
     when the text settled nothing and has no doubt, or doubts only which number column is this part's (check's
     'columns': two columns answer, or none does on every row, MIXED), or found nothing against the read but the exposed pad's own number, its name being a lead's too ('pad':
     'GND 4, connect the exposed pad to pin 4'): there its agreement counts when it stands on that same table's page.
-    Its own doubt is one, whatever the text said."""
-    only = v.get("columns") or v.get("pad")
+    Its own doubt is one, whatever the text said. And when the text's one objection is that rows name the symbol's no-connect
+    pins ('rows'), and in the agreeing ruled table these are another column's rows, the dash of this part's cell lost
+    on the line (pin_grid._rows_of_others)."""
+    only = v.get("columns") or v.get("pad") or v.get("rows")
     if v.get("status") == "agreed" or (v.get("doubt") or v.get("status") == "disagreed") and not only:
         return v
     from . import pin_grid
-    w = pin_grid.check(pdf_bytes, pins, part, package, blank, pin_count)
+    w = pin_grid.check(pdf_bytes, pins, part, package, blank, pin_count, rows=v.get("rows") or (), barred=barred)
     if not w or w["status"] == "agreed" and only and v.get("page") not in w["pages"]:
         return v
     if w["status"] == "agreed" or w.get("doubt") and not only:
@@ -2282,16 +2343,116 @@ def _row_bars(pdf_bytes, pins, pages):
     return out
 
 
+_READ, _READ_LOCK, _LOST = {}, threading.Lock(), threading.local()
+
+
+def _lost():
+    """A page of a PDF was not read: what comes of it is not kept (_read_once)."""
+    _LOST.n = getattr(_LOST, "n", 0) + 1
+
+
+def _read_once(read):
+    """read(pdf_bytes, limit), kept for the last few questions: one part asks for the same PDF's text up to six times, 3
+    to 14 s each on a long sheet. Nothing is kept of a PDF with a page that failed, and every caller gets a copy of its own
+    (a list or a dict of strings and tuples)."""
+    @functools.wraps(read)
+    def once(pdf_bytes, limit=80):
+        import hashlib
+        if not isinstance(pdf_bytes, bytes):
+            return read(pdf_bytes, limit)
+        key = (read.__name__, hashlib.sha256(pdf_bytes).digest(), limit)
+        with _READ_LOCK:
+            got = _READ.get(key)
+        if got is None:
+            before = getattr(_LOST, "n", 0)
+            got = read(pdf_bytes, limit)
+            if getattr(_LOST, "n", 0) != before:
+                return got
+            with _READ_LOCK:
+                while len(_READ) >= 4:
+                    del _READ[next(iter(_READ))]
+                _READ[key] = got
+        return got.copy()
+    return once
+
+
+@_read_once
 def page_figures(pdf_bytes, limit=80):
     """[(page, text)] of the pinout drawings in the PDF (figure_lines on each page's placed text), or [] when it
     cannot be read."""
-    out = [(i, f) for i, runs in page_runs(pdf_bytes, limit) for f in figure_lines(runs) + terminal_lines(runs)]
+    out = [(i, f) for i, runs in _seen_runs(pdf_bytes, page_runs(pdf_bytes, limit))
+           for f in figure_lines(runs) + terminal_lines(runs)]
     seen = set(out)
     for i, runs in glyph_runs(pdf_bytes, min(limit, GLYPH_PAGES)):     # the same drawings read glyph by glyph: what
         for f in figure_lines(runs) + terminal_lines(runs):              # pypdf joins ('12' for pins 1 and 2 an inch
             if (i, f) not in seen:                                       # apart, numbers in a form) comes apart here
                 seen.add((i, f))
                 out.append((i, f))
+    return out
+
+
+def _seen_runs(pdf_bytes, pages):
+    """page_runs' [(page, runs)] with the runs pypdf puts on a wrong line set where the page shows them: it gives the 'V'
+    of ST's 'V' + subscript 'CC' the height of the line before it (M24C02: 92 points up, so pin 8 read 'CC'). Only on
+    a page with a pinout drawing. pdfium's place for the characters decides (_on_their_line)."""
+    out, pdf = [], None
+    for i, runs in pages:
+        try:
+            if figure_lines(runs):
+                if pdf is None:
+                    import pypdfium2 as pdfium
+                    pdf = pdfium.PdfDocument(bytes(pdf_bytes))
+                runs = _on_their_line(runs, _char_origins(pdf[i - 1].get_textpage()))
+        except Exception:                              # (not looked at: pypdf's places, as they are)
+            _lost()
+        out.append((i, runs))
+    if pdf is not None:
+        pdf.close()
+    return out
+
+
+def _char_origins(tp):
+    """[(character, x, y)] of a pdfium text page's upright characters in their order, x and y where each is set (its
+    origin, as pypdf's runs have it)."""
+    import ctypes
+    import pypdfium2.raw as raw
+    out, x, y = [], ctypes.c_double(), ctypes.c_double()
+    for k in range(tp.count_chars()):
+        c = tp.get_text_range(k, 1)
+        if c.strip() and abs(raw.FPDFText_GetCharAngle(tp.raw, k)) <= 0.02 and raw.FPDFText_GetCharOrigin(tp.raw, k, x, y):
+            out.append((c, x.value, y.value))
+    return out
+
+
+def _on_their_line(runs, chars, near=0.6):
+    """The runs (x, y, text, size), each one that does not stand where it says moved up or down to its own characters:
+    the same text at the same x, at one other height only, a place no other run of that text has, and one right
+    before the next run, which does stand where the page shows it: 'V', then 'CC'. (A drawing that is a form pypdf gives at
+    the form's own place, all of it off by the same step: moving some of its runs would tear it apart.)"""
+    text, starts, at = "".join(c for c, _, _ in chars), {}, []
+    for k, (c, _, _) in enumerate(chars):
+        at += [k] * len(c)
+    first = {j: k for j, k in enumerate(at) if j == 0 or at[j - 1] != k}
+
+    def places(t):                                     # where the page prints t, on one line
+        if t not in starts:
+            starts[t], j = [], text.find(t) if t else -1
+            while j >= 0:
+                k, end = first.get(j), at[j + len(t) - 1]
+                if k is not None and all(abs(chars[m][2] - chars[k][2]) <= near for m in range(k, end + 1)):
+                    starts[t].append(chars[k][1:])
+                j = text.find(t, j + 1)
+        return starts[t]
+    same = lambda a, b: abs(a[0] - b[0]) <= near and abs(a[1] - b[1]) <= near
+    found = [places("".join(r[2].split())) for r in runs]
+    right = [r if any(same(r, p) for p in ps) else None for r, ps in zip(runs, found)] + [None]
+    out = []
+    for (x, y, t, sz), ps, here, after in zip(runs, found, right, right[1:]):
+        if not here and after and after[0] > x:
+            free = [p for p in ps if abs(p[0] - x) <= near and not any(same(r, p) for r in runs if r[2] == t)]
+            if len(free) == 1 and abs(after[1] - free[0][1]) <= 0.45 * sz and _gap(after, (x, y, t, sz)) <= 0.3 * sz:
+                y = free[0][1]
+        out.append((x, y, t, sz))
     return out
 
 
@@ -2308,6 +2469,7 @@ def glyph_runs(pdf_bytes, limit=GLYPH_PAGES):
         import pypdfium2.raw  # noqa: F401  (FPDFText_GetCharAngle)
         pdf = pdfium.PdfDocument(bytes(pdf_bytes))
     except Exception:
+        _lost()
         return []
     out = []
     try:
@@ -2337,6 +2499,7 @@ def glyph_runs(pdf_bytes, limit=GLYPH_PAGES):
                 # a glyph box is the ink's height (a digit about 0.7 of the font size): size as pypdf gives it
                 out.append((i + 1, [(r[0], r[1], r[2], r[3] * 1.4) for r in runs]))
             except Exception:
+                _lost()
                 continue
     finally:
         pdf.close()
@@ -2352,6 +2515,7 @@ def page_runs(pdf_bytes, limit=80):
         logging.getLogger("pypdf").setLevel(logging.ERROR)
         rd = pypdf.PdfReader(io.BytesIO(pdf_bytes))
     except Exception:
+        _lost()
         return []
     out = []
     for i, p in enumerate(rd.pages[:limit], 1):
@@ -2368,11 +2532,13 @@ def page_runs(pdf_bytes, limit=80):
         try:
             p.extract_text(visitor_text=seen)
         except Exception:
+            _lost()
             continue
         out.append((i, runs))
     return out
 
 
+@_read_once
 def page_texts(pdf_bytes, limit=80):
     """{page: text} from the PDF (pypdf), or {} when it cannot be read."""
     try:
@@ -2386,6 +2552,8 @@ def page_texts(pdf_bytes, limit=80):
                 out[i] = p.extract_text() or ""
             except Exception:
                 out[i] = ""
+                _lost()
         return out
     except Exception:
+        _lost()
         return {}
