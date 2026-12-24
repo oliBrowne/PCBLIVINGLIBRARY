@@ -76,6 +76,13 @@ def test_an_outline_captioned_with_another_package_does_not_object():
     assert placed(page, names=swapped)
 
 
+def test_a_line_nearer_to_the_next_outline_is_not_this_ones_caption():
+    """Captions above, the first one a picture and a stray package's name under the last outline: by the count of sides they
+    stand below, and the SO's caption would go to the uMAX's outline."""
+    page = dual(UMAX) + [word("DIP/SO", 130.0, 218.0)] + dual(SO, y=200.0, caption="TSSOP")
+    assert placed(page, names=UMAX) and placed(page, names=UMAX, title="SOIC-8")
+
+
 def test_names_by_no_number_do_not_void_a_drawing_captioned_with_this_package():
     names = "VCC IN SD COM LO VS HO VB".split()
     block = [word(nm, 500.0, 700.0 - 30 * i) for i, nm in enumerate(names)]     # a block diagram's labels

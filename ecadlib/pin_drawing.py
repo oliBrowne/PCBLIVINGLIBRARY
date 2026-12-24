@@ -1875,7 +1875,9 @@ def package_captions(boxes, words):
     """The package line each outline of a page is captioned with ('8 Lead SOIC', 'DIP/SO'), None for one with none:
     [text], one for each of `boxes` (left, bottom, right, top of its pin numbers), and the package lines that caption no
     outline. A line that is a package's name and no more; the page's captions stand all above or all below their
-    outlines (_side_of), each under (over) the one outline it is nearest to; no side told: no captions."""
+    outlines (_side_of), each under (over) the one outline it is nearest to, and by a seventh or more (a line as near to the
+    next one may be that one's: where an outline's caption is a picture, the side told may be the wrong one); no side told:
+    no captions."""
     lines = [(UMAX.sub("MSOP", ln[0]), *ln[1:]) for ln in _lines(words)]
     def columns(ln):                                  # a table's column heading: a number or a dash is next under it
         under = [w for w in words if ln[1] - 3 <= w[1] <= ln[2] + 3 and 0 < ln[3] - w[2] <= 30.0]
@@ -1889,7 +1891,7 @@ def package_captions(boxes, words):
         gap = lambda b: ln[3] - b[3] if up > 0 else b[1] - ln[3]            # noqa: B023 -- used in this pass only
         at = [k for k, b in enumerate(boxes) if up and b[0] - 3 <= mid <= b[2] + 3 and 0 < gap(b) <= 60.0]
         k = min(at, key=lambda k: gap(boxes[k])) if at else None
-        if k is None:
+        if k is None or any(_from_box(b, ln) < 1.15 * _from_box(boxes[k], ln) for j, b in enumerate(boxes) if j != k):
             rest.append(ln[0])
         elif out[k] is None or gap(boxes[k]) < out[k][0]:
             rest += [out[k][1]] if out[k] else []
