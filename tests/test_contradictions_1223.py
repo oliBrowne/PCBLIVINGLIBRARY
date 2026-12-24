@@ -967,3 +967,55 @@ def test_a_converter_a_coil_is_in_and_what_an_led_shows():
             assert not asked(symbol, text), (symbol, text, asked(symbol, text))
         for text in wrong:
             assert "check which part" in str(asked(symbol, text)), (symbol, text)
+
+
+def test_a_text_that_is_nothing_but_a_value_is_of_the_part_with_that_unit():
+    """'100nF 50V' as the description of a resistor's number, '10nF' beside a coil's (stress test of 2026-12-24)."""
+    from ecadlib import librarian as L
+    asked = lambda symbol, text, value="": L.called_clash({"symbol": {"source": f"kicad:{symbol}"}}, {"value": value, "mpn": "SRN6045TA-100M", "description": text})
+    for symbol, right, wrong in (
+            ("Device:R_US", ("10k 1%", "1k 100nF", "50V", "0603 1%", "100 ppm", "5 pins"), ("100nF", "10uF 16V", "10pF", "4.7 µH", "100nF 50V 0603", "10uF, ceramic 10%")),
+            ("Device:C", ("100nF 50V", "16V 10%", "20 mOhm", "105C", "10k/100nF"), ("10k 1%", "4k7", "10uH", "2.2 kΩ", "1M 5%")),
+            ("Device:L", ("10uH 2A", "60 mOhm", "1k"), ("10nF", "100nF 50V", "22pF")), ("Device:FerriteBead", ("600R 2A", "1k 100MHz"), ("100nF",)),
+            ("Device:LED", ("330R", "2V 20mA", "10k", "20pF"), ("100nF", "10uH")), ("Device:D_Schottky", ("40V 3A", "200pF"), ("100nF 50V", "10uH 3A")),
+            ("Device:Crystal", ("8MHz 20pF", "18pF"), ("100nF", "10uH")), ("Device:Fuse", ("1A 0.2 Ohm",), ("100nF",)), ("Device:Varistor", ("1.2nF 14V",), ()),
+            ("Connector_Generic:Conn_01x04", ("2A 100V", "2.54mm"), ("100nF 50V", "10uH")), ("Switch:SW_Push", ("50mA 12V",), ("100nF",))):
+        for text in right:
+            assert not asked(symbol, text), (symbol, text, asked(symbol, text))
+        for text in wrong:
+            assert "check which part" in str(asked(symbol, text)), (symbol, text)
+    assert "names a capacitor" in asked("Device:LED", "LED red", "100nF")                                   # in the Value, too ..
+    assert not asked("Device:R_US", "RES 10K", "100nF") and not asked("Device:R_US", "100nF", "100nF")      # (a resistor's is told by the check of its Value)
+
+
+def test_p_type_is_p_channel():
+    from ecadlib import part_kinds as PK
+    for text in ("P-type FET, high side", "P type MOSFET", "MOSFET type P", "MOSFET, P-type transistor"):
+        assert PK.apart(text, FET) == ("P-channel", "N-channel"), text
+    for text in ("N-type FET", "MOSFET type N", "N-type connector side", "P-type thermocouple input", "type P plug"):
+        assert not PK.apart(text, FET), text
+
+
+def test_the_chip_a_part_serves_is_named_beside_the_parts_own_kind():
+    """'LED ESP32', 'ESP32 regulator', 'capacitor AMS1117' held a right line: the number is of no part of the kind named, so it is what the part works with."""
+    from ecadlib import librarian as L
+    asked = lambda mpn, text: L.other_part_clash({}, {"mpn": mpn, "description": text})
+    for mpn, right, wrong in (
+            ("LTST-C191KRKT", ("LED ESP32", "power LED ESP32", "status LED STM32F103"), ("LED WS2812B",)), ("RC0603FR-0710KL", ("resistor INA219", "ESP32 resistor"), ()),
+            ("GRM188R71C104KA01D", ("ceramic capacitor AMS1117-3.3", "capacitor AMS1117"), ("capacitor CL10B104KB8NNNC",)),
+            ("AMS1117-3.3", ("ESP32 power", "power ESP32", "ESP32 regulator", "LDO ESP32-WROOM-32", "ESP32 memory"), ("LDO TPS7A20", "low noise LDO TPS7A20", "ESP32", "LM358")),
+            ("AO3400A", ("MOSFET ESP32", "power MOSFET ESP32"), ("power MOSFET IRF540N", "MOSFET Si2302")), ("W25Q128JVSIQ", ("ESP32 memory", "flash STM32F103", "ESP32 flash memory"), ("flash GD25Q128",)),
+            ("SN65HVD230DR", ("transceiver STM32F103",), ("CAN transceiver TJA1050", "high speed CAN transceiver TJA1050")), ("STM32F103C8T6", (), ("GD32F103C8T6 MCU", "microcontroller ATmega328P"))):
+        for text in right:
+            assert not asked(mpn, text), (mpn, text)
+        for text in wrong:
+            assert "another part than its number" in str(asked(mpn, text)), (mpn, text)
+
+
+def test_another_amplifier_with_its_number_is_another_part():
+    """'instrumentation amplifier INA128' beside a TL072; 'op amp LM358' was heard."""
+    from ecadlib import part_kinds as PK
+    for text in ("instrumentation amplifier INA128", "audio amplifier INA128", "low power op amp INA128", "precision op-amp INA128 SOIC-8", "INA128 instrumentation amplifier"):
+        assert PK.names_only(text) == "INA128", text
+    for text in ("op amp for INA128", "input filter INA128", "INA128 gain", "replaces INA128 op amp of rev A", "INA128 power", "power INA128", "audio INA128", "Thick Film Resistors 0.2W 1ohms 1% High Power AEC-Q200"):
+        assert not PK.names_only(text), text

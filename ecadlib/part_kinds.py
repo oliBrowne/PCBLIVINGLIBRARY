@@ -154,7 +154,7 @@ def other_kind(line, facts):
 # words that cannot both be true of one part
 ONE_OF = tuple(tuple((w, _word(rx)) for w, rx in group) for group in (
     [(f"{c}-channel", rf"{c}(?: ?(?:[/+&,]|and) ?\d?[NP])?[- ]?(?:ch(?:an(?:n?els?)?)?|mos(?:fets?)?|fets?)(?! (?:gate|driver))|"     # 'N/P-CH'
-                      rf"mos(?:fets?)?[-_ ]{c}") for c in "NP"],                                                        # 'MOSFET-P'
+                      rf"mos(?:fets?)?[-_ ](?:type[- ])?{c}|{c}[- ]?type(?= (?:power )?(?:mos|j?fet|transistor))") for c in "NP"],    # 'MOSFET-P', 'P-type FET'
     [("NPN", "NPN"), ("PNP", "PNP")],
     [("bipolar", "NPN|PNP|BJT|darlingtons?"), ("MOSFET", r"[NP]?[- ]?(?:hexfet|mos(?:fets?)?)(?! (?:gate |half-?bridge )?(?:driver|drvr|pre-?driver|control))"), ("JFET", r"[NP]?[- ]?j-?fets?(?![ -]?(?:input|op))"),
      ("IGBT", r"igbts?(?! (?:gate )?(?:driver|drvr))"), ("triac", r"triacs?(?! (?:driver|output))"), ("thyristor", r"thyristors?|scrs?")],
@@ -345,6 +345,7 @@ def asks_for(text):
 # a figure of a part: volts, a capacitance, ohms, an inductance ('must be 50V', 'use 1uF'), an LED's colour. It stands, as does a chip's size, in many a column
 # ('Stock: 5.2K', 'Case Code (Metric): 0603' of an 0201), so it is a remark on the part only under a title for remarks or after a word that tells to
 _FIGURE = re.compile(r"(?i)red|green|blue|white|yellow|amber|orange|[-+]?\d+(?:[.,]\d+)?(?:k?v(?:dc)?|[munpµμ]f|[unpµμm]h|[kmg]?(?:ohms?|[ωΩ])|[kr]\d*|m?a|[km]hz|(?:pin|way)s?|pos|%)|\d+v\d+")
+_STANDARD = re.compile(r"(?i)(?:AEC-?Q\d|UL-?94|MIL-|IEC-?\d|JESD|RoHS)\S*")                  # (no part's number: 'Thick Film Resistors 1% AEC-Q200')
 
 
 _REMARK_TITLE = re.compile(rf"(?i)(?<![a-z])(?:{REMARKS}|comments?|kommentar\w*|commentaires?|comentarios?|комментари\w+|colou?rs?|farbe|couleur|цвет|颜色)(?![a-z])")
@@ -369,6 +370,8 @@ def statement(text, title=""):
             figures.append(piece)
         elif piece and (_CASE.fullmatch(piece) or any(SP.named_package(piece)) or any(SP.ic_package(piece, defaults=False))):
             known = True
+        elif _STANDARD.fullmatch(piece):
+            continue
         elif _part_code(piece):
             codes.append(piece)
         elif piece:
@@ -386,9 +389,9 @@ _GENERAL = [(re.compile(rx), facts) for rx, facts in (
     ("R(?:_US)?$", "Resistor ; solder jumper"), ("C(?:_Polarized)?$", "Capacitor"), ("L$", "Inductor"), ("FerriteBead$", "Ferrite bead ; inductor"), ("Fuse$", "Fuse"), ("Polyfuse$", "Resettable fuse ; PTC thermistor"),
     ("Varistor$", "Varistor ; ESD suppressor"), ("Thermistor_NTC$", "NTC thermistor ; temperature sensor"), ("Thermistor_PTC$", "PTC thermistor ; resettable fuse"), ("Crystal", "Crystal ; oscillator"), ("LED$", "LED"),
     ("D_Bridge", "Bridge rectifier ; diode"), ("D_Cap", "Varicap diode"), ("D(?:_.*)?$", "Diode ; TVS ESD protection"), ("Conn_0", "Connector"))]
-# what else a text on such a part says that is no other part of the circuit: how it is built, mounted or packed
+# what else a text on such a part says that is no other part of the circuit: how it is built, mounted or packed, and what for
 _FILLER = _word(r"red|green|blue|white|yellow|amber|orange|infrared|ir|uv|clear|diffused|generic|standard|general|purpose|fast|slow|blow|power|mount(?:ed|ing)?|surface|through|hole|common|mode|fixed|variable|adjustable|small|signal|ntc|"
-                r"axial|radial|ultra|super|high|low|speed|quartz|passive|module|component|part|array|network|ceramic|tantalum|electrolytic|film|metal|thick|thin|precision|memory|header|receptacle|vert(?:ical)?|r/a|angle|male|female|"
+                r"axial|radial|ultra|super|high|low|speed|noise|instrumentation|audio|quartz|passive|module|component|part|array|network|ceramic|tantalum|electrolytic|film|metal|thick|thin|precision|memory|header|receptacle|vert(?:ical)?|r/a|angle|male|female|"
                 r"plug|socket|pos|way|rows?|\d+ ?nm|usb-?[abc]|type-?[abc]|holder|terminals?|screw|block|reset|[np]-?ch\w*")
 
 
@@ -425,13 +428,25 @@ def circuit(text):
 def names_only(text):
     """The part number a description gives when all else it holds is what kind of part that is: 'GD32F103C8T6 MCU', '25LC256 SPI EEPROM'; '' for
     any other ('MP2359 freewheeling Schottky diode' beside an SS34: the chip it works with)."""
-    said = plain(text)
+    said, words, noun = plain(text), [], False
     if re.search(r"(?i)module|board|(?<![a-z])kit(?![a-z])", said):                  # ('5GHz WiFi Module RTL8812EU': the chip in it)
         return ""
     for _, says, _ in KINDS:
-        said = says.sub(" ", said)
-    said = statement(_BUS.sub(" ", said))
+        said = says.sub(" \0 ", said)
+    for word in reversed(_BUS.sub(" ", said).split()):                               # ('low noise LDO TPS7A20', but not 'ESP32 power')
+        noun = word == "\0" or noun and not _FILLER.sub("", word).strip("-")
+        words += [] if noun else [word]
+    said = statement(" ".join(reversed(words)))
     return said[1] if said else ""
+
+
+def works_with(text, libraries):
+    """Whether the part a text names is of another kind than the text does, so what the line's own part works with: 'LED ESP32', 'capacitor AMS1117',
+    'flash STM32F103' (a processor has flash, but nobody calls it one). libraries: the KiCad libraries of the part named."""
+    facts = [str(x).replace("_", " ") for x in libraries]
+    if facts and all(re.match(_INSIDE, x) for x in facts):
+        return bool({kind for kind, says, _ in KINDS if says.search(plain(text))} - {"microcontroller", "FPGA", "radio", "GNSS receiver", "secure element"})
+    return bool(facts) and all(other_kind(text, x) for x in facts)
 
 
 # what texts call a kind of connector, and the KiCad libraries with such lands (a land's own name may say it too: 'JAE_SIM_Card')

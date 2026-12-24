@@ -3097,12 +3097,14 @@ def called_clash(st, ln, before=()):
     if not re.match(r"standard:|kicad:(?:Device|Switch|Connector\w*):", source) or any(str(c or "").startswith("part kind: ") for c in before):
         return None
     own = _own_values(ln)
+    told = re.match("(?:R|R_US|C|C_Polarized|L|FerriteBead)$", src[-1]) and other_part.in_anothers_unit(source, ln.get("value"))      # (by the check of its Value)
     henry = lambda t: any(c == "Inductors" for c, _ in description_values(t, "Inductors")) and not description_values(t, "Resistors")
     for said in PK.what_cells(ln, kinds=True):
         where = "BOM description" if said == str(ln.get("description") or "") else "BOM line's"
         if src[-1] == "FerriteBead" and henry(said):                                   # (a bead is bought by its ohms at 100 MHz)
             return f"part kind: the symbol drawn is a ferrite bead's but the {where} {said[:60]!r} is an inductance: check which part the BOM line is"
-        if other := not PK.circuit(said) and (PK.not_a(src[-1], said) or _number_of(ln) and other_part.of_another(source, said, own)):
+        if other := (not PK.circuit(said) and (PK.not_a(src[-1], said) or _number_of(ln) and other_part.of_another(source, said, own))
+                     or not told and other_part.in_anothers_unit(source, said)):
             return (f"part kind: the symbol drawn is {'a switch' if src[1] == 'Switch' else PK.shows(src[-1]) or 'a connector'}'s but the {where} {said[:60]!r} names "
                     f"{_an(other)} {other}: check which part the BOM line is")
     return None
@@ -3208,6 +3210,8 @@ def other_part_clash(st, ln):
         a, b = (re.match(r"(\d{0,2}[A-Z]+?)(\d{2}(?=[A-Z]+\d{2}))?[A-Z]*(\d{2,})", re.sub(r"^SN(?=74)", "", t.upper())) for t in (w, mpn))
         (names, libs), (own, ours) = _kicad_kind(w), _kicad_kind(mpn)
         series = a and b and a[1] == b[1] and len(a[3]) == len(b[3]) >= 3 and MD._two_types(w, mpn) == "two"
+        if w == only and not sister and not series and PK.works_with(desc, libs):
+            continue
         if w == only or sister or series or libs & ours and not names & own:
             return (f"part number: the BOM line's description {desc[:60]!r} names {w}, another part than its number {mpn}: check which of the "
                     "two the line is, then fix the BOM line")
