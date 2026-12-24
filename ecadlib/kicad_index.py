@@ -146,14 +146,20 @@ def two_readings(s):
     return m.group(1) + ("." + dec if dec else "") + rest, m.group(1) + m.group(2) + rest
 
 
+# an R and whole ohms at the start of a Value (as read_value takes it), or behind its size, tolerance, power or voltage: '1% R100', '0603 1/10W R22'
+_R_FIRST = re.compile(r"R([1-9]\d*)\s*(?:Ω|ω|(?i:ohms?))?(?=\s|$)|(?=\d)(?:(?:0201|0402|0603|0805|1206|1210|1812|2010|2512|\d[\d./]*\s*(?:%|m?W|V|ppm)|[A-Za-z]{3,})"
+                      r"(?:[\s,;/_-]|[()])+)+[Rr]([1-9]\d*)(?:Ω|ω|\s*(?i:ohms?))?(?![\w.])")
+
+
 def r_in_front(s):
     """'R100' -> ('100', '0.1'), the two values in ohm of a resistor's Value that begins with an R and whole ohms: the R is
     the decimal point of a marking (0.1 ohm), and lists write 100 ohm so too. None for any other value: 'R010' has a zero
     behind the R (10 milliohm; nobody writes 010 ohm), 'R0' is 0 either way. read_value takes the decimal point: a part
     number says which it is, and without one nothing should be built, picked or merged by such a value. A coil's R47 is
     0.47 uH: not asked for one."""
-    m = re.match(r"R([1-9]\d*)\s*(?:Ω|ω|(?i:ohms?))?(?=\s|$)", short_units(str(s or "").strip()))      # (read_value's own)
-    return (m.group(1), f"{float('0.' + m.group(1)):g}") if m else None
+    m = _R_FIRST.match(short_units(str(s or "").strip()))
+    ohms = m and (m.group(1) or m.group(2))
+    return (ohms, f"{float('0.' + ohms):g}") if m else None
 
 
 def parse_value(s, with_unit=False):
