@@ -202,6 +202,7 @@ def single_diode(paths, words, part):
 def check(data, pins, part, package=()):
     """The symbol's three pins against the drawing -> 'agreed', or None (it settles nothing else)."""
     from . import pin_drawing as PD, pin_text as PT
+    from .plain_diode import turned_version
     role = {"A": "A", "ANODE": "A", "K": "K", "CATHODE": "K", "NC": "NC", "N.C.": "NC", "NO CONNECTION": "NC", "NOT CONNECTED": "NC"}
     want = {str(n).strip(): role.get(" ".join(str(nm or "").upper().split())) for n, nm in pins or ()}
     if len(pins or ()) != 3 or set(want) != {"1", "2", "3"} or sorted(x or "" for x in want.values()) != ["A", "K", "NC"]:
@@ -212,6 +213,7 @@ def check(data, pins, part, package=()):
         if {"1", "2", "3"} <= {w[0] for w in words}:
             said = single_diode(page_paths(data, page), words, part)
             got += [(page, said)] if said else []
-    if len(got) != 1 or got[0][1] != want or _sister(PT.page_texts(data).values(), part) or PT._named_doubt(PT.page_texts(data), got[0][0], package, 3):
+    if len(got) != 1 or got[0][1] != want or _sister(PT.page_texts(data).values(), part) or PT._named_doubt(PT.page_texts(data), got[0][0], package, 3) \
+            or turned_version("\n".join(map(str, PT.page_texts(data).values()))):
         return None
     return {"status": "agreed", "page": got[0][0], "pins": 3, "where": f"diode drawn between the numbered leads under {part}'s name"}

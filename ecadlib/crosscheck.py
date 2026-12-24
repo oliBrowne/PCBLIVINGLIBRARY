@@ -457,6 +457,39 @@ def mirror_matters(pads):
     return not pads or not pads_alike(pads, [(n, -x, y, w, h) for n, x, y, w, h in pads])[0]
 
 
+PLACE_WORD = re.compile(r"^\s*(?:circuit|contact|terminal|term|position|pos|pole|way|lead|pad)s?\b|^\s*(?:circuit|contact|terminal|position|pole)(?=\d)", re.I)
+
+
+def ends_open(res):
+    """Does it matter which end of its row a read's pins are counted from, though the pads alone do not show it? The pins have names
+    of their own (or the read calls the part polarized), and the housing is not where the land's mirror image has it (a right-angle header, a lamp
+    with bent leads: the two pads turned by half a turn stand under a housing on the other side). Two reads that count from
+    the wrong end agree, so pad numbers wait for a drawing that prints them. No outline at all: not known to be alike."""
+    from . import footprint_adv as FA
+    spec = res.get("spec") or {}
+    names = [(p.get("num"), p.get("name")) for p in (res.get("symbol") or {}).get("pins") or ()]
+    own = {str(x or "").strip().upper() for n, x in _end_unnamed(names) if not numbered(n, PLACE_WORD.sub("", str(x or "")))}
+    if not pads_read(spec) or not (len(own) > 1 or spec.get("polarized") is True):
+        return False
+    try:
+        pads, body = FA.table_layout(spec)[:2]
+        at = _centred([(str(p.get("num") or ""), p["x"], p["y"], *((p["w"], p["h"]) if _num(p.get("w")) and _num(p.get("h")) else p["drill"]))
+                       for p in pads])
+    except Exception:                                 # noqa: BLE001 -- does not build: no pads to ask about
+        return False
+    x, y = ((body[0] + body[2]) / 2 - pads[0]["x"] + at[0][1], (body[1] + body[3]) / 2 - pads[0]["y"] + at[0][2]) if body else (0, 1e3)
+    below, alike = [(n, -px, *q) for n, px, *q in at], False
+    for q in range(4):
+        u, v = -x, y
+        for _ in range(q):
+            u, v = -v, u
+        if pads_alike(at, below, (q,))[0]:
+            if max(abs(u - x), abs(v - y)) <= BODY_SIDE:
+                return False
+            alike = True
+    return alike                                      # (else the pads show it themselves: mirror_matters)
+
+
 def _cut_box(p):
     """The corners cut off a polygon pad that is its own w x h box with corners cut straight (a thermal pad's pin 1
     corner) -> [(corner, cut along x, cut along y)], corner as (-1 | 1, -1 | 1), or None for any other shape. Every
@@ -2579,7 +2612,7 @@ def run(reader, job, res, model):
     first["polar"] = polar_part(job, res)
     # a terminal block's positions have no function: where the pages print no numbers, any order along the row is right
     first["unmarked"] = not job.get("search_several") and bool(TERMINAL_BLOCK.search(str(job.get("search_description") or "")))
-    first["view_open"] = first["view_open"] and not first["unmarked"]
+    first["view_open"] = first["view_open"] and not first["unmarked"] or ends_open(res)
     checks = [against_table(first, n, where) for where, n in
               standard_matches(job.get("bom_package", job.get("package")), res["spec"].get("name"),
                                                job.get("search_package"))

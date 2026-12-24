@@ -21,7 +21,23 @@ BAND = re.compile(r"cathode band\b|(?:color |colour )?band (?:denotes|indicates|
                   r"(?:color |colour |polarity |laser )*band", re.I)
 NOT_BAND = re.compile(r"no cathode band|anode band|band (?:denotes|indicates|marks|on|at) (?:the )?anode|bi-?directional|(?:without|not) (?:a |the )?(?:cathode )?band|"
                       r"\banode\b[^.;:\u2022]{0,60}\bband\b|\bband\b[^.;\u2022]{0,60}\banode\b", re.I)       # (any sentence with both)
+# "reverse" is a word of every diode's sheet: these are what it may stand before; before any other word (polarity, version, type,
+# mount, nothing at all) the sheet may sell the part the other way round too
+REVERSE = re.compile(r"\brevers\w*(?:[\W\d_]*([a-z]+))?", re.I)
+ELECTRICAL = re.compile(r"voltages?|currents?|recover\w*|leakage|bias\w*|breakdown|blocking|stand|standoff|working|peak|repetitive|dc|max(?:imum)?|min(?:imum)?|typ(?:ical)?|rms|applied|engineer|"
+                        r"power|energy|surge|avalanche|pulse|charge|capacitance|characteristics?|transfer|operation|zener|v|i|[vi]rw?m?s?|trr", re.I)
+GUARDED = re.compile(r"\brevers\w*[\s-]+(?:polarity|battery)[\s-]+protect\w+|\bprotect\w*\s+(?:against|from)\s+(?:a\s+)?revers\w*[\s-]+(?:polarity|battery)\b", re.I)
+OTHER_WAY = re.compile(r"\bopposite\b|\binvert\w*|\binverse\b|\bother (?:way|end)\b|\b(?:swapped|exchanged|interchanged)\b|\b(?:both|either|two|normal|standard|alternat\w+|optional) polarit\w+|"
+                       r"\bsuffix\w*\W{0,4}(?:letter\W{0,4})?R\b|\bR\W{0,4}suffix", re.I)
 BODY_TOL = 0.15
+
+
+def turned_version(text):
+    """Does a sheet speak of a version with the poles the other way round ("suffix R: reverse polarity"), or of reversing in words
+    that are not known? Then its band, flat or drawing is not known to be this part's. Protection against a reversed supply and a
+    diode's reverse ratings are no such version."""
+    flat = GUARDED.sub(" ", " ".join(str(text or "").split()))
+    return bool(OTHER_WAY.search(flat)) or any(not ELECTRICAL.fullmatch(m[1] or "") for m in REVERSE.finditer(flat))
 
 
 def _span(v):
@@ -71,6 +87,8 @@ def land(spec, checks, texts, part, said):
     flat = " ".join(every.split())
     if not BAND.search(flat) or NOT_BAND.search(flat):
         return no("its datasheet does not say that the band is the cathode")
+    if turned_version(flat):
+        return no("its datasheet speaks of a version with the opposite polarity")
     second = [c for c in checks or () if c.get("source") == "second read"]
     if any(c.get("status") == "disagreed" for c in checks or ()) or len(second) != 1 or second[0].get("status") != "agreed" or \
             not {"pin_count", "body_length", "body_width", "lead_span"} <= set(second[0].get("agreed") or ()) or second[0].get("doubts"):

@@ -284,3 +284,45 @@ def test_first_to_last_pin_distances_tell_a_no_lead_bodys_way():
     assert c["status"] == "agreed" and "body_axes" in c["agreed"] and not c.get("tie_breaks"), c
     assert said(LGA, None)["status"] == "disagreed" and said(LGA, False)["status"] == "disagreed"
     assert "body_axes" in fields(said(turned, False)) and "body_axes" in said(turned, None)["not_compared"]     # LSM6DSOXTR
+
+
+# ---------------------------------------------------------------- two named pins under a housing on one side
+def angled(names=("BAT+", "BAT-"), y=(-6, 1.6), n=2, body=True, **kw):
+    pads = table(*[(str(i + 1), ((n - 1) / 2 - i) * 2, 0, 1.2, 1.7) for i in range(n)])
+    if body:
+        pads["body"] = {"x1": -n - 1, "x2": n + 1, "y1": y[0], "y2": y[1]}
+    spec = dict({"package_type": "custom", "name": "X", "pin_count": n, "body_length": 2 * n + 2, "body_width": y[1] - y[0], "unresolved": [], "pad_table": pads}, **kw)
+    return {"spec": spec, "symbol": {"pins": [{"num": str(i + 1), "name": x} for i, x in enumerate(names)]}}
+
+
+def test_the_housing_says_whether_the_end_matters():
+    for res, open_ in ((angled(), True), (angled(("", ""), polarized=True), True), (angled(("A", "B", "C", "D"), n=4), True),
+                       (angled(y=(-3, 3)), False), (angled(("1", "2")), False), (angled(("CIRCUIT1", "CIRCUIT2")), False), (angled(("1", "End")), False),
+                       (angled(body=False), False), (angled(body=False, body_length=None, body_width=None), True)):
+        assert CC.ends_open(res) is open_, res
+    tht = angled()
+    for p in tht["spec"]["pad_table"]["pads"]:
+        p.update(type="tht", drill=.8)
+    assert CC.ends_open(tht)
+
+
+def test_two_reads_that_count_from_the_same_wrong_end_do_not_settle_it():
+    res = angled()
+    pins, dims = res["symbol"]["pins"], {"body_length": 6, "body_width": 7.6}
+    cc, _ = run(res["spec"], pins, lambda asks: message("custom", 2, dims, pins, res["spec"]["pad_table"]))
+    assert cc["status"] == "self-checked" and cc["numbers_left"] and not confirmed(cc), cc
+    mid = angled(y=(-3.8, 3.8))
+    cc, _ = run(mid["spec"], pins, lambda asks: message("custom", 2, dims, pins, mid["spec"]["pad_table"]))
+    assert not cc.get("numbers_left"), cc
+
+
+@lite
+def test_the_look_has_to_print_the_numbers_of_both_ends(monkeypatch):
+    from tests import test_drawing_check_1222 as T
+    res = angled(("", ""), polarized=True)
+    pads = [T.pad(1, 0, 1.2, 1.7), T.pad(-1, 0, 1.2, 1.7)]
+    draw = {"page": 30, "unit": "mm", "for_part": "yes", "pads_drawn": 2, "dims": [T.dim("pad_size", T.H, 1.2), T.dim("pad_size", T.V, 1.7), T.dim("centres", T.H, 2.0)]}
+    look = lambda **k: T.land_drawn(monkeypatch, [dict(draw, **k)], pads=pads, spec=res["spec"], numbers_left=True, uncompared=["pad_numbers"])[0]
+    assert look() == "self-checked" and T.land_drawn.st["pads_ends"]
+    assert look(pins={"left": ["1"], "right": ["2"]}) == "self-checked"
+    assert look(pins={"left": ["2"], "right": ["1"]}) == "agreed"

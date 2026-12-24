@@ -217,3 +217,15 @@ def test_pages_that_say_what_the_number_orders():
     one = [PROSE if t is lands[1] else t for t in texts]
     assert not {7, 8} & set(DR.pages(one, "PTS645SM43SMTR92 LFS"))                                # (one land: nothing to choose)
     assert len(DR.pages([lands[0]] * 9 + texts, "PTS645SM43SMTR92 LFS")) == DR.MAX_PAGES
+
+
+@lite
+def test_the_release_gate_asks_which_end_is_which(monkeypatch):
+    asked = []
+    monkeypatch.setattr(DC, "verdict", lambda pads, ds, named=False, bare=0, ends=False: asked.append(ends) or dict(
+        {"status": "maker", "land": "agrees", "own": True, "pads": 2, "numbers": "open" if ends else None}, **({"ends": True} if ends else {})))
+    for ends in (True, False):
+        run, st = _Run(SEEN), _st("datasheet:https://x/y.pdf", pads_listed=True, pads_ends=ends)
+        (run.out / "land.kicad_mod").write_text(_mod(BOSSED[:2]), encoding="utf-8")
+        run.kicad_land_drawn(st, {"name": "x", "parameters": []}, {}, {})
+        assert asked[-1] is ends and bool(st["verify"]) is ends

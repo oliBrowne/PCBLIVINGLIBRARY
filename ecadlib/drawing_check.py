@@ -946,12 +946,39 @@ def _long_way(pads, dims, rows, view):
     return (ext[0] > ext[1]) == (sum(body[0]) > sum(body[1]))
 
 
-def numbers(pads, drawings):
+# a land drawn as the solder side shows it: the look is asked for the side of an outline only, so the land's own caption has to say it
+BELOW = re.compile(r"\b(?:bottom|under[\s-]?(?:side|neath)|(?:from|view\w*|seen|as) (?:the )?(?:below|beneath)|(?:below|beneath) view|back|rear|reverse|mirror\w*|(?:solder(?:ing)?|copper|wiring|foil|track|trace|circuit|conductor|b)"
+                   r"[\s-]*(?:side|face|surface))\b|l(?:\u00f6|oe)tseite|unterseite|von unten|c\u00f4t\u00e9 (?:soudure|cuivre)|\u5e95|\u80cc\u9762|\u53cd\u9762|\u710a\u63a5\u9762|"
+                   r"\u88cf\u9762|\u88cf\u5074|\u306f\u3093\u3060\u9762|\u534a\u7530\u9762", re.I)
+FROM_BELOW = re.compile(r"\bbottom[\s-]*(?:view|side|layer|face)|\bunder[\s-]?(?:side|neath)|\b(?:from|as)\s+(?:the\s+)?(?:below|beneath|back|rear|bottom)|\bmirror\w*|"
+                        r"\b(?:back|rear|reverse|solder(?:ing)?|copper|wiring|foil|track|b)[\s-]*(?:side|view|face)\b", re.I)
+OF_LAND = re.compile(r"\b(?:lands?|pcb|boards?|pads?|holes?|layouts?|footprints?)\b", re.I)
+
+
+def land_from_below(drawing, notes=""):
+    """Does a land's caption, or a clause of the look's notes about the land, say that it is seen from below? Its numbers are then
+    those of the mirrored land, and two reads that copied it as printed fit it."""
+    return bool(BELOW.search(str(drawing.get("title") or ""))) or \
+        any(FROM_BELOW.search(x) and OF_LAND.search(x) for x in re.split(r"[.;](?=\s|$)|\n", str(notes or "")))
+
+
+def _ends(pads, drawing):
+    """The pads of a part whose housing stands on one side of their row: a land that prints every number, as it is drawn. Turned by half a
+    turn it is the part the wrong way round, so no turn is tried ("open": also where the drawing lies another way)."""
+    if _one(pads, in_mm(drawing)["dims"], False, in_mm(drawing).get("tol", TOL))[0]:
+        return "open"
+    each = [_rows_match(_row(pads, s), [PIN_WORD.sub("", str(n).strip()) for n in r]) for s, r in (drawing.get("pins") or {}).items() if r]
+    said = {id(p) for e in each if e for p in e[0]}
+    return "match" if each and None not in each and len(said) == len(pads) and not sum(e[1] for e in each) else "open"
+
+
+def numbers(pads, drawings, ends=False):
     """Do the finished pads carry the numbers the maker's drawings print at them? -> "match" (at least one drawing said to be this
     part's shows them, none contradicts), "differs", or "open" (nothing that could be compared). The footprint may stand turned by
-    any quarter turn: that is the same footprint. Never mirrored."""
-    said = [_numbers_in(pads, d, which == "outlines") for which in ("lands", "outlines") for d in drawings.get(which) or ()
-            if d.get("for_part") == "yes"]
+    any quarter turn: that is the same footprint. Never mirrored: a land seen from below says nothing. ends: `_ends`."""
+    lands = [d for d in drawings.get("lands") or () if d.get("for_part") == "yes" and not land_from_below(d, drawings.get("notes"))]
+    said = [_ends(pads, d) for d in lands] if ends else [_numbers_in(pads, d, False) for d in lands] + \
+        [_numbers_in(pads, d, True) for d in drawings.get("outlines") or () if d.get("for_part") == "yes"]
     return "differs" if "differs" in said else "match" if "match" in said else "open"
 
 
@@ -971,7 +998,7 @@ def _one_part(pads, lands, outlines):
     return got["status"] == "agrees" or got["status"] == "unproven" and got["why"] == ["the leads' width"]
 
 
-def verdict(pads, drawings, named=False, bare=0):
+def verdict(pads, drawings, named=False, bare=0, ends=False):
     """What the maker's drawings (drawing_read.read) say of these pads -> {"status", "why", "page", "land", "leads"}:
 
     maker     the pads are the maker's own printed copper
@@ -989,7 +1016,8 @@ def verdict(pads, drawings, named=False, bare=0):
     "off" how far in mm the pads are from the printed land, at the dimension they are farthest from (None: not said).
     named: the footprint was taken by its name, not built from a read of this datasheet (_from_lands).
     "unread": the pages of plain lands with this many pads that print letters only, when no number of any land was read.
-    bare: how many locating holes it has beside its pads (`pegs`); "pegs" gives it back: where they are was not compared."""
+    bare: how many locating holes it has beside its pads (`pegs`); "pegs" gives it back: where they are was not compared.
+    ends: it matters from which end the pads are counted (crosscheck.ends_open): "numbers" is said of two pads too, and "ends" gives it back."""
     if drawings.get("status") != "read":
         return {"status": "waiting" if drawings.get("status") == "waiting" else "none",
                 "why": [str(drawings.get("why") or "no drawing")], "page": None, "land": None, "leads": None, "off": None}
@@ -1001,7 +1029,7 @@ def verdict(pads, drawings, named=False, bare=0):
     unread = [] if any(d.get("dims") for d in copies) or leads and leads["status"] == "differs" else \
         [d.get("page") for d in copies if d.get("pad_shape") == "plain" and d.get("page") and d.get("pads_drawn") in _pads_counted(pads)]
     out = {"land": land and land["status"], "leads": leads and leads["status"], **({"unread": unread} if unread else {}), "off": (land or {}).get("off"), "pads": len(pads), "pegs": bare,
-           "numbers": numbers(pads, drawings) if len(pads) > 2 else None}
+           "numbers": numbers(pads, drawings, ends) if ends or len(pads) > 2 else None, **({"ends": True} if ends else {})}
     if out["land"] == "agrees":
         said = [check_leads(pads, in_mm(d))["status"] for d in _whole([d for d in outlines if d.get("for_part") == "yes"])]
         return dict(out, status="maker", why=[], page=lp, turned=bool(land.get("turned")) and _uneven(pads),

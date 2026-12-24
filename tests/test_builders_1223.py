@@ -225,6 +225,23 @@ def test_what_is_not_one_plain_diode_is_not_taken():
         assert diode(said=said) == none, said
 
 
+TURNED = ("Polarity: Cathode Band (suffix R: reverse polarity)", "Reversed polarity available", "For the opposite version add suffix R",
+          "add suffix R", 'Suffix "R" on request', "Part numbers ending in R have the opposite polarity", "Polarity reversed on the -R type",
+          "Reverse version: SDM10U45R", "Inverse polarity types on request", "Available in both polarities", "Reverse type SDM10U45R", "R = reverse", "SK34R for swapped polarity")
+NOT_TURNED = ("Reverse Voltage 45 V, Reverse Current 1 uA", "reverse polarity protection", "Protection against reverse polarity", "Reverse Recovery Time trr",
+              "Reverse Leakage at VR = 10 V", "Peak Repetitive Reverse Voltage", "reverse battery protection", "Typical Reverse Characteristics", "DC reverse, VR")
+
+
+def test_a_sheet_that_sells_the_part_the_other_way_round_too():
+    from ecadlib import plain_diode as PD
+    for t in TURNED:
+        assert PD.turned_version(t) and diode(SHEET + t + "\n") == (None, None), t
+        assert lamp(text=t) is None, t
+    for t in NOT_TURNED:
+        assert not PD.turned_version(t) and diode(SHEET + t + "\n") == ("D_SOD-523", "D_Schottky"), t
+        assert lamp(text=t) == lamp() is not None, t
+
+
 def test_the_outline_has_to_be_that_cases():
     none = (None, None)
     for spec in ({"body_width": {"min": 1.6, "max": 1.8}}, {"lead_span": {"min": 2.3, "max": 2.7}}, {"lead_span": None}, {"pin_count": 3},

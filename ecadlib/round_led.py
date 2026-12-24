@@ -166,6 +166,9 @@ def land(spec, pins, notes, checks, said, text="", dims=None):
         return None, "no 3 or 5 mm lens found"
     if any(x is not lamp and x[5].search(text or "") for x in LAMPS):
         return None, "the datasheet prints more than one lens size"
+    from .plain_diode import turned_version
+    if turned_version(text):
+        return None, "its datasheet speaks of a version with the opposite polarity"
     words = [list(map(str, notes or ())), list(map(str, two.get("says") or ()))]
     label = lambda k: str(((dims or {}).get(k) or {}).get("label") or "")
     hole = _nom(spec.get("drill"))

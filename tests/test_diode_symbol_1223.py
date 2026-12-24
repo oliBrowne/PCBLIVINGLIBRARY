@@ -2,6 +2,7 @@
 every other drawing than one plain diode between two of the three numbered leads says nothing.
 Plain functions: python3 -m tests.run_all test_diode_symbol_1223"""
 from ecadlib import diode_symbol as DS
+from tests.fixtures_lite import lite
 
 BODY = (60, 495, 145, 532)
 LEADS = {"1": (69, 478, 80, 495), "2": (125, 478, 137, 495), "3": (97, 532, 109, 550)}
@@ -64,3 +65,19 @@ def test_a_mirrored_or_turned_numbering_is_not_read():
     swap = {"1": LEADS["2"], "2": LEADS["1"], "3": LEADS["3"]}
     assert ask(*PLAIN, numbers=swap) is None
     assert ask(*PLAIN, numbers={"3": LEADS["1"], "2": LEADS["2"], "1": LEADS["3"]}) is None
+
+
+@lite
+def test_a_sheet_with_reversed_versions_proves_no_drawing(monkeypatch):
+    from ecadlib import pin_drawing as PD, pin_text as PT
+    pages = {}
+    words = [(n, 0, 0, 0, 0, 7.0) for n in "123"]
+    monkeypatch.setattr(PT, "page_texts", lambda data: pages)
+    monkeypatch.setattr(PT, "_named_doubt", lambda *a: None)
+    monkeypatch.setattr(PD, "page_words", lambda data, page: words)
+    monkeypatch.setattr(DS, "page_paths", lambda data, page: [])
+    monkeypatch.setattr(DS, "single_diode", lambda *a: {"1": "A", "2": "NC", "3": "K"})
+    pins = [("1", "A"), ("2", "NC"), ("3", "K")]
+    for text, good in (("Reverse voltage 30 V", True), ("suffix R: reverse polarity", False), ("Reversed pinout: XY54R", False)):
+        pages[1] = text
+        assert bool(DS.check(b"", pins, "XY54")) is good, text

@@ -104,7 +104,7 @@ def judge_read(verdict, listed=False, seen=None):
                       + (why or "not every number of it could be read"))
     if s in ("maker", "leads") and v.get("numbers") == "differs":
         return HELD, f"footprint: the pads built from the read carry other numbers than the maker's drawing{page} prints at them"
-    if s in ("maker", "leads") and listed and v.get("numbers") != "match" and v.get("pads") != 2 \
+    if s in ("maker", "leads") and listed and v.get("numbers") != "match" and (v.get("pads") != 2 or v.get("ends")) \
             and not (s == "maker" and seen.get("numbers")):
         return HELD, (f"footprint: the read listed its pads one by one, and the drawing{page} prints too few pad numbers to check "
                       "which number belongs to which pad")

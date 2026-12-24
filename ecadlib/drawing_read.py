@@ -225,6 +225,8 @@ def parse(msg, page_list=()):
                                "for_part": d.get("for_part") if d.get("for_part") in ("yes", "no") else "unclear",
                                "generic": d.get("generic") is True, **shape,
                                "pads_drawn": count(n)})
+    if got.get("notes"):
+        out["notes"] = str(got["notes"])
     return out
 
 
