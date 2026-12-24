@@ -73,6 +73,8 @@ def test_a_hidden_pin_on_no_net_holds_the_part(tmp_path):
     assert held(tmp_path, _1_1=gate + pin(8, "G", 0, -7.62, hide=True)) == "hidden in the Altium symbol and joined to no net: G (8)"
     many = "".join(pin(n, nm, 0, 7.62, hide=True) for n, nm in (("A8", "VDDQ"), ("C1", "VDDQ"), ("A9", "VSS"), ("C9", "VDDQ")))
     assert held(tmp_path, _1_1=gate + many) == "hidden in the Altium symbol and joined to no net: VDDQ (A8, C1, C9), VSS (A9)"
+    for name in ("", "~"):
+        assert held(tmp_path, _1_1=gate + pin("MP", name, 2.54, 0, hide=True)) == "hidden in the Altium symbol and joined to no net: unnamed (MP)", name
     said = M.explain("pins: hidden in the Altium symbol and joined to no net: G (8)")
     assert said["code"] == "pins.hidden_pin" and "--refresh" in said["fix"], said
 
@@ -80,7 +82,7 @@ def test_a_hidden_pin_on_no_net_holds_the_part(tmp_path):
 @lite
 def test_hidden_pins_that_are_meant_to_be_so_do_not(tmp_path):
     gate = pin(1, "A", -7.62, 0, 0, "input")
-    for name in ("NC", "N.C.", "DNC", "NIC", "NC_2", "", "~"):
+    for name in ("NC", "N.C.", "DNC", "NIC", "NC_2"):
         assert not held(tmp_path, _1_1=gate + pin(6, name, 2.54, 0, kind="free", hide=True)), name
     assert not held(tmp_path, _1_1=gate + pin(14, "VCC", 0, 7.62, 270, "power_in", hide=True))              # on the net VCC
     assert not held(tmp_path, {"6": "no_connect"}, _1_1=gate + pin(6, "TEST", 2.54, 0, kind="no_connect", hide=True))   # KiCad's own type

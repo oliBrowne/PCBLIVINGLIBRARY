@@ -1216,7 +1216,7 @@ a minor release may change command-line options and file formats.
   `ecadlib librarian BOM --refresh PART`, then approve the change with `ecadlib part approve`. On a board that already uses such a
   part, check that the pins named have their net.
 - The release check holds every part whose Altium symbol hides a pin and joins it to no net, also a symbol of your own. Pins called
-  NC or NIC, pins without a name and those KiCad marks as not connected may stay hidden.
+  NC or NIC and those KiCad marks as not connected may stay hidden.
 
 ## [0.4.2] - 2026-12-21
 
