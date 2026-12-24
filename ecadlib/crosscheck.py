@@ -156,7 +156,7 @@ def critical(spec):
     # whether the row split is this source's own word: a second source that gave none has no sides to compare (its
     # default split is nobody's reading)
     out["rows_given"] = any(spec.get(k) is not None for k in ("pins_left_right", "pins_top_bottom"))
-    out["turn_unbuildable"] = unbuildable
+    out["turn_unbuildable"], out["rows_fix_body"] = unbuildable, rows_fix_body(spec)
     return out
 
 
@@ -286,6 +286,30 @@ def ep_land_turned(spec):
         return any(a < FG.dim(ep[k])[0] - 0.05 for a, k in zip(size, ("length", "width")))
     except (KeyError, TypeError, ValueError):
         return False
+
+
+def rows_fix_body(spec):
+    """True for a two-row no-lead package with no exposed pad (qfn, rows left and right only, no pad table, no land of its
+    own, no lead place left empty) that builds as read and whose row of terminals, first edge to last at its smallest, is
+    longer than the body's other side at its largest: the pins can only stand along the side the read put them on, so a
+    second read that gives the two sides the other way round has only copied D and E by their letters (STM6601: TDFN-12 of 2 x 3 mm, 6 pins a
+    side at 0.5 mm, 2.65 mm of terminals along the 3 mm side). With an exposed pad other_way_unbuildable decides: a long
+    row does not say which way an oblong pad runs."""
+    from . import footprint_gen as FG
+    if not isinstance(spec, dict) or spec.get("package_type") != "qfn" or \
+            any(spec.get(k) for k in ("exposed_pad", "pad_table", "land", "tab", "pin_positions")):
+        return False
+    try:
+        n, other = FG.rows(spec)
+        pitch, width = _val(spec.get("pitch")), _val(spec.get("terminal_width"))
+        across, along = _val(spec.get("body_length")), _val(spec.get("body_width"))
+        gaps = [x for row in (FG.listed_sides(spec) or {}).values() for x in row if not x]
+        if other or n < 2 or gaps or spec.get("pin_count") != 2 * n or None in (pitch, width, across, along):
+            return False
+        FG.build(spec)
+    except Exception:                                 # noqa: BLE001 -- the read does not build: nothing is decided for it
+        return False
+    return (n - 1) * pitch[1] + width[1] > across[2] + 0.1 and (n - 1) * pitch[2] + width[2] <= along[1] + 0.05
 
 
 def body_axes_open(spec):
@@ -1221,7 +1245,9 @@ def _turn(first, second, table):
         # or unless the read's numbers build only its own way round (other_way_unbuildable: AT24CS01-MAHM)
         ok = first.get("package_type") in TURN_FREE and body == {1} or bool(first.get("land_axes")) or \
             bool(first.get("turn_unbuildable")) and body == {1} and ep is not None and 1 in ep or \
-            first.get("body_way") is True and body == {1} and ep is None
+            first.get("body_way") is True and body == {1} and ep is None or \
+            bool(first.get("rows_fix_body")) and body == {1} and not (first.get("has_ep") or second.get("has_ep")) and \
+            second.get("package_type") == "qfn"
     return [w for w, t in (("body", body), ("exposed pad", ep)) if t == {1}] if ok else []
 
 
@@ -1432,6 +1458,10 @@ def compare(first, second, kind="read", tab_left_out=False):
             rec.setdefault("notes", []).append(
                 "body given with length and width the other way round by the second read; the dimension table's D1 and E1 "
                 "(first to last pin) fit the pins only the read's way")
+        elif not table and first.get("rows_fix_body"):
+            rec.setdefault("notes", []).append(
+                "body given with length and width the other way round by the second read; the row of terminals is longer "
+                "than the body's short side, so the pins can only stand along the long one")
         elif not table and first.get("turn_unbuildable") and "body" in turned:
             rec.setdefault("tie_breaks", []).append(
                 f"{' and '.join(turned)} given with length and width the other way round by the second read; that "
