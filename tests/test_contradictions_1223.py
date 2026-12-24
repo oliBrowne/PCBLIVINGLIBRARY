@@ -976,6 +976,10 @@ def test_a_text_that_is_nothing_but_a_value_is_of_the_part_with_that_unit():
     for symbol, right, wrong in (
             ("Device:R_US", ("10k 1%", "1k 100nF", "50V", "0603 1%", "100 ppm", "5 pins"), ("100nF", "10uF 16V", "10pF", "4.7 µH", "100nF 50V 0603", "10uF, ceramic 10%")),
             ("Device:C", ("100nF 50V", "16V 10%", "20 mOhm", "105C", "10k/100nF"), ("10k 1%", "4k7", "10uH", "2.2 kΩ", "1M 5%")),
+            # a capacitor's code with its tolerance is its own ('104K': 100 nF, K = 10 %, M = 20 %; review of 2026-12-24) ..
+            ("Device:C", ("104K", "104K 50V", "475K 10V 0805", "226M 6.3V", "102K 2KV", "104k 10% 50V", "470K 1KV"),
+             ("100K", "100K 0402", "475K 1%", "102K 0.063W 1%", "104K ohm", "100K ohm 50V")),                 # .. and ohms stay ohms
+            ("Device:C_Polarized", ("107M 6.3V", "476M 16V 20%", "227M"), ("100k 5%",)),
             ("Device:L", ("10uH 2A", "60 mOhm", "1k"), ("10nF", "100nF 50V", "22pF")), ("Device:FerriteBead", ("600R 2A", "1k 100MHz"), ("100nF",)),
             ("Device:LED", ("330R", "2V 20mA", "10k", "20pF"), ("100nF", "10uH")), ("Device:D_Schottky", ("40V 3A", "200pF"), ("100nF 50V", "10uH 3A")),
             ("Device:Crystal", ("8MHz 20pF", "18pF"), ("100nF", "10uH")), ("Device:Fuse", ("1A 0.2 Ohm",), ("100nF",)), ("Device:Varistor", ("1.2nF 14V",), ()),
@@ -986,6 +990,19 @@ def test_a_text_that_is_nothing_but_a_value_is_of_the_part_with_that_unit():
             assert "check which part" in str(asked(symbol, text)), (symbol, text)
     assert "names a capacitor" in asked("Device:LED", "LED red", "100nF")                                   # in the Value, too ..
     assert not asked("Device:R_US", "RES 10K", "100nF") and not asked("Device:R_US", "100nF", "100nF")      # (a resistor's is told by the check of its Value)
+
+
+def test_a_capacitors_code_with_its_tolerance_is_a_value():
+    """'104K 50V' is 100 nF: the text of a 100 nF part, and no other's (review of 2026-12-24). Compared only, never taken for a Value."""
+    from ecadlib import librarian as L
+    from ecadlib.altium_export import description_value
+    clash = lambda value, text: L.value_clash({"folder": "Components/Capacitors", "parameters": [{"name": "Value", "value": value}]}, {"description": text}, {}) or ""
+    for text in ("104K 50V", "CAP CER 104K 50V", "CAP X7R 104K", "0603 104J 50V", "104M"):
+        assert not clash("100nF", text), text
+        assert "another value" in clash("10uF", text), text
+        assert not description_value(text, "Capacitors"), text
+    for text in ("100K 50V", "104Kohm", "104KA93D", "105 C 1000h", "part 104K", "50V 10%"):
+        assert not clash("10uF", text), text
 
 
 def test_p_type_is_p_channel():

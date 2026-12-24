@@ -52,11 +52,14 @@ _UNITS = {"R": "Resistors", "R_US": "Resistors", "C": "Capacitors", "C_Polarized
 _VALUE = re.compile(r"(?i)(?<![a-z\d.])\d+(?:[.,]\d+)? ?(?:[munpµ]f|[unpµm]h|[kmg]?(?:ohms?|[ωΩ]))(?![a-z\d])")
 # a text of nothing but figures ('100nF 50V 10%', '10k 1% 0603'): the unit of its value says of which passive it is ..
 _MEASURED = [(kind, re.compile(rf"(?<![\w.,])\d+(?:[.,]\d+)? ?(?:{unit})(?!\w)")) for kind, unit in (
-    ("capacitor", "[nuµμ][fF]|mF"), ("small capacitor", "[pP][fF]"), ("inductor", "[nuµμm]H"), ("resistor", r"[kKM](?:\d{1,2}|[oO]hms?|OHMS?|[ωΩ])?"))]
+    ("capacitor", "[nuµμ][fF]|mF"), ("small capacitor", "[pP][fF]"), ("inductor", "[nuµμm]H"), ("resistor", r"[kKM](?:\d{1,2}| ?(?:[oO]hms?|OHMS?|[ωΩ]))?"))]
 # .. and on which parts it is another's ('20pF' may be a crystal's load, '10k' the resistor of an LED, '60 mOhm' a coil's loss)
 _NEVER_ITS = [(re.compile(symbol), kinds) for symbol, kinds in (
     (r"R(?:_US)?$", ("capacitor", "small capacitor", "inductor")), (r"C(?:_Polarized)?$", ("resistor", "inductor")), ("L$|FerriteBead", ("capacitor", "small capacitor")),
     ("LED|D_|D$|(?:Poly)?[Ff]use|Crystal|Conn|USB|SW_", ("capacitor", "inductor")))]
+# a capacitor's own code with its tolerance ('104K 50V': 100 nF, K = 10 %, M = 20 %), and what makes such a text ohms ('475K 1%')
+_ITS_CODE = re.compile(r"(?i)(?<![\w.,])(?:\d\d[1-9]|\d\d0(?=.*\dk?v))[km](?!\w)")
+_NO_CODE = re.compile(r"(?i)ohm|[ωΩ]|\d ?m?w(?![a-z])|(?<![\d.])(?!(?:10|20) ?%)\d[\d.]* ?%")
 # a plug's or a switch's line names what is behind it ('Hall sensor', 'LED power injection', 'FPGA JTAG'), so it takes more to tell: these cannot be there ..
 _NEVER_PLUGGED = {kind for kind, *_ in PK.KINDS} - set(
     "LED|sensor|temperature sensor|motion sensor|GNSS receiver|radio|display|microphone|relay|motor driver|battery charger|development board|FPGA|microcontroller|thermistor|potentiometer|photodiode|buzzer|transformer|Ethernet|"
@@ -163,10 +166,12 @@ def _on_a_plug(words, text, not_a_kind=()):
 
 def in_anothers_unit(source, text):
     """The passive a text of nothing but figures is of when the part drawn has no value in that unit: 'capacitor' for '100nF 50V' on a resistor or a plug."""
-    said = [(kind, rx) for kind, rx in _MEASURED if rx.search(str(text or ""))]
-    if len(said) != 1 or said[0][0] not in next((kinds for rx, kinds in _NEVER_ITS if rx.match(str(source or "").split(":")[-1])), ()):
+    name, text = str(source or "").split(":")[-1], str(text or "")
+    said = [(kind, rx) for kind, rx in _MEASURED if rx.search(text)]
+    if len(said) != 1 or said[0][0] not in next((kinds for rx, kinds in _NEVER_ITS if rx.match(name)), ()) or \
+            name in ("C", "C_Polarized") and _ITS_CODE.search(text) and not _NO_CODE.search(text):
         return ""
-    left = PK._FILLER.sub(" ", PK._BUS.sub(" ", said[0][1].sub(" ", str(text))))
+    left = PK._FILLER.sub(" ", PK._BUS.sub(" ", said[0][1].sub(" ", text)))
     nothing_else = all(re.fullmatch(r"[\W\d.%]+", w) or PK._CASE.fullmatch(w) or PK._FIGURE.fullmatch(w) for w in re.split(r"[\s,;/()]+", left) if w)
     return said[0][0].split()[-1] if nothing_else else ""
 
