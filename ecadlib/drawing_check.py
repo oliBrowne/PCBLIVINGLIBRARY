@@ -358,7 +358,6 @@ def _one(pads, dims, turned, tol0=TOL):
         axes = {"horizontal": (0,), "vertical": (1,)}.get(d.get("axis"), (0, 1))
         least = d.get("min") is not None and d.get("max") is None and d["min"] == v and kind in ("pad_size", "outer")
         todo.append((kind, v, tol, exact, tuple(1 - a for a in axes) if turned else axes, min(ABOVE_MIN[2], max(ABOVE_MIN[0], ABOVE_MIN[1] * v)) if least else 0))
-    todo, datum = _from_line(forms, todo)
     again = True
     while again:                                      # a measure two things share is settled once the others fix one of them
         again, left = False, []
@@ -376,27 +375,7 @@ def _one(pads, dims, turned, tol0=TOL):
     for h in bores:
         if not any(abs(h - v) <= tol for v, tol in holes):
             (differ if holes else unsure).append(("hole", h, ()) if holes else f"hole {h:g}")
-    return differ, unsure, datum
-
-
-def _from_line(forms, todo):
-    """A land with a wide pad facing two small ones is often measured from a centre line that is not its middle ("0.7" up to the one
-    row, "1.2" down to the other: Bourns TC33). Where the line is no number says, but the two together are the gap between the rows.
-    -> (todo with that gap in place of the two, was it done): only of exactly two such measures on one axis of a land whose two
-    ends differ, neither of which the pads have as it stands, and only when the sum is a gap and nothing else."""
-    for a in (0, 1):
-        two = [t for t in todo if t[0] == "edge_to_centre" and t[4] == (a,)]
-        fits = lambda kind, v, tol: any(abs(f[0] - v) <= tol + 1e-9 for f in forms[a].forms(kind))
-        ends = [{(round(sign * p["c"][a], 2), round(p["s"][a], 2)) for p in forms[a].pads} for sign in (1, -1)]
-        if len(two) != 2 or ends[0] == ends[1] or not all(t[3] for t in two) or any(fits("edge_to_centre", *t[1:3]) for t in two):
-            continue
-        v, tol, exact = sum(t[1] for t in two), two[0][2], two[0][3]
-        least = min((p["s"][a] for p in forms[a].pads if not p["ep"]), default=0)
-        if any(t[1] > least + SAME for t in two):     # (to the pad's far edge it may be: a shorter one would lie across the line)
-            continue
-        if fits("inner", v, exact) and not any(fits(k, v, tol) for k in ("outer", "centres", "pad_size")):
-            return [t for t in todo if t not in two] + [("inner", v, tol, exact, (a,), 0)], True
-    return todo, False
+    return differ, unsure
 
 
 def _said(d, pads, turned):
@@ -489,10 +468,10 @@ def check(pads, drawing, swapped=False):
         return {"status": "differs", "why": [_pieces_differ(pads, drawing)]}
     best = None
     for turned in (False, True):
-        differ, unsure, line = _one(pads, drawing.get("dims") or [], turned, drawing.get("tol", TOL))
-        got = (len(differ), len(unsure), turned, differ, unsure, line)
+        differ, unsure = _one(pads, drawing.get("dims") or [], turned, drawing.get("tol", TOL))
+        got = (len(differ), len(unsure), turned, differ, unsure)
         best = got if best is None or got[:2] < best[:2] else best
-    _, _, turned, differ, unsure, line = best
+    _, _, turned, differ, unsure = best
     if unsure and not differ:                         # in words: the bare list read as if something had been compared (2026-12-23)
         unsure = [f"the numbers read from the drawing leave {len(unsure)} of the pads' places and sizes open ({', '.join(unsure[:2])}"
                   f"{', ...' if len(unsure) > 2 else ''})"]
@@ -514,7 +493,7 @@ def check(pads, drawing, swapped=False):
         return {"status": "differs", "why": [_said(d, pads, turned) for d in differ], "off": _off(differ, pads)}
     if unsure or not n and not drawing.get("generic"):
         return {"status": "unproven", "why": unsure or ["how many pads the drawing shows"]}
-    return {"status": "agrees", "why": [], **({"turned": True} if turned else {}), **({"line": True} if line else {})}
+    return {"status": "agrees", "why": [], **({"turned": True} if turned else {})}
 
 
 TIP, HEEL, SIDE = 0.05, 0.12, 0.06    # mm a lead at the worst end of its tolerance may stand past its pad's outer end, inner
@@ -803,7 +782,13 @@ def _from_lands(outlines, lands):
     return out
 
 
-LETTER = re.compile(r"\s*[A-Za-z]\w{0,2}\s*(?=[(=\u00b1+-]|$)")       # "pl ±0,15 (pl = 3.5)", "L = 5"
+LETTER = re.compile(r"^\s*[A-Za-z]{1,2}\b[^=]*=\s*(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*\)?\s*$")       # "pl ±0,15 (pl = 3.5)", "L = 5": never "REF (5.08)"
+
+
+def _letter_is(d):
+    """A measure printed as a series' letter with this part's own value beside it."""
+    m = LETTER.match(str(d.get("text") or ""))
+    return bool(m) and isinstance(d.get("value"), (int, float)) and abs(float(m[1].replace(",", ".")) - d["value"]) < 1e-6
 
 
 def _row_said(pads, drawing):
@@ -814,7 +799,7 @@ def _row_said(pads, drawing):
     kinds, n = sorted(d.get("kind") for d in drawing.get("dims") or [] if d.get("kind") != "body"), drawing.get("pads_drawn")
     rows = [r for r in (drawing.get("pins") or {}).values() if r]
     series = n and drawing.get("pad_shape") in ("plain", "unclear") and all(any(p["hole"]) for p in pads) and len(rows) == 1 and len(rows[0]) == n \
-        and any(d.get("kind") == "row_length" and LETTER.match(str(d.get("text") or "")) for d in drawing.get("dims") or [])
+        and any(d.get("kind") == "row_length" and _letter_is(d) for d in drawing.get("dims") or [])
     if not (series or _holes_only(pads, drawing)) or kinds != ["hole", "pitch", "row_length"]:       # (anything else may be a second row or a peg)
         return False
     pitch, length = [next(d.get("value") for d in drawing["dims"] if d["kind"] == k) for k in ("pitch", "row_length")]
@@ -1086,8 +1071,7 @@ def verdict(pads, drawings, named=False, bare=0, ends=False):
         said = [check_leads(pads, in_mm(d))["status"] for d in _whole([d for d in outlines if d.get("for_part") == "yes"])]
         return dict(out, status="maker", why=[], page=lp, turned=bool(land.get("turned")) and _uneven(pads),
                     # one outline that settles nothing is common; beside a second one it may be another package's
-                    own=own and (not land.get("line") or bool(leads) and (leads["status"] == "agrees" or leads["why"] == ["the leads' pitch"]))    # (`_from_line`)
-                    and (len(said) < 2 or set(said) == {"agrees"}) and (
+                    own=own and (len(said) < 2 or set(said) == {"agrees"}) and (
                         "differs" not in (*said, out["leads"]) or _one_part(pads, drawings.get("lands") or [], outlines)))
     mine = [d for d in drawings.get("lands") or [] if d.get("for_part") == "yes" and not d.get("generic")]
     counts = [d.get("pads_drawn") for d in mine]

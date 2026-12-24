@@ -1,5 +1,5 @@
-"""Three ways a maker prints a land whose numbers the look copied right and the comparison did not understand: a gap measured
-from a centre line, a hole pattern drawn for the whole series, a pair of pads measured from the middle."""
+"""Ways a maker prints a land whose numbers the look copied right and the comparison did not understand: a hole pattern drawn
+for the whole series, a pair of pads measured from the middle."""
 from ecadlib import drawing_check as DC, kicad_land_check as KL
 
 H, V = "horizontal", "vertical"
@@ -22,33 +22,11 @@ def seen(lands=(), outlines=()):
     return {"status": "read", "why": "", "lands": list(lands), "outlines": list(outlines)}
 
 
-# Bourns TC33X-2: one wide pad above, two below, 0.7 up and 1.2 down from a centre line
+# Bourns TC33X-2: one wide pad above, two below. Its land gives 0.7 up and 1.2 down from a centre line; whether they end at the pads' near
+# edges the look does not say, so they are not added up (an attack got wrong gaps through)
 TRIM = [pad(0, -1.55, 1.6, 1.5, "2"), pad(-1.0, 1.7, 1.2, 1.2, "1"), pad(1.0, 1.7, 1.2, 1.2, "3")]
-TRIM_LAND = [dim("pad_size", H, 1.6), dim("pad_size", V, 1.5), dim("edge_to_centre", V, .7), dim("edge_to_centre", V, 1.2),
-             dim("pad_size", V, 1.2), dim("pad_size", H, 1.2), dim("gap", H, .8)]
 TRIM_BODY = drawn(3, dim("body", H, 3.0), dim("body", V, 3.8), dim("lead_span", V, 3.8), dim("lead_width", H, .65),
                   pins={"left": [], "right": [], "top": ["2"], "bottom": ["1", "3"]})
-
-
-def _trim(pads=TRIM, dims=TRIM_LAND, body=(TRIM_BODY,)):
-    return KL.judge_read(DC.verdict(pads, seen([drawn(3, *dims)], body)), True)[0]
-
-
-def test_a_gap_measured_from_a_centre_line():
-    assert _trim() == KL.FITS
-    at = lambda y: [TRIM[0], *(dict(p, c=(p["c"][0], y)) for p in TRIM[1:])]
-    centred = lambda ps: [dict(p, c=(p["c"][0], p["c"][1] - (max(q["c"][1] + q["s"][1] / 2 for q in ps) + min(q["c"][1] - q["s"][1] / 2 for q in ps)) / 2)) for p in ps]
-    for y in (1.6, 1.75, 1.2, 2.3, .5):                                   # another gap
-        assert _trim(centred(at(y))) == KL.HELD, y
-    swapped = [dict(p, num={"1": "3", "3": "1"}.get(p["num"], p["num"])) for p in TRIM]
-    assert _trim(swapped) == KL.HELD and _trim([dict(p, c=(p["c"][0], -p["c"][1])) for p in TRIM]) == KL.HELD
-    other = lambda a, b: [dim(d["kind"], d["axis"], {.7: a, 1.2: b}.get(d["value"], d["value"])) if d["kind"] == "edge_to_centre" else d for d in TRIM_LAND]
-    assert _trim(dims=other(.5, 1.4)) == KL.HELD                          # 1.4: may be to the far edge of a pad 1.2 long
-    assert _trim(dims=other(.6, 1.2)) == KL.HELD
-    assert _trim(dims=[*TRIM_LAND, dim("edge_to_centre", V, .3)]) == KL.HELD       # three of them: no two halves
-    assert _trim(dims=[d for d in TRIM_LAND if d["value"] != .7]) == KL.HELD
-    assert _trim(body=()) == KL.HELD                                      # no lead says that the rows are that far apart
-    assert _trim(body=(dict(TRIM_BODY, dims=[dim("lead_span", V, 2.6), dim("lead_width", H, .65)]),)) == KL.HELD
 
 
 def test_square_pads_are_a_row_of_the_axis_they_face():
@@ -69,6 +47,8 @@ def _block(pads=BLOCK, dims=SERIES, n=3, **k):
 def test_a_series_hole_pattern_with_this_parts_row():
     assert _block() == KL.FITS and _block(n=8, generic=True, pins=dict(ROW, bottom=["1"] + [""] * 7)) == KL.FITS    # (691137710002)
     plain = [dict(SERIES[0], text="3,5 \u00b10,15"), *SERIES[1:]]
+    for said in ("REF (3.5)", "typ (3.5)", "No (3.5)", "A", "pl", "pl = 7", "REF = 3.5"):
+        assert _block(dims=[dict(SERIES[0], text=said), *SERIES[1:]]) == KL.HELD, said
     assert _block(dims=plain) == KL.HELD                                  # no letter: three holes are three
     long_ = [dict(SERIES[0], value=7.0, min=6.85, max=7.15, text="pl (pl = 7)"), *SERIES[1:]]
     assert _block(dims=long_) == KL.HELD                                  # three holes, two built

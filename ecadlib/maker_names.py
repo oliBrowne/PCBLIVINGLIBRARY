@@ -125,9 +125,9 @@ def table_names(data, pins, types, part, package):
     return out, theirs, t["page"], {n: r["say"] for n, r in row.items()}
 
 
-_PLAIN = frozenset("""a an the is are as and this pin pins signal input output inputs outputs i o io active low open drain collector logic
-    digital level ttl cmos compatible asserted enable chip select reset shutdown shut down interrupt alert fault flag error clear standby
-    write protect power good ready busy request schmitt trigger internal pullup pull up""".split())
+_PLAIN = frozenset("""a an the is are as this pin pins signal input output inputs outputs i o io active low open drain collector logic
+    digital level ttl cmos compatible asserted enable chip select reset shutdown shut down interrupt alert fault flag error clear
+    write protect ready busy request schmitt trigger internal pullup pull up""".split())
 
 
 def _low_in_words(num, name, say, texts, theirs):
