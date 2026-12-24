@@ -3210,7 +3210,7 @@ def other_part_clash(st, ln):
         a, b = (re.match(r"(\d{0,2}[A-Z]+?)(\d{2}(?=[A-Z]+\d{2}))?[A-Z]*(\d{2,})", re.sub(r"^SN(?=74)", "", t.upper())) for t in (w, mpn))
         (names, libs), (own, ours) = _kicad_kind(w), _kicad_kind(mpn)
         series = a and b and a[1] == b[1] and len(a[3]) == len(b[3]) >= 3 and MD._two_types(w, mpn) == "two"
-        if w == only and not sister and not series and PK.works_with(desc, libs):
+        if w == only and not (sister or series or libs & ours) and PK.works_with(desc, libs):
             continue
         if w == only or sister or series or libs & ours and not names & own:
             return (f"part number: the BOM line's description {desc[:60]!r} names {w}, another part than its number {mpn}: check which of the "
