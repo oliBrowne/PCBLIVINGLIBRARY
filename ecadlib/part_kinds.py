@@ -291,7 +291,7 @@ def what_cells(line, kinds=False):
 
 
 # the letters of a designator, what they stand for, and the KiCad libraries (beside the general ones) whose parts real lists put there: of 3,343
-# lines on 476 lists 3 do otherwise, each a single transistor on U
+# lines on 476 lists 3 do otherwise, each a single transistor on U. Diode_TVS is no library: KiCad has the TVS and ESD diodes in Diode, and lists put them on U too
 _LETTERS = [(letters, what, re.compile(rf"(?:Device|power|Connector|Mechanical|Simulation|{libraries})")) for letters, what, libraries in (
     ("R", "a resistor", "Sensor|Potentiometer|Resistor"), ("C", "a capacitor", "Battery$|Capacitor"), ("L", "an inductor", "RF|Transformer|Filter|Resistor"), ("FB", "a ferrite bead", "Filter|Resistor"),
     ("D|VD|CR|ZD|DZ|LED|TVS", "a diode", "Diode|LED|Power_(?:Protection|Management)|Reference|Triac|Sensor_(?:Optical|Proximity)|Display|Filter|Resistor"),

@@ -524,10 +524,18 @@ def test_a_general_symbol_beside_a_part_of_another_library():
 def test_a_diode_with_a_general_symbol_on_a_chips_designator():
     """281 diodes, 444 LEDs, 13 transistors and 60 crystals of real lists: none on another's letter."""
     from ecadlib import librarian as L
-    for source, ref, held in (("standard:D_TVS", "U3", True), ("standard:D_Zener", "U1", True), ("kicad:Device:LED", "R5", True), ("standard:Q_NMOS_GSD", "D4", True), ("standard:D_TVS", "D3", False), ("standard:D_TVS", "TVS1", False),
+    for source, ref, held in (("standard:D_TVS", "R3", True), ("standard:D_TVS", "Q3", True), ("standard:D_Schottky", "U3", True), ("standard:D_Zener", "U1", True), ("kicad:Device:LED", "R5", True), ("standard:Q_NMOS_GSD", "D4", True), ("standard:D_TVS", "D3", False), ("standard:D_TVS", "TVS1", False),
                               ("kicad:Device:LED", "D5", False), ("kicad:Device:LED", "LED2", False), ("kicad:Device:Crystal", "Y1", False), ("kicad:Device:Crystal", "X1", False), ("standard:Q_NPN_BEC", "Q2", False)):
         why = L.designator_clash({"symbol": {"source": source}}, {"designator": ref, "mpn": "ZZTOP24A", "value": "x"})
         assert bool(why) == held, (source, ref, why)
+    # real lists put a protection diode on U as often as on D (USBLC6, PESD5V0L2BT, ESD122), so it is no contradiction there (ESDALC6V1-1U2 on U136)
+    facts = lambda name, says: {"symbol": {"source": f"kicad:Diode:{name}"}, "order_code": {"symbol": f"Diode:{name}", "mpn": name, "code": "", "facts": says}}
+    for st, mpn, held in (({"symbol": {"source": "standard:D_TVS"}}, "ESDALC6V1-1U2", False), ({"symbol": {"source": "standard:D_TVS_Dual_AAC"}}, "PESD5V0L2BT", False),
+                          (facts("ESD9B5.0ST5G", "ESD protection diode, 5.0Vrwm, SOD-923 diode TVS thyrector"), "ESD9B5.0ST5G", False),
+                          (facts("BAT54S", "Dual schottky barrier diode, in series, SOT-23 schottky diode"), "BAT54S", True)):
+        why = L.designator_clash(st, {"designator": "U136", "mpn": mpn, "value": "x"})
+        assert bool(why) == held, (st, why)
+        assert "TVS" not in L.designator_clash(st, {"designator": "R3", "mpn": mpn, "value": "x"}).replace(mpn, ""), st
     # 8,418 released resistors, capacitors and fuses of real lists: a 0 ohm link in place of a coil or a diode, a load resistor RL4, a capacitor C_D1
     r, c, f = ("kicad:Device:R_US", "RC0603FR-0710KL", "10k"), ("kicad:Device:C", "GRM188R71C104KA01D", "100nF"), ("standard:Polyfuse", "MF-MSMF050-2", "0.5A")
     zero = ("kicad:Device:R_US", "RC0603JR-070RL", "0R")
