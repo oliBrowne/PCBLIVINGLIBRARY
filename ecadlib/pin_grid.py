@@ -836,6 +836,17 @@ def _head_families(head):
     return {_LEADED.get(w.upper(), PT._family(w)) for w in words} - {""}
 
 
+_ONLY_IN = re.compile(r"(?i)^\W*(?:(?:for|in)\s+(?:the\s+)?)?([A-Z0-9][\w-]*(?:\s*(?:,|/|&|\band\b|\bor\b)\s*[A-Z0-9][\w-]*)*)\s+packages?\s+only\b")
+
+
+def _said_others(row, k, part, package):
+    """Does an exposed-pad row with a dash in column k open with the packages it is for, every one of them told and none
+    this part's ('Pad | - | DRB package only.' for a TSSOP-8)?"""
+    said = _ONLY_IN.match(row["say"]) if row["nums"][k].strip() and numbers(row["nums"][k]) == [] else None
+    words = re.split(r"(?i)\s*(?:,|/|&|\band\b|\bor\b)\s*", said.group(1)) if said else ()
+    return any(words) and all(column_is(w, part, package) is False for w in words if w)
+
+
 def _others_pad(row, k):
     """Is an exposed-pad row another package's: a printed dash in column k, and the pad's number in another column
     ('9 | - | EP' of a sheet with a DFN and a SOT-23 column)?"""
@@ -1008,6 +1019,10 @@ def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None, p
             if t["unclear"]:
                 return {"status": "differs", "why": "some of its rows cannot be told apart"}
             pad = ep if want == set(by) - {ep and ep[0]} else None
+            theirs = [r for r in pads if _said_others(r, k, part, package)]
+            pads = [r for r in pads if r not in theirs]
+            if pad and (theirs and not pads or _mine(package) and _mine(package) <= _NO_PAD):
+                return {"status": "other", "why": f"the symbol has a pad {pad[1]}={pad[0]}, and this part's package has none"}
             if not pad and _heads(t, k) & families & _NO_PAD:            # a dash for the pad under a package never made with
                 pads = [r for r in pads if not _others_pad(r, k)]        # one, its number under another: that package's row
             tab = lambda r: re.match(r"(?i)\W*(?:mb|mounting|tab)\b", r["nums"][k]) and PT.norm_name(_pad_words(r)[1]) in called

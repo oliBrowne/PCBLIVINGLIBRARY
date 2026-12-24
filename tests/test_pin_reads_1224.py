@@ -50,3 +50,44 @@ def test_a_bar_the_page_lacks_on_a_signed_name_is_not_confirmed():
     for n, nm in (("3", "/REFIN1(+)"), ("4", "/REFIN1(-)"), ("6", "AIN6/VBIAS//REFIN2(+)"), ("8", "DOUT/RDY"), ("8", "/DOUT/RDY"), ("2", "CS")):
         assert _ask(_adc(), _rename(ADC, n, nm), "XY7124BRUZ", pk) != "agreed", nm
     assert _ask(_adc(), _swap(ADC, "3", "4"), "XY7124BRUZ", pk) != "agreed"
+
+
+# ---------------------------------------------------------------- the pad of another package
+CHG = [("1", "STAT"), ("2", "VSS"), ("3", "VBAT"), ("4", "VDD"), ("5", "PROG")]
+
+
+def _chg(dash="-", heads=("Symbol", "Pin No. DFN", "Pin No. SOT-23-5", "Function")):
+    rows = [("VDD", "1", "4", "Supply"), ("VDD", "2", "-", "Supply"), ("VBAT", "3", "3", "Output"), ("VBAT", "4", "-", "Output"),
+            ("STAT", "5", "1", "Status"), ("VSS", "6", "2", "0V reference"), ("NC", "7", "-", "No Connection"), ("PROG", "8", "5", "Set"),
+            ("EP", "9", dash, "Exposed Thermal Pad; must be connected to VSS")]
+    return _pdf([(60, 714, 10, "PIN FUNCTION TABLES")] + _grid(heads, rows, (60, 80, 90, 260)))
+
+
+def test_a_pad_numbered_under_another_package_only():
+    assert _ask(_chg(), CHG, "XYC73831T-2ACI/OT", SOT) == "agreed"
+    for a, b in (("1", "2"), ("3", "4"), ("4", "5")):
+        assert _ask(_chg(), _swap(CHG, a, b), "XYC73831T-2ACI/OT", SOT) != "agreed"
+    assert _grid_says(_chg("6"), CHG, "XYC73831T-2ACI/OT", SOT) != "agreed"      # this column gives the pad a number
+    assert _ask(_chg(), CHG + [("6", "VSS")], "XYC73831T-2ACI/OT", SOT, 5) != "agreed"      # a pad SOT-23 has not
+    # a dash may also stand for a pad with no number: a package that can have one keeps the hold
+    power = _chg(heads=("Symbol", "Pin No. DFN", "Pin No. HTSSOP", "Function"))
+    assert _grid_says(power, CHG, "XYC73831T", ("HTSSOP-5",)) != "agreed"
+
+
+MUX = [("1", "STAT"), ("2", "EN"), ("3", "VSNS"), ("4", "ILIM"), ("5", "GND"), ("6", "IN2"), ("7", "OUT"), ("8", "IN1")]
+
+
+def _mux(say):
+    rows = [(nm, n, "Text about\nthe pin") for n, nm in sorted(MUX, key=lambda p: p[1])] + [("Pad", "-", say)]
+    return _pdf([(60, 740, 10, "PW PACKAGE \\(TOP VIEW\\)"), (60, 714, 10, "TERMINAL FUNCTIONS")] + _grid(("NAME", "NO.", "DESCRIPTION"), rows, (80, 60, 300)))
+
+
+def test_a_pad_the_table_gives_to_another_package_by_its_code():
+    pw = ('8-TSSOP (0.173", 4.40mm Width)', "8-TSSOP")
+    assert _ask(_mux("DRB package only. Connect to GND."), MUX, "TPS2113APWR", pw) == "agreed"
+    assert _grid_says(_mux("DRB package only. Connect to GND."), MUX, "TPS2113APWR", pw) == "agreed"
+    for say in ("PW package only. Connect to GND.", "DRB and PW packages only.", "Connect to GND.", "XYZ package only.",
+                "Not in the DRB package. Connect to GND."):
+        assert _grid_says(_mux(say), MUX, "TPS2113APWR", pw) != "agreed", say
+    assert _ask(_mux("DRB package only."), MUX, "TPS2113ADRBR", ("8-SON (3x3)", "8-VDFN Exposed Pad")) != "agreed"
+    assert _ask(_mux("DRB package only. Connect to GND."), MUX + [("9", "GND")], "TPS2113APWR", pw, 8) != "agreed"

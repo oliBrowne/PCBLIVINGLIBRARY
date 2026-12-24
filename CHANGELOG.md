@@ -300,6 +300,8 @@ a minor release may change command-line options and file formats.
   numbers as one more lead (SOT-223: VOUT 2, 4) has to be on the pin the land has its tab on.
 - A pin name with an active-low mark on its second function only ("DOUT//RDY") is compared as printed. A mark on a name with
   a sign or brackets ("/-In", "/REFIN1(+)", "/DO (IO1)") counts as one: a bar that the sheet does not print was confirmed.
+- A pin table's exposed pad with a dash for its number and the words "DRB package only" no longer holds a part in another
+  package. A symbol that has such a pad all the same, or any pad under a SOT-23, SC-70 or SOT-5xx, is held.
 - Values as people write them are read: "10 kOm", "1 Meg", "5.1 kR", "100 nanofarad", "0,1uF", "10'000", and a unit that stands
   in the column's heading. So are the BOM KiCad's PCB editor writes, the lists of EAGLE and KiBoM, Markdown tables, a table
   below a page of notes, and a second table on one sheet.
