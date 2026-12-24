@@ -287,6 +287,8 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
+- A symbol file taken from KiCad by a near name carries the part's own description where the parts list or the part search
+  gives one, not KiCad's text about the sister part (MAX485ESA+ said "±15kV ESD protection", which is the MAX485E's).
 - Of several pinout pages, those whose figures are captioned for other devices alone ('Figure 2. MAX488/MAX490 Pin
   Configuration') no longer object to the one page captioned for the part. A drawing taken by its caption, or by its pad's
   label alone, does not confirm a symbol that leaves out an active-low mark the PDF's words ask for.
