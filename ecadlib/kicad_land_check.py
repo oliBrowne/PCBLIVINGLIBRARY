@@ -43,6 +43,26 @@ def applies(st):
     return lib not in NO_PART and not CHIP.search(name)
 
 
+def owes_proof(st):
+    """The hold of a land the part search's case fits but does not settle (librarian.case_leaves_open), kept unless the
+    maker's own drawing shows this very land under the part's leads; None for every other land."""
+    fp = st.get("footprint") or {}
+    owed, src, by = st.get("land_by_drawing") or {}, str(fp.get("source") or ""), fp.get("chosen_by") or fp.get("chosen")
+    if not owed or src.rpartition(":")[2] != owed.get("land") or by and by != "assistant":      # (a person's own pick was looked at)
+        return None
+    return f"footprint: {owed['land']}: the part search's case leaves {owed['why']} open, and no drawing of the maker's was read that shows it"
+
+
+_SIZE_ONLY = re.compile(r"(?:pad_size|exposed_size) [\d.]+ mm in the drawing, [\d.]+ mm in the pads")
+
+
+def same_places(verdict):
+    """Do all pads stand where the maker's printed land has them, with only their sizes a little off (judge: NOTED)? That
+    shows the land's pitch and rows, which is what owes_proof asks for."""
+    v = verdict or {}
+    return v.get("land") == "differs" and bool(v.get("why")) and all(_SIZE_ONLY.fullmatch(str(w)) for w in v["why"])
+
+
 def from_read(st):
     """Were this part's pads built from the numbers of a datasheet read (and is nothing else holding it)?"""
     return str((st.get("footprint") or {}).get("source") or "").startswith("datasheet:") and bool(st.get("symbol")) \

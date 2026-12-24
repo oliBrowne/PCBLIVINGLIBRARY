@@ -833,7 +833,7 @@ THREE_LEAD = re.compile(r"(?:SOT-?23|SOT-?323|SOT-?416|SOT-?523|SOT-?346|SC-?59|
 FRONT_ROW = re.compile(r"TO-?220|TO-?247|TO-?262|TO-?3P|I2PAK|TO-?251|IPAK", re.I)
 
 
-PAD_SEEN = re.compile(r"(?i)\b(?:exposed|thermal|cent(?:er|re|ral)|power) ?pad|\be-?pad\b|\bpowerpad|\bcent(?:er|re)\b")
+PAD_SEEN = re.compile(r"(?i)\b(?:exposed|thermal|cent(?:er|re|ral)|power) ?(?:(?:ground|gnd) )?pad|\be-?pad\b|\bpowerpad|\bcent(?:er|re)\b")
 
 
 def centre_pad(rd, packages=()):
@@ -872,6 +872,30 @@ PAD_BEFORE = re.compile(r"(?i)^|.*(?:\u00b0 ?C|C ?/ ?W)\W*")       # what may st
 PAD_NET = re.compile(r" is ([A-Z][A-Z0-9_]*)(?:[,.;]? ?(?:and )?(?:it )?must be soldered to (?:the )?(?:pcb|gnd|ground)(?: ground| gnd)?"
                      r"(?: plane)?)?[.,]?", re.I)
 NO_NET = {"NOT", "INTERNALLY", "ELECTRICALLY", "CONNECTED", "THE", "A", "AN", "ALSO", "TIED", "SOLDERED", "FLOATING", "NC", "NEGATIVE"}
+
+
+def pad_row(texts, number):
+    """The net the pin table's own row gives the numbered exposed pad ('EPAD  41  P  GND': Espressif's modules) -> its name, or
+    None. Every line of the document that starts with the pad's name and that number and goes on has to be such a row and give one name."""
+    nets = set()
+    for text in (texts or {}).values():
+        for line in str(text or "").splitlines():
+            if re.match(rf"\s*(?:e-?pad|ep|exposed pad|thermal pad)\s*\(?(?:pin\s*)?{number}\b\W*\w", line, re.I):
+                m = re.fullmatch(rf"\s*(?:e-?pad|ep|exposed pad|thermal pad)\s+{number}\s+(?:[PG]\s+)?([A-Z][A-Z0-9_]*)\s*", line, re.I)
+                nets.add(m[1].upper() if m else "")
+    return next(iter(nets)) if len(nets) == 1 and "" not in nets and not nets & NO_NET else None
+
+
+def row_function(texts, number, name, label):
+    """Is the symbol's name one of the functions the pin table's own row lists for the pin the drawing labels otherwise? The row
+    starts with the label and that very number and lists the name whole between commas: 'IO19 13 I/O/T RTC_GPIO19, GPIO19, USB_D-'
+    (KiCad's ESP32-S3-WROOM-1 calls that pin USB_D-). Every row of that label must give it that number."""
+    if not re.fullmatch(r"[A-Z][A-Z0-9_]*", str(label or "")) or not str(name or "").strip():
+        return False
+    rows = [m for t in (texts or {}).values() for line in str(t or "").splitlines()
+            if (m := re.fullmatch(rf"\s*{re.escape(label)}\s+(\d{{1,3}})\s+(?:[IOTPA]{{1,3}}(?:/[IOTPA]{{1,3}})*\s+)?(\S.*)", line))]
+    return bool(rows) and all(m[1] == str(number) for m in rows) and \
+        any(str(name).strip() == f.strip() for m in rows for f in m[2].split(","))
 
 
 def pad_stated(texts, page_list, number, names=()):
@@ -1340,6 +1364,12 @@ def standard_ok(kind, mapping, packages):
 
 
 # ---------------------------------------------------------------- the comparison
+def _unwired(name):
+    """A pin nothing is wired to, in either of its names: 'NC', or 'DNC' / 'Do not connect' (KiCad's symbols write NC for both, and
+    draw the pin as a no-connect)."""
+    return role(name) == "NC" or re.sub(r"[^A-Z]", "", str(name or "").upper()) in ("DNC", "DONOTCONNECT")
+
+
 def same_pin(kind, num, a, b, names=((), ())):
     """The symbol's name a and the drawing's label b name the same pin (for a crystal: the same role). names: the
     symbol's and the drawing's other names (CLK_N beside CLK_P is a pair's negative leg, not an active-low pin)."""
@@ -1353,7 +1383,7 @@ def same_pin(kind, num, a, b, names=((), ())):
         #                                        TR2; base TR1 and TR2', lists too, and called it a difference)
     if _spaced(a) and _spaced(a) == _spaced(b):
         return True                            # 'DIG_0' is 'DIG 0' (MAX7219): KiCad writes a name's space as an underscore
-    if str(b or "").strip() and role(b) == "NC" and role(a) == "NC":   # (a blank label confirms nothing: review 2026-11-25, r3 F6, a symbol's
+    if str(b or "").strip() and _unwired(b) and _unwired(a):   # (a blank label confirms nothing: review 2026-11-25, r3 F6, a symbol's
         return True                            # NC on the part's EN pin agreed with an unlabelled terminal)
     # the same name with the active-low mark on one side only (Q vs ~{Q}, EN vs ~{EN}) is the pin's sense inverted:
     # names_agree() reads both as one name, so the mark is compared on its own, as crosscheck.compare_pins does
@@ -1797,6 +1827,8 @@ def text_names(texts, page_list, pins, data=None, words_of=None):
     if data is not None:
         split |= {norm_name(x) for p in page_list for w, _, _ in phrases((words_of or page_words)(data, p))
                   for x in _alternates(w)}
+    if any(re.search(r"(?i)\bDNC\b|\bdo\s+not\s+connect\b", str(texts.get(p) or "")) for p in page_list):
+        words |= {"NC", "DNC"}                        # (one pin by either name: _unwired)
     miss = [s for n, s in pins if s and not numbered(n, s) and not all(x in words for x in tokens(s))
             and not (len(parts(s)) > 1 and all(x and x in split for x in parts(s)))]
     return f"pin names not in the PDF's text on pages {', '.join(map(str, page_list))}: {', '.join(miss[:6])}" if miss else None
@@ -3145,7 +3177,8 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
         if texts is None:
             from .pin_text import page_texts
             texts = page_texts(data)
-        k, net = middle["number"], pad_stated(texts, page_list, middle["number"], [s for _, s in pins])
+        k = middle["number"]
+        net = pad_stated(texts, page_list, k, [s for _, s in pins]) or middle["label"] and pad_row(texts, k)     # (the row's, where the drawing says it too)
         own = next((p for p in pins if p[0] == k), None)
         if not net or not own or len(pins) != len(mapping):
             return {"status": "unchecked", "drawing": mapping, "why": f"the drawing has a pad in its middle numbered {k}, "
@@ -3199,6 +3232,13 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
     if logic:                                         # a library logic symbol draws its gates' pins with no names
         pins = logic_names(pins, mapping, logic)
     diff = compare(kind, pins, mapping)
+    if diff and kind == "other" and data is not None:
+        if texts is None:
+            from .pin_text import page_texts
+            texts = page_texts(data)
+        same = {n for n, name, label in diff if row_function(texts, n, name, label)}
+        diff = [d for d in diff if d[0] not in same]
+        pins = [(n, mapping[n] if n in same else s) for n, s in pins]        # (below: the name the page prints beside the pin)
     if diff:
         return {"status": "disagreed", "drawing": mapping,
                 "why": "the pinout drawing disagrees: " + "; ".join(f"pin {n}: symbol {a}, drawing {b}" for n, a, b in diff[:8])}
