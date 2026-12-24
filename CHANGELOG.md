@@ -1238,6 +1238,12 @@ a minor release may change command-line options and file formats.
 - When the BOM line of a released part has changed, a symbol you pick for it no longer lets out the footprint your assistant picked with it,
   nor the other way round: the part waits until you approve the change or pick that half too. `ecadlib part approve` takes such a
   change now and answers the questions that `ecadlib part show` lists with it; until now it refused every one that had a question open.
+- **A symbol that was repaired after its release now reaches Altium 365.** When all that changed was which pins are hidden, the net of a
+  hidden pin, the unit a pin belongs to or the shape of a pad within the same outline, `altium365 push` said `up_to_date`, sent
+  nothing and noted the change as published, although a person had approved it. The supply pins that 0.4.0 and 0.4.1 hid without a net
+  (see above) would have stayed so in your workspace. Such a change is sent now, once, as a new revision of the same component. A part
+  that did not change, or whose change still waits for you, is left alone as before. A part that 0.3.0 or 0.3.1 released to Altium 365
+  is still refused, because those versions kept no record of it: replace its symbol there by hand.
 
 ## [0.4.2] - 2026-12-21
 
