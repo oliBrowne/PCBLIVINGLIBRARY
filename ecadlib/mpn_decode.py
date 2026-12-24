@@ -480,6 +480,7 @@ def two_parts(value, mpn):
 
 
 def _apart(value, mpn):                                       # (two_parts of two texts known to be part numbers)
+    value, mpn = (re.sub(r"^NCV(?=\d)", "NCP", str(s).strip()) for s in (value, mpn))         # (onsemi's NCV is its NCP for cars)
     flat = lambda s: re.sub(r"[^A-Z0-9]", "", str(s).upper())
     a, b = _PACKAGE_TAIL.sub("", str(value).strip()), re.sub(r"^\d{2,3}-(?=.{6})", "", str(mpn).strip())     # Mouser's 603-...
     bare = lambda s: flat(re.sub(r"\([^()]*\)", "", str(s)))                      # XT30PB(2+2)-M / XT30(2+2)PB-M.G.B

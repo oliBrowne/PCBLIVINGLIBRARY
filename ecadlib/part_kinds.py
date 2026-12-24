@@ -16,6 +16,7 @@ _NOUN = r"(?: (?:sot\S*|\d[\w.,-]*))*" + _END      # (with figures or a package 
 # (the kind, how a line says it (makers' and DigiKey's words), the libraries, by the beginning of their name, whose parts are called so)
 KINDS = [(kind, _word(said), re.compile(rf"(?i)(?:{libraries})\b")) for kind, said, libraries in (
     ("diode", r"(?<!ideal[ -])diodes?(?! (?:or|emul|drop|mode))|rectifiers?(?! control)|schottky|zener", "Diode|Reference Voltage|Power Protection|LED|Triac|Sensor Optical|Transistor Power Module"),
+    ("bridge rectifier", r"(?:bridge[ -]rect\w*|(?:rect\w*|diode)[ -]bridges?)(?! diodes?)", "Diode Bridge"), ("varicap", "vari-?caps?|varactors?", "Device ; D Cap"),      # ('bridge rectifier diode': one of the four)
     ("TVS", r"tvs|transient[ -](?:voltage[ -])?(?:suppress|protect)\w*|esd[ -](?:suppress\w*|arrays?|clamps?|protect\w*|schutz\w*|diodes?)|transils?|surge (?:prot|suppr)\w*|(?:ch|channel|line)s? esd" + _END, "Diode|Power Protection"),
     ("LED", r"leds?(?! (?:\w+ )?(?:driver|drvr|control\w*|backlight|strip|string|matrix|supply|current|switch))|light[ -]emitting",
      r"LED|Driver (?:LED|Display)|Display|Sensor (?:Proximity|Optical)|Isolator|Switch|Interface Expansion|Transistor Array"),
@@ -85,7 +86,7 @@ KINDS = [(kind, _word(said), re.compile(rf"(?i)(?:{libraries})\b")) for kind, sa
     ("current monitor", r"(?:curr(?:ent)?|power|energy)(?:(?:[ -]and[ -]|/)(?:power|voltage))?[ -]monitors?|current[ -]sens\w+(?: amp\w*)?", "Sensor (?:Current|Energy)|Amplifier (?:Current|Difference)|Power|Battery Management"),
     ("load switch", r"load[ -]switch(?:es)?|(?:e-?|electronic )fuses?|hot[ -]swap|high[ -]side (?:switch|fet)", r"Power|Interface USB|Regulator Current|Transistor"))]
 # a kind that says no more than a family: a part's library is enough to vouch for it; and the kinds beside which it says nothing of its own
-_BROAD = {"diode": {"photodiode"}, "transistor": set(), "driver": set(), "regulator": {"linear regulator", "DC-DC converter", "charge pump"}, "amplifier": set(), "buffer": set(), "logic gate": set(),
+_BROAD = {"diode": {"photodiode", "bridge rectifier", "varicap"}, "transistor": set(), "driver": set(), "regulator": {"linear regulator", "DC-DC converter", "charge pump"}, "amplifier": set(), "buffer": set(), "logic gate": set(),
           "sensor": {"temperature sensor", "motion sensor", "current monitor"}, "transceiver": {kind for kind, *_ in KINDS} - {"transceiver"}}
 # (the kind a line says, the kind the part's text does): one part to many. Of 1,043 cells of real lists with a kind 70 stood on the library alone; these are the pairs with a kind of their own
 _CLOSE = {tuple(p.split(">")) for p in (
@@ -94,7 +95,7 @@ _CLOSE = {tuple(p.split(">")) for p in (
     "display>LED|TVS>filter|filter>TVS|gate driver>motor driver|gate driver>optocoupler|battery charger>load switch|ADC>audio codec|DAC>audio codec|audio codec>DAC|audio codec>ADC|RS-485>RS-232|RS-232>RS-485|"
     "CAN>CAN transceiver|Ethernet>transformer|USB bridge>RS-232|level shifter>RS-232").split("|")}
 # what no use turns into another part: a transistor may be there to switch or to shift levels, a 'gate resistor' is none
-_THINGS = {"resistor", "capacitor", "inductor", "bead", "crystal", "fuse", "connector", "varistor", "thermistor", "potentiometer", "shift register"}
+_THINGS = {"resistor", "capacitor", "inductor", "bead", "crystal", "fuse", "connector", "varistor", "thermistor", "potentiometer", "shift register", "bridge rectifier"}
 # what a list says a part is there for, in the libraries whose parts are used so: 'K1 relay driver' is a transistor, 'Hall sensor ESD clamp' a diode
 _USES = [(re.compile(library), _word(words)) for library, words in (
     ("Diode|Power Protection", r"clamp\w*|protect\w*|\w*schutz|esd|surge|fly-?back|free-?wheel\w*|reverse|polarity|verpol\w*|block\w*|or-?ing|boot(?:strap)?|rectif\w*|snubber|transient|"
@@ -179,6 +180,9 @@ def diode_kind(text):
     return named[0] if len(named) == 1 or named == ["TVS", "Zener"] else ""
 
 
+_DARLINGTON = _word("darl(?:ingtons?)?")
+
+
 def apart(said, known, groups=ONE_OF):
     """(word, word): what a line says and what a text that knows the part says, when both cannot be true ('NPN' / 'PNP', 'Zener' / 'Schottky');
     else None. A text that names both of a pair settles nothing, a Zener diode is also what a TVS is called, and any diode a rectifier."""
@@ -189,6 +193,8 @@ def apart(said, known, groups=ONE_OF):
         a, b = ([w for w, rx in group if rx.search(t)] for t in (said, known))
         if len(a) == len(b) == 1 and a != b:
             return a[0], b[0]
+    if groups is ONE_OF and _DARLINGTON.search(said) and known.startswith("Transistor BJT") and not _DARLINGTON.search(known):      # (each of KiCad's 56 says it)
+        return "Darlington", "a single transistor"
     a, b = (diode_kind(t) if groups is ONE_OF else "" for t in (said, known))
     return (a, b) if a and b and a != b and {a, b} != {"TVS", "Zener"} and (a != "switching diode" or b != "Schottky") else None
 
@@ -368,7 +374,7 @@ _BUS = re.compile(r"(?i)(?<![\w-])(?:i[2²]c|spi|qspi|uart|usart|usb(?: ?[123](?
 _GENERAL = [(re.compile(rx), facts) for rx, facts in (
     ("R(?:_US)?$", "Resistor"), ("C(?:_Polarized)?$", "Capacitor"), ("L$", "Inductor"), ("FerriteBead$", "Ferrite bead ; inductor"), ("Fuse$", "Fuse"), ("Polyfuse$", "Resettable fuse ; PTC thermistor"),
     ("Varistor$", "Varistor ; ESD suppressor"), ("Thermistor_NTC$", "NTC thermistor ; temperature sensor"), ("Thermistor_PTC$", "PTC thermistor ; resettable fuse"), ("Crystal", "Crystal ; oscillator"), ("LED$", "LED"),
-    ("D(?:_.*)?$", "Diode ; TVS ESD protection"), ("Conn_0", "Connector"))]
+    ("D_Bridge", "Bridge rectifier ; diode"), ("D_Cap", "Varicap diode"), ("D(?:_.*)?$", "Diode ; TVS ESD protection"), ("Conn_0", "Connector"))]
 # what else a text on such a part says that is no other part of the circuit: how it is built, mounted or packed
 _FILLER = _word(r"red|green|blue|white|yellow|amber|orange|infrared|ir|uv|clear|diffused|generic|standard|general|purpose|fast|slow|blow|power|mount(?:ed|ing)?|surface|through|hole|common|mode|fixed|variable|adjustable|small|signal|ntc|"
                 r"axial|radial|ultra|super|high|low|speed|quartz|passive|module|component|part|array|network|ceramic|tantalum|electrolytic|film|metal|thick|thin|precision|memory|header|receptacle|vert(?:ical)?|r/a|angle|male|female|"

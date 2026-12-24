@@ -3097,6 +3097,18 @@ _BESIDE = re.compile(r"(?i)replac|instead|compat|equiv|alternat|similar|sibling|
 _BEFORE = re.compile(r"(?i)\b(?:for|with|and|to|of|than|from|by|on|at|via|the)$|[+&/]$")
 
 
+def _one_makers(a, b):
+    """True for two types of one maker that KiCad knows and a letter tells apart: TXB0108 / TXS0108E, TL431 / TLV431, IRF540 / IRL540. Other letters
+    are as often another maker's (NE555 / LM555)."""
+    a, b = (re.match(r"([A-Z]+)(\d+)", norm_mpn(t)) for t in (a, b))
+    if not a or not b or a[2] != b[2]:
+        return False
+    x, y = sorted((a[1], b[1]), key=len)
+    one = len(x) == len(y) > 2 and x[0] == y[0] and sum(p != q for p, q in zip(x, y)) == 1 or len(y) == len(x) + 1 > 2 and y[:len(x)] == x
+    (names, _), (own, _) = _kicad_kind(a.string), _kicad_kind(b.string)
+    return bool(one and names and own and not names & own)
+
+
 def other_part_clash(st, ln):
     """'part number: ...' when the BOM line's description names another part than its number and that is one of the same kind: an
     FT232RL beside a CH340G, a BSS138 beside a 2N7002 (review 2026-12-23: with the number read from the Value nothing else on the
@@ -3113,15 +3125,18 @@ def other_part_clash(st, ln):
     kicads = " ".join(str(t) for t, src in ((st.get("found") or {}).get(k) or ("", "") for k in ("description", "kicad_description")) if str(src).startswith("KiCad symbol "))
     only = PK.names_only(desc)
     for i, w in enumerate(words[:10]):
-        if not MD._part_code(w) or not MD._apart(w, mpn) or MD.part_relation(w, mpn) in ("same", "similar") or w in kicads or _BEFORE.search(" ".join(words[:i])):
+        if not MD._part_code(w) or not MD._apart(w, mpn) or w in kicads or _BEFORE.search(" ".join(words[:i])):
+            continue
+        sister = _one_makers(w, mpn)
+        if not sister and MD.part_relation(w, mpn) in ("same", "similar"):
             continue
         a, b = (re.match(r"([A-Z]+)(\d{2,})(?!\d|[A-Z]+\d{2})", t.upper()) for t in (w, mpn))
-        if a and b and a[2] == b[2] and a[1] != b[1]:
+        if a and b and a[2] == b[2] and a[1] != b[1] and not sister:
             continue                                                   # another maker's number of the same type (not 25LC256 / 24LC256, GD32F103 / STM32F103)
         a, b = (re.match(r"(\d{0,2}[A-Z]+?)(\d{2}(?=[A-Z]+\d{2}))?[A-Z]*(\d{2,})", re.sub(r"^SN(?=74)", "", t.upper())) for t in (w, mpn))
         (names, libs), (own, ours) = _kicad_kind(w), _kicad_kind(mpn)
         series = a and b and a[1] == b[1] and len(a[3]) == len(b[3]) >= 3 and MD._two_types(w, mpn) == "two"
-        if w == only or series or libs & ours and not names & own:
+        if w == only or sister or series or libs & ours and not names & own:
             return (f"part number: the BOM line's description {desc[:60]!r} names {w}, another part than its number {mpn}: check which of the "
                     "two the line is, then fix the BOM line")
     return None
