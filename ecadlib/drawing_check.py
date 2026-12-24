@@ -1068,6 +1068,7 @@ def verdict(pads, drawings, named=False, bare=0, ends=False, sided=False):
     "off" how far in mm the pads are from the printed land, at the dimension they are farthest from (None: not said).
     named: the footprint was taken by its name, not built from a read of this datasheet (_from_lands).
     "unread": the pages of plain lands with this many pads that print letters only, when no number of any land was read.
+    "rows": [page, title] of each land that these pads are, when the look copied several and said of none that it is this part's.
     bare: how many locating holes it has beside its pads (`pegs`); "pegs" gives it back: where they are was not compared.
     ends: it matters from which end the pads are counted (crosscheck.ends_open): "numbers" is said of two pads too, and "ends" gives it back.
     sided: two pads under a housing on one side of them (crosscheck.one_sided): only a land that prints both numbers the other way round is
@@ -1082,7 +1083,10 @@ def verdict(pads, drawings, named=False, bare=0, ends=False, sided=False):
     # the lands this part's may be were seen and not one number of them read (letters, and a table for another page's code)
     unread = [] if any(d.get("dims") for d in copies) or leads and leads["status"] == "differs" else \
         [d.get("page") for d in copies if d.get("pad_shape") == "plain" and d.get("page") and d.get("pads_drawn") in _pads_counted(pads)]
-    out = {"land": land and land["status"], "leads": leads and leads["status"], **({"unread": unread} if unread else {}), "off": (land or {}).get("off"), "pads": len(pads), "pegs": bare,
+    # ... or the look wrote the table out, a land for each row, and could not say which is this part's: the rows these pads are
+    rows = [] if unread or any(d.get("for_part") == "yes" for d in drawings.get("lands") or ()) or leads and leads["status"] == "differs" else \
+        [[d.get("page"), str(d.get("title") or "")] for d in copies if d.get("pad_shape") == "plain" and not d.get("generic") and check(pads, in_mm(d))["status"] == "agrees"]
+    out = {"land": land and land["status"], "leads": leads and leads["status"], **({"unread": unread} if unread else {}), **({"rows": rows} if len(copies) > 1 and rows else {}), "off": (land or {}).get("off"), "pads": len(pads), "pegs": bare,
            "numbers": numbers(pads, drawings, ends) if ends or len(pads) > 2 else "differs" if sided and numbers(pads, drawings, True) == "differs" else None, **({"ends": True} if ends else {})}
     if out["land"] == "agrees":
         said = [check_leads(pads, in_mm(d))["status"] for d in _whole([d for d in outlines if d.get("for_part") == "yes"])]

@@ -3,7 +3,7 @@ could have released beside the right one it was made for: those stay held.
 Plain functions: python3 -m tests.run_all test_read_gaps_1224"""
 import copy
 
-from ecadlib import datasheet as D, drawing_check as DC
+from ecadlib import datasheet as D, drawing_check as DC, kicad_land_check as KL
 
 H, V = "horizontal", "vertical"
 
@@ -77,3 +77,35 @@ def test_a_wide_pad_is_no_proof_otherwise():
     assert not coil(lambda d: d["outlines"][0].update(page=2)).get("own")            # the two are on different pages
     long_ = lambda d: d["outlines"][0]["dims"].__setitem__(0, dim("lead_span", H, 5.0, None, 5.0))
     assert not coil(long_).get("own")                                           # a shorter sister's terminals
+
+
+# ------------------------------------------------------------------ the look copied the whole land table (EEE-FK1C221P)
+def sized(title, gap, long_, wide, fp="unclear", shape="plain"):
+    return {"page": 2, "title": title, "for_part": fp, "pads_drawn": 2, "generic": False, "unit": "mm", "pad_shape": shape,
+            "dims": [dim("inner", H, gap), dim("pad_size", H, long_), dim("pad_size", V, wide)]}
+
+
+TABLE = [sized("Land, size D(\u00f86.3)", 1.8, 3.2, 1.6), sized("Land, size E(\u00f88x6.2L)", 2.2, 4.0, 1.6),
+         sized("Land, size F(\u00f88x10.2L)", 3.1, 4.0, 2.0)]
+ROW_E = {"row": {"row": "E (\u00f88x6.2L)", "page": 2}}
+
+
+def by_row(pads=None, lands=TABLE, seen=ROW_E):
+    return KL.judge_read(DC.verdict(pads or land_of(2.2, 4.0, 1.6), {"status": "read", "lands": lands, "outlines": []}), False, seen)
+
+
+def test_the_copied_row_with_the_ordering_lines_label_is_the_parts():
+    what, said = by_row()
+    assert what == KL.FITS and "row E" in said, said
+
+
+def test_a_copied_table_proves_no_other_row_and_no_other_pads():
+    assert by_row(seen={})[0] == KL.HELD                               # no ordering line names a row
+    assert by_row(seen={"row": dict(ROW_E["row"], page=3)})[0] == KL.HELD
+    for row in ("F (\u00f88x10.2L)", "E", "E (\u00f88x6.2)x"):
+        assert by_row(seen={"row": {"row": row, "page": 2}})[0] == KL.HELD, row
+    for g, a, b in ((3.1, 4.0, 2.0), (2.2, 4.0, 1.8), (2.4, 4.0, 1.6), (5.1, 2.0, 4.0)):
+        assert by_row(land_of(g, a, b))[0] == KL.HELD
+    assert by_row(lands=[TABLE[0], sized("Land, size E(\u00f88x6.2L)", 2.5, 4.0, 1.6), TABLE[2]])[0] == KL.HELD    # the look's copy is another
+    assert by_row(lands=[TABLE[0], sized("Land, size E(\u00f88x6.2L)", 2.2, 4.0, 1.6, shape="other")])[0] == KL.HELD
+    assert by_row(lands=[dict(TABLE[0], for_part="yes"), *TABLE[1:]])[0] == KL.HELD    # it says another one is the part's
