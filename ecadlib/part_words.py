@@ -87,7 +87,7 @@ _WORDS = (
     ("ferrite bead ", r"ferrit-?perlen?|perles? (?:de )?ferrites?|perlas? de ferrita|ferrite perle|ферритов\w+ (?:бусин\w*|фильтр\w*|шарик\w*)|磁珠"),
     ("varistor ", r"варистор\w*|压敏电阻|varistance"), ("thermistor ", r"hei[sß]+leiter|kaltleiter|thermistances?|termistor(?:es|i|e)?|термистор\w*|терморезистор\w*|热敏电阻"),
     ("potentiometer ", r"potentiom[eè]tres?|potenci[oó]metros?|potenziometr[io]|poti|trimmpoti?|потенциометр\w*|подстроечн\w+(?: резистор\w*)?|переменн\w+ резистор\w*|电位器|可调电阻"),
-    ("resettable fuse ", r"polyfuses?|(?:selbst)?r[uü]ckstell\w+ sicherung(?:en)?|fusibles? r[eé]\w*armables?|самовосстанавлива\w+ предохранител\w*|自恢复保险(?:丝)?"),
+    ("resettable fuse ", r"polyfuses?|(?:selbst)?r[uü]ck(?:stell|setz)\w+ sicherung(?:en)?|fusibles? r[eé]\w*armables?|самовосстанавлива\w+ предохранител\w*|自恢复保险(?:丝)?"),
     ("fuse ", r"(?:schmelz|fein)?sicherung(?:en)?|fusibles?(?! res)|предохранител\w*|保险丝"),
     ("decoupling capacitor ", r"(?:abblock|entkoppl?ungs|st[uü]tz)-?kondensator(?:en)?|condensateurs? de d[eé]couplage|condensador(?:es)? de desacopl[eo]|condensator[ei] di disaccoppiamento|"
                               r"(?:блокировочн\w+|развязывающ\w+) конденсатор\w*|去耦电容|旁路电容"),
@@ -127,12 +127,17 @@ _CJK = r"\u3040-\u30ff\u4e00-\u9fff"
 _IS_CJK, _LETTER = re.compile(f"[{_CJK}]"), r"a-zà-öø-ÿœłа-яё"
 
 
+def _umlauts(theirs):
+    """'Verstaerker', 'Ruecksetzbare Sicherung': the way German is typed without its own letters."""
+    return re.sub(r"\[([aou])([äöü])\]", r"(?:\1e|[\1\2])", theirs)
+
+
 def _bounded(theirs):
     """Each alternative with a boundary where it begins or ends with a letter of an alphabet; none beside a Chinese or Japanese word."""
     return rf"(?:(?<![{_LETTER}\d])|(?=[{_CJK}]))(?:{theirs})(?:(?![{_LETTER}\d])|(?<=[{_CJK}]))"
 
 
-_TABLE = [(ours, re.compile("(?i)" + (theirs if "()" in theirs else _bounded(theirs)))) for ours, theirs in _WORDS]          # (one with a () has its own)
+_TABLE = [(ours, re.compile("(?i)" + (theirs if "()" in theirs else _bounded(_umlauts(theirs))))) for ours, theirs in _WORDS]          # (one with a () has its own)
 _ANY = re.compile("|".join(rx.pattern.removeprefix("(?i)") for _, rx in _TABLE), re.I)
 
 
