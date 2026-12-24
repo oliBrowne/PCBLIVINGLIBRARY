@@ -3533,11 +3533,14 @@ class Run:
             st["symbol"]["kicad_types"] = dict(kicad_types)
         self.written[str(path)] = st["symbol"]
 
-    def put_kicad_sym(self, st, chain, name, fp_name, source, extra=(), layout=False):
+    def put_kicad_sym(self, st, chain, name, fp_name, source, extra=(), layout=False, description=""):
         """layout: re-lay plain IC symbols out by the house pin rule (EasyEDA symbols). KiCad library symbols are curated
         and kept as drawn, unless their pin text would overlap in Altium (symbol_layout.text_problems)."""
         notes = []
         sym = K.convert_symbol(chain, name, fp_name, list(extra), None, notes)
+        if description:                                # the part's own text, where KiCad's describes a sister (MAX485E's
+            sym["description"] = description           # "+-15kV ESD protection" on a MAX485ESA+)
+            sym["params"] = [(k, description if k == "Description" else v) for k, v in sym.get("params") or ()]
         npins = len({pr[1]["num"] for pr in sym["prims"] if pr[0] == "pin"})
         clash = SL.text_problems(sym)
         stacked = stacked_pins(sym) if SL.settings(self.rules)["stack_power"] == "none" else []
@@ -4121,7 +4124,9 @@ class Run:
                 key = "kicad_description" if PKG_RE.search(props["Description"]) else "description"    # family: the
                 st["found"].setdefault(key, (props["Description"], f"KiCad symbol {sym_ref}"))  # part's own text first; "Generic
                 # connector ..., script generated" describes the symbol, not this part
-            self.put_kicad_sym(st, chain, sym_name, None if shared else fp_name, f"kicad:{sym_ref}", kicad_params(mpn, shared))
+            near = not shared and "(check the variant)" in how
+            self.put_kicad_sym(st, chain, sym_name, None if shared else fp_name, f"kicad:{sym_ref}", kicad_params(mpn, shared),
+                               description=str(item.get("description") or (row or {}).get("src_description") or "").strip() if near else "")
             st["tried"].append(f"kicad: symbol {sym_ref} ({how})")
             if "(check the package)" in how and self.package_tag_agrees(st, item, ln, row, kind, mpn, sym_ref):
                 pass                               # MPN + the package tag of its own land, which the case names

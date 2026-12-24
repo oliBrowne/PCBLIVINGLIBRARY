@@ -338,6 +338,19 @@ def test_reel_suffix_and_maker_from_datasheet_link():
         assert not {p["name"]: p["value"] for p in q["parameters"]}.get("Manufacturer"), q["parameters"]
 
 
+def test_near_names_symbol_file_says_the_parts_own_description():
+    """MAX485ESA+ took KiCad's MAX485E, whose text claims the sister's 15 kV protection (2026-12-24)."""
+    bom = ("Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,LCSC Part Number,Description,Datasheet\n"
+           "U1,1,NE555DR,,,NE555DR,,Timer on a reel,\nU2,1,NE555DQ,,,NE555DQ,,Timer of my own,\n")
+    ne555 = {"Timer_Test:NE555D": ksym("NE555D", [str(i) for i in range(1, 9)], footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+                                       desc="Timers with a sister's rating")}
+    with tempfile.TemporaryDirectory() as d:
+        run(d, http=FakeHTTP({}, syms=ne555), bom=bom)
+        said = lambda n: next((Path(d) / "out").rglob(f"{n}.SchLib")).read_bytes()
+        assert b"sister's rating" in said("NE555DR")                  # the same part on a reel: KiCad's text is its own
+        assert b"Timer of my own" in said("NE555DQ") and b"sister's rating" not in said("NE555DQ")
+
+
 def test_resume_idempotent_and_refresh():
     with tempfile.TemporaryDirectory() as d:
         first, http1 = run(d)

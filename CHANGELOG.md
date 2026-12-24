@@ -297,6 +297,31 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
+- A symbol file taken from KiCad by a near name carries the part's own description where the parts list or the part search
+  gives one, not KiCad's text about the sister part (MAX485ESA+ said "±15kV ESD protection", which is the MAX485E's).
+- Of several pinout pages, those whose figures are captioned for other devices alone ('Figure 2. MAX488/MAX490 Pin
+  Configuration') no longer object to the one page captioned for the part. A drawing taken by its caption, or by its pad's
+  label alone, does not confirm a symbol that leaves out an active-low mark the PDF's words ask for.
+- The exposed pad's net may be printed as its label in the middle of the pinout drawing ('PADDLE GROUND (ON BOTTOM OF
+  CHIP)', KSZ8081): only when nothing else but the part's name stands there.
+- A pinout drawing captioned with the part's own package confirms KiCad's symbol though the page also draws another
+  package's outline, captioned as such (MAX485: DIP/SO beside uMAX), or prints the names in a block diagram (IR2104).
+  An outline no caption names still objects.
+- A pin table with a column per package whose columns give the same numbers (TI's LM1117: TO-252, WSON, SOT-223, TO-263)
+  is read in the column headed for the part's own package; it was held as 'headed for another package'. A tab that column
+  numbers as one more lead (SOT-223: VOUT 2, 4) has to be on the pin the land has its tab on.
+- A pin name with an active-low mark on its second function only ("DOUT//RDY") is compared as printed. A mark on a name with
+  a sign or brackets ("/-In", "/REFIN1(+)", "/DO (IO1)") counts as one: a bar that the sheet does not print was confirmed.
+- A pin table's exposed pad with a dash for its number and the words "DRB package only" no longer holds a part in another
+  package. A symbol that has such a pad all the same, or any pad under a SOT-23, SC-70 or SOT-5xx, is held.
+- A symbol without an exposed pad is held when the leads agree with a drawing or a list and the sheet's ruled pin table has
+  a row for the pad.
+- A pinout drawing beside another one: a label in several words ("HOLD# or RESET# (IO3)") belongs to the pin its near end
+  stands at, not to one of the next drawing that its last word is closer to.
+- A pinout drawing that prints a dot or a triangle where pin 1's number would stand, and 2 to the last, is read, when it says
+  top or bottom view and the numbers run round it that way. Names in a block diagram do not doubt the page's one drawing
+  captioned for the part's five-lead package.
+- A pinout drawing that leaves the exposed pad out no longer holds a part whose pin table, on another page, has the pad.
 - Values as people write them are read: "10 kOm", "1 Meg", "5.1 kR", "100 nanofarad", "0,1uF", "10'000", and a unit that stands
   in the column's heading. So are the BOM KiCad's PCB editor writes, the lists of EAGLE and KiBoM, Markdown tables, a table
   below a page of notes, and a second table on one sheet.
