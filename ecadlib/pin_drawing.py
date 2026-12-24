@@ -1115,7 +1115,7 @@ _QUANTITY = re.compile(r"[\s-]*(?:(?:to|or|and|cut-?off|leakage|forward|reverse|
                        r"(?:gate|source|drain|base|emitter|collector|current|voltage|charge|resistance|capacitance|threshold|saturation|leakage|"
                        r"breakdown|dissipation|diode|time|ratings?|pulsed?|cut-?off|terminal\s+current)\b", re.I)
 # a pin number: one named so ('pin 1', 'Lead no. 2', 'terminals 3'), or a bare digit that is no value, note or figure
-_PIN_NO = re.compile(r"\b(?:pins?|terminals?|leads?|pads?|electrodes?|pinning|pinout)[\s:=(]*(?:(?:no|number|nr)\b\.?\s*|#\s*)?([123])(?![\w%\u00b0]|[.,]\d)", re.I)
+_PIN_NO = re.compile(r"\b(?:pins?|terminals?|leads?|pads?|electrodes?|pinning|pinout)[\s:=(]*(?:(?:no|number|nr)\b\.?\s*|#\s*)?([123])(?![\w%\u00b0]|[.,]\d|\s?(?:[cm]m|in|inch)(?![A-Za-z]))", re.I)
 _DIGIT = re.compile(r"(?<![\w.,/+\u2212\u2013%<>-])([123])(?![\w%\u00b0]|[.,]\d|\s?(?:[munpk\u00b5\u03bc]?[AVWF]|[munp\u00b5\u03bc]s|mm|in|kg|K|x|X|\u00b0|%)(?![A-Za-z]))")
 _NO_PIN = re.compile(r"(?:\b(?:notes?|figs?|figures?|tables?|pages?|sections?|steps?|rev|revision|of|see|item|version)\b[\s.:(#]*|[<>\u2264\u2265]\s*|(?<!\b[GSDBEC])(?<!\b[GSDBEC]\s)(?<!gate)(?<!gate\s)(?<!source)(?<!source\s)(?<!drain)(?<!drain\s)(?<!base)(?<!base\s)"
                      r"(?<!emitter)(?<!emitter\s)(?<!collector)(?<!collector\s)=\s*|\d\s*[-\u2013]\s*)$", re.I)
@@ -1148,15 +1148,27 @@ _ORDINALS = tuple((re.compile(rf"\b(?:(pins?|leads?|terminals?)\s+{one}|{first}\
                   for k, one, first in ((1, "one", "first"), (2, "two", "second"), (3, "three", "third")))
 
 
-def tied_otherwise(texts, order):
+# three numbers and three names in turn with nothing between them: '1 S 2 G 3 D', 'SOURCE 1 GATE 2 DRAIN 3'
+_WHOLE_LIST = (re.compile(r"(?<![\w.])([123])\s+" + _NAME + r"\s+([123])\s+" + _NAME + r"\s+([123])\s+" + _NAME + r"(?![A-Za-z])", re.I),
+               re.compile(r"(?<![A-Za-z])" + _NAME + r"\s+([123])\s+" + _NAME + r"\s+([123])\s+" + _NAME + r"\s+([123])(?![\w.])", re.I))
+_STYLE = re.compile(r"\bSTYLE\s*(\d+)\s*:")
+_STYLE_ITEM = re.compile(r"(?:\bPIN\s*)?(?<![\w.])\d{1,2}\s*\.\s*(?:BASE|EMITTER|COLLECTOR|GATE|SOURCE|DRAIN)\b")
+
+
+def tied_otherwise(texts, order, bare=True):
     """Words of a page that may give a pin another terminal than `order` ('GSD': the gate is pin 1) does, or None. Letters
     by a drawing are taken only where the sheet's text says nothing else, about this part or any: every place that has a
     pin number and a terminal's name (or its letter) next to each other must fit this order. A name between two numbers
     belongs to the nearer; where both are as near, all such names of a page go to the number before or all to the one after. An order in letters or words after 'pins', 'leads' ...
     must be this one, and no text may speak of swapped or mirrored pins. Doubt holds: a footnote read as a pin costs a
-    look at the page, a sentence not heard costs a wrong part."""
+    look at the page, a sentence not heard costs a wrong part.
+    bare=False, for a sheet that does number its pins (denied): a number and a name with nothing but space between them say
+    nothing unless all three stand in turn, since the rows of its own table ('1 G gate 2 S source') and the text of its drawing
+    ('Gate 3 1 2 Source') put them side by side; nor does the list of orders a maker prints with a case ('STYLE 6: PIN 1. BASE ...')."""
     for text in texts:
-        text = "\n".join(" ".join(re.sub(r"(?:\.\s?){2,}|\u2026+", " ", x).split()) for x in str(text or "").splitlines())
+        if not bare and len(set(_STYLE.findall(str(text or "")))) > 1:
+            text = _STYLE_ITEM.sub(" ", text)
+        text = "\n".join(" ".join(re.sub(r"(?:\.\s?){2,}|\u2026+", " " if bare else " : ", x).split()) for x in str(text or "").splitlines())
         for rx, plain in _ORDINALS:
             text = rx.sub(plain, text)
         m = _EXCHANGED.search(text)
@@ -1175,13 +1187,13 @@ def tied_otherwise(texts, order):
             near = []
             for a, b, n, said in nums:
                 gap = text[b:t.start()] if b <= t.start() else text[t.end():a] if a >= t.end() else None
-                if gap is None or len(gap) > 45 or quantity and not said:
+                if gap is None or len(gap) > 45 or quantity and not said or not (bare or said or gap.strip() or text[a - 1:a] == "#"):
                     continue
                 if len(name) == 1 and not said and re.search(r"[\n,;\u2014]", gap):
                     continue                           # a letter of a drawing under a line that ends in a number; the unit
                                                        # S (siemens) after a table's dash
-                if a >= t.end() and not said and text[b:b + 1] in (".", ")", ":") and text[a - 1:a] != "(" and text[b + 1:b + 2] == " ":
-                    continue                           # '1. Gate 2. Source': a list's number is of the name after it
+                if a >= t.end() and not said and text[b:b + 1] in (".", ")", ":") and text[a - 1:a] != "(" and re.match(r" |[A-Za-z]", text[b + 1:]):
+                    continue                           # '1. Gate 2. Source', '1.Gate 2.Source': a list's number is of the name after it
                 if _LINK.fullmatch(gap) or said and (b <= t.start() or t[1] and len(gap) <= 25 and "\n" not in gap) and not re.search(r"[.;]\s|\d", gap) and not _TERMINALS.search(gap):
                     near.append((len(gap.strip()), n, text[min(a, t.start()):max(b, t.end())], a < t.start()))
             near = [x for x in near if x[0] == min(near)[0]]
@@ -1195,11 +1207,34 @@ def tied_otherwise(texts, order):
             g = [x for x in m.groups()[:3] if x], [x for x in m.groups()[3:] if x]
             if len(g[0]) == len(g[1]) and any(order[int(n) - 1] != x[0].upper() for n, x in zip(*g)):
                 return " ".join(m[0].split())
+        for rx, k in zip(() if bare else _WHOLE_LIST, (0, 1)):
+            for m in rx.finditer(text):
+                each = {m[i + k]: m[i + 1 - k][0].upper() for i in (1, 3, 5)}
+                if sorted(each) == ["1", "2", "3"] and sorted(each.values()) == sorted(order) and any(order[int(n) - 1] != x for n, x in each.items()):
+                    return " ".join(m[0].split())
         for m in (*_IN_TURN.finditer(text), *_LETTERS_FOR.finditer(text), *_LETTERS_OF.finditer(text)):
+            if not bare and "\n" in text[next(a for a, _ in m.regs[1:] if a >= 0):m.end()]:       # (the letters of a drawing, each on its own line)
+                continue
             got = [x[0].upper() for x in m.groups() if x]
             if all(len(x) > 1 or x.isupper() for x in m.groups() if x) and sorted(got) == sorted(order) and "".join(got) != order:
                 return m[0]
     return None
+
+
+def _terminals(mapping):
+    """'GSD' for a transistor whose pins 1, 2, 3 are its gate, source and drain ('BEC' ...); '' for any other part."""
+    order = "".join(m[1] for n in "123" if (m := re.fullmatch(r"(?i)([GSDBEC])(?:ate|ource|rain|ase|mitter|ollector)?", str(mapping.get(n) or "").strip()))).upper()
+    return order if sorted(order) in (sorted("GSD"), sorted("BEC")) else ""
+
+
+def denied(texts, part, mapping):
+    """Why the sheet's own words, on whatever page, do not let its agreement with these pins ({number: name}) stand, else None:
+    they say that this part's pins are others (said_otherwise) or, for a transistor, give pin 1, 2 or 3 another terminal
+    (tied_otherwise). Every route that takes pins from a sheet's text, table or drawing asks this."""
+    texts = [texts[p] for p in sorted(texts)] if isinstance(texts, dict) else list(texts or ())
+    why, order = said_otherwise(texts, part, mapping), _terminals(mapping)
+    told = tied_otherwise(texts, order, bare=False) if order and not why else None
+    return why or told and f"the sheet's text says '{told}'"
 
 
 def letters_order(data, names):
@@ -3303,7 +3338,7 @@ def confirm(reader, job, res, kind, packages):
     if v["status"] == "agreed":
         try:
             why = another_name(look, job.get("part"), packages, page_list, found, (v.get("drawing") or {}).values()) or \
-                said_otherwise(look.texts, job.get("part"), v.get("drawing") or {})
+                denied(look.texts, job.get("part"), v.get("drawing") or {})
             if not why and page_list != own_text_pages(look, data, job.get("part"), packages):
                 why = not_alone(look, page_list)
         except Exception as e:                        # a check that breaks confirms nothing
