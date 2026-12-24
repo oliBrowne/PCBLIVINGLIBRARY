@@ -455,8 +455,12 @@ the part below it, this one is right.
   5.5 and without that look). The walkthrough shows the new price and what the part's reads really cost, $0.23. The
   downloads are 71 MB for Windows and up to 60 MB with pip. The page said that a part drawn by AI "nearly always" waits for a
   person; that holds for parts drawn wholly by AI, and it now says how many went out without one. Beside the 998-line
-  replay stands what 1,434 real lists gave that ecadlib was not tuned on: 33% ready. The privacy texts say which datasheet pages the look sends, that the Edge or
-  Chrome on your computer was only driven up to version 0.4.1, and no longer name SnapMagic and SamacSys, which never got anything.
+  replay stands what 1,434 real lists gave that ecadlib was not tuned on: 33% ready. The privacy texts say what is sent to
+  compare a finished part's pads and pins with the maker's drawings, also for parts from KiCad's library, and that the Edge or Chrome
+  on your computer was only driven up to version 0.4.1. They no longer name SnapMagic and SamacSys, which never got anything. Two things
+  they had left out are there now. When you let AI write your house style guide (`--ai`, or its box on the ecadlib page), names,
+  descriptions and parameters of parts from your own library are sent to it. And for a line without a part number, the part searches
+  get the name in its Value or library reference. A new test asks for words in both texts for every request to an AI model.
 - **The advice on a held part works, and is the same everywhere.** The page, the release check, `ecadlib review`, your
   assistant and the Altium and KiCad windows now give one cause and one next step for a hold, in the same words. A
   column of values read as part numbers, an order number, a cell that holds the whole line and a package KiCad has under

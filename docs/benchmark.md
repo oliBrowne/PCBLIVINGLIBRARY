@@ -118,10 +118,10 @@ makers' sheets one by one.
 compared with their makers' datasheets. AI readers read each sheet without knowing what ecadlib had built, and a
 program compared their answers with the finished part. For about 520 of them the part's own sheet could be had. No
 wrong pin number and no pad that misses its lead turned up; of the 288 parts compared on the second day, 59 have
-pads that differ from the ones the maker prints, by up to about 0.5 mm. Two parts had the symbol of another kind of
-part, and four diodes had wrong names on their pins (the drawing and the pin numbers were right). Both are repaired
-for every part built from now on; a part that is in a library already keeps its symbol until it is built again. For
-the other parts there was no sheet to be had, or only a sister part's.
+pads that differ from the ones the maker prints, by less than 0.6 mm in size and up to 0.5 mm in place. Two parts
+had the symbol of another kind of part, and four diodes had wrong names on their pins (the drawing and the pin
+numbers were right). Both are repaired for every part built from now on; a part that is in a library already keeps
+its symbol until it is built again. For the other parts there was no sheet to be had, or only a sister part's.
 
 That comparison has limits. AI readers can misread too, and ecadlib's code has changed since. Of the chip resistors,
 capacitors and coils only size and value were compared where the maker prints no pads. The bars over active-low pin

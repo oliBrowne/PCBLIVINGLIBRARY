@@ -51,6 +51,23 @@ NOT_ASKED = {
     "content.kemet.com": "a sample part's datasheet link",
 }
 
+# Every module that builds a request to an AI model -> words that both privacy texts must have for what it sends
+# (2026-12-24: the house style guide sent parts of the user's own library, and neither text said so).
+AI_REQUESTS = {
+    "ecadlib/datasheet.py": r"[Dd]atasheet pages",
+    "ecadlib/crosscheck.py": r"[Dd]atasheet pages",                       # the second read of the same pages
+    "ecadlib/llm/rails.py": r"[Dd]atasheet pages",                        # the same read in small steps
+    "ecadlib/drawing_read.py": r"maker's drawings",
+    "ecadlib/pin_drawing.py": r"\bpins\b.{0,60}maker's drawings|up to 3 pages for the pins",
+    "ecadlib/visual_check.py": r"for the visual check",
+    "ecadlib/ds_search.py": r"Claude's web search",
+    "ecadlib/house_style.py": r"name, description, parameters and footprint name of up to 8",
+}
+NO_AI_REQUEST = {
+    "ecadlib/llm/openai_compat.py": "passes on the requests of the modules above to another provider",
+    "ecadlib/mcp_prompts.py": "the words offered to an assistant the person connected, which has a line of its own",
+}
+
 
 def _host(h):
     h = h.lower().strip(".-")
@@ -136,3 +153,26 @@ def test_the_site_page_and_privacy_md_name_the_same_outside_hosts():
     for h in sorted(hosts):
         assert (h in md) == (h in page), f"{h}: named in only one of PRIVACY.md and site/privacy.html"
     assert re.search(r"Version \d+\.\d+ · Last revised \d{1,2} [A-Z][a-z]+ 20\d\d", page), "the page's version line"
+
+
+def ai_requests_in_code(root=ROOT / "ecadlib"):
+    """The modules that build a request to an AI model (a dict with "messages" in it)."""
+    found = set()
+    for f in sorted(root.rglob("*.py")):
+        for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Dict) and any(isinstance(k, ast.Constant) and k.value == "messages" for k in n.keys):
+                found.add(f.relative_to(root.parent).as_posix())
+    return found
+
+
+def test_every_request_to_an_ai_model_is_in_the_privacy_texts():
+    found = ai_requests_in_code()
+    new = sorted(found - set(AI_REQUESTS) - set(NO_AI_REQUEST))
+    assert not new, (f"{new} ask an AI model. Say in PRIVACY.md and site/privacy.html what is sent, when and how to turn "
+                     "it off (and raise the page's version), then name the words in AI_REQUESTS in this test.")
+    gone = sorted((set(AI_REQUESTS) | set(NO_AI_REQUEST)) - found)
+    assert not gone, f"{gone} no longer build a request: take them out of this test, and out of the texts if nothing else sends it"
+    for name in TEXTS:
+        text = (ROOT / name).read_text(encoding="utf-8")
+        missing = sorted(f for f, words in AI_REQUESTS.items() if not re.search(words, text))
+        assert not missing, f"{name} does not say what these send to the AI model: {missing}"
