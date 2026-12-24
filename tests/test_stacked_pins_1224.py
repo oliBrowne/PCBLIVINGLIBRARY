@@ -76,7 +76,17 @@ def test_a_hidden_pin_on_no_net_holds_the_part(tmp_path):
     for name in ("", "~"):
         assert held(tmp_path, _1_1=gate + pin("MP", name, 2.54, 0, hide=True)) == "hidden in the Altium symbol and joined to no net: unnamed (MP)", name
     said = M.explain("pins: hidden in the Altium symbol and joined to no net: G (8)")
-    assert said["code"] == "pins.hidden_pin" and "--refresh" in said["fix"], said
+    assert said["code"] == "pins.hidden_pin" and all(w in said["fix"] for w in ("--refresh PART", "part approve", "choose symbol")), said
+
+
+@lite
+def test_a_pin_shown_only_in_the_other_view_is_lost_all_the_same(tmp_path):
+    """A sheet shows one view of a part: the normal one or the alternate one."""
+    gate, gnd = pin(1, "A", -7.62, 0, 0, "input"), pin(4, "GND", 0, -7.62)
+    under = pin(4, "GND", 0, -7.62, hide=True)
+    for a, b in ((under, gnd), (gnd, under)):
+        assert held(tmp_path, _1_1=gate + a, _1_2=gate + b) == "hidden in the Altium symbol and joined to no net: GND (4)"
+    assert not held(tmp_path, _1_1=gate + under, _2_1=gnd, _1_2=gate + under, _2_2=gnd)       # shown in the other gate, in both views
 
 
 @lite

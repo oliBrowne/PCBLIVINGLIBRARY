@@ -1213,8 +1213,10 @@ a minor release may change command-line options and file formats.
   on one spot, shows one and hides the others; every version up to 0.4.1 wrote the hidden ones without a net, so their pads stay
   open and nothing says so. They are joined to the shown pin now, as in KiCad.
   **An update does not repair a part you already have, it holds it and names the pins.** Build it again with
-  `ecadlib librarian BOM --refresh PART`, then approve the change with `ecadlib part approve`. On a board that already uses such a
-  part, check that the pins named have their net.
+  `ecadlib librarian BOM --refresh PART`, then approve the change with `ecadlib part approve`. A symbol you picked yourself is not
+  built again that way: pick it again (`ecadlib resolve PLAN --part PART choose symbol ID`). On a board that already uses such a
+  part, check that the pins named have their net. If your library was made by 0.3.0 or 0.3.1, run your list twice: the first run
+  also holds a few parts that are right (STM32F205), because those versions did not keep which pins KiCad marks as not connected.
 - The release check holds every part whose Altium symbol hides a pin and joins it to no net, also a symbol of your own. Pins called
   NC or NIC and those KiCad marks as not connected may stay hidden.
 
