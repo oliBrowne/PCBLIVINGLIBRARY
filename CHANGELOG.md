@@ -8,6 +8,7 @@ a minor release may change command-line options and file formats.
 ## [Unreleased]
 
 ### Added
+- A series land drawing a maker's product page lists (Samtec's footprint, named by a masked number such as FTSH-1XX-XX-XXX-DV-XXX) is now followed when every fixed character of the mask is the part's own; a sheet that sends you elsewhere for the land says so in the review. Held unless the match is certain.
 
 - More makers' own datasheet links are tried when a part search gave none or a dead one: Nexperia, Diodes, onsemi, ST,
   NXP, Molex, Würth, Bourns, Kingbright, Omron, JST (21 series), Nichicon, Same Sky, Mini-Circuits, Amphenol ICC, GCT,

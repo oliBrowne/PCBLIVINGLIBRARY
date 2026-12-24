@@ -91,7 +91,7 @@ def names_it(texts, part, codes=(), own=(), url=""):
     not parts). A PDF whose text can't be read counts only when its link names the part (a drawing PDF named for it)."""
     from . import datasheet as D
     said = D.mentions_part(texts, part, whole=True)
-    if said:
+    if said or names_mask_in(texts, part):
         return True
     flat = re.sub(r"[^A-Z0-9]", "", " ".join(t or "" for t in texts).upper())
     if any(re.sub(r"[^A-Z0-9]", "", c.upper()) in flat for c in codes if c):
@@ -448,6 +448,117 @@ def append(data, extra):
         return None
 
 
+# ---------------------------------------------------------------- a series drawing named by a mask (Samtec's footprint)
+# A connector maker's land drawing is often one document for a whole series, named by the part number with its
+# variable fields masked: "FTSH-1XX-XX-XXX-DV-XXX" covers FTSH-105-01-F-DV-K. The part is that series when every
+# fixed character of the mask is the part's own, token by token; a mask that fixes only the series name (or fixes
+# a field the part does not have) is not a match. Nothing but the part's own number and these masks counts.
+_MASK_TOK = re.compile(r"[0-9]*X+[0-9X]*")                 # a masked field: digits and X, at least one X
+_DOC_WORDS = {"FOOTPRINT", "FOOTPRNT", "MKT", "PRINT", "PRINTS", "DRAWING", "DRAWINGS", "DWG", "LAYOUT", "LAND", "PATTERN",
+              "PCB", "PDF", "REV", "STENCIL", "RECOMMENDED"}
+
+
+def mask_fits(mask, part):
+    """Does a masked part number (tokens, upper case: FTSH 1XX XX XXX DV XXX) cover this part (tokens: FTSH 105 01 F DV K)?
+    The first token (the series) is the part's own exactly; a masked field (digits and X) may stand for any field of
+    the part; every other token equals the part's; the part has no token the mask lacks; and at least two tokens of
+    the mask carry something fixed, so the series name alone is never a match. Trailing masked fields of the mask the
+    part has no field for (options the part does not use) are allowed."""
+    if len(mask) < 2 or not part or mask[0] != part[0] or len(part) > len(mask):
+        return False
+    fixed = 0
+    for i, m in enumerate(mask):
+        masked = i > 0 and _MASK_TOK.fullmatch(m) is not None
+        if i >= len(part):
+            if not masked or set(m) != {"X"}:
+                return False
+            continue
+        if masked:
+            if not m.strip("X") and len(m) < len(part[i]):
+                return False                          # "X" stands for no more than one character
+            if m.strip("X"):                          # "1XX": the digits are fixed, the length is the part's
+                if len(m) != len(part[i]) or any(a != "X" and a != b for a, b in zip(m, part[i])):
+                    return False
+                fixed += 1
+        elif m != part[i]:
+            return False
+        else:
+            fixed += 1
+    # something fixed after the series and its digits must be a letter field (Samtec's -DV: a mask hiding every option
+    # would cover the -DH sibling's land too)
+    return fixed >= 2 and any(m.isalpha() and not _MASK_TOK.fullmatch(m) for m in mask[1:])
+
+
+def _toks(text):
+    return [t for t in re.split(r"[^A-Z0-9]+", str(text or "").upper()) if t]
+
+
+def names_mask(text, part):
+    """Does a name or line of text print a masked number of this part's series (mask_fits)? In a file name the words
+    around it (footprint, mkt, a revision) are dropped: ftsh-1xx-xx-xxx-dv-xxx-footprint.pdf."""
+    ptoks = _toks(re.split(r"[#/]", str(part or ""))[0])
+    toks = _toks(text)
+    if len(ptoks) < 3 or not toks:
+        return False
+    for i, t in enumerate(toks):
+        if t != ptoks[0]:
+            continue
+        run = []
+        for u in toks[i:]:
+            if u in _DOC_WORDS or not re.fullmatch(r"[A-Z0-9]+", u):
+                break
+            run.append(u)
+        if any(_MASK_TOK.fullmatch(u) for u in run[1:]) and mask_fits(run, ptoks):
+            return True
+    return False
+
+
+MASK_TITLE = re.compile(r"\b(?:LAYOUT|LAND|FOOTPRINT|PATTERN)\b[^.]{0,40}\bFOR\b|\bFOR\b[^.]{0,20}$|^[^.]{0,40}\b(?:LAYOUT|FOOTPRINT|LAND PATTERN)\b")
+MASK_NOT_TITLE = re.compile(r"\b(?:MATES?|MATING|EXCEPT|NOT|WITH|AND|OR)\b")
+
+
+def names_mask_in(texts, part):
+    """Does a document print a masked number of this part's series (RECOMMENDED PCB LAYOUT FOR FTSH-1XX-XX-XXX-DV-XXX)
+    on a line of its own text?"""
+    for t in texts or ():
+        for ln in DR.norm_text(t or "").upper().splitlines():
+            if len(ln) > 300 or MASK_NOT_TITLE.search(ln) or not MASK_TITLE.search(ln):
+                continue                              # a title line ("LAYOUT FOR <mask>"), not a mention of the series
+            for m in re.finditer(r"(?<![A-Z0-9-])[A-Z0-9]+(?:-[A-Z0-9]+){2,12}(?![A-Z0-9-])", ln):
+                if "X" in m.group() and names_mask(m.group(), part):
+                    return True
+    return False
+
+
+# ---------------------------------------------------------------- a sentence sending the reader elsewhere for the land
+LAND_WORDS = re.compile(r"\b(?:land\s+(?:size|pattern|guideline)s?|footprint|pcb\s+layout|pad\s+layout|mounting\s+pads?)\b",
+                        re.I)
+_SENT = re.compile(r"[^.;]*[.;]|[^.;]+$")
+_HERE = re.compile(r"\b(?:below|above|following|next\s+page|this\s+page|fig(?:ure)?\.?\s*\d|table\s*\d)", re.I)  # same page
+
+
+def land_pointers(texts):
+    """[(page, sentence)] where the datasheet sends the reader elsewhere for the land (DR.LAND_POINTER beside a land
+    word), the sentence joined over line breaks: "Recommended land size, soldering by reflow are given in page 18, 19."
+    A sentence that itself prints dimensions is not a pointer (DR.prints_land says so of the page)."""
+    out = []
+    for i, t in enumerate(texts or (), 1):
+        flat = re.sub(r"\s+", " ", re.sub(r"(?i)\b(fig|no|pp?)\.", r"\1", DR.norm_text(t or "")))
+        for m in _SENT.finditer(flat):
+            s = m.group().strip()
+            if LAND_WORDS.search(s) and DR.LAND_POINTER.search(s) and not _HERE.search(s) and len(s) <= 240 and \
+                    len(DR.DIM_NUM.findall(s)) < 2:
+                out.append((i, s))
+    return out[:3]
+
+
+def land_unprinted(texts):
+    """True when the PDF's text can be read and no page of it prints a land (ds_route.prints_land)."""
+    if not texts or not any((t or "").strip() for t in texts):
+        return False
+    return not any(DR.prints_land(t) for t in texts)
+
+
 # ---------------------------------------------------------------- the drawing a maker's product page lists (no search)
 # A connector maker's datasheet can be a product sheet with photos only, its drawing a PDF of its own that the product
 # page lists beside it (Neutrik, benchmark 2026-12-08: the page of NC3FBH2-DA links "st-nc3fbh2-da.PDF",
@@ -457,6 +568,7 @@ PAGE_OTHER = re.compile(r"(?i)(?<![a-z0-9])3d|(?<![a-z])step(?![a-z])|\bstp\b|\b
                         r"conformit|rohs|(?<![a-z])reach(?![a-z])|manual|guide|catalog|brochure|flyer|"
                         r"(?<!cross-)(?<!cross_)(?<!cross )(?<!cross)section|circuit|notice|\bpcn\b|warranty|"
                         r"instruction|(?<![a-z])press(?![a-z])|news|price|packing|label|(?<![a-z])order")
+PAGE_LAND = re.compile(r"(?i)land|footprint|layout|pad[-_ ]?pattern|\\bpcb\\b")
 MAX_PAGE_DRAWINGS = 2
 MAX_PAGE_HTML = 4_000_000          # characters of a product page read for its links (a real page is well under 1 MB)
 # what may follow the part number in a drawing's file name: a number (a sheet or revision), a revision, or a drawing
@@ -527,7 +639,7 @@ class _Links:
             self._open = None
 
 
-def page_drawings(html, base, part, have=(), hosts=()):
+def page_drawings(html, base, part, have=(), hosts=(), land_only=False):
     """The PDFs a maker's product page (html, served from base) links to that can be the part's own drawing, best
     first: on the page's own host (base's, or one of hosts: where the BOM's link pointed; a leading "www." aside), the
     whole part number in the file name or the link's text (names_part: a sibling's drawing is not the part's), never
@@ -561,9 +673,12 @@ def page_drawings(html, base, part, have=(), hosts=()):
             continue
         name = unquote(path.rsplit("/", 1)[-1])
         stem = re.sub(r"(?i)\.pdf$", "", name)
-        by_name = names_part(stem, key, name=True)
-        if not (by_name or names_part(said, key)) or PAGE_OTHER.search(name) or PAGE_OTHER.search(said):
+        by_name = names_part(stem, key, name=True) or names_mask(stem, part)
+        if not (by_name or names_part(said, key) or names_mask(said, part)) or PAGE_OTHER.search(name) or \
+                PAGE_OTHER.search(said):
             continue
+        if land_only and not PAGE_LAND.search(name + " " + said):
+            continue                                  # the sheet has its drawing: only a land document is wanted
         found.append((url, not (PAGE_DRAWING.search(name) or PAGE_DRAWING.search(said)), not by_name))
         seen.add(flat(url))
     return [u for u, *_ in sorted(found, key=lambda f: f[1:])][:MAX_PAGE_DRAWINGS]
