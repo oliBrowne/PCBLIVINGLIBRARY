@@ -609,21 +609,30 @@ one that says what the part is for, holds nothing.
 
 * **Description, Type, Category:** another kind of part (`Zener` beside a 1N4148W, `op amp` beside a timer; the kinds are in
   `ecadlib/part_kinds.py`), another voltage, memory size or number of parts in the package, or nothing but another part's
-  number (`BAT54C` beside a BAT54S). `LED driver` and `for ESP32` say what it works with, not what it is.
-* **Ratings:** more volts than the transistor or diode stands, more amperes than the regulator gives (`N-MOSFET 60V` beside an
-  AO3400A of 30 V), by the text of the part search or of KiCad's symbol. A resistor's and a capacitor's are compared too.
-* **Schematic symbol** (`LibRef`, `Symbol`): one of another kind (a capacitor's on a resistor), or KiCad's symbol of another
-  part when its kind, voltage, memory size or pins differ from the one built (an LM339 beside an LM393). One with the same
-  pins is a stand-in and holds nothing (a 1N4007 drawn for a 1N4002), and so does a name KiCad does not know.
+  number (`BAT54C` beside a BAT54S). `LED driver` and `for ESP32` say what it works with, not what it is. A plain resistor's
+  number is a resistor whatever the words say: `NTC divider` holds nothing, `thermistor NTC` does. Read in English, German,
+  French, Spanish, Portuguese, Italian, Russian and Chinese (`ecadlib/part_words.py`).
+* **What a part is bought by:** another colour than an LED's number says, other amperes than a fuse's, another frequency than a
+  crystal's, `resettable` on a fuse that blows, microhenry on a ferrite bead, a remark `0.1%` on a 1 % resistor.
+* **Connector:** another kind than the footprint built (`USB` on a JST one), another series (`XH` on JST PH), USB type or pitch,
+  `female` on a pin header.
+* **Ratings:** more volts than the transistor, diode or fuse stands, more amperes than the regulator gives (`N-MOSFET 60V` beside
+  an AO3400A of 30 V), by the text of the part search or of KiCad's symbol. A resistor's and a capacitor's are compared too.
+* **Schematic symbol** (`LibRef`, `Symbol`): one of another kind (a capacitor's on a resistor, a polarized one on a ceramic's
+  number, a ferrite bead's on a coil's), or KiCad's symbol of another part when its kind, voltage, memory size or pins differ
+  from the one built (an LM339 beside an LM393). One with the same pins is a stand-in and holds nothing (a 1N4007 drawn for a
+  1N4002), and so does a name KiCad does not know.
 * **Any other column:** a cell that tells to use another part (`use BSS84`, `replaced by AO3400A`), or that holds nothing but
   what the part is (`P-channel`, `5V version`, `TSSOP`). A condition or a second choice (`or BSS138`, `if out of stock`)
   holds nothing, and columns of alternatives are not read.
-* **Designator:** a part on the letters of another kind, a comparator on `R7` or a diode on `Q1`. A pair of transistors in one
-  package on `U2` is fine.
+* **Designator:** a part on the letters of another kind, a comparator on `R7`, a diode on `Q1` or a resistor on `U3`. A pair of
+  transistors in one package on `U2` is fine, and so is a 0 ohm link anywhere.
 * **Manufacturer:** another maker than the part search lists for the number. With no part search, another maker than the only
-  one whose numbers begin so (TI beside an STM32F103C8T6). A maker that sells copies under the original number holds nothing.
+  one whose numbers begin so (TI beside an STM32F103C8T6, Molex beside JST's B2B-PH-K-S). A maker that sells copies under the
+  original number holds nothing.
 
 The part search's package is compared too: a chip read as 3x3 mm that the search lists as `16-QFN (4x4)` is held.
 
 Not noticed: words copied from another row that fit this part too, a remark that is only `op amp` or `MCU`, a package that
-ecadlib has no name for, and the symbol of another part with the same pins.
+ecadlib has no name for, the symbol of another part with the same pins, a voltage on a TVS that may be the rail it protects, a
+TVS called a Zener, a small transistor called a `gate driver`, and what no source states.

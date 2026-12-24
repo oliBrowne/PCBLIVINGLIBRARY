@@ -220,7 +220,10 @@ def test_the_kind_a_schematic_symbols_name_shows():
         assert PK.drawn_apart(name, built), (name, built)
     for name, built in (("R_Potentiometer", "R_US"), ("Thermistor_NTC", "R"), ("Varistor", "C"), ("D", "Fuse"), ("R", "Polyfuse"), ("Fuse_Small", "R"), ("Relay_SPDT", "Q_NPN_BEC")):
         assert PK.drawn_apart(name, built), (name, built)
-    for name, built in (("R_Small", "Thermistor_NTC"), ("R", "Varistor"), ("Polyfuse", "Fuse"), ("PTC", "Polyfuse"), ("R_US", "R"), ("Cap Semi", "C"), ("C_Polarized", "C"), ("D", "LED"), ("LED_ARGB", "LED"), ("R", "FerriteBead"), ("L_Small", "FerriteBead"), ("CMP-1591-00004-1", "R"),
+    for name in ("CP", "CP_Small", "CP1", "C_Polarized", "C_Polarized_US", "Cap Pol1", "CAP_POL", "CPOL-EUE2.5-6"):                         # (a tantalum's symbol, a ceramic's number)
+        assert PK.drawn_apart(name, "kicad:Device:C") and not PK.drawn_apart(name, "kicad:Device:C_Polarized"), name
+    assert PK.drawn_apart("FerriteBead", "kicad:Device:L") and PK.drawn_apart("Ferrite_Bead_Small", "standard:L")
+    for name, built in (("R_Small", "Thermistor_NTC"), ("R", "Varistor"), ("Polyfuse", "Fuse"), ("PTC", "Polyfuse"), ("R_US", "R"), ("Cap Semi", "C"), ("C_NonPolarized", "C"), ("C_2P_NP", "C"), ("Unpolarized_Cap", "C"), ("C", "C_Polarized"), ("D", "LED"), ("LED_ARGB", "LED"), ("R", "FerriteBead"), ("L_Small", "FerriteBead"), ("CMP-1591-00004-1", "R"),
                         ("CRCW060310R0FKEA", "R"), ("Basic", "C"), ("LM358", "R"), ("C", "LM393"), ("CAP1203", "R")):
         assert not PK.drawn_apart(name, built), (name, built)
     assert MD._other_ending("FT232RQ", "FT232RL") and MD._other_ending("CH340G", "CH340C")
@@ -254,12 +257,16 @@ def test_a_number_that_only_another_maker_has():
     """TI beside an STM32F103C8T6 went out with Texas Instruments as its maker when no part search was there to ask."""
     from ecadlib import librarian as L
     for maker, number, own in (("TI", "STM32F103C8T6", "STMicroelectronics"), ("ST", "TPS62130RGTR", "Texas Instruments"), ("Yageo", "ATMEGA328P-AU", "Microchip"),
-                               ("Nexperia", "STM32F103C8T6", "STMicroelectronics"), ("NXP", "PIC16F877A-I/P", "Microchip")):
+                               ("Nexperia", "STM32F103C8T6", "STMicroelectronics"), ("NXP", "PIC16F877A-I/P", "Microchip"), ("Molex", "B2B-PH-K-S(LF)(SN)", "JST"), ("Everlight", "LTST-C190KRKT", "Lite-On"),
+                               ("TDK", "SRN4018-4R7M", "Bourns"), ("Bourns", "0466003.NR", "Littelfuse"), ("Lite-On", "19-217/GHC-YR1S2/3T", "Everlight"), ("Abracon", "ECS-160-20-5PX-TR", "ECS"), ("Würth Elektronik", "DF13-4P-1.25DSA", "Hirose"),
+                               ("Samtec", "61300611121", "Würth Elektronik"), ("Amphenol", "61300611121", "Würth Elektronik"), ("Omron", "PTS645SM43SMTR92LFS", "C&K"), ("Coilcraft", "744043100", "Würth Elektronik")):
         held = L.maker_clash({"manufacturer": maker, "mpn": number}, {}) or ""
         assert f"the BOM names {maker} but" in held and f"those of {own} do" in held, (maker, number, held)
     right = """ST STM32F103C8T6|Atmel ATMEGA328P-AU|Linear Technology LTC3780EG|Micrel KSZ8081RNACA|Freescale MK20DX256VLH7|NXP PESD5V0S1BA,115|Fairchild FUSB302BMPX|International Rectifier IRLML6402TRPBF
         Cypress CY7C68013A-56LTXC|Xilinx XC7A35T-1CPG236C|Dialog SLG46826V|InvenSense MPU-6050|Texas Instruments LT1054CDR|Intersil AD7520JN|onsemi ADP3120AJRZ|Kingbright AP2012SGC|KOA Speer LPC4045ATTE100M
-        Murata NCP15XH103F03RC|Yageo CC0603KRX7R9BB104|Yageo RT0603BRD0710KL|Infineon SGP30N60|UMW TPS54331DR|TECH PUBLIC PESD5V0S1BA|LCSC STM32F103C8T6|BCD AP2112K-1.8TRG1"""
+        Murata NCP15XH103F03RC|Yageo CC0603KRX7R9BB104|Yageo RT0603BRD0710KL|Infineon SGP30N60|UMW TPS54331DR|TECH PUBLIC PESD5V0S1BA|LCSC STM32F103C8T6|BCD AP2112K-1.8TRG1
+        onsemi KSC3265YMTF|Silicon Labs SI8641BD-B-IS|Texas Instruments TL1431CDR|Vishay Lite-On LTST-C281KSKT|ITT C&K PTS645SM43SMTR92LFS|Wuerth 150060AS75000|LUTE 1206L050/33NR|MUR BLM18AG102SN1D|Vishay SI4435DDY-T1-GE3
+        JXTCONN FC-0518P-100F3|BOOMELE B4B-PH-K-S|Microsemi APT5010JVR|Toko DFE252012F-4R7M|JST B2B-XH-A|Liteon LTST-C190KRKT|Taiwan Semiconductor ABS10|Panasonic EVQ-PUL02K|Seiko Epson FA-238V|Wurth Electronics Inc 744043100"""
     for line in right.replace("\n", "|").split("|"):
         maker, _, number = line.strip().rpartition(" ")
         assert L.maker_clash({"manufacturer": maker, "mpn": number}, {}) is None, line             # (bought makers, copies, a shop's name, numbers that look alike)
@@ -273,9 +280,10 @@ def test_a_line_that_asks_for_more_than_its_part_has():
     fet, diode, reg = "MOSFET N-CH 30V 5.7A SOT23-3L", "Diode ; 40V 1A Schottky Barrier Rectifier Diode, SMA", "Regulator Switching ; 1A Step-Down Converter, 3-17V input voltage"
     assert PK.asks_more("N-MOSFET 60V", fet) == ("60 V", "30 V") and PK.asks_more("P-FET -60V", "Transistor FET ; -30V Vds, P-Channel MOSFET") == ("60 V", "30 V")
     assert PK.asks_more("Schottky 100V 1A", diode) and PK.asks_more("TPS62160 3A Buck", reg) == ("3 A", "1 A") and PK.asks_more("LDO 3.3V 1A", "IC REG LINEAR 3.3V 600MA SOT25")
+    assert PK.asks_more("fuse 3A 250V", "FUSE BRD MNT 3A 32VAC/63VDC 1206") == ("250 V", "63 V") and PK.asks_more("Polyfuse 0.5A 60V", "PTC RESET FUSE 13.2V 500MA 1812")
     for line, text in (("MOSFET 30V 5.8A", fet), ("NMOS 30V 20A", fet), ("24V fan switch N-MOSFET", fet), ("MOSFET for the 48V bus", fet), ("60V 320mA N-channel", "MOSFET N-CH 50V 220MA SOT323"),    # (what it is for; a variant's)
                        ("Schottky 40V 1A", diode), ("Zener 12V", "DIODE ZENER 5.1V 500MW SOD123"), ("TVS 24V", "TVS DIODE 12VWM 19.9VC SMA"), ("Buck 5A", "3A and 5A versions, buck converter"),
-                       ("driver 600V", "IC GATE DRVR HALF-BRIDGE 200V 8SOIC"), ("relay 250V", "RELAY GEN PURPOSE SPDT 5A 120V"), ("op amp 36V", "IC OPAMP GP 2 CIRCUIT 5V")):
+                       ("driver 600V", "IC GATE DRVR HALF-BRIDGE 200V 8SOIC"), ("fuse 3A 63V", "FUSE BRD MNT 3A 32VAC/63VDC 1206"), ("fuse 250V", "FUSE GLASS 3A 250VAC 5X20MM"), ("relay 250V", "RELAY GEN PURPOSE SPDT 5A 120V"), ("op amp 36V", "IC OPAMP GP 2 CIRCUIT 5V")):
         assert PK.asks_more(line, text) is None, (line, text)
     held = L.words_clash({}, {}, {"designator": "Q1", "mpn": "AO3400A", "description": "N-MOSFET 60V"}, {"src_description": fet})
     assert held.startswith("rating: the BOM line asks for 60 V but the part search description") and "says 30 V: the part is worse" in held
@@ -583,3 +591,95 @@ def test_two_cells_that_state_another_colour_current_or_frequency():
             ("kicad:Device:R_US", "RC0603FR-0710KL", "10k", "LED red", False), ("kicad:Transistor_FET:AO3400A", "AO3400A", "3A", "5.7A", False)):
         why = L.figure_clash({"symbol": {"source": source}}, {"designator": "X1", "mpn": mpn, "value": value, "description": desc})
         assert bool(why) == held, (mpn, value, desc, why)
+
+
+# ------------------------------------------------------------------ 568 more planted lines: the commonest kinds of part
+@lite
+def test_a_plain_resistors_number_goes_before_the_words(tmp_path):
+    """'thermistor NTC' beside a Yageo RC0603 drew a thermistor and released it, and 'NTC divider' got no symbol at all."""
+    r = "R1,1,{1},R_0603_1608Metric,Yageo,{0},{2},,{3}"
+    ten, zero = ("RC0603FR-0710KL", "10k"), ("RC0603JR-070RL", "0")
+    rows = [(ten, "thermistor NTC", "", "names a thermistor"), (ten, "varistor", "", "names a varistor"), (ten, "10k 1%", "0.1%", "asks for 0.1% tolerance"), (ten, "1% thermistor pull-up 0603 Basic", "", ""), (ten, "NTC divider", "", ""),
+            (ten, "feedback divider top", "1%", ""), (zero, "0R jumper", "", ""), (zero, "RES 0 OHM JUMPER 1/10W 0603", "", "")]
+    for (status, why), (part, desc, note, held) in zip(_built(tmp_path, *(r.format(*part, desc, note) for part, desc, note, _ in rows)), rows):
+        assert status == ("held" if held else "ready") and held in why, (desc, note, status, why)
+
+
+def test_what_an_led_a_fuse_a_bead_and_a_tvs_are_not():
+    from ecadlib import librarian as L, mpn_decode as MD, part_kinds as PK
+    st = lambda source: {"symbol": {"source": source}}
+    for source, mpn, desc, held in (("standard:Polyfuse", "0466003.NR", "resettable fuse 3A", "is one that blows"), ("standard:Polyfuse", "MF-MSMF050-2", "PTC RESET FUSE 13.2V 500MA 1812", ""), ("standard:Fuse", "0466003.NR", "FUSE BRD MNT 3A 32VAC 1206", "")):
+        why = L.figure_clash(st(source), {"mpn": mpn, "description": desc}) or ""
+        assert held in why and bool(held) == bool(why), (mpn, desc, why)
+    for source, line, held in (("kicad:Device:FerriteBead", {"mpn": "BLM18PG121SN1D", "description": "inductor 10uH"}, "is an inductance"), ("kicad:Device:FerriteBead", {"mpn": "BLM18PG121SN1D", "value": "120R@100MHz", "description": "FERRITE BEAD 120 OHM 0603 1LN"}, ""),
+                               ("kicad:Device:LED", {"mpn": "LTST-C190KRKT", "description": "Zener"}, "names a Zener diode"), ("kicad:Device:LED", {"mpn": "LTST-C190KRKT", "description": "status LED"}, ""), ("kicad:Device:LED", {"mpn": "XPE2", "description": "white LED with Zener protection"}, "")):
+        why = L.called_clash(st(source), line) or ""
+        assert held in why and bool(held) == bool(why), (line, why)
+    for mpn, desc, held in (("SMAJ24A", "TVS DIODE 5V 9.2V SMA", True), ("SMBJ16A", "TVS DIODE 5VWM 9.2VC SMB", True), ("SMAJ24A", "TVS DIODE 24V 38.9V SMA", False), ("SMBJ14A", "TVS DIODE 14VWM 23.2VC SMB", False),
+                            ("P6KE18A", "TVS DIODE 15.3VWM 25.2VC DO15", False), ("SMAJ24A", "TVS 12V rail clamp 24V", False)):                                          # (P6KE: the breakdown voltage)
+        assert bool(MD.words_clash({"mpn": mpn, "designator": "D1", "description": desc})) == held, (mpn, desc)
+    assert PK.not_a("LED", "Schottky") and not PK.not_a("LED", "diode")
+
+
+def test_a_bridge_a_varicap_and_a_darlington_are_no_plain_diode_or_transistor():
+    plain, bridge = "Diode ; 75V 0.15A Fast Switching Diode, SOD-123 ; diode ; 1N4148W", "Diode Bridge ; Miniature Glass Passivated Single-Phase Surface Mount Bridge Rectifier ; bridge ; ABS10"
+    npn, pair = "Transistor BJT ; 0.2A Ic, 40V Vce, Small Signal NPN Transistor, SOT-23 ; NPN Transistor ; MMBT3904", "Transistor BJT ; 1A Ic, 30V Vce, Darlington NPN Transistor, SOT-23 ; NPN ; BCV27"
+    for text, facts, held in (("bridge rectifier 1A", plain, True), ("diode bridge", plain, True), ("Brückengleichrichter", plain, True), ("varicap", plain, True), ("bridge rectifier diode", plain, False), ("rectifier", plain, False), ("bridge rectifier", bridge, False),
+                              ("diode bridge 1A", bridge, False), ("NPN Darlington", npn, True), ("NPN", npn, False), ("Darlington NPN", pair, False), ("NPN", pair, False)):
+        assert bool(_says(text, facts)) == held, (text, facts[:20], _says(text, facts))
+
+
+def test_a_connector_of_another_kind_series_or_pitch():
+    """17,644 texts beside parts of real lists: 15 are taken for another connector's, none beside a part that was released."""
+    from ecadlib import part_kinds as PK
+    ph, usb, term, pins = ("Connector_JST:JST_PH_B4B-PH-K_1x04_P2.00mm_Vertical", "Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12", "TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal",
+                           "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical")
+    for land, texts in ((ph, ("USB connector", "JST XH 4 pin", "4 pin 2.54mm header", "XH2.54", "microSD socket")), (usb, ("USB Micro-B", "RJ45 jack", "JST connector")), (term, ("terminal block 3.5mm pitch", "USB-C connector")), (pins, ("USB-A socket", "2.0mm pitch header"))):
+        for text in texts:
+            assert PK.other_connector("kicad:" + land, text), (land, text)
+    for land, texts in ((ph, ("JST PH 4 pin", "CONN HEADER VERT 4POS 2MM", "battery connector", "B4B-PH-K-S", "4 pin connector for the USB board", "2.0mm")), (usb, ("USB-C receptacle", "USB Type-C 16 pin", "USB connector")), (term, ("screw terminal 5.08mm", "power in", "2 pos terminal 5mm")),
+                        (pins, ("header 1x4 2.54mm", "4 pin header", "UART", "0.1in header")), ("Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", ("USB connector",))):
+        for text in texts:
+            assert not PK.other_connector("kicad:" + land, text), (land, text, PK.other_connector("kicad:" + land, text))
+
+
+def test_two_types_of_one_maker_a_letter_apart():
+    from ecadlib import librarian as L, mpn_decode as MD
+    for a, b in (("TXB0108", "TXS0108EPWR"), ("LM358", "LMV358IDR"), ("LMV321", "LM321MF")):
+        assert L._one_makers(a, b) and "another part than its number" in (L.other_part_clash({}, {"mpn": b, "description": f"{a} something"}) or ""), (a, b)
+    for a, b in (("NE555", "LM555CM"), ("L7805", "LM7805CT"), ("LM1117", "AMS1117-3.3"), ("74HC14", "SN74HC14D"), ("TPS54331", "TPS54331DR"), ("LM358", "LMV324")):
+        assert not L._one_makers(a, b), (a, b)
+    assert not MD.two_parts("NCP1117", "NCV1117ST33T3G") and MD.two_parts("NCP1117", "NCV1086")                                  # (onsemi's NCV is its NCP for cars)
+
+
+@lite
+def test_a_remark_that_is_a_colour_or_a_sisters_number(tmp_path):
+    """'red' under Notes beside a green LED, 'SMBJ24CA' beside an SMBJ24A, 'use 22k' beside a 10k (titles in other languages too)."""
+    from ecadlib import part_kinds as PK
+    row, tvs = "R1,1,10k,R_0603_1608Metric,Yageo,RC0603FR-0710KL,RES 10K 1% 0603,,{}", "D1,1,SMBJ24A,D_SMB,Littelfuse,SMBJ24A,TVS DIODE 24VWM 38.9VC SMB,,{}"
+    for title in ("Remarque", "Bemerkung", "备注", "Observaciones"):
+        (tmp_path / title).mkdir()
+        for (status, why), held in zip(_built(tmp_path / title, *(row.format(r) for r in ("use 22k", "voir plan")), head=HEAD.replace("Remark", title)), (True, False)):
+            assert ("names another value" in why) == held == (status == "held"), (title, why)
+    (_, why), (_, own) = _built(tmp_path, tvs.format("SMBJ24CA"), tvs.format("SMBJ24A"))
+    assert "remark 'SMBJ24CA' names SMBJ24CA, another part than its number SMBJ24A" in why and "names SMBJ24A" not in own, (why, own)
+    for text, title in (("red", "Notes"), ("use green", ""), ("Green", "Color"), ("0.1%", "Remark")):
+        assert PK.statement(text, title), (text, title)
+    for text, title in (("orange", "Call sign"), ("Red", "Name"), ("10%", "Discount"), ("red wire", "Notes"), ("green or red", "Notes")):
+        assert not PK.statement(text, title), (text, title)
+
+
+def test_words_for_fuses_and_line_drivers_that_are_right():
+    from ecadlib import part_kinds as PK
+    from ecadlib.part_words import english
+    assert "resettable fuse" in english("rückstellbare Sicherung 0,5A") and "resettable fuse" in english("自恢复保险丝 500mA") and "resettable fuse" in english("polyfuse 0.5A")
+    assert not PK.not_a("Polyfuse", "polyfuse 0.5A") and not PK.not_a("Fuse", "polyfuse 0.5A")
+    assert not _says("RS-232 level shifter", "Interface UART ; Dual RS232 driver/receiver, SOIC-16 ; rs232 uart transceiver ; MAX232")
+
+
+def test_a_bead_symbol_makes_a_bead_of_a_number_nobody_knows():
+    """'FerriteBead' as the schematic symbol of a Sunlord GZ1608D601TF drew a coil. A coil's own number stays a coil, and then the two are held."""
+    from ecadlib.librarian import Run
+    part = lambda mpn: {"parameters": [{"name": "Manufacturer Part Number", "value": mpn}], "description": ""}
+    for mpn, symbol, bead in (("GZ1608D601TF", "FerriteBead", True), ("GZ1608D601TF", "Device:Ferrite_Bead_Small", True), ("GZ1608D601TF", "L", False), ("SRN4018-4R7M", "FerriteBead", False), ("BLM18PG121SN1D", "L", True)):
+        assert Run.ferrite(part(mpn), {"designator": "L1", "mpn": mpn, "value": "600R", "libref": symbol}) == bead, (mpn, symbol)

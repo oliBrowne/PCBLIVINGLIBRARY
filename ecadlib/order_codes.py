@@ -217,7 +217,6 @@ _TELLING = _rows(
 _LITTLE = re.compile(r"(?i)https?://\S+|\bwww\.\S+|\bSC-?\d+A?\b|\S*\s?@\s?\(?[\d.]+ ?[a-zµμ%Ω℃°]+\)?(?:, ?[\d.]+ ?[a-zµμ]+)*"
                      r"|(?:[\d.]+ ?V? ?(?:-|~|to) ?)?[\d.]+ ?V(?: [a-z]+){0,3} ?in(?:put)?\b")
 _OTHER_VALUE = re.compile(r"(?i)^[^:]*\b(?:supply|input|max|min|gate|vgs|drive|threshold|forward|isolation|ripple|test|stock|price)\b[^:]*: ")
-_PLAIN = str.maketrans({**dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"), **dict.fromkeys("\u200b\ufeff\u2060")})
 
 
 def _figures(text):

@@ -200,13 +200,13 @@ def apart(said, known, groups=ONE_OF):
 
 
 def asks_more(line, facts):
-    """('60 V', '30 V') when a line asks for more than the part stands by its own text: the volts of a transistor or a diode, the amperes of a
-    regulator; None else. Not a small transistor's amperes (its peak, or another maker's way to measure) and not the volts of a Zener diode or a
+    """('60 V', '30 V') when a line asks for more than the part stands by its own text: the volts of a transistor, a diode or a fuse, the amperes of
+    a regulator; None else. Not a small transistor's amperes (its peak, or another maker's way to measure) and not the volts of a Zener diode or a
     TVS, which are no limit. 149 lines of 589 real lists have both figures: two ask for more, a 1N4002W called 1000 V and a 3 A TPS62160 (1 A)."""
     from .mpn_decode import _AMPS_ASKED, _VOLTS_ASKED
-    said, known = before_use(line), plain(facts)
-    own = {kind for kind, says, _ in KINDS if says.search(known)}
-    for kinds, figure, small, unit in (({"MOSFET", "transistor", "diode"}, _VOLTS_ASKED, 1e3, "V"), ({"regulator", *_BROAD["regulator"]}, _AMPS_ASKED, 1e-3, "A")):
+    said, known = (re.sub(r"(?i)(?<=\dV)[AD]C(?![a-z])/?", " ", t) for t in (before_use(line), plain(facts)))                    # ('32VAC/63VDC')
+    own = {kind for kind, says, _ in KINDS if says.search(known)} or ({"fuse"} if re.match(r"(?i)fuse (?!hold|clip|block|draw)", known) else set())
+    for kinds, figure, small, unit in (({"MOSFET", "transistor", "diode", "fuse"}, _VOLTS_ASKED, 1e3, "V"), ({"regulator", *_BROAD["regulator"]}, _AMPS_ASKED, 1e-3, "A")):
         if not own or not own <= kinds or diode_kind(known) in ("Zener", "TVS"):
             continue
         asked, has = ([float(n.replace(",", ".")) * (small if prefix else 1) for n, prefix in figure.findall(re.sub(r"(?<!\w)-(?=\d)", "", text))] for text in (said, known))
@@ -253,14 +253,19 @@ def generic_library(source):
     return _KIND_OF.get(shows(source), ("", ""))[1] if re.match(r"standard:|kicad:Device:", str(source or "")) else ""
 
 
+_PLUS_SIDE = re.compile(r"(?i)^cp\d?(?![a-z\d])|(?<!non)(?<!un)(?<!bi)(?<!non[-_ ])(?:^c|(?<![a-z]))pol(?:ar\w*|\d)?(?![a-z])")            # KiCad's CP and C_Polarized, 'Cap Pol1', CPOL
+
+
 def drawn_apart(name, built):
     """(what a schematic symbol's name shows, what the symbol built (its source) shows) when they are two kinds of part: ('a capacitor', 'a resistor')
-    for C and R_US, ('a resistor', 'a part of KiCad's library Transistor_FET') for R and BSS138; None for one kind, a name that shows none, an LED
-    drawn as a plain diode, a ferrite bead drawn as an inductor or a resistor, a thermistor or varistor drawn as a resistor."""
+    for C and R_US, ('a resistor', 'a part of KiCad's library Transistor_FET') for R and BSS138, ('a polarized capacitor', ...) for CP and C; None for
+    one kind, a name that shows none, an LED drawn as a plain diode, a ferrite bead drawn as an inductor, a thermistor or varistor drawn as a resistor."""
     a, b, library = shows(name), shows(built), re.match(r"kicad:(?!Device:)([^:]+):", str(built or ""))
     if a and not b and library and not next(known for letters, _, known in _LETTERS if re.fullmatch(letters, _KIND_OF[a][0])).match(library[1]):
         return a, f"a part of KiCad's library {library[1]}"
-    like = (a, b) == ("a diode", "an LED") and not re.search("(?i)zener|schottky|tvs", name) or "a ferrite bead" in (a, b) and {a, b} & {"an inductor", "a resistor"} \
+    if a == b == "a capacitor" and _PLUS_SIDE.search(str(name).split(":")[-1]) and re.search(r"(?:^|:)C$", str(built)):       # (a tantalum's symbol, a ceramic's number)
+        return "a polarized capacitor", "a capacitor without a + side"
+    like = (a, b) == ("a diode", "an LED") and not re.search("(?i)zener|schottky|tvs", name) or b == "a ferrite bead" and a in ("an inductor", "a resistor") \
         or a == "a resistor" and b in ("a thermistor", "a varistor")
     return (a, b) if a and b and a != b and not like else None
 
@@ -331,12 +336,12 @@ def asks_for(text):
     return ""
 
 
-# a figure of a part: volts, a capacitance, ohms, an inductance ('must be 50V', 'use 1uF'). It stands, as does a chip's size, in many a column
+# a figure of a part: volts, a capacitance, ohms, an inductance ('must be 50V', 'use 1uF'), an LED's colour. It stands, as does a chip's size, in many a column
 # ('Stock: 5.2K', 'Case Code (Metric): 0603' of an 0201), so it is a remark on the part only under a title for remarks or after a word that tells to
-_FIGURE = re.compile(r"(?i)[-+]?\d+(?:[.,]\d+)?(?:k?v(?:dc)?|[munpµμ]f|[unpµμm]h|[kmg]?(?:ohms?|[ωΩ])|[kr]\d*|m?a|[km]hz|(?:pin|way)s?|pos)|\d+v\d+")
+_FIGURE = re.compile(r"(?i)red|green|blue|white|yellow|amber|orange|[-+]?\d+(?:[.,]\d+)?(?:k?v(?:dc)?|[munpµμ]f|[unpµμm]h|[kmg]?(?:ohms?|[ωΩ])|[kr]\d*|m?a|[km]hz|(?:pin|way)s?|pos|%)|\d+v\d+")
 
 
-_REMARK_TITLE = re.compile(rf"(?i)(?<![a-z])(?:{REMARKS}|comments?|kommentar\w*|commentaires?|comentarios?|комментари\w+)(?![a-z])")
+_REMARK_TITLE = re.compile(rf"(?i)(?<![a-z])(?:{REMARKS}|comments?|kommentar\w*|commentaires?|comentarios?|комментари\w+|colou?rs?|farbe|couleur|цвет|颜色)(?![a-z])")
 
 
 _TOLD = re.compile(r"(?i)(?<![\w-])(?:use|(?:must|should|shall) be|need(?:s|ed)?|chang(?:e|ed)|replaced?|swap(?:ped)?|instead|fit|mount|take|order|buy|correct(?:ed)?|wrong|incorrect|now|actually|really)(?![\w-])")
@@ -372,7 +377,7 @@ _BUS = re.compile(r"(?i)(?<![\w-])(?:i[2²]c|spi|qspi|uart|usart|usb(?: ?[123](?
 
 # what a passive, a diode or an LED built with a general symbol ('Device:R') is, in the words of a text on it (other_kind), and what lists call such parts too
 _GENERAL = [(re.compile(rx), facts) for rx, facts in (
-    ("R(?:_US)?$", "Resistor"), ("C(?:_Polarized)?$", "Capacitor"), ("L$", "Inductor"), ("FerriteBead$", "Ferrite bead ; inductor"), ("Fuse$", "Fuse"), ("Polyfuse$", "Resettable fuse ; PTC thermistor"),
+    ("R(?:_US)?$", "Resistor ; solder jumper"), ("C(?:_Polarized)?$", "Capacitor"), ("L$", "Inductor"), ("FerriteBead$", "Ferrite bead ; inductor"), ("Fuse$", "Fuse"), ("Polyfuse$", "Resettable fuse ; PTC thermistor"),
     ("Varistor$", "Varistor ; ESD suppressor"), ("Thermistor_NTC$", "NTC thermistor ; temperature sensor"), ("Thermistor_PTC$", "PTC thermistor ; resettable fuse"), ("Crystal", "Crystal ; oscillator"), ("LED$", "LED"),
     ("D_Bridge", "Bridge rectifier ; diode"), ("D_Cap", "Varicap diode"), ("D(?:_.*)?$", "Diode ; TVS ESD protection"), ("Conn_0", "Connector"))]
 # what else a text on such a part says that is no other part of the circuit: how it is built, mounted or packed
@@ -389,10 +394,12 @@ def not_a(symbol, text):
     resistor; '' for one that says what the passive is there for ('LDO input', 'crystal load')."""
     from .stdparts import _where_it_sits
     facts = next((facts for rx, facts in _GENERAL if rx.match(str(symbol))), "")
-    said, left = plain(_where_it_sits(text) if facts in ("Resistor", "Capacitor") else text), plain(text)
+    said, left = plain(_where_it_sits(text) if facts.startswith(("Resistor ;", "Capacitor")) else text), plain(text)
     if "TC " in facts and (pair := apart(said, facts, _NTC_OR_PTC)):                              # ('NTC thermistor' beside a PTC fuse)
         return pair[0]
     kind = other_kind(said, facts) if facts else ""
+    if facts == "LED" and diode_kind(said) in ("Zener", "Schottky"):                     # (an LED is a diode, but not one of these)
+        kind = f"{diode_kind(said)} diode"
     if not kind or facts == "Connector" and kind not in ("resistor", "capacitor", "inductor", "crystal", "bead", "varistor"):    # (J3 'Thermistor': for one)
         return ""
     for _ in range(2):                                                               # ('NTC thermistor': the first word stands alone only now)
@@ -445,6 +452,7 @@ def other_connector(source, text):
         return ""
     text, name, bare = english(str(text or "")), re.sub("[_-]", " ", land), lambda t: re.sub(r"[\W_]", "", t).upper()
     said = [(kind, libraries, says) for kind, libraries, says in _CONNECTORS if says.search(text)]
+    said = [s for s in said if s[0] not in ("a plug", "a socket")] or said                   # ('microSD socket')
     if said and not any(libraries.match(library) or says.search(name) for _, libraries, says in said):
         return said[0][0]
     series = [next(filter(None, m.groups())) for m in _SERIES.finditer(text)]
@@ -454,6 +462,6 @@ def other_connector(source, text):
     if types and not any(land.replace("USB3", "USB").startswith(kind) for kind in types):
         return f"a {types[0].replace('_', ' ')}"
     own = re.search(r"_P(\d+(?:\.\d+)?)mm", land)
-    mm = [float(x.replace(",", ".")) for x in _IN_MM.findall(text)] if own else []
-    usual = [x for x in mm if any(abs(x - p) < 0.005 for p in _PITCHES)]
-    return f"of {usual[0]:g} mm pitch" if usual and not any(abs(x - float(own[1])) < 0.055 for x in mm) else ""
+    mm = [(float(x.replace(",", ".")), 0.055 if re.search("[.,]", x) else 0.1) for x in _IN_MM.findall(text)] if own else []          # ('5mm' is 5.08, too)
+    usual = [x for x, _ in mm if any(abs(x - p) < 0.005 for p in _PITCHES)]
+    return f"of {usual[0]:g} mm pitch" if usual and not any(abs(x - float(own[1])) < near for x, near in mm) else ""

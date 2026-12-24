@@ -1332,7 +1332,7 @@ def passive_kind(item, ln=None, search=""):
     if item.get("generic_hold") and not mpn and not polar:
         return None
     if cat in ("Resistors", "Capacitors", "Inductors", "Diodes") and SP.multi_terminal(
-            desc, value, *counted, search, plain=cat == "Resistors" and not mpn):
+            desc, value, *counted, search, plain=cat == "Resistors" and (not mpn or SP.mpn_size(mpn)[0] == "R")):
         return None                          # (search too: 'CMC 370MA 2LN' on a line that says only its part number is a
         #                                      common-mode choke, never KiCad's two-pin inductor on a four-pad land)
     if cat in ("Thermistors", "Varistors"):  # altium_export.sensor_folder filed it: NTC / PTC / VAR, TH (type unsaid)
@@ -2180,7 +2180,7 @@ def land_text_clash(st, item, ln):
         if mm and pitches and not any(abs(x - p) < near for x in mm for p in pitches):
             return (f"footprint: the land built is {built} ({pitches[0]:.2f} mm pitch) but the BOM line says "
                     f"{mm[0]:.2f} mm pitch ({t[:60]!r}): check which part the line is")
-    for t in texts:
+    for t in texts if _number_of(ln) else ():                              # (connectors.py asks every word of a line with no number)
         if other := other_connector((st.get("footprint") or {}).get("source"), t):
             return f"footprint: the land built is {built} but the BOM line says the part is {other} ({t[:60]!r}): check which part the line is"
     body = []
@@ -2881,7 +2881,8 @@ def value_clash(item, ln, row):
         if code.get("value") is not None and cat == ("Resistors" if code["kind"] == "R" else "Capacitors"):
             value, says = MD.value_text(code), f"the part number {str(ln['mpn']).strip()} is"
         else:
-            value, says = next(iter(description_values(ln.get("description"), cat).values()), ""), "the BOM description says"
+            value = next(iter(description_values(ln.get("described") or ln.get("description"), cat).values()), "")     # (described: of a line whose
+            says = "the line's description says" if ln.get("described") else "the BOM description says"              # remark is asked)
     if not value:
         return None
     cats = (cat, "Resistors") if cat == "Inductors" else (cat,)        # a bead's value is its impedance
@@ -3025,12 +3026,16 @@ def called_clash(st, ln, before=()):
     """'part kind: ...' when a cell of the line is nothing but the name of another kind of part than the general symbol drawn shows ('varistor'
     beside a resistor: part_kinds.not_a). before: what the other checks said of this line, one of which may have named the two already."""
     from . import part_kinds as PK
+    from .altium_export import description_values
     src = str((st.get("symbol") or {}).get("source") or "").split(":")
     if src[:-1] not in (["standard"], ["kicad", "Device"], ["kicad", "Connector_Generic"]) or any(str(c or "").startswith("part kind: ") for c in before):
         return None
+    henry = lambda t: any(c == "Inductors" for c, _ in description_values(t, "Inductors")) and not description_values(t, "Resistors")
     for said in PK.what_cells(ln):
+        where = "BOM description" if said == str(ln.get("description") or "") else "BOM line's"
+        if src[-1] == "FerriteBead" and henry(said):                                   # (a bead is bought by its ohms at 100 MHz)
+            return f"part kind: the symbol drawn is a ferrite bead's but the {where} {said[:60]!r} is an inductance: check which part the BOM line is"
         if other := PK.not_a(src[-1], said):
-            where = "BOM description" if said == str(ln.get("description") or "") else "BOM line's"
             return (f"part kind: the symbol drawn is {PK.shows(src[-1]) or 'a connector'}'s but the {where} {said[:60]!r} names "
                     f"{_an(other)} {other}: check which part the BOM line is")
     return None
@@ -3201,7 +3206,7 @@ def figure_clash(st, ln):
     """'part kind: ...' when two cells of the line, or one of them and the part number's own code, state another colour of an LED, another current of
     a fuse or another frequency of a crystal: 'green' beside 150060RS75000, '5 A' beside 0466003.NR, '16 MHz' beside ABLS-12.000MHZ. A cell that
     names several (hold and trip current) fits when one of them does. On 460 such lines of real lists it holds none."""
-    from . import mpn_decode as MD, part_kinds as PK
+    from . import mpn_decode as MD, part_kinds as PK, stdparts as SP
     source = str((st.get("symbol") or {}).get("source") or "")
     kind = PK.shows(source) if re.match(r"standard:|kicad:(?:Device|LED):", source) else ""
     if kind not in _BOUGHT_BY:
@@ -3210,6 +3215,8 @@ def figure_clash(st, ln):
     same = lambda a, b: any(x == y or apart and abs(x - y) <= (0.03 if kind == "a crystal" and min(x, y) < 1e5 else apart) * max(x, y) for x in a for y in b)
     show = lambda found: "/".join(sorted(map(written, found)))
     own, before = MD.stated(_number_of(ln), kind), []
+    if kind == "a fuse" and MD.ONE_TIME_FUSE.match(_number_of(ln)) and (said := next((c for c in PK.what_cells(ln) if SP.PTC.search(c)), None)):
+        return f"part kind: the BOM line's {said[:60]!r} names a resettable fuse but its part number {_number_of(ln)} is one that blows: check the part number"
     own = set().union(*map(_colours, own)) if kind == "an LED" else own
     for cell in (*PK.what_cells(ln), str(ln.get("described") or "")):
         found = read(cell)
@@ -3377,7 +3384,7 @@ def remark_clash(st, item, ln, row, kind):
     """The clash of a cell beside the description that says which part this is: one that tells to use another ('use BSS84', part_kinds.asks_for)
     or holds nothing but another part's number, a kind, a voltage or a package ('BAT54C', 'P-channel', '5V version', 'TSSOP': part_kinds.statement),
     which is read as if it were the description. What a longer remark says is as often of the circuit, an alternative or another board."""
-    from . import mpn_decode as MD, part_kinds as PK
+    from . import mpn_decode as MD, part_kinds as PK, stdparts as SP
     from .bom_triage import _ALTERNATE_HEADER, _camel_header, _fold, line_cells
     mpn, silent = _number_of(ln), None
 
@@ -3391,7 +3398,8 @@ def remark_clash(st, item, ln, row, kind):
         if role not in ("said", "admin", "maker") or _ALTERNATE_HEADER.search(title):
             continue
         code, says = PK.asks_for(cell), PK.statement(cell, title)
-        if not code and says and says[1] and not _NUMBER_TITLE.search(title) and (_kicad_kind(says[1])[0] or _same_tail(says[1], mpn)):
+        if not code and says and says[1] and not _NUMBER_TITLE.search(title) and (_kicad_kind(says[1])[0] or _same_tail(says[1], mpn) or
+                                                                                  all(SP.TVS_SERIES.match(n) for n in (says[1], mpn))):
             code = says[1]
         if code and MD.part_relation(code, mpn) != "same" and (MD._apart(code, mpn) or MD._other_ending(code, mpn)):
             return (f"part number: the BOM line's remark {cell.strip()[:60]!r} names {code}, another part than its number {mpn}: check which of the "
@@ -4279,10 +4287,11 @@ class Run:
 
     @staticmethod
     def ferrite(item, ln, search=""):
-        """The line is a ferrite bead: its designators, description or part number, or the part search's description of
-        it (search: 'FERRITE BEAD 600 OHM 0603 1LN'), say so (stdparts.is_ferrite)."""
-        from . import stdparts as SP
-        words = " ".join(str(x or "") for x in (item.get("description"), ln.get("description"), search, ln.get("value")))
+        """The line is a ferrite bead: its designators, description, schematic symbol or part number, or the part search's
+        description of it (search: 'FERRITE BEAD 600 OHM 0603 1LN'), say so (stdparts.is_ferrite)."""
+        from . import part_kinds as PK, stdparts as SP
+        drawn = "ferrite bead" if any(PK.shows(name) == "a ferrite bead" for name in _drawn_names(ln)) else ""
+        words = " ".join(str(x or "") for x in (item.get("description"), ln.get("description"), search, ln.get("value"), drawn))
         return SP.is_ferrite(ln.get("designator"), words, _par(item).get("Manufacturer Part Number", ""))
 
     def src_kicad(self, st, item, ln, row, kind, mpn, fp_name, sym_name):

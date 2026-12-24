@@ -201,7 +201,8 @@ _NOT_POLAR_TOKEN = re.compile(r"(?<![A-Za-z])(?:(?:non|un|bi)[ _-]?polar\w*|(?:n
 def multi_terminal(*texts, plain=False):
     """The words in a description that say the part has more than two terminals ('RES ARRAY 4 RES', 'common mode',
     '4-terminal', 'RGB'), or None. Such a part is never a two-pad chip land or a generic two-pin symbol. plain: the texts are
-    of a resistor without a part number, whose 'feedback divider top' says where it sits (a chip divider has a number)."""
+    of a resistor without a part number or with a plain chip resistor's, whose 'feedback divider top' says where it sits (a chip divider has a
+    number of its own)."""
     for t in texts:
         m = MULTI_WORD.search(_no_divider(str(t or "")) if plain else str(t or ""))
         if m:
@@ -4109,7 +4110,7 @@ def resolve(texts, kind=None, mpn="", description="", value="", maker="", search
                     "sym_how": "polarized capacitor, pin 1 = + as the land marks it"}
         return {"footprint": None, "fp_how": f"polarized capacitor: {how}", "kicad_ref": None, "symbol": None,
                 "sym_how": "polarized capacitor: pin 1 = + only with a footprint that marks it"}
-    multi = multi_terminal(*said, plain=kind == "R" and _no_mpn(mpn)) if kind in CHIP_PREFIX else None      # (the listing's 'CMC 370MA 2LN': a choke's 4 pads)
+    multi = multi_terminal(*said, plain=kind == "R" and (_no_mpn(mpn) or mpn_size(mpn)[0] == "R")) if kind in CHIP_PREFIX else None      # (the listing's 'CMC 370MA 2LN': a choke's 4 pads)
     if multi:                                             # 'RES ARRAY 4 RES 10K 1206': the size is the array's body
         return {"footprint": None, "fp_how": f"the description says {multi!r}: more than two terminals, not a two-pad "
                 "chip land", "kicad_ref": None, "symbol": None, "sym_how": f"the description says {multi!r}: not a "
@@ -4295,7 +4296,10 @@ def sensors_said(texts=(), mpn="", designator=""):
     """{'NTC', 'PTC', 'VAR', 'TH' (a thermistor of no said type)}: every kind of thermistor or varistor a line names, by
     its words (value, description, the part search's text), its part number's series (SENSOR_MPN) and its designators
     (TH / RT / NTC / PTC / VDR / MOV; RV is also a potentiometer's, so it says nothing). A bare 'PTC' says nothing
-    either: with fuse words it is a resettable fuse (part_kind 'F'), with 'thermistor' a thermistor."""
+    either: with fuse words it is a resettable fuse (part_kind 'F'), with 'thermistor' a thermistor. The number of a plain resistor, capacitor
+    or coil goes before the words: '1% thermistor pull-up' is no thermistor, and 'NTC' beside it is a slip (librarian.called_clash)."""
+    if mpn_size(mpn)[0]:
+        return set()
     t = " ".join(str(x or "") for x in texts)
     th = bool(THERMISTOR_WORDS.search(t))
     if FUSE_WORDS.search(t) and not th:             # 'PTC resettable fuse' on PTC1 / F1: a fuse, whatever its letters

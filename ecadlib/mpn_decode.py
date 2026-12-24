@@ -283,13 +283,14 @@ _ASKING = frozenset("must should has have to be min minimum at least rated ratin
                     "volts volt voltage dc ac working wv vmin vmax watts watt power dielectric".split())
 
 
-def _only_a_rating(cell, kind):
+def _only_a_rating(cell, kind, note=False):
     """The cell holds a capacitor's voltage or dielectric, or a resistor's power, and nothing that says it is about something
-    else than the part ('50V', 'X7R 10%', 'must be 50V'; not '3.3V rail'): a rating whatever its title (audit 2026-12-22, P2)."""
+    else than the part ('50V', 'X7R 10%', 'must be 50V'; not '3.3V rail'): a rating whatever its title (audit 2026-12-22, P2). A tolerance is
+    one only in a note: '10%' may be a discount."""
     from . import stdparts as SP
     says = ratings_in(cell, "", kind)
     toks = [x.strip(".,<>=\u2265!") for x in SP._SPLIT.split(SP._GLUE_UNIT.sub("", str(cell)))]
-    return bool(says.get("watts") if kind == "R" else says["volts"] or says["diel"]) and all(
+    return bool((says.get("watts") if kind == "R" else says["volts"] or says["diel"]) or note and says["tol"]) and all(
         not x or SP._UNDERSTOOD.fullmatch(x) or x.lower() in _ASKING or re.fullmatch(r"(?i)\d+(?:[.,]\d+)?WV(?:DC)?", x) for x in toks)
 
 
@@ -346,7 +347,7 @@ def _rating_cells(line, kind, supply=True):
         if _ALTERNATE_HEADER.search(head) or not (rated and supply) and (_CIRCUIT_HEADER.search(head) or _ELSEWHERE_HEADER.search(head)):
             continue
         cells += [(f"the column {h!r}", h, c) for c in v.split(" | ") if rated or _SPEC_HEADER.search(head)
-                  or (_NOTE_HEADER.search(head) or not admin_header(h)) and _only_a_rating(c, kind)]
+                  or (_NOTE_HEADER.search(head) or not admin_header(h)) and _only_a_rating(c, kind, bool(_NOTE_HEADER.search(head)))]
     return cells
 
 
@@ -1034,7 +1035,9 @@ def words_clash(line):
             is_ = said and not any(abs(v - o) <= (0.1 if bead else 0.01) * o for v in said for o in ohms) and value_text({"kind": "R", "value": ohms[0]})
         elif tvs:
             volts = [float(a or b) for a, b in re.findall(r"(?i)(?<![\w.])(\d+(?:\.\d+)?)\s*V|\bTVS[-_ ]?(\d{1,2}(?:\.\d)?)(?![\w.])", text)]
-            is_ = volts and min(volts) > 1.9 * float(tvs[1]) and f"a {tvs[1]}V TVS"
+            pair = re.search(r"(?i)\bTVS DIODE\S* (\d+(?:\.\d+)?)V(?:WM)?,? \d+(?:\.\d+)?V", text)      # (DigiKey's: the stand-off, then the clamp voltage;
+            is_ = (not 0.97 <= float(tvs[1]) / float(pair[1]) <= 1.25 if pair else volts and min(volts) > 1.9 * float(tvs[1])) and f"a {tvs[1]}V TVS"
+            #                                                                                 the number has the stand-off or the breakdown voltage, 1.18 times it)
         elif diode:
             figures = lambda rx, k: [float(n.replace(",", ".")) * (k if unit else 1) for n, unit in rx.findall(text)]
             if _more_than(figures(_VOLTS_ASKED, 1e3), diode[0]) or _more_than(figures(_AMPS_ASKED, 1e-3), diode[1]):
@@ -1241,6 +1244,7 @@ _LED_CODES = [(re.compile(rx), dict(p.split("=") for p in colours.split())) for 
     (r"KT-\d{4}([A-Z])", "R=red G=green B=blue W=white Y=yellow"), (r"1[5-9]-2\d\d/([A-Z])\w*C-", "G=green B=blue Y=yellow R=red"),
     (r"(?:AP|KP)[A-Z]{0,3}-?\d{4}(SUR|EC|L?CG|[ZSM]G|L?SY)(?=C)", "SUR=red EC=red CG=green LCG=green ZG=green SG=green MG=green SY=yellow LSY=yellow"))]
 # a fuse's amperes: Littelfuse's four signs behind the series (0466003.NR), and the hold current of a resettable one in hundredths (MF-MSMF050, 1206L150)
+ONE_TIME_FUSE = re.compile(r"(?:Littelfuse )?0[1-9]\d\d[\d.]+[A-Z]", re.I)
 _FUSE_CODES = ((re.compile(r"0\d{3}((?=.{4})\d{0,3}\.\d{0,3})(?=[A-Z])"), 1), (re.compile(r"(?:MF-[A-Z]{1,6}|\d{4}L|SMD\d{4}P|0ZC[A-Z]0)(\d{3})(?!\d)"), 100))
 
 
@@ -1263,8 +1267,9 @@ def stated(mpn, kind):
 
 # --- whose number it is ------------------------------------------------------------------------------------------------
 # How part numbers begin that only one maker has. Tried on KiCad's symbols (each of the 15,776 datasheet links to a maker's site leads to the
-# row's maker) and on 5,432 real lines that name a maker (none is held; 2026-12-23). Left out: what several makers sell under one number
-# (LM358, MAX3232, SN74, LT1013, AD7524, TLV431, IRF540) or begin alike (Kingbright's AP2012 LEDs, KOA's LPC4045 coils, onsemi's ADP3120)
+# row's maker) and on the 8,341 lines of 1,250 real lists that name a maker (two are held: Würth's 61300611121 called Amphenol's; 2026-12-23).
+# Left out: what several makers sell under one number (LM358, MAX3232, SN74, LT1013, AD7524, TLV431, IRF540, SMBJ24A) or begin alike
+# (Kingbright's AP2012 LEDs, KOA's LPC4045 coils, onsemi's ADP3120 and KSC3265, a bridge rectifier ABS10)
 _OWN_NUMBERS = [(maker, re.compile(rx)) for maker, rx in (
     ("Texas Instruments", r"TPS\d{4}|BQ\d{4}|DRV\d{4}|INA\d{3}|OPA\d{3}|UCC\d{4}|ADS\d{4}|ISO\d{4}|CSD\d{5}[QWFKNV]|LM[RZ][A-Z]?\d{4}|TMUX\d|TCAN\d|"
                           r"THVD\d|TX[BSU]\d{4}|TUSB\d|SN65[A-Z]|MSP(?:4|M0)|CC(?:1[13]|2[56]|3[23])\d\d"),
@@ -1278,8 +1283,20 @@ _OWN_NUMBERS = [(maker, re.compile(rx)) for maker, rx in (
     ("Winbond", r"W25[QXNMRH]"), ("Macronix", r"MX25"), ("FTDI", r"FT2[0-6]\d[A-Z]|FT[24]232"), ("Bosch Sensortec", r"BM[AEGIMPX]\d{3}|BNO055"),
     ("Sensirion", r"SHT[2348]\d|SCD[34]\d"), ("Semtech", r"SX1[2-5]\d\d"), ("Monolithic Power Systems", r"MPQ?\d{4}[A-Z]"), ("AMD", r"XC[2-7][A-Z]"),
     ("Alpha & Omega Semiconductor", r"AO[NZ]?\d{4}"), ("Allegro MicroSystems", r"ACS\d{3}"), ("Renesas", r"ISL\d{4}|SLG\d"), ("Lattice", r"LFE5|ICE40|LCMXO"),
-    ("Power Integrations", r"LNK\d|TNY\d"), ("Torex", r"XC6\d{3}[A-Z]"), ("Richtek", r"RT[6-9]\d{3}"), ("TDK", r"ICM-\d|MPU-\d"))]
-_KNOWN_MAKERS = {m for m, _ in _OWN_NUMBERS} | {m for r in RULES for m in r[0].rsplit(" ", 1)[0].split(" / ")}
+    ("Power Integrations", r"LNK\d|TNY\d"), ("Torex", r"XC6\d{3}[A-Z]"), ("Richtek", r"RT[6-9]\d{3}"),
+    ("TDK", r"ICM-\d|MPU-\d|VL[SF]\d{4}|MLZ\d{4}|[SC]LF\d{4}|SPM\d{4}|M[PM]Z\d{4}|AC[MT]\d{4}"),
+    # LEDs, fuses, coils, crystals, buttons and connectors
+    ("Lite-On", r"LTST-|LTW-|LTL-?\d"), ("Everlight", r"\d\d-\d\d[\dA-Z]*/[A-Z]"), ("Littelfuse", r"04(?:3[5-8]|5[1-9]|6\d)(?=[\d.]*\.)[\d.]{4,5}[A-Z]"),
+    ("Bourns", r"SR[NPRU]\d{4}|SDR\d{4}|MF-[A-Z]{2,5}\d|PTV\d\d"), ("Würth Elektronik", r"74[34]\d{6,}|15\d{4}[A-Z]{2}\d{5}|6[12569]\d{9,}"),
+    ("Coilcraft", r"X[AEF]L\d{4}|MSS\d{4}-|LPS\d{4}-|DO\d{4}[A-Z]*-"), ("Sumida", r"CDRH\d|CDEP\d"), ("Vishay", r"IHL[PM]\d{4}|SI\d{4}[A-Z]{2,3}-T1"),
+    ("Murata", r"CST[CN][EW]|XRCGB|LQ[BGHMPW]\d\d|DFE\d{6}|BLM\d\d|NFM\d\d|DLW\d"), ("Taiyo Yuden", r"NR[SV]?\d{4}T|BRL\d{4}|FBM[HJ]\d{4}|BK\d{4}H"),
+    ("Abracon", r"ABM\d+[A-Z]*-|ABLS|ABLNO|ASFL"), ("ECS", r"ECS-\d"), ("Epson", r"FA-\d{3}|TSX-\d{4}"), ("NDK", r"NX\d{4}[A-Z]"),
+    ("C&K", r"PTS\d{3}|KMR\d{3}|KSC\d{3}[A-Z]|PCM12"), ("Omron", r"B3[FSUW]-\d"), ("Panasonic", r"EV[QP]-?[A-Z\d]{3}|EEE-?[A-Z\d]{4}"),
+    ("E-Switch", r"TL\d{4}[A-Z]{1,3}\d{3}Q"), ("GCT", r"USB4\d{3}-"), ("Hirose", r"DF\d{1,2}[A-Z]*-\d|FH\d\d[A-Z]*-|U\.FL-|ZX62"),
+    ("JST", r"[BS]M?\d{1,2}B-(?:P[AHU]|XH|EH|ZR|GH|SH|SRSS|VH|XA|ZE)"),
+    ("Samtec", r"(?:TSW|SSW|FTSH|LSHM|QTH|QSH|SEA[FM]|TFM|SFM|HSEC8|ER[FM]8|QTE|QSE|HLE|CLP|TMM|MTMM|ESQ|TSM|SSM)-\d"))]
+_KNOWN_MAKERS = {m for m, _ in _OWN_NUMBERS} | {m for r in RULES for m in r[0].rsplit(" ", 1)[0].split(" / ")} | {
+    "Molex", "TE Connectivity", "Amphenol", "Phoenix Contact", "Harwin", "Kingbright", "Osram", "Cree", "Dialight", "Schurter", "Eaton", "Bel Fuse", "TXC", "Alps Alpine"}
 
 
 def not_that_makers(mpn, maker):
@@ -1287,7 +1304,9 @@ def not_that_makers(mpn, maker):
     for a number several makers have, and for a maker they don't know: who copies a chip sells it under the maker's own number."""
     from .providers import same_maker
     own = next((m for m, rx in _OWN_NUMBERS if rx.match(re.sub(r"\s", "", str(mpn or "")).upper())), "")
-    return own if own and not same_maker(maker, own) and any(same_maker(maker, m) for m in _KNOWN_MAKERS) else ""
+    if not own or same_maker(maker, own) or re.sub(r"\W", "", own).lower() in re.sub(r"\W", "", str(maker)).lower():               # ('Vishay Lite-On')
+        return ""
+    return own if any(same_maker(maker, m) for m in _KNOWN_MAKERS) else ""
 
 
 # --- IC ordering codes: the package an IC maker's part number names (built-wrong hunt 2026-12-06) ---------------------
