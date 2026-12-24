@@ -29,7 +29,7 @@ from . import runner as R
 HERE = Path(__file__).parent
 BASELINES, REPLAYS = HERE / "baselines", HERE / "replay"
 SOURCES = ["standard", "datasheet"]
-MODEL = "claude-opus-5-5"            # the model named in the synthetic messages (the default; frontier tier, no extra rails)
+MODEL = "claude-opus-5-5"            # the model named in the synthetic messages (frontier tier, no extra rails)
 LABELS = {"pitch": "e", "body_length": "D", "body_width": "E1", "lead_span": "E", "terminal_length": "L",
           "terminal_width": "b", "height_max": "A", "inner_span": "E3", "pitch_y": "e1", "ball_diameter": "b",
           "land_diameter": "b1", "drill": "d", "lead_span_y": "D1", "courtyard_excess": "CE"}

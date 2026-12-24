@@ -563,7 +563,7 @@ def test_ds13_table_match_by_the_reads_own_name_is_self_checked_not_cross_checke
     api = TC.API(lambda k, m, b: soic)
     with tempfile.TemporaryDirectory() as d:
         res = TC.read(d, api, package="DGK")
-        assert api.sent == [("read", "claude-opus-5-5")]                  # no extra paid read in auto mode
+        assert api.sent == [("read", "claude-sonnet-5-6")]                  # no extra paid read in auto mode
         cc = res["sidecar"]["cross_check"]
         assert cc["status"] == "self-checked", cc
         line = CC.summary_line(cc)

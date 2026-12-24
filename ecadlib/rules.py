@@ -73,7 +73,7 @@ DEFAULTS = {
                 "mpn": "warn"},                # hold | warn: a plain resistor / capacitor or a named connector with no MPN, or is a note
     "altium365": {"workspace": ""},
     "upkeep": {"schedule": "weekly", "checks": ["lifecycle", "upstream", "a365", "changes"]},   # ecadlib.upkeep
-    "datasheet": {"model": "claude-opus-5-5", "effort": "high",              # ecadlib.datasheet (Claude datasheet reader)
+    "datasheet": {"model": "claude-sonnet-5-6", "effort": "high",              # ecadlib.datasheet (Claude datasheet reader)
                   "api_key_env": "ANTHROPIC_API_KEY", "max_cost_usd": 10.0, "auto_pages": 40,   # per run; 0 = no cap
                   "ask_above_usd": 1.0,                 # ecadlib.ai_cost: the dialogs ask twice above this (a max_cost_usd you set wins)
                   # ecadlib.ds_route: pages and model per part (route = "single": `model` for every part, as before)

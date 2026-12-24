@@ -171,7 +171,7 @@ def test_save_writes_the_workspace_rules_and_settings():
         assert "datasheet" in rules["sources"]["order"] and rules["ai"]["paid_reads"] is False    # the free reads stay on
         assert ES.state(ws)["ai"]["provider"] == "none"
         ES.save(ws, {"provider": "anthropic", "tool": "both", "workspace": str(ws)})
-        assert ES.state(ws)["ai"] == {"provider": "anthropic", "model": "claude-opus-5-5"}
+        assert ES.state(ws)["ai"] == {"provider": "anthropic", "model": "claude-sonnet-5-6"}
         assert "datasheet" in RU.load(ws / "ecadlib.toml")["sources"]["order"]
         for bad in ({"tool": "eagle"}, {"libs": [str(d / "missing")]}, {"workspace": "relative/ws"},
                     {"provider": "nope"}, {"provider": "openai", "model": "bad model!"}, {"libs": "C:/x"}):

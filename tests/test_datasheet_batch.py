@@ -425,7 +425,7 @@ def test_estimate_and_cost_cap():
             est = rd.estimate([rd.job("P1", [("https://a/ds.pdf", "BOM")])])
         assert not est["exact_input"] and est["rows"][0]["how"].startswith("rough: 10 pages")
         tin = est["input_tokens"]
-        assert abs(est["usd"] - (tin * 4 + D.OUT_TOKENS * 20) / 1e6 * 0.5) < 0.01 and est["usd_max"] > est["usd"]
+        assert abs(est["usd"] - (tin * 2 + D.OUT_TOKENS * 10) / 1e6 * 0.5) < 0.01 and est["usd_max"] > est["usd"]
         api = FakeAPI(tokens=20000)
         with patched(api):
             rd = D.Reader(d, d, key=KEY, http=http, batch=True, log=None, rules={"datasheet": {"max_cost_usd": 0.01}})
@@ -636,9 +636,9 @@ def test_cost_cap_holds_on_sync_path_cumulatively_and_unknown_price():
         except D.DatasheetError as e:
             assert "max_cost_usd" in str(e) and not api.of("/v1/messages"), e
         one = rd.estimate([rd.job("TESTPART", [("https://a/ds.pdf", "BOM")], "RGT")])["usd_max"]
-        real = DR.usage_usd("claude-opus-5-5", TD.message({})["usage"])
+        real = DR.usage_usd(D.MODEL, TD.message({})["usage"])
         assert real < one * 0.5, (real, one)
-        rd = D.Reader(d, d, key=KEY, http=http, log=None, rules={"datasheet": {"max_cost_usd": one * 1.2, "cross_check": "off"}})
+        rd = D.Reader(d, d, key=KEY, http=http, log=None, rules={"datasheet": {"max_cost_usd": one + real / 2, "cross_check": "off"}})
         rd.read_now(rd.job("TESTPART", [("https://a/ds.pdf", "BOM")], "RGT"))      # first part fits
         assert abs(rd.committed_usd - real) < 1e-6, rd.committed_usd               # its worst case gave way to real
         try:                                                    # the second one would take the run over the cap
@@ -947,11 +947,11 @@ def test_worst_case_counts_the_fallback_model():
         assert j["body"]["fallbacks"] == "default"
         e = sync.estimate([j])["rows"][0]
         tin = e["input_tokens"]
-        own = (tin * 1.25 * 4 + D.MAX_TOKENS * 20) / 1e6
+        own = (tin * 1.25 * 2 + D.MAX_TOKENS * 10) / 1e6
         assert abs(e["usd_max"] - (own + (tin * 5 + D.MAX_TOKENS * 25) / 1e6)) < 1e-9, e
         bat = D.Reader(d, d, key=KEY, http=http, log=None, batch=True)
         e = bat.estimate([bat.job("P", [("https://a/ds.pdf", "BOM")])])["rows"][0]
-        assert abs(e["usd_max"] - (tin * 4 + D.MAX_TOKENS * 20) / 1e6 * 0.5) < 1e-9       # batches: no fallbacks
+        assert abs(e["usd_max"] - (tin * 2 + D.MAX_TOKENS * 10) / 1e6 * 0.5) < 1e-9       # batches: no fallbacks
 
 
 def test_cap_counts_a_collected_batch_at_its_real_cost():
@@ -962,7 +962,7 @@ def test_cap_counts_a_collected_batch_at_its_real_cost():
         http = PdfHTTP({"https://a/ds.pdf": PDF})
         rd = D.Reader(d, d, key=KEY, http=http, batch=True, log=None)
         one = rd.estimate([rd.job("TESTPART", [("https://a/ds.pdf", "BOM")], "RGT")])["rows"][0]["usd_max"]
-        real = DR.usage_usd("claude-opus-5-5", TD.message({})["usage"], batch=True)
+        real = DR.usage_usd(D.MODEL, TD.message({})["usage"], batch=True)
         rd = D.Reader(d, d + "/o", key=KEY, http=http, batch=True, log=None, rules={"datasheet": {"max_cost_usd": one * 1.8}})
         rd.submit(rd.job("TESTPART", [("https://a/ds.pdf", "BOM")], "RGT"))
         rd.flush()
@@ -988,7 +988,7 @@ def test_a_request_refused_with_an_error_gives_back_its_hold():
             pass
         assert rd.committed_usd == 0 and not rd._holds, (rd.committed_usd, rd._holds)
         rd.read_now(rd.job("OTHERPART", [("https://a/ds.pdf", "BOM")], "RGT"))
-        assert abs(rd.committed_usd - DR.usage_usd("claude-opus-5-5", TD.message({})["usage"])) < 1e-6
+        assert abs(rd.committed_usd - DR.usage_usd(D.MODEL, TD.message({})["usage"])) < 1e-6
     api = FakeAPI(answer=lambda cid: "expired", polls=0, tokens=20000)
     with tempfile.TemporaryDirectory() as d, patched(api):
         http = PdfHTTP({"https://a/ds.pdf": PDF})
