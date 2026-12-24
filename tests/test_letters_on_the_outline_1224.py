@@ -72,7 +72,11 @@ def test_the_sheet_must_be_this_package_and_part_alone():
     assert drawn(drawing() + said) is None
 
 
-SAYS = ("Source (1), Gate (2), Drain (3)", "Pin 1 (Source)", "Terminal 1 = S, Terminal 2 = G",
+SAYS = ("Terminal 1 = S, Terminal 2 = G, Terminal 3 = D", "G and S are swapped", "Suffix R: reversed gate and source",
+        "non-standard pinout", "alternative pinout", "rotated pinout", "not pin compatible", "lead order SGD", "(S, G, D)",
+        "Pins 1 and 2 are source and gate", "Gate connection at terminal 2", "left lead: source", "I: Source II: Gate",
+        "S=1 G=2 D=3", "Source ... 1", "Gate ......... 2", "1 ....... Source",
+        "Source (1), Gate (2), Drain (3)", "Pin 1 (Source)", "Terminal 1 = S, Terminal 2 = G",
         "Pin 1 S  Pin 2 G  Pin 3 D", "G: 2 S: 1 D: 3", "Lead 1 is connected to the source",
         "Leads: source, gate, drain", "Pins from left to right: S, G, D", "from left to right: S, G, D",
         "transposed pins", "mirror image of the standard part", "inverted pinout", "opposite pinout",
@@ -87,7 +91,7 @@ SAYS = ("Source (1), Gate (2), Drain (3)", "Pin 1 (Source)", "Terminal 1 = S, Te
 FITS = ("1. Gate 2. Source 3. Drain", "Pin 1 = G", "Pin order G-S-D", "gate-source voltage 3 V",
         "Note 1: Drain-source voltage", "Note 1 Source current", "2 Drain current pulsed", "G 1 S 2 D 3",
         "Pin 1 G Pin 2 S Pin 3 D", "Gate (1), Source (2), Drain (3)", "Drain-Source Voltage VDS 20 V",
-        "S = 1 for B 3 A", "Reverse Drain Current", "Reverse Transfer Capacitance",
+        "VGS = 1 Source open", "Reverse Drain Current", "Reverse Transfer Capacitance",
         "Notes: 1. Drain current limited by package", "Leads: Gate, Source and Drain")
 
 
@@ -140,3 +144,13 @@ def test_the_sheet_must_print_the_very_number_or_only_a_packing_code_less():
         assert drawn(drawing(), part=part), part
     doubts = []
     assert drawn(drawing(), part="XYZ3415UR", doubts=doubts) is None and "does not print" in doubts[0], doubts
+
+
+
+def test_a_pin_list_and_a_picture_that_differ_settle_nothing():
+    """The sheet's own list gives S G D and its outline G S D: neither is taken. A list that agrees is."""
+    from tests.test_review1123_pin_checks import Run, state
+    row = {"src_mpn": "XYZ3415U-7"}
+    for said, want in (("Pin 1 S  Pin 2 G  Pin 3 D", None), ("Pin 1 G  Pin 2 S  Pin 3 D", "GSD")):
+        st = state("Package_TO_SOT_SMD:SOT-23")
+        assert Run(pdf(HEAD + drawing(), [(said, 60, 700)])).pin_order(st, {}, {}, row, "XYZ3415U-7", "PMOS") == want, st["tried"]

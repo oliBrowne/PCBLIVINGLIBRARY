@@ -1095,10 +1095,10 @@ def _triangles(words, names):
 # the views a page may name beside a drawing whose letters are taken: from above, from the front, or one that shows no
 # order (side, end). Any other view, and any word for the other side, may be the drawing's own, and its letters run the
 # other way round
-_VIEW = re.compile(r"(?:([\w-]+)[\s-]+)?([\w-]+)[\s-]+views?\b", re.I)
-_SEEN = re.compile(r"\b(?:seen|view(?:ed)?|looking|looked\s+at)\s+(?:from|at)\s+(?!(?:the\s+)?(?:top|above|front)\b)", re.I)
+_VIEW = re.compile(r"(?:([\w-]+)[\s-]+)?([\w-]+)\.?[\s-]+views?\b", re.I)
+_SEEN = re.compile(r"\b(?:seen|view(?:ed)?|looking|looked\s+at)\s+(?:from|at|through|up)\b(?!\s+(?:the\s+)?(?:top|above|front)\b)", re.I)
 _BEHIND = re.compile(r"\bbottom|\bunder(?:neath|side)\b|\bbeneath\b|\bbackside\b|(?<!to[- ])\bback(?!\s*(?:to|light|up|ground|gate|bias)\b|-)\b|\brear\b|\bmirror(?:ed)?\b|"
-                     r"\bface[\s-]*down\b|\bunten\b|\bunteransicht\b|\bdessous\b|"
+                     r"\bface[\s-]*down\b|\bside\s+down\b|\bvista\s+inferior\b|\bunten\b|\b(?:unter|r(?:ue|\u00fc)ck)ansicht\b|\breflected\b|\bdessous\b|"
                      r"\b(?!(?:top|front|high|low|upper|component|either|each|both|one|other|same|this|secondary|primary|views?|and|the|a)\b)[a-z]+[\s-]*side\b", re.I)
 
 
@@ -1117,20 +1117,33 @@ _QUANTITY = re.compile(r"[\s-]*(?:(?:to|or|and|cut-?off|leakage|forward|reverse|
 # a pin number: one named so ('pin 1', 'Lead no. 2', 'terminals 3'), or a bare digit that is no value, note or figure
 _PIN_NO = re.compile(r"\b(?:pins?|terminals?|leads?|pads?|electrodes?|pinning|pinout)[\s:=(]*(?:(?:no|number|nr)\b\.?\s*|#\s*)?([123])(?![\w%\u00b0]|[.,]\d)", re.I)
 _DIGIT = re.compile(r"(?<![\w.,/+\u2212\u2013%<>-])([123])(?![\w%\u00b0]|[.,]\d|\s?(?:[munpk\u00b5\u03bc]?[AVWF]|[munp\u00b5\u03bc]s|mm|in|kg|K|x|X|\u00b0|%)(?![A-Za-z]))")
-_NO_PIN = re.compile(r"(?:\b(?:notes?|figs?|figures?|tables?|pages?|sections?|steps?|rev|revision|of|see|item|version)\b[\s.:(#]*|[<>=\u2264\u2265]\s*|\d\s*[-\u2013]\s*)$", re.I)
+_NO_PIN = re.compile(r"(?:\b(?:notes?|figs?|figures?|tables?|pages?|sections?|steps?|rev|revision|of|see|item|version)\b[\s.:(#]*|[<>\u2264\u2265]\s*|(?<!\b[GSDBEC])(?<!\b[GSDBEC]\s)(?<!gate)(?<!gate\s)(?<!source)(?<!source\s)(?<!drain)(?<!drain\s)(?<!base)(?<!base\s)"
+                     r"(?<!emitter)(?<!emitter\s)(?<!collector)(?<!collector\s)=\s*|\d\s*[-\u2013]\s*)$", re.I)
 _LINK = re.compile(r"[\W_]{0,4}(?:(?:is|are|on|at|to|the|pin|lead|terminal)\b[\W_]{0,3}){0,3}", re.I)
 _ROW_OF = r"(?:pins?|pinning|pinout|leads?|terminals?|electrodes?|left\s+to\s+right)"
 _IN_TURN = re.compile(r"\b" + _ROW_OF + r"\b[^.;]{0,40}?(?<![A-Za-z])(gate|source|drain|base|emitter|collector|[GSDBEC])(?:\s*[-\u2013,/|]\s*|\s+(?:and\s+)?)(?:and\s+)?"
                       r"(gate|source|drain|base|emitter|collector|[GSDBEC])(?:\s*[-\u2013,/|]\s*|\s+(?:and\s+)?)(?:and\s+)?"
                       r"(gate|source|drain|base|emitter|collector|[GSDBEC])(?![A-Za-z])", re.I)
-_CHANGED = r"(?:revers\w*|swap\w*|exchang\w*|interchang\w*|invert(?:ed)?|opposite|turned|flipped|different)"
-_EXCHANGED = re.compile(r"\b(?:transpos\w*|mirror(?:ed)?\b|mirror[\s-]image)|\b" + _CHANGED + r"\b[^.;]{0,20}\b(?:pin\w*|leads?|terminals?)\b|"
-                        r"\b(?:pin\w*|leads?|terminals?|gate|source|drain|base|emitter|collector)\b[^.;]{0,40}\b(?:swapped|exchanged|interchanged|reversed|"
-                        r"inverted|flipped)\b", re.I)
-
-
+_CHANGED = r"(?:revers\w*|swap\w*|exchang\w*|interchang\w*|invert(?:ed)?|opposite|turned|flipped|rotated|non-?\s?standard|alternat\w*|unusual|different)"
+_SWAPPED = r"(?:swapped|exchanged|interchanged|reversed|inverted|flipped|transposed|rotated)"
+_EXCHANGED = re.compile(r"\b(?:transpos\w*|mirror(?:ed)?\b|mirror[\s-]image|not\s+pin(?:[\s-]*to[\s-]*pin)?[\s-]*compatible)|\b" + _CHANGED +
+                        r"\b[^.;]{0,20}\b(?:pin\w*|leads?|terminals?)\b|\b(?:pin\w*|leads?|terminals?|gate|source|drain|base|emitter|collector)\b[^.;]{0,40}\b"
+                        + _SWAPPED + r"\b|\b" + _SWAPPED + r"\s+(?:the\s+)?(?:gate|source|drain|base|emitter|collector)\b|(?-i:\b[GSDBEC]\b)[^.;]{0,20}\b" + _SWAPPED +
+                        r"\b|\b" + _SWAPPED + r"\s+(?-i:[GSDBEC])\b|\bexcept\s+(?:for\s+)?(?:the\s+)?(?:pin\w*|leads?|gate|source|drain|base|emitter|collector)\b|"
+                        # a lead named by its place or by a letter, where no number says which it is
+                        r"\b(?:left|right|top|bottom|middle|cent(?:er|re))(?:\s+(?:pin|lead|terminal))?\s*[:=]\s*(?:gate|source|drain|base|emitter|collector)\b|"
+                        r"\b(?:(?:pin|lead|terminal)\s+(?-i:[ABC])|(?-i:I{1,3}))\s*[:=]\s*(?:gate|source|drain|base|emitter|collector)\b|"
+                        r"\b(?:quelle|senke)\s*[:=]\s*(?:pin\s*)?\d", re.I)
+_NAME = r"(gate|source|drain|base|emitter|collector|(?-i:[GSDBEC]))"
+_AND = r"(?:\s*[,/&-]\s*(?:and\s+)?|\s+and\s+)"
+# 'Pins 1 and 2 are source and gate'
+_IN_PAIRS = re.compile(r"(?<![\w.])([123])" + _AND + r"([123])(?:" + _AND + r"([123]))?(?![\w.])[^.;\d]{0,20}?(?<![A-Za-z])" + _NAME + _AND + _NAME +
+                       r"(?:" + _AND + _NAME + r")?(?![A-Za-z])", re.I)
 # three letters in a row before the word: 'S/G/D pinout', 'SGD pin order'
 _LETTERS_FOR = re.compile(r"(?<![\w/-])([GSDBEC])[\s/,-]{0,2}([GSDBEC])[\s/,-]{0,2}([GSDBEC])(?i:[\s-]+(?:pin|lead|terminal)\w*)")
+# ... after it, 'lead order SGD', or in brackets, '(S, G, D)'
+_LETTERS_OF = re.compile(r"(?i:\b" + _ROW_OF + r"\b[^.;]{0,20}?)(?<![\w/-])([GSDBEC])([GSDBEC])([GSDBEC])(?![\w/-])|"
+                         r"\(\s*([GSDBEC])\s*[,/-]\s*([GSDBEC])\s*[,/-]\s*([GSDBEC])\s*\)")
 _ORDINALS = tuple((re.compile(rf"\b(?:(pins?|leads?|terminals?)\s+{one}|{first}\s+(pin|lead|terminal))\b", re.I), f"pin {k}")
                   for k, one, first in ((1, "one", "first"), (2, "two", "second"), (3, "three", "third")))
 
@@ -1139,11 +1152,11 @@ def tied_otherwise(texts, order):
     """Words of a page that may give a pin another terminal than `order` ('GSD': the gate is pin 1) does, or None. Letters
     by a drawing are taken only where the sheet's text says nothing else, about this part or any: every place that has a
     pin number and a terminal's name (or its letter) next to each other must fit this order. A name between two numbers
-    belongs to the nearer, and to either when both are as near. An order in letters or words after 'pins', 'leads' ...
+    belongs to the nearer; where both are as near, all such names of a page go to the number before or all to the one after. An order in letters or words after 'pins', 'leads' ...
     must be this one, and no text may speak of swapped or mirrored pins. Doubt holds: a footnote read as a pin costs a
     look at the page, a sentence not heard costs a wrong part."""
     for text in texts:
-        text = "\n".join(" ".join(x.split()) for x in str(text or "").splitlines())
+        text = "\n".join(" ".join(re.sub(r"(?:\.\s?){2,}|\u2026+", " ", x).split()) for x in str(text or "").splitlines())
         for rx, plain in _ORDINALS:
             text = rx.sub(plain, text)
         m = _EXCHANGED.search(text)
@@ -1153,6 +1166,7 @@ def tied_otherwise(texts, order):
         inside = lambda i: any(a <= i < b for a, b, *_ in named)
         nums = sorted(named + [(m.start(), m.end(), m[1], False) for m in _DIGIT.finditer(text)
                                if not inside(m.start()) and not _NO_PIN.search(text[max(0, m.start() - 14):m.start()])])
+        either = []
         for t in _TERMINALS.finditer(text):
             name = t[1] or t[2]
             if len(name) == 1 and (not name.isupper() or name not in order):
@@ -1168,14 +1182,22 @@ def tied_otherwise(texts, order):
                                                        # S (siemens) after a table's dash
                 if a >= t.end() and not said and text[b:b + 1] in (".", ")", ":") and text[a - 1:a] != "(" and text[b + 1:b + 2] == " ":
                     continue                           # '1. Gate 2. Source': a list's number is of the name after it
-                if _LINK.fullmatch(gap) or said and b <= t.start() and not re.search(r"[.;]\s|\d", gap) and not _TERMINALS.search(gap):
-                    near.append((len(gap.strip()), n, text[min(a, t.start()):max(b, t.end())]))
+                if _LINK.fullmatch(gap) or said and (b <= t.start() or t[1] and len(gap) <= 25 and "\n" not in gap) and not re.search(r"[.;]\s|\d", gap) and not _TERMINALS.search(gap):
+                    near.append((len(gap.strip()), n, text[min(a, t.start()):max(b, t.end())], a < t.start()))
             near = [x for x in near if x[0] == min(near)[0]]
-            if near and not any(order[int(n) - 1] == name[0].upper() for _, n, _ in near):
+            if near and not any(order[int(n) - 1] == name[0].upper() for _, n, *_ in near):
                 return " ".join(near[0][2].split())
-        for m in (*_IN_TURN.finditer(text), *_LETTERS_FOR.finditer(text)):
-            got = [x[0].upper() for x in m.groups()]
-            if all(len(x) > 1 or x.isupper() for x in m.groups()) and sorted(got) == sorted(order) and "".join(got) != order:
+            if len({x[3] for x in near}) == 2:         # as near to the number before it as to the one after
+                either.append([order[int(next(x[1] for x in near if x[3] == before)) - 1] == name[0].upper() for before in (True, False)])
+        if either and not any(all(x) for x in zip(*either)):
+            return "a list of pins whose numbers and names do not fit together either way"
+        for m in _IN_PAIRS.finditer(text):
+            g = [x for x in m.groups()[:3] if x], [x for x in m.groups()[3:] if x]
+            if len(g[0]) == len(g[1]) and any(order[int(n) - 1] != x[0].upper() for n, x in zip(*g)):
+                return " ".join(m[0].split())
+        for m in (*_IN_TURN.finditer(text), *_LETTERS_FOR.finditer(text), *_LETTERS_OF.finditer(text)):
+            got = [x[0].upper() for x in m.groups() if x]
+            if all(len(x) > 1 or x.isupper() for x in m.groups() if x) and sorted(got) == sorted(order) and "".join(got) != order:
                 return m[0]
     return None
 

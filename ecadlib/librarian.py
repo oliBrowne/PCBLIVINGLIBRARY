@@ -5594,6 +5594,10 @@ class Run:
             orders = PT.pin_orders_pdf(data, "GSD" if what.endswith("MOS") else "BEC", part=mpn,
                                        package=(land,) if land else (), doubts=doubts)
             drawn = None if orders or doubts else self.letters_drawn(data, what, mpn, land, doubts)
+            other = self.letters_of(data, what, land) if len(orders) == 1 else None
+            if other and other[0] != orders[0]:                    # words and picture of one sheet that differ settle nothing
+                doubts.append(f"it prints {', '.join(orders[0])}, but {other[2]} on page {other[1]} give {', '.join(other[0])}")
+                orders = []
         except Exception:
             return None
         if drawn:
@@ -5609,17 +5613,22 @@ class Run:
         return orders[0]
 
     @staticmethod
+    def letters_of(data, what, land):
+        """The order the letters of the sheet's own outline give for this land, whatever else the sheet says."""
+        from . import pin_drawing as PD
+        names = "GSD" if what.endswith("MOS") else "BEC"
+        if re.match(r"TO-220-3_", str(land or "")):
+            return PD.row_letters(data, names)
+        return PD.letters_order(data, names) if PD.THREE_LEAD.search(str(land or "")) else None
+
+    @staticmethod
     def letters_drawn(data, what, mpn, land, doubts):
         """The order a three-lead outline drawn with letters only gives (pin_drawing.letters_order; on a TO-220 land the
         letters along the picture's leads, row_letters), when the sheet and
         that page are this part's and its package's alone (pin_text.package_doubt; else the reason in doubts) and no
         sentence gives a pin another name -> (order, page, how) or None."""
         from . import pin_drawing as PD, pin_text as PT
-        row = re.match(r"TO-220-3_", str(land or ""))
-        if not row and not PD.THREE_LEAD.search(str(land or "")):
-            return None
-        texts, names = PT.page_texts(data), "GSD" if what.endswith("MOS") else "BEC"
-        got = PD.row_letters(data, names) if row else PD.letters_order(data, names)
+        texts, got = PT.page_texts(data), Run.letters_of(data, what, land)
         if not got:
             return None
         if not number_listed(texts.values(), mpn):     # '...UR-7' on the sheet of '...U': R may turn the pins round
