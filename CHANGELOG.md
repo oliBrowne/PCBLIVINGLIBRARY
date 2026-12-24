@@ -32,7 +32,7 @@ ecadlib librarian BOM.xlsx --refresh MSP430G2231IN14 LT1307CMS8
 ```
 
 **1. Wrong footprint or wrong pins, in Altium and in KiCad.** Only `--refresh` is sure to find these. A normal run and
-`ecadlib release-check` can pass over them without a word. We know of 42:
+`ecadlib release-check` can pass over them without a word. We know of 59:
 
 | Part | What ecadlib built | What the part is |
 |---|---|---|
@@ -46,13 +46,19 @@ ecadlib librarian BOM.xlsx --refresh MSP430G2231IN14 LT1307CMS8
 | TMC2224-LA\* | QFN-32 | QFN-28 |
 | PC3H4, PC3H4A | SMDIP-4 | SOP-4, smaller |
 | 1N5711UR, 1N5712UR, 1N6857UR, 1N6858UR | MELF | DO-213AA, smaller |
-| AP7361C-10ER, AP7361C-12ER, AP7361C-15ER, AP7361C-18ER, AP7361C-25ER, AP7361C-28ER, AP7361C-33ER | SOT-223 with 1 = IN, 2 = GND, 3 = OUT | SOT-223 with 1 = GND, 2 = OUT, 3 = IN |
-| BAT54AT, BAT54CT, BAT54ST | SOT-23 | SOT-523, smaller |
+| AP7361C-10ER, AP7361C-12ER, AP7361C-15ER, AP7361C-18ER, AP7361C-25ER, AP7361C-28ER, AP7361C-33ER | SOT-223, pins 1 to 3: IN, GND, OUT | SOT-223, pins 1 to 3: GND, OUT, IN |
+| AP130-15YR, AP130-18YR, AP130-20YR, AP130-25YR, AP130-28YR, AP130-30YR, AP130-33YR, AP130-35YR | SOT-89, pins 1 to 3: OUT, GND, IN | SOT-89, pins 1 to 3: GND, IN, OUT |
+| BAT54AT, BAT54CT, BAT54ST, MMBT2222AT, 2N7002KT | SOT-23 | SOT-523, smaller |
+| PCA9306DCT, PCA9306DCTR | VSSOP-8, pins 0.5 mm apart | SM8 (SSOP-8), pins 0.65 mm apart |
+| AD8001ART, AD8001ART-REEL\*, AD8001ART-REEL7\* | SO-8 | SOT-23-5 |
+| MIC4604YMT, MIC4604YMT-TR\* | SO-8 | TDFN-10, 2.5 x 2.5 mm |
 | LM35DT | SO-8 | TO-220 |
 
-\* Only 0.4.1 released these seven. It also released some of the first 31 parts under a name with an ending for tape or lead-free, such as
-`MSP430F1122IPWR` or `LT1307CMS8#PBF`. The names in the last three rows were released by 0.3.0, 0.3.1 and 0.4.1, and only as they stand
-here: the full order numbers (`AP7361C-33ER-13`, `BAT54AT-7-F`, `LM35DT/NOPB`) were held.
+\* Only 0.4.1 released these ten. 0.4.0 released nothing from the row of AP7361C down. A longer name can be wrong too: 0.4.1 also released
+`MSP430F1122IPWR` and `LT1307CMS8#PBF`, but it held `AP7361C-33ER-13`, `BAT54AT-7-F` and `LM35DT/NOPB`.
+
+Versions 0.3.0 and 0.3.1 also took some parts for one whose name is a letter or two shorter: 1N4007W and 1N5819W became diodes with wires,
+2N7002W and BAV99W got the larger SOT-23, and PCF8574PW a DIP-16. A normal run holds those by itself.
 
 When such a part is held, pick the right symbol and footprint on ecadlib's page or with `ecadlib review plan.json`, then sync, push or export your
 library again. Until then the wrong one stays in it and can still be placed.
