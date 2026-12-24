@@ -108,7 +108,7 @@ def _val(v):
     return None
 
 
-def critical(spec):
+def critical(spec, round_cut=False):
     """The numbers a footprint stands on, from a footprint_gen spec (a read's, or a standard table entry), with the
     exposed pad the way footprint_gen.build lays it (orient_ep): the check compares what would be built."""
     from . import footprint_gen as FG
@@ -137,7 +137,7 @@ def critical(spec):
     out["sides"] = sides(spec)
     out["pads_read"] = pads_read(spec)
     out["pad_cuts"] = []
-    out["pad_layout"] = pad_layout(spec, cuts=out["pad_cuts"])
+    out["pad_layout"] = pad_layout(spec, cuts=out["pad_cuts"], round_cut=round_cut)
     out["blank_pads"] = None if out["pad_layout"] else pad_layout(spec, blank=True)    # pads the drawing gives no number
     out["land_seen"] = pad_layout(spec, blank=True)
     out["holes_built"], out["holes_seen"] = hole_layout(spec, first=True), hole_layout(spec)
@@ -158,6 +158,27 @@ def critical(spec):
     out["rows_given"] = any(spec.get(k) is not None for k in ("pins_left_right", "pins_top_bottom"))
     out["turn_unbuildable"], out["rows_fix_body"] = unbuildable, rows_fix_body(spec)
     return out
+
+
+def drawn_across(first, second):
+    """Does the body the read draws on its own pads lie a quarter turned there, though the second read gives the same pads the
+    same way up and the same two sizes in the same order? Two reads that take D and E by letter agree on the order, which
+    says nothing of the drawing's x and y. True only where something shows it:
+    - pads on all four sides that end at the edges of the body turned (LAND_PAST) and not at those of the body as read;
+    - the second read called it a part with leads and gave the span over their tips: the body's width (E1) is then the size
+      along that span, its length (D) the one along the rows, and its pads reach over the span along one axis only."""
+    body, pads, theirs = first.get("body_drawn"), first.get("pad_layout"), second.get("pad_layout")
+    if not body or not pads or not theirs or abs(body[0] - body[1]) <= 0.2:
+        return False
+    ends = lambda ps: [max(p[i] + p[i + 2] / 2 for p in ps) - min(p[i] - p[i + 2] / 2 for p in ps) for i in (1, 2)]
+    size, span = [second.get(k) for k in ("body_length", "body_width")], second.get("lead_span")
+    if second.get("package_type") == "gullwing" and span and None not in size and abs(size[0][0] - size[1][0]) > 0.2:
+        over = [e >= span[0] - 0.1 for e in ends(theirs)]
+        return over[0] != over[1] and size[1][0] <= span[0] + 0.1 and \
+            ((size[1][0] > size[0][0]) == over[0]) != (body[0] > body[1])        # (over[0]: the leads point along x)
+    got, tall = ends(pads), [p[4] > p[3] for p in pads]
+    fits = lambda dims: all(d - 0.1 <= g <= d + LAND_PAST for g, d in zip(got, dims))
+    return any(tall) and not all(tall) and fits(body[1::-1]) and not fits(body[:2])
 
 
 def other_way_unbuildable(spec):
@@ -574,7 +595,7 @@ def cuts_alike(first, second, turns):
     return None
 
 
-def pad_layout(spec, blank=False, cuts=None):
+def pad_layout(spec, blank=False, cuts=None, round_cut=False):
     """A pad table's pads as built (footprint_adv.table_layout: mm, KiCad frame, the view and axes applied, each pad's
     quarter-turn rotation applied to its size), centred on the pads' extent so two reads with other origins compare:
     [(number, x, y, w, h)], or None, and then no pad is checked (the part stays held, #279) for: no table, one that
@@ -582,7 +603,8 @@ def pad_layout(spec, blank=False, cuts=None):
     drill is compared), a polygon (only its extent would be), a pad turned other than by quarter turns, a pad with no
     number (which pin goes where is not said: VEML7700, hand check 2026-11-23). blank: pads with no number are kept,
     under "" (pads_by_place compares them). cuts: a list that gets the corners cut off a pad whose polygon is otherwise its
-    box ([(number, x, y, corner, cut along x, cut along y)]: _cut_box); that pad is then laid out as its box."""
+    box ([(number, x, y, corner, cut along x, cut along y)]: _cut_box); that pad is then laid out as its box.
+    round_cut: so are two pads with a round cut-out that the PDF's own lines have proved (cut_land.table_drawn)."""
     t = spec.get("pad_table") if isinstance(spec, dict) else None
     if not isinstance(t, dict) or not (_table_size(t) or 0) or _table_size(t) > MAX_TABLE_PADS:
         return None
@@ -594,7 +616,7 @@ def pad_layout(spec, blank=False, cuts=None):
     out, cut = [], []
     for p in pads:
         rot = p.get("rot") or 0
-        corners = _cut_box(p) if p.get("poly") and cuts is not None and p.get("kind") == "smd" else None
+        corners = [] if p.get("poly") and round_cut else _cut_box(p) if p.get("poly") and cuts is not None and p.get("kind") == "smd" else None
         if p.get("kind") != "smd" or p.get("poly") and corners is None or not _num(rot) or float(rot) % 90:
             return None
         if not (blank or str(p.get("num") or "").strip()) or not all(_num(p.get(k)) for k in ("x", "y", "w", "h")):
@@ -1517,6 +1539,9 @@ def compare(first, second, kind="read", tab_left_out=False):
                 rec["land_open"] = "the corners cut off its pads; the second read's copy has others"
             else:
                 put("pads", *alike)
+                if alike[0] and not turned and drawn_across(first, second):
+                    put("body_axes", False, "%.2f x %.2f mm (across x down)" % first["body_drawn"][:2],
+                        "the pads show it lies the other way round")
         elif second.get("blank_pads") and not first.get("pad_cuts"):
             ok, a, b, how = pads_by_place(first["pad_layout"], second["blank_pads"], quarter_turns(first, second, turned),
                                           numbers_free(first, second))
@@ -2667,7 +2692,8 @@ def run(reader, job, res, model):
             if getattr(reader, "assistant", None) is not None:   # your assistant's look at the pinout drawing is the
                 out["reads_release"] = reads_mode(reader.cfg) == "release"   # second agreeing read here (2026-12-12's
         return out                                    # rule was left out for a part that needs only its symbol)
-    first = critical(res["spec"])
+    from . import cut_land as CU, librarian as L
+    first = critical(res["spec"], round_cut=CU.table_drawn(job.get("data"), res["spec"], L.land_pages(res)))
     first["polar"] = polar_part(job, res)
     # a terminal block's positions have no function: where the pages print no numbers, any order along the row is right
     first["unmarked"] = not job.get("search_several") and bool(TERMINAL_BLOCK.search(str(job.get("search_description") or "")))
@@ -2778,6 +2804,8 @@ def run(reader, job, res, model):
             out["uncompared"] = missing
         if missing == ["pad_numbers"] and not unsure:
             out["numbers_left"] = True                # all that is open: a look at the drawing can say (librarian.land_drawn)
+        if pads_unchecked and row_numbers_left(first, checks) and not DR.open_unresolved(res["spec"]):
+            out["numbers_left"] = True                # (the same question: only the numbers, and no view changes them)
         if unsure:
             out["unresolved"] = unsure
         # a standard land needs no blank of the read's pads filled, but it is picked for the part and the package the read
@@ -2883,6 +2911,24 @@ def uncompared(first, checks):
         seen.add("body_axes")
     return [f for f in first.get("build") or () if f not in seen
             and not (pads and f not in ("ep_length", "ep_width"))] + view     # (the land leaves the thermal pad to the package's)
+
+
+def row_numbers_left(first, checks):
+    """Is all that is open which pad has which number, on a land that is the same seen from below? A second read that gave every
+    pad the same place and size, and no numbers because the land drawing prints none at them (compare: pads_unnumbered), leaves that
+    to a drawing that does print them (librarian.land_drawn: the look's own copy of the numbers has to match). Never two pads, whose
+    numbers the look is not asked, nor a land whose mirror image is another one (mirror_matters): there two copies of the numbers
+    may both be from below, and this second read does not speak for them. And only one straight row numbered 1, 2, 3 ... from
+    end to end: with two copies of the numbers and not three, any other order waits for a person."""
+    pads = first.get("pad_layout")
+    if not pads or len(pads) < 3 or first.get("view_open") or not any(c.get("pads_unnumbered") for c in checks):
+        return False
+    ax = 1 if max(p[2] for p in pads) - min(p[2] for p in pads) <= PAD_TOL else 2
+    order = [p[0] for p in sorted(pads, key=lambda p: p[ax])]
+    if max(p[3 - ax] for p in pads) - min(p[3 - ax] for p in pads) > PAD_TOL or \
+            [str(i + 1) for i in range(len(pads))] not in (order, order[::-1]):
+        return False
+    return not uncompared(first, [dict(c, agreed=[*c["agreed"], "pads"]) if c.get("pads_unnumbered") else c for c in checks])
 
 
 SPANNED = ("gullwing", "qfp")        # the lands that also stand on the span over the leads' tips

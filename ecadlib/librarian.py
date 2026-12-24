@@ -4227,8 +4227,10 @@ class Run:
             mark = None if read else KL.land_print(text, mpn)
             v = self.maker_drawings(st, item, ln, row, mpn, land, *([job] if read else []))
             if "lands" in v:
-                owed = v.get("owed")
-                looked, v = v, DC.verdict(DC.pads_of(text), v, named=not read, bare=DC.pegs(text), **({"ends": True} if read and st.get("pads_ends") else {}),
+                from . import sheet_says as SY
+                owed, pads = v.get("owed"), DC.pads_of(text)
+                v = SY.settled(v, job.get("data"), mpn, pads) if read else v       # (by the text of the read's own PDF)
+                looked, v = v, DC.verdict(pads, v, named=not read, bare=DC.pegs(text), **({"ends": True} if read and st.get("pads_ends") else {}),
                                                 **({"sided": True} if read and st.get("pads_sided") else {}))
                 if v.get("pegs") and DC.pegs_drawn(text, looked):
                     v["pegs_drawn"] = True
@@ -7330,9 +7332,8 @@ class Run:
     def maker_cut(self, st, res, job, text):
         """The two pads just built, with the round cut-out the datasheet draws in them (cut_land); else as they are."""
         from . import cut_land as CU
-        pages = sorted({*cited_pages(res), *(p for p in res["sidecar"].get("land_pages") or () if isinstance(p, int))})[:8]
         try:
-            got = CU.printed(job.get("data"), res["spec"], pages)
+            got = CU.printed(job.get("data"), res["spec"], land_pages(res))
             done = got and CU.cut(text, got[0])
         except Exception as e:                        # noqa: BLE001 -- plain pads stay held by the drawing's radius
             st["tried"].append(f"cut-out pads: the check could not run ({type(e).__name__})")
@@ -10016,6 +10017,8 @@ def pads_unproven(cc, spec=None):
     if cc.get("unresolved"):
         return [("pads", f"the drawing could not be read in full ({label(cc['unresolved'])})")]
     if cc.get("uncompared") == ["pad_numbers"] or cc.get("numbers_left"):
+        if any(c.get("pads_unnumbered") for c in agreed):
+            return [("pads", "a second read gives them the same places and sizes, but found no pad numbers printed there")]
         return [("pads", "both reads may have taken the pad numbers from a view from below")]
     if cc.get("uncompared"):
         return [("pads", f"only one read gives the {label(cc['uncompared'])}")]
@@ -10166,6 +10169,12 @@ def cited_pages(res):
     dims = ((res or {}).get("sidecar") or {}).get("dimensions") or {}
     got = [d["page"] for d in dims.values() if isinstance(d, dict) and isinstance(d.get("page"), int)]
     return sorted(set(got), key=lambda p: (-got.count(p), p))
+
+
+def land_pages(res):
+    """The pages a read took its dimensions and its land from, in their order, eight at most."""
+    side = (res or {}).get("sidecar") or {}
+    return sorted({*cited_pages(res), *(p for p in side.get("land_pages") or () if isinstance(p, int))})[:8]
 
 
 def cross_check_state(cc):

@@ -320,6 +320,21 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
+- An SMD can's name (CP_Elec_8x6.2) is its diameter and height, not a body's length and width: a read whose square
+  base fits that can is no longer refused for it (Panasonic EEE-FK1C221P). A can of another size, or with no height
+  read, is refused as before.
+- A two-pad part whose maker prints pads wider than its terminals (Bourns SRP7030: 3.5 mm pads for 2.1 mm terminals)
+  is no longer held for that width when its one land and its one package drawing stand on the same page, the pads are
+  that land's and are at most twice as wide as the terminal.
+- A capacitor whose land table's own row gave the pads is also released when the separate look at the drawing copied the
+  whole table and could not say which row is this part's (Panasonic EEE-FK1C221P): the land it copied under that row's
+  label has to be these very pads.
+- Which of a TI datasheet's package drawings is the part's is read from its orderable parts' table ("VSSOP (DGK) | 8"
+  and the drawing titled DGK0008A) when the look at the drawings could not tell (LM75AIMM/NOPB). A drawing without
+  such a title, two codes for one part, or another number of pads leave it as it was.
+- A Phoenix Contact terminal block whose hole plan is drawn with a broken row has its holes counted by the sheet's own
+  product data (positions, one row, one pin a potential, pitch and hole), when the plan prints the same pitch and hole
+  (1729128).
 - A symbol file taken from KiCad by a near name carries the part's own description where the parts list or the part search
   gives one, not KiCad's text about the sister part (MAX485ESA+ said "±15kV ESD protection", which is the MAX485E's).
 - Of several pinout pages, those whose figures are captioned for other devices alone ('Figure 2. MAX488/MAX490 Pin
@@ -1136,6 +1151,10 @@ a minor release may change command-line options and file formats.
 - Parts whose reads were right are now built: round cut-outs in two-pad lands, holes printed at each pad, 3 and 5 mm LEDs,
   plain diodes with a named case, USB Micro-B shell pad 6, lettered audio jack pads. A body side with a tolerance grows once,
   not twice.
+- Two pads that a datasheet read gives with their round cut-out (Würth WE-TPC coils) now agree with a second read, which can
+  only give the rectangles round them, when the datasheet's own drawing shows that cut and prints its radius.
+- A body outline that a read draws a quarter turned on its own pads is held, where its leads' span or pads on four sides show
+  it. Two reads that take the body's sizes by letter (D, E) agreed on it before.
 - A bar over one function of a pin's name (DS3231's INT/SQW) is read when the datasheet prints it with a font of its own.
 - KiCad's active-low bars always stay; a symbol that differs from the datasheet only by such a bar is confirmed
   only when the sheet's own words call that pin active low.
@@ -1147,6 +1166,11 @@ a minor release may change command-line options and file formats.
   when its pins are only called 1 and 2.
 - Sheets that also sell a reversed-polarity version, and lands drawn from the solder side, prove no pad order. A fixed-voltage
   regulator never takes the adjustable version's pin drawing.
+- One row of three or more pads, numbered from end to end, where the maker's land prints no numbers at them: a second read that
+  gives every pad the same place and size no longer ends in a hold when the separate look at the drawing copies the numbers
+  from another view and they are the read's own (CSTNE8M00G550000R0).
+- The check against the leads' drawing took a foot printed only as a least length ("0.75 MIN") for its real length and called the
+  maker's own land wrong (LM317DCYR). The foot now counts as that long up to the edge of the body.
 - A transistor drawn with G, S and D (or B, E and C) on a SOT-23 outline and no pin numbers takes that order when the
   letters' places in the PDF's text give the package's usual one and `Top View`, never `Bottom View`, is printed by that
   drawing (DMG3415U, DMP2035U, DMG2305UX). Letters that are only part of a picture still hold the part, whatever two reads

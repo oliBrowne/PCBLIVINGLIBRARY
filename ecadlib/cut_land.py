@@ -5,7 +5,8 @@ The cut is taken from the datasheet's own drawing, never from the read: the two 
 outlines at one scale, in the size and place the read gives, and every point of them must lie on a corner of its rectangle or on
 one circle about the middle of the two; the radius must be printed there, once. Else nothing is cut and the part waits as before
 (drawing_check: a printed radius no plain pad has). Pads cut here are known again by their shape (cut_of), so that the look at
-the drawing is compared with the copper that is really in the file."""
+the drawing is compared with the copper that is really in the file. A read that gives the cut pads itself (a pad table of polygons)
+is held to the same drawing (table_drawn)."""
 import math
 import re
 
@@ -87,6 +88,13 @@ def loops(paths):
     return out
 
 
+def _near(a, b):
+    """How near the line from a to b comes to (0, 0)."""
+    u, v = b[0] - a[0], b[1] - a[1]
+    t = max(0, min(1, -(a[0] * u + a[1] * v) / (u * u + v * v or 1)))
+    return math.hypot(a[0] + t * u, a[1] + t * v)
+
+
 def _box(pts):
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
     return min(xs), min(ys), max(xs), max(ys)
@@ -128,18 +136,60 @@ def drawn(paths, runs, size, at):
 
 def printed(data, spec, pages):
     """(radius, page) of the cut-out the datasheet draws in both pads of this read's two-pad land, or None."""
-    from . import land_drawing as LD, land_text as LT
     land = (spec or {}).get("land") or {}
     size, at = (land.get("pad_length"), land.get("pad_width")), land.get("pad_center")
     if not data or not pages or spec.get("pin_count") != 2 or spec.get("exposed_pad") or spec.get("tab") or not all(map(_num, (*size, at))) \
             or any(land.get(k) for k in ("pin1_length", "pin1_width", "pad_center_y")):
         return None
+    return _on_page(data, pages, size, at)
+
+
+def _on_page(data, pages, size, at):
+    """(radius, page) of the one land with a cut-out these pages draw in this size and place (drawn), or None."""
+    from . import land_drawing as LD, land_text as LT
     paths = LD.page_paths(data, list(pages))
     if any(p not in paths for p in pages):            # a page that could not be read whole may hold another drawing
         return None
     runs = LT.placed_runs(data)
     got = [(r, p) for p in sorted(paths) for r in [drawn(paths[p], runs.get(p) or [], size, at)] if r]
     return got[0] if len(got) == 1 else None
+
+
+def table_cut(spec):
+    """(size, at, radius) of a read's own pad table that is two numbered polygon pads with the cut-out already in them, as
+    bite takes them, or None for any other table."""
+    from . import footprint_adv as FA
+    if not isinstance((spec or {}).get("pad_table"), dict):
+        return None
+    try:
+        pads = FA.table_layout({"pad_table": dict(spec["pad_table"], body=None)})[0]
+    except (KeyError, TypeError, ValueError, AttributeError, ZeroDivisionError, RecursionError):
+        return None                                   # does not build: there is nothing to compare
+    if len(pads) != 2 or any(p.get("kind") != "smd" or not p.get("poly") or p.get("rot") or not str(p.get("num") or "").strip() for p in pads):
+        return None
+    boxes = [_box(p["poly"]) for p in pads]
+    cx, cy = ((min(b[i] for b in boxes) + max(b[i + 2] for b in boxes)) / 2 for i in (0, 1))
+    mid = [((b[0] + b[2]) / 2 - cx, (b[1] + b[3]) / 2 - cy) for b in boxes]
+    turned = abs(mid[0][1]) > abs(mid[0][0])
+    got = []
+    for p, b, m in zip(pads, boxes, mid):
+        w, h = b[2] - b[0], b[3] - b[1]
+        size, at, off = ((h, w), m[1], m[0]) if turned else ((w, h), m[0], m[1])
+        r = abs(off) <= .002 and bite([(y - cy, x - cx) if turned else (x - cx, y - cy) for x, y in p["poly"]], size, at)
+        if not r:
+            return None
+        got.append((size, abs(at), r))
+    (s1, a1, r1), (s2, a2, r2) = got
+    return got[0] if max(abs(s1[0] - s2[0]), abs(s1[1] - s2[1]), abs(a1 - a2), abs(r1 - r2)) <= .002 else None
+
+
+def table_drawn(data, spec, pages):
+    """Is the cut-out of a read's own pad table (table_cut) the one the datasheet draws and prints the radius of? The second
+    read is asked for each pad's place, width and height and no more, so it gives such a pad as the rectangle round it;
+    the cut itself is then proved by the PDF's lines, never by a read (744042100, 2026-12-24)."""
+    cut = table_cut(spec)
+    got = cut and data and pages and _on_page(data, pages, *cut[:2])
+    return bool(got) and abs(got[0] - cut[2]) <= FIT
 
 
 def outline(size, at, r):
@@ -197,5 +247,9 @@ def cut_of(text):
             return None                               # the anchor is copper too: it must not fill the cut again
         mm = [(y - cy, x - cx) if turned else (x - cx, y - cy) for x, y in copper]
         size = (p["h"], p["w"]) if turned else (p["w"], p["h"])
-        got.append(bite(mm, size, p["y"] - cy if turned else p["x"] - cx))
+        r = bite(mm, size, p["y"] - cy if turned else p["x"] - cx)
+        rim = [(x - cx, y - cy) for x, y in anchor]    # (a square anchor's side may cross the arc between two such corners)
+        if r and min(_near(a, b) for a, b in zip(rim, rim[1:] + rim[:1])) < r - FIT:
+            return None
+        got.append(r)
     return None if None in got or abs(got[0] - got[1]) > .002 else round(sum(got) / 2, 3)

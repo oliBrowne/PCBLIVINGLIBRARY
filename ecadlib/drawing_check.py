@@ -609,15 +609,27 @@ def _one_row(leads, eps, ax):
     return len(leads) > 2 and not eps and max(p["c"][ax] for p in leads) - min(p["c"][ax] for p in leads) <= SAME
 
 
+LEAST = re.compile(r"\bmin\b\.?\)?\s*$", re.I)
+
+
+def _least(dim):
+    """Is this printed size only the least one, "0.75 MIN", with the number given as the size as well or not?"""
+    least = dim.get("min")
+    return dim.get("max") is None and (dim.get("value") is None or
+                                       least is not None and dim["value"] == least and bool(LEAST.search(str(dim.get("text") or ""))))
+
+
 def _leads(pads, dims, turned, makers=False):
     """-> (how many pads a printed span reaches, what is wrong, what is open), the drawing as printed or turned. makers: `_one_part`."""
     bad, open_, names, tabbed = [], [], ("horizontal", "vertical"), False
     leads, eps = [p for p in pads if not p["ep"]], [p for p in pads if p["ep"]]
     if any(any(p["hole"]) for p in leads):
         return 0, [], ["leads that go through the board"]
-    dims = [d for d in dims if d.get("kind") != "lead_length" or d.get("value") is not None or d.get("max") is not None]
+    feet = [d for d in dims if d.get("kind") == "lead_length" and _least(d)]                      # ("0.75 MIN": no length)
+    dims = [d for d in dims if d not in feet]
+    least = max((d["min"] for d in feet if d.get("min") is not None), default=None)
     printed = [d["value"] for d in dims if d.get("kind") == "land_pad_size" and isinstance(d.get("value"), (int, float))]
-    any_width, any_foot, seen = _range(dims, "lead_width"), _range(dims, "lead_length"), set()    # ("0.2 MIN": no length)
+    any_width, any_foot, seen = _range(dims, "lead_width"), _range(dims, "lead_length"), set()
     drawn = lambda a: names[1 - a if turned else a]
     for ax in (0, 1):
         span = _range(dims, "lead_span", drawn(ax))
@@ -643,6 +655,8 @@ def _leads(pads, dims, turned, makers=False):
         side_out = max(abs(p["c"][1 - ax]) + p["s"][1 - ax] / 2 for p in leads)
         body = _range(dims, "body", drawn(ax))
         flush = body is not None and abs(sum(body) - sum(span)) / 2 <= 2 * SAME    # terminals that end where the body does, no leads
+        if least and not foot and body and not flush:
+            foot = least, max(least, (sum(span) - sum(body)) / 4)     # that long or longer, and no longer than up to the body
         single = makers and flush and _one_row(leads, eps, ax)       # (a resonator's: each runs under the body from edge to edge)
         if single:
             row = leads
@@ -672,7 +686,8 @@ def _leads(pads, dims, turned, makers=False):
                 bad.append(f"the pad ends {end - middle:.2f} mm past the lead")
             if foot and middle - sum(foot) / 2 - start > HEEL_MAX:
                 bad.append(f"the pad starts {middle - sum(foot) / 2 - start:.2f} mm inside the lead's foot")
-            if width and p["s"][1 - ax] - sum(width) / 2 > SIDE_MAX:
+            # (two pads the maker prints up to twice as wide as the terminals beside them: SRP7030, 3.5 mm for 2.1)
+            if width and p["s"][1 - ax] - sum(width) / 2 > SIDE_MAX and not (makers and len(leads) == 2 and p["s"][1 - ax] <= sum(width)):
                 bad.append(f"the pad is {p['s'][1 - ax]:.2f} mm wide for a lead of {sum(width) / 2:.2f} mm")
             # (under a body, a pad as wide as the middling terminal is right however wide the tolerance: 0.30 for a balun's 0.30 +/- 0.15)
             if width and width[1] > p["s"][1 - ax] + 2 * SIDE and not (flush and sum(width) / 2 <= p["s"][1 - ax] + SIDE):
@@ -1022,9 +1037,9 @@ def numbers(pads, drawings, ends=False):
 def _one_part(pads, lands, outlines):
     """The pads are exactly the land drawn for this part; the outline drawn for it breaks a limit made for lands that are not the
     maker's own. Are the two of one part all the same? Only with one land and one outline said to be this part's, on one page,
-    nothing beside them that does not say whose it is, and leads that stand on these pads by every measure but two: how
-    far a pad runs past its lead (TOE_OWN), and a leadless body at the upper end of its tolerance (the nominal one must
-    fit). One row of terminals is looked at here only. Another pitch, width, count or thermal pad is another package's."""
+    nothing beside them that does not say whose it is, and leads that stand on these pads by every measure but three: how
+    far a pad runs past its lead (TOE_OWN), a leadless body at the upper end of its tolerance (the nominal one must
+    fit), and how much wider than its terminal each of two pads is (up to twice as wide). One row of terminals is looked at here only. Another pitch, width, count or thermal pad is another package's."""
     yes = [[d for d in ds if d.get("for_part") == "yes"] for ds in (lands, outlines)]
     if [len(y) for y in yes] != [1, 1] or any(d.get("for_part") != "no" for d in (*lands, *outlines) if d not in yes[0] + yes[1]):
         return False
@@ -1053,6 +1068,7 @@ def verdict(pads, drawings, named=False, bare=0, ends=False, sided=False):
     "off" how far in mm the pads are from the printed land, at the dimension they are farthest from (None: not said).
     named: the footprint was taken by its name, not built from a read of this datasheet (_from_lands).
     "unread": the pages of plain lands with this many pads that print letters only, when no number of any land was read.
+    "rows": [page, title] of each land that these pads are, when the look copied several and said of none that it is this part's.
     bare: how many locating holes it has beside its pads (`pegs`); "pegs" gives it back: where they are was not compared.
     ends: it matters from which end the pads are counted (crosscheck.ends_open): "numbers" is said of two pads too, and "ends" gives it back.
     sided: two pads under a housing on one side of them (crosscheck.one_sided): only a land that prints both numbers the other way round is
@@ -1067,7 +1083,10 @@ def verdict(pads, drawings, named=False, bare=0, ends=False, sided=False):
     # the lands this part's may be were seen and not one number of them read (letters, and a table for another page's code)
     unread = [] if any(d.get("dims") for d in copies) or leads and leads["status"] == "differs" else \
         [d.get("page") for d in copies if d.get("pad_shape") == "plain" and d.get("page") and d.get("pads_drawn") in _pads_counted(pads)]
-    out = {"land": land and land["status"], "leads": leads and leads["status"], **({"unread": unread} if unread else {}), "off": (land or {}).get("off"), "pads": len(pads), "pegs": bare,
+    # ... or the look wrote the table out, a land for each row, and could not say which is this part's: the rows these pads are
+    rows = [] if unread or any(d.get("for_part") == "yes" for d in drawings.get("lands") or ()) or leads and leads["status"] == "differs" else \
+        [[d.get("page"), str(d.get("title") or "")] for d in copies if d.get("pad_shape") == "plain" and not d.get("generic") and check(pads, in_mm(d))["status"] == "agrees"]
+    out = {"land": land and land["status"], "leads": leads and leads["status"], **({"unread": unread} if unread else {}), **({"rows": rows} if len(copies) > 1 and rows else {}), "off": (land or {}).get("off"), "pads": len(pads), "pegs": bare,
            "numbers": numbers(pads, drawings, ends) if ends or len(pads) > 2 else "differs" if sided and numbers(pads, drawings, True) == "differs" else None, **({"ends": True} if ends else {})}
     if out["land"] == "agrees":
         said = [check_leads(pads, in_mm(d))["status"] for d in _whole([d for d in outlines if d.get("for_part") == "yes"])]
