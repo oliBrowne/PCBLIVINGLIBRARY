@@ -464,6 +464,113 @@ def test_your_pick_takes_nothing_from_what_your_assistant_picked_and_nobody_appr
 
 
 @lite
+def test_your_pick_of_one_half_is_no_yes_to_the_half_your_assistant_picked(tmp_path):
+    """The package was taken out of the line, so the part built from it waits. Your assistant picked one half of that one, a person the other: it
+    went out with both, and what the symbol says of its package was not asked either, as of a footprint that a person has picked."""
+    pw, cell, words = "Regulator_Test:TPS1234PW", TSSOP.split(":")[1], "U1,1,{},{},ACME,{},Test regulator with other words\n"
+    both, n = {"symbol": "kicad:" + pw, "footprint": "kicad:" + MSOP}, 0
+
+    def changed(d, http):
+        name = build(d, http, EXACT, cell)["name"]
+        first = answered(d, name, "anyway")
+        assert first["status"] == "ready" and "the BOM line changed" in " ".join(build(d, http, EXACT)["hold_reasons"])
+        return name, first
+    for assistants, yours in (((MSOP, "footprint"), (pw,)), ((pw,), (MSOP, "footprint"))):
+        half = (*assistants, "symbol")[1]
+        its = HL.assistant_pick(half, {"source": "kicad:" + assistants[0]})
+        for run in (None, {}, {"refresh": []}, {"line": words}):
+            for answer in ("yes", "pick"):
+                d, http = tmp_path / str(n), library(Regulator_Test__TPS1234PW=TL.ksym("TPS1234PW", PINS, footprint=TSSOP))
+                n, case = n + 1, (half, run, answer)
+                d.mkdir()
+                name, first = changed(d, http)
+                pick(d, http, name, *assistants, approve=False)
+                now = pick(d, http, name, *yours)
+                for how in (None, run)[:1 if run is None else 2]:
+                    now = now if how is None else build(d, http, EXACT, **how)
+                    asked = LG.Ledger(d / "out").proposal(name)["asked"]["verify"]
+                    assert now["status"] == "held" and now["source"] == first["source"], (case, how, told(now))
+                    assert [q for q in asked if HL.ASSISTANT_PICK.match(q)] == [its] and its in str(now["hold_reasons"]), (case, how, asked)
+                    assert len(asked) == (2 if half == "footprint" else 1), (case, asked)          # (the footprint beside your symbol is your assistant's)
+                now = answered(d, name, "yes") if answer == "yes" else pick(d, http, name, *assistants)
+                for how in (None, {}, {"refresh": []}):
+                    now = now if how is None else build(d, http, EXACT, **{**(run or {}), **how})
+                    assert told(now) == (both, "ready", []) and not now.get("change"), (case, how, told(now), now.get("change"))
+        for run in (None, {"line": words}):                                              # your yes to the change says yes to it, with no pick of yours
+            d, http = tmp_path / str(n), library(Regulator_Test__TPS1234PW=TL.ksym("TPS1234PW", PINS, footprint=TSSOP))
+            n += 1
+            d.mkdir()
+            name, first = changed(d, http)
+            now = pick(d, http, name, *assistants, approve=False)
+            assert now["status"] == "held" and now["source"] == first["source"] and its in str(now["hold_reasons"]), (half, told(now))
+            if run:
+                build(d, http, EXACT, **run)
+            now = answered(d, name, "yes")
+            for how in (None, {}, {"refresh": []}):
+                now = now if how is None else build(d, http, EXACT, **{**(run or {}), **how})
+                assert now["source"][half] == "kicad:" + assistants[0] and now["status"] == "ready" and not now.get("change"), (half, run, how, told(now))
+    d, http = tmp_path / "pins", library(Regulator_Test__TEN=TL.ksym("TEN", [*PINS, "9", "10"]))          # a yes answers a question, it mends no fault
+    d.mkdir()
+    name, first = changed(d, http)
+    pick(d, http, name, "Regulator_Test:TEN", approve=False)
+    try:
+        answered(d, name, "yes")
+        raise AssertionError("approved with two pins that have no pad")
+    except CG.ChangeError as e:
+        assert "symbol pins without a pad: 9-10" in str(e), e
+    assert told(build(d, http, EXACT))[:2] == (first["source"], "held")
+
+
+@lite
+def test_your_assistants_pick_that_waited_when_the_line_changed_is_nobodys_yes(tmp_path):
+    """It waited for a person while the line was the released one. Then the line changed, the part was built from it with that pick, and a person's pick
+    of the other half let both out."""
+    http, line = library(Regulator_Test__OPINS=TL.ksym("OPINS", PINS).replace('(name "P', '(name "O')), "U1,1,REG {},{},ACME,{},Test regulator\n"
+    own = {"symbol": "Regulator_Test:TPS1234DSG", "footprint": SOIC}
+    for half, assistants, yours in (("symbol", "Regulator_Test:OPINS", (SOIC, "footprint")), ("footprint", MSOP, (own["symbol"],))):
+        its, both = HL.assistant_pick(half, {"source": "kicad:" + assistants}), {k: "kicad:" + x for k, x in {**own, half: assistants}.items()}
+        for answer in ("yes", "pick", None):
+            d = tmp_path / f"{half}{answer}"
+            d.mkdir()
+            first = build(d, http, EXACT)
+            assert told(pick(d, http, first["name"], assistants, half, approve=False)) == told(first)
+            now = build(d, http, EXACT, line=line)
+            assert "the BOM line changed" in str(now["hold_reasons"]) and now["source"] == first["source"], told(now)
+            if answer:
+                now = pick(d, http, first["name"], *yours)
+                assert now["status"] == "held" and now["source"] == first["source"] and its in str(now["hold_reasons"]), (half, told(now))
+            now = pick(d, http, first["name"], assistants, half) if answer == "pick" else answered(d, first["name"], "yes")
+            for how in (None, {}, {"refresh": []}):
+                now = now if how is None else build(d, http, EXACT, line=line, **how)
+                assert told(now) == (both, "ready", []) and not now.get("change"), (half, answer, how, told(now), now.get("change"))
+            now = build(d, http, EXACT)                                                  # it is the released part's own now: nobody is asked again whose it was
+            assert its not in str(pick(d, http, first["name"], *yours)["hold_reasons"]), (half, answer)
+
+
+@lite
+def test_the_parts_own_symbol_picked_back_onto_another_land_is_asked_about(tmp_path):
+    """SOIC says the list, and so says the symbol that the number finds. A person let another symbol out on your assistant's MSOP; then the part's own
+    symbol came back onto that MSOP with no question, since the list and that symbol agree."""
+    http, own, soic = library(), "Regulator_Test:TPS1234DSG", SOIC.split(":")[1]
+    name = build(tmp_path, http, NEAR, soic)["name"]
+    pick(tmp_path, http, name, MSOP, "footprint", approve=False)
+    pick(tmp_path, http, name, "Regulator_Test:OTHER8")
+    was = answered(tmp_path, name, "anyway")
+    assert told(was) == ({"symbol": "kicad:Regulator_Test:OTHER8", "footprint": "kicad:" + MSOP}, "ready", [])
+    now = pick(tmp_path, http, name, own)
+    assert told(now) == told(was) and f"({own}) is drawn for {soic} but the land built is MSOP-8" in now["change"]["refused"], (told(now), now.get("change"))
+    now = pick(tmp_path, http, name, SOIC, "footprint")
+    for how in (None, {}):
+        now = now if how is None else build(tmp_path, http, NEAR, soic, **how)
+        assert told(now) == ({"symbol": "kicad:" + own, "footprint": "kicad:" + SOIC}, "ready", []) and not now.get("change"), (how, told(now))
+    d, msop = tmp_path / "listed", MSOP.split(":")[1]                                    # the list names the land built: one question, as without a pick
+    d.mkdir()
+    first = build(d, http, EXACT, msop)
+    now = pick(d, http, first["name"], own)
+    assert told(now) == told(first) and len(now["hold_reasons"]) == 1 and "the symbol's Footprint property is" in now["hold_reasons"][0], told(now)
+
+
+@lite
 def test_a_symbol_picked_for_one_of_two_parts_that_share_the_file(tmp_path):
     """Resistors have one symbol file, so what is picked for one of them waits for both. When the other one was built, the pick counted as its own:
     after a no the released drawing had the name of the refused symbol, and went out as that. And a yes is for both or for none: when a person
@@ -678,6 +785,35 @@ def test_a_part_that_0_4_1_released_is_asked_about_on_the_next_run(tmp_path):
 
 
 @lite
+def test_a_pick_that_waits_since_0_4_1_is_no_question_about_the_released_part(tmp_path):
+    """0.4.1 left the name of the symbol that waits (or was refused) in the plan, so the next run took its record for the released part's: a right part was
+    held for one run, with a question about a symbol it does not have (review 2026-12-24)."""
+    ten = library(Regulator_Test__TEN=TL.ksym("TEN", [*PINS, "9", "10"], footprint=MSOP),
+                  Regulator_Test__KPINS=TL.ksym("KPINS", PINS, footprint=MSOP).replace('(name "P', '(name "K'))
+    for n, (symbol, who, no) in enumerate((("TEN", {}, False), ("KPINS", {"approve": False}, False), ("TEN", {}, True))):
+        d = tmp_path / str(n)
+        d.mkdir()
+        first = build(d, ten, EXACT)
+        with mock.patch.object(L.Run, "picked_sym_land", lambda *a: None):
+            pick(d, ten, first["name"], "Regulator_Test:" + symbol, **who)
+        if no:
+            answered(d, first["name"], "no")
+        plan, records, lg = d / "out" / "plan.json", d / "out" / "librarian_state.json", LG.Ledger(d / "out")
+        items, state = json.loads(plan.read_text(encoding="utf-8")), json.loads(records.read_text(encoding="utf-8"))
+        items[0]["source"]["symbol"] = state[first["name"]]["symbol"]["source"]
+        assert items[0]["source"]["symbol"].endswith(symbol) and state[first["name"]]["symbol"].pop("own_land") == MSOP
+        for k in ("hint_by", "released_picks"):
+            state[first["name"]].pop(k, None)
+        plan.write_text(json.dumps(items), encoding="utf-8")
+        records.write_text(json.dumps(state), encoding="utf-8")
+        if not no:
+            lg.save_proposal({k: v for k, v in lg.proposal(first["name"]).items() if k != "asked"})
+        for how in ({}, {}, {"line": "U1,1,{},{},ACME,{},Test regulator with other words\n"}, {}, {"refresh": []}):
+            now = build(d, ten, EXACT, **how)
+            assert told(now) == told(first) and drawn(d, now) == drawn(d, first), (symbol, who, no, how, told(now))
+
+
+@lite
 def test_a_released_part_of_0_4_1_with_a_pin_lost_takes_one_answer(tmp_path):
     """Its symbol was picked by hand and lost a pin that KiCad hides; it is drawn for another package too. Built again as its hold says, it is
     asked about the footprint: the answer goes onto the symbol drawn anew, not under the one with the lost pin (which could not go out)."""
@@ -780,7 +916,7 @@ def test_only_a_footprint_shown_to_be_the_same_is_no_question(tmp_path):
         (tmp_path / "x.kicad_mod").write_text(pads, encoding="utf-8")
         st = {"symbol": {"source": sym, "own_land": drawn, "chosen": True}, "footprint": {"source": src, "kicad_mod": "x.kicad_mod", **more}}
         with mock.patch.object(K, "load_footprint", land):
-            return run.picked_sym_land(st, None)
+            return run.picked_sym_land(st, {}, None)
     so, sot, dfn = "Package_SO:", "Package_TO_SOT_SMD:", "Package_DFN_QFN:"
     for src, pads, drawn, sym in (("kicad:" + so + soic, text[soic], so + soic, "kicad:Lib:PART"),
                                   ("kicad:" + so + soic, text[soic], so + "SO-8_3.9x4.9mm_P1.27mm", "kicad:Lib:PART"),

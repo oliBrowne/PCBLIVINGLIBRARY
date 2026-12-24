@@ -1235,6 +1235,9 @@ a minor release may change command-line options and file formats.
   released before it stays. Every version up to 0.4.1 released the old drawing under the name of the refused symbol as soon as the
   description of the part changed. Picking the released symbol again ends the wait of another one. Resistors, capacitors and coils
   share one symbol file: there a waiting symbol is decided for all of them (`ecadlib part approve` or `part reject`).
+- When the BOM line of a released part has changed, a symbol you pick for it no longer lets out the footprint your assistant picked with it,
+  nor the other way round: the part waits until you approve the change or pick that half too. `ecadlib part approve` takes such a
+  change now and answers the questions that `ecadlib part show` lists with it; until now it refused every one that had a question open.
 
 ## [0.4.2] - 2026-12-21
 

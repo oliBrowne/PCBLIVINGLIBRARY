@@ -4141,7 +4141,7 @@ class Run:
         # maker land was confirmed to be that package's): a clash the standard land had still holds the part
         self.drawn_as(st, ln)
         line_clashes(st, item, ln, row, kind)                 # the line's own sources disagree: never the first read's
-        pair = self.picked_sym_land(st, kind)
+        pair = self.picked_sym_land(st, ln, kind)
         if pair and pair not in st["verify"]:
             st["verify"].append(pair)
         picked = settled or fp.get("chosen_by") == "assistant"        # (an assistant's is held for its land)
@@ -4175,18 +4175,20 @@ class Run:
                 st["found"].setdefault("description", (f"{what}, {size}", "the part number's series and the land built"))
         return st
 
-    def picked_sym_land(self, st, kind):
+    def picked_sym_land(self, st, ln, kind):
         """'footprint: ...' when somebody picked a symbol that its library draws for another land than the one built, else None. The land built
         can still be the one of the symbol that was replaced, and a package can number its pins in another order (review 2026-12-24: such a
         part went out with no question). No list of what is another package: it says what is the same (same_picked_land). Not asked of a
-        symbol whose library names no land, of the one the part's own number finds (asked as of any part), nor beside a footprint that a
-        person picked too."""
+        symbol whose library names no land, nor beside a footprint that a person picked too, nor of the symbol that the part's own number finds
+        where the list names the land built (finish_part asks that as of any part)."""
         from . import easyeda_check as EK
         from .resolve import load
         sym, fp = st.get("symbol") or {}, st.get("footprint") or {}
         ref, src = str(sym.get("source") or ""), str(fp.get("source") or "")
-        if not sym.get("chosen") or not ref.startswith(("kicad:", "local:")) or not fp.get("kicad_mod") or ref == hint_by(st).get("symbol") or \
-                fp.get("chosen") and fp.get("chosen_by") != "assistant":
+        cell = str(ln.get("footprint") or "").strip()
+        if not sym.get("chosen") or not ref.startswith(("kicad:", "local:")) or not fp.get("kicad_mod") or \
+                fp.get("chosen") and fp.get("chosen_by") != "assistant" or \
+                ref == hint_by(st).get("symbol") and cell and cell_names_land(cell, src.split(":")[-1], kind):
             return None
         pads, drawn = EK._pads((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), "a land that could not be looked up"
         try:
@@ -4213,7 +4215,7 @@ class Run:
             return
         if sym.get("pin_map") or sym["source"] != hint_symbol(st):
             st.pop("kicad_pair", None)                   # (0.4.1 left it: no longer KiCad's own symbol on the land that symbol names)
-        ask = self.picked_sym_land(st, kind) or replaced_guess(st) and self.package_asked(st, item, ln, row, kind)
+        ask = self.picked_sym_land(st, ln, kind) or replaced_guess(st) and self.package_asked(st, item, ln, row, kind)
         if ask and HL.PICK_ASKS.match(ask) and ask not in st["verify"]:
             st["verify"].append(ask)
 
@@ -11376,7 +11378,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             line_clashes(st, it, ln, row, kind, rerun=True)
             own = r.own_land_hold(st, it, ln, row, kind)
             _keep_holds(st, [*waits, *([own] if own else [])])
-            r.older_pick(st, it, ln, row, kind)
+            if (st.get("symbol") or {}).get("chosen") and not gate.build_held(it["name"]):     # (else the record is the one of a pick that
+                r.older_pick(st, it, ln, row, kind)                                             # waits or was refused: no question of this part)
             st.update(picks)
             if (st.get("land_check") or {}).get("owed"):  # finished but for the look: no key was set, or only its price was asked
                 r.looks_after.append((st, it, ln, row))

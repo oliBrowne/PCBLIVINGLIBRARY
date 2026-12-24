@@ -49,7 +49,9 @@ footprint you pick next, the one the part has or another, is the answer: the two
 the part has again, and the other one no longer waits. Resistors, capacitors and coils share one symbol file, so there a
 waiting symbol is decided for all of them, with `part approve` or `part reject`. While a pick waits, the released part
 stays as it is, also when a later run builds the part again. A pick you rejected or took back with `part revert` is not
-built again, and what you had picked and released before it stays; to have it after all, pick it again.
+built again, and what you had picked and released before it stays; to have it after all, pick it again. Your pick says yes
+only to the half you pick: beside a footprint or symbol that your assistant picked, the part waits until you approve the
+change or pick that half too.
 
 ## What counts as a change
 

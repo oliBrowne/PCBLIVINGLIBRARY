@@ -727,6 +727,9 @@ def _asks_land(gate, it, held, state):
     return rec if any(HL.PICK_ASKS.match(str(q)) or HL.PACKAGE_ASKS.search(str(q)) for q in asked) else None
 
 
+WAITS_FOR_YOU = "assistant, not approved"      # chosen_by of a half your assistant picked for a released part, while its change waits
+
+
 def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, user=None, approve=True):
     """Use candidate_id for one half of a plan item, write plan.json (and librarian_state.json when present), re-run
     release_check on that item. Returns {name, status, hold_reasons, warnings, file, source, notes, pins_vs_pads}.
@@ -852,11 +855,17 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
         notes.append(f"{kind} file is shared with {', '.join(shared)}: " +
                      (f"they now use this {kind} too" if kind == "symbol" else "the same pads"))
     halves = [k for k, _, _ in done]
+    unsaid = [] if not waiting else list(halves) if not approve else [k for k in KINDS if k not in halves and (st.get(k) or {}).get(
+        "chosen_by") == WAITS_FOR_YOU and not gate.same_half(waiting, head, k)]       # what of the change of a corrected line is your
+    for k in unsaid:                                # assistant's, and nobody has said yes to: a person's pick of the other half does not let it out
+        st[k]["chosen_by"] = "assistant"
     moved = head and gate._bom_edited(it, head)     # its BOM line was corrected: what the pick replaced is not the released
     if done:                                        # part's, so what was said of it goes whatever the gate decides
         _last_checks(it, st, was_built, halves, approve, src, base)
         for e in (it, st) if moved else ():
             RC.clear_doubts(e, it["source"], halves)
+        for e in (it, st) if unsaid else ():
+            e["verify"] = [*e["verify"], *(HL.assistant_pick(k, st[k]) for k in unsaid)]
     if state is not None:                      # the gate's own release check reads the record's holds from the file
         write_text_atomic(state_f, json.dumps(state, indent=2))
     gate.built, gate.halves = {part}, tuple(halves)
@@ -872,8 +881,8 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
             notes.append(f"change to released {r['part']} r{r['revision']} held for a second approval ({r['summary']}): "
                          f"ecadlib part approve {shell_word(plan)} --part {shell_word(r['part'])}")
     if any(r["part"] == part and r["action"] == "hold" for r in gated):
-        for k in halves if approve else ():    # (whose pick waits: _asks_land)
-            st[k]["chosen_by"] = "person"
+        for k in halves if not waiting or approve else ():               # (whose pick waits: _asks_land, `unsaid`)
+            st[k]["chosen_by"] = "person" if approve else WAITS_FOR_YOU
         if not moved:                          # the released part stays as it was, so what was said of the pick goes
             it["verify"] = before[1]
             st.update(verify=before[0]["verify"], rerun_clashes=before[0].get("rerun_clashes") or [])

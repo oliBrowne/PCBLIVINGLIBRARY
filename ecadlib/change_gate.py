@@ -877,7 +877,8 @@ class Guard:
                 name = t["item"]["name"]
                 looks = [m for m in ((got.get(name) or {}).get("release_check") or {}).get("failures") or []
                          if m.startswith("verify: ")]
-                if looks and (not self.picks or self._of_the_pick(t, looks)):
+                if looks and (not self.picks or self._of_the_pick(t, looks) or self._bom_edited(t["item"], t["head"])):    # (another line's part:
+                    # every question is the change's)
                     t["asked"] = {"looks": looks, "verify": list(t["item"].get("verify") or []), "rerun_clashes":
                                   list(RC.recorded_build(name, self.base).get("rerun_clashes") or [])}
             bad = self._holds(got)
