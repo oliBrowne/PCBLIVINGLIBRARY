@@ -287,6 +287,8 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
+- The exposed pad's net may be printed as its label in the middle of the pinout drawing ('PADDLE GROUND (ON BOTTOM OF
+  CHIP)', KSZ8081): only when nothing else but the part's name stands there.
 - A pinout drawing captioned with the part's own package confirms KiCad's symbol though the page also draws another
   package's outline, captioned as such (MAX485: DIP/SO beside uMAX), or prints the names in a block diagram (IR2104).
   An outline no caption names still objects.

@@ -86,3 +86,30 @@ def test_names_by_no_number_do_not_void_a_drawing_captioned_with_this_package():
     far = dual(names, x=300.0, caption="SOIC", numbered=False)                  # this package's outline, not numbered
     assert placed(dual(names, caption="PDIP") + far + block, names, title="SOIC")
     assert placed(page + dual(names[::-1], x=300.0, y=600.0, caption="SOIC", numbered=False), names, title="SOIC")
+
+
+def quad(names, middle, x=100.0, y=300.0, p=20.0):
+    n, out = len(names) // 4, []
+    side = p * (n + 1)
+    for i, nm in enumerate(names):
+        s, k = divmod(i, n)
+        px, py = ((x, y - p * (k + 1)), (x + p * (k + 1), y - side), (x + side, y - side + p * (k + 1)), (x + side - p * (k + 1), y))[s]
+        out += [word(str(i + 1), px, py), word(nm, px + (-25, 0, 25, 0)[s], py + (0, -14, 0, 14)[s])]
+    return out + [word(t, x + side / 2, y - side / 2 - 8 * j) for j, t in enumerate(middle)]
+
+
+QFN = [f"N{i}" for i in range(24)]
+QFN[21] = "GND"
+
+
+def labelled(middle, name="GND"):
+    return PD.pad_labelled(b"", [1], name, 24, "XY8081RNA", words_of=lambda d, p: quad(QFN, middle))
+
+
+def test_the_pads_name_in_the_middle_of_the_drawing_is_its_net():
+    assert labelled(["PADDLE", "GROUND", "(ON", "BOTTOM", "OF", "CHIP)"]) and labelled(["XY8081RNA", "Top", "View", "GND", "(Optional)"])
+    for wrong in (["PADDLE"], ["NOT", "GROUND"], ["GND", "VDD"], ["GND", "GND"], ["AGND"], ["SEE", "GND"], ["VDD"], ["GND", "N5"], []):
+        assert not labelled(wrong), wrong
+    assert not labelled(["PADDLE", "GROUND"], "AGND") and not labelled(["GND"], "VSS")
+    near = quad(QFN, []) + [word("GND", 115.0, 220.0)]                          # a lead's label printed inside
+    assert not PD.pad_labelled(b"", [1], "GND", 24, "XY8081RNA", words_of=lambda d, p: near)
