@@ -287,6 +287,9 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
+- An SMD can's name (CP_Elec_8x6.2) is its diameter and height, not a body's length and width: a read whose square
+  base fits that can is no longer refused for it (Panasonic EEE-FK1C221P). A can of another size, or with no height
+  read, is refused as before.
 - Values as people write them are read: "10 kOm", "1 Meg", "5.1 kR", "100 nanofarad", "0,1uF", "10'000", and a unit that stands
   in the column's heading. So are the BOM KiCad's PCB editor writes, the lists of EAGLE and KiBoM, Markdown tables, a table
   below a page of notes, and a second table on one sheet.

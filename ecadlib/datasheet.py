@@ -3571,6 +3571,22 @@ def _nom(d):
     return None if not v else v[1]
 
 
+CAN_NAME = re.compile(r"CP?_Elec_(?:[A-Za-z]\w*_)?(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)(?:mm)?(?=_|$)")
+
+
+def _can_fits(spec):
+    """Do the two numbers of the read's own name for an SMD can (CP_Elec_8x6.2) fit its drawing as KiCad means them, the can's
+    diameter and height? They are no body's length and width: the base it stands on is a square 0.3 to 1.0 mm wider than the
+    can (4 to 10 mm: under 0.6). The base is the smaller body side (a read may give the length over the terminals); the
+    height may be printed as its limit. Both sizes have to be there, and fit."""
+    m = CAN_NAME.match(str(spec.get("name") or ""))
+    sides, h = [_nom(spec.get("body_length")), _nom(spec.get("body_width"))], _nom(spec.get("height_max"))
+    if not m or not all(sides) or not h:
+        return False
+    D, H = float(m.group(1)), float(m.group(2))
+    return -0.05 <= min(sides) - D <= (1.1 if D >= 12 else 0.6) and max(sides) - min(sides) <= 0.2 * D and abs(h - H) <= 0.5
+
+
 def _pair_close(a, b):
     tol = lambda x: max(0.1, 0.03 * x)
     return all(abs(x - y) <= tol(max(x, y)) for x, y in zip(sorted(a), sorted(b)))
@@ -3929,7 +3945,7 @@ def self_check(spec, ext, review, package=None):
                "(the pitch of another package variant, or the wrong name?)" if shift > PITCH_SHIFT else ""),
             "ds.too_far" if shift > PITCH_SHIFT else None)
     body = tuple(x for x in (_nom(spec.get("body_width")), _nom(spec.get("body_length"))) if x)
-    if f["body"] and len(body) == 2 and not _pair_close(f["body"], body):
+    if f["body"] and len(body) == 2 and not _pair_close(f["body"], body) and not _can_fits(spec):
         far = any(abs(x - y) > max(0.5, 0.25 * max(x, y)) for x, y in zip(sorted(f["body"]), sorted(body)))
         add(f"name says body {f['body'][0]:g}x{f['body'][1]:g} mm, the drawing gives {body[0]:g}x{body[1]:g} mm"
             + (f": {TOO_FAR} (another row of the table, or a unit?)" if far else ""), "ds.too_far" if far else None)
