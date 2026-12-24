@@ -10,6 +10,7 @@ an answer means for the release:
 - a lead off its pad, another number of pads, a thermal pad only one of them has: held;
 - the maker prints its own copper, the pads are more than FAR from it (or by how much is not known), and the leads
   could not be shown to fit: held; nearer than that: released with a warning that names the difference;
+- a hole smaller than the least size the maker prints, and the drawing does not show that the lead goes in: held;
 - nothing to compare (no key, no PDF, a datasheet that draws neither): released as before, with a warning that says the
   pads were not compared. KiCad's footprints were right on 89 of the 92 compared by hand, and a missing drawing is no
   sign against one. A footprint that an earlier look found wrong for this part stays held then (earlier_no).
@@ -159,7 +160,9 @@ def judge(verdict, land, source="kicad:"):
     if s == "waiting":
         return HELD, f"footprint: {its} is not yet compared with the maker's drawing: {why}"
     off = v.get("off")
-    near = isinstance(off, (int, float)) and off <= FAR
+    near = isinstance(off, (int, float)) and off <= FAR and not v.get("short")
+    if s == "unproven" and v.get("land") == "differs" and near and not off:                  # nothing but a smaller hole
+        return NOTED, f"pads: {its} has another hole than the maker's printed land{page}: {why}"
     if s == "unproven" and v.get("land") == "differs" and near:
         return NOTED, (f"pads: {its} is up to {off:.2f} mm from the maker's printed land{page}, and its leads were "
                        f"not compared with the maker's drawing: {why}")
