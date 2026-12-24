@@ -2050,7 +2050,20 @@ def check_library(pdf_bytes, pins, part=None, package=(), barred=()):
     passes the same guards a datasheet read's does (_stands), and no further reader is asked. barred: the numbers of
     pins given without the bar the symbol has (maker_names): words that call those active low are no objection."""
     v = PT.check_pdf(pdf_bytes, pins, part=part, package=package, **({"barred": barred} if barred else {}))
-    return _stands(pdf_bytes, v, pins, part, package, barred) if pdf_bytes and v.get("status") == "agreed" else v
+    return _heard(pdf_bytes, _stands(pdf_bytes, v, pins, part, package, barred), pins, part) if pdf_bytes and v.get("status") == "agreed" else v
+
+
+def _heard(pdf_bytes, v, pins, part):
+    """The agreement `v` of one page while no other page's words speak against it (pin_drawing.denied: 'gate and source are
+    swapped', 'pin 1 is the source'), else the doubt in its place."""
+    from . import pin_drawing as PD
+    if v.get("status") != "agreed":
+        return v
+    try:
+        why = PD.denied(PT.page_texts(pdf_bytes), part, {str(n).strip(): str(nm or "").strip() for n, nm in pins or ()})
+    except Exception as e:                             # (words that could not be read confirm nothing)
+        why = f"its words could not be searched for another pinout ({type(e).__name__})"
+    return {"status": "unchecked", "page": v.get("page"), "doubt": True, "why": f"page {v.get('page')} agrees, but {why}"} if why else v
 
 
 def _see_through(picture):
@@ -2161,7 +2174,7 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     except Exception:                                  # (a page that cannot be looked at confirms nothing)
         page = _pages(v)[0]
     return {"status": "unchecked", "page": page, "why": f"page {page} is a scan, or its words are hidden: such text is what "
-            "OCR read from the picture, no separate proof of the pin names"} if page else v
+            "OCR read from the picture, no separate proof of the pin names"} if page else _heard(pdf_bytes, v, pins, part)
 
 
 def _pad_left_out(pdf_bytes, v, pins, pin_count, part, package):
@@ -2225,7 +2238,7 @@ def _captioned(pdf_bytes, v, pins, part, package):
                        words_of=lambda d, p: own.words, bars_of=PO.page_bars, pins=pins, packages=package, found=found) or not found:
         return None
     look = PD.Pages(pdf_bytes, part, package)
-    if PD.another_name(look, part, package, [own.page], found, names) or PD.said_otherwise(look.texts, part, mapping) or \
+    if PD.another_name(look, part, package, [own.page], found, names) or PD.denied(look.texts, part, mapping) or \
             low_unmarked(pdf_bytes, pins, texts):
         return None
     # (above: the device the caption stands for, for librarian's question whose drawing it is: pin_text.sister_doubt)

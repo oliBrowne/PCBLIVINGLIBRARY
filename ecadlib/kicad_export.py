@@ -738,7 +738,11 @@ def load_symbol(item, plan_dir, http, libs, name, notes, rules=None, warnings=No
         why.append("its pins have the maker's names")
     try:
         if src.startswith("kicad:") and not renamed:
-            chain, _ = K.load_symbol(src[6:], http, keep_quotes=True)
+            chain, _ = K.load_symbol(src[6:], http, keep_quotes=True, notes=(renamed := []))
+            differs = lambda ch: released_differs(item, plan_dir, house_rules(flatten(ch, name), item))
+            if renamed and differs(chain):             # a diode released before ecadlib put KiCad's names right keeps them
+                filed, _ = K.load_symbol(src[6:], http, keep_quotes=True, as_filed=True)
+                chain = chain if differs(filed) else filed
             got = released(house_rules(flatten(chain, name), item), f"KiCad {src[6:]} (reused" + (", flattened from " + " -> ".join(str(s[1]) for s in chain[1:]) if len(chain) > 1 else "") + ")")
             if got:
                 return got

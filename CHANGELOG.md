@@ -1191,6 +1191,18 @@ a minor release may change command-line options and file formats.
 - A four-pad crystal on other pads than 1 and 3 (ABS25: 1 and 4) is confirmed when a sentence of the sheet gives the pads
   that are not connected or grounded, the symbol has the same, and KiCad's own land, which the part is built on, numbers
   the maker's pads the same way round. "Not connected to each other" is no longer read as "not connected".
+- A part whose pins come from a table or the text of its datasheet is held when another page of the same PDF gives them
+  otherwise: a sentence that names the part and its pin, or an ending the sheet sells as the reversed pinout. For a
+  transistor any place counts that puts a pin number beside another terminal ("pin 1 is the source", "1 - Emitter,
+  2 - Base, 3 - Collector") or speaks of swapped pins. Until now only pins read off an outline drawing were compared
+  with the sheet's words. A list of all three pins is read however it is written ("1S 2G 3D", "1 2 3 S G D", circled
+  numbers, Chinese or Japanese names), beside a letter drawing too. The rows of the sheet's own table, the words of its
+  drawing and the list of lead orders a maker prints with a case ("STYLE 6: PIN 1. BASE") are no contradiction.
+- The pins of KiCad's BAV99 and of 125 more of its diodes (SMAJ5.0A and its series, SM6T, 1.5KE, general double diodes) get
+  the names KiCad draws them with. Its library calls the BAV99's anode "K" and its cathode "A", and an SMAJ5.0A's cathode
+  "A1". The drawing and the pin numbers were right, and so is a board wired in the schematic; a script or an assistant that
+  goes by the names turned the diode round. A diode already released keeps its names until you build it again
+  (`librarian BOM --refresh PART`), and that change waits for your approval.
 - A KiCad footprint whose hole is smaller than the least size the maker's drawing prints is held, unless the drawing shows that
   the lead goes in: a lead it calls square or round, at its thickest, a square one over its corners. Such a part is released with
   a warning that gives both holes. Until now a 1.0 mm hole passed for a printed 3.0 mm as "up to 0.00 mm from the maker's printed

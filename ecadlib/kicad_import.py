@@ -29,7 +29,7 @@ KiCad's libraries are CC-BY-SA 4.0 with a design-use exception: converted files 
 import argparse, copy, json, math, re, sys, time
 from pathlib import Path
 
-from . import altium_lib as AL, httpcache as H, sexpr
+from . import altium_lib as AL, diode_names, httpcache as H, sexpr
 from .httpcache import CachedHTTP
 
 # KiCad's library terms ask for attribution; only parts converted from those libraries carry them (not your own files,
@@ -116,9 +116,11 @@ def load_footprint(ref, http):
     return text, f"KiCad {ref}"
 
 
-def load_symbol(ref, http, keep_quotes=False):
+def load_symbol(ref, http, keep_quotes=False, notes=None, as_filed=False):
     """'Lib:Name', 'path/Lib.kicad_sym:Name' or 'path/Name.kicad_sym' -> [symbol, parent, ...] (extends chain), label.
-    keep_quotes: parse with sexpr's Q strings so the symbols can be written back (kicad_export)."""
+    keep_quotes: parse with sexpr's Q strings so the symbols can be written back (kicad_export). A diode of KiCad's library
+    whose pin names say the opposite of its drawing (BAV99) gets the names it is drawn with (diode_names); `notes` is told.
+    as_filed: KiCad's names as they are. A symbol from a file is somebody's own and always keeps its names."""
     parse = lambda text: sexpr.parse(text, keep_quotes)
     m = re.match(r"(.+\.kicad_sym)(?::(.+))?$", ref)
     if m:                                     # local file; parents from the same file or sibling files (symdir)
@@ -152,6 +154,10 @@ def load_symbol(ref, http, keep_quotes=False):
         chain.append(get(sexpr.first(chain[-1], "extends")[1]))
     for sym in chain:
         expand_stacked(sym)
+    changed = [] if m or as_filed else diode_names.name_as_drawn(chain[-1])
+    if changed and notes is not None:
+        notes.append(f"{ref}: pins named as KiCad draws them: " +
+                     ", ".join(f"{n} {new} (its file says {old})" for n, old, new in changed))
     return chain, label
 
 
@@ -1152,7 +1158,7 @@ def import_part(spec, out, http, step=False, write=True, gen_step=True, layers=N
         rep["pcblib"] = str(AL.write_pcblib(Path(out) / "PcbLib" / f"{AL.file_stem(fp['name'])}.PcbLib", [fp], layers)) if write else None
         rep["pads"] = len(fp["pads"])
         if spec.get("symbol"):
-            chain, _ = load_symbol(spec["symbol"], http)
+            chain, _ = load_symbol(spec["symbol"], http, notes=rep["notes"])
             extra = [("MPN", spec["mpn"])] if spec.get("mpn") else []
             sym = convert_symbol(chain, spec.get("symbol_as") or spec.get("mpn"), fp["name"], extra, spec.get("pin_map"), rep["notes"])
             rep["schlib"] = str(AL.write_schlib(Path(out) / "SchLib" / f"{AL.file_stem(sym['name'])}.SchLib", [sym])) if write else None

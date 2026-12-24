@@ -575,11 +575,13 @@ A source independent of the guess is, for each kind of guess:
   with no model (`ecadlib.pin_text`): every named pin on one line with its number, all in one column of one table. A
   table whose other columns number the same pins differently (SOIC and SOT-23 columns, or a variant with swapped
   supplies) is not an agreement, because the text does not say which column is this part's; nor is a table or drawing
-  headed only for a sister part (MCP6001R for an MCP6001). A scanned PDF never agrees. The package the read gives is
-  also compared with the BOM line's own words, the part search's listing, the maker's order code in the part number
-  (TI's `PW`) and the ordering table in the same PDF: another family, pin count or chip size than any of them holds
-  the part, whichever land was built. Two names of one outline (SOT-25 and SOT-23-5, SC-70 and SOT-323) are no
-  contradiction, and a name ecadlib does not know says nothing.
+  headed only for a sister part (MCP6001R for an MCP6001). A scanned PDF never agrees. Nor does a page that another
+  page of the same PDF contradicts: a sentence that names this part and gives its pin another name, or says its pins
+  are swapped or reversed. For a transistor any place counts that puts a pin number beside another terminal ("pin 1 is
+  the source"). The package the read gives is also compared with the BOM line's own words, the part search's listing,
+  the maker's order code in the part number (TI's `PW`) and the ordering table in the same PDF: another family, pin
+  count or chip size than any of them holds the part, whichever land was built. Two names of one outline (SOT-25 and
+  SOT-23-5, SC-70 and SOT-323) are no contradiction, and a name ecadlib does not know says nothing.
 * **A land from your own library**, or one you saved in the workspace, is compared with the BOM line and the part search
   too, as far as its name says what it is: `R0603`, `RESC1608X55N`, `SOT23-3`, `SOIC8`, `SMA`. A chip size, package,
   kind of part or pin count that contradicts it holds the part, and so does a listing of an array or a four-terminal part
