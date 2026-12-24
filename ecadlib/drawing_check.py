@@ -1076,11 +1076,15 @@ def shown(pads, drawings):
     lands, outlines = ([d for d in drawings.get(k) or () if d.get("for_part") == "yes"] for k in ("lands", "outlines"))
     if not lands and not outlines or any(d.get("generic") for d in (*lands, *outlines)):
         return False
-    # a lead may stand a little off its pad's middle and fit: the pitch itself has to be the printed one
-    steps = [f[0] for a in (0, 1) for f in _Forms(pads, a).forms("pitch")]
+    # a lead may stand a little off its pad's middle and fit: the pitch itself has to be the printed one, or the row's length over its gaps
+    rows = [(row[-1]["c"][a] - row[0]["c"][a], [y["c"][a] - x["c"][a] for x, y in zip(row, row[1:]) if y["c"][a] - x["c"][a] > SAME])
+            for a in (0, 1) for row in _Forms(pads, a)._rows_of_pads() if row[-1]["c"][a] - row[0]["c"][a] > SAME]
+    rows = [r for r in rows if r[1]]
     for d in map(in_mm, (*lands, *outlines)):
         for x in d.get("dims") or ():
-            if x.get("kind") in ("pitch", "lead_pitch") and not any(abs(f - (_near(x, 0)[0] or 0)) <= PITCH_SAME for f in steps):
+            v = _near(x, 0)[0] or 0
+            if x.get("kind") in ("pitch", "lead_pitch") and not any(abs(step - v) <= PITCH_SAME for _, steps in rows for step in steps) or \
+                    x.get("kind") in ("row_length", "lead_row_length") and not any(abs(long - v) / round(long / min(steps)) <= PITCH_SAME for long, steps in rows):
                 return False
     for d in map(in_mm, lands):
         same = _makers_sizes(pads, d)

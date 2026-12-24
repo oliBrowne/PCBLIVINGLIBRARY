@@ -64,6 +64,11 @@ def test_what_shows_a_land():
             ([_land(1, "unclear")], [], False), ([], [_leads(1, "unclear")], False), ([_land(1, "no")], [_leads(1, "no")], False),
             ([_land(1, generic=True)], [], False)):
         assert DC.shown(_pads(), {"status": "read", "lands": lands, "outlines": outlines}) is shown, (lands, outlines)
+    # no pitch, but the length of the row, which says it as well (stress test of #528)
+    for lengths, shown in (((2.0,), True), ((1.98,), True), ((1.9,), False), ((2.0, 1.9), False)):
+        one = _leads(1, but=("lead_pitch",))
+        one["dims"] += [dim("lead_row_length", V, x) for x in lengths]
+        assert DC.shown(_pads(), {"status": "read", "lands": [], "outlines": [one]}) is shown, lengths
     assert not DC.shown(_pads(.95), {"status": "read", "lands": [], "outlines": [_leads(1)]})
 
 

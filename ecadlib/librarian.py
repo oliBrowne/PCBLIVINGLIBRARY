@@ -4236,7 +4236,7 @@ class Run:
                 v = SY.settled(v, job.get("data"), mpn, pads) if read else v       # (by the text of the read's own PDF)
                 looked, v = v, DC.verdict(pads, v, named=not read, bare=DC.pegs(text), **({"ends": True} if read and st.get("pads_ends") else {}),
                                                 **({"sided": True} if read and st.get("pads_sided") else {}))
-                shown = DC.shown(pads, looked)
+                shown = bool(owes) and DC.shown(pads, looked)
                 if v.get("pegs") and DC.pegs_drawn(text, looked):
                     v["pegs_drawn"] = True
                 if owed:
