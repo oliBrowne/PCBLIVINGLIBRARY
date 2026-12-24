@@ -43,10 +43,10 @@ def test_fill_prices_the_datasheet_reads_and_sends_nothing():
         assert not api.of("/v1/messages"), "a paid call before the person said yes"
         q = r["ai"]
         assert q and {"DSPART1", "DSPART2"} <= set(q["names"]) and q["parts"] == len(q["names"]), q
-        assert q["model"] == "claude-opus-5-5" and q["price_known"] and q["key_set"] and not q["exact"], q   # T117: rough, sends nothing
+        assert q["model"] == "claude-sonnet-5-6" and q["price_known"] and q["key_set"] and not q["exact"], q   # T117: rough, sends nothing
         assert not api.of("/count_tokens"), "the quote uploaded the datasheet before the person said yes"
         assert 0 < q["usd"] <= q["usd_max"] and q["approve_usd"] >= q["usd_max"], q
-        assert "claude-opus-5-5" in q["text"] and "about $" in q["text"] and "at most $" in q["text"], q["text"]
+        assert "claude-sonnet-5-6" in q["text"] and "about $" in q["text"] and "at most $" in q["text"], q["text"]
         assert KEY not in json.dumps(r)
         held = next(x for x in r["review"] if x["part"] == "DSPART1")
         assert held["status"] == "held", held
@@ -129,7 +129,7 @@ def test_altium_and_kicad_dialogs_offer_the_ai_step_with_its_cost():
         cfg = {"workspace": ws.root, "library": ws.root / "altium_library", "name": "ecadlib", "offline": False}
         res = AM.run_action(cfg, "fill", {"project": str(ws._bom_path(bom))})
         assert not api.of("/v1/messages"), "fill must not call the model"
-        assert res["offer_ai"] == "1" and res["ai_model"] == "claude-opus-5-5" and res["ai_approve"], res
+        assert res["offer_ai"] == "1" and res["ai_model"] == "claude-sonnet-5-6" and res["ai_approve"], res
         assert res["ai_button"].startswith("Read with AI (about $") and "at most $" in res["ai_text"], res
         assert res["ai_over"] == "1" and "more than your" in res["ai_confirm"], res        # default limit $1.00
         with tempfile.TemporaryDirectory() as d:                   # what result.ini carries for the dialog
@@ -193,20 +193,20 @@ def test_house_style_guide_is_priced_before_the_model_writes_it():
         lib = Path(__file__).resolve().parent.parent / "examples" / "kicad_lib"
         r = ws.learn_house_style([str(lib)], ["Name resistors RES_<size>_<value>"], ai=True, ask_first=True)
         q = r["ai"]
-        assert q["step"] == "style" and q["model"] == "claude-opus-5-5" and 0 < q["usd"] <= q["usd_max"], q
+        assert q["step"] == "style" and q["model"] == "claude-sonnet-5-6" and 0 < q["usd"] <= q["usd_max"], q
         assert "style guide" in q["text"] and not api.of("/v1/messages")
         try:
             ws.style_guide()
             raise AssertionError("no approval")
         except ValueError as e:
             assert "approve the cost first" in str(e)
-        msg = {"model": "claude-opus-5-5", "stop_reason": "end_turn", "usage": {"input_tokens": 3000, "output_tokens": 500},
+        msg = {"model": "claude-sonnet-5-6", "stop_reason": "end_turn", "usage": {"input_tokens": 3000, "output_tokens": 500},
                "content": [{"type": "text", "text": json.dumps({"guide": ["Name resistors RES_<size>_<value>"], "settings": [],
                                                                  "pin_style": "", "description_templates": [], "conflicts": []})}]}
         with mock.patch.object(HS, "_sender", lambda inf: (lambda body: msg)):
             g = ws.style_guide(approved_usd=q["approve_usd"], over_limit_ok=True)
         c = g["ai_cost"]
-        assert c["actual_usd"] == round(3000 * 4 / 1e6 + 500 * 20 / 1e6, 6) and c["estimate_usd"] == q["usd"], c
+        assert c["actual_usd"] == round(3000 * 2 / 1e6 + 500 * 10 / 1e6, 6) and c["estimate_usd"] == q["usd"], c
 
 
 if __name__ == "__main__":
