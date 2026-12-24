@@ -1005,20 +1005,18 @@ def _convert_symbol(chain, name=None, footprint=None, extra=(), pin_map=None, no
         units.setdefault((u, style), []).extend(sub[2:])
     n = max([u for u, _ in units if u > 0] or [1])
     nm = max([st for _, st in units if st > 0] or [1])
-    prims, parts, modes, pins_at = [], [], [], {}
-    for (u, st), items in units.items():
-        for it in items:
-            if isinstance(it, list) and it[0] == "pin" and not _hidden(it):
-                at = sexpr.first(it, "at"); pins_at.setdefault((u, st, at[1], at[2]), True)
+    prims, parts, modes = [], [], []
+    drawn_in = lambda u, st: [(part, mode) for part in (range(1, n + 1) if u == 0 else [u]) for mode in (range(nm) if st == 0 else [st - 1])]
+    shown = {(*where, *_spot(it)) for (u, st), items in units.items() for it in items        # of one Altium part and view, whichever
+             if isinstance(it, list) and it[0] == "pin" and not _hidden(it) for where in drawn_in(u, st)}   # sub-symbols hold them
     for u, st in sorted(units):
         for it in units[(u, st)]:
             if not isinstance(it, list):
                 continue
-            for part in (range(1, n + 1) if u == 0 else [u]):
-                for mode in (range(nm) if st == 0 else [st - 1]):
-                    pr = _sym_prim(it, hide_names, hide_nums, pins_at, (u, st), pin_map or {}, notes)
-                    if pr:
-                        prims.append(pr); parts.append(part); modes.append(mode)
+            for part, mode in drawn_in(u, st):
+                pr = _sym_prim(it, hide_names, hide_nums, shown, (part, mode), pin_map or {}, notes)
+                if pr:
+                    prims.append(pr); parts.append(part); modes.append(mode)
     if n > 1:
         notes.append(f"{n} units written as {n} Altium parts")
     if nm > 1:
@@ -1062,7 +1060,14 @@ def _prim_xs(pr):
     return [pr[1]], [pr[2]]
 
 
-def _sym_prim(it, hide_names, hide_nums, pins_at, unit, pin_map, notes):
+def _spot(pin):
+    """Where a KiCad pin ends: pins that end on one spot are joined."""
+    at = sexpr.first(pin, "at")
+    return round(float(at[1]), 3), round(float(at[2]), 3)
+
+
+def _sym_prim(it, hide_names, hide_nums, shown, where, pin_map, notes):
+    """One item of a KiCad symbol as an altium_lib prim. shown: (part, view, x, y) of every pin that is not hidden; where: this one's part and view."""
     k = it[0]
     fill = (sexpr.first(sexpr.first(it, "fill") or [], "type") or [None, "none"])[1]
     fill = {"background": "body", "outline": "line", "color": "body"}.get(fill)
@@ -1110,7 +1115,7 @@ def _sym_prim(it, hide_names, hide_nums, pins_at, unit, pin_map, notes):
             p["shape"] = shape
             if shape == "edge_clock_high":
                 _note(notes, f"pin {num}: falling-edge clock written as clock + active-low input")
-        if hidden and (*unit, at[1], at[2]) in pins_at:      # stacked on a visible pin: keep visible (Altium joins pins at one point)
+        if hidden and (*where, *_spot(it)) in shown:         # stacked on a visible pin: keep visible (Altium joins pins at one point)
             p.update(show_name=False, show_num=False)
         elif hidden:
             p["hidden"] = True
