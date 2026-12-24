@@ -56,3 +56,17 @@ def test_a_line_over_a_pin_number_is_no_bar():
     pins = [{"num": "1", "name": "1"}, {"num": "2", "name": "2"}, {"num": "3", "name": "RST"}, {"num": "4", "name": "1/2"}]
     out, done = PO.mark(pins, counts, {"1": True})
     assert [p["name"] for p in out] == ["1", "2", "~{RST}", "1/2"] and done == ["RST"], (out, done)
+
+
+def test_a_bar_font_over_one_function_of_a_name():
+    """DS3231 prints INT/SQW with only INT in its overbar font: the pin kept no bar, and an active-low output went out
+    plain. One plain print in a figure among many barred ones takes nothing back; an even split does."""
+    pdf = _pdf(False).replace(b"/Resources << /Font << /F1 5 0 R >> >>", b"/Resources << /Font << /F1 5 0 R /F2 << /Type /Font "
+                              b"/Subtype /Type1 /BaseFont /ArialRegularOverbar >> >> >>")
+    pdf = pdf.replace(b"BT /F1 12 Tf 100 700 Td (SHDN) Tj ET", b"BT /F2 12 Tf 100 700 Td (INT) Tj /F1 12 Tf (/SQW) Tj ET")
+    counts = PO.overlined(pdf)
+    assert counts.get(f"INT/SQW{PO.SEG}0") == [1, 0] and counts.get(f"INT/SQW{PO.SEG}1") == [0, 1], counts
+    pin = [{"num": "3", "name": "INT/SQW"}]
+    assert PO.mark(pin, counts)[0][0]["name"] == "~{INT}/SQW"
+    for n, name in (([22, 1], "~{INT}/SQW"), ([3, 1], "INT/SQW"), ([5, 5], "INT/SQW")):
+        assert PO.mark(pin, {f"INT/SQW{PO.SEG}0": n, f"INT/SQW{PO.SEG}1": [0, 9]})[0][0]["name"] == name, n
