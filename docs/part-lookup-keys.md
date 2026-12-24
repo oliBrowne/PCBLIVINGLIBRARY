@@ -13,7 +13,8 @@ package (a Footprint cell, or a size in the description), ecadlib does not take 
 itself: real BOMs name the wrong one often enough (a SOD-123 diode listed as SOD-323, a 1206 fuse on an 0603 land). Such
 a part is released without a key only when the part number itself carries the size or package code (`RC0603FR-0710KL`,
 `TPS54331DR`), KiCad's library has the part with its own footprint (not for a diode such as SS34 on an SMA, SMB or SMC
-land: makers sell those numbers in all three), or a row of the part's own datasheet plainly lists that part number with
+land: makers sell those numbers in all three; nor for a chip whose KiCad symbol describes another package in its own words
+than the footprint it names), or a row of the part's own datasheet plainly lists that part number with
 the package built, size and lead count included. Otherwise it is held with "only this BOM says which package ... has".
 That goes for a land drawn from the datasheet too: a datasheet of several packages does not say by itself which one your
 part number is. With a DigiKey or Mouser key the part is released when the listing names the same package; when the

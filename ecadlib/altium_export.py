@@ -14,7 +14,7 @@ import pandas as pd
 
 from .altium_lib import file_stem, lib_name, not_cp1252, storable
 from .bom_triage import placeholder_mpn, ref_keys
-from .kicad_index import CHIP_CODES, norm_mpn, package_of, parse_value, two_readings
+from .kicad_index import CHIP_CODES, norm_mpn, package_of, parse_value, r_in_front, two_readings
 
 PLAIN_VALUE = re.compile(r"(\d+(?:[.,]\d+)?\s*[pnuµμmkKMGR]?|\d+[pnuµμmkKMGR]\d+)\s*(?:F|H|Ω|R|ohms?)?", re.I)   # '4k7',
                                                                   # '100nF': only a value (not '100nF 50V')
@@ -578,8 +578,9 @@ def to_rows(lines, triage=None, rules=None, prior=None):
                 description_value(t.get("src_description") if t is not None else "", cat)   # the part search text
         if cat in GENERIC_SYMBOL and not mpn and PLAIN_VALUE.fullmatch(value.strip()):
             pv = parse_value(value)                   # 1uF / 1u / 1µF, 100nF / 0.1uF, 4k7 / 4.7k: one part, named
-            if pv is not None and not two_readings(value):   # with the first spelling the BOM uses ('4,700pF' reads
-                                                             # two ways: its own part)
+            if pv is not None and not two_readings(value) and not (cat == "Resistors" and r_in_front(value)):   # with the
+                                                             # first spelling the BOM uses ('4,700pF' and a resistor's
+                                                             # 'R100' read two ways: their own part)
                 value = same_value.setdefault((cat, pkg, fp_ref, f"{pv:.6g}"), value)
         name_mpn = re.sub(r"\s+", "_", mpn.strip())   # a space in an MPN is a separator ('FC-135 32.768KA-AG0'
         if custom:                                    # -> FC-135_32.768KA-AG0, as kicad_export.kname), not dropped

@@ -176,6 +176,25 @@ a minor release may change command-line options and file formats.
   stops it, a part number that says the same resistance settles it, `220R`, `49.9` and `22` on other lines count as much
   as `10k` does, and an odd value (`400`) no longer makes the whole list one of chip codes; `472` still does. Where
   `220` stays open, the reason now says so: 220 ohm, or 22 ohm by the code printed on the part; write 220R or 22R.
+- **A resistor written `R100` waits when its line has no part number.** On a part the R is the decimal point (0.1 ohm), but lists write 100 ohm so
+  too. It went out as 0.1 ohm, and in the two real lists that also say which part it is, `R22`, `R100` and `R150` mean 22, 100 and 150 ohm. The hold
+  names both values: write `100R` or `0.1R`. It is seen behind a size or a tolerance too (`1% R100`). `R010` and `0R1` read one way and go out as
+  before, and beside a part number the number decides. **0.4.1 released such parts:** the next run of the list, or `ecadlib release-check`, holds the
+  ones in your library.
+- `ATMEGA328P` beside the part number ATMEGA8-16AU is held, and so is an ATMEGA32U4 described as `ATMEGA8 microcontroller`: a chip's
+  name with one digit was not compared with the part number.
+- **A chip waits when KiCad contradicts itself about its package.** 103 of KiCad's 18,186 symbols that name a footprint describe another package in
+  their own words, and either of the two can be the wrong one: Si8663BD-B-IS names the narrow SOIC-16 and says SOIC-16W (it is wide), BAT54S names
+  SOT-23 and says SOT-323 (it is SOT-23). Such a part goes out only when the list, the part search, the part number or the maker's datasheet says
+  which of the two it is and names no other. A word that fits both settles nothing (`TQFP-100` is 12 and 14 mm wide), nor does KiCad's own footprint
+  name in the list, which comes from the same symbol. **0.4.1 released these 31 on a wrong footprint, with a part search key and without one:**
+  MSP430G2111IN14, G2121IN14, G2131IN14, G2211IN14, G2221IN14 and G2231IN14 (a DIP on a TSSOP), MSP430F1122IPW, F1132IPW, F1122IDW and F1132IDW (20
+  leads on 28 pads), MSP430F1101AIDGV, F1111AIDGV, F1121AIDGV, F2101IDGV, F2111IDGV, F2121IDGV and F2131IDGV (0.4 mm pitch on 0.65 mm),
+  PIC18F96J60-I/PF, PIC18F96J65-I/PF, PIC18F97J60-I/PF, LT1307CMS8, LT1307BCMS8, Si8663BD-B-IS, Si8663BD-AS, TMC2224-LA, PC3H4, PC3H4A, and 1N5711UR,
+  1N5712UR, 1N6857UR and 1N6858UR (DO-213AA on the larger MELF). A part you already released stays as it is; run the list with `--refresh PART` to
+  have it asked about.
+- **A footprint cell that counts other leads, or gives another body width, no longer confirms a footprint:** `SOIC-14L`, `14-lead SOIC` or `SOIC-16
+  7.5mm` beside the 3.9 mm SOIC-8 or SOIC-16. Only the bare count (`SOIC-14`) was read, so a letter or a word behind it let the part out.
 - **A line of the parts list is checked against its part number, field by field.** Value, chip size, voltage, tolerance and
   dielectric are read from the maker's own order code and from the part search, and a part that is worse than its line (a
   6.3 V capacitor for "50V") or is another part is held with both sides named. So is a line whose words say the opposite of
