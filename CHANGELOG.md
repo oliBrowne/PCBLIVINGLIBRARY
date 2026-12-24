@@ -1208,6 +1208,14 @@ a minor release may change command-line options and file formats.
   a warning that gives both holes. Until now a 1.0 mm hole passed for a printed 3.0 mm as "up to 0.00 mm from the maker's printed
   land", because it was compared with itself. A hole inside the maker's printed tolerance is no longer called another size (JST
   PH: KiCad's 0.75 mm for 0.7 to 0.8 mm).
+- In 35 of KiCad's symbols some ground and supply pins got lost on the way to Altium (TPD4E02B04DQA, TPS3430WDRC, CH334U, OPA858xDSG,
+  the memory MT41K256M16TW). KiCad draws such pins on one spot, shows one and hides the others; every version up to 0.4.1 wrote the
+  hidden ones without a net, so their pads stay open and nothing says so. They are joined to the shown pin now, as in KiCad.
+  **An update does not repair a part you already have, it holds it and names the pins.** Build it again with
+  `ecadlib librarian BOM --refresh PART`, then approve the change with `ecadlib part approve`. On a board that already uses such a
+  part, check that the pins named have their net.
+- The release check holds every part whose Altium symbol hides a pin and joins it to no net, also a symbol of your own. Pins called
+  NC or NIC, pins without a name and those KiCad marks as not connected may stay hidden.
 
 ## [0.4.2] - 2026-12-21
 

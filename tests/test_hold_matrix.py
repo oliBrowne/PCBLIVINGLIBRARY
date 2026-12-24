@@ -198,9 +198,9 @@ def renumber(new):
 
 
 def pins(*numbers):
-    """The symbol drawn again with these pins, (number, name)."""
+    """The symbol drawn again with these pins, (number, name); a third word, "hidden": Altium does not show it."""
     return lambda item, out: AL.write_schlib(out / item["symbol"]["file"], [AL.ic_symbol(item["symbol"]["ref"], [
-        {"num": n, "name": name, "type": "io", "side": "left"} for n, name in numbers], footprint=item["footprint"]["ref"])])
+        {"num": n, "name": name, "type": "io", "side": "left", "hidden": bool(how)} for n, name, *how in numbers], footprint=item["footprint"]["ref"])])
 
 
 def pad2(x="0.825", w="0.8", h="0.95", **kw):
@@ -389,6 +389,7 @@ row("pins.no_pads", UNPAIRED, "a footprint with no pads", edit=land((r"\n  \(pad
 row("pins.pin_without_pad", RES, "a third pin", edit=pins(("1", "1"), ("2", "2"), ("3", "3")))
 row("pins.pad_without_pin", RES, "pad 2 has no pin", edit=pins(("1", "1")))
 row("pins.shared_number", RES, "two signals on pin 2", edit=pins(("1", "A"), ("2", "WP"), ("2", "SDA")))
+row("pins.hidden_pin", RES, "pin 2 is hidden and joined to no net", edit=pins(("1", "1"), ("2", "2", "hidden")))
 row("pins.unnumbered_pad", RES, "copper with no number, on no net",
     edit=land(more='  (pad "" smd rect (at 0 0) (size 0.2 0.2) (layers "F.Cu" "F.Mask"))'))
 

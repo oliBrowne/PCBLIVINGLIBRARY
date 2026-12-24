@@ -163,6 +163,12 @@ CODES = {
                            "on one pad.",
                            "Check the pin table: give each signal its own pin number, then fill the library again.",
                            [r"^pins: pin number (?P<n>\S+) is used by (?P<k>\d+) different signals: (?P<names>.+)"]),
+    "pins.hidden_pin": ("The Altium symbol hides pins and joins them to no net: {pins}. Nothing on the schematic shows them, so their pads "
+                        "would stay unconnected.",
+                        "Build the part again (ecadlib librarian BOM --refresh PART), then approve the change (ecadlib part approve): versions "
+                        "up to 0.4.1 made some symbols from KiCad's library this way. In a symbol of your own, show the pin in Altium or give it "
+                        "its net.",
+                        [r"^pins: hidden in the Altium symbol and joined to no net: (?P<pins>.+)"]),
     "pins.unnumbered_pad": ("The footprint built by ecadlib has {n} copper pad(s) with no number, so they are on no net "
                             "(a thermal pad the datasheet prints as '-' would not reach GND).",
                             "Give the pad the number of the pin it belongs to (the pin table names the thermal pad's net), or mark it role "

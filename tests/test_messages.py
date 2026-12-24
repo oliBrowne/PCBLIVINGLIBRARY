@@ -35,6 +35,7 @@ EXAMPLES = {
     "pins.pad_without_pin": "pins: pads without a symbol pin: 9",
     "pins.linked_footprint": "pins: the symbol links footprint SOT-23_ALT, not the part's SOT-23",
     "pins.shared_number": "pins: pin number 7 is used by 2 different signals: WP, SDA",
+    "pins.hidden_pin": "pins: hidden in the Altium symbol and joined to no net: VDDQ (A8, C1), G (8)",
     "pins.unnumbered_pad": "pins: 1 unnumbered copper pad(s) on no net (a thermal / exposed pad needs its pin's number; a mounting pad role mount in the pad table)",
     "padtable.no_pin1": "files: datasheet pad table: no pad numbered 1 (or A1) - pads named G, R1, S1, T1",
     "padtable.overlap": "files: datasheet pad table: pads 27 (pads[30]) and 28 (pads[34]) overlap: check their x/y (list same-net pads in same_net)",
