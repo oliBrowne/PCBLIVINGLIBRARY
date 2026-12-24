@@ -1035,7 +1035,7 @@ def _one_part(pads, lands, outlines):
     return got["status"] == "agrees" or got["status"] == "unproven" and got["why"] == ["the leads' width"]
 
 
-def verdict(pads, drawings, named=False, bare=0, ends=False):
+def verdict(pads, drawings, named=False, bare=0, ends=False, sided=False):
     """What the maker's drawings (drawing_read.read) say of these pads -> {"status", "why", "page", "land", "leads"}:
 
     maker     the pads are the maker's own printed copper
@@ -1054,7 +1054,9 @@ def verdict(pads, drawings, named=False, bare=0, ends=False):
     named: the footprint was taken by its name, not built from a read of this datasheet (_from_lands).
     "unread": the pages of plain lands with this many pads that print letters only, when no number of any land was read.
     bare: how many locating holes it has beside its pads (`pegs`); "pegs" gives it back: where they are was not compared.
-    ends: it matters from which end the pads are counted (crosscheck.ends_open): "numbers" is said of two pads too, and "ends" gives it back."""
+    ends: it matters from which end the pads are counted (crosscheck.ends_open): "numbers" is said of two pads too, and "ends" gives it back.
+    sided: two pads under a housing on one side of them (crosscheck.one_sided): only a land that prints both numbers the other way round is
+    said, as "differs"."""
     if drawings.get("status") != "read":
         return {"status": "waiting" if drawings.get("status") == "waiting" else "none",
                 "why": [str(drawings.get("why") or "no drawing")], "page": None, "land": None, "leads": None, "off": None}
@@ -1066,7 +1068,7 @@ def verdict(pads, drawings, named=False, bare=0, ends=False):
     unread = [] if any(d.get("dims") for d in copies) or leads and leads["status"] == "differs" else \
         [d.get("page") for d in copies if d.get("pad_shape") == "plain" and d.get("page") and d.get("pads_drawn") in _pads_counted(pads)]
     out = {"land": land and land["status"], "leads": leads and leads["status"], **({"unread": unread} if unread else {}), "off": (land or {}).get("off"), "pads": len(pads), "pegs": bare,
-           "numbers": numbers(pads, drawings, ends) if ends or len(pads) > 2 else None, **({"ends": True} if ends else {})}
+           "numbers": numbers(pads, drawings, ends) if ends or len(pads) > 2 else "differs" if sided and numbers(pads, drawings, True) == "differs" else None, **({"ends": True} if ends else {})}
     if out["land"] == "agrees":
         said = [check_leads(pads, in_mm(d))["status"] for d in _whole([d for d in outlines if d.get("for_part") == "yes"])]
         return dict(out, status="maker", why=[], page=lp, turned=bool(land.get("turned")) and _uneven(pads),

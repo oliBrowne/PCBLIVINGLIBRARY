@@ -484,16 +484,23 @@ def mirror_matters(pads):
 PLACE_WORD = re.compile(r"^\s*(?:circuit|contact|terminal|term|position|pos|pole|way|lead|pad)s?\b|^\s*(?:circuit|contact|terminal|position|pole)(?=\d)", re.I)
 
 
-def ends_open(res):
+def one_sided(res):
+    """Does the housing of a two-pad read stand on one side of its pads, whatever the pins are called ("1" and "2" of a keyed battery header)?
+    A land that prints both numbers the other way round is then another part (drawing_check.verdict's sided)."""
+    return ends_open(res, named=False)
+
+
+def ends_open(res, named=True):
     """Does it matter which end of its row a read's pins are counted from, though the pads alone do not show it? The pins have names
     of their own (or the read calls the part polarized), and the housing is not where the land's mirror image has it (a right-angle header, a lamp
     with bent leads: the two pads turned by half a turn stand under a housing on the other side). Two reads that count from
-    the wrong end agree, so pad numbers wait for a drawing that prints them. No outline at all: not known to be alike."""
+    the wrong end agree, so pad numbers wait for a drawing that prints them. No outline at all: not known to be alike.
+    named=False: the housing alone (one_sided)."""
     from . import footprint_adv as FA
     spec = res.get("spec") or {}
     names = [(p.get("num"), p.get("name")) for p in (res.get("symbol") or {}).get("pins") or ()]
     own = {str(x or "").strip().upper() for n, x in _end_unnamed(names) if not numbered(n, PLACE_WORD.sub("", str(x or "")))}
-    if not pads_read(spec) or not (len(own) > 1 or spec.get("polarized") is True):
+    if not pads_read(spec) or named and not (len(own) > 1 or spec.get("polarized") is True):
         return False
     try:
         pads, body = FA.table_layout(spec)[:2]

@@ -904,7 +904,7 @@ _LOW_WORD = re.compile(r"/|~\{|.*(?:#|\u0305)$")          # a word that carries 
 
 def _either(lines, name, num):
     """Does a row of pin `num` print `name` both ways, with an active-low bar or mark and without: 'EN or EN' with the
-    second one barred (STM6601), or 'EN (EN)'? Two versions of the device then share the row, and it does not say which
+    second one barred (STM6601), or 'EN (EN)'? A name printed twice so is two levels, also where no bar is seen (it may be a picture). Two versions of the device then share the row, and it does not say which
     this part is. The name again in the pin's description ('RESET Reset input') is no second version."""
     letters = lambda w: re.sub(r"[\W_]", "", w)
     for line in lines or ():
@@ -914,8 +914,7 @@ def _either(lines, name, num):
                 continue
             rest = [x[1] for x in line[i + 1:i + 3]]
             j = i + 2 if len(rest) == 2 and rest[0].lower() in ("or", "/") else i + 1 if rest and re.match(r"\(.*\)$", rest[0]) else None
-            if j and letters(line[j][1]) == letters(w) and \
-                    bool(b or _LOW_WORD.match(w)) != bool(line[j][2] or _LOW_WORD.match(line[j][1].strip("()"))):
+            if j and letters(line[j][1]) == letters(w):
                 return True
     return False
 

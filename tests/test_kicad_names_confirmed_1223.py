@@ -301,7 +301,8 @@ def test_active_low_said_of_something_else_proves_no_bar():
         assert says(t), t
     assert says("Input", "EN is an active-low input. More.") and not says("Input", "Active low enable.")
     for t in ("In the XY2004A, EN is active low.", "EN is not active low.", "EN (active low on XY2004A)", "EN internally drives an active-low latch.",
-              "The FLAG output is active low", "EN can be configured as active low.", "EN is active low in mode B."):
+              "The FLAG output is active low", "EN can be configured as active low.", "EN is active low in mode B.",
+              "XY2004A version. Active low", "XY2004A only; active low", "XY2004A version. EN is active low."):
         assert not says(t) and not says("Input", t), t
 
 

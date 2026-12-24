@@ -85,3 +85,17 @@ def test_a_pair_of_pads_measured_from_the_middle():
     assert _sot(pads=sc70) == KL.HELD
     assert _sot(outline=dict(LEADS, dims=[*LEADS["dims"], dim("lead_pitch", V, .65)])) == KL.HELD   # the outline's own pitch goes first
     assert KL.judge_read(DC.verdict(SOT23, seen([drawn(3, *VISHAY)], [LEADS])), False)[0] == KL.HELD       # pads built from a read: no
+
+
+def test_a_two_pin_header_under_a_one_sided_housing_numbered_against_its_land():
+    """Pins called only "1" and "2": nothing says that the end matters, but the maker's land prints both numbers the other way round (review
+    of PR 520). One number, or a housing that is alike both ways round, says nothing."""
+    from ecadlib import crosscheck as CC
+    from tests.test_second_read_agrees_1223 import angled
+    for names in (("1", "2"), ("CIRCUIT1", "CIRCUIT2"), ("", "")):
+        assert CC.one_sided(angled(names)) and not CC.one_sided(angled(names, y=(-3, 3)))
+    mirrored = [dict(p, num={"1": "2", "2": "1"}[p["num"]]) for p in BLOCK]
+    both, one = [dict(ROW, bottom=b) for b in (["1", "2"], ["1", ""])]
+    judge = lambda pads, pins, **k: KL.judge_read(DC.verdict(pads, seen([drawn(2, *SERIES, pins=pins)]), **k), True)[0]
+    assert judge(mirrored, both, sided=True) == KL.HELD
+    assert judge(BLOCK, both, sided=True) == judge(mirrored, both) == judge(mirrored, one, sided=True) == KL.FITS

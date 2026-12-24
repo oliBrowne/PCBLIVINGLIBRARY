@@ -130,6 +130,9 @@ _PLAIN = frozenset("""a an the is are as this pin pins signal input output input
     write protect ready busy request schmitt trigger internal pullup pull up""".split())
 
 
+_DEVICE = re.compile(r"(?<![A-Za-z0-9])(?=[A-Z0-9]*\d{3})[A-Z]{1,6}\d[A-Z0-9]{2,}(?![a-z])")       # a part number of any device
+
+
 def _low_in_words(num, name, say, texts, theirs):
     """Does the sheet itself call this pin active low: in its own table row, or in a sentence that names it and no other pin? Only a
     sentence wholly made of the pin's name and _PLAIN words counts: 'in the XY2004A', 'not', 'clears the active low flag', 'can be
@@ -143,10 +146,15 @@ def _low_in_words(num, name, say, texts, theirs):
         found = {PT.norm_name(w) for w in words}
         return bool(PS._SAID_LOW.search(part)) and (named or mine <= found) and not {PT.norm_name(w) for w in words if w.isupper() and len(w) > 1} & others \
             and all(w.lower() in _PLAIN or PT.norm_name(w) in mine for w in words)
-    if any(says(part, True) for part in re.split(r"(?<=[.;])\s+", str(say or ""))):
+    if any(says(part, True) for part in re.split(r"(?<=[.;])\s+", str(say or ""))) and not _DEVICE.search(str(say)):
         return True
-    return any(says(part, False) for text in (texts.values() if isinstance(texts, dict) else texts or ())
-               for part in re.split(r"(?<=[.;])\s+|\n\s*\n", str(text or "")))
+    for text in (texts.values() if isinstance(texts, dict) else texts or ()):
+        before = ""                                   # ("XY2004A version. EN is active low.": said of the device named just before)
+        for part in re.split(r"(?<=[.;])\s+|\n\s*\n", str(text or "")):
+            if says(part, False) and not _DEVICE.search(before[-200:]):
+                return True
+            before += " " + part
+    return False
 
 
 def _both(data, names, part, package):

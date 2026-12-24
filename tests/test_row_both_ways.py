@@ -26,11 +26,11 @@ def test_a_row_with_the_name_both_barred_and_plain_settles_neither():
             v = verdict(row, [(n, name if n == "4" else s) for n, s in PINS])
             assert v["status"] == "unchecked" and v["doubt"] and "one row both with" in v["why"], (other, name, v)
     assert verdict([(50, "4", 0), (90, "EN", 0), (105, "or", 0), (120, "/EN", 0)])["status"] == "unchecked"
+    assert verdict([(50, "4", 0), (90, "EN", 0), (105, "or", 0), (120, "EN", 0)])["status"] == "unchecked"        # the bar may be a picture
 
 
 def test_a_plain_row_or_the_word_further_on_is_as_before():
     assert verdict([(50, "4", 0), (90, "EN", 0), (150, "Enable", 0)])["status"] == "agreed"
-    assert verdict([(50, "4", 0), (90, "EN", 0), (105, "or", 0), (120, "EN", 0)])["status"] == "agreed"
     # another signal's bar in the description, or the name again far into it, says nothing of this pin's name
     assert verdict([(50, "4", 0), (90, "EN", 0), (150, "gates", 0), (170, "RST", 1)])["status"] == "agreed"
     # Q and its complement are two pins of the part, not two versions of one

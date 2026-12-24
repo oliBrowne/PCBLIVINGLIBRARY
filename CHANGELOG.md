@@ -1077,6 +1077,8 @@ a minor release may change command-line options and file formats.
   middle.
 - Second reads that give a two-row no-lead body's sides by their letters no longer disagree when its pins fit only one way. A pin
   row that prints a name both with and without a bar proves neither.
+- A two-pin part whose housing stands on one side is held when the maker's land prints both pad numbers the other way round, also
+  when its pins are only called 1 and 2.
 - Sheets that also sell a reversed-polarity version, and lands drawn from the solder side, prove no pad order. A fixed-voltage
   regulator never takes the adjustable version's pin drawing.
 
