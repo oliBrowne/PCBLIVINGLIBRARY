@@ -1093,6 +1093,10 @@ a minor release may change command-line options and file formats.
   letters' places in the PDF's text give the package's usual one and `Top View`, never `Bottom View`, is printed by that
   drawing (DMG3415U, DMP2035U, DMG2305UX). Letters that are only part of a picture still hold the part, whatever two reads
   say. A sheet's own document number is no longer taken for another part's number.
+- The numbers-only symbol of a tactile switch with one contact between two pads (434121025816), or of a piezo transducer
+  the sheet calls externally driven (CMT-1603-SMT-TR), needs no pin names to be confirmed: which pad is 1 changes nothing.
+  The kind comes from the part search's whole description, never from the read; any name, polarity, lamp, joined pad or
+  third pad, in the read or in the sheet's text, holds the part as before.
 
 ## [0.4.2] - 2026-12-21
 

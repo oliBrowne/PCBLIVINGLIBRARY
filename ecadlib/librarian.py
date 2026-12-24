@@ -6802,6 +6802,7 @@ class Run:
         drawn, missing, whose = {}, [], []            # missing: which half nothing confirmed, for the hold line
         self.land_drawn(st, res, job, got, drawn)     # pads no second source compared, against the maker's drawing
         plain = two_contacts(res, res.get("cross_check"), self.pad_numbers(st)) or \
+            either_way_round(res, job, self.pad_numbers(st)) or \
             (self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE or
              CC.none_named((res.get("cross_check") or {}).get("checks")) else None)
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
@@ -7056,6 +7057,51 @@ TWO_PAD_SYMBOLS = ("Fuse", "Polyfuse")           # stdparts.SYMBOLS: two passive
 NO_PIN_LIST = re.compile(r"pin count: drawing says 2, pin table has 0$|symbol: pins missing \['1', '2'\] \(expected 1\.\.2\)$|"
                          r"pin_count missing: pin numbers not checked$|"
                          r"symbol: footprint pads with no pin \['1', '2'\] \(check the pad numbers against the pin table\)$")
+
+
+def bare_two(res):
+    """Does the read list exactly the pins 1 and 2, each passive and named by nothing but its own number? That is the
+    reader's way to write 'two pads, no names'; a name of any other kind is a pin list."""
+    pins = (res.get("symbol") or {}).get("pins") or ()
+    return sorted(str(q.get("num")) for q in pins) == ["1", "2"] and all(
+        str(q.get("name") or "").strip() in ("", "~", str(q["num"])) and str(q.get("type") or "passive") == "passive" for q in pins)
+
+
+# a part search's whole description of a switch with one normally open or closed contact ('SWITCH TACTILE SPST-NO 0.05A
+# 12V'), and of a piezo sounder ('BUZZER PIEZO 3V 16X16MM SMD'): nothing else may stand in it
+ONE_SWITCH = re.compile(r"SWITCH TACT(?:ILE)? SPST-N[OC](?: [\d.]+M?A)?(?: [\d.]+V)?")
+PIEZO_SOUNDER = re.compile(r"BUZZER PIEZO(?: [\d.]+V)?(?: [\d.X]+MM)?(?: SMD| SMT| T/H)?")
+
+
+# words of a sheet that give one end of a part another meaning than the other's: a lamp in a switch, a marked piezo element
+ENDS_SAID = re.compile(r"\b(?:polarit\w*|polari[sz]ed|(?:positive|negative) (?:terminal|electrode|pole|side|pin|pad|lead)|anode|cathode|leds?|illuminated)\b|\([+\u2212-]\)")
+
+
+def either_way_round(res, job, pads):
+    """The two-pin, numbers-only symbol of a part whose two terminals may be swapped -> the reason, or None. The pads are
+    exactly 1 and 2, the read lists 1 and 2 with no names, joins nothing and marks no polarity anywhere (polarity_marks),
+    the sheet's own text says nothing of a polarity or a lamp (ENDS_SAID; no text: no answer), and the part search, never
+    the read, describes one of two kinds of part, whole:
+      a tactile switch with one contact (ONE_SWITCH; KiCad's SW_Push is used on such a land for the same reason);
+      a piezo sounder (PIEZO_SOUNDER) that the PDF calls a transducer, externally driven, and nothing 'driven' otherwise:
+      a bare piezo disc takes an alternating voltage. One with its own drive circuit has a + and a -.
+    Which pad is 1 changes nothing on the board, so no read, and no two reads, can have it the wrong way round."""
+    ext = (res.get("sidecar") or {}).get("extraction")
+    said = " ".join(str((job or {}).get("search_description") or "").upper().split())
+    if not isinstance(ext, dict) or not bare_two(res) or {str(p) for p in pads or ()} != {"1", "2"} or not (job or {}).get("data") or \
+            D.not_two_terminals(res.get("spec"), dict(ext, pins=[])) or D.polarity_marks(res.get("spec"), ext):
+        return None
+    if not ONE_SWITCH.fullmatch(said) and not PIEZO_SOUNDER.fullmatch(said):
+        return None
+    from . import pin_text as PT
+    text = " ".join(" ".join(str(t or "") for t in PT.page_texts(job["data"]).values()).lower().split())
+    if not text or ENDS_SAID.search(text):
+        return None
+    if ONE_SWITCH.fullmatch(said):
+        return f"one contact between pads 1 and 2, either way round (the part search: '{said.lower()}')"
+    if set(re.findall(r"\b(\w+)[ -]driv(?:en|e|ing)\b", text)) == {"externally"} and "transducer" in text:
+        return "a piezo transducer driven from outside has no polarity: pads 1 and 2 either way round"
+    return None
 
 
 def two_pad_symbol(job, res, text):
