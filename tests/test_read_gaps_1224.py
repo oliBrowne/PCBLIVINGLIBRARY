@@ -135,3 +135,43 @@ def test_a_code_that_does_not_settle_it_changes_nothing():
               titled("D0008A", "DGK0008A", fp="yes"), titled("D0008A", "DGN0008A"), titled("D0008A", "DGK0010A")):
         assert S.by_code(d, ("DGK", 8)) == d
     assert S.by_code(titled("DGK0008A"), None) == titled("DGK0008A")
+
+
+# ------------------------------------------------------------------ a terminal block's product data (1729128)
+TERMINAL = ["1729128 MKDSN 1,5/ 2-5,08\nNumber of positions 2\nNumber of rows 1\nSolder pins per potential 1\nPitch 5.08 mm\n",
+            "Hole diameter 1.3 mm\nPin layout Linear pinning\n"]
+PLAN = {"status": "read", "outlines": [], "lands": [{"for_part": "yes", "generic": True, "pads_drawn": None, "pad_shape": "unclear", "unit": "mm",
+                                                     "dims": [dim("pitch", H, 5.08), dim("hole", "both", 1.3)]}]}
+
+
+def row(n=2, pitch=5.08, hole=1.3):
+    return [pad(i * pitch, 0, 2.3, 2.3, hole=hole) for i in range(n)]
+
+
+def test_the_product_data_counts_the_holes_of_a_broken_row():
+    said = S.hole_row(TERMINAL, "1729128")
+    assert said == {"positions": 2, "pitch": 5.08, "hole": 1.3}
+    german = ["1729128\nPolzahl 2\nAnzahl der Reihen 1\nAnzahl L\u00f6tpins pro Potenzial 1\nRasterma\u00df 5,08 mm\n"
+              "Bohrlochdurchmesser 1,3 mm\nPinlayout Lineares Pinning"]
+    assert S.hole_row(german, "1729128") == said
+    got = S.by_row(PLAN, said, row())["lands"][0]
+    assert got["pads_drawn"] == 2 and not got["generic"]
+
+
+def test_product_data_that_is_not_whole_or_another_parts_says_nothing():
+    assert S.hole_row(TERMINAL, "1729131") is None and S.hole_row(TERMINAL, "172912") is None
+    for old, new in (("rows 1", "rows 2"), ("potential 1", "potential 2"), ("Number of rows 1\n", ""), ("Hole diameter 1.3 mm\n", ""),
+                     ("Linear", "Staggered"), ("positions 2", "positions 2\nNumber of positions 3")):
+        assert S.hole_row([t.replace(old, new) for t in TERMINAL], "1729128") is None, old
+
+
+def test_pads_or_a_plan_that_are_not_that_row_stay_as_they_were():
+    said = S.hole_row(TERMINAL, "1729128")
+    bent = [row()[0], pad(5.08, 1.0, 2.3, 2.3, hole=1.3)]
+    for pads in (row(3), row(pitch=5.0), row(hole=1.1), bent):
+        assert S.by_row(PLAN, said, pads) == PLAN
+    for change in ({"for_part": "unclear"}, {"pads_drawn": 3}, {"unit": "in"},
+                   {"dims": [dim("pitch", H, 5.0), dim("hole", "both", 1.3)]},
+                   {"dims": PLAN["lands"][0]["dims"] + [dim("centres", V, 5.0)]}):
+        plan = dict(PLAN, lands=[dict(PLAN["lands"][0], **change)])
+        assert S.by_row(plan, said, row()) == plan

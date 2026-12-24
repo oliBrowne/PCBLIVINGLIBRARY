@@ -3867,7 +3867,7 @@ class Run:
             if "lands" in v:
                 from . import sheet_says as SY
                 owed, pads = v.get("owed"), DC.pads_of(text)
-                v = SY.settled(v, (job or {}).get("data"), mpn)               # (a read's own PDF only)
+                v = SY.settled(v, job.get("data"), mpn, pads) if read else v       # (by the text of the read's own PDF)
                 looked, v = v, DC.verdict(pads, v, named=not read, bare=DC.pegs(text), **({"ends": True} if read and st.get("pads_ends") else {}),
                                                 **({"sided": True} if read and st.get("pads_sided") else {}))
                 if v.get("pegs") and DC.pegs_drawn(text, looked):

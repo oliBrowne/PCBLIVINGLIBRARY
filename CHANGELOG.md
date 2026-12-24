@@ -299,6 +299,9 @@ a minor release may change command-line options and file formats.
 - Which of a TI datasheet's package drawings is the part's is read from its orderable parts' table ("VSSOP (DGK) | 8"
   and the drawing titled DGK0008A) when the look at the drawings could not tell (LM75AIMM/NOPB). A drawing without
   such a title, two codes for one part, or another number of pads leave it as it was.
+- A Phoenix Contact terminal block whose hole plan is drawn with a broken row has its holes counted by the sheet's own
+  product data (positions, one row, one pin a potential, pitch and hole), when the plan prints the same pitch and hole
+  (1729128).
 - Values as people write them are read: "10 kOm", "1 Meg", "5.1 kR", "100 nanofarad", "0,1uF", "10'000", and a unit that stands
   in the column's heading. So are the BOM KiCad's PCB editor writes, the lists of EAGLE and KiBoM, Markdown tables, a table
   below a page of notes, and a second table on one sheet.
