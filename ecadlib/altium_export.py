@@ -89,9 +89,10 @@ def description_value(desc, cat):
 _SPELLED = [(re.compile(rf"(?i)(?<=\d)\s*-?\s*(?:{word})(?![a-z])"), unit) for word, unit in (
     (r"kilo[\s-]*ohms?", "kohm"), (r"meg(?:a?[\s-]*ohms?)?", "Mohm"), (r"micro[\s-]*farads?|mfd", "uF"), (r"nano[\s-]*farads?", "nF"),
     (r"pico[\s-]*farads?|mmfd", "pF"), (r"micro[\s-]*henr(?:y|ys|ies)", "uH"), (r"nano[\s-]*henr(?:y|ys|ies)", "nH"))]
-# 'CAP CER 104 50V', 'MLCC 0603 X7R 104': a capacitor's three digit code right behind its words, not '105 C' or '-55 to 125'
-_CAP_CODE = re.compile(r"(?i)(?<![\w-])((?:(?:CAP(?:ACITORS?)?|CER(?:AMIC)?|MLCC|SM[DT]|CHIP|\d{4}|[XYZ]\d[A-Z]|C0G|NP0|\d+V)[\s,]+)+)(\d{2}[1-7])"
-                       r"(?=\s*(?:$|[,;/)]|\d|[XYZ]\d|C0G|NP0|SM[DT]|[JKM]\b))")
+# 'CAP CER 104 50V', 'MLCC 0603 X7R 104': a capacitor's three digit code right behind its words, not '105 C' or '-55 to 125', or at the start with its
+# tolerance ('104K 50V')
+_CAP_CODE = re.compile(r"(?i)(?<![\w-])((?:(?:CAP(?:ACITORS?)?|CER(?:AMIC)?|MLCC|SM[DT]|CHIP|\d{4}|[XYZ]\d[A-Z]|C0G|NP0|\d+V)[\s,]+)+|^\s*(?=\d{3}[JKM](?!\w)))(\d{2}[1-7])"
+                       r"(?:[JKM](?!\w)|(?=\s*(?:$|[,;/)]|\d|[XYZ]\d|C0G|NP0|SM[DT]|[JKM]\b)))")
 _ODD_OHMS = re.compile(r"(?i)\d+(?:\.\d+)?(?:m?r|e)|\d+r\d+")         # '22r', '0.1r', '20mR', '22E', '4r7'
 # 'same part as R18/R19', 'CH2 shunt (as R2)', 'dropper (with R75 470R)', 'across C12 10uF': other parts of the board and their
 # value, not 0.18 ohm ('SHUNT R10 1%' is one)

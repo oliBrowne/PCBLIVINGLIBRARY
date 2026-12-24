@@ -92,6 +92,13 @@ def witness(cc, contacts=False):
     return out
 
 
+def _titled(title, row):
+    """Does the look's title of a land carry the label of this row of the land table, letter for letter ("size E(\u00f88x6.2L)": row
+    'E (\u00f88x6.2L)')? A bare letter says too little: another table of the page has a row E as well."""
+    title, row = (re.sub(r"\s+", "", str(x)).casefold() for x in (title, row))
+    return bool(re.search(r"\d", row)) and re.search(rf"(?<!\d){re.escape(row)}(?!\d)", title) is not None
+
+
 def judge_read(verdict, listed=False, seen=None):
     """drawing_check.verdict's answer for pads built from a read -> (HELD | FITS, what to say). listed: the read gave its pads one
     by one with their numbers (crosscheck.pads_read), so nothing else says which number belongs where: the drawing has to, or
@@ -129,6 +136,9 @@ def judge_read(verdict, listed=False, seen=None):
     if s == "unproven" and row and v.get("pads") == 2 and row.get("page") in (v.get("unread") or ()):
         return FITS, (f"the pads built from the read are row {row['row']} of the maker's land table (datasheet page {row['page']}), which "
                       "the ordering line with this part number names; a separate look saw that land drawn with letters only")
+    if s == "unproven" and row and v.get("pads") == 2 and [row.get("page"), True] in [[p, _titled(t, row["row"])] for p, t in v.get("rows") or ()]:
+        return FITS, (f"the pads built from the read are row {row['row']} of the maker's land table (datasheet page {row['page']}), which "
+                      "the ordering line with this part number names; a separate look copied the same sizes from that row")
     return HELD, f"footprint: the pads built from the read could not be shown to be the maker's: {why or 'no drawing'}"
 
 

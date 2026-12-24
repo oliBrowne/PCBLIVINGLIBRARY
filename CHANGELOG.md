@@ -139,14 +139,37 @@ a minor release may change command-line options and file formats.
   or amperes than its number has (`60V 2A` beside a B240A, which is a 40 V one). A part whose first line gives no footprint is
   compared with the one a later line names. A KiCad netlist (`.net`) is read with the Description typed on the schematic, not the
   symbol library's.
+- **A line that says it is another part than its number is held, whatever cell says so.** A stress test changed one cell
+  of right lines, and 177 of 488 still came out ready. Held now: `Zener` or `LED` in the description of a 1N4148W and
+  `op amp` beside a timer (`ecadlib/part_kinds.py`: which words name which kind of part); an LM339's schematic symbol
+  beside the number of an LM393, or a capacitor's on a resistor; `use BSS84`, `P-channel`, `5V version` or `TSSOP` under
+  any other column; a comparator on `R7`; a description that is nothing but another part's number. What a part works
+  with (`LED driver`, `for ESP32`, `LED ESP32`), the block of the board it is in (`Category: Sensors`), a second choice
+  (`or BSS138`), a symbol with the same pins and a name KiCad does not know hold nothing. An LM393 on `R7` used to be
+  filed as `RES-SOIC8-LM393DR`. Also held: `N-MOSFET 60V` beside a 30 V transistor, `3A Buck` beside a 1 A converter; a
+  chip whose datasheet reading and whose part search print different body sizes (3x3 mm and `16-QFN (4x4)`); and, with
+  no part search, a maker's name beside a number that only another maker has (TI and STM32F103C8T6, Molex and
+  B2B-PH-K-S). The same goes for the parts lists hold most of: `22k` or `varistor` beside a 10k resistor's number
+  (`thermistor NTC` drew a thermistor), `green` beside a red LED, `5 A` beside a 3 A fuse, `16 MHz` beside a 12 MHz
+  crystal, `USB`, `XH` or `5.08mm` beside a JST PH connector, a polarized symbol beside a ceramic's number, a resistor
+  on `U3`. The words are read in eight languages (`ecadlib/part_words.py`). A numbered resistor described as
+  `feedback divider top` gets its symbol now. And a description that belongs to another part: `IC REG LDO 5V SOT-89-3`
+  on a capacitor's line or `RES 10K 1% 0603` on a connector's, or nothing but `100nF 50V` on a resistor's
+  (`LDO output cap` and `Hall sensor` hold nothing), `14 pin` or `through hole` beside a footprint of 8 surface pads,
+  `5V output` beside a 3.3 V regulator, all of them also as a column of their own (`Number of Pins: 14`), and a shop's
+  order code with another part's name in it.
+- A symbol an assistant picks for a released part no longer replaces the released one when the line says another kind of part
+  (an LED's on `RES 10K`): it waits as a change that says so, and approving it answers that.
+- `Désignation` beside a column of values is read as the description, and a German `Bauteil` column of `R1, R2` as the designators.
 - A resistor, capacitor or coil without a part number is filed with the ratings its list gives in columns of their own: `4u7` beside
   Dielectric X7R, Tolerance 10% and Voltage 16V was `CAP 4.7uF 0603`, and nobody could tell from the library which one to buy. Two
   lines of one part that say two ratings are held, and so is one line that does (16V in the description, 25V under Voltage, or `16V
   ceramic 25V` in one cell). A released one whose rating changes waits for approval, also when the list gave none for a run in between.
-- An update no longer holds a released part because ecadlib now reads more of its line (an LCSC number beside an unchanged part number,
-  `1nF` for `1n`), because of a word for the circuit in a resistor's or a capacitor's description (`USB-C configuration resistor`,
-  `feedback divider top`; `LDO` alone still holds it, and so does `divider module`), or because a maker has two names (Royal Ohm / Uni-Royal). A part that kept its name when its value was typed another way keeps it on every
-  later run.
+- An update no longer holds a released part because ecadlib now reads more of its line (an LCSC number beside an unchanged
+  part number, `1nF` for `1n`), because of a word for the circuit in a resistor's or a capacitor's description
+  (`USB-C configuration resistor`, `feedback divider top`; `LDO` alone still holds it, and so does `divider module`), or
+  because a maker has two names (Royal Ohm / Uni-Royal). A part that kept its name when its value was typed another way keeps
+  it on every later run.
 - Two lines that went out wrong are held: a 1N4001 (50 V) beside `1000V 1A`, and a coil's part number beside `ferrite bead`, which was
   drawn as a bead.
 - More resistors whose Value is a plain number are read as ohms. A price or stock column (`Unit Price (USD)`) no longer
@@ -297,6 +320,21 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
+- An SMD can's name (CP_Elec_8x6.2) is its diameter and height, not a body's length and width: a read whose square
+  base fits that can is no longer refused for it (Panasonic EEE-FK1C221P). A can of another size, or with no height
+  read, is refused as before.
+- A two-pad part whose maker prints pads wider than its terminals (Bourns SRP7030: 3.5 mm pads for 2.1 mm terminals)
+  is no longer held for that width when its one land and its one package drawing stand on the same page, the pads are
+  that land's and are at most twice as wide as the terminal.
+- A capacitor whose land table's own row gave the pads is also released when the separate look at the drawing copied the
+  whole table and could not say which row is this part's (Panasonic EEE-FK1C221P): the land it copied under that row's
+  label has to be these very pads.
+- Which of a TI datasheet's package drawings is the part's is read from its orderable parts' table ("VSSOP (DGK) | 8"
+  and the drawing titled DGK0008A) when the look at the drawings could not tell (LM75AIMM/NOPB). A drawing without
+  such a title, two codes for one part, or another number of pads leave it as it was.
+- A Phoenix Contact terminal block whose hole plan is drawn with a broken row has its holes counted by the sheet's own
+  product data (positions, one row, one pin a potential, pitch and hole), when the plan prints the same pitch and hole
+  (1729128).
 - A symbol file taken from KiCad by a near name carries the part's own description where the parts list or the part search
   gives one, not KiCad's text about the sister part (MAX485ESA+ said "±15kV ESD protection", which is the MAX485E's).
 - Of several pinout pages, those whose figures are captioned for other devices alone ('Figure 2. MAX488/MAX490 Pin
@@ -1113,6 +1151,10 @@ a minor release may change command-line options and file formats.
 - Parts whose reads were right are now built: round cut-outs in two-pad lands, holes printed at each pad, 3 and 5 mm LEDs,
   plain diodes with a named case, USB Micro-B shell pad 6, lettered audio jack pads. A body side with a tolerance grows once,
   not twice.
+- Two pads that a datasheet read gives with their round cut-out (Würth WE-TPC coils) now agree with a second read, which can
+  only give the rectangles round them, when the datasheet's own drawing shows that cut and prints its radius.
+- A body outline that a read draws a quarter turned on its own pads is held, where its leads' span or pads on four sides show
+  it. Two reads that take the body's sizes by letter (D, E) agreed on it before.
 - A bar over one function of a pin's name (DS3231's INT/SQW) is read when the datasheet prints it with a font of its own.
 - KiCad's active-low bars always stay; a symbol that differs from the datasheet only by such a bar is confirmed
   only when the sheet's own words call that pin active low.
@@ -1124,6 +1166,11 @@ a minor release may change command-line options and file formats.
   when its pins are only called 1 and 2.
 - Sheets that also sell a reversed-polarity version, and lands drawn from the solder side, prove no pad order. A fixed-voltage
   regulator never takes the adjustable version's pin drawing.
+- One row of three or more pads, numbered from end to end, where the maker's land prints no numbers at them: a second read that
+  gives every pad the same place and size no longer ends in a hold when the separate look at the drawing copies the numbers
+  from another view and they are the read's own (CSTNE8M00G550000R0).
+- The check against the leads' drawing took a foot printed only as a least length ("0.75 MIN") for its real length and called the
+  maker's own land wrong (LM317DCYR). The foot now counts as that long up to the edge of the body.
 - A transistor drawn with G, S and D (or B, E and C) on a SOT-23 outline and no pin numbers takes that order when the
   letters' places in the PDF's text give the package's usual one and `Top View`, never `Bottom View`, is printed by that
   drawing (DMG3415U, DMP2035U, DMG2305UX). Letters that are only part of a picture still hold the part, whatever two reads

@@ -27,7 +27,7 @@ def _run(d, bom, monkeypatch=None, said=None):
 
 
 def _choke(des, mpn, desc="Common mode choke 90 ohm"):
-    return f"{des},1,90R,{SO8},Murata,{mpn},,{desc},\n"
+    return f"{des},1,90R,{SO8},{'Murata' if mpn.startswith('DLW') else 'Würth Elektronik'},{mpn},,{desc},\n"
 
 
 def _as_before(monkeypatch):

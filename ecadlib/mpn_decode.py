@@ -12,6 +12,8 @@ import re
 import sys
 import unicodedata
 
+from .part_words import english
+
 IMP = r"(01005|0201|0402|0603|0805|1206|1210|1812|2010|2512)"
 METRIC_SIZE = {"0402": "01005", "0603": "0201", "1005": "0402", "1608": "0603", "2012": "0805", "3216": "1206",
                "3225": "1210", "4532": "1812", "5025": "2010", "5750": "2220", "6432": "2512"}
@@ -281,13 +283,14 @@ _ASKING = frozenset("must should has have to be min minimum at least rated ratin
                     "volts volt voltage dc ac working wv vmin vmax watts watt power dielectric".split())
 
 
-def _only_a_rating(cell, kind):
+def _only_a_rating(cell, kind, note=False):
     """The cell holds a capacitor's voltage or dielectric, or a resistor's power, and nothing that says it is about something
-    else than the part ('50V', 'X7R 10%', 'must be 50V'; not '3.3V rail'): a rating whatever its title (audit 2026-12-22, P2)."""
+    else than the part ('50V', 'X7R 10%', 'must be 50V'; not '3.3V rail'): a rating whatever its title (audit 2026-12-22, P2). A tolerance is
+    one only in a note: '10%' may be a discount."""
     from . import stdparts as SP
     says = ratings_in(cell, "", kind)
     toks = [x.strip(".,<>=\u2265!") for x in SP._SPLIT.split(SP._GLUE_UNIT.sub("", str(cell)))]
-    return bool(says.get("watts") if kind == "R" else says["volts"] or says["diel"]) and all(
+    return bool((says.get("watts") if kind == "R" else says["volts"] or says["diel"]) or note and says["tol"]) and all(
         not x or SP._UNDERSTOOD.fullmatch(x) or x.lower() in _ASKING or re.fullmatch(r"(?i)\d+(?:[.,]\d+)?WV(?:DC)?", x) for x in toks)
 
 
@@ -344,7 +347,7 @@ def _rating_cells(line, kind, supply=True):
         if _ALTERNATE_HEADER.search(head) or not (rated and supply) and (_CIRCUIT_HEADER.search(head) or _ELSEWHERE_HEADER.search(head)):
             continue
         cells += [(f"the column {h!r}", h, c) for c in v.split(" | ") if rated or _SPEC_HEADER.search(head)
-                  or (_NOTE_HEADER.search(head) or not admin_header(h)) and _only_a_rating(c, kind)]
+                  or (_NOTE_HEADER.search(head) or not admin_header(h)) and _only_a_rating(c, kind, bool(_NOTE_HEADER.search(head)))]
     return cells
 
 
@@ -495,6 +498,7 @@ def two_parts(value, mpn):
 
 
 def _apart(value, mpn):                                       # (two_parts of two texts known to be part numbers)
+    value, mpn = (re.sub(r"^NCV(?=\d)", "NCP", str(s).strip()) for s in (value, mpn))         # (onsemi's NCV is its NCP for cars)
     flat = lambda s: re.sub(r"[^A-Z0-9]", "", str(s).upper())
     a, b = _PACKAGE_TAIL.sub("", str(value).strip()), re.sub(r"^\d{2,3}-(?=.{6})", "", str(mpn).strip())     # Mouser's 603-...
     bare = lambda s: flat(re.sub(r"\([^()]*\)", "", str(s)))                      # XT30PB(2+2)-M / XT30(2+2)PB-M.G.B
@@ -850,8 +854,8 @@ _LIKE = re.compile(r"(?i)replac|instead|compat|equiv|alternat|similar|sibling|su
 # the voltage a regulator's or Zener's number says in clear (AMS1117-3.3, AP2112K-3.3TRG1, BZT52C3V3-7-F), and those a Value names
 # ('LDO 3.3V 1A', '1117-5.0', 'ZENER5V1')
 _SAYS_VOLTS = re.compile(r"-(\d{1,2}\.\d)(?!\d)|(?<!\d)(\d{1,2}V\d)(?!\d)")
-_NO_OUTPUT = re.compile(r"(?i)[\d.]+ ?V? ?(?:to|-|\u2013|~|\.\.+) ?[\d.]+ ?V(?:DC)?\b|[\d.]+ ?V(?:DC)? (?:drop|in|max|min|ref)\w*|"      # a range, an input, a
-                        r"\b(?:drop\w*|v?in(?:put)?|max\w*|min\w*|v?ref\w*)(?: voltage| of|:| =)* ?[\d.]+ ?V")                      # dropout, a reference
+_NO_OUTPUT = re.compile(r"(?i)[\d.]+ ?V? ?(?:to|-|\u2013|~|\.\.+) ?[\d.]+ ?V(?:DC)?\b|[\d.]+ ?V(?:DC)? (?:(?:[a-z]+ ){1,3}(?=in(?:put)?\b))?(?:drop|in|max|min|ref)\w*|"      # a range, an input, a
+                        r"\b(?:(?<!low )(?<!low-)drop\w*|v?in(?:put)?|max\w*|min\w*|v?ref\w*)(?: voltage| of|:| =)* ?[\d.]+ ?V")                      # dropout, a reference
 _VOLTS_NAMED = re.compile(r"(?i)(?<![\d.])(\d{1,2}(?:\.\d+)?)\s?V(?:DC)?(?![a-z\d])|(?<![\d.])(\d{1,2})V(\d)(?!\d)|(?<=[a-z\d])-(\d{1,2}\.\d)(?![\d.])")
 
 
@@ -910,8 +914,59 @@ def _fixed_volts(number):
         return dict(enumerate(map(float, volts), first)).get(int(jedec[2]))
     if whole:
         return float(whole[1])
-    said = {a or b.replace("V", ".") for a, b in _SAYS_VOLTS.findall(number)}
+    said = {a or b.replace("V", ".") for a, b in _SAYS_VOLTS.findall("" if number.startswith("R-78") else number)}       # (R-78HB24-0.3: amperes)
     return float(said.pop()) if len(said) == 1 and len(re.findall(r"\d\.\d", number)) <= 1 and not re.search(r"ESD|TVS", number) else None
+
+
+_A_VOLT = r"(?<![A-Za-z\d.])(\d{1,2}(?:\.\d+)?) ?V(?:DC)?(?:(\d{1,2})(?![\d.]))?(?![a-z\d])"
+_TO = r" ?(?:to|-+>?|\u2192|=+>|\.\.+|~|\u2013) ?"
+_A_RANGE = re.compile(rf"(?i)(?<![\w.])(\d+(?:\.\d+)?) ?V?(?:DC)?{_TO}(?:max(?:imum)? )?(\d+(?:\.\d+)?) ?V(?:DC)?(\d)?(?![a-z\d])")
+_PUTS_OUT = re.compile(rf"(?i){_A_VOLT}[ ,/]{{0,2}}(?:DC )?(?:(?:positive |negative )?fixed(?! (?:LDO|input))|v?out(?:puts?)?(?![a-z]))|"
+                       rf"(?<![a-z])(?:fixed|v_?o(?:ut)?|outputs?|out)(?:[ :=,]+(?:output|voltage|volts?|vo(?:ut)?|positive|negative|of|is|at|fixed))*[ :=,-]*{_A_VOLT}")
+_REGULATOR = re.compile(rf"(?i)(?:(?<!A )(?<!A, )(?<!A,)|(?<=\bA )){_A_VOLT}(?:[ ,]+\d+(?:\.\d+)? ?m?A)?[ ,]+(?:(?:fixed|linear|positive|negative|voltage|low[- ]?drop(?:out)?|buck|boost|step-?(?:down|up)) )*(?:regulators?|reg|ldo|converters?|buck|supply|(?:(?:shunt|series|precision|micropower|voltage) )*(?:references?|v?ref))(?![a-z])|"
+                        rf"(?<![a-z])(?:regulator|reg|ldo|reference|v?ref)[ :,-]+{_A_VOLT}|^\W*{_A_VOLT}\W*$")
+_FED = re.compile(r"(?i)\b(?:from|(?:powered|supplied|fed|driven|runs?|running|works?|operates?)(?: (?:only|directly|by|from|off|with|at|on))+|v?_?in(?:put)?(?: voltage)?|max(?:imum)?|up to)(?: (?:only|directly|a|an|the|its|max|of|voltage))*[ :=]*"
+                  r"(?:\d+(?:\.\d+)? ?V? ?(?:to|-|\u2013|~|\.\.+) ?)?\d+(?:\.\d+)? ?V(?:DC)?(?![a-z\d])")
+
+
+def _volts(found):
+    return {float(f"{a}.{b}") if b else float(a) for g in found for a, b in zip(g[::2], g[1::2]) if a}
+
+
+def _not_put_out(text):
+    """A text on a regulator or a voltage reference without its ranges, what it is fed with, the most it takes and, for a regulator, its reference."""
+    if re.search(r"(?i)(?<![a-z])ref(?:erences?)?(?![a-z])", text) and not re.search(r"(?i)regul|LDO|drop|buck|boost|converter", text):
+        text = re.sub(r"(?i)(?<![a-z])ref(?:erences?)?(?![a-z])", "output", text)
+    return _FED.sub(" ", _NO_OUTPUT.sub(" ", _A_RANGE.sub(" ", text)))
+
+
+def fixed_output(number, text=""):
+    """The voltages a regulator of a fixed output or a voltage reference gives, by its number or by the text that knows it (KiCad's): 3.3 for AMS1117-3.3,
+    for 'Fixed Output 3.3V' and for a TPS73633DBV, 'Low Drop 3.3V Regulator'; an empty set when it is adjustable or neither says."""
+    number, text = re.sub(r"\s", "", str(number).upper()), re.sub(r"(?<=\d),(?=\d)", ".", str(text or "")[:2000])
+    own = None if _ZENER.match(number) or _JEDEC.match(number) else _fixed_volts(number)
+    if own or not re.search(r"(?i)regul|LDO|low[- ]drop|DC[-/ ]?(?:to )?DC|buck|boost|step[- ]?(?:up|down)|converter|voltage reference|shunt ref", text) or re.search(r"(?i)\badj|variable|programmable", text):
+        return {own} - {None}
+    plain = _not_put_out(text)
+    named = _volts(re.findall(rf"(?i){_A_VOLT}", plain))
+    if len(named) == 1 and re.search(r"(?i)voltage reference|shunt ref", text):
+        return named
+    if fixed := re.search(r"(?i)fixed|\d ?V(?:DC)? output", plain) and _volts(_PUTS_OUT.findall(plain)):
+        return fixed
+    code = lambda v: rf"{v:.1f}|{v:g}V|{int(v)}V{round(v * 10) % 10}|{round(v * 10):02d}(?:0\d?)?" + (rf"|(?<!\d){int(v):02d}|-{int(v)}(?!\d)" if v == int(v) else "")
+    return {v for v in named if re.search(rf"(?<=[A-Z\d-])(?:{code(v)})(?!\d)", number)}
+
+
+def other_output(text, own):
+    """The voltage a text gives a regulator to put out when it is none of its `own`: 9 for '9V output', 'Vout = 9V', '12V to 9V' or '9V regulator'
+    beside one of 3.3 V, 5 for 'LDO 5V 1A'; None when it names the right one too, or only what the part is fed with or the most it takes (the
+    second of two ratings: '1A 15V LDO')."""
+    text = re.sub(r"(?<=\d),(?=\d)", ".", text[:2000])
+    down = {float(b) if not c else float(f"{b}.{c}") for a, b, c in _A_RANGE.findall(text) if float(a) > float(b)}
+    rest = _not_put_out(text)
+    out, all_ = down | _volts(_PUTS_OUT.findall(rest)), {float(a or c or f"{b}.{d}") for a, b, d, c in _VOLTS_NAMED.findall(rest)}
+    said = out or {v for v in all_ if v <= 5} | _volts(_REGULATOR.findall(rest))
+    return min(said) if own and said and not any(abs(v - o) <= 0.05 * o for v in (down or said | all_) for o in own) else None
 
 
 # one diode or two in the package: BAT54 beside BAT54A / C / S, BAS40 beside BAS40-04 / -05 / -06; one transistor or two: 2N7002 beside
@@ -928,6 +983,13 @@ def _one_or_two(a, b):
         if m and n and (m[1] or m[3]) == (n[1] or n[3]):
             return bool(m[2] or m[4]) != bool(n[2] or n[4])
     return False
+
+
+def _other_ending(a, b):
+    """True when two part numbers are one type with other letters at the end, those of its package or grade (FT232RL / FT232RQ)."""
+    a, b = (re.sub(r"[^A-Z0-9]", "", str(t).upper()) for t in (a, b))
+    k = next((i for i, (c, d) in enumerate(zip(a, b)) if c != d), min(len(a), len(b)))
+    return sum(map(str.isdigit, a[:k])) >= 3 and all(re.fullmatch(r"[A-Z]{1,3}", t[k:]) for t in (a, b)) and part_relation(a, b) != "same"
 
 
 def _short_name_clash(line):
@@ -989,12 +1051,12 @@ def wiring_clash(line):
     on a 2N7002, 'common cathode' beside BAV99 (audit 2026-12-22). Another part's symbol with the same pins is a stand-in: ''."""
     from .bom_triage import line_cells
     mpn, desc = str(line.get("mpn") or "").strip(), str(line.get("description") or "").strip()
-    own = _wired(mpn)
+    own, words = _wired(mpn), english(desc)
     other = lambda text: own and (is_ := _wired(text)) and is_ != own and (len(is_) == 1) == (len(own) == 1)
     for role, _, cell in line_cells(line):
         if role == "symbol" and other(cell.split(":")[-1]):
             return f"the symbol {cell} and the part number {mpn} name two different parts: check which of the two the line is, then fix the BOM line"
-    if len(own) > 1 and other(desc):
+    if len(own) > 1 and other(words):
         return f"the description {desc[:60]!r} but the part number {mpn} is a pair of diodes {own.replace('common', 'with a common')} by its type: one of the two is wrong; fix the BOM line"
     return ""
 
@@ -1015,27 +1077,30 @@ def words_clash(line):
     regulator = re.match(r"(?i)\W*(?:U|IC|VR|REG|LDO|PS|V?DZ?|ZD?|CR|TVS)_?\d", str(line.get("designator") or ""))
     fixed, zener = _fixed_volts(number) if regulator else None, _IS_ZENER.match(number)
     diode = _rectifier(number) if re.match(r"(?i)\W*(?:V?D|CR|SD|DS)_?\d", str(line.get("designator") or "")) else None
-    for text, named in ((value, f"Value {value}"), (desc, f"the description {desc[:60]!r}")):
+    for text, named, cell in ((english(value), f"Value {value}", True), (english(desc), f"the description {desc[:60]!r}", False)):
         is_ = ""
         if ohms:                                      # ('NTC10K 3950K' is 10k and its B value; a bead's 50 mOhm its DC resistance)
             plain = re.sub(r"(?i)[@:,|]|\b[2-4]\d{3}\s*K\b|(?<=[a-z])(?=\d+(?:\.\d+)?k?(?:ohms?|r|Ω)?(?![\w.]))", " ", text)
-            said = [float(v) for _, v in description_values(plain, "Resistors", loose=True)] or (value_reads(text, "Resistors") if text is value else [])
+            said = [float(v) for _, v in description_values(plain, "Resistors", loose=True)] or (value_reads(text, "Resistors") if cell else [])
             said = [v for v in said if v >= 3 or not bead]
             is_ = said and not any(abs(v - o) <= (0.1 if bead else 0.01) * o for v in said for o in ohms) and value_text({"kind": "R", "value": ohms[0]})
         elif tvs:
             volts = [float(a or b) for a, b in re.findall(r"(?i)(?<![\w.])(\d+(?:\.\d+)?)\s*V|\bTVS[-_ ]?(\d{1,2}(?:\.\d)?)(?![\w.])", text)]
-            is_ = volts and min(volts) > 1.9 * float(tvs[1]) and f"a {tvs[1]}V TVS"
+            pair = re.search(r"(?i)\bTVS DIODE\S* (\d+(?:\.\d+)?)V(?:WM)?,? \d+(?:\.\d+)?V", text)      # (DigiKey's: the stand-off, then the clamp voltage;
+            is_ = (not 0.97 <= float(tvs[1]) / float(pair[1]) <= 1.25 if pair else volts and min(volts) > 1.9 * float(tvs[1])) and f"a {tvs[1]}V TVS"
+            #                                                                                 the number has the stand-off or the breakdown voltage, 1.18 times it)
         elif diode:
             figures = lambda rx, k: [float(n.replace(",", ".")) * (k if unit else 1) for n, unit in rx.findall(text)]
             if _more_than(figures(_VOLTS_ASKED, 1e3), diode[0]) or _more_than(figures(_AMPS_ASKED, 1e-3), diode[1]):
                 is_ = f"a {diode[0]}V {f'{diode[1]:g}A ' if diode[1] else ''}diode"
-        elif fixed and zener and text is not value:
+        elif fixed and zener and not cell:
             volts = [float(f"{a or c}.{b or d}" if b or d else a or c) for a, b, c, d in _ZENER_SAID.findall(re.sub(r"(?<=\d),(?=\d)", ".", text))]
             is_ = volts and not any(0.945 * fixed <= v <= 1.065 * fixed for v in volts) and f"{fixed:g}V"           # ('19.1V Zener', the most a C18 has)
-        elif fixed:                                   # ('12V to 3.3V' names the number's own too; '5.0' under Value is volts)
-            volts = [float(a or c or f"{b}.{d}") for a, b, d, c in _VOLTS_NAMED.findall(text if text is value else _NO_OUTPUT.sub(" ", re.sub(r"(?<=\d),(?=\d)", ".", text)))]
-            volts = [v for v in volts if text is value or v <= 5]           # (above that a description gives the most it takes: '1A 15V LDO')
-            volts += [float(text.replace(",", "."))] if text is value and re.fullmatch(r"\d{1,2}[.,]\d{1,2}", text) else []
+        elif fixed and not cell:
+            is_ = other_output(text, {fixed}) is not None and f"{fixed:g}V"
+        elif fixed:                                   # ('5.0' under Value is volts)
+            volts = [float(a or c or f"{b}.{d}") for a, b, d, c in _VOLTS_NAMED.findall(text)]
+            volts += [float(text.replace(",", "."))] if re.fullmatch(r"\d{1,2}[.,]\d{1,2}", text) else []
             is_ = volts and not any(abs(v - fixed) <= 0.05 * fixed for v in volts) and f"{fixed:g}V"
         if is_:
             return f"{named} but the part number {mpn} is {is_} by its series code: one of the two is wrong; fix the BOM line"
@@ -1076,8 +1141,8 @@ _DK_SHORT = re.compile(r"(?i)(?:P|RHM|311-|541-)(\d+(?:\.\d+)?)([KM]?)[A-Z]{1,3}
 def _another_ordered(line, head, cell, mouser=False):
     """The distributor's order code in a cell that holds another part's number than the line's own ('MMSS8550-H-TPMSCT-ND', a PNP,
     beside an SS8050; '863-BSS84LT1G' beside a BSS138), or ''. What stands before DigiKey's ending can be DigiKey's own (X1018-ND,
-    F4201-ND), so only a number _two_types knows to be another counts; behind Mouser's digits stands the maker's, and beside a
-    number read from the Value (mpn_from) it is the better witness: there any other one does."""
+    F4201-ND), so only a number _two_types or KiCad (_two_names) knows to be another counts; behind Mouser's digits stands the maker's,
+    and beside a number read from the Value (mpn_from) it is the better witness: there any other one does."""
     from . import bom_triage as T
     mpn, head = str(line.get("mpn") or "").strip(), T._hnorm(T._camel_header(head))
     for tok in re.split(r"[\s,;]+", T._WEB_WORD.sub(" ", cell)) if mpn else ():
@@ -1085,9 +1150,19 @@ def _another_ordered(line, head, cell, mouser=False):
         core = re.sub(r"(?i)(?:CT|TR|DKR|-\d)?-ND$", "", re.sub(r"^\d{2,4}-(?=[A-Za-z\d]{4})", "", tok))
         if seller and T.value_number(core)[0] and _apart(core, mpn):
             how = _two_types(core, mpn)
-            if how == "two" or not how and seller == "Mouser" and line.get("mpn_from"):
+            if how == "two" or not how and (seller == "Mouser" and line.get("mpn_from") or _two_names(core, mpn)):
                 return tok
     return ""
+
+
+def _two_names(a, b):
+    """True for the numbers of two parts KiCad's library has both, with other digits behind their first letters: BAT54W / 1N4148W (not
+    NE555 / LM555, one type of two makers). Of 1,617 order codes with a maker's number on 1,250 real lists it holds none that is right."""
+    from .librarian import _kicad_kind
+    a, b = (re.sub(r"^\d{2,3}-(?=[A-Z])", "", str(t).upper()) for t in (a, b))
+    x, y = (re.match(r"\d?[A-Z]+(\d+)", re.sub(r"\W", "", t)) for t in (a, b))
+    names, own = _kicad_kind(a)[0], _kicad_kind(b)[0]
+    return bool(x and y and x[1] != y[1] and names and own and not names & own)
 
 
 def order_code_clash(line, own=""):
@@ -1218,10 +1293,82 @@ def fill_lines(lines):
         if reads and not any(_near(x, d["value"]) for x in reads):
             _hold(ln, f"Value {value} but the part number {mpn} is {text} by its {d['series']} code: one of the two is "
                       "wrong; fix the BOM line")      # (JLCPCB: Value 430 on a 43 kOhm 0603WAF4302T5E was released)
-        elif not reads and cat == "Resistors" and re.match(r"\d", value):
+        elif not reads and cat == "Resistors" and re.match(r"\d", value) and re.sub(r"\W", "", value.upper()) != re.sub(r"\W", "", mpn.upper()):
             _hold(ln, f"Value {value} does not read as the part number's value: {mpn} is {text} by its {d['series']} "
                       "code: fix the BOM line")
     return filled
+
+
+# --- what the number of an LED, a fuse or a crystal states -------------------------------------------------------------
+# an LED's colour: each code stands beside its colour on real lists (Lite-On, Würth, KENTO, Everlight, Kingbright; 2026-12-23)
+_LED_CODES = [(re.compile(rx), dict(p.split("=") for p in colours.split())) for rx, colours in (
+    (r"LTST-[A-Z]\d{3}[KT]?([A-Z])KT", "G=green R=red C=red B=blue S=yellow F=orange"), (r"150\d{3}([A-Z])S\d{5}", "G=green V=green R=red B=blue Y=yellow A=amber"),
+    (r"KT-\d{4}([A-Z])", "R=red G=green B=blue W=white Y=yellow"), (r"1[5-9]-2\d\d/([A-Z])\w*C-", "G=green B=blue Y=yellow R=red"),
+    (r"(?:AP|KP)[A-Z]{0,3}-?\d{4}(SUR|EC|L?CG|[ZSM]G|L?SY)(?=C)", "SUR=red EC=red CG=green LCG=green ZG=green SG=green MG=green SY=yellow LSY=yellow"))]
+# a fuse's amperes: Littelfuse's four signs behind the series (0466003.NR), and the hold current of a resettable one in hundredths (MF-MSMF050, 1206L150)
+ONE_TIME_FUSE = re.compile(r"(?:Littelfuse )?0[1-9]\d\d[\d.]+[A-Z]", re.I)
+_FUSE_CODES = ((re.compile(r"0\d{3}((?=.{4})\d{0,3}\.\d{0,3})(?=[A-Z])"), 1), (re.compile(r"(?:MF-[A-Z]{1,6}|\d{4}L|SMD\d{4}P|0ZC[A-Z]0)(\d{3})(?!\d)"), 100))
+
+
+def stated(mpn, kind):
+    """What an LED's, a fuse's or a crystal's part number states of it by its maker's code or in clear: {'red'} for 150060RS75000, {3.0} (amperes) for
+    0466003.NR, {12e6} (hertz) for ABLS-12.000MHZ-B4-T and CSTNE12M0G55; an empty set when it states nothing the tool knows."""
+    number = re.sub(r"^(?:[A-Z][A-Z -]*[:\s]\s*|\d{3}-(?=[A-Z]{3}))", "", str(mpn or "").strip().upper())          # ('Littelfuse 0466003.NR', Mouser's 859-LTST...)
+    if kind == "an LED":
+        return {colours[m[1]] for rx, colours in _LED_CODES if (m := rx.match(number)) and m[1] in colours}
+    if kind == "a fuse":
+        return {float(m[1]) / per for rx, per in _FUSE_CODES if (m := rx.match(number)) and m[1] != "."}
+    if kind != "a crystal":
+        return set()
+    out = {float(m[1]) * (1e3 if m[2] == "K" or not m[2] and m[1].startswith("32.768") else 1e6) for m in re.finditer(r"(?<![\dA-Z.])(\d{1,3}\.\d{3,6})(?!\d) ?([MK]?)", number)}
+    out |= {float(m[1] or m[2]) * 1e6 for m in re.finditer(r"(?<![\d.])(\d{1,3}) ?MHZ|(?<=-)(\d{1,3})M(?=-|$)", number)}
+    if m := re.match(r"(?:CST|XRC)[A-Z]*(\d{1,2})M(\d{1,3})", number):                     # (Murata: 8M00 is 8.00 MHz)
+        out.add(float(f"{m[1]}.{m[2]}") * 1e6)
+    return out
+
+
+# --- whose number it is ------------------------------------------------------------------------------------------------
+# How part numbers begin that only one maker has. Tried on KiCad's symbols (each of the 15,776 datasheet links to a maker's site leads to the
+# row's maker) and on the 8,341 lines of 1,250 real lists that name a maker (two are held: Würth's 61300611121 called Amphenol's; 2026-12-23).
+# Left out: what several makers sell under one number (LM358, MAX3232, SN74, LT1013, AD7524, TLV431, IRF540, SMBJ24A) or begin alike
+# (Kingbright's AP2012 LEDs, KOA's LPC4045 coils, onsemi's ADP3120 and KSC3265, a bridge rectifier ABS10)
+_OWN_NUMBERS = [(maker, re.compile(rx)) for maker, rx in (
+    ("Texas Instruments", r"TPS\d{4}|BQ\d{4}|DRV\d{4}|INA\d{3}|OPA\d{3}|UCC\d{4}|ADS\d{4}|ISO\d{4}|CSD\d{5}[QWFKNV]|LM[RZ][A-Z]?\d{4}|TMUX\d|TCAN\d|"
+                          r"THVD\d|TX[BSU]\d{4}|TUSB\d|SN65[A-Z]|MSP(?:4|M0)|CC(?:1[13]|2[56]|3[23])\d\d"),
+    ("STMicroelectronics", r"STM(?:32|8)|STUSB\d|STSPIN\d|LIS[23][A-Z]|LSM[69]|VL53"),
+    ("Microchip", r"(?:DS)?PIC\d\d|AT(?:MEGA|XMEGA|TINY|SAM|ECC|SHA|WIN)|MCP\d{4}|KSZ\d{4}|LAN\d{4}|ENC28J"),
+    ("Analog Devices", r"LT(?!10)[CM]?\d{4}|AD(?!75[234])\d{4}|ADUM\d|ADXL\d|ADAU\d|ADA\d{4}|ADG\d{3}|MAX\d{5}"),
+    ("NXP", r"MK(?:[ELVW]\d\d|\d\d[A-Z])|LPC(?:1[1-8]|2[1-4]|5[45])\d\d|MIMX|TJA\d{4}|PCAL\d|S32K"), ("onsemi", r"NC[PV]\d{3}|FUSB\d|FODM?\d"),
+    ("Infineon", r"BTS\d|BS[CZ]\d{3}|IRLML|CY(?:[78]C|BL|PD)|XMC\d"), ("Nexperia", r"PMEG\d|BUK\d|PESD\d+V|PMV\d"),
+    ("Diodes Incorporated", r"DM[GNP]H?\d\d|ZXMN\d|AP(?!1005|1608|2012|3216)\d{4}"), ("Nordic Semiconductor", r"NRF\d"), ("Espressif", r"ESP(?:32|8[26])"),
+    ("Silicon Labs", r"EF[MR]\d|CP21\d\d"), ("Raspberry Pi", r"RP2040|RP235\d"), ("WCH", r"CH(?:3[2-9]|5[45]|9)\d"), ("GigaDevice", r"GD(?:32|25)"),
+    ("Winbond", r"W25[QXNMRH]"), ("Macronix", r"MX25"), ("FTDI", r"FT2[0-6]\d[A-Z]|FT[24]232"), ("Bosch Sensortec", r"BM[AEGIMPX]\d{3}|BNO055"),
+    ("Sensirion", r"SHT[2348]\d|SCD[34]\d"), ("Semtech", r"SX1[2-5]\d\d"), ("Monolithic Power Systems", r"MPQ?\d{4}[A-Z]"), ("AMD", r"XC[2-7][A-Z]"),
+    ("Alpha & Omega Semiconductor", r"AO[NZ]?\d{4}"), ("Allegro MicroSystems", r"ACS\d{3}"), ("Renesas", r"ISL\d{4}|SLG\d"), ("Lattice", r"LFE5|ICE40|LCMXO"),
+    ("Power Integrations", r"LNK\d|TNY\d"), ("Torex", r"XC6\d{3}[A-Z]"), ("Richtek", r"RT[6-9]\d{3}"),
+    ("TDK", r"ICM-\d|MPU-\d|VL[SF]\d{4}|MLZ\d{4}|[SC]LF\d{4}|SPM\d{4}|M[PM]Z\d{4}|AC[MT]\d{4}"),
+    # LEDs, fuses, coils, crystals, buttons and connectors
+    ("Lite-On", r"LTST-|LTW-|LTL-?\d"), ("Everlight", r"\d\d-\d\d[\dA-Z]*/[A-Z]"), ("Littelfuse", r"04(?:3[5-8]|5[1-9]|6\d)(?=[\d.]*\.)[\d.]{4,5}[A-Z]"),
+    ("Bourns", r"SR[NPRU]\d{4}|SDR\d{4}|MF-[A-Z]{2,5}\d|PTV\d\d"), ("Würth Elektronik", r"74[34]\d{6,}|15\d{4}[A-Z]{2}\d{5}|6[12569]\d{9,}"),
+    ("Coilcraft", r"X[AEF]L\d{4}|MSS\d{4}-|LPS\d{4}-|DO\d{4}[A-Z]*-"), ("Sumida", r"CDRH\d|CDEP\d"), ("Vishay", r"IHL[PM]\d{4}|SI\d{4}[A-Z]{2,3}-T1"),
+    ("Murata", r"CST[CN][EW]|XRCGB|LQ[BGHMPW]\d\d|DFE\d{6}|BLM\d\d|NFM\d\d|DLW\d"), ("Taiyo Yuden", r"NR[SV]?\d{4}T|BRL\d{4}|FBM[HJ]\d{4}|BK\d{4}H"),
+    ("Abracon", r"ABM\d+[A-Z]*-|ABLS|ABLNO|ASFL"), ("ECS", r"ECS-\d"), ("Epson", r"FA-\d{3}|TSX-\d{4}"), ("NDK", r"NX\d{4}[A-Z]"),
+    ("C&K", r"PTS\d{3}|KMR\d{3}|KSC\d{3}[A-Z]|PCM12"), ("Omron", r"B3[FSUW]-\d"), ("Panasonic", r"EV[QP]-?[A-Z\d]{3}|EEE-?[A-Z\d]{4}"),
+    ("E-Switch", r"TL\d{4}[A-Z]{1,3}\d{3}Q"), ("GCT", r"USB4\d{3}-"), ("Hirose", r"DF\d{1,2}[A-Z]*-\d|FH\d\d[A-Z]*-|U\.FL-|ZX62"),
+    ("JST", r"[BS]M?\d{1,2}B-(?:P[AHU]|XH|EH|ZR|GH|SH|SRSS|VH|XA|ZE)"),
+    ("Samtec", r"(?:TSW|SSW|FTSH|LSHM|QTH|QSH|SEA[FM]|TFM|SFM|HSEC8|ER[FM]8|QTE|QSE|HLE|CLP|TMM|MTMM|ESQ|TSM|SSM)-\d"))]
+_KNOWN_MAKERS = {m for m, _ in _OWN_NUMBERS} | {m for r in RULES for m in r[0].rsplit(" ", 1)[0].split(" / ")} | {
+    "Molex", "TE Connectivity", "Amphenol", "Phoenix Contact", "Harwin", "Kingbright", "Osram", "Cree", "Dialight", "Schurter", "Eaton", "Bel Fuse", "TXC", "Alps Alpine"}
+
+
+def not_that_makers(mpn, maker):
+    """The maker whose own numbers begin as `mpn` does (STM32..., TPS...) when `maker` is another one the tables above know; ''
+    for a number several makers have, and for a maker they don't know: who copies a chip sells it under the maker's own number."""
+    from .providers import same_maker
+    own = next((m for m, rx in _OWN_NUMBERS if rx.match(re.sub(r"\s", "", str(mpn or "")).upper())), "")
+    if not own or same_maker(maker, own) or re.sub(r"\W", "", own).lower() in re.sub(r"\W", "", str(maker)).lower():               # ('Vishay Lite-On')
+        return ""
+    return own if any(same_maker(maker, m) for m in _KNOWN_MAKERS) else ""
 
 
 # --- IC ordering codes: the package an IC maker's part number names (built-wrong hunt 2026-12-06) ---------------------

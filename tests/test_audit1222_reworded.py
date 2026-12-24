@@ -12,14 +12,14 @@ LAND = "SOIC-8_3.9x4.9mm_P1.27mm"
 
 def _bom(maker="TI", desc="Dual op amp"):
     return ("Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,Description\n"
-            f"U1,1,ACM7007,,{maker},ACM7007,{desc}\n")
+            f"U1,1,OPA7007,,{maker},OPA7007,{desc}\n")
 
 
 @lite
 def test_a_reworded_line_keeps_the_released_part_while_the_library_is_out_of_reach(tmp_path):
-    sym = TL.ksym("ACM7007", [str(n) for n in range(1, 9)], "U", f"Package_SO:{LAND}", "~", "Dual op amp")
+    sym = TL.ksym("OPA7007", [str(n) for n in range(1, 9)], "U", f"Package_SO:{LAND}", "~", "Dual op amp")
     with mock.patch.dict(TL.FOOTS, {f"Package_SO:{LAND}": SP.build(LAND)[0]}):
-        http = TL.FakeHTTP({}, {"Amplifier_Operational:ACM7007": sym})
+        http = TL.FakeHTTP({}, {"Amplifier_Operational:OPA7007": sym})
     first = next(iter(TL.run(tmp_path, http=http, sources=["kicad", "standard"], bom=_bom())[0].values()))
     assert first["status"] == "ready", first["hold_reasons"]
 

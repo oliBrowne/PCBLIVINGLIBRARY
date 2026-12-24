@@ -196,7 +196,7 @@ _NUMERAL = re.compile(rf"(?i)(?<!spi[/ ])\b({'|'.join(_NUMERALS)})\b(?![ -]?(?:s
 # a supply, and only must not lie outside the known ones. A diode and a transistor have two (a 1N4148W 75 V and 100 V, a BC847 45 V and 50 V)
 _ITS_VOLTS = re.compile(r"Regulator|Reference|Converter|Diode|Transistor|Power Protection|Relay")
 _TWO_VOLTS = re.compile(r"(?:Diode|Transistor BJT)(?!.*(?i:zener|tvs|\besd\b))")
-_ITS_COUNT = re.compile(r"(?:Transistor (?!Array)|Diode|Amplifier|Comparator|74|Logic)(?!.*\b(?:diodes|pair|series)\b)")     # one, where no number is known
+_ITS_COUNT = re.compile(r"(?:Transistor (?!Array)|Diode|Amplifier|Comparator|74|Logic(?! LevelTranslator))(?!.*\b(?:diodes|pair|series)\b)")     # one, where no number is known
 # words that say which of several parts it is: (the word, as a line says it, as the facts may ('' = the same), the KiCad libraries it is
 # asked of ('' = all)). Each must be known of the part
 _rows = lambda *rows: [(word, re.compile(rf"(?i)(?<![a-z])(?:{said})(?![a-z])"), re.compile(rf"(?i)(?<![a-z])(?:{known or said})(?![a-z])"), re.compile(of))
@@ -212,37 +212,12 @@ _TELLING = _rows(
     ("flash", "flash", "", "Memory"), ("EEPROM", "eeprom", "", "Memory"), ("RAM", "(?:s|d|f|sd|ps|nv)?ram", "", "Memory"),
     ("NAND gate", "nand", "", "74|Logic"), ("NOR gate", "nor", "", "74|Logic"), ("XOR gate", r"x-?or|exclusive[ -]or", "", "74|Logic"),
     ("OR gate", r"or(?= gate)|(?<=gate )or", "or", "74|Logic"), ("AND gate", r"and(?= gate)|(?<=gate )and", "and", "74|Logic"))
-# another kind of part altogether
-_KINDS = _rows(
-    ("comparator", "comparators?", "", ""), ("op amp", r"op(?:erational)?[ -]?amp(?:s|lifiers?)?", r"op[ -]?amps?|operational|amplifiers?", ""),
-    ("regulator", r"ldo|(?<!no )(?<!monitor )regulators?|(?:buck|boost|step-?(?:up|down)|dc-?(?:to-)?dc) converters?",
-     r"regulators?|converters?|ldo|dc-?dc|reference|power (?:management|supply)|battery|chargers?", ""),
-    ("microcontroller", "mcu|microcontrollers?", r"mcu|microcontrollers?|soc|rf module|bluetooth", ""), ("optocoupler", "(?:opto|photo)-?couplers?", r"opto\w*|isolators?", ""),
-    ("MOSFET", "mosfets?", r"\w*fets?|driver|regulator|power|converter|switch\w*", ""),
-    *((word, rf"(?:^(?:smd |smt |ic )?)(?:{form})", rf"{form}|{word}", "") for word, form in (
-        ("capacitor", "cap"), ("resistor", "res"), ("inductor", "fixed ind"), ("LED", "led"), ("connector", "conn"), ("crystal", "crystal"), ("bead", "ferrite bead"))),
-    ("RS-485", "rs-?4(?:85|22)", "", "Interface"), ("RS-232", "rs-?232", "", "Interface"), ("CAN", "can(?= (?:bus|transceiver|fd))", "can|canbus", "Interface"))
-# ... and the kinds of chips that only a contradiction is held for (other_kind): KiCad's text does not name every one of them
-_CHIP = r"(?!Transistor|Diode|Power Protection|Isolator|Relay|LED|Switch|Connector|Device)"
-_CHIPS = _rows(*((word, said, known, _CHIP) for word, said, known in (
-    ("transceiver", "transceivers?", "transceivers?|interface|rf|radio|lora|wi-?fi|bluetooth|soc"), ("EEPROM", "eeproms?", "eeproms?|mcu|microcontrollers?"),
-    ("flash memory", r"flash mem\w*|(?:spi|qspi|nor|nand|serial)[ -]flash", "flash|mcu|microcontrollers?"), ("shift register", r"shift[ -]reg(?:ister)?s?", ""),
-    ("flip-flop", r"flip-?flops?", r"flip-?flops?|latch(?:es)?|registers?"), ("inverter", r"(?<!non-)(?<!non )(?:hex |schmitt )?inverters?", r"inver\w+|not|configurable|n?and|n?or"),
-    ("multiplexer", r"(?:de)?mux(?:es)?|(?:de)?multiplexers?|analog switch(?:es)?", r"(?:de)?mux|(?:de)?multiplexers?|switch(?:es)?|decoders?"),
-    ("level shifter", r"level[ -](?:shift|translat)\w*|voltage[ -](?:level )?translat\w*", r"level\w*|translat\w*|transceivers?|shifters?|buffers?"),
-    ("ADC", "adc|analog[ -]to[ -]digital", "adc|a/d|analog|mcu|microcontrollers?|codec"), ("DAC", "dac|digital[ -]to[ -]analog", "dac|d/a|analog|mcu|microcontrollers?|codec"),
-    ("real-time clock", "rtc|real[ -]time clock", "rtc|real[ -]time|clock|mcu|microcontrollers?"),
-    ("temperature sensor", r"temp(?:erature)?[ -]sensors?|thermometer", r"temp\w*|thermo\w*|humidity|pressure"),
-    ("motor driver", r"motor[ -]drivers?|h-?bridge", r"motor|(?:h|half)[ -]?bridge|stepper|drivers?"),
-    ("battery charger", r"(?:battery |li-?ion |lipo )charg\w*", r"charg\w*|battery|power management"),
-    ("diode", r"diodes?(?! (?:or|emul|drop|mode))", r"diodes?|schottky|zener|rectifiers?|tvs|esd|protect\w*|or-?ing|power|regulators?|converters?|charg\w*"),
-    ("transistor", r"transistors?|npn|pnp|(?:mos)?fets?", r"transistors?|npn|pnp|\w*fets?|drivers?|darlington|array|switch\w*|amplifiers?"))))
 # what stands on a line and says nothing of which part it is: a link, a package that ends in A, "100@10mA,1V" (measured at), "3.8V to 32V
 # input", and the title of a column that holds another voltage or current than the part's own
 _LITTLE = re.compile(r"(?i)https?://\S+|\bwww\.\S+|\bSC-?\d+A?\b|\S*\s?@\s?\(?[\d.]+ ?[a-zµμ%Ω℃°]+\)?(?:, ?[\d.]+ ?[a-zµμ]+)*"
-                     r"|(?:[\d.]+ ?V? ?(?:-|~|to) ?)?[\d.]+ ?V ?in(?:put)?\b")
+                     r"|(?:[\d.]+ ?V? ?(?:-|~|to) ?)?[\d.]+ ?V(?: [a-z]+){0,3} ?in(?:put)?\b"
+                     r"|\b(?:from|(?:powered|supplied|fed|driven|runs?|running|works?|operates?)(?: (?:only|directly|by|from|off|with|at|on))+)(?: (?:only|directly|a|an|the))* ?[\d.]+ ?V(?:DC)?(?![a-z\d])(?! ?to\b)")
 _OTHER_VALUE = re.compile(r"(?i)^[^:]*\b(?:supply|input|max|min|gate|vgs|drive|threshold|forward|isolation|ripple|test|stock|price)\b[^:]*: ")
-_PLAIN = str.maketrans({**dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"), **dict.fromkeys("\u200b\ufeff\u2060")})
 
 
 def _figures(text):
@@ -277,8 +252,8 @@ def unknown_words(line, facts):
     first), do not: a voltage, a current, a memory's size, how many are in it, one of the words above ('5 Volt' beside AP2112K-3.3TRG1,
     'dual' beside 2N7002-7-F); '' when there is none. One figure of a kind that fits is enough: a line may give the supply beside the
     output, and what says little about which part it is does not count (its use, its package, a leakage)."""
-    facts = re.sub(r"\bNOT\b", "inverting", re.sub(r"\s+", " ", str(facts or "").translate(_PLAIN)))
-    line = _LITTLE.sub(" ", _with_unit(re.sub(r"\s+", " ", str(line or "").translate(_PLAIN))))
+    from .part_kinds import plain
+    facts, line = re.sub(r"\bNOT\b", "inverting", plain(facts)), _LITTLE.sub(" ", _with_unit(plain(line)))
     known, said = _figures(facts), _figures(line)
     own, adjustable = _ITS_VOLTS.match(facts), re.search(r"(?i)\badj", facts)
     volts = [k for what, k in known if what == "V"] + [float(f"{a}.{b}") for a, b in re.findall(r"(?<=[A-OQ-Z-])(\d+)[.V](\d+)(?![\d.x]|mm)", facts)]     # (AP2112K-3.3, BZT52C5V1)
@@ -299,25 +274,20 @@ def unknown_words(line, facts):
     for kind, n in said:
         if n not in many and (kind == "word" and words or kind == "n" and (n != 1 and (one or many) or one and many)):
             return said[kind, n].strip()
-    return next((word for word, form, knows, of in _TELLING + _KINDS if of.match(facts) and form.search(line) and not knows.search(facts)), "")
-
-
-# what stands behind one of these is what the part works with, not what it is ('CAN transceiver for the RS485 board')
-_WORKS_WITH = re.compile(r"(?i)\b(?:for|to|from|of|with|and|or|drives?|feeds?|supplies|powers?|via|on|near|by)\b.*|w/.*|[(\[].*")
+    return next((word for word, form, knows, of in _TELLING if of.match(facts) and form.search(line) and not knows.search(facts)), "")
 
 
 def other_kind(line, facts):
-    """The word with which `line` calls a part another kind than `facts` do ('op amp' beside a CAN transceiver), or '': what is asked of a number
-    that is KiCad's own name, where a word nobody knows of the part is no reason to look (unknown_words), only one that cannot be true. A line
-    that names a kind the part is, is right, and facts that name no kind contradict none. Of a transistor and a diode it is how many are in it:
-    'dual' beside a BSS138."""
-    facts, line = (re.sub(r"\s+", " ", str(t or "").translate(_PLAIN)) for t in (facts, line))
-    line = _WORKS_WITH.sub(" ", line)
-    if not re.match(_CHIP, facts):
-        said, known = ({n: word for (what, n), word in _figures(t).items() if what == "n"} for t in (line, facts))
-        many = set(known) or ({1} if _ITS_COUNT.match(facts) else set())
-        return next(iter(said.values())).strip() if said and many and not many & set(said) else ""
-    kinds = [(word, form, knows.search(facts)) for word, form, knows, of in _KINDS + _CHIPS if of.match(facts)]
-    said = [(word, known) for word, form, known in kinds if form.search(line)]
-    said = [x for x in said if x[0] != "transceiver"] or said              # (an RS485 transceiver is no CAN transceiver)
-    return said[0][0] if said and not any(known for _, known in said) and any(known for _, _, known in kinds) else ""
+    """The word with which `line` calls a part another kind than `facts` do ('op amp' beside a CAN transceiver: part_kinds.other_kind), or '':
+    what is asked of a number that is KiCad's own name, where a word nobody knows of the part is no reason to look (unknown_words), only one that
+    cannot be true. How many are in it (a 'dual' beside a quad op amp), how wide its words are and the size of a memory tell one part from another
+    as well; not a voltage or a current, which a line gives of the circuit as often."""
+    from . import part_kinds as PK
+    kind, facts = PK.other_kind(line, facts), PK.plain(facts)
+    said, known = _figures(PK.before_use(line)), _figures(facts)
+    for kinds, by in ((("n",), 0), (("word",), 0), (("bit", None) if facts.startswith("Memory") else ("bit",), 0.05)):
+        a, b = {n: word for (what, n), word in said.items() if what in kinds}, [n for what, n in known if what in kinds]
+        b = b or ([1] if "n" in kinds and _ITS_COUNT.match(facts) else [])                      # (a transistor, one where no number is known)
+        if not kind and a and b and not any(abs(i - k) <= by * max(i, k) for i in a for k in b):
+            return next(iter(a.values())).strip()
+    return kind

@@ -341,6 +341,12 @@ row("librarian.symbol_match", ORDERED, "letters on nobody's list", bom={"MPN": "
 NO_CASE = {"src_package": "", "src_description": ""}
 row("librarian.line_size_clash|verify.other", KICAD, "the description says 0.65 mm pitch, the land has 1.27", says="0.65 mm pitch",
     bom={"Description": "Test regulator 0.65mm pitch"})
+row("librarian.leads_clash", KICAD, "the description says 14 pins, the land has 8", bom={"Description": "Test regulator, 14 pin"})
+row("librarian.leads_clash", KICAD, "a column says through hole, the land has surface pads", line={"other_cells": "Mounting Type: Through Hole"})
+row("librarian.words_clash", ORDERED, "a column of the output voltage says 5 V, KiCad's text 3.3 V", line={"other_cells": "Voltage - Output (Min/Fixed): 5V"})
+row("librarian.words_clash", KICAD, "the line says 5 V out, KiCad's text 3.3 V", bom={"Description": "Buck regulator, 5V output"},
+    kicad={"Regulator_Test:TPS1234DSG": TL.ksym("TPS1234DSG", EIGHT, footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+                                                datasheet="https://example.com/tps1234.pdf", desc="Buck regulator, fixed 3.3V output")})
 row("librarian.other_makers_land", SS34, "KiCad drew Vishay's package, the BOM's part is onsemi's, no source names its case",
     bom={"Manufacturer": "onsemi"}, search=dict(NO_CASE, src_manufacturer="onsemi"))
 row("librarian.diode_series_land", SS34, "no source names the case, KiCad has one land for the whole series", search=NO_CASE)
@@ -461,6 +467,11 @@ S_G_D = good("a FET in TO-92 (S G D)", **leads("2N7000", "MOSFET N-CH 60V 200MA 
 D_G_S = good("a FET in TO-92 (D G S)", **leads("BS170", "MOSFET N-CH 60V 500MA TO92-3", "TO-92", TO92, "D", "G", "S"))
 row("librarian.words_clash", NPN, "the Value says PNP, the part search NPN", bom={"Value": "PNP"})
 row("librarian.other_part", NPN, "the description names another transistor", bom={"Description": "BC847B NPN 45V 0.1A SOT-23"})
+row("librarian.other_part", NPN, "a remark orders another transistor", line={"other_cells": "Remark: use BC817-25 instead"})
+row("librarian.drawn_other", NPN, "the schematic symbol is a voltage regulator's", line={"libref": "AMS1117-3.3"})
+row("librarian.drawn_kind", RES, "the schematic symbol is a capacitor's", line={"libref": "C_Small"})
+row("librarian.asks_more", NPN, "the line asks for 100 V, the transistor stands 40 V", bom={"Description": "TRANS NPN 100V 0.2A SOT23"})
+row("librarian.designator_clash", NPN, "the designator is a diode's", bom={"Designator": "D1"})
 SOT23_DIODE = [(396, 589, "3"), (396, 579, "CATHODE"), (480, 589, "1"), (480, 579, "ANODE"), (434, 673, "1"), (453, 663, "2"),
                (474, 696, "3")]                                  # the drawing beside the title: pin 1 anode, pin 3 cathode
 BAS16 = good("a diode in SOT-23", leads("BAS16LT1G", "DIODE STANDARD 100V 200MA SOT23-3", "SOT-23", SOT23),
