@@ -5282,6 +5282,31 @@ class Run:
         st["tried"].append(f"{fp['source']} confirmed against the datasheet's own land: {how}")
         return True
 
+    def crystal_by_its_land(self, st, res, job):
+        """A four-pad crystal whose sheet prints its pads' roles in a sentence ('Pin 2 and 3 are not connected', the crystal
+        then between 1 and 4: ABS25) and its pad numbers only in drawings -> the reason its symbol is right, or None. Two
+        things must be the read's, each from elsewhere than the read: the role of every pad (pin_sources._crystal, the PDF's
+        text), and the number at every place of the land: KiCad's own land, which the part is built on, has the maker's pads
+        with the same numbers, turned if need be, never mirrored (lands_agree on the land the read gives). A view from
+        below, or two pads exchanged, in one read or in every one, is another land."""
+        from . import pin_sources as PS
+        fp, spec = st.get("footprint") or {}, res.get("spec") or {}
+        pins = [(str(q.get("num")), str(q.get("name") or "")) for q in (res.get("symbol") or {}).get("pins") or ()]
+        if len(pins) != 4 or not str(fp.get("source") or "").startswith("kicad:Crystal:") or not fp.get("kicad_mod") or \
+                not (spec.get("land") or spec.get("pad_table")) or not job.get("data") or \
+                any(unsure_read(r) for r in res.get("needs_review") or ()):
+            return None
+        try:
+            v = PS._crystal(job["data"], pins, job.get("search_description"), compared=True)
+            if not v or v["status"] != "agreed" or PS.scanned(job["data"], [v["page"]]):
+                return None
+            mine, _ = F.build(spec, RU.density_for(spec, self.rules))
+            same, how = lands_agree(mine, (self.out / fp["kicad_mod"]).read_text(encoding="utf-8"))
+        except Exception:                              # noqa: BLE001 -- a check that breaks confirms nothing
+            return None
+        return f"each pad's role is what PDF page {v['page']} says ({v['where']}), and {fp['source']} numbers the same pads " \
+               f"as the maker's land does ({how})" if same else None
+
     def kicad_land_adopted(self, st, res, job, fp_name, sym_name):
         """A through-hole part with no footprint yet, whose datasheet read gives a pad table: KiCad's own land for this
         very part, found without the read (KiCadLibrary.maker_lands: the MPN and the maker; type_lands: the type name
@@ -6804,7 +6829,7 @@ class Run:
         drawn, missing, whose = {}, [], []            # missing: which half nothing confirmed, for the hold line
         self.land_drawn(st, res, job, got, drawn)     # pads no second source compared, against the maker's drawing
         plain = two_contacts(res, res.get("cross_check"), self.pad_numbers(st)) or \
-            either_way_round(res, job, self.pad_numbers(st)) or \
+            either_way_round(res, job, self.pad_numbers(st)) or self.crystal_by_its_land(st, res, job) or \
             (self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE or
              CC.none_named((res.get("cross_check") or {}).get("checks")) else None)
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),

@@ -1103,6 +1103,11 @@ a minor release may change command-line options and file formats.
 - A plain transistor on a TO-220 land whose sheet prints G D S (or B C E) along the leads of its TO-220 picture and no pin
   numbers takes that order from the PDF's text, when it is the package's usual one, the page names this part and package
   alone and no sentence says otherwise (FQP30N06L). A picture seen from the back (S D G) or a legend gives nothing.
+- A single MOSFET on SOT-223 whose printed pin numbers two reads give alike is confirmed when it is G D S with the drain on
+  the tab, 4 (STN1NF20). Any other order, and a bipolar transistor, is held as before.
+- A four-pad crystal on other pads than 1 and 3 (ABS25: 1 and 4) is confirmed when a sentence of the sheet gives the pads
+  that are not connected or grounded, the symbol has the same, and KiCad's own land, which the part is built on, numbers
+  the maker's pads the same way round. "Not connected to each other" is no longer read as "not connected".
 
 ## [0.4.2] - 2026-12-21
 
