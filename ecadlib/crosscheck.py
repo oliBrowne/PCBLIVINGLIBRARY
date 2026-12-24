@@ -2804,6 +2804,8 @@ def run(reader, job, res, model):
             out["uncompared"] = missing
         if missing == ["pad_numbers"] and not unsure:
             out["numbers_left"] = True                # all that is open: a look at the drawing can say (librarian.land_drawn)
+        if pads_unchecked and row_numbers_left(first, checks) and not DR.open_unresolved(res["spec"]):
+            out["numbers_left"] = True                # (the same question: only the numbers, and no view changes them)
         if unsure:
             out["unresolved"] = unsure
         # a standard land needs no blank of the read's pads filled, but it is picked for the part and the package the read
@@ -2909,6 +2911,24 @@ def uncompared(first, checks):
         seen.add("body_axes")
     return [f for f in first.get("build") or () if f not in seen
             and not (pads and f not in ("ep_length", "ep_width"))] + view     # (the land leaves the thermal pad to the package's)
+
+
+def row_numbers_left(first, checks):
+    """Is all that is open which pad has which number, on a land that is the same seen from below? A second read that gave every
+    pad the same place and size, and no numbers because the land drawing prints none at them (compare: pads_unnumbered), leaves that
+    to a drawing that does print them (librarian.land_drawn: the look's own copy of the numbers has to match). Never two pads, whose
+    numbers the look is not asked, nor a land whose mirror image is another one (mirror_matters): there two copies of the numbers
+    may both be from below, and this second read does not speak for them. And only one straight row numbered 1, 2, 3 ... from
+    end to end: with two copies of the numbers and not three, any other order waits for a person."""
+    pads = first.get("pad_layout")
+    if not pads or len(pads) < 3 or first.get("view_open") or not any(c.get("pads_unnumbered") for c in checks):
+        return False
+    ax = 1 if max(p[2] for p in pads) - min(p[2] for p in pads) <= PAD_TOL else 2
+    order = [p[0] for p in sorted(pads, key=lambda p: p[ax])]
+    if max(p[3 - ax] for p in pads) - min(p[3 - ax] for p in pads) > PAD_TOL or \
+            [str(i + 1) for i in range(len(pads))] not in (order, order[::-1]):
+        return False
+    return not uncompared(first, [dict(c, agreed=[*c["agreed"], "pads"]) if c.get("pads_unnumbered") else c for c in checks])
 
 
 SPANNED = ("gullwing", "qfp")        # the lands that also stand on the span over the leads' tips

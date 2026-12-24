@@ -9469,6 +9469,8 @@ def pads_unproven(cc, spec=None):
     if cc.get("unresolved"):
         return [("pads", f"the drawing could not be read in full ({label(cc['unresolved'])})")]
     if cc.get("uncompared") == ["pad_numbers"] or cc.get("numbers_left"):
+        if any(c.get("pads_unnumbered") for c in agreed):
+            return [("pads", "a second read gives them the same places and sizes, but found no pad numbers printed there")]
         return [("pads", "both reads may have taken the pad numbers from a view from below")]
     if cc.get("uncompared"):
         return [("pads", f"only one read gives the {label(cc['uncompared'])}")]

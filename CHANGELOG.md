@@ -1093,6 +1093,9 @@ a minor release may change command-line options and file formats.
   when its pins are only called 1 and 2.
 - Sheets that also sell a reversed-polarity version, and lands drawn from the solder side, prove no pad order. A fixed-voltage
   regulator never takes the adjustable version's pin drawing.
+- One row of three or more pads, numbered from end to end, where the maker's land prints no numbers at them: a second read that
+  gives every pad the same place and size no longer ends in a hold when the separate look at the drawing copies the numbers
+  from another view and they are the read's own (CSTNE8M00G550000R0).
 
 ## [0.4.2] - 2026-12-21
 
