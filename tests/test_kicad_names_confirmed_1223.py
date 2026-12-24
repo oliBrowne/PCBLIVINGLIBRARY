@@ -144,7 +144,7 @@ def test_the_makers_names_from_its_table_and_its_drawing():
 def test_names_that_may_be_another_pins_are_refused():
     data = _sheet()
     for pins in (_swap(KICAD, "1", "2"), _swap(KICAD, "4", "5"), [(str(9 - int(n)), nm) for n, nm in KICAD],
-                 _rename(KICAD, "4", "VCC"), _rename(KICAD, "1", "~{I1}"), _rename(KICAD, "1", "E"), KICAD[:-1], KICAD + [("9", "EP")]):
+                 _rename(KICAD, "4", "VCC"), _rename(KICAD, "1", "~{I1}"), _rename(KICAD, "1", "A1"), _rename(KICAD, "8", "Q1"), _rename(KICAD, "1", "E"), KICAD[:-1], KICAD + [("9", "EP")]):
         assert _names(data, pins)[0] == {}, pins
     assert _names(data, _swap(KICAD, "1", "8"), {**TYPES, "1": "open_collector", "8": "input"})[0] == {}
     assert _names(data, types={**TYPES, "1": "output"})[0] == {} == _names(data, types={})[0]
@@ -165,13 +165,15 @@ SMB = [("1", "A1"), ("2", "A0"), ("3", "~{ALERT}"), ("4", "SDA"), ("5", "SCL"), 
 
 
 @no_scan
-def test_a_bar_the_maker_prints_nowhere():
+def test_a_bar_the_maker_prints_nowhere_is_no_difference_and_stays():
     plain = {n: x.strip("~{}") for n, x in SMB}
     rows = lambda say="Alert signal": [(x, n, "O" if n in "38" else "I", say if n == "3" else "Text") for n, x in plain.items()]
     types = {n: "input" for n, _ in SMB}
     ask = lambda data, pins=SMB: _names(data, pins, types)[0]
-    assert ask(_sheet(rows(), plain)) == {"3": "ALERT"}
-    assert ask(_sheet(rows("Alert, active low"), plain)) == {}
+    assert ask(_sheet(rows(), plain)) == {"3": "~{ALERT}"} == ask(_sheet(rows("Alert, active low"), plain))
+    for say in ("Alert, active high", "Alert. High when the limit is passed", "Goes above 2 V on an alert"):
+        assert ask(_sheet(rows(say), plain)) == {}, say
+    assert ask(_sheet(rows(), plain), _swap(SMB, "3", "5")) == {} == ask(_sheet(rows(), plain), _rename(SMB, "3", "~{FAULT}"))
     assert ask(_sheet([(x if x != "ALERT" else "~ALERT", *r) for x, *r in rows()], plain)) == {}       # the table draws the bar
     page = _outline([plain[str(k)] for k in range(1, 9)], top=700)
     x, y = next((i[0], i[1]) for i in page if i[3] == "ALERT")
@@ -210,6 +212,21 @@ def test_the_names_are_written_on_the_parts_own_symbol(tmp_path):
 
 
 @lite
+def test_a_symbol_that_differs_by_its_bar_alone_is_right_as_it_is(tmp_path, monkeypatch):
+    run, st, path = _written(tmp_path, "U2")                                        # (another part's file too: nothing has to be written)
+    st["tried"], sym, before = [], run.syms[path], Path(path).read_bytes()
+    pins = [("1", "~{I1}"), ("2", "I2")]
+    said = {"1": "~{I1}"}
+    monkeypatch.setattr(MN, "maker_names", lambda *a: (said, "the table and the drawing"))
+    ask = lambda: run.write_maker_names(st, "X:Y", "XY2003ADR", pins, sym, b"%PDF", PACK)
+    assert ask() == "the table and the drawing" and Path(path).read_bytes() == before and "pin_names" not in st["symbol"]
+    said["2"] = "2B"
+    assert ask() == ""                                                              # a name to write, and the symbol is shared
+    st["symbol"]["by"] = "U1"
+    assert ask() and st["symbol"]["pin_names"] == {"2": "2B"}
+
+
+@lite
 def test_a_shared_or_chosen_symbol_is_not_renamed(tmp_path):
     for by, more in (("U2", {}), ("U1", {"chosen": True})):
         run, st, path = _written(tmp_path, by, **more)
@@ -230,7 +247,7 @@ def test_the_kicad_export_takes_the_renamed_symbol(tmp_path):
 
 
 @no_scan
-def test_a_bar_the_makers_words_ask_for_is_never_taken_off():
+def test_kicads_bar_is_never_taken_off_whatever_the_words_are():
     maker = {**MAKER, "1": "EN", "2": "RESET", "3": "FLG"}
     kicad = [(n, {"1": "~{EN}", "2": "RESET", "3": "FLG"}.get(n, x)) for n, x in maker.items()]
 
@@ -241,8 +258,59 @@ def test_a_bar_the_makers_words_ask_for_is_never_taken_off():
                     + [(60, 520, 9, "Table 4-1. Pin Functions")] + _grid(("NAME", "PIN NO.", "TYPE", "DESCRIPTION"), rows, (70, 60, 50, 250), top=505),
                     [(60, 700, 9, t) for t in more or ("Notes",)])
         return MN.maker_names(data, kicad, TYPES, "XY2003ADR", PACK)[0]
-    assert ask("Enable input") == {"1": "EN"}
+    keeps = {"1": "~{EN}"}
+    assert ask("Enable input") == keeps
     for say in ("Logic low turns on the switch", "Enable, low = on", "A high level turns it off", "Drive below 0.4 V to enable", "Pull to ground to enable",
-                "Enable (L = on)", "See the function table"):
+                "Enable (L = on)", "See the function table", "Connect to VDD to shut the part down", "Active low"):
+        assert ask(say) == keeps, say
+    for say in ("EN is an active-low input.", "Pull EN low to turn on the switch.", "The device wakes up with EN low.", "RESET is active high.",
+                "The EN input may be ordered active high or active low.", "Polarity bit of EN: 1 = active-high, 0 = active-low (default)."):
+        assert ask("Enable input", [say]) == keeps, say
+    # the sheet says that the pin is active high: KiCad's bar is wrong, or the part another version
+    for say in ("Enable, active high", "Enable. Logic high turns on the switch", "Enable (H = on)", "Drive above 2 V to enable", "High for normal operation"):
         assert ask(say) == {}, say
-    assert ask("Enable input", ["EN is an active-low input."]) == {} and ask("Enable input", ["Pull EN low to turn on the switch."]) == {}
+    for say in ("EN is an active-high input.", "The enable input is active high.", "EN is asserted high.", "Pull EN high to turn on the switch.",
+                "Pull EN low to shut down the switch."):
+        assert ask("Enable input", [say]) == {}, say
+
+
+@no_scan
+def test_a_name_printed_with_a_bar_and_without_one_is_held():
+    maker = {**MAKER, "1": "EN", "2": "SDA", "3": "SCL"}
+    kicad = [(n, {"1": "~{EN}"}.get(n, x)) for n, x in maker.items()]
+    rows = [("EN", "1", "I", "Enable input"), ("SDA", "2", "I", "Input"), ("SCL", "3", "I", "Input")] + ROWS[3:]
+    grid = lambda rows, top: _grid(("NAME", "PIN NO.", "TYPE", "DESCRIPTION"), rows, (70, 60, 50, 250), top=top)
+
+    def ask(second, pins=kicad):
+        data = _pdf([(200, 740, 9, "XY2003A Pin Configuration"), (200, 726, 9, "D Package 8-Pin SOIC Top View")] +
+                    _outline([maker[str(k)] for k in range(1, 9)], top=700) + [(60, 520, 9, "Table 4-1. Pin Functions")] + grid(rows, 505), second)
+        return MN.maker_names(data, pins, TYPES, "XY2003ADR", PACK)[0]
+    other = lambda name: [(60, 740, 9, "Table 4-2. Pin Functions, XY2004A")] + grid([(name, "1", "I", "Enable input")] + rows[1:], 700)
+    assert ask([(60, 700, 9, "Notes")]) == {"1": "~{EN}"} == ask(other("EN"))
+    for name in ("~EN", "/EN", "EN#", "nEN"):
+        assert ask(other(name)) == {}, name
+
+
+@no_scan
+def test_the_bar_stays_on_its_function_when_another_is_renamed():
+    maker = {**MAKER, "1": "INT/CLOCK", "2": "RESET", "3": "ENABLE"}
+    rows = [("INT/CLOCK", "1", "I", "Input"), ("RESET", "2", "I", "Input"), ("ENABLE", "3", "I", "Input")] + ROWS[3:]
+
+    def ask(**names):
+        return _names(_sheet(rows, maker), [(n, names.get("p" + n, x)) for n, x in maker.items()])[0]
+    assert ask(p1="~{INT}/CLK") == {"1": "~{INT}/CLOCK"} and ask(p2="~{RST}", p3="EN") == {"2": "~{RESET}", "3": "ENABLE"}
+    for wrong in (dict(p1="~{ALERT}/CLK"), dict(p1="~{CLK}/INT"), dict(p1="~{INT}"), dict(p1="~{INT}/SQW"), dict(p2="~{CS}")):
+        assert ask(**wrong) == {}, wrong
+
+
+def test_only_the_spellings_of_one_word_are_one_name():
+    for a, b in (("IN1", "1IN"), ("INPUT", "IN"), ("V_{OUT}", "VOUT"), ("RST", "RESET"), ("EN2", "ENABLE2"), ("CLK", "CLOCK"), ("O3", "OUT3")):
+        assert MN._same(a, b) and MN._same(b, a), (a, b)
+    for a, b in (("EN", "SHDN"), ("IN+", "IN-"), ("INP", "INN"), ("RX", "TX"), ("SDA", "SCL"), ("D+", "D-"), ("S", "R"), ("SET", "RESET"), ("HO", "LO"),
+                 ("HIN", "LIN"), ("HS", "LS"), ("A", "K"), ("SOURCE", "DRAIN"), ("SDI", "SDO"), ("MISO", "MOSI"), ("CTS", "RTS"), ("OSCI", "OSCO"), ("EN", "DIS"),
+                 ("REF", "FB"), ("BST", "SW"), ("DIR", "OE"), ("IN", "OUT"), ("I1", "I2"), ("I1", "1B"), ("O1", "1C"), ("GND", "E"), ("AGND", "GND"), ("VIN", "VOUT"),
+                 ("XIN", "XOUT"), ("Q", "D"), ("A1", "B1"), ("A12", "1A2"), ("1", "2"), ("VCC", "GND"), ("C1+", "C1-"), ("PHASE", "ENABLE")):
+        assert not MN._same(a, b, "input", "ground") and not MN._same(b, a, "input", "ground"), (a, b)
+    kinds = {**MAKER, "1": "1A"}
+    assert MN._array(MAKER) and not MN._array(kinds)                              # (gate inputs A and B are no transistor's base)
+    assert MN._same("I1", "1B", "input", "", True) and not MN._same("I1", "1B", "output", "", True) and not MN._same("GND", "E", "power_in", "Emitter", True)

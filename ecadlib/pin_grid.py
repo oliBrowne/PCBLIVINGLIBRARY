@@ -967,7 +967,7 @@ def pad_nets(texts, pins):
     return out
 
 
-def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None, pin_count=None, captioned=None):
+def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None, pin_count=None, captioned=None, barred=()):
     """One table against the symbol: {'status': 'agreed' | 'differs' | 'other', ...}. 'other': not a whole table of
     these pins (another package's, a list of some of them): it says nothing. drawn: asked for the pairs a range of
     names was read to (_drawn); captioned: asked for the names a placeholder stands for (_captioned)."""
@@ -1015,7 +1015,7 @@ def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None, p
                 return {"status": "other", "why": "it prints an exposed pad, and the symbol has no pin for it"}
             if not pad and not pads and not (_heads(t, k) & families & _NO_PAD) and pad_nets([r["say"] for r in t["rows"]], pins):
                 return {"status": "other", "why": "one of its rows ties an exposed pad to a pin, and the symbol has no pin for the pad"}
-            return _against(t, k, got, pads, by, pad, pins, part, drawn, nets, blank, captioned)
+            return _against(t, k, got, pads, by, pad, pins, part, drawn, nets, blank, captioned, barred)
     return {"status": "other", "why": why}
 
 
@@ -1043,7 +1043,7 @@ def _merged(got, by, part):
     return None
 
 
-def _against(t, k, got, pads, by, ep, pins, part, drawn, nets=None, blank=True, captioned=None):
+def _against(t, k, got, pads, by, ep, pins, part, drawn, nets=None, blank=True, captioned=None, barred=()):
     from . import pin_sources as PS
     from .eval.score import active_low
     names = list(dict.fromkeys(nm for _, nm in pins))
@@ -1085,7 +1085,7 @@ def _against(t, k, got, pads, by, ep, pins, part, drawn, nets=None, blank=True, 
         m = None if PT.NC.match(nm) or nm in partly else _marks(nm, row, names)
         if m:
             (lost if m == "lost" else more).append((n, nm))
-        if not PT.NC.match(nm) and PS._SAID_LOW.search(row["say"]) and PS._unmarked(nm, names):
+        if n not in barred and not PT.NC.match(nm) and PS._SAID_LOW.search(row["say"]) and PS._unmarked(nm, names):
             said.append((n, nm))
         if PT.NC.match(nm) and PT._TIE.search(row["say"]) and not PT._NOT_TIE.search(row["say"]):
             return {"status": "differs", "why": f"pin {n} must be connected ('{row['say'][:50]}') and the symbol calls it not connected"}
@@ -1148,11 +1148,11 @@ def _contradicts(t, pins, part, package):
     return None
 
 
-def check(pdf_bytes, pins, part=None, package=(), blank=True, pin_count=None, rows=()):
+def check(pdf_bytes, pins, part=None, package=(), blank=True, pin_count=None, rows=(), barred=()):
     """The PDF's ruled pin tables against a symbol's pins -> a verdict as pin_text.check gives it, or None when no
     whole table of these pin numbers is found. 'agreed' only when a table agrees and no other table of this part says
     otherwise (one titled for another device or package is not asked). rows: what another reader held against the no-connect
-    pins; the agreement counts only when the table explains each of them (_rows_of_others)."""
+    pins; the agreement counts only when the table explains each of them (_rows_of_others). barred: as pin_text.check_pdf's."""
     from . import pin_sources as PS
     if not pdf_bytes or len(pins or ()) < 3 or not [1 for _, nm in pins if str(nm or "").strip() and not PT.NC.match(str(nm))]:
         return None
@@ -1165,7 +1165,7 @@ def check(pdf_bytes, pins, part=None, package=(), blank=True, pin_count=None, ro
         titled = PT._titled_for(t["title"])
         if part and titled and PT._others_only(t["title"], part) or _titled_other(t, part, package):
             continue
-        got = compare(t, pins, part, package, blank, pin_count=pin_count, drawn=lambda pairs: _drawn(pdf_bytes, pairs),
+        got = compare(t, pins, part, package, blank, pin_count=pin_count, barred=barred, drawn=lambda pairs: _drawn(pdf_bytes, pairs),
                       captioned=lambda: any(_captioned(pdf_bytes, p, [(str(n).strip(), str(nm or "")) for n, nm in pins], part, package) for p in t["pages"]),
                       nets=lambda: pad_nets([*PT.page_texts(pdf_bytes).values(), *PS.visual_texts(pdf_bytes).values()],
                                             [(str(n).strip(), str(nm or "")) for n, nm in pins]))
@@ -1186,7 +1186,7 @@ def check(pdf_bytes, pins, part=None, package=(), blank=True, pin_count=None, ro
     t, got = agreed
     if rows and not _rows_of_others(t, got["column"], rows):
         return None
-    held = _barred_elsewhere(pdf_bytes, t, pins, got["column"], part)
+    held = _barred_elsewhere(pdf_bytes, t, [p for p in pins if str(p[0]) not in barred], got["column"], part)
     own = _own_device(set().union(*map(_head_devices, t["heads"])), part) if len(t["heads"]) > 1 else None
     if own and own in _head_devices(got["head"]) and re.sub(r"[^A-Z0-9]", "", str(part).upper()).startswith(own) \
             and PS._variant_unsaid(own, part, PT.page_texts(pdf_bytes), package):

@@ -137,6 +137,16 @@ def test_unprinted_numbers_that_half_a_turn_swaps_change_nothing():
     assert not said(names=[("", "A"), ("", "A2"), named[2]])
     assert not said(names=[("1", "Anode"), ("2", "Cathode"), named[2]])      # printed numbers, and other ones
     assert not said(names=named[:2] + [("3", "Cathode")]) and not said(first=XPE_PINS[:2] + [("3", "K")])     # a middle pad with a net
+    for mine in ("EP", "Thermal pad", "Center pad", "CENTER PAD, NC", "Exposed pad (not connected)", "Heat sink"):
+        assert said(first=XPE_PINS[:2] + [("3", mine)]), mine
+        for other in ("CENTER PAD (CATHODE)", "Centre pad (anode)", "CENTER PAD, GND", "CENTER PAD connect to pin 1", "THERMAL PAD tied to K", "Center pad 2"):
+            assert not said(first=XPE_PINS[:2] + [("3", mine)], names=named[:2] + [("3", other)]), (mine, other)
+            assert not said(first=XPE_PINS[:2] + [("3", other)], names=named[:2] + [("3", mine)]), (mine, other)
+    for a, b in (("CATHODE", "ANODE"), ("K", "A"), ("NC", "GND")):
+        assert not said(first=XPE_PINS[:2] + [("3", f"CENTER PAD ({a})")], names=named[:2] + [("3", f"CENTER PAD ({b})")]), (a, b)
+        assert not CC.names_agree(f"CENTER PAD ({a})", f"CENTER PAD ({b})") and not CC.names_agree(f"EP, {b}", f"EP, {a}")
+    for a, b in (("EP", "EP (GND)"), ("EP (GND)", "EP (VSS)"), ("GND (EP)", "GND"), ("TAB (K)", "TAB (CATHODE)"), ("GND", "PowerPAD")):
+        assert CC.names_agree(a, b) and CC.names_agree(b, a), (a, b)
     at = lambda *p: dict(XPE, pad_table=table(*p))
     assert not said(at(("1", -1.4, 0, .5, 3.3), ("2", 1.4, 0, .8, 3.3), ("3", 0, 0, 1.3, 3.3)))        # a larger cathode
     assert not said(at(("1", -1.4, 0, .5, 3.3), ("2", 1.4, 0, .5, 3.3), ("3", 0, 0, .5, 3.3)))         # three pads alike

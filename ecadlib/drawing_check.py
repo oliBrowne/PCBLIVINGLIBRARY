@@ -964,12 +964,15 @@ def land_from_below(drawing, notes=""):
 
 def _ends(pads, drawing):
     """The pads of a part whose housing stands on one side of their row: a land that prints every number, as it is drawn. Turned by half a
-    turn it is the part the wrong way round, so no turn is tried ("open": also where the drawing lies another way)."""
+    turn it is the part the wrong way round, so no turn is tried: a land that prints them the other way round differs ("open": not
+    every number is printed, or the drawing lies another way)."""
     if _one(pads, in_mm(drawing)["dims"], False, in_mm(drawing).get("tol", TOL))[0]:
         return "open"
     each = [_rows_match(_row(pads, s), [PIN_WORD.sub("", str(n).strip()) for n in r]) for s, r in (drawing.get("pins") or {}).items() if r]
     said = {id(p) for e in each if e for p in e[0]}
-    return "match" if each and None not in each and len(said) == len(pads) and not sum(e[1] for e in each) else "open"
+    if not each or None in each or len(said) != len(pads):
+        return "open"
+    return "differs" if any(e[1] for e in each) else "match"          # (every pad has its number printed, some of them another one)
 
 
 def numbers(pads, drawings, ends=False):

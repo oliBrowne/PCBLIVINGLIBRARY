@@ -320,3 +320,14 @@ def test_two_ends_that_matter_need_their_printed_numbers():
     for pins in (rows(left=["1"], right=["2"]), rows(bottom=["1", "2"])):
         assert not held(two("1", "2"), pins=pins) and held(two("2", "1"), pins=pins)       # never by half a turn
         assert held(two("1", "2"), pins=pins, title="solder side")
+    # a land that prints every number the other way round differs, and no other source outweighs it
+    seen_by = {"numbers": "KiCad land", "row": {"row": "X", "page": 1}}
+    line = lambda *n: [pad(2 * i - len(n) + 1, 0, 1.2, 1.7, num=x) for i, x in enumerate(n)]
+    for n in (2, 3, 5):
+        nums = [str(i + 1) for i in range(n)]
+        for back in (False, True):
+            v = DC.verdict(line(*nums[::-1 if back else 1]), seen(lands=[dict(draw, pads_drawn=n, pins=rows(bottom=nums))]), ends=True)
+            assert v["numbers"] == ("differs" if back else "match") and (KL.judge_read(v, True, seen_by)[0] == KL.HELD) is back, (n, back)
+    v = DC.verdict(two("2", "1"), seen(lands=[dict(draw, pins=rows(bottom=["1", ""]))]), ends=True)
+    assert v["numbers"] == "open" and KL.judge_read(v, True, seen_by)[0] == KL.FITS          # one number alone: KiCad's land settles it
+    assert KL.judge_read(dict(v, status="unproven", numbers="differs", unread=[1]), True, seen_by)[0] == KL.HELD

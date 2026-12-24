@@ -1129,6 +1129,23 @@ def ep_named(s):
     return bool(_names(s) & EP_NAMES or EP_WORDS.search(str(s or "")))
 
 
+# all the words a name for the pad in the middle may have when it says its place and no net: an anode, a pin or a ground among them
+# is a net of its own, and two reads that differ there differ
+MIDDLE_PAD = re.compile(r"(?:(?:exposed|thermal|center|centre|middle|e?pad|ep|e-pad|heat[\s-]*sink|slug|tab|nc|n\.c\.|electrically\s+isolated|"
+                        r"not\s+connected)(?:[\s,;:()\[\]/_-]+|$))+", re.I)
+
+
+PLACE_ONLY = re.compile(r"(?:EXPOSED|THERMAL|POWER|CENTER|CENTRE|MIDDLE|E?PAD|EP|HEAT-?SINK|SLUG|TAB|DAP|PADDLE)+")       # (a name of _names: no spaces)
+
+
+def _middle_net(name):
+    """What a name says of the pad in the middle beside its place, when that is one word ('CENTER PAD (CATHODE)' -> CATHODE, 'EP, NC'
+    -> NC), else ''. None: no word for the pad at all."""
+    words = re.split(r"[\s,;:()\[\]/_]+", str(name or "").strip().upper())
+    left = [w for w in words if w and (re.fullmatch(r"N\.?C\.?", w) or not MIDDLE_PAD.fullmatch(w))]
+    return None if len(left) == len([w for w in words if w]) else left[0].replace(".", "") if len(left) == 1 else ""
+
+
 def names_agree(a, b):
     """Two reads name a pin the same: equal after normalising, one read's name is the other's alias in brackets
     ("K" vs "cathode (K)", "VO" vs "VO (output)"), or one calls the exposed pad by its pad name ("GND" vs "PowerPAD")."""
@@ -1137,7 +1154,9 @@ def names_agree(a, b):
         return False                                             # one function's
     na, nb = _names(a), _names(b)
     if na & nb:
-        return True
+        x, y = _middle_net(a), _middle_net(b)          # only its place in common, and two nets: 'CENTER PAD (CATHODE)', '(ANODE)'
+        return not (x and y and all(PLACE_ONLY.fullmatch(n) for n in na & nb)) or bool(_names(x) & _names(y)) or \
+            all(GROUNDISH.match(v) for v in (x, y))
     (ba, sa), (bb, sb) = pin_low(a), pin_low(b)
     if sa and sb and norm_pin_name(ba) == norm_pin_name(bb):     # RESET_N vs ~{RESET}: both mark it active low
         return True
@@ -2125,9 +2144,6 @@ def _by_marks(first_pins, second, pins):
         [(ours[mark(n)], mark(n)) for n, _ in pins]
 
 
-CENTRE_PAD = re.compile(r"\bcent(?:er|re)\s*pad\b", re.I)
-
-
 def half_turn_pair(first, second):
     """((p, q), centre) when the second read copied the first's pads with no number at any of them and the numbers p and q
     cannot be told apart by copper or by the way the part sits: half a turn of the whole land lays each of the two on the
@@ -2233,9 +2249,12 @@ def against_read(first, second, first_pins, pins):
     if pair and first_pins and pins:
         pins = _by_name(first_pins, pins, pair, centre)
         called = [[s for n, s in ps if str(n) == centre] for ps in (first_pins, pins)]
-        if centre and all(len(c) == 1 and (ep_named(c[0]) or CENTRE_PAD.search(c[0])) for c in called):
-            ep = {*ep, centre}                        # both call the middle pad the thermal / centre pad
+        if centre and all(len(c) == 1 and MIDDLE_PAD.fullmatch(str(c[0] or "").strip(" ([")) for c in called):
+            ep = {*ep, centre}                        # both call the middle pad the thermal / centre pad, and neither names its net
     extra = compare_pins(first_pins, pins, ep, tab) if first_pins and pins else []
+    if pair and centre and first_pins and pins and centre not in ep and not any(d["field"] == "pin_names" for d in extra) and \
+            any(MIDDLE_PAD.match(str(s or "")) for c in called for s in c) and len({norm_pin_name(s) for c in called for s in c}) > 1:
+        extra.append({"field": "pin_names", "first": f"{centre} {' '.join(called[0])}", "second": f"{centre} {' '.join(called[1])}"})
     if pair and first_pins and pins and not extra and names_compared(first_pins, pins, ep, tab):
         first = dict(first, half_turn=pair)
     if any(str(s or "").strip() and not numbered(n, s) for n, s in [*(first_pins or ()), *(pins or ())]):

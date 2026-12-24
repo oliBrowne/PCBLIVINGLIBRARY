@@ -2115,14 +2115,15 @@ def pin_orders_pdf(pdf_bytes, names, part=None, package=None, doubts=None):
 # A line that heads a pin table: its title ('Pin Functions', 'TABLE 3-1: PIN FUNCTION TABLE', 'Pin description') or
 # its row of column names ('PIN NAME', 'NO. NAME', 'Pin Symbol Description'). A drawing's caption ('Pin
 # configuration', 'Figure 2') is none.
-def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False, ordered=()):
+def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False, ordered=(), barred=()):
     """check() on a PDF: its text layer's tables and its pinout drawings (page_figures). No PDF: unchecked.
-    package: this part's land name and case texts (a table with one column per package then checks its column)."""
+    package: this part's land name and case texts (a table with one column per package then checks its column).
+    barred: the numbers of pins given here without the bar their symbol has (maker_names): a row may call those active low."""
     if not pdf_bytes:
         return {"status": "unchecked", "why": "none of the part's datasheet links gave a PDF to check it against"}
     v = check(page_texts(pdf_bytes), pins, figures=page_figures(pdf_bytes), pin_count=pin_count, part=part,
               package=package, bars=lambda pages: bar_rows(pdf_bytes, pages), blank=blank, ordered=ordered)
-    return by_lines(pdf_bytes, v, pins, part, package, blank, pin_count)
+    return by_lines(pdf_bytes, v, pins, part, package, blank, pin_count, barred)
 
 
 # a no-connect row whose whole text is the order to ground the pin: nothing beside it ('or left open') is passed over
@@ -2174,7 +2175,7 @@ def carried_orders(pdf_bytes, pins):
     return [q if q[0] in told else p for p, q in zip(named, bare)] if told else pins, frozenset(told)
 
 
-def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False, pin_count=None):
+def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False, pin_count=None, barred=()):
     """A text verdict `v` and what the pin table says read by its ruled lines (ecadlib.pin_grid): that reader is asked
     when the text settled nothing and has no doubt, or doubts only which number column is this part's (check's
     'columns': two columns answer, or none does on every row, MIXED), or found nothing against the read but the exposed pad's own number, its name being a lead's too ('pad':
@@ -2186,7 +2187,7 @@ def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False, pin_count=N
     if v.get("status") == "agreed" or (v.get("doubt") or v.get("status") == "disagreed") and not only:
         return v
     from . import pin_grid
-    w = pin_grid.check(pdf_bytes, pins, part, package, blank, pin_count, rows=v.get("rows") or ())
+    w = pin_grid.check(pdf_bytes, pins, part, package, blank, pin_count, rows=v.get("rows") or (), barred=barred)
     if not w or w["status"] == "agreed" and only and v.get("page") not in w["pages"]:
         return v
     if w["status"] == "agreed" or w.get("doubt") and not only:

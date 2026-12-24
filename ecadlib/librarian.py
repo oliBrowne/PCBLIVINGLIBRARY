@@ -4867,7 +4867,7 @@ class Run:
                 if named:
                     st["tried"].append(f"kicad: {sym_ref} for {mpn} confirmed: {said} is its land {land}" +
                                        (" (a package its footprint filters leave out)" if unfiltered else "") +
-                                       f", and with the maker's pin names its {len(once)} pins agree: {named} of {link}")
+                                       f", and as the maker names them its {len(once)} pins agree: {named} of {link}")
                     return True
             if v["status"] == "unchecked" and not v.get("doubt") and data:
                 logic = logic_pins(chain) if sym_lib in LOGIC_LIBS else None
@@ -4890,10 +4890,10 @@ class Run:
         return True
 
     def write_maker_names(self, st, sym_ref, mpn, pins, sym, data, packages):
-        """A symbol whose names are KiCad's own words for the maker's pins (ecadlib.maker_names: ULN2003A's I1 for TI's 1B,
-        a bar over a name printed without one): the maker's names, proved by the datasheet's pin table and its pinout
-        drawing, are written on this part's symbol. -> the words that say so, or '' (nothing written; the symbol stays
-        as KiCad has it)."""
+        """A symbol whose names are KiCad's own words for the maker's pins (ecadlib.maker_names: ULN2003A's I1 for TI's 1B):
+        the maker's names, proved by the datasheet's pin table and its pinout drawing, are written on this part's symbol.
+        KiCad's active-low bars stay: a symbol that differs in nothing else is right as it is. -> the words that say so, or
+        '' (not proved; the symbol stays as KiCad has it)."""
         from . import maker_names as MN
         try:
             types = {str(pr[1].get("num")): pr[1].get("type") for pr in sym["prims"] if pr[0] == "pin"}
@@ -4902,7 +4902,9 @@ class Run:
             names, why = MN.maker_names(data, pins, types, mpn, packages)
         except Exception as e:                            # a check that breaks proves nothing
             names, why = {}, f"the check failed: {type(e).__name__}: {str(e)[:80]}"
-        if not names or not self.write_pin_names(st, names):
+        was = {str(n).strip(): str(nm or "").strip() for n, nm in pins}
+        write = {n: nm for n, nm in names.items() if nm != was.get(n)}
+        if not names or write and not self.write_pin_names(st, write):
             why = "the names do not fit the drawn symbol, or it is shared" if names else why
             st["tried"].append(f"kicad: {sym_ref} for {mpn}: not named as the maker names it ({why})")
             return ""

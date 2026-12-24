@@ -102,7 +102,7 @@ def judge_read(verdict, listed=False, seen=None):
     if s == "leads" and v.get("land") == "unproven":  # a number too hard to read for one look is so for every look
         return HELD, (f"footprint: the pads built from the read could not all be compared with the maker's printed land{page}: "
                       + (why or "not every number of it could be read"))
-    if s in ("maker", "leads") and v.get("numbers") == "differs":
+    if s in ("maker", "leads", "unproven") and v.get("numbers") == "differs":      # (whatever seen says: the maker's own drawing objects)
         return HELD, f"footprint: the pads built from the read carry other numbers than the maker's drawing{page} prints at them"
     if s in ("maker", "leads") and listed and v.get("numbers") != "match" and (v.get("pads") != 2 or v.get("ends")) \
             and not (s == "maker" and seen.get("numbers")):

@@ -322,3 +322,25 @@ def test_a_pdf_is_read_once_and_every_caller_has_its_own_copy():
         first.clear()
         assert read(data) == plainly and read(data) is not read(data) and read(data, 1) == read.__wrapped__(data, 1)
     assert PT.page_texts(b"no PDF") == {} and PT.page_figures(None) == [] and len(PT._READ) <= 4
+
+
+@no_scan
+def test_a_suffix_the_pdf_calls_reversed_never_takes_the_plain_drawing():
+    def out(part, say="Notes"):
+        data = pdf([TOP + SAYS + two(), LIST, [(x, 60, 700 - 14 * i) for i, x in enumerate(say.split("\n"))]])
+        return PS.check_pdf(data, list(zip("12345678", POT)), pin_count=8, part=part, package=SOIC, blank=True)["status"] == "agreed"
+    for say in ("-R = reversed pinout", "The R suffix has a mirrored pinout.", "Order XY4131-103E/SN-R for the reverse pin version.", "R: alternate pinout",
+                "Suffix R\nReversed\npinout", "XY41XX-xxxE/SN-R: pins reversed", "Notes"):
+        assert not out("XY4131-103E/SN-R", say) and out("XY4131-103E/SN", say) and out("XY4131-103E/SN-TR", say), say
+    for say in ("Reversed pinout: package code SN", "SN = mirrored pin configuration", "XY4131-103E/SN has pins 5 and 6 exchanged"):
+        assert not out("XY4131-103E/SN", say), say
+
+
+def test_which_suffixes_a_pdf_calls_reversed():
+    turned = lambda say, part: PD.turned_suffix([say], part)
+    for say, part in (("-R = reversed pinout", "XY4131ESR"), ("XY4131R-xxx: pins 1 and 3 exchanged", "XY4131RES"), ("Package code LR has a mirrored pin configuration", "XY4131LR"),
+                      ("Reversed pinout (R)", "XY4131-R"), ("XY4131-103E\u2013R has reversed pins", "XY4131-103E-R"), ("alternate pinout: option -A", "XY4131-A"), ("R = reverse bend leads", "XY4131-R")):
+        assert turned(say, part), (say, part)
+    for say, part in (("-R = reversed pinout", "XY4131-TR"), ("-R = reversed pinout", "XY4131"), ("-R = reversed pinout", "XY4131ES"), ("XY4131R-xxx: pins 1 and 3 exchanged", "XY4131-103E"),
+                      ("Reverse current of pin R = 1 A, -R", "XY4131-R"), ("The current mirror pin -R", "XY4131-R"), ("Alternate pinout. -Port P", "XY4131-P")):
+        assert not turned(say, part), (say, part)

@@ -698,6 +698,44 @@ def another_name(look, part, packages, page_list, drawn=(), labels=()):
 
 SAID_DIFFERENT = re.compile(r"(?i)\b(?:pins?|pin-?outs?|pin (?:configuration|assignment)s?)\b[^.;]{0,80}\b(?:differs?|differ from|different|swap(?:ped|s)?|"
                             r"interchanged|exchanged|reversed)\b|\bnot pin[- ](?:to[- ]pin[- ])?compatible|\bswaps? pins?\b")
+_PINNING = r"(?:pin[\s-]?outs?|pinning|pin[\s-]+(?:configuration|assignment|order|arrangement|numbering)s?)"
+_TURNED = re.compile(r"(?i)\b(?:revers\w*|mirrored|mirror[\s-]image)[\s-]+(?:(?!current|voltage|bias|polarity|battery|recovery|leakage|conduct|block)\w+[\s-]+){0,2}?"
+                     rf"(?:pins?|{_PINNING}|leads?|bend|lead[\s-]?form\w*)\b|"
+                     rf"\b(?:alternat\w*|inver(?:se|ted)|opposite|different|other|special|non-?standard)[\s-]+{_PINNING}\b|"
+                     rf"\b(?:pins?|leads?|{_PINNING})\b(?:(?!\b(?:current|voltage|bias|polarity|battery|recovery|leakage)\b)[^.;\n]){{0,40}}\b(?:reversed|mirrored|exchanged|swapped)\b")
+
+
+_REELS = {"TR", "TRL", "RL", "RL7", "R7", "REEL", "REEL7"}           # a reel's code: 'TR' is no R
+
+
+def turned_suffix(texts, part):
+    """The piece of the part's own number after its device's name that the PDF names beside the words for another pinout ('-R =
+    reversed pinout', 'XY4131-103E/SN-R (mirrored pins)'), or None. Every piece the number may be cut into is asked for, also an end of
+    one ('SR' of ESR): whichever drawing the page has, it is then not surely this one's. A single letter counts where it is
+    written as a suffix ('-R', 'R =', 'suffix R', or right beside those words); a piece of a longer number ('SN' of SN-R) does not."""
+    whole = re.sub(r"\s+", "", str(part or "")).upper()
+    device = re.match(r"\d{0,2}[A-Z]+\d+", whole)
+    if not device or device.end() == len(whole):
+        return None
+    pieces = [x for x in re.split(r"[^A-Z0-9.]+", whole[device.end():]) if x]
+    own = {x[k:] for x in pieces for k in range(1 if x in _REELS else len(x)) if re.search("[A-Z]", x[k:])}
+    glued = re.match(r"[A-Z0-9]*", whole[device.end():]).group()
+    long = {device.group() + glued[:k] for k in range(1, len(glued) + 1)}
+    alt = lambda xs: "|".join(map(re.escape, sorted(xs, key=len, reverse=True))) or "(?!)"
+    names = re.compile(rf"(?<![A-Za-z0-9])(?:({alt(long)})(?![A-Za-z0-9])|({alt(own | {whole})})(?![A-Za-z0-9]|[-/][A-Z0-9]))")
+    for text in texts.values() if isinstance(texts, dict) else texts or ():
+        text = re.sub(r"\s*([-/])\s*", r"\1", re.sub("[\u2010-\u2015\u2212\ufffe\x02]", "-", str(text or "")))
+        for m in _TURNED.finditer(text):
+            low = max(0, m.start() - 120)
+            for t in names.finditer(text, low, m.end() + 120):
+                a, b = t.span()
+                if len(t.group()) > 1 or text[a - 1:a] in ("-", "/") or re.match(r"\W{0,2}(?:\s*[=:]|\s+(?:suffix|version|option)\b)", text[b:b + 12], re.I) or \
+                        re.search(r"(?:suffix|version|option|code|letter)(?:es|s)?\W{1,3}$", text[max(0, a - 12):a], re.I) or \
+                        re.fullmatch(r"\W{1,6}", text[b:m.start()] if b <= m.start() else text[m.end():a]):
+                    return t.group()
+    return None
+
+
 PIN_IS = re.compile(r"\b[Pp]ins? (\d{1,3}(?:(?:, ?(?:and )?| and | & )\d{1,3})*) (?:is|are) ((?:the )?[A-Z/][A-Z0-9_+/#-]*"
                     r"(?:(?:, ?(?:and )?| and | & )[A-Z/][A-Z0-9_+/#-]*)*)(?![A-Za-z0-9])")
 _LEVEL_WORDS = {"HIGH", "LOW", "ON", "OFF", "TTL", "CMOS", "A", "AN", "I", "ESD", "NOT", "IN", "AT"}
@@ -707,6 +745,9 @@ def said_otherwise(texts, part, mapping):
     """Why the PDF's own words say this part's pins are not the drawing's, else None: a sentence that names this part
     last before it and gives a pin another name ('In the XY1234 pin 3 is SYNC'), or says its pins differ."""
     from .eval.score import norm_name
+    turned = turned_suffix(texts, part)
+    if turned:
+        return f"the PDF names {turned} beside the words for a reversed or another pinout"
     for p, text in enumerate(texts, 1):
         if not re.search(r"(?i)\bpin", text):
             continue

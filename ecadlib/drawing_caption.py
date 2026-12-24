@@ -9,7 +9,8 @@ own_drawing(data, page, part, packages, n, texts) -> Own or None. Everything has
     positively other devices' (an X that would stand for a letter refuses the page);
   - what the part's number says after the caption's name is no variant of its own (variant()): the PDF prints the device
     by that name and no longer one that the part's number also begins with (MIC2009A for MIC2009AYM6 under 'MIC20X9');
-    What follows its hyphen is a reel, a printed voltage or a defined grade (_suffix_told), or the caption prints it too;
+    What follows its hyphen is a reel, a printed voltage or a defined grade (_suffix_told), or the caption prints it too, and so is
+    what follows a package's code ('103E/SN-R'); no piece of it stands beside the words for a reversed pinout (turned_suffix);
   - no other device's name stands as near to the outline as its caption does, in whatever kind of line (a range of
     devices, a sentence): a caption that names_of() cannot read is so no hole;
   - of the caption's outlines exactly one has this part's number of pins and its package printed at it.
@@ -118,15 +119,14 @@ def fits(name, part):
     return bool(mine) and said == mine
 
 
-_REEL = {"TR", "TRL", "RL", "RL7", "R7", "REEL", "REEL7"}
-
-
 def _suffix_told(core, mine, page):
     """Does a number's text after its hyphen name nothing but what no pinout hangs on: a reel, a voltage the PDF prints, a
     temperature grade the PDF's ordering list defines ('E = -40\u00b0C to +125\u00b0C'), or a value and grade ('103E') it lists for two
     other devices too? '-SD', '-BYP', '-1' are the maker's names of other devices as often as not."""
+    from .pin_drawing import _REELS
+
     def told(s):
-        if s in _REEL:
+        if s in _REELS:
             return True
         if re.fullmatch(r"\d{1,2}\.\d{1,2}|5|12|15", s):
             return bool(re.search(rf"(?<![\d.]){re.escape(s)}\s?V\b", page))
@@ -146,7 +146,10 @@ def variant(name, part, texts, packages=(), sisters=()):
     alone = lambda s: re.search(rf"(?<![A-Z0-9]){re.escape(s)}(?![A-Z0-9])", page)
     if not alone(core):
         return f"the PDF does not print {core} by itself"
-    from .pin_drawing import SAID_DIFFERENT
+    from .pin_drawing import SAID_DIFFERENT, turned_suffix
+    turned = turned_suffix(texts, part)
+    if turned:
+        return f"the PDF names {turned} beside the words for a reversed or another pinout"
     if any(SAID_DIFFERENT.search(s) and re.search(rf"(?<![A-Z0-9]){re.escape(core)}(?!\d)", s)
            for s in re.split(r"(?<=[.;:])\s+(?=[A-Z\u2022])|\n\s*\n", page)):
         return f"the PDF says that pins of a {core} differ"
@@ -171,8 +174,10 @@ def variant(name, part, texts, packages=(), sisters=()):
         return f"the PDF does not say what follows {core} in {part}"
     kin = [s for s in sisters if _core(s, part) != ""]
     if "-" not in name:
-        if mine and not _suffix_told(core, mine, page):
-            return f"the caption does not say what -{mine} after {whole} stands for"
+        after = [x for s in re.split(r"[#/, ]+", _HYPHENS.sub("-", str(part or "")).strip().upper())[1:] for x in s.split("-")[1:]]
+        for s in ([mine] if mine else []) + after:
+            if not _suffix_told(core, s, page):
+                return f"the caption does not say what -{s} after {whole} stands for"
         return f"the page also draws a {kin[0]}" if kin else None
     if "X" in name.partition("-")[2]:                     # a wildcard: this number is listed, and every other suffix is
         if not alone(f"{whole}-{mine}"):                  # one of the maker's own order codes
