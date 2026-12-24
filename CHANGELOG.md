@@ -11,25 +11,78 @@ a minor release may change command-line options and file formats.
 
 ### In short
 
-**Did ecadlib 0.4.1 or older make Altium parts for you? Look at this first.** Some of their pins, mostly supply and ground
-pins, could end up with no net in Altium. The pads of such pins are then not connected on the board, and nothing said so.
+#### Parts that 0.4.1 or older made: look at these first
 
-- **Which parts.** Altium parts made from 35 symbols of KiCad's library, among them TPD4E02B04DQA, TPS3430WDRC, CH334U,
-  MIC5350, TPS7A4101DGN, LM76002, LM76003, LM76005, OPA855, OPA858, OPA859, nRF9160 and the memory MT41K256M16. Versions 0.3.0
-  and 0.3.1 also did it with 23 more, among them the bare ESP32-S3 chip (not the WROOM module), CH340K and CH32V203C.
-  [All 58 symbols with their pins](#altium-symbols-with-pins-on-no-net-made-by-030-to-041). KiCad libraries are not affected.
-- **Such a part in your library.** An update alone does not repair it. Run your list again with 0.4.2: it holds the part
-  and names the pins. Build the part again (`ecadlib librarian BOM --refresh PART`), look at the change and approve it
-  (**Approve the update** on ecadlib's page; in a terminal, `ecadlib part status plan.json` shows the change and the command).
-  Then sync your Altium library or push to Altium 365 again. Until then the old symbol stays there and can still be placed.
-- **In Altium 365, from version 0.3.0 or 0.3.1.** A push does not replace such a part, and ecadlib says so: replace its symbol
-  there by hand.
-- **Such a part in a design.** Update it from the library, then check that every pin in the list has its net.
-- **A board that is already made.** Look at these pads. They have no connection unless somebody drew one by hand.
-- **How we know.** We read back the files that each version writes and compared them with KiCad's library. What Altium does
-  with such a pin is what its manual says; nobody has opened an old or a repaired part in Altium itself yet.
+ecadlib 0.4.1 and older released some wrong parts, and nothing said so. An update alone repairs none of them. After it, run each of your
+lists once with `--refresh`:
 
-**New in this version**
+```
+ecadlib librarian BOM.xlsx --refresh
+```
+
+On ecadlib's page that is **Redo all**. If you gave a folder with `-o` before, give the same one. ecadlib then builds every part again,
+holds what it doubts and says why. What it holds can still be right, and the old version stays in your library until you decide. With an
+AI key this costs money again: about 4 cents for a part from a library, about 27 cents for one built from its datasheet. The page asks
+first, the command line shows the price and goes on.
+
+To ask only about the parts below, write their names behind it, as they stand in your list:
+
+```
+ecadlib librarian BOM.xlsx --refresh MSP430G2231IN14 LT1307CMS8
+```
+
+**1. Wrong footprint or wrong pins, in Altium and in KiCad.** Only `--refresh` is sure to find these. A normal run and
+`ecadlib release-check` can pass over them without a word. We know of 42:
+
+| Part | What ecadlib built | What the part is |
+|---|---|---|
+| MSP430G2111IN14, MSP430G2121IN14, MSP430G2131IN14, MSP430G2211IN14, MSP430G2221IN14, MSP430G2231IN14 | TSSOP-14 | DIP-14 |
+| MSP430F1101AIDGV, MSP430F1111AIDGV, MSP430F1121AIDGV, MSP430F2101IDGV, MSP430F2111IDGV, MSP430F2121IDGV, MSP430F2131IDGV | TSSOP-20, pins 0.65 mm apart | TVSOP-20, pins 0.4 mm apart |
+| MSP430F1122IPW\*, MSP430F1132IPW\* | TSSOP-28 | TSSOP-20 |
+| MSP430F1122IDW\*, MSP430F1132IDW\* | SOIC-28, wide | SOIC-20, wide |
+| PIC18F96J60-I/PF, PIC18F96J65-I/PF, PIC18F97J60-I/PF | TQFP-100, 12 x 12 mm | TQFP-100, 14 x 14 mm |
+| LT1307CMS8\*, LT1307BCMS8\* | MSOP-10 | MSOP-8 |
+| Si8663BD-B-IS, Si8663BD-AS | SOIC-16, narrow | SOIC-16, wide |
+| TMC2224-LA\* | QFN-32 | QFN-28 |
+| PC3H4, PC3H4A | SMDIP-4 | SOP-4, smaller |
+| 1N5711UR, 1N5712UR, 1N6857UR, 1N6858UR | MELF | DO-213AA, smaller |
+| AP7361C-10ER, AP7361C-12ER, AP7361C-15ER, AP7361C-18ER, AP7361C-25ER, AP7361C-28ER, AP7361C-33ER | SOT-223 with 1 = IN, 2 = GND, 3 = OUT | SOT-223 with 1 = GND, 2 = OUT, 3 = IN |
+| BAT54AT, BAT54CT, BAT54ST | SOT-23 | SOT-523, smaller |
+| LM35DT | SO-8 | TO-220 |
+
+\* Only 0.4.1 released these seven. It also released some of the first 31 parts under a name with an ending for tape or lead-free, such as
+`MSP430F1122IPWR` or `LT1307CMS8#PBF`. The names in the last three rows were released by 0.3.0, 0.3.1 and 0.4.1, and only as they stand
+here: the full order numbers (`AP7361C-33ER-13`, `BAT54AT-7-F`, `LM35DT/NOPB`) were held.
+
+When such a part is held, pick the right symbol and footprint on ecadlib's page or with `ecadlib review plan.json`, then sync, push or export your
+library again. Until then the wrong one stays in it and can still be placed.
+
+**2. Altium symbols with pins on no net.** Some pins, mostly supply and ground pins, could end up with no net in Altium. Their pads
+are then not connected on the board. KiCad libraries are not affected.
+
+- **Which parts.** Those made from 35 symbols of KiCad's library, among them TPD4E02B04DQA, TPS3430WDRC, CH334U, MIC5350,
+  TPS7A4101DGN, LM76002, LM76003, LM76005, OPA855, OPA858, OPA859, nRF9160 and the memory MT41K256M16. Versions 0.3.0 and 0.3.1
+  also did it with 23 more, among them the bare ESP32-S3 chip (not the WROOM module), CH340K and CH32V203C.
+  [All 58 symbols with their pins](#altium-symbols-with-pins-on-no-net-made-by-030-to-041).
+- **What to do.** A normal run holds such a part too, and names the pins. Build it again with `--refresh`, look at the change and approve
+  it (**Approve the update** on ecadlib's page; in a terminal, `ecadlib part status plan.json` shows the change and the command). Then
+  sync your Altium library or push to Altium 365 again.
+
+**3. Resistors written `R100` or `R22`, without a part number.** 0.4.1 made 0.1 and 0.22 ohm of them. Many lists mean 100 and 22 ohm. A normal
+run holds them too: write `100R` or `0.1R` in your list.
+
+**For all of them**
+
+- **In a design.** Update the part from the library and route it again where its pads or pins have changed. With one of the second kind,
+  check that every pin in the list has its net.
+- **On a board that is already made.** Compare the part with the table before you solder it, or order the board again. Pads of the second kind
+  have no connection unless somebody drew one by hand.
+- **In Altium 365, from version 0.3.0 or 0.3.1.** A push does not replace such a part, and ecadlib says so: replace it there by hand.
+- **How we know.** We ran the old versions on these parts and read back what they built. The packages and pins are those of the makers'
+  documents or of a distributor. What Altium does with a pin of the second kind is what its manual says; nobody has opened an old or a repaired
+  part in Altium itself yet. There may be more wrong parts than we know of.
+
+#### New in this version
 
 - **Datasheets without an API key.** Claude Code, Claude Desktop or Codex can read them for ecadlib
   ([how](docs/mcp.md#free-datasheet-reads-your-assistant-reads-them)). ecadlib picks the pages and checks the answers as it
@@ -47,12 +100,15 @@ pins, could end up with no net in Altium. The pads of such pins are then not con
 - A held part gives one cause and one next step, in the same words on the page, in Altium, in KiCad and from your assistant.
 - About 440 repairs.
 
-**What is different after the update**
+#### What is different after the update
 
 Update with `pip install -U ecadlib`, or on Windows with the installer from the release page.
 
 - **More parts can wait for you.** A package that only your list names waits until a part search or the part number
-  confirms it: a free DigiKey or Mouser key does that. Lines that contradict their part number wait as well.
+  confirms it: a free DigiKey or Mouser key does that. Lines that contradict their part number wait as well, and so do
+  resistors written `R100` without a part number and chips whose KiCad symbol contradicts itself about the package.
+- **Parts that you released yourself are asked about once more**, because a release by hand needs a reason now: **Release anyway** on
+  ecadlib's page, or `ecadlib release-check plan.json --allow PART --reason "why"`.
 - **With an AI key, KiCad's and the standard footprints are no longer free:** about 4 cents each for the look at the maker's
   drawing. The ecadlib page, Altium and KiCad show the price and ask first; the command line shows it and goes on.
   `pad_drawing_check = "reads"` under `[datasheet]` leaves these looks out.
@@ -66,7 +122,9 @@ Update with `pip install -U ecadlib`, or on Windows with the installer from the 
 - If you use the ecadlib menu in Altium, close Altium and press **Add to Altium** on the setup page once more: that brings
   the new menu.
 
-**How far to trust it.** *Ready* means that a part passed ecadlib's own checks, not that anybody compared it with its
+#### How far to trust it
+
+*Ready* means that a part passed ecadlib's own checks, not that anybody compared it with its
 datasheet. In our last paid test (21 December, 110 parts read live with Claude Sonnet 5.6, before the last changes), 81
 parts were right. Four were built wrong, and ecadlib held all four for a person. We also tuned ecadlib on these 110 parts, so
 expect less on yours. Compare a part with its datasheet before you build a board with it. [All results](docs/benchmark.md)
@@ -76,9 +134,9 @@ expect less on yours. Compare a part with its datasheet before you build a board
 KiCad draws some supply and ground pins on one spot, shows one of them, hides the others and joins them all. ecadlib wrote the
 hidden ones into the Altium symbol without a net, so by Altium's manual their pads stay unconnected. 0.4.2 joins them to
 the pin that is shown. The names are those of KiCad's library; a small `x` stands for any letter or digit. These parts are
-rare: in 589 real parts lists of open-source boards (24,151 parts), three released parts came from such a symbol.
+rare: in 585 real parts lists of open-source boards (24,151 parts), three released parts came from such a symbol.
 `ecadlib release-check plan.json` names the ones in a library and holds them, without building anything. What to do about
-them stands above, under *In short*.
+them stands [above](#parts-that-041-or-older-made-look-at-these-first).
 
 Versions 0.3.0, 0.3.1, 0.4.0 and 0.4.1:
 
@@ -1409,7 +1467,9 @@ the part below it, this one is right.
   nothing and noted the change as published, although a person had approved it. The supply pins that 0.4.0 and 0.4.1 hid without a net
   (see above) would have stayed so in your workspace. Such a change is sent now, once, as a new revision of the same component. A part
   that did not change, or whose change still waits for you, is left alone as before. A part that 0.3.0 or 0.3.1 released to Altium 365
-  is still refused, because those versions kept no record of it: replace its symbol there by hand.
+  is still refused, because those versions kept no record of it: replace its symbol there by hand. A change of only these things that
+  you approved and pushed with 0.4.0 or 0.4.1 is not sent afterwards, because those versions noted it as published: replace that symbol
+  there by hand, too.
 
 ### What changed from 22 November to 21 December
 
