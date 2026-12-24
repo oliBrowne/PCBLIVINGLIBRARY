@@ -899,6 +899,27 @@ def _bar_hits(lines, name, num):
     return hits
 
 
+_LOW_WORD = re.compile(r"/|~\{|.*(?:#|\u0305)$")          # a word that carries its own active-low mark: /EN, ~{EN}, EN#
+
+
+def _either(lines, name, num):
+    """Does a row of pin `num` print `name` both ways, with an active-low bar or mark and without: 'EN or EN' with the
+    second one barred (STM6601), or 'EN (EN)'? Two versions of the device then share the row, and it does not say which
+    this part is. The name again in the pin's description ('RESET Reset input') is no second version."""
+    letters = lambda w: re.sub(r"[\W_]", "", w)
+    for line in lines or ():
+        at = [i for i, (_, w, _) in enumerate(line) if str(num) in _numbers(_bar_num(w))]
+        for i, (_, w, b) in enumerate(line if at else ()):
+            if i in at or norm_name(w.strip(",;:()")) != norm_name(name) or min(abs(i - k) for k in at) > 3:
+                continue
+            rest = [x[1] for x in line[i + 1:i + 3]]
+            j = i + 2 if len(rest) == 2 and rest[0].lower() in ("or", "/") else i + 1 if rest and re.match(r"\(.*\)$", rest[0]) else None
+            if j and letters(line[j][1]) == letters(w) and \
+                    bool(b or _LOW_WORD.match(w)) != bool(line[j][2] or _LOW_WORD.match(line[j][1].strip("()"))):
+                return True
+    return False
+
+
 def _drawn_low(lines, name, num):
     """Is `name` on the row of pin `num` printed with a bar over it, as the reader sees the page (bar_rows' lines)?
     True / False when every line that has the name within three words of the number says the same, else None (the
@@ -934,9 +955,11 @@ def _marks(pins, rows, col, pages, bars=None):
     barred = {norm_name(w.strip(",;:()")) for ln in lines for _, w, b in ln if b}       # names printed with a bar
     turned = set().union(*[set((seen.get("turned") or {}).get(pg) or ()) for pg in pages])
     sideways = any(pg in (seen.get("sideways") or ()) for pg in pages)
-    flipped, unsettled, both, apart, unseen = [], [], [], [], []
+    flipped, unsettled, both, apart, unseen, either = [], [], [], [], [], []
     for n, nm in pins:
         twins = [m for m in group[norm_name(nm)] if m != n]
+        if not twins and _either(lines, nm, n):
+            either.append(f"pin {n} {nm}")
         pair = any(low[m] != low[n] for m in twins)             # Q beside ~{Q}
         hits = _bar_hits(lines, nm, n) if lines else []
         bar = None if not hits or len(set(hits)) > 1 else hits[0]
@@ -952,6 +975,10 @@ def _marks(pins, rows, col, pages, bars=None):
         elif not low[n] and not printed[n] and not hits and (sideways or norm_name(nm) in turned):
             unseen.append(f"pin {n} {nm}")
     page = pages[0]
+    if either:                                         # (a doubt: no drawing or look settles which version this part is)
+        return {"status": "unchecked", "page": page, "doubt": True,
+                "why": f"the pin numbers agree with page {page}, but it prints {', '.join(either[:4])} in one row both with "
+                       "an active-low bar and without one: which of the two this part has is not settled"}
     if flipped:
         return {"status": "disagreed", "page": page,
                 "why": f"the pin numbers agree with page {page}, but it prints {', '.join(flipped[:4])} with an "
