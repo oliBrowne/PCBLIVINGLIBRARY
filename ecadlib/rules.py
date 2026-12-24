@@ -104,7 +104,8 @@ DEFAULTS = {
                   "download": "auto",
                   # ecadlib.ds_search: no link, part source or folder file gave a PDF: ask Claude's web search for the
                   # maker's (else a distributor's) PDF; billed to the person's own key (about $0.03 a part on Haiku), counted in
-                  # max_cost_usd, on by default since 2026-11-14 (every free way is tried first); false = never ("" model = Haiku)
+                  # max_cost_usd, on by default since 2026-11-14 (every free way is tried first); false = never ("" model = Haiku);
+                  # only in a run that reads with Claude at Anthropic: datasheet.Reader._not_claude
                   "web_search": True, "web_search_model": "", "web_search_max_uses": 3,
                   # the second search, for a package drawing the datasheet does not have (after a read that left a
                   # dimension blank): billed like the first; off by default
@@ -1127,7 +1128,8 @@ HELP = {
                          "to archive.org, and the part's review says the copy's date (on by default)",
     "datasheet.web_search": "when no link, part source or datasheet folder gave a PDF, ask Claude's web search for the "
                             "maker's PDF (else a distributor's); the PDF must name the part; billed to your key (about "
-                            "$0.03 a part), counted in max_cost_usd (on by default; false = never search)",
+                            "$0.03 a part), counted in max_cost_usd; only when Claude through Anthropic is your model "
+                            "(on by default; false = never search)",
     "datasheet.web_search_package": "also search for a package drawing the datasheet does not have, after a read that left "
                                     "a dimension blank; billed like the datasheet search (off by default)",
     "datasheet.web_search_pinout": "with web_search on, also search for the maker's pin-out file of a ball-grid part "

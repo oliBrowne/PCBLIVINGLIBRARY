@@ -7,12 +7,12 @@ for the newest good capture of each such link and downloads it as it downloads a
 part. Free, no key, no account.
 
 What is sent: the link itself, to archive.org, and only a public one (asked()): never a link to this machine, a
-private network's address, an intranet name, a link with a user name in it or one whose query holds a key or a
-signature. The copy can be an older revision than the maker's current one, so the part's review says where the PDF
-came from and when it was saved."""
+private network's address, an intranet name, a link with a user name in it or one that holds a key or a signature.
+An AI provider is given a link under the same rule (datasheet.private_link). The copy can be an older revision than
+the maker's current one, so the part's review says where the PDF came from and when it was saved."""
 import json
 import re
-from urllib.parse import parse_qsl, quote, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 API = "https://archive.org/wayback/available?url="
 WHERE = "Internet Archive"
@@ -26,8 +26,12 @@ STEP_DAYS = 365                                        # how far back each older
 # a maker's old domain no longer resolves either, and that is the link an archived copy is for)
 # (nor is a link to one followed when the person did not choose it: datasheet.unsafe_download)
 _INTRANET = re.compile(r"\.(local|localdomain|lan|internal|intranet|corp|home(\.arpa)?|private|test|invalid|localhost)\.?$", re.I)
-_SECRET_Q = re.compile(r"(key|token|secret|password|passwd|signature|sig|auth|credential|expires|policy)$|^x-amz-|^x-goog-",
-                       re.I)
+# the names under which a link holds a key, a signature or a session (access_token, X-Amz-Signature, jsessionid, pwd)
+_SECRET_Q = re.compile(r"(key|token|secret|password|passwd|passcode|signature|sig|auth|authorization|credentials?|expires|policy|"
+                       r"session_?id|sessid)_*$|(^|[^a-z])(sign|pwd|pass|jwt|hmac|hm|ticket|session|sdata|login|user_?name|e_?mail)$|^x-amz-|^x-goog-", re.I)
+# file stores: the link to a file is the key to it (whoever has it opens the file), and often names its owner
+_FILE_STORE = re.compile(r"(^|\.)(sharepoint\.(com|us|de|cn)|onedrive\.live\.com|1drv\.ms|(drive|docs)\.google\.com|"
+                         r"dropbox(usercontent)?\.com|box\.com|365\.altium\.com)$")
 _SNAPSHOT = re.compile(r"https?://web\.archive\.org/web/(\d{14})/(\S+)$")
 # what a link's failure says of this machine's network, not of the link: the Archive would not answer either
 _NO_NETWORK = re.compile(r"proxy CONNECT refused|ProxyError|offline and not downloaded", re.I)
@@ -35,10 +39,17 @@ _NO_NETWORK = re.compile(r"proxy CONNECT refused|ProxyError|offline and not down
 _SAME_AGAIN = re.compile(r"doesn't mention |: a guessed link, |: not downloaded \(|larger than \d+ MB|redirected to .*, not (used|followed)")
 
 
-def asked(url, resolve=True):
+def _named_values(u):
+    """The (name, value) pairs a link's text holds: in its query, behind its # and behind a ; of its path."""
+    return (parse_qsl(u.query, keep_blank_values=True) + parse_qsl(u.fragment)
+            + [tuple(p.partition("=")[::2]) for p in u.path.split(";")[1:]])
+
+
+def asked(url, resolve=True, _inside=0):
     """Why a link is never sent to the Archive, or None when it may be: a public http(s) link with nothing private
-    in it (datasheet.unsafe_download's rule for a web search's link, plus intranet names, user names and signed
-    queries). resolve=False: from the link's text alone, no name lookup."""
+    in it (datasheet.unsafe_download's rule for a web search's link, plus intranet names, user names, keys and
+    signatures, private file stores; also for a link inside the link: a viewer's ?file=https://...). resolve=False:
+    from the link's text alone, no name lookup. The reason never repeats a key."""
     from .datasheet import unsafe_download
     try:
         u = urlsplit(str(url))
@@ -49,8 +60,17 @@ def asked(url, resolve=True):
         return "the link holds a user name or password"
     if "." not in host.strip(".") or _INTRANET.search(host):
         return f"{host or 'no host'} is not a public site's name"
-    if any(_SECRET_Q.search(k) for k, _ in parse_qsl(u.query, keep_blank_values=True)):
-        return "the link's query holds a key or a signature"
+    if _FILE_STORE.search(host.rstrip(".")):
+        return f"a link to a file at {host} opens it for whoever has the link"
+    for name, value in _named_values(u):
+        if _SECRET_Q.search(name):
+            return "the link holds a key or a signature"
+        for _ in range(3):                            # (?url=https%253A%252F%252F... is encoded twice)
+            value = unquote(value)
+        if re.match(r"\s*(https?|file|ftp)://", value, re.I):
+            why = "too many links in one another" if _inside > 3 else asked(value.strip(), False, _inside + 1)
+            if why:
+                return f"it holds another link: {why}"
     return unsafe_download(url, public=True, resolve=resolve)
 
 

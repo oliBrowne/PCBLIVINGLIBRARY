@@ -1392,10 +1392,26 @@ def unpriced_refusal(model, cap, yes=False):
             "pass --yes (the app: confirm reading without a cost estimate)")
 
 
+def over_cap(est, own, approved=None):
+    """Why a check is not sent for what it costs, or "" when it may be: its worst case is over the person's own limit
+    ([agent.proof] max_cost_usd, 0 = none) or over the amount they approved for it (0 = nothing that costs money; None:
+    nobody was asked, or the price is unknown and was approved as such)."""
+    from .ai_cost import covers
+    most = est["usd_max"]
+    if most is None:                                  # (unpriced_refusal has decided)
+        return ""
+    if own and most > own:
+        return f"estimated up to ${most:.2f}, over [agent.proof] max_cost_usd = {own}; nothing sent"
+    if approved is not None and not covers(approved, most):
+        return f"estimated up to ${most:.2f}, over the approved ${approved:g}; nothing sent"
+    return ""
+
+
 def prove(item_or_part, workspace=None, rules=None, client=None, out_dir=None, key=None, render_only=False, say=None,
-          yes=False):
+          yes=False, approved=None):
     """Render ours + the datasheet pages, ask Claude once, check the answer strictly. Returns a Proof dict
-    (see the module docstring and AGENT_CONTRACT). Never raises for a missing key / datasheet: those are verdicts."""
+    (see the module docstring and AGENT_CONTRACT). Never raises for a missing key / datasheet: those are verdicts.
+    approved: the amount a person said yes to for this check (over_cap)."""
     from . import rules as RU
     rules = RU.resolve(rules, workspace or ".") if not isinstance(rules, dict) or "_file" not in rules else rules
     cfg = _settings(rules)
@@ -1495,9 +1511,8 @@ def prove(item_or_part, workspace=None, rules=None, client=None, out_dir=None, k
     cap = float(cfg.get("max_cost_usd") or 0)
     if est["usd_max"] is None and unpriced_refusal(model, cap, yes):
         return _proof("skipped", unpriced_refusal(model, cap, yes), **base)
-    if cap and est["usd_max"] > cap:
-        return _proof("skipped", f"estimated up to ${est['usd_max']:.2f}, over [agent.proof] max_cost_usd = {cap}; nothing sent",
-                      **base)
+    if over_cap(est, cap, approved):
+        return _proof("skipped", over_cap(est, cap, approved), **base)
     plan = inf["plan"] if inf else {"rails": [], "tier": "frontier", "guided": False}
     if inf and inf["ep"]["provider"] != "anthropic":   # rails for a non-Claude model (ecadlib.llm.rails)
         from .llm import rails as LRL

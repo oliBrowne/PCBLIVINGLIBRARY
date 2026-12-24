@@ -2058,7 +2058,7 @@ def build_request(source, part, package, model, effort, fallback=True, positions
     from . import datasheet as D
     kind, val = source
     src = ({"type": "base64", "media_type": "application/pdf", "data": base64.b64encode(val).decode()}
-           if kind == "base64" else {"type": "url", "url": D.api_url(val)})
+           if kind == "base64" else D.url_source(val))
     body = {"model": model, "max_tokens": CHECK_MAX_TOKENS, "system": [{"type": "text", "text": system(positions, pads, holes)}],
             "messages": [{"role": "user", "content": [{"type": "document", "source": src},
                                                       {"type": "text", "text": task_text(part, package)}]}],

@@ -368,11 +368,11 @@ def spend(ws_root, q, asked_usd, what):
     names = sorted(map(str, q.get("names") or []))       # the parts the quote is for: a yes to read one pays for no other
     key = {"tool": tool, "what": str(what), "names": names}
     g = _take_grant(ws_root, _digest("spend", key), fits=lambda g: g.get("price_unknown_ok") if not q["price_known"] else
-                    isinstance(g.get("approved_usd"), (int, float)) and q["usd_max"] <= g["approved_usd"] + AC.TOLERANCE)
+                    isinstance(g.get("approved_usd"), (int, float)) and AC.covers(g["approved_usd"], q["usd_max"]))
     if g:                                      # one run per grant
         return g.get("approved_usd"), bool(g.get("over_limit_ok")), bool(g.get("price_unknown_ok"))
     cap = own_cap()
-    if cap and q["price_known"] and not q["over_limit"] and q["usd_max"] <= cap + AC.TOLERANCE:
+    if cap and q["price_known"] and not q["over_limit"] and AC.covers(cap, q["usd_max"]):
         try:                                   # the person's own cap, set on their setup page: the run may start under it
             asked = AC.cap_usd(asked_usd, "approved_usd") if asked_usd is not None else None
         except ValueError:

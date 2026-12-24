@@ -288,15 +288,15 @@ def test_datasheet_urls_and_pdf_store():
         j = rd.job("TESTPART", [("https://a/view", "BOM"), ("https://a/ds.pdf", "LCSC")], "RGT")
         assert j["where"] == "LCSC" and j["body"]["messages"][0]["content"][0]["source"]["type"] == "base64"
         assert j["prov"]["attempts"][0]["error"].endswith("bytes)") and j["body"]["fallbacks"] == "default"
-        j = rd.job("TESTPART", [("https://a/view", "BOM"), ("https://blocked/x.pdf", "pattern")])
-        assert j["body"]["messages"][0]["content"][0]["source"] == {"type": "url", "url": "https://blocked/x.pdf"}
+        j = rd.job("TESTPART", [("https://a/view", "BOM"), ("https://blocked.example/x.pdf", "pattern")])
+        assert j["body"]["messages"][0]["content"][0]["source"] == {"type": "url", "url": "https://blocked.example/x.pdf"}
         # a maker's site that refuses this machine (403 Nexperia / Renesas, 429) is the API's to fetch; a 404 is not
-        http.pdfs.update({"https://maker/403.pdf": 403, "https://maker/429.pdf": 429, "https://maker/404.pdf": 404})
+        http.pdfs.update({"https://maker.example/403.pdf": 403, "https://maker.example/429.pdf": 429, "https://maker.example/404.pdf": 404})
         for code in (403, 429):
-            j = rd.job("TESTPART", [(f"https://maker/{code}.pdf", "KiCad")])
-            assert j["body"]["messages"][0]["content"][0]["source"] == {"type": "url", "url": f"https://maker/{code}.pdf"}, code
+            j = rd.job("TESTPART", [(f"https://maker.example/{code}.pdf", "KiCad")])
+            assert j["body"]["messages"][0]["content"][0]["source"] == {"type": "url", "url": f"https://maker.example/{code}.pdf"}, code
         try:
-            rd.job("TESTPART", [("https://maker/404.pdf", "KiCad")])
+            rd.job("TESTPART", [("https://maker.example/404.pdf", "KiCad")])
             raise AssertionError("404")
         except D.DatasheetError as e:
             assert "HTTP 404" in str(e)
@@ -865,7 +865,7 @@ def test_unconfirmed_lost_create_needs_yes():
 
 
 def test_effort_and_page_limit_follow_the_model():
-    eff = lambda m, e: D.build_request(("url", "https://x/a.pdf"), "P", model=m, effort=e)[1]["output_config"].get("effort")
+    eff = lambda m, e: D.build_request(("url", "https://x.example/a.pdf"), "P", model=m, effort=e)[1]["output_config"].get("effort")
     assert eff("claude-haiku-4-5", "high") is None and eff("claude-sonnet-4-5", "max") is None
     assert eff("claude-opus-4-6", "xhigh") == "high" and eff("claude-opus-4-5", "max") == "high"
     assert eff("claude-opus-5-5", "xhigh") == "xhigh" and eff("claude-some-new-model", "low") == "low"
