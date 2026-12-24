@@ -6,7 +6,7 @@ is now kept and built, but the part waits for a person, who releases it or picks
 import contextlib, io, json, tempfile
 from pathlib import Path
 
-from ecadlib import ai_review as AR, librarian as L, mcp_server as M, messages as MS, release_check as RC, resolve as R
+from ecadlib import ai_review as AR, change_cli as CC, librarian as L, mcp_server as M, messages as MS, release_check as RC, resolve as R
 from tests import test_librarian as TL
 from tests.fixtures_lite import person_confirms
 from tests.test_resolve import make_plan
@@ -119,7 +119,12 @@ def test_a_persons_other_pick_does_not_release_the_assistants_symbol():
             assert _item(plan)["status"] == "held" and any("picked the symbol" in v for v in _item(plan)["verify"]), n
 
 
+ZIGZAG = {"Device:R_US": TL.ksym("R_US", ["1", "2"], "R", desc="Resistor, US symbol")}
+
+
 def _two_resistors(d, **kw):
+    """Two resistors on one symbol file, drawn as KiCad's R_US; its plain R is another symbol of the same kind."""
+    kw.setdefault("http", TL.FakeHTTP(syms=ZIGZAG))
     bom = "Designator,Qty,Value,Manufacturer,Manufacturer Part Number,Package,Description\n" \
           "R1,1,10k,Yageo,RC0603FR-0710KL,0603,RES 10K 1% 0603\nR2,1,1k,Yageo,RC0603FR-071KL,0603,RES 1K 1% 0603\n"
     items, http = TL.run(d, sources=["kicad"], bom=bom, **kw)
@@ -144,14 +149,32 @@ def test_parts_sharing_a_symbol_file_stay_released_as_a_person_left_them():
     with tempfile.TemporaryDirectory() as d:
         items, plan, src = _two_resistors(d)
         a, b = items
-        R.choose(plan, a, "symbol", "kicad:Device:LED", src=src, approve=False)
+        R.choose(plan, a, "symbol", "kicad:Device:R", src=src, approve=False)
         for n in items:
-            assert any("picked the symbol kicad:Device:LED" in v for v in _item(plan, n)["verify"]), _item(plan, n)
+            assert any("picked the symbol kicad:Device:R," in v for v in _item(plan, n)["verify"]), _item(plan, n)
         _allow(plan)
         for kw in ({}, {"refresh": list(items)}):
             again, _, _ = _two_resistors(d, **kw)
             assert {n: i["status"] for n, i in again.items()} == {a: "ready", b: "ready"}, \
                 (kw, [i["hold_reasons"] for i in again.values()])
+
+
+def test_a_symbol_of_another_kind_never_replaces_a_released_one():
+    """An assistant put an LED's symbol on a released resistor, and both parts of that file were held until a person looked. The line itself says
+    'RES 10K', so the pick fails the release check: the parts stay as released, and it waits as a change that says why. Approving answers that."""
+    with tempfile.TemporaryDirectory() as d:
+        items, plan, src = _two_resistors(d)
+        a, b = items
+        r = R.choose(plan, a, "symbol", "kicad:Device:LED", src=src, approve=False)
+        assert r["change"][0]["action"] == "hold" and {i["status"] for i in json.loads(plan.read_text())} == {"ready"}, r
+        assert _item(plan, a)["source"]["symbol"] == items[a]["source"]["symbol"] == "kicad:Device:R_US"
+        asked = _item(plan, a)["change"].get("asked") or []
+        assert any("the symbol drawn is an LED's but" in v for v in asked), _item(plan, a)["change"]
+        done = CC.approve(plan, [a], who=ANN, comment="drawn so on purpose")
+        assert {x["result"] for x in done} == {"released"} and "an LED's" in next(x for x in done if x["part"] == a)["warning"], done
+        for _ in range(2):                                                                # (without `asked` the next run held what was just approved)
+            again, _, _ = _two_resistors(d)
+            assert {n: i["status"] for n, i in again.items()} == {a: "ready", b: "ready"}, [i["hold_reasons"] for i in again.values()]
 
 
 def test_a_released_part_keeps_its_release():

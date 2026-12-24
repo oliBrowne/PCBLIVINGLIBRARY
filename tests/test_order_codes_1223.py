@@ -243,13 +243,14 @@ def test_a_line_that_says_something_else_of_the_part():
                               ("5V", CAN, "5V"), ("P\u2011Channel MOSFET", FET, "P-channel"), ("LDO 5\u00a0V", LDO, "5 V"), ("稳压器 输出5V 2A", LDO, "5V"),
                               ("Voltage (V): 5", LDO, "5V"), ("Output Voltage: 5.0", LDO, "5.0V"), ("Imax [A]: 4", LDO, "4A"), ("Capacity (Mbit): 64", FLASH, "64Mbit"),
                               ("TVS DIODE 3.3VWM 14.1VC SOD523", TVS, "3.3VWM"), ("NOR Flash 1024M", FLASH, "1024M"), ("2x N-Channel MOSFET", FET, "2x"),
-                              ("Dual op amp", LDO, "op amp"), ("comparator", LDO, "comparator"), ("LDO voltage regulator 3.3V", CAN, "regulator"),
-                              ("Buck converter", OPAMP, "regulator"), ("Microcontroller", CAN, "microcontroller"), ("Power MOSFET", FLASH, "MOSFET"),
+                              ("Dual op amp", LDO, "op amp"), ("comparator", LDO, "comparator"), ("LDO voltage regulator 3.3V", CAN, "linear regulator"),
+                              ("Buck converter", OPAMP, "DC-DC converter"), ("Microcontroller", CAN, "microcontroller"), ("Power MOSFET", FLASH, "MOSFET"),
                               ("CAP CER 10UF X5R 0805", LDO, "capacitor"), ("RES 0.01 OHM 1% 1W 2512", CAN, "resistor"), ("CRYSTAL 16.0000MHZ", AVR, "crystal"),
                               ("LED GREEN CLEAR 0603", FET, "LED"), ("CONN HEADER VERT 4POS", GATE, "connector"), ("IC GATE NOR 4CH 2-INP", GATE, "4CH"),
                               ("EEPROM 512Kbit", EE1M, "512Kbit"), ("2Mbit EEPROM", EE1M, "2Mbit"), ("64KB EEPROM", EE1M, "64KB"),
                               ("Single 2-input OR gate", GATE, "OR gate"), ("IC GATE NAND 1CH 2-INP", GATE, "NAND gate"), ("RS-485 transceiver", CAN, "RS-485")):
-        assert U(line, facts).lower() == said.lower(), (line, U(line, facts), said)
+        heard = U(line, facts) or OC.other_kind(line, facts)                                # (the two are asked of every such part)
+        assert heard.lower() == said.lower(), (line, heard, said)
 
 
 # ---------------------------------------------------------------- the whole way through the librarian

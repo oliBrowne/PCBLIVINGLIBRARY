@@ -139,14 +139,37 @@ a minor release may change command-line options and file formats.
   or amperes than its number has (`60V 2A` beside a B240A, which is a 40 V one). A part whose first line gives no footprint is
   compared with the one a later line names. A KiCad netlist (`.net`) is read with the Description typed on the schematic, not the
   symbol library's.
+- **A line that says it is another part than its number is held, whatever cell says so.** A stress test changed one cell
+  of right lines, and 177 of 488 still came out ready. Held now: `Zener` or `LED` in the description of a 1N4148W and
+  `op amp` beside a timer (`ecadlib/part_kinds.py`: which words name which kind of part); an LM339's schematic symbol
+  beside the number of an LM393, or a capacitor's on a resistor; `use BSS84`, `P-channel`, `5V version` or `TSSOP` under
+  any other column; a comparator on `R7`; a description that is nothing but another part's number. What a part works
+  with (`LED driver`, `for ESP32`, `LED ESP32`), the block of the board it is in (`Category: Sensors`), a second choice
+  (`or BSS138`), a symbol with the same pins and a name KiCad does not know hold nothing. An LM393 on `R7` used to be
+  filed as `RES-SOIC8-LM393DR`. Also held: `N-MOSFET 60V` beside a 30 V transistor, `3A Buck` beside a 1 A converter; a
+  chip whose datasheet reading and whose part search print different body sizes (3x3 mm and `16-QFN (4x4)`); and, with
+  no part search, a maker's name beside a number that only another maker has (TI and STM32F103C8T6, Molex and
+  B2B-PH-K-S). The same goes for the parts lists hold most of: `22k` or `varistor` beside a 10k resistor's number
+  (`thermistor NTC` drew a thermistor), `green` beside a red LED, `5 A` beside a 3 A fuse, `16 MHz` beside a 12 MHz
+  crystal, `USB`, `XH` or `5.08mm` beside a JST PH connector, a polarized symbol beside a ceramic's number, a resistor
+  on `U3`. The words are read in eight languages (`ecadlib/part_words.py`). A numbered resistor described as
+  `feedback divider top` gets its symbol now. And a description that belongs to another part: `IC REG LDO 5V SOT-89-3`
+  on a capacitor's line or `RES 10K 1% 0603` on a connector's, or nothing but `100nF 50V` on a resistor's
+  (`LDO output cap` and `Hall sensor` hold nothing), `14 pin` or `through hole` beside a footprint of 8 surface pads,
+  `5V output` beside a 3.3 V regulator, all of them also as a column of their own (`Number of Pins: 14`), and a shop's
+  order code with another part's name in it.
+- A symbol an assistant picks for a released part no longer replaces the released one when the line says another kind of part
+  (an LED's on `RES 10K`): it waits as a change that says so, and approving it answers that.
+- `Désignation` beside a column of values is read as the description, and a German `Bauteil` column of `R1, R2` as the designators.
 - A resistor, capacitor or coil without a part number is filed with the ratings its list gives in columns of their own: `4u7` beside
   Dielectric X7R, Tolerance 10% and Voltage 16V was `CAP 4.7uF 0603`, and nobody could tell from the library which one to buy. Two
   lines of one part that say two ratings are held, and so is one line that does (16V in the description, 25V under Voltage, or `16V
   ceramic 25V` in one cell). A released one whose rating changes waits for approval, also when the list gave none for a run in between.
-- An update no longer holds a released part because ecadlib now reads more of its line (an LCSC number beside an unchanged part number,
-  `1nF` for `1n`), because of a word for the circuit in a resistor's or a capacitor's description (`USB-C configuration resistor`,
-  `feedback divider top`; `LDO` alone still holds it, and so does `divider module`), or because a maker has two names (Royal Ohm / Uni-Royal). A part that kept its name when its value was typed another way keeps it on every
-  later run.
+- An update no longer holds a released part because ecadlib now reads more of its line (an LCSC number beside an unchanged
+  part number, `1nF` for `1n`), because of a word for the circuit in a resistor's or a capacitor's description
+  (`USB-C configuration resistor`, `feedback divider top`; `LDO` alone still holds it, and so does `divider module`), or
+  because a maker has two names (Royal Ohm / Uni-Royal). A part that kept its name when its value was typed another way keeps
+  it on every later run.
 - Two lines that went out wrong are held: a 1N4001 (50 V) beside `1000V 1A`, and a coil's part number beside `ferrite bead`, which was
   drawn as a bead.
 - More resistors whose Value is a plain number are read as ohms. A price or stock column (`Unit Price (USD)`) no longer

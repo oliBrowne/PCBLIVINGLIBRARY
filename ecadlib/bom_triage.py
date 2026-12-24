@@ -1271,6 +1271,15 @@ def _designation_column(df, headers, mapping):
         and sum(map(_is_refs, des)) >= 0.5 * len(des) else None
 
 
+def _description_column(df, headers, mapping, columns=None):
+    """The header 'Désignation' of a French list, its description, when another column holds the values ('Valeur') and its cells are
+    no designators; it goes before the remarks, which stand in for a missing description. None when there is no such column."""
+    if columns or "value" not in mapping or _hnorm(mapping.get("description", "notes")) != "notes":
+        return None
+    h = next((h for h in headers if _fold(h) == "designation" and h not in mapping.values()), None)
+    return h if h and (cells := _texts(df, headers, h)) and sum(map(_is_refs, cells)) < 0.2 * len(cells) else None
+
+
 def _value_column_by_content(df, headers, mapping, columns=None):
     """The header of an unread column that holds the values of the board's resistors, capacitors and coils, when no header
     said Value or Comment: 'Name' in EasyEDA's own export, 'Resistance', 'Item', 'Type'. Only by its cells: two of three on
@@ -1296,7 +1305,9 @@ def _value_column_by_content(df, headers, mapping, columns=None):
 _REF_HEADERS_STRONG = {"customer", "customer no", "customer reference", "customer ref", "cust ref", "customer part", "component name",
                        "component", "components", "identifier", "symbol", "symbols", "label", "labels", "position",
                        "positions", "ref no", "ref number", "reference number", "reference designator",
-                       "reference designators", "part reference", "part references", "part ref", "location on board"}
+                       "reference designators", "part reference", "part references", "part ref", "location on board",
+                       "bauteil", "bauteile", "bauelement", "bauelemente", "composant", "composants", "componente", "componentes",
+                       "componenti"}                              # (or the part's name: only its cells tell)
 _REF_HEADERS_WEAK = {"", "part", "parts", "name", "names", "item", "items", "id", "loc"}
 _VALUE_CLASS = {"R": "R", "F": "C", "H": "L"}
 
@@ -1528,6 +1539,9 @@ def _read_table(p, raw, hdr_row, end, headers, two, columns, widths, shown, long
     named = _designation_column(df, headers, mapping) or _value_column_by_content(df, headers, mapping, columns)
     if named:
         mapping["value"] = named
+    says = _description_column(df, headers, mapping, columns)
+    if says:
+        mapping["description"] = says
     return _check_rows(p, raw, df, headers, mapping, widths, hdr_row, two, shown, long_cells, symbol_part=symbol_part,
                        columns=columns, aside=aside)
 

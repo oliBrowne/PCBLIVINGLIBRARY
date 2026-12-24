@@ -116,6 +116,12 @@ EXAMPLES = {
                            "AMS1117-1.5, AMS1117-1.8, AMS1117-2.5 too, one for each voltage): put the whole part number in the part number column",
     "librarian.other_part": "part number: the BOM line's description 'BSS138 N-channel MOSFET' names BSS138, another part than its number 2N7002: "
                             "check which of the two the line is, then fix the BOM line",
+    "librarian.drawn_other": "part number: the BOM line was drawn with the symbol AMS1117-5.0, another part than its number AMS1117-3.3: 5 V, not 3.3 V: "
+                             "check which of the two the line is",
+    "librarian.drawn_kind": "part kind: the BOM line was drawn with the symbol C_Small, a capacitor's, but the part built is a resistor: check which part "
+                            "the BOM line is",
+    "librarian.designator_clash": "part kind: the designator Q1 is a transistor's but KiCad has the part number LM393DR in its library Comparator: "
+                                  "check which part the BOM line is",
     "bom.connector_word": "fields: Manufacturer Part Number is empty: the Description cell of J2 says 'female', which the footprint's name does not",
     "bom.number_open": "fields: Manufacturer Part Number is empty: the Value says 'STM32G474RBTx': the x stands for what is left open "
                        "(another x is another part): put the whole part number in the part number column",
@@ -269,6 +275,8 @@ EXAMPLES = {
                                    "for SS35 confirms it: compare with the datasheet",
     "librarian.bom_vs_symbol_footprint": "footprint: the BOM names QFN-48-1EP_7x7mm but the symbol's Footprint property is "
                                          "LQFP-48_7x7mm: check which package the part has",
+    "librarian.leads_clash": "footprint: the land built is SOIC-8_3.9x4.9mm_P1.27mm (8 pins) but the BOM line says 14 pins ('Pins: 14'): check which "
+                             "part the line is",
     "librarian.chip_size_clash": "footprint: the land built is 0402 (C_0402_1005Metric) but the BOM description says 0603 "
                                  "('CAP CER 0.1UF 50V X7R 0603'): check which size the part is",
     "librarian.size_code_clash": "footprint: the land built is 0402 (R_0402_1005Metric) but the part number NCP18XH103F03RB "
@@ -343,6 +351,8 @@ EXAMPLES = {
                               "0805) is 6.3 V: the part is worse than the line asks for; fix the BOM line",
     "librarian.size_power": "rating: Value '10k 5W' asks for 5 W but the best chip resistor of its size 0603 is 0.4 W: the part is "
                             "worse than the line asks for; fix the BOM line",
+    "librarian.asks_more": "rating: the BOM line asks for 60 V but the part search description 'MOSFET N-CH 30V 5.7A SOT23-3L' says 30 V: the "
+                           "part is worse than the line asks for; fix the BOM line",
     "librarian.maker_clash": "maker: the BOM names Rohm but the part search lists onsemi for this part number: check "
                              "whose part it is",
     "librarian.whose_part": "maker: the part search lists UMW for SN65HVD230DR but its letters 'DR' are Texas Instruments's: check "

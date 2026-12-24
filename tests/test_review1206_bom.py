@@ -107,7 +107,7 @@ def test_b1_ordinary_unread_columns_hold_nothing(tmp_path):
             ("UUID", "3f2a1b3c-60ab-42cd-9e11-0123456789ab"), ("Stock ID", "004512"), ("Bin", "A12-B3"),
             ("Remarks", "use X7R only, AEC-Q200 preferred, UL94V-0"), ("Comment2", "decoupling U1 pin 14, see AN4545"),
             ("Characteristics", "Thick Film 1/10W ±1% 100ppm/°C"), ("Specs", "100nF ±10% 50V X7R 0603 MLCC - SMD/SMT ROHS"),
-            ("Name", "CAP_100NF_0603_X7R_50V"), ("DesignItemId", "Res1"), ("Link", "https://www.digikey.com/en/products/detail/yageo/RC0603FR-0710KL/726880"),
+            ("Name", "CAP_100NF_0603_X7R_50V"), ("DesignItemId", "Cap"), ("Link", "https://www.digikey.com/en/products/detail/yageo/RC0603FR-0710KL/726880"),
             ("Order Date", "15-Jan-2024"), ("Unit Price", "$0.0123"), ("Mid X", "12.7000"), ("Rotation", "90.000000"),
             ("Layer", "F.Cu"), ("HTS Code", "8533.21.0030"), ("ECCN", "EAR99"), ("Lead Time", "12 weeks"), ("Height", "0.55mm"),
             ("Series", "E96"), ("Packaging", "7inch reel"), ("Alternate", "Yageo or equiv"), ("Net", "VBUS_5V0"),
@@ -116,7 +116,8 @@ def test_b1_ordinary_unread_columns_hold_nothing(tmp_path):
         assert BT._unread_part_number(h, cell) is None, (h, cell)
         lines = _read(tmp_path, f'Designator,Qty,Value,Footprint,MPN,"{h}"\nC1,1,100nF,0603,,"{cell}"\n')
         assert not lines[0].get("bom_hold"), (h, cell, lines)
-    cols = [x for x in cols if x[0] not in ("Package", "Comment2")]      # (held by older checks: another package, 'pin')
+    # held by other checks: another package, 'pin' (and a DesignItemId 'Res1', a resistor's symbol: test_contradictions_1223)
+    cols = [x for x in cols if x[0] not in ("Package", "Comment2")]
     head = "Designator,Qty,Value,Footprint,Description," + ",".join(f'"{h}"' for h, _ in cols)
     row = "C1,1,100nF,0603,CAP," + ",".join(f'"{c}"' for _, c in cols)
     plan = _plan(tmp_path, head + "\n" + row + "\n")                     # all of them on one line: released

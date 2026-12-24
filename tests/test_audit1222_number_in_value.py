@@ -340,8 +340,9 @@ def test_a_transistor_s_symbol_of_the_other_polarity_is_compared_with_the_part_s
                         ({"Remark": "PNP"}, False)):
         ln = {"designator": "Q1", "value": "X1", "mpn": "X1", "libref": cells.get("LibRef", ""), "other_cells": {k: v for k, v in cells.items() if k != "LibRef"}}
         assert bool(L.words_clash({}, {}, ln, row)) == held, (cells, L.words_clash({}, {}, ln, row))
-    zener = {"designator": "D1", "value": "X1", "mpn": "X1", "libref": "D_Schottky"}                       # (any other kind: a stand-in with the same pins)
-    assert not L.words_clash({}, {}, zener, {"src_description": "DIODE ZENER 5.1V 300MW SOT23"})
+    zener = {"designator": "D1", "value": "X1", "mpn": "X1", "libref": "D_Schottky"}                       # (another kind of diode: a contradiction too)
+    assert L.words_clash({}, {}, zener, {"src_description": "DIODE ZENER 5.1V 300MW SOT23"})
+    assert not L.words_clash({}, {}, dict(zener, libref="D"), {"src_description": "DIODE ZENER 5.1V 300MW SOT23"})
 
 
 @lite
