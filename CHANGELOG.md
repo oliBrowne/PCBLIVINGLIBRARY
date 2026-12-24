@@ -1203,6 +1203,11 @@ a minor release may change command-line options and file formats.
   "A1". The drawing and the pin numbers were right, and so is a board wired in the schematic; a script or an assistant that
   goes by the names turned the diode round. A diode already released keeps its names until you build it again
   (`librarian BOM --refresh PART`), and that change waits for your approval.
+- A KiCad footprint whose hole is smaller than the least size the maker's drawing prints is held, unless the drawing shows that
+  the lead goes in: a lead it calls square or round, at its thickest, a square one over its corners. Such a part is released with
+  a warning that gives both holes. Until now a 1.0 mm hole passed for a printed 3.0 mm as "up to 0.00 mm from the maker's printed
+  land", because it was compared with itself. A hole inside the maker's printed tolerance is no longer called another size (JST
+  PH: KiCad's 0.75 mm for 0.7 to 0.8 mm).
 
 ## [0.4.2] - 2026-12-21
 
