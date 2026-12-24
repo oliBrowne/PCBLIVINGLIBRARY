@@ -1132,10 +1132,12 @@ def ep_named(s):
 def names_agree(a, b):
     """Two reads name a pin the same: equal after normalising, one read's name is the other's alias in brackets
     ("K" vs "cathode (K)", "VO" vs "VO (output)"), or one calls the exposed pad by its pad name ("GND" vs "PowerPAD")."""
+    from .house_style import part_low, pin_low
+    if part_low(a) != part_low(b):                               # ~{INT}SQW is not INTSQW, INTSQW_N or ~{INTSQW}: the bar is
+        return False                                             # one function's
     na, nb = _names(a), _names(b)
     if na & nb:
         return True
-    from .house_style import pin_low
     (ba, sa), (bb, sb) = pin_low(a), pin_low(b)
     if sa and sb and norm_pin_name(ba) == norm_pin_name(bb):     # RESET_N vs ~{RESET}: both mark it active low
         return True
@@ -1716,13 +1718,14 @@ def compare_pins(a, b, ep=(), tab=None):
     # the same name with the active-low mark in one read only (EN vs ~{EN}, Q vs /Q) is the pin's sense inverted:
     # names_agree() reads both as one name, so the mark is compared on its own (full review 2026-11-10, 3.4)
     from .eval.score import active_low
+    from .house_style import part_low
     from .pin_drawing import _alternates, _one_of
 
     def marks(name, names):                       # a multi-function name's functions, each with its own mark: active_low
         return {norm_pin_name(t): active_low(t, names) for t in _alternates(name)}   # reads none in '~{RESET}/PB5'
 
     def flipped(n):                               # (review 2026-11-25, r3 F2: '~{RESET}/PB5' agreed with 'RESET/PB5')
-        if active_low(na[n], na.values()) != active_low(nb[n], nb.values()):
+        if active_low(na[n], na.values()) != active_low(nb[n], nb.values()) or part_low(na[n]) != part_low(nb[n]):
             return True
         if len(_alternates(na[n])) < 2 and len(_alternates(nb[n])) < 2:
             return False

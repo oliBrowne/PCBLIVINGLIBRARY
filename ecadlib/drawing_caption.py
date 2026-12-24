@@ -188,6 +188,22 @@ def _thin(text):
     return re.sub(r"(?i)\bTSOT(?=-?\d)", "SOT", str(text or ""))
 
 
+def _sets_voltage(label):
+    """Is a pin, or one function of it, an adjustable regulator's: FB, VFB1, V_ADJ, ~{ADJ}/BYP, VOSET, FEEDBACK, TRIM (not
+    RESET, OFFSET, nor two functions whose letters meet: OFF_BYP)?"""
+    label = str(label).upper()
+    return bool(re.fullmatch(r"V?F/B\d?", label)) or any(re.search(
+        r"ADJ|FEEDB|TRIM|(?<!OF)FB|(?<!RE)(?<!OFF)SET", re.sub(r"[^A-Z0-9]", "", w)) for w in re.split(r"[/()\[\],;|]", label))
+
+
+def _fixed(part):
+    """Does a part's number say a fixed output voltage: a piece of its own ('-3.3', '-5-TR', '/3V3'), or two digits or more
+    among the letters after the device's digits ('XY4131ES33')? One digit there is as often a package's (S5)."""
+    first, *rest = re.split(r"[^A-Z0-9.]+", _HYPHENS.sub("-", str(part or "")).strip().upper())
+    return any(re.fullmatch(r"\d{1,2}(?:\.\d{1,2})?V?|\d{1,2}[VP]\d{1,2}", s) for s in rest) or bool(re.search(
+        r"[A-Z](?:\d{1,2}[.VP]\d{1,2}|1[258]|2[58]|3[03]|50)(?!\d)", re.sub(r"^\d*[A-Z]+\d+", "", first)))
+
+
 def _box(group):
     return min(z[1] for z in group), min(z[2] for z in group), max(z[1] for z in group), max(z[2] for z in group)
 
@@ -222,6 +238,24 @@ def _runs(x, running):
     """Is this a running line, or a piece of one ('DS22060B-page' of 'DS22060B-page 1')?"""
     p = _plain(x)
     return len(p) >= 4 and any(p in r for r in running)
+
+
+def _body(words, running, part, labels=()):
+    """The page's lines without its running ones. A line that names a device goes only with its whole row, the page's first or
+    last, when that is a running line letter for letter: a caption 'XY4132' is a piece of the header 'XY4131/XY4132' too, and
+    left out it gave its drawing to its neighbour."""
+    from . import pin_drawing as PD
+    lines, out = PD._lines(words), []
+    ends = {f(ln[3] for ln in lines) for f in (min, max)} if lines else ()
+    for ln in lines:
+        if names_of(ln[0], part, labels) or _devices(ln[0], part, labels):
+            row = sorted((q for q in lines if abs(q[3] - ln[3]) <= 2), key=lambda q: q[1])
+            drop = any(abs(ln[3] - y) <= 2 for y in ends) and _plain(" ".join(q[0] for q in row)) in running
+        else:
+            drop = _runs(ln[0], running)
+        if not drop:
+            out.append(ln)
+    return out
 
 
 def _devices(text, part, labels=()):
@@ -262,7 +296,7 @@ def _chosen(words, part, n, texts, packages, labels, running):
     outs = _outlines(words, n)
     if len(outs) < 2:
         return "the page draws no two outlines"
-    lines = [ln for ln in PD._lines(words) if not _runs(ln[0], running)]
+    lines = _body(words, running, part, labels)
     top = max(_box(g)[3] for g in outs)
     caps = [(ln, nm) for ln, nm in ((ln, names_of(ln[0], part, labels)) for ln in lines) if nm]
     found = []
@@ -346,8 +380,10 @@ def own_drawing(data, page, part, packages, n, texts, labels=(), words_of=None, 
             trace.append((page, got))
         return None
     own, name, outs = got
-    if "ADJ" in labels and "-" not in name and _VOLTS.fullmatch(_number(part)[1]):
-        return None                                   # (an adjustable device's drawing for a fixed voltage's number)
+    if any(map(_sets_voltage, labels)) and _fixed(part) and not (
+            _fixed(name) and name.partition("-")[2] == _number(part)[1]):
+        return None                                   # (an adjustable device's drawing for a fixed voltage's number: only a
+        #                                                caption with that very voltage is this part's)
     mine, others = _box(own), [_box(g) for g in outs if g is not own]
     at = lambda b, w: PD._from_box(b, (w[0], w[3], w[4], w[2]))
     reach = PD.HEADED / 2                              # (a word farther from every outline stays, and may object)
@@ -366,14 +402,17 @@ def own_page(data, pages, part, packages, n, labels=(), words_of=None, texts=Non
     if len(got) != 1:
         return None
     running = running_lines(texts)
+    # (a family's name over the chosen page, which its sisters there bear too, is no single drawing's: 'MIC20XX Family')
+    here = {x for ln in _body(words_of(data, got[0].page), running, part, labels) for x in names_of(ln[0], part, labels)}
+    family = {x for x in here if "X" in x and any(fits(x, s) for s in here if fits(s, part) is False)} - {got[0].caption}
     for p in pages:
         if p == got[0].page:
             continue
         words = words_of(data, p)
         boxes = [_box(g) for g in _outlines(words, n)]
-        for ln in PD._lines(words) if boxes else ():
-            if not _runs(ln[0], running) and min(PD._from_box(b, ln) for b in boxes) <= PD.HEADED and \
-                    any(fits(x, part) is not False and x != got[0].caption for x in names_of(ln[0], part, labels)):
+        for ln in _body(words, running, part, labels) if boxes else ():
+            if min(PD._from_box(b, ln) for b in boxes) <= PD.HEADED and \
+                    any(fits(x, part) is not False and x != got[0].caption and x not in family for x in names_of(ln[0], part, labels)):
                 return None
     mine = _at_numbers(got[0].words, [g for g in _outlines(got[0].words, n) if len(g) == n and _box(g) == got[0].box])
     plain = lambda x: _core(x, part) == device(got[0].caption, part) and "-" not in x
@@ -382,9 +421,7 @@ def own_page(data, pages, part, packages, n, labels=(), words_of=None, texts=Non
             continue
         words = words_of(data, p)
         outs = _outlines(words, n)
-        for ln in PD._lines(words) if outs else ():
-            if _runs(ln[0], running):
-                continue
+        for ln in _body(words, running, part, labels) if outs else ():
             for x in names_of(ln[0], part, labels):
                 near = [g for g in outs if PD._from_box(_box(g), ln) <= PD.HEADED] if fits(x, part) is not False else []
                 if near and not plain(x):

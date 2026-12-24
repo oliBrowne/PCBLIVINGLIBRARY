@@ -1065,11 +1065,12 @@ def same_pin(kind, num, a, b, names=((), ())):
     # names_agree() reads both as one name, so the mark is compared on its own, as crosscheck.compare_pins does
     # (review 2026-11-23, 1.9)
     from .eval.score import active_low
+    from .house_style import part_low
     if kind in ("other", "dual") and (len(_alternates(a)) > 1 or len(_alternates(b)) > 1):
         # a multi-function pin: its functions, each with its own mark. The whole-name check below cannot stand in:
         # it reads no mark in a name with a '/' inside ('~{RESET}/PB5' and 'RESET/PB5' would agree)
         return _one_of(a, b, names)
-    if active_low(a, names[0]) != active_low(b, names[1]):
+    if active_low(a, names[0]) != active_low(b, names[1]) or part_low(a) != part_low(b):
         return False
     return names_agree(a, b) or kind in ("other", "dual") and _same_class(a, b, names)
 

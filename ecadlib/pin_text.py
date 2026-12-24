@@ -21,7 +21,9 @@ always unchecked. Pins named N.C. / NC / DNC are not looked for by name (tables 
 "NC 1, 5, 8"), but once the named pins agree the table's row for such a pin's number must be a no-connect row
 (_quiet; no row the check recognises for it: unchecked), and the active-low marks are compared on their own
 (_marks)."""
+import functools
 import re
+import threading
 import unicodedata
 
 EMPTY = {"—", "–", "-", "--", "‒", "N/A", "NA"}     # a dash in a table column: no pin in that package
@@ -2340,6 +2342,40 @@ def _row_bars(pdf_bytes, pins, pages):
     return out
 
 
+_READ, _READ_LOCK, _LOST = {}, threading.Lock(), threading.local()
+
+
+def _lost():
+    """A page of a PDF was not read: what comes of it is not kept (_read_once)."""
+    _LOST.n = getattr(_LOST, "n", 0) + 1
+
+
+def _read_once(read):
+    """read(pdf_bytes, limit), kept for the last few questions: one part asks for the same PDF's text up to six times, 3
+    to 14 s each on a long sheet. Nothing is kept of a PDF with a page that failed, and every caller gets a copy of its own
+    (a list or a dict of strings and tuples)."""
+    @functools.wraps(read)
+    def once(pdf_bytes, limit=80):
+        import hashlib
+        if not isinstance(pdf_bytes, bytes):
+            return read(pdf_bytes, limit)
+        key = (read.__name__, hashlib.sha256(pdf_bytes).digest(), limit)
+        with _READ_LOCK:
+            got = _READ.get(key)
+        if got is None:
+            before = getattr(_LOST, "n", 0)
+            got = read(pdf_bytes, limit)
+            if getattr(_LOST, "n", 0) != before:
+                return got
+            with _READ_LOCK:
+                while len(_READ) >= 4:
+                    del _READ[next(iter(_READ))]
+                _READ[key] = got
+        return got.copy()
+    return once
+
+
+@_read_once
 def page_figures(pdf_bytes, limit=80):
     """[(page, text)] of the pinout drawings in the PDF (figure_lines on each page's placed text), or [] when it
     cannot be read."""
@@ -2367,7 +2403,7 @@ def _seen_runs(pdf_bytes, pages):
                     pdf = pdfium.PdfDocument(bytes(pdf_bytes))
                 runs = _on_their_line(runs, _char_origins(pdf[i - 1].get_textpage()))
         except Exception:                              # (not looked at: pypdf's places, as they are)
-            pass
+            _lost()
         out.append((i, runs))
     if pdf is not None:
         pdf.close()
@@ -2432,6 +2468,7 @@ def glyph_runs(pdf_bytes, limit=GLYPH_PAGES):
         import pypdfium2.raw  # noqa: F401  (FPDFText_GetCharAngle)
         pdf = pdfium.PdfDocument(bytes(pdf_bytes))
     except Exception:
+        _lost()
         return []
     out = []
     try:
@@ -2461,6 +2498,7 @@ def glyph_runs(pdf_bytes, limit=GLYPH_PAGES):
                 # a glyph box is the ink's height (a digit about 0.7 of the font size): size as pypdf gives it
                 out.append((i + 1, [(r[0], r[1], r[2], r[3] * 1.4) for r in runs]))
             except Exception:
+                _lost()
                 continue
     finally:
         pdf.close()
@@ -2476,6 +2514,7 @@ def page_runs(pdf_bytes, limit=80):
         logging.getLogger("pypdf").setLevel(logging.ERROR)
         rd = pypdf.PdfReader(io.BytesIO(pdf_bytes))
     except Exception:
+        _lost()
         return []
     out = []
     for i, p in enumerate(rd.pages[:limit], 1):
@@ -2492,11 +2531,13 @@ def page_runs(pdf_bytes, limit=80):
         try:
             p.extract_text(visitor_text=seen)
         except Exception:
+            _lost()
             continue
         out.append((i, runs))
     return out
 
 
+@_read_once
 def page_texts(pdf_bytes, limit=80):
     """{page: text} from the PDF (pypdf), or {} when it cannot be read."""
     try:
@@ -2510,6 +2551,8 @@ def page_texts(pdf_bytes, limit=80):
                 out[i] = p.extract_text() or ""
             except Exception:
                 out[i] = ""
+                _lost()
         return out
     except Exception:
+        _lost()
         return {}

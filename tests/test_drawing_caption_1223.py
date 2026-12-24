@@ -179,7 +179,7 @@ def test_a_trimmers_schematic():
 
 
 # ---------------------------------------------------------------- what an attack on these rules found (2026-12-23)
-REG = ["VIN", "GND", "EN", "ILIM", "PG", "FB", "SS", "VOUT"]
+REG = ["VIN", "GND", "EN", "ILIM", "PG", "REF", "SS", "VOUT"]
 SIS = ["VIN", "GND", "EN", "ILIM", "SYNC", "NC", "PG", "VOUT"]
 NOTE = [("The XY4131 and the XY4132 are regulators of 3.3 V and 5 V.", 60, 740)]
 PAIR = drawing(REG, 120, 600, "XY4131", "SOIC") + drawing(SIS, 330, 600, "XY4132", "SOIC")
@@ -258,3 +258,67 @@ def test_a_fet_whose_number_goes_on_in_another_devices_letter():
     for part in ("ABC301NR", "ABC301NRT1G", "ABC301N-R", "ABC301NR2"):
         assert fet(front, part) is None and fet(front + ". ABC301NR: gate and source exchanged", part) is None, part
         assert fet(front, part, "Order ABC301NR") is None, part
+
+
+# ---------------------------------------------------------------- what the second attack found (2026-12-24)
+@no_scan
+def test_an_adjustable_devices_drawing_is_no_fixed_voltages():
+    def out(pin, part, a="XY4131", say=()):
+        names = [pin if n == "REF" else n for n in REG]
+        page = drawing(names, 120, 600, a, "SOIC") + drawing(SIS, 330, 600, "XY4132", "SOIC")
+        order = plain("Order: XY4131ES XY4132ES")
+        return _reg(TOP + NOTE + page, order, names=names, part=part)
+    for pin in ("ADJ", "FB", "VFB", "VADJ", "SET", "FEEDBACK", "ADJUST", "FB/ADJ", "ADJ/BYP", "FB1", "V_FB"):
+        assert out(pin, "XY4131ES-3.3") != "agreed", pin
+    for part in ("XY4131-3.3-TR", "XY4131-5"):
+        assert out("REF", part) == "agreed" and out("FB", part) != "agreed", part
+    assert out("FB", "XY4131ES") == "agreed" and out("RESET", "XY4131ES-3.3") == "agreed"
+    assert out("FB", "XY4131-3.3", "XY4131-3.3") == "agreed"                       # its caption names this very part
+    assert DC._fixed("XY4131ES33") and DC._fixed("XY4131-3V3") and not DC._fixed("XY4131ES5-BYP#TRPBF")
+    for pin in ("~{FB}", "VFB2", "V_{FB}", "VOSET", "F/B", "SENSE/FB", "TRIM"):
+        assert DC._sets_voltage(pin), pin
+    for pin in ("RESET", "OFFSET", "OFF/BYP", "OFF_BYP", "SENSE", "REF", "BYP"):
+        assert not DC._sets_voltage(pin), pin
+
+
+@no_scan
+def test_what_a_level_does_is_read_with_the_name_before_it():
+    low = lambda say, name="EN": PS.low_unmarked(b"", list(zip("12345678", [name if n == "EN" else n for n in REG])), [f"3 {name} {say}"])
+    for say in ("Enable input. Logic low turns on the regulator.", "Enable input. Low = on.", "Enable input. Drive below 0.4 V to enable.",
+                "Enable input. Pull to GND to turn on the output.", "Enable input. A logic high turns the regulator off.", "Enable. Shuts down when high.",
+                "Enable input. Has a pull-up. Low enables the switch.", "Enable input. Logic low turns on the switch\n4 ILIM Current limit. 5 PG Flag."):
+        assert low(say) == ["pin 3 EN"], say
+    for say in ("Enable input.", "Enable. Logic high turns on the regulator, low turns it off.", "Enable. Drive below 0.4 V to turn off and above 1.5 V to turn on.",
+                "Enable. Connect to ground to disable.", "Enable. ILIM Current limit. Tie to ground to select 1 A.", "Enable. Below 135 \u00b0C the output turns on."):
+        assert low(say) == [], say
+    assert low("Shutdown. Pull below 0.4 V to disable.", "SHDN") and not low("Shutdown input. High shuts the device down.", "SHDN")
+    first = TOP + NOTE + PAIR
+    assert _reg(first + _table({"EN": "Enable input. Logic low turns it on."}), plain("Notes")) != "agreed"
+
+
+@no_scan
+def test_a_caption_that_is_a_piece_of_the_header_stays_a_caption():
+    own, sister = ["VIN", "GND", "EN", "ILIM", "PG", "FB", "SS", "VOUT"], ["VIN", "EN", "GND", "ILIM", "FB", "PG", "SS", "VOUT"]
+
+    def sheet(head, second):
+        page = TOP + drawing(own, 120, 700, "XY4131 Regulator", "MSOP") + drawing(sister, 120, 620, second, "SOIC") + \
+            drawing(sister, 330, 700, "XY4133 Regulator", "MSOP") + [("Order: XY4131ES XY4131EMS XY4132ES XY4132EMS", 60, 150)]
+        over = [(head, 250, 785)] if head else []
+        return pdf([over + page] + [over + [("Notes", 60, 700)]] * 3)
+    for head in ("", "XY4131/XY4132/XY4133", "XY4132"):
+        for second in ("XY4132", "XY4132 Regulator"):
+            data = sheet(head, second)
+            assert DC.own_page(data, [1], "XY4131ES", ["SOIC-8"], 8, sister) is None, (head, second)
+            got = DC.own_page(data, [1], "XY4132ES", ["SOIC-8"], 8, sister)
+            assert got and got.caption == "XY4132", (head, second)
+
+
+@no_scan
+def test_a_pdf_is_read_once_and_every_caller_has_its_own_copy():
+    data = pdf([TOP + PAIR, _table()])
+    for read in (PT.page_texts, PT.page_figures):
+        first, plainly = read(data), read.__wrapped__(data, 80)
+        assert first == plainly and first and type(first) is type(plainly)
+        first.clear()
+        assert read(data) == plainly and read(data) is not read(data) and read(data, 1) == read.__wrapped__(data, 1)
+    assert PT.page_texts(b"no PDF") == {} and PT.page_figures(None) == [] and len(PT._READ) <= 4

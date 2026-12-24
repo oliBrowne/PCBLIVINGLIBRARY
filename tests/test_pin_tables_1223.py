@@ -174,6 +174,16 @@ def test_a_bar_over_the_first_letters_of_a_name_marks_the_name():
     assert HS.pin_low("~{PB}OUT") == ("PBOUT", "overbar") and active_low("~{VCC}LO")
     for name in ("~{RESET}/PB5", "~{R}W", "R/~{W}", "PB~{OUT}", "~{CS} A0", "PBOUT"):
         assert not active_low(name), name
+    from ecadlib import crosscheck as CC
+    for name in ("~{RD}WR", "~{INT}SQW", "~{RST}EN"):                               # two functions, one of them barred
+        whole = name.replace("~{", "").replace("}", "")
+        assert HS.pin_low(name) == (name, None) and HS.convert_pin(name, "overbar") == name, name
+        for other in (whole, whole + "_N", "~{" + whole + "}", "/" + whole, whole + "#"):
+            assert not CC.names_agree(name, other) and not CC.names_agree(other, name), (name, other)
+            assert CC.compare_pins([("1", name), ("2", "GND")], [("1", other), ("2", "GND")]), (name, other)
+        assert CC.names_agree(name, name.lower()) and not CC.compare_pins([("1", name)], [("1", name)])
+    assert CC.names_agree("~{PB}OUT", "~{PBOUT}") and CC.names_agree("~{INT}1", "INT1_N") and not CC.names_agree("PB~{OUT}", "PBOUT")
+    assert CC.names_agree("I\\N\\T\\SQW", "~{INT}SQW") and not CC.names_agree("I\\N\\T\\SQW", "INTSQW")
     pins = [{"num": "7", "name": "~{VCC}LO"}, {"num": "8", "name": "PBOUT"}]
     got = PO.mark(pins, {}, {"7": True, "8": True})[0]
     assert [p["name"] for p in got] == ["~{VCC}LO", "~{PBOUT}"]
