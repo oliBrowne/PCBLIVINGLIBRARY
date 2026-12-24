@@ -22,6 +22,8 @@ _TYPES = ((re.compile(r"(?i)(?:I/O|input/output|bidirectional|(?:digital|analog)
           (re.compile(r"(?:I|(?i:(?:digital |analog )?input))(?=\s|$)"), {"input"}),
           (re.compile(r"(?:O|(?i:(?:digital |analog )?output))(?=\s|$)"), OUT),
           (re.compile(r"(?:[—–-]|P|G|PWR|GND|(?i:power|ground|supply))(?=\s|$)"), SUPPLY))
+# a row that says what a level does ('Logic low turns on ...', 'Drive below 0.4 V'), or where that is said: a bar stays
+_LEVEL = re.compile(r"(?i)\b(?:low|lows|lower|high|below|under|above|less|gnd|ground(?:ed|ing)?|zero|negative|falling|invert\w*|complement\w*|assert\w*|(?:truth|function|logic)\s+table|V_?I[LH])\b|[<>]|=\s*[01LH]\b|\b[LH01]\s*=|\b0\s?V\b")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+\-]{0,15}")
 
 
@@ -42,6 +44,8 @@ def _spelling(num, name, kicad, row, mine, theirs):
     others = [PT.norm_name(x) for d in (mine, theirs) for n, x in d.items() if n != num]
     if _SAID_LOW.search(say):
         return f"the row of pin {num} calls it active low"
+    if a == b and active_low(name) and _LEVEL.search(say):
+        return f"the row of pin {num} says what its level does, and {new} has no mark"
     if a == b:
         return f"another pin is called {new} too" if a in others else None
     if active_low(name):
@@ -127,7 +131,7 @@ def maker_names(data, pins, types, part, package):
     """The maker's names for the pins a library symbol calls otherwise -> ({number: name}, words that say what proves
     them), or ({}, why not). pins: [(number, name)]; types: {number: KiCad pin type}. The renamed symbol has to pass the
     check any library symbol gets (pin_sources.check_library), as it stands."""
-    from . import pin_sources as PS
+    from . import drawing_caption as DC, pin_sources as PS
     if not data or not part or not package:
         return {}, "no datasheet, part number or package to check with"
     pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins]
@@ -138,6 +142,9 @@ def maker_names(data, pins, types, part, package):
     v = PS.check_library(data, named, part=part, package=package)
     if v.get("status") != "agreed":
         return {}, f"with the maker's names: {v.get('why')}"
+    low = [x for x in PS.low_unmarked(data, named, DC.page_texts(data)) if x.split()[1] in new]
+    if low:
+        return {}, f"the datasheet calls {', '.join(low)} active low"
     drawn, why = drawn_as(data, theirs, named, part, package)
     if why:
         return {}, f"with the maker's names: {why}"

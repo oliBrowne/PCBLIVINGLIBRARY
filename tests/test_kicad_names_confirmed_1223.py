@@ -227,3 +227,22 @@ def test_the_kicad_export_takes_the_renamed_symbol(tmp_path):
     names = {str(sexpr.first(p, "number")[1]).strip('"'): str(sexpr.first(p, "name")[1]).strip('"')
              for u in sexpr.find(sym, "symbol") for p in sexpr.find(u, "pin")}
     assert names["1"] == "1B" and names["2"] == "I2" and "the maker's names" in how, (names, how)
+
+
+@no_scan
+def test_a_bar_the_makers_words_ask_for_is_never_taken_off():
+    maker = {**MAKER, "1": "EN", "2": "RESET", "3": "FLG"}
+    kicad = [(n, {"1": "~{EN}", "2": "RESET", "3": "FLG"}.get(n, x)) for n, x in maker.items()]
+
+    def ask(say, more=()):
+        rows = [("EN", "1", "I", say), ("RESET", "2", "I", "Input"), ("FLG", "3", "I", "Input")] + ROWS[3:]
+        names = [maker[str(k)] for k in range(1, 9)]
+        data = _pdf([(200, 740, 9, "XY2003A Pin Configuration"), (200, 726, 9, "D Package 8-Pin SOIC Top View")] + _outline(names, top=700)
+                    + [(60, 520, 9, "Table 4-1. Pin Functions")] + _grid(("NAME", "PIN NO.", "TYPE", "DESCRIPTION"), rows, (70, 60, 50, 250), top=505),
+                    [(60, 700, 9, t) for t in more or ("Notes",)])
+        return MN.maker_names(data, kicad, TYPES, "XY2003ADR", PACK)[0]
+    assert ask("Enable input") == {"1": "EN"}
+    for say in ("Logic low turns on the switch", "Enable, low = on", "A high level turns it off", "Drive below 0.4 V to enable", "Pull to ground to enable",
+                "Enable (L = on)", "See the function table"):
+        assert ask(say) == {}, say
+    assert ask("Enable input", ["EN is an active-low input."]) == {} and ask("Enable input", ["Pull EN low to turn on the switch."]) == {}

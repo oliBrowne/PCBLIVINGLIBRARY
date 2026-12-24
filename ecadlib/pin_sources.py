@@ -1789,6 +1789,19 @@ _WHEN_LOW = [(re.compile(rf"^(?:{a})$"), re.compile(rf"(?i)\b(?:{w})[\s-]+(?:inp
              for a, w, d in (("EN|ENABLE|ON|CE|OE|CS|SS|G", "enable|chip[\\s-]+(?:enable|select)|output[\\s-]+enable|slave[\\s-]+select", _ON),
                              ("SHDN|SD|SHUTDOWN|PD|STBY|SLEEP|OFF", "shut[\\s-]?down|power[\\s-]?down|standby|sleep", _OFF),
                              ("RST|RESET|MR|CLR", "reset|clear", r"(?:reset|clear)"))]
+# the same with the level said by a voltage or the ground, and the other way round: a high level that does the opposite. Nothing
+# of the other level, and no other sentence or heading, stands between ('Drive EN high to turn on the regulator and low to turn it off')
+# (below / above a voltage only: 'below 135\u00b0C, the output is turned on')
+_VOLTAGE = r"\s+(?:about\s+)?(?:[\d.]+\s*m?V\b|V_?(?:I[LH]|EN|TH)\w*)"
+_BELOW = rf"(?:\blow\b|\b(?:below|under|less\s+than){_VOLTAGE}|\b(?:to|at|=)\s*(?:the\s+)?(?:GND|ground)\b|=\s*(?:0\b(?!\.)|L\b)|\bL\s*=)"
+_ABOVE = rf"(?:\bhigh\b|\b(?:above|over|greater\s+than){_VOLTAGE}|=\s*(?:1\b(?!\.\d|\s?[a-zA-Z\u00b5\u03bc\u03a9\uf000-\uf0ff])|H\b)|\bH\s*=)"
+_REST = r"(?:(?!\b(?:low|high|below|above|on|off|not|from|disabl\w*)\b|(?-i:\n[A-Z]))(?:[^.;]|\.(?=\d))){0,40}?"
+_TURN_ON, _TURN_OFF = (rf"(?:\bturn(?:s|ing|ed)?\b{_REST}\b{w}\b|{x})" for w, x in (
+    ("on", r"\b(?:enabl|activat|select|start)|=\s*(?:on|enabled)\b"), ("off", r"\b(?:shut|disabl|power(?:s|ed)?[\s-]+down|standby|sleep)|=\s*(?:off|shut\w*|disabled)\b")))
+_LEVEL_LOW = [[re.compile(rf"(?i){x}") for level, what in ways for x in (
+    level + _REST + what, rf"{what}\w*{_REST}\b(?:when|if|while|by|with)\b{_REST}{level}")] for ways in (
+    ((_BELOW, _TURN_ON), (_ABOVE, _TURN_OFF)), ((_BELOW, _TURN_OFF), (_ABOVE, _TURN_ON)), ((_BELOW, r"\b(?:reset|clear)"),))]
+_LEVEL_LOW = [(rx, word, [done] + more) for (rx, word, done), more in zip(_WHEN_LOW, _LEVEL_LOW)]
 _RAIL = re.compile(r"^(?:[APD]?V?GND\d?|[APDI]?V(?:IN|OUT|DD|CC|SS|EE|BAT|REF|O|I|S)?[A-Z]?\d?|IN|OUT|NC)$")
 
 
@@ -1818,15 +1831,21 @@ def low_unmarked(pdf_bytes, pins, texts=()):
             if hits and not names:                     # ('EN | Enable. Active-low input.': the row's name stands before the sentence)
                 ago = [PT.norm_name(m.group()) for m in token.finditer(last[-200:])]
                 low |= {x for x in [x for x in ago if x in bare or x in marked][-1:] if x in bare}
-            last = last[-200:] + " " + s
+            row = last[-200:] + " " + s                # the same cell: 'EN | Enable input. Logic low turns on the switch.'
+            before_it = [(m.start(), PT.norm_name(m.group())) for m in token.finditer(row)]
+            before_it = [(at, x) for at, x in before_it if x in bare or x in marked]
+            for rx, _, done in _LEVEL_LOW:
+                for m in (m for d in done for m in d.finditer(row) if m.end() > len(row) - len(s)):
+                    low |= {x for x in [x for at, x in before_it if at < m.start()][-1:] if x in bare and rx.match(x)}
+            last = row
             for a, b in hits:
                 before, after = [x for at, x in names if at < a], [(at, x) for at, x in names if b <= at <= b + 40]
                 own = bool(before) and before[-1] in marked             # (that one's own row: the next line is another pin's)
                 close = before[-1:] + [x for at, x in after[:1] if not own or "\n" not in s[b:at]]
                 low |= {x for x in (close if len(s) > 300 or any(x in marked for _, x in names) else [x for _, x in names]) if x in bare}
             for x in bare:
-                for rx, word, done in _WHEN_LOW:
-                    if rx.match(x) and (hits and word.search(s) and not any(y in marked for _, y in names) or done.search(s) and
+                for rx, word, done in _LEVEL_LOW:
+                    if rx.match(x) and (hits and word.search(s) and not any(y in marked for _, y in names) or any(d.search(s) for d in done) and
                                         (word.search(s) or any(y == x for _, y in names))):
                         low.add(x)
     from .eval.score import active_low
