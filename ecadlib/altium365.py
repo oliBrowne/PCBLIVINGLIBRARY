@@ -401,6 +401,8 @@ def plan(lines, triage=None, models=None, root=None, rules=None, prior=None, mad
             })
             if df.attrs.get("notes", {}).get(row["Part Number"]):    # BOM lines that disagree, renamed characters
                 items[-1]["bom_notes"] = list(df.attrs["notes"][row["Part Number"]])
+            if was := df.attrs.get("named_for", {}).get(row["Part Number"]):
+                items[-1]["named_for"] = was
             if df.attrs.get("holds", {}).get(row["Part Number"]):    # lines that disagree on what is built: held
                 items[-1]["bom_holds"] = list(df.attrs["holds"][row["Part Number"]])
             if df.attrs.get("typed", {}).get(row["Part Number"]):    # words where the part number goes: the release

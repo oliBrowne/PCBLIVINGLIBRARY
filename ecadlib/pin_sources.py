@@ -1342,9 +1342,13 @@ def _name_parts(name, names=()):
             continue
         depth += (c == "{") - (c == "}" and depth > 0)
         pieces[-1] += c
+    for k in range(len(pieces) - 1, 1, -1):            # 'DOUT//RDY': the first slash parts two functions, the second marks
+        if not pieces[k - 1].strip() and pieces[k].strip() and any(p.strip() for p in pieces[:k - 1]):     # RDY active low
+            pieces[k - 1:k + 1] = ["/" + pieces[k].strip()]
     out = []
-    for piece in pieces:
-        low = whole or active_low(piece)
+    lead = len(pieces) > 1 and not pieces[0].strip() and bool(pieces[1].strip())
+    for k, piece in enumerate(pieces):                 # ('/ALERT/TACH': the slash before the first function marks that one, as
+        low = whole or active_low(piece) or lead and k == 1                                # _run_parts reads it on the page)
         out += [(PT.norm_name(p), low) for p in piece.split("/") if PT.norm_name(p)]
     return out
 
@@ -2149,12 +2153,28 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
             pass
     if not pdf_bytes or v.get("status") != "agreed":
         return v
+    left = _pad_left_out(pdf_bytes, v, pins, pin_count, part, package)
+    if left:
+        return {"status": "unchecked", "page": left["page"], "doubt": True, "why": f"the leads agree, but {left['why']}"}
     try:
         page = scanned(pdf_bytes, _pages(v), [nm for _, nm in pins or ()])
     except Exception:                                  # (a page that cannot be looked at confirms nothing)
         page = _pages(v)[0]
     return {"status": "unchecked", "page": page, "why": f"page {page} is a scan, or its words are hidden: such text is what "
             "OCR read from the picture, no separate proof of the pin names"} if page else v
+
+
+def _pad_left_out(pdf_bytes, v, pins, pin_count, part, package):
+    """Another reader's agreement on the leads of a symbol without an exposed pad (a drawing seen from above, printed lines
+    that give the pad no number) proves no pad away: pin_grid's verdict when the ruled pin table of these very pins has
+    a row for one (MP1584EN's 'GND, Exposed Pad | 5'), else None."""
+    if v.get("via") == PG.VIA or PT._ep_pin([(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()], pin_count):
+        return None
+    try:
+        w = PG.check(pdf_bytes, pins, part, package, True, pin_count)
+    except Exception:
+        return None
+    return w if w and w.get("left_out") else None
 
 
 def _check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False, description=None):

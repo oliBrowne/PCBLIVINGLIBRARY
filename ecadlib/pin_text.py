@@ -845,6 +845,15 @@ def _named_column(text, lines, per, mine):
     return cols[0], f"pin table, its {head[cols[0]][1]} column (the header names one package per column)"
 
 
+def _tab_fits(lines, col, nums, package):
+    """The numbers this part's own column prints beside the matched pins are the symbol's, or one more: the tab, numbered
+    as the lead after the last ('SOT-223: VOUT 2, 4'), on the pin the part's land has its tab on ('SOT-223-3_TabPin2':
+    package's first text)."""
+    extra = [(set(_numbers(f[col][col])) & set(nums), x) for f in lines for x in _numbers(f[col][col]) if x not in nums]
+    tab = re.search(r"-(\d)_TabPin(\d)$", str((list(package or ()) or [""])[0] or ""))
+    return not extra or bool(tab) and extra == [({tab.group(2)}, str(int(tab.group(1)) + 1))]
+
+
 ABOVE = 8                 # the lines over a pin table that are its heading: its title and the lines just above
 
 
@@ -1471,7 +1480,9 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
         if common:
             col = min(common)
             other = variant_columns(lines, col, most, _span(rows, lines, col))
-            named = _named_column(text, lines, per, mine) if other and not drawn else None
+            named = _named_column(text, lines, per, mine) if (other or len(common) > 1) and not drawn else None
+            if named is not None and not other and not _tab_fits(lines, named[0], [n for n, _ in pins], package):
+                named = None                        # (its column gives one of the pins a lead the symbol does not have)
             if named is not None:                   # the header names each column's package, and one is this part's
                 col, other = named
             elif other:                             # another package or variant of the part numbers these pins other
@@ -2208,7 +2219,7 @@ def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False, pin_count=N
     """A text verdict `v` and what the pin table says read by its ruled lines (ecadlib.pin_grid): that reader is asked
     when the text settled nothing and has no doubt, or doubts only which number column is this part's (check's
     'columns': two columns answer, or none does on every row, MIXED), or found nothing against the read but the exposed pad's own number, its name being a lead's too ('pad':
-    'GND 4, connect the exposed pad to pin 4'): there its agreement counts when it stands on that same table's page.
+    'GND 4, connect the exposed pad to pin 4'): there its agreement counts (for a doubt about the columns or rows: when it stands on that same table's page).
     Its own doubt is one, whatever the text said. And when the text's one objection is that rows name the symbol's no-connect
     pins ('rows'), and in the agreeing ruled table these are another column's rows, the dash of this part's cell lost
     on the line (pin_grid._rows_of_others)."""
@@ -2217,7 +2228,9 @@ def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False, pin_count=N
         return v
     from . import pin_grid
     w = pin_grid.check(pdf_bytes, pins, part, package, blank, pin_count, rows=v.get("rows") or (), barred=barred)
-    if not w or w["status"] == "agreed" and only and v.get("page") not in w["pages"]:
+    # ('pad': every lead agreed on that page and it prints no number for the pad, a drawing with no word of it: the pin
+    # table on another page may give it; 'columns' and 'rows': the doubt is about that page's own table)
+    if not w or w["status"] == "agreed" and only and not v.get("pad") and v.get("page") not in w["pages"]:
         return v
     if w["status"] == "agreed" or w.get("doubt") and not only:
         return w

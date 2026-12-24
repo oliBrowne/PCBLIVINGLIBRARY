@@ -918,6 +918,34 @@ def pad_stated(texts, page_list, number, names=()):
     return net
 
 
+def _mark_for_one(rd):
+    """The reading with its one unnumbered terminal numbered 1, or None: many makers print a dot or a corner triangle
+    where pin 1's number would stand (Richtek's SOT-23-5: 2, 3, 4, 5 printed). Only when every other terminal has its
+    number, 2 to n each once, on an outline of four leads or more with two sides or more, and the drawing says it is a top
+    or a bottom view; numbers_of then still wants the numbers, 1 where it is, to run round the outline as that view does."""
+    terms = rd["terminals"]
+    bare, n = [t for t in terms if not t["number"]], len(terms)
+    if len(bare) != 1 or n < 4 or rd["printed"] or rd["view"] not in ("top", "bottom") or len({t["side"] for t in terms}) < 2 \
+            or sorted(t["number"] for t in terms if t["number"]) != sorted(map(str, range(2, n + 1))) or not bare[0]["label"]:
+        return None
+    return dict(rd, printed=True, terminals=[dict(t, number=t["number"] or "1") for t in terms])
+
+
+def _marked_ones(numw):
+    """Where a drawing whose text layer numbers pins 2 and 3 has a mark for pin 1: one step before the 2 in the row that
+    2 and 3 stand in, as number words '1' of the 2's size. None beside a printed 1 or another number."""
+    out = []
+    for a in (w for w in numw if w[0] == "2"):
+        near = sorted(((b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2, b[1] - a[1], b[2] - a[2]) for b in numw if b[0] == "3")
+        if not near or near[0][0] > 60.0 ** 2:
+            continue
+        d, dx, dy = near[0]
+        if min(abs(dx), abs(dy)) > 0.15 * d ** 0.5 or any((w[1] - a[1] + dx) ** 2 + (w[2] - a[2] + dy) ** 2 < 0.36 * d for w in numw):
+            continue
+        out.append(("1", a[1] - dx, a[2] - dy, *([a[3] - dx, a[4] - dx, a[5], *([None] * (len(a) - 6))] if len(a) >= 6 else ())))
+    return out
+
+
 def numbers_of(rd, packages=()):
     """{pin number: label} from the reading, or (None, why). Printed numbers are taken only when they run round the
     outline as the stated view numbers them; unprinted ones only where the outline alone settles them."""
@@ -925,6 +953,9 @@ def numbers_of(rd, packages=()):
     if len({(t["side"], t["position"]) for t in terms}) != len(terms):
         return None, "two terminals in one place on the drawing"
     named = lambda t: t["label"] or rd["connections"].get(t["number"], "")
+    marked = _mark_for_one(rd)
+    if marked:
+        return numbers_of(marked, packages)
     if any(t["number"] for t in terms) and not rd["printed"]:
         return None, "pin numbers given that the read says are not printed"
     if terms and all(t["number"] for t in terms):
@@ -1542,6 +1573,9 @@ def pad_pages(texts, page_list, deep=4):
     return out
 
 
+PAD_UNTOLD = "no sentence on the drawing's pages says the exposed pad is ground"
+
+
 def pad_is_ground(name, texts, page_list, pins=()):
     """None when the text of the drawing's pages says the exposed / thermal pad is the ground the symbol names it
     (review 2026-12-06 D1: setting the pad pin aside confirmed its net name with nothing), else why not. Evidence is
@@ -1613,7 +1647,49 @@ def pad_is_ground(name, texts, page_list, pins=()):
                     return f"page {p} says of the pad's net: '{after.strip()[:120]}'"
             if said:
                 found = found or p
-    return None if found else "no sentence on the drawing's pages says the exposed pad is ground"
+    return None if found else PAD_UNTOLD
+
+
+# all that may stand in the middle of an outline beside the ground's name, for that name to be the pad's label
+_MIDDLE = set("EXPOSED THERMAL PAD PADDLE SLUG EP EPAD ON THE BOTTOM BACK SIDE BACKSIDE OF CHIP PACKAGE OPTIONAL TOP VIEW PIN LEAD".split())
+
+
+def _in_middle(w, group, nums):
+    """The word stands inside the ring of a drawing's pin numbers, more than a pin pitch from every one of them."""
+    pts = [nums[i][1:3] for i in group]
+    return all(min(p[a] for p in pts) + 3 < w[a + 1] < max(p[a] for p in pts) - 3 for a in (0, 1)) and \
+        min(((w[1] - x) ** 2 + (w[2] - y) ** 2) ** 0.5 for x, y in pts) > 1.25 * _pitch(group, nums)
+
+
+def pad_labelled(data, page_list, name, n, part=None, words_of=None):
+    """The drawing of n leads on four sides prints the exposed pad's net in its middle ('GND (Optional)', 'PADDLE GROUND
+    (ON BOTTOM OF CHIP)') -> True. Everything inside the ring of pin numbers has to be that one ground, words that say
+    nothing else (_MIDDLE), this part's number or a package's name: a lead's label printed inside the outline, a second
+    net or a word not known here ('SEE NOTE', 'NOT') and the middle says nothing. The ground stands more than a pin pitch
+    from every number (a lead's own label does not). Every such drawing on these pages says it."""
+    from .eval.score import norm_name
+    want, told = norm_name(name), []
+    grounds = {want} | ({"GROUND"} if want == "GND" else set())
+    for page in page_list:
+        words = (words_of or page_words)(data, page)
+        nums = [w[:3] for w in words if w[0].isdecimal() and int(w[0]) >= 1]
+        for g in whole_drawings(nums, n, quad=True):
+            if not four_sided(g, nums):
+                continue
+            xs, ys = [nums[i][1] for i in g], [nums[i][2] for i in g]
+            # (a number is no word of the middle, unless it is one: '24' of '24-pin QFN' stands there too)
+            inside = [w for w in words if min(xs) + 3 < w[1] < max(xs) - 3 and min(ys) + 3 < w[2] < max(ys) - 3]
+            net = 0
+            for w in inside:
+                for t in re.findall(r"[A-Za-z0-9_+~#/-]+", w[0]):
+                    if t.upper() in grounds:
+                        net += 1
+                        if not _in_middle(w, g, nums):
+                            net = 99
+                    elif not (t.upper() in _MIDDLE or t.strip("-") == "" or _packages_in(t) or part and _device_names(t, part)[0]):
+                        net = 99
+            told.append(net == 1)
+    return bool(told) and all(told)
 
 
 LOGIC_LABEL = re.compile(r"(\d?)(A|B|C|D|Y|OE)")
@@ -2021,6 +2097,45 @@ def caption_codes(group, nums, words):
     first = min(runs, key=lambda x: x[0])
     said = [c for d, c, _ in runs if d <= 1.5 * first[0] + 10.0]
     return first[1] if all(c & first[1] for c in said) else set()
+
+
+UMAX = re.compile(r"[\u00b5\u03bcuU]MAX(?=-?\d{0,2}(?![A-Za-z\d]))")       # Maxim's name for its MSOP
+
+
+def package_captions(boxes, words):
+    """The package line each outline of a page is captioned with ('8 Lead SOIC', 'DIP/SO'), None for one with none:
+    [text], one for each of `boxes` (left, bottom, right, top of its pin numbers), and the package lines that caption no
+    outline. A line that is a package's name and no more; the page's captions stand all above or all below their
+    outlines (_side_of), each under (over) the one outline it is nearest to, and by a seventh or more (a line as near to the
+    next one may be that one's: where an outline's caption is a picture, the side told may be the wrong one); no side told:
+    no captions."""
+    lines = [(UMAX.sub("MSOP", ln[0]), *ln[1:]) for ln in _lines(words)]
+    def columns(ln):                                  # a table's column heading: a number or a dash is next under it
+        under = [w for w in words if ln[1] - 3 <= w[1] <= ln[2] + 3 and 0 < ln[3] - w[2] <= 30.0]
+        near = max(under, key=lambda w: w[2], default=None)
+        return near is not None and (near[0].isdecimal() or not re.search(r"\w", near[0]))
+    lines = [ln for ln in lines if _packages_in(ln[0]) and _name_line(ln[0]) and not columns(ln)]
+    up = _side_of(lines, boxes)
+    out, rest = [None] * len(boxes), []
+    for ln in lines:
+        mid = (ln[1] + ln[2]) / 2
+        gap = lambda b: ln[3] - b[3] if up > 0 else b[1] - ln[3]            # noqa: B023 -- used in this pass only
+        at = [k for k, b in enumerate(boxes) if up and b[0] - 3 <= mid <= b[2] + 3 and 0 < gap(b) <= 60.0]
+        k = min(at, key=lambda k: gap(boxes[k])) if at else None
+        if k is None or any(_from_box(b, ln) < 1.15 * _from_box(boxes[k], ln) for j, b in enumerate(boxes) if j != k):
+            rest.append(ln[0])
+        elif out[k] is None or gap(boxes[k]) < out[k][0]:
+            rest += [out[k][1]] if out[k] else []
+            out[k] = (gap(boxes[k]), ln[0])
+        else:
+            rest.append(ln[0])
+    return [x and x[1] for x in out], rest
+
+
+def ours_by_name(text, packages, n):
+    """A caption names this part's own package: one of its class, and no other lead count than n."""
+    said, mine = _packages_in(text), set().union(*(_packages_in(p) for p in packages or ()))
+    return any(a is not None and a == b and m in (None, n) for a, m in said for b, _ in mine)
 
 
 def _across(pitch):
@@ -2578,7 +2693,7 @@ def _join_pairs(words, pairs):
 
 
 def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False, trace=None, pins=None,
-                 bars_of=None, packages=(), found=None, pad=None):
+                 bars_of=None, packages=(), found=None, pad=None, title="", middle=False, mark=False):
     """None when the PDF's own text layer places the drawing's names by their pin numbers, else why not. The page's
     pin numbers are grouped into whole drawings (whole_drawings(): each of 1..n once); each copy of a name belongs to
     the number nearest to it, of EVERY number on the page (a name beside pin 14 of a bigger outline is not a name of
@@ -2608,7 +2723,14 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     own caption names that package (caption_codes()), a drawing of another or an untold package only objects.
     words_of given with no bars_of: a test's page, with no bars. found: a list that takes (page, box, every
     outline's box on that page) of each drawing that confirms, to ask whose it is (another_name).
-    pad: (number, net) of a numbered pad in the middle, left out of the mapping (judge): its label is no lead's."""
+    pad: (number, net) of a numbered pad in the middle, left out of the mapping (judge): its label is no lead's.
+    title: the package the drawing read is titled for by the reader. Where that is this part's, and the page's own
+    caption gives one whole drawing that places every name this part's package too (package_captions), then (a) an outline
+    captioned with another package does not object (the uMAX part's own order beside the SO's), and (b) names that also
+    stand by no number (a block diagram, a table of names) do not void the page, unless a caption of this part's
+    package stands by no numbered outline: that may be the outline the text layer does not number.
+    middle: the word for ground in the middle of a four-sided outline is its pad's label (pad_labelled), no lead's.
+    mark: the reader saw a mark and no number at pin 1 (_mark_for_one): its place is worked out from 2 and 3."""
     from .eval.score import norm_name, WORDS
     n = len(mapping)
     label = {num: " ".join(re.split(r"[\[(]", str(s))[0].upper().split()) or str(s) for num, s in mapping.items()}   # (its remark aside)
@@ -2654,13 +2776,17 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
         raw = [(str(w[0]).translate(MINUS), *w[1:]) for w in (words_of or page_words)(data, page)]
         raw = _join_pairs(raw, pairs) if pairs else raw
         numw = [w for w in raw if w[0].isdecimal() and int(w[0]) >= 1]
+        numw += _marked_ones(numw) if mark else []
         nums = [w[:3] for w in numw]
         whole = whole_drawings(nums, n, dual, quad)
         cut, other = cut_drawings(nums, n, dual, quad), []     # the cut ones confirm nothing, but still object
+        own = []                                       # drawings under the page's one line that names this part's outline
         if five:                                       # (as do five-lead outlines not captioned as this part's)
             by_code = [(g, caption_codes(g, nums, raw)) for g in whole + [g for g in five_row(nums) if g not in whole]]
             other = [g for g, codes in by_code if (codes and not codes & five) or (not codes and g not in whole)]
             whole = [g for g, _ in by_code if g not in other]
+            if sum(bool(five_codes([ln[0]]) & five) for ln in _lines([w for w in raw if len(w) >= 6])) == 1:
+                own = [g for g, codes in by_code if codes & five]
         every = whole + other + [g for g in cut if g not in other and g not in whole]
         if not every:
             continue
@@ -2683,6 +2809,18 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
         unsure = [set() for _ in every]                # per drawing: (pin, function) whose printed mark cannot be told
         bars = False                                   # the page's drawn bars (read when first asked; None: unreadable)
         spans, runs = _spans(raw), None                # runs: word -> the runs of words it is one of (when first asked)
+
+        wide = _wider(spans)
+
+        def label_of(w, owners):
+            """The longest run of words that `w` is one of and that is a copy of the very same pin's name ('RESET#(IO3)' for
+            its '(IO3)'): a label is measured from its own near end, and not a word of it from the word's, which may
+            stand nearer to a number of the drawing beside it (IS25LP128F). The run is looked at as a name of its own too."""
+            longer = [r for r in wide.get(w[-1], ()) if len(r[7]) > len(w[7]) and r[-1] <= w[-1]
+                      and r[-1] + len(r[7]) >= w[-1] + len(w[7])]
+            mine = [r for r in longer if {num for num, nm in named.items() if _signed(r[0]) in nm or num in owns
+                                          and owns[num] & {_signed(a) for a in _alternates(r[0])}} == set(owners)]
+            return max(mine, key=lambda r: len(r[7]), default=w)
         for w in spans:
             if w[0].isdecimal():
                 continue
@@ -2707,7 +2845,8 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 elif spelled is not None and (through or plain(w[0]) not in spelt[num]):
                     only.add(num)                      # 'Ground' spelled out confirms no GND pin: it can only object
                 owners.append(num)
-            if not owners or _legend(w, raw):
+            if not owners or _legend(w, raw) or middle and "GND" in (spelled, word) and any(
+                    _in_middle(w, g, nums) for g in whole if four_sided(g, nums)):
                 continue
             if pad and norm_name(w[0].rstrip(",.;")) == norm_name(pad[1]):
                 # the pad's own label under its number in the middle of the outline, or the sentence that names it
@@ -2717,7 +2856,8 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 far = [((q[1] - w[1]) ** 2 + (q[2] - w[2]) ** 2, q[0] != pad[0]) for q in numw]
                 if min(far)[1] is False:
                     continue
-            at = [_beside(w, q) for q in numw]         # the nearest number, one on the label's own line first
+            whole_label = label_of(w, owners)
+            at = [_beside(whole_label, q) for q in numw]       # the nearest number, one on the label's own line first
             i = min(range(len(nums)), key=lambda q: (at[q][0] ** 2 + (OFF_LINE * at[q][1]) ** 2,
                                                      (nums[q][1] - w[1]) ** 2 + (nums[q][2] - w[2]) ** 2))
             along, off = at[i]
@@ -2792,7 +2932,16 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                             prose = _running_text(raw, set().union(*spelt.values()))
                         if w[-1] not in prose or capital:
                             against[k].setdefault(num, set()).add(nums[i][0])
+        box = lambda g: (min(nums[i][1] for i in g), min(nums[i][2] for i in g),            # noqa: E731, B023
+                         max(nums[i][1] for i in g), max(nums[i][2] for i in g))
+        caps, loose_caps = package_captions([box(g) for g in every], raw) if title and ours_by_name(title, packages, n) else ([], [])
+        capped = {k for k, c in enumerate(caps) if c and k < len(whole) and ours_by_name(c, packages, n)
+               and len(seen[k]) == len(named) and all(v == same[num] for num, v in seen[k].items())
+               and not (against[k] or wrong[k] or unsure[k])}
+        foreign = {k for k, c in enumerate(caps) if capped and c and another_package(c, packages)}
         for k, got in enumerate(seen):
+            if k in foreign:
+                continue
             off = [f"{mapping[num]} by {'/'.join(sorted(v, key=int))}" for num, v in got.items() if v != same[num]]
             off += [f"{mapping[num]} by {'/'.join(sorted(v, key=int))}" for num, v in against[k].items()
                     if got.get(num, same[num]) == same[num]]
@@ -2814,7 +2963,10 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 doubt = doubt or (f"page {page}: the number {n + 1} stands beside a drawing's numbers 1 to {n} (a bigger "
                                   "package's drawing, or this one with a stray number: the text layer does not say)")
             elif len(got) == len(named):
-                if 2 * len(lone) >= len(named):
+                # (a block diagram and a table of names with no numbers print them too: no doubt about the one outline of
+                # the page that its caption names as this part's package)
+                if 2 * len(lone) >= len(named) and own != [whole[k]] and not (k in capped and not any(
+                        ours_by_name(c, packages, n) for c in loose_caps)):
                     # review 2026-12-09 (HIGH 2): the part's own outline may be the one with no numbers in the text
                     stray = stray or (f"page {page}: {len(lone)} of {len(named)} names also stand where no pin number is "
                                       "printed (a drawing the text layer does not number)")
@@ -2991,7 +3143,7 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
             return {"status": "unchecked", "drawing": mapping, "why": "the drawing has a pad in its middle"
                     + (f" named {middle['label']}" if middle["label"] else "") + ", the symbol "
                     + (f"calls it {own[0]}" if len(own) == 1 else "has no pin for it")}
-    pad = unnumbered_pad(pins, mapping)
+    pad, middle_said = unnumbered_pad(pins, mapping), False
     if pad:                                           # the drawing leaves the exposed pad out: the symbol's pad pin
         if data is None or pad_printed(data, page_list, len(mapping)):   # is not a terminal of it
             return {"status": "unchecked", "why": f"the drawing read has {len(mapping)} terminals, the symbol "
@@ -3002,6 +3154,9 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
                 from .pin_text import page_texts
                 texts = page_texts(data)
             why = pad_is_ground(pad[1], texts, pad_pages(texts, page_list), pins)
+            if why == PAD_UNTOLD and pad_labelled(data, page_list, pad[1], len(mapping), part):
+                middle_said = True
+                why = None                            # (no sentence speaks of the pad: its label in the drawing does)
             if why:
                 return {"status": "unchecked", "why": f"the drawing leaves the exposed pad out and the symbol names it "
                         f"{pad[1]} (pin {pad[0]}): {why}", "drawing": mapping}
@@ -3048,9 +3203,24 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
             miss = text_names(texts, page_list, spelt, None if placed else data) if data is not None else \
                 "no PDF to check the names in"
             if not miss:
-                place = lambda **kw: placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0,
-                                                  quad=quad_row(packages), pins=pins, packages=packages, found=found, pad=centre, **kw)
+                place = lambda pp=page_list, **kw: placed_names(
+                    data, pp, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0, quad=quad_row(packages), pins=pins,
+                    packages=packages, found=found, pad=centre, middle=middle_said,
+                    mark=bool(_mark_for_one(rd)), **kw)
+
+                def unmarked():                        # what a drawing taken by its caption or its middle alone must pass
+                    from . import pin_sources as PS
+                    low = PS.low_unmarked(data, pins, texts.values() if isinstance(texts, dict) else ())
+                    return low and f"the PDF calls {', '.join(low[:4])} active low, and the symbol does not mark it"
                 miss = (place() if captioned is None else "asked of the captioned drawing") if placed is None else placed(mapping)
+                if not miss and middle_said:
+                    miss = unmarked()
+                if miss and placed is None and not centre and captioned is None:     # other packages' outlines, and other
+                    from . import drawing_caption as DC                              # devices' pages, told by their captions
+                    del found[:]
+                    if not place(DC.headed_pages(page_list, part, packages, DC.page_texts(data), [s for _, s in pins]) if part
+                                 else page_list, title=rd["title"]):
+                        miss = unmarked()
                 if miss and placed is None and not centre:     # sisters' drawings on the page: in the one captioned as
                     captioned = captioned or _captioned(data, page_list, part, packages, rd)      # this part's alone
                     if captioned:
@@ -3060,10 +3230,7 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
                                      bars_of=PO.page_bars)
                         if not miss and not any(q[0] == captioned.page for q in found):
                             miss = "the names were not placed in the drawing captioned as this part's"
-                        if not miss:
-                            from . import pin_sources as PS
-                            low = PS.low_unmarked(data, pins, texts.values() if isinstance(texts, dict) else ())
-                            miss = low and f"the PDF calls {', '.join(low[:4])} active low, and the symbol does not mark it"
+                        miss = miss or unmarked()
         except Exception as e:                         # a page check that breaks confirms nothing
             miss = f"the page's own text could not be checked ({type(e).__name__}: {str(e)[:120]})"
         if miss:

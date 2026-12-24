@@ -162,10 +162,12 @@ _MAKER_ALIAS.update({"MCC": "MICROCOMMERCIAL",                           # Micro
                      "JAE": "JAPANAVIATION"})                            # Japan Aviation Electronics
 # 2026-11-24 real BOMs: one company under two names, where the maker check held a part whose number is that company's
 # own code (UniOhm 0603WAF1002T5E, Dale CRCW0805..., "Yageo Group" on a KEMET C0603C105K4RACTU, the 'Yaego' typo)
-_MAKER_ALIAS.update({"UNIOHM": "UNIROYAL", "ROYALOHM": "UNIROYAL",   # Uni-Royal's brands
+_MAKER_ALIAS.update({"UNIOHM": "UNIROYAL", "ROYALOHM": "UNIROYAL",   # Uni-Royal's brands, and Royal Ohm's
+                     "ROYALFACTORY": "UNIROYAL",                         # company: Royal Electronic Factory (Thailand)
                      "DALE": "VISHAY",                                   # Vishay Dale ("Vishay ..." is VISHAY already)
                      "KEMET": "YAGEO",                                   # part of Yageo since 2020
                      "YAEGO": "YAGEO",                                   # common misspellings; no company by
+                     "VISHADALE": "VISHAY",                              # (the same)
                      "TAYOYUDEN": "TAIYOYUDEN",                          # either name
                      "KEMETTOKIN": "YAGEO", "PHYCOMP": "YAGEO",          # KEMET's TOKIN, Yageo's Phycomp brand
                      "TDKEPC": "TDK",                                    # TDK Electronics (EPCOS) on Digi-Key

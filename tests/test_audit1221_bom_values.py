@@ -379,8 +379,8 @@ def test_a_column_of_codes_has_no_numbers_in_it(tmp_path):
 def test_the_unit_in_a_column_of_its_own_holds_the_number(tmp_path):
     """'10' | 'k' was never read: held, unless it says the ohms a bare number is. The column by its name or its cells."""
     def one(head, unit, value="10", ref="R1"):
-        [i] = _run(tmp_path, ["Designator", "Value", head, "Footprint", "Description"], [ref, value, unit, C if ref == "C1" else R, "Ceramic capacitor X7R" if ref == "C1" else "Resistor 1%"])
-        return i["status"], "column of its own" in _why(i)
+        [i] = _run(tmp_path, ["Designator", "Value", head, "Footprint", "Description"], [ref, value, unit, C if ref == "C1" else R, "Ceramic capacitor X7R" if ref == "C1" else "Resistor 10%"])
+        return i["status"], "column of its own" in _why(i)               # (10 %: what a K under 'Tol' says too)
     for head in ("Unit", "Units", "Value Unit", "Multiplier"):
         for unit in ("kOhm", "k", "uF", "kohmios", "MOHM"):
             assert one(head, unit) == ("held", True), (head, unit)

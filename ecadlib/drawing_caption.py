@@ -440,6 +440,32 @@ def own_page(data, pages, part, packages, n, labels=(), words_of=None, texts=Non
     return got[0]
 
 
+def headed_pages(pages, part, packages, texts, labels=()):
+    """`pages` (1-based) without those whose pinouts are all captioned as other devices' ('Figure 2. XY488/XY490 Pin
+    Configuration'), when the captions of exactly one page all name this part ('Figure 1. XY481/XY485 Pin Configuration')
+    and no variant of it is in doubt (variant()); else `pages` as it is. Only numbered figures' captions that speak of pins
+    count; one whose names cannot be told leaves its page in. A page left out can no longer object, and none confirms by it."""
+    from . import pin_drawing as PD
+    said, mine, sisters = {}, set(), []
+    for p in pages:
+        said[p] = []
+        for ln in PD.titles(texts[p - 1], PD.PIN_TITLE) if 0 < p <= len(texts) else ():
+            if not re.match(r"(?i)fig(?:ure|\.)? ?\d", ln):
+                continue
+            names = names_of(ln, part, labels)
+            got = {fits(x, part) for x in names}
+            said[p].append(True if True in got else None if None in got or not names else False)
+            mine |= {x for x in names if fits(x, part)}
+            sisters += [x for x in names if fits(x, part) is False]
+    own = [p for p in pages if said[p] and all(x is True for x in said[p])]
+    if len(own) != 1 or len(mine) != 1:
+        return list(pages)
+    bare = re.sub(r"\+T?$", "", str(part))              # (Maxim's mark for lead-free, and its reel: no variant)
+    if variant(mine.pop(), bare, texts, packages, sisters):
+        return list(pages)
+    return [p for p in pages if not said[p] or any(x is not False for x in said[p])]
+
+
 def _at_numbers(words, groups):
     """{number: the word printed beside it} of outlines' numbers: the nearest on its line that is no number."""
     out = {}
