@@ -1064,8 +1064,8 @@ a minor release may change command-line options and file formats.
   plain diodes with a named case, USB Micro-B shell pad 6, lettered audio jack pads. A body side with a tolerance grows once,
   not twice.
 - A bar over one function of a pin's name (DS3231's INT/SQW) is read when the datasheet prints it with a font of its own.
-- KiCad's active-low bars always stay; a symbol that differs from the datasheet only by such a bar is confirmed unless the
-  sheet calls the pin active high or prints both names.
+- KiCad's active-low bars always stay; a symbol that differs from the datasheet only by such a bar is confirmed
+  only when the sheet's own words call that pin active low.
 - Sheets that also sell a reversed-polarity version, and lands drawn from the solder side, prove no pad order. A fixed-voltage
   regulator never takes the adjustable version's pin drawing.
 

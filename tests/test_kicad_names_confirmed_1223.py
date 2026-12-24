@@ -167,10 +167,11 @@ SMB = [("1", "A1"), ("2", "A0"), ("3", "~{ALERT}"), ("4", "SDA"), ("5", "SCL"), 
 @no_scan
 def test_a_bar_the_maker_prints_nowhere_is_no_difference_and_stays():
     plain = {n: x.strip("~{}") for n, x in SMB}
-    rows = lambda say="Alert signal": [(x, n, "O" if n in "38" else "I", say if n == "3" else "Text") for n, x in plain.items()]
+    rows = lambda say="Alert, active low": [(x, n, "O" if n in "38" else "I", say if n == "3" else "Text") for n, x in plain.items()]
     types = {n: "input" for n, _ in SMB}
     ask = lambda data, pins=SMB: _names(data, pins, types)[0]
-    assert ask(_sheet(rows(), plain)) == {"3": "~{ALERT}"} == ask(_sheet(rows("Alert, active low"), plain))
+    assert ask(_sheet(rows(), plain)) == {"3": "~{ALERT}"}
+    assert ask(_sheet(rows("Alert signal"), plain)) == {}                              # KiCad's word alone: its library has wrong bars too
     for say in ("Alert, active high", "Alert. High when the limit is passed", "Goes above 2 V on an alert"):
         assert ask(_sheet(rows(say), plain)) == {}, say
     assert ask(_sheet(rows(), plain), _swap(SMB, "3", "5")) == {} == ask(_sheet(rows(), plain), _rename(SMB, "3", "~{FAULT}"))
@@ -259,13 +260,14 @@ def test_kicads_bar_is_never_taken_off_whatever_the_words_are():
                     [(60, 700, 9, t) for t in more or ("Notes",)])
         return MN.maker_names(data, kicad, TYPES, "XY2003ADR", PACK)[0]
     keeps = {"1": "~{EN}"}
-    assert ask("Enable input") == keeps
+    assert ask("Enable input") == {} == ask("Enable input", ["RESET is active high."]) == ask("Enable input", ["The bar may be KiCad's mistake."])
+    assert ask("Active low") == keeps == ask("Enable input", ["EN is an active-low input."])
     for say in ("Logic low turns on the switch", "Enable, low = on", "A high level turns it off", "Drive below 0.4 V to enable", "Pull to ground to enable",
                 "Enable (L = on)", "See the function table", "Connect to VDD to shut the part down", "Active low"):
-        assert ask(say) == keeps, say
+        assert ask(say) in (keeps, {}), say                   # words it does not know hold; the bar never goes
     for say in ("EN is an active-low input.", "Pull EN low to turn on the switch.", "The device wakes up with EN low.", "RESET is active high.",
                 "The EN input may be ordered active high or active low.", "Polarity bit of EN: 1 = active-high, 0 = active-low (default)."):
-        assert ask("Enable input", [say]) == keeps, say
+        assert ask("Enable input", [say]) in (keeps, {}), say
     # the sheet says that the pin is active high: KiCad's bar is wrong, or the part another version
     for say in ("Enable, active high", "Enable. Logic high turns on the switch", "Enable (H = on)", "Drive above 2 V to enable", "High for normal operation"):
         assert ask(say) == {}, say
@@ -278,14 +280,14 @@ def test_kicads_bar_is_never_taken_off_whatever_the_words_are():
 def test_a_name_printed_with_a_bar_and_without_one_is_held():
     maker = {**MAKER, "1": "EN", "2": "SDA", "3": "SCL"}
     kicad = [(n, {"1": "~{EN}"}.get(n, x)) for n, x in maker.items()]
-    rows = [("EN", "1", "I", "Enable input"), ("SDA", "2", "I", "Input"), ("SCL", "3", "I", "Input")] + ROWS[3:]
+    rows = [("EN", "1", "I", "Enable input, active low"), ("SDA", "2", "I", "Input"), ("SCL", "3", "I", "Input")] + ROWS[3:]
     grid = lambda rows, top: _grid(("NAME", "PIN NO.", "TYPE", "DESCRIPTION"), rows, (70, 60, 50, 250), top=top)
 
     def ask(second, pins=kicad):
         data = _pdf([(200, 740, 9, "XY2003A Pin Configuration"), (200, 726, 9, "D Package 8-Pin SOIC Top View")] +
                     _outline([maker[str(k)] for k in range(1, 9)], top=700) + [(60, 520, 9, "Table 4-1. Pin Functions")] + grid(rows, 505), second)
         return MN.maker_names(data, pins, TYPES, "XY2003ADR", PACK)[0]
-    other = lambda name: [(60, 740, 9, "Table 4-2. Pin Functions, XY2004A")] + grid([(name, "1", "I", "Enable input")] + rows[1:], 700)
+    other = lambda name: [(60, 740, 9, "Table 4-2. Pin Functions, XY2004A")] + grid([(name, "1", "I", "Enable input, active low")] + rows[1:], 700)
     assert ask([(60, 700, 9, "Notes")]) == {"1": "~{EN}"} == ask(other("EN"))
     for name in ("~EN", "/EN", "EN#", "nEN"):
         assert ask(other(name)) == {}, name
@@ -294,11 +296,11 @@ def test_a_name_printed_with_a_bar_and_without_one_is_held():
 @no_scan
 def test_the_bar_stays_on_its_function_when_another_is_renamed():
     maker = {**MAKER, "1": "INT/CLOCK", "2": "RESET", "3": "ENABLE"}
-    rows = [("INT/CLOCK", "1", "I", "Input"), ("RESET", "2", "I", "Input"), ("ENABLE", "3", "I", "Input")] + ROWS[3:]
+    rows = [("INT/CLOCK", "1", "I", "Input, active low."), ("RESET", "2", "I", "Input, active low."), ("ENABLE", "3", "I", "Input.")] + ROWS[3:]
 
     def ask(**names):
         return _names(_sheet(rows, maker), [(n, names.get("p" + n, x)) for n, x in maker.items()])[0]
-    assert ask(p1="~{INT}/CLK") == {"1": "~{INT}/CLOCK"} and ask(p2="~{RST}", p3="EN") == {"2": "~{RESET}", "3": "ENABLE"}
+    assert ask(p1="~{INT}/CLK", p2="~{RESET}") == {"1": "~{INT}/CLOCK", "2": "~{RESET}"} and ask(p1="~{INT}/CLOCK", p2="~{RST}", p3="EN") == {"1": "~{INT}/CLOCK", "2": "~{RESET}", "3": "ENABLE"}
     for wrong in (dict(p1="~{ALERT}/CLK"), dict(p1="~{CLK}/INT"), dict(p1="~{INT}"), dict(p1="~{INT}/SQW"), dict(p2="~{CS}")):
         assert ask(**wrong) == {}, wrong
 

@@ -11,8 +11,8 @@ and only where the symbol's name and the maker's are the same pin's (_spelling):
   - the two names are one name in two spellings: the same letters, two spellings of one word (SAME), or a transistor array's
     inputs and outputs named by its transistors' leads (_array). Any other pair of names is held, however well its row fits.
 KiCad's bar always stays, on the function it stands over: the maker's text layer loses bars, and what the sheet's prose says of a
-level cannot be read with certainty, while a lost bar turns the pin's sense round. It is held when the sheet calls the pin active high
-(pin_sources.high_said) or prints a pin of that name with a bar too (_both). A bar is never added: a mark the maker prints and the
+level cannot be read with certainty, while a lost bar turns the pin's sense round. It is held unless the sheet's words call that pin
+active low (_low_in_words), and when they call it active high (pin_sources.high_said) or prints a pin of that name with a bar too (_both). A bar is never added: a mark the maker prints and the
 symbol lacks is a difference."""
 import re
 
@@ -125,6 +125,24 @@ def table_names(data, pins, types, part, package):
     return out, theirs, t["page"], {n: r["say"] for n, r in row.items()}
 
 
+def _low_in_words(num, name, say, texts, theirs):
+    """Does the sheet itself call this pin active low: in its own table row, or in a sentence that names it and no other pin, and that
+    calls nothing active high? (pin_sources.low_unmarked objects and hears more; here the words prove a bar only KiCad has.)"""
+    from . import pin_sources as PS
+    clean = PS._EITHER.sub(" ", str(say))
+    if PS._SAID_LOW.search(clean) and not PS._SAID_HIGH.search(str(say)):
+        return True
+    mine = {p for p, low in PS._name_parts(name) if low}
+    every = {p for x in theirs.values() for p, _ in PS._name_parts(x)} | mine
+    word = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Za-z0-9]*(?![A-Za-z0-9])")
+    for text in (texts.values() if isinstance(texts, dict) else texts or ()):
+        for part in re.split(r"(?<=[.;])\s+|\n\s*\n", str(text or "")):
+            if PS._SAID_LOW.search(part) and not PS._SAID_HIGH.search(part) and not PS._EITHER.search(part) and \
+                    {PT.norm_name(m.group()) for m in word.finditer(part)} & every == mine:
+                return True
+    return False
+
+
 def _both(data, names, part, package):
     """The names (without their bar) that the PDF prints with one at a pin of any of its pin tables, or on a page with a pinout
     drawing: which of the two is this part's pin the bare one does not say then."""
@@ -194,6 +212,10 @@ def maker_names(data, pins, types, part, package):
     high = PS.high_said(data, barred, {n: says[n] for n in barred}, texts, theirs.values())
     if high:
         return {}, f"the symbol marks pin {', '.join(high)} active low, and the datasheet calls it active high"
+    said_low = {n for n, nm in barred.items() if _low_in_words(n, nm, says[n], texts, theirs)}
+    unsaid = [f"{n} {new[n]}" for n in barred if n not in said_low]
+    if unsaid:                                        # (KiCad's library has wrong bars too: only the sheet's own words prove one)
+        return {}, f"the symbol marks pin {', '.join(unsaid)} active low, and nothing in the datasheet's text says so"
     both = _both(data, [p for nm in barred.values() for p, k in PS._name_parts(nm) if k], part, package) if barred else []
     if both:
         return {}, f"the datasheet prints {', '.join(both)} with an active-low mark and without one"
