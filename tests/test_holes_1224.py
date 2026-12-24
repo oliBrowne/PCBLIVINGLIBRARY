@@ -71,20 +71,18 @@ def test_a_smaller_hole_is_held_unless_the_lead_is_shown_to_go_in():
         assert M.explain(why)["code"] == "librarian.kicad_land_differs", why
     why, held = built(.8, [dim("hole", .9, .85, .95)], [SQUARE])       # (Wuerth 62000211121: 0.55 square is 0.78 over its corners)
     assert not held and "0.8 mm" in why and "0.9 mm" in why and "0.78 mm" in why and "0.00 mm" not in why, why
-    for wide in (dim("lead_width", .6, .55, .65), dim("lead_width", None, None, .6),           # 0.92 and 0.85 over the corners
-                 dim("lead_width", .5, text="0.50 x 0.25"), dim("lead_width", .5, text="0.5\u00d70.8")):      # (which of the two did the look take?)
+    for wide in (dim("lead_width", .6, .55, .65, text="\u25a1 0.6"), dim("lead_width", None, None, .6, text="0.6 MAX SQ.")):      # 0.92 and 0.85
         why, held = built(.8, [dim("hole", .9, .85, .95)], [wide])
-        assert held, (wide, why)
-    assert built(.8, [dim("hole", .9, .85, .95)], [SQUARE, dim("lead_width", 1.0)])[1]        # the thickest of the drawing's leads counts
+        assert held and "over its corners" in why, (wide, why)
+    assert built(.8, [dim("hole", .9, .85, .95)], [SQUARE, dim("lead_width", 1.0, text="\u25a1 1.0")])[1]        # the thickest of the drawing's leads counts
     for whose in ("no", "unclear"):                    # another part's lead, for all the page says
         assert built(.8, [dim("hole", .9, .85, .95)], [SQUARE], of_lead=whose)[1], whose
-    for text in ("2X 0.5", "2 x 0.5", "2x0.5", "3X0.5", "1 x 0.5"):          # a count or the other side of a flat lead?
-        assert built(.8, [dim("hole", .9, .85, .95)], [dim("lead_width", .5, text=text)])[1], text
-    for text in ("8X 0.55 / 0.45", "14X .018-.022 [0.45-0.55]", "b (3x) = 0.45 / 0.55"):       # so many leads of one size (Texas Instruments)
-        assert not built(.8, [dim("hole", .9, .85, .95)], [dim("lead_width", None, .45, .55, text=text)])[1], text
+    for text in ("0.5", "b 0.50", "0.50 x 0.25", "8X 0.55 / 0.45", "1 x 0.5"):       # a flat lead: its other side may be the wider one
+        why, held = built(.8, [dim("hole", .9, .85, .95)], [dim("lead_width", .5, .45, .55, text=text)])
+        assert held and "does not show that the lead goes in" in why, (text, why)
     round_ = dim("lead_width", .7, .65, .75, text="\u00d80.7 \u00b10.05")
     why, held = built(.8, [dim("hole", 1.0, .95, 1.05)], [round_])      # a round lead has no corners
-    assert not held and "0.75 mm" in why, why
+    assert not held and "0.75 mm" in why and "corners" not in why, why
 
 
 def test_a_larger_hole_takes_the_lead_but_not_any_hole():

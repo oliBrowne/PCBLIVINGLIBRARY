@@ -389,14 +389,15 @@ def _short(d):
     return d[0] == "hole" and d[1] < d[2][1] - TOL - (0 if d[2][1] < d[2][2] else NO_TOL)
 
 
-def _over_corners(outlines):
-    """The thickest lead that the package drawings said to be this part's print, in mm over its corners as if it were square (a
-    round one has none), or None: not printed, or printed as two sizes ("0.64 x 0.3"; not "8X 0.64"), of which the look gives one."""
-    seen = [(_range([d], "lead_width")[1], re.sub(r"(?<![\d.,])([3-9]|\d\d+)x(?=[\s)])", "", str(d.get("text") or ""), flags=re.I))
-            for o in outlines if o.get("for_part") == "yes" for d in in_mm(o).get("dims") or () if d.get("kind") == "lead_width"]
-    if not seen or any(re.search(r"\d\W*[x\u00d7*]\W*\d", text, re.I) for _, text in seen):
+def _thickest(outlines):
+    """(mm, words) of the thickest lead that the package drawings said to be this part's print, a square one over its corners, or
+    None: not printed, or not called square or round there (of a flat lead the look may have given the narrow side)."""
+    seen = [(_range([d], "lead_width")[1], str(d.get("text") or "")) for o in outlines if o.get("for_part") == "yes"
+            for d in in_mm(o).get("dims") or () if d.get("kind") == "lead_width"]
+    square = [re.search(r"[\u25a0\u25a1\u25a2\u25fb\u2b1c]|(?<![a-z])sq", text, re.I) for _, text in seen]
+    if not seen or not all(sq or re.search(r"[\u00d8\u00f8\u03c6\u03d5\u2300]|(?<![a-z])dia", text, re.I) for sq, (_, text) in zip(square, seen)):
         return None
-    return max(w * (1 if re.search(r"[\u00d8\u00f8\u03c6\u03d5\u2300]|\bdia", text, re.I) else 2 ** .5) for w, text in seen)
+    return max((w * 2 ** .5, " over its corners") if sq else (w, "") for sq, (w, _) in zip(square, seen))
 
 
 def _said(d, pads, turned):
@@ -1113,9 +1114,9 @@ def verdict(pads, drawings, named=False, bare=0, ends=False, sided=False):
     out = {"land": land and land["status"], "leads": leads and leads["status"], **({"unread": unread} if unread else {}), **({"rows": rows} if len(copies) > 1 and rows else {}), "off": (land or {}).get("off"), "pads": len(pads), "pegs": bare,
            "numbers": numbers(pads, drawings, ends) if ends or len(pads) > 2 else "differs" if sided and numbers(pads, drawings, True) == "differs" else None, **({"ends": True} if ends else {})}
     if (land or {}).get("short"):                     # a hole of ours under the maker's least: only his thickest lead can say that it fits
-        lead = _over_corners(outlines)
-        out["short"] = not lead or lead > land["short"]
-        land = dict(land, why=land["why"] + [f"the lead {'is' if out['short'] else 'goes in, it is'} up to {lead:.2f} mm thick, over its corners"
+        lead = _thickest(outlines)
+        out["short"] = not lead or lead[0] > land["short"]
+        land = dict(land, why=land["why"] + [f"the lead {'is' if out['short'] else 'goes in, it is'} up to {lead[0]:.2f} mm thick{lead[1]}"
                                              if lead else "the drawing does not show that the lead goes in"])
     if out["land"] == "agrees":
         said = [check_leads(pads, in_mm(d))["status"] for d in _whole([d for d in outlines if d.get("for_part") == "yes"])]

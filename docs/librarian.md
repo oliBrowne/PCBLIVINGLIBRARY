@@ -178,8 +178,9 @@ built. It copies each printed dimension with what it measures. `ecadlib.drawing_
 | the printed land differs, leads could not be compared | **held** | **held** when more than 0.3 mm away, or when the distance is not known; else released with a warning |
 | nothing to compare (no key, no PDF, no drawing) | **held** | released with a warning |
 
-A hole inside the maker's printed tolerance is the maker's. A library footprint with a smaller hole is held, unless the drawing prints
-the leads and the thickest one goes in, measured over its corners; then it is released, and the warning gives both holes.
+A hole inside the maker's printed tolerance is the maker's. A library footprint with a smaller hole is held, unless the drawing says
+that the leads are square or round and the thickest one goes in, a square one over its corners; then it is released, and the warning
+gives both holes.
 
 ```toml
 [datasheet]
