@@ -389,15 +389,22 @@ def _short(d):
     return d[0] == "hole" and d[1] < d[2][1] - TOL - (0 if d[2][1] < d[2][2] else NO_TOL)
 
 
-def _thickest(outlines):
-    """(mm, words) of the thickest lead that the package drawings said to be this part's print, a square one over its corners, or
-    None: not printed, or not called square or round there (of a flat lead the look may have given the narrow side)."""
-    seen = [(_range([d], "lead_width")[1], str(d.get("text") or "")) for o in outlines if o.get("for_part") == "yes"
-            for d in in_mm(o).get("dims") or () if d.get("kind") == "lead_width"]
-    square = [re.search(r"[\u25a0\u25a1\u25a2\u25fb\u2b1c]|(?<![a-z])sq", text, re.I) for _, text in seen]
-    if not seen or not all(sq or re.search(r"[\u00d8\u00f8\u03c6\u03d5\u2300]|(?<![a-z])dia", text, re.I) for sq, (_, text) in zip(square, seen)):
-        return None
-    return max((w * 2 ** .5, " over its corners") if sq else (w, "") for sq, (w, _) in zip(square, seen))
+LOOSE = 0.4           # mm: no maker's hole is this much larger than his lead; where it is, the look gave another measure of the lead
+
+
+def _thickest(outlines, hole):
+    """(mm, words) of the thickest lead that the package drawings said to be this part's print, a square one over its corners, or None
+    where they do not show it: no size or only a least one, one not called square or round (of a flat lead the look may have
+    given the narrow side), or one far too thin for the maker's own hole (mm, its least size)."""
+    out = []
+    for d in (d for o in outlines if o.get("for_part") == "yes" for d in in_mm(o).get("dims") or () if d.get("kind") == "lead_width"):
+        text = str(d.get("text") or "").lower()
+        most = d.get("max") or ("min" not in text and d.get("value"))
+        square = re.search(r"[\u25a0\u25a1\u25a2\u25fb\u2b1c]|(?<![a-z])sq(uare)?(?![a-z])", text)
+        if not most or not square and not re.search(r"[\u00f8\u03c6\u03d5\u2300]|(?<![a-z])dia(m|meter)?(?![a-z])", text):
+            return None
+        out.append((most * 2 ** .5, " over its corners") if square else (most, ""))
+    return max(out) if out and hole - max(out)[0] <= LOOSE else None
 
 
 def _said(d, pads, turned):
@@ -512,7 +519,7 @@ def check(pads, drawing, swapped=False):
     if not differ and not unsure and any(p["ep"] for p in pads) and drawing.get("thermal_pieces", 1) is None:
         unsure = ["whether the maker's thermal pad is one piece of copper"]
     if differ:
-        short = [d[1] for d in differ if _short(d)]
+        short = [(d[1], d[2][1]) for d in differ if _short(d)]
         return {"status": "differs", "why": [_said(d, pads, turned) for d in differ], "off": _off([d for d in differ if not _short(d)], pads),
                 **({"short": min(short)} if short else {})}
     if unsure or not n and not drawing.get("generic"):
@@ -1114,8 +1121,9 @@ def verdict(pads, drawings, named=False, bare=0, ends=False, sided=False):
     out = {"land": land and land["status"], "leads": leads and leads["status"], **({"unread": unread} if unread else {}), **({"rows": rows} if len(copies) > 1 and rows else {}), "off": (land or {}).get("off"), "pads": len(pads), "pegs": bare,
            "numbers": numbers(pads, drawings, ends) if ends or len(pads) > 2 else "differs" if sided and numbers(pads, drawings, True) == "differs" else None, **({"ends": True} if ends else {})}
     if (land or {}).get("short"):                     # a hole of ours under the maker's least: only his thickest lead can say that it fits
-        lead = _thickest(outlines)
-        out["short"] = not lead or lead[0] > land["short"]
+        ours, his = land["short"]
+        lead = _thickest(outlines, his)
+        out["short"] = not lead or lead[0] > ours
         land = dict(land, why=land["why"] + [f"the lead {'is' if out['short'] else 'goes in, it is'} up to {lead[0]:.2f} mm thick{lead[1]}"
                                              if lead else "the drawing does not show that the lead goes in"])
     if out["land"] == "agrees":
