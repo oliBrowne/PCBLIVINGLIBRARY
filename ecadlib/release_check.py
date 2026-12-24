@@ -415,6 +415,7 @@ DOUBTS = (("symbol", "kicad:", re.compile(r"symbol (\S+) matched by .*check")),
           # librarian.package_unconfirmed: the land the BOM named, built with nothing else to confirm it (its source
           # whole, so the note goes once a person picks another footprint)
           ("footprint", "", re.compile(r"package: only this BOM says which package .+? has \(its .+; land built: (.+?)\) and ")),
+          ("footprint", "", re.compile(r"package: KiCad's symbol \S+ names the footprint .+ \(land built: (.+?)\): ")),
           ("footprint", "", re.compile(r"package: the part search's listing of .+? says .+, which is not the land built \((.+?)\): compare")))
 
 
@@ -929,8 +930,8 @@ def _check_item(item, base=".", rules=None):
                     "connector built from the footprint its line names"
                 warns.append(f"{k} is empty: a {built}; fill it before ordering ([release] mpn = \"hold\" holds the part instead)")
             elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
-                    item.get("generic_hold"):                 # a no-MPN R / C whose BOM line is not understood whole
-                hold = item["generic_hold"]                   # (librarian.passive_kind): names the word
+                    (item.get("generic_hold") or two_readings(item)):     # a no-MPN R / C whose BOM line is not understood whole
+                hold = item.get("generic_hold") or two_readings(item)     # (librarian.passive_kind): names the word
                 add("fields", f"{k}: {hold}" if hold.startswith("the part number cell") else f"{k} is empty: {hold}")
             elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
                     (item.get("librarian") or {}).get("connector_doubt"):
@@ -969,6 +970,20 @@ def _check_item(item, base=".", rules=None):
     for v in item.get("bom_holds") or []:             # altium365.plan: BOM lines of this part that disagree on what is
         add("verify", v)                              # built (two footprints, two values): a person fixes the BOM
     return fails, warns, info
+
+
+def two_readings(item):
+    """Why a resistor that an older version released with a Value like 'R100' is held now (generic_passive_hold: 100 ohm or 0.1 ohm), or None. Only
+    that: a word that version did not know either held the part for its empty part number, and a release-anyway is matched on that hold's very words."""
+    from .altium_export import description_value
+    from .kicad_index import r_in_front
+    from .stdparts import generic_passive_hold
+    value = next((str(p.get("value") or "") for p in item.get("parameters") or [] if p.get("name") == "Value"), "")
+    folder = str(item.get("folder") or "")
+    if not (item.get("librarian") or {}).get("passive") or "Resistor" not in folder or \
+            not r_in_front(value.strip() or description_value(str(item.get("description") or ""), "Resistors")):
+        return None
+    return generic_passive_hold(folder, value, "", [item.get("description")])
 
 
 def generic_passive(item):

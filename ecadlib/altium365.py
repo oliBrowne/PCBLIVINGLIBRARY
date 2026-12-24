@@ -556,14 +556,26 @@ def change_mode(lg, it, target):
     """What a push of an existing component must do under change control: "revision" when the released revision
     (ledger head) changed the symbol, footprint or 3D model since the revision last published to `target` (a new
     component revision, never an edit of the released one), else "params". -> (mode, {"symbol", "footprint"} changed,
-    head, published revision)"""
-    from . import fingerprint as FP
+    head, published revision)
+    The three hashes leave out which pins are hidden, the net of a hidden pin, its unit, a pad's own shape: changes that wait for a
+    person all the same (change_diff). An approved repair of only that (0.4.1 hid supply pins on no net) was never sent."""
+    from . import change_diff as CD, fallbacks as FB, fingerprint as FP
     head = lg.head(it["name"]) if lg else None
     pub = _published(lg, it["name"], target) if lg else None
     old = lg.revision(it["name"], pub["revision"]) if head and pub and pub.get("revision") != head.get("revision") else None
-    if not old or all(old.get(k) == head.get(k) for k in ("eid", "gid", "mid")):
+    if not old:
         return "params", set(), head, pub
-    a, b = lg.fingerprint(old) or {}, lg.fingerprint(head) or {}
+    same = all(old.get(k) == head.get(k) for k in ("eid", "gid", "mid"))
+    try:
+        a, b = lg.fingerprint(old) or {}, lg.fingerprint(head) or {}
+    except OSError as e:
+        if not same:
+            raise
+        FB.note(f"{it['name']}: the stored files of r{old['revision']} or r{head['revision']} do not read, so a pin that was hidden or "
+                "shown since is not noticed", e)
+        return "params", set(), head, pub
+    if same and not any(c["class"] in ("electrical", "geometry-major") for c in CD.diff_stored(a, b)):
+        return "params", set(), head, pub
     halves = {"symbol"} if FP.digest(a.get("symbol")) != FP.digest(b.get("symbol")) else set()
     if FP.digest([a.get("footprint"), a.get("model")]) != FP.digest([b.get("footprint"), b.get("model")]):
         halves.add("footprint")
