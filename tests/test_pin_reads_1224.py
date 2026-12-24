@@ -129,3 +129,50 @@ def test_a_label_is_measured_as_a_whole():
     # ... and the other outline naming its pin 7 otherwise is still seen
     other = [w if w[0] != "HOLD#" or w[1] < 300 else W("SCK", w[1], w[2]) for w in _two()]
     assert ask(m, other)
+
+
+# ---------------------------------------------------------------- the drawing: a dot or a corner mark for pin 1
+def _five(labels=("VIN", "GND", "EN", "BP", "VOUT"), caption="SOT-23-5", x=120.0, y=600.0):
+    out = [W(labels[0], x, y - 14), W("2", x + 20, y), W(labels[1], x + 20, y - 14), W("3", x + 40, y), W(labels[2], x + 40, y - 14),
+           W("4", x + 40, y + 24), W(labels[3], x + 40, y + 38), W("5", x, y + 24), W(labels[4], x, y + 38)]
+    return out + ([W(caption, x + 20, y - 34)] if caption else [])
+
+
+FIVE = {"1": "VIN", "2": "GND", "3": "EN", "4": "BP", "5": "VOUT"}
+
+
+def _seen(view="top", number="", side="bottom", skip="1"):
+    place = {"1": ("bottom", 1), "2": ("bottom", 2), "3": ("bottom", 3), "4": ("top", 2), "5": ("top", 1)}
+    return {"found": True, "title": "SOT-23-5", "view": view, "printed": False, "connections": {}, "notes": "", "instructions": [],
+            "terminals": [{"number": number if n == skip else n, "label": FIVE[n], "side": s, "position": k} for n, (s, k) in place.items()]}
+
+
+def test_a_mark_in_the_place_of_number_one():
+    """Richtek prints a corner triangle where the 1 would stand: 2, 3, 4 and 5 are printed."""
+    assert PD.numbers_of(_seen()) == (FIVE, "printed")
+    assert PD.numbers_of(_seen(view="unstated"))[0] is None and PD.numbers_of(_seen(view="bottom"))[0] is None
+    assert PD.numbers_of(_seen(skip="3"))[0] is None                     # another number is the one left out
+    two = _seen()
+    two["terminals"][1]["number"] = ""
+    assert PD.numbers_of(two)[0] is None
+    turned = _seen()                                                     # the bare terminal is not where 1 runs round
+    turned["terminals"][0].update(side="top", position=1)
+    turned["terminals"][4].update(side="bottom", position=1)
+    assert PD.numbers_of(turned)[0] is None
+
+
+def test_a_marked_pin_one_is_placed_by_the_text_too():
+    ask = lambda m, ws=None, **kw: PD.placed_names(b"", [1], m, lambda d, p: ws or _five(), packages=SOT, **{"mark": True, **kw})      # noqa: E731
+    assert ask(FIVE) is None, ask(FIVE)
+    assert ask(FIVE, mark=False)                                         # the reader saw a printed 1: the text has none
+    for a, b in (("1", "2"), ("1", "3"), ("1", "5"), ("4", "5")):
+        assert ask({**FIVE, a: FIVE[b], b: FIVE[a]}), (a, b)             # both reads wrong the same way
+
+
+def test_names_with_no_numbers_do_not_void_the_drawing_captioned_for_this_package():
+    more = [W(nm, 400.0, 100.0 + 40 * k) for k, nm in enumerate(FIVE.values())]      # a block diagram
+    ask = lambda ws: PD.placed_names(b"", [1], FIVE, lambda d, p: ws, packages=SOT, mark=True)      # noqa: E731
+    assert ask(_five() + more) is None
+    assert ask(_five(caption="") + more)                                 # no caption
+    assert ask(_five() + more + [W("SOT-23-5", 400.0, 60.0)])            # the unnumbered one may be this part's own outline
+    assert ask(_five(caption="SC-70-5") + more)
