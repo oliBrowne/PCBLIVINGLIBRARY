@@ -125,21 +125,35 @@ def table_names(data, pins, types, part, package):
     return out, theirs, t["page"], {n: r["say"] for n, r in row.items()}
 
 
+_PLAIN = frozenset("""a an the is are as this pin pins signal input output inputs outputs i o io active low open drain collector logic
+    digital level ttl cmos compatible asserted enable chip select reset shutdown shut down interrupt alert fault flag error clear
+    write protect ready busy request schmitt trigger internal pullup pull up""".split())
+
+
+_DEVICE = re.compile(r"(?<![A-Za-z0-9])(?=[A-Z0-9]*\d{3})[A-Z]{1,6}\d[A-Z0-9]{2,}(?![a-z])")       # a part number of any device
+
+
 def _low_in_words(num, name, say, texts, theirs):
-    """Does the sheet itself call this pin active low: in its own table row, or in a sentence that names it and no other pin, and that
-    calls nothing active high? (pin_sources.low_unmarked objects and hears more; here the words prove a bar only KiCad has.)"""
+    """Does the sheet itself call this pin active low: in its own table row, or in a sentence that names it and no other pin? Only a
+    sentence wholly made of the pin's name and _PLAIN words counts: 'in the XY2004A', 'not', 'clears the active low flag', 'can be
+    configured' say it of something else. (pin_sources.low_unmarked objects and hears more; here the words prove a bar only KiCad has.)"""
     from . import pin_sources as PS
-    clean = PS._EITHER.sub(" ", str(say))
-    if PS._SAID_LOW.search(clean) and not PS._SAID_HIGH.search(str(say)):
-        return True
     mine = {p for p, low in PS._name_parts(name) if low}
-    every = {p for x in theirs.values() for p, _ in PS._name_parts(x)} | mine
-    word = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Za-z0-9]*(?![A-Za-z0-9])")
+    others = {p for x in theirs.values() for p, _ in PS._name_parts(x)} - mine
+
+    def says(part, named):
+        words = re.findall(r"[^\W_]+(?:_[^\W_]+)*", re.sub(r"\bpull-(?=up)", "pull ", part))
+        found = {PT.norm_name(w) for w in words}
+        return bool(PS._SAID_LOW.search(part)) and (named or mine <= found) and not {PT.norm_name(w) for w in words if w.isupper() and len(w) > 1} & others \
+            and all(w.lower() in _PLAIN or PT.norm_name(w) in mine for w in words)
+    if any(says(part, True) for part in re.split(r"(?<=[.;])\s+", str(say or ""))) and not _DEVICE.search(str(say)):
+        return True
     for text in (texts.values() if isinstance(texts, dict) else texts or ()):
+        before = ""                                   # ("XY2004A version. EN is active low.": said of the device named just before)
         for part in re.split(r"(?<=[.;])\s+|\n\s*\n", str(text or "")):
-            if PS._SAID_LOW.search(part) and not PS._SAID_HIGH.search(part) and not PS._EITHER.search(part) and \
-                    {PT.norm_name(m.group()) for m in word.finditer(part)} & every == mine:
+            if says(part, False) and not _DEVICE.search(before[-200:]):
                 return True
+            before += " " + part
     return False
 
 

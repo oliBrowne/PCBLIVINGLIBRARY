@@ -293,6 +293,19 @@ def test_a_name_printed_with_a_bar_and_without_one_is_held():
         assert ask(other(name)) == {}, name
 
 
+def test_active_low_said_of_something_else_proves_no_bar():
+    """KiCad's bar is wrong, and the sheet says "active low" of another device, output or setting (review of PR 518)."""
+    theirs = {"1": "EN", "2": "SDA", "3": "FLAG"}
+    says = lambda row, *page: MN._low_in_words("1", "~{EN}", row, page, theirs)
+    for t in ("Active low", "EN active-low input.", "I Active-low enable input. Tie to GND for start-up", "Input, active low"):
+        assert says(t), t
+    assert says("Input", "EN is an active-low input. More.") and not says("Input", "Active low enable.")
+    for t in ("In the XY2004A, EN is active low.", "EN is not active low.", "EN (active low on XY2004A)", "EN internally drives an active-low latch.",
+              "The FLAG output is active low", "EN can be configured as active low.", "EN is active low in mode B.",
+              "XY2004A version. Active low", "XY2004A only; active low", "XY2004A version. EN is active low."):
+        assert not says(t) and not says("Input", t), t
+
+
 @no_scan
 def test_the_bar_stays_on_its_function_when_another_is_renamed():
     maker = {**MAKER, "1": "INT/CLOCK", "2": "RESET", "3": "ENABLE"}
