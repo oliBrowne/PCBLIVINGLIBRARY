@@ -1450,6 +1450,9 @@ def prove(item_or_part, workspace=None, rules=None, client=None, out_dir=None, k
     cache = ProofCache((root / "agent" / "proof_cache") if root else out_dir / ".proof_cache")
     ck = ProofCache.key(body)
     rec = cache.get(ck)
+    if rec is None and model == D.MODEL and not (((rules.get("agent") or {}).get("proof") or {}).get("model")):
+        for m in D.EARLIER_MODELS:                    # the check the default model of before made is paid for: not asked again
+            rec = rec or cache.get(ProofCache.key(dict(body, model=m)))
     inf = None
     try:
         from .llm import run as LR

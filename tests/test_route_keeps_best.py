@@ -2,7 +2,7 @@
 import copy, tempfile
 
 from tests import test_datasheet_batch as TB
-from tests.test_ds_route import BAD, GOOD, INCOMPLETE, ModelAPI, OPUS, ldo_pages, pdf_lines, reader
+from tests.test_ds_route import BAD, GOOD, INCOMPLETE, ModelAPI, DEFAULT, ldo_pages, pdf_lines, reader
 
 
 def test_a_later_worse_answer_does_not_replace_an_earlier_better_one():
@@ -17,7 +17,7 @@ def test_a_later_worse_answer_does_not_replace_an_earlier_better_one():
         with tempfile.TemporaryDirectory() as d, TB.patched(api):
             rd = reader(d, {"https://a/ldo.pdf": data})
             res = rd.read_now(rd.job("TESTLDO-H33TRG1", [("https://a/ldo.pdf", "BOM")], "SOT-223-3_TabPin2"))
-            assert [m for m, _ in api.sent][:2] == [OPUS, OPUS] and api.sent[1][1] == 30, api.sent
+            assert [m for m, _ in api.sent][:2] == [DEFAULT, DEFAULT] and api.sent[1][1] == 30, api.sent
             spec = res["spec"]
             if kept == "incomplete":
                 assert spec["unresolved"] == ["body_length"] and spec.get("body_width"), spec

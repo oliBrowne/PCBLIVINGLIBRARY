@@ -1257,11 +1257,19 @@ def _package_name(text):
 
 
 # the librarian's line on a KiCad file that did not come, for a reason that passes (kicad_import.fetch): without the symbol's
-# file neither half is taken from KiCad, without the footprint's only that one
-_NOT_SENT = r"^kicad: (?:failed \(OSError: kicad-%s/|library index unavailable \().*: (?:HTTP (?:429|5\d\d)\b|(?:Read|Connect)?Timeout\b|ConnectionError\b|" \
-            r"ChunkedEncodingError\b|ReadTimeoutError\b|ProtocolError\b|IncompleteRead\b)"
+# file neither half is taken from KiCad, without the footprint's only that one (its checks stopped: librarian.check_error)
+_PASSES = r".*: (?:HTTP (?:429|5\d\d)\b|(?:Read|Connect)?Timeout\b|ConnectionError\b|ChunkedEncodingError\b|ReadTimeoutError\b|" \
+          r"ProtocolError\b|IncompleteRead\b)"
+_NO_LIST = r"^kicad: library index unavailable \("
+_NOT_SENT = r"^kicad: (?:failed \(OSError: kicad-%s/|library index unavailable \()" + _PASSES
 KICAD_FILE = {"files.no_symbol": re.compile(_NOT_SENT % "symbols"),
-              "files.no_footprint": re.compile(_NOT_SENT % "(?:symbols|footprints)")}
+              "files.no_footprint": re.compile(_NOT_SENT % "(?:symbols|footprints)"),
+              "librarian.check_error": re.compile(r"^kicad: failed \(OSError: kicad-(?:symbols|footprints)/" + _PASSES)}
+
+
+def kicad_not_sent(code, tried):
+    """The line of a part's `tried` that says KiCad's server did not send what this held reason (code) misses, or None."""
+    return next((str(t) for t in tried or () if KICAD_FILE[code].match(str(t))), None) if code in KICAD_FILE else None
 
 
 def _open_number(item):
@@ -1284,11 +1292,19 @@ def _because(e, v, bare, item):
         same = "the symbol's" if "symbol" in v["who"] else "that one"
         return _said(code, {**v, "used": same if fp == v["sym"] else fp}, e["note"], e["raw"])
     how = _how_to_read(item, "draw" if code == "files.no_symbol" else "build")
-    if code in KICAD_FILE and any(KICAD_FILE[code].match(str(t)) for t in ((item or {}).get("librarian") or {}).get("tried") or ()):
+    lost = kicad_not_sent(code, ((item or {}).get("librarian") or {}).get("tried"))
+    if lost and (code != "librarian.check_error" or (v.get("source"), v.get("error")) == ("kicad", "OSError")):
+        # (gitlab.com is left alone for up to an hour once the list of names did not come: librarian.KiCadLibrary)
+        no_list = re.match(_NO_LIST, lost)
+        when = "in an hour" if no_list else "in a few minutes"
+        why = f"{'the list of KiCad library parts' if no_list else 'a KiCad library file for this part'} did not come. KiCad's server (gitlab.com) was too busy or could not be reached."
+        if code == "librarian.check_error":
+            return dict(e, text=f"The {v['what']} from KiCad could not be checked: {why}",
+                        fix=f"Run again {when}: the part is then built again. Or check it against the datasheet, then release "
+                            f"it anyway if it matches.", again=True)
         half = code.rpartition("_")[2]
-        return dict(e, text=f"There is no {half} yet: a KiCad library file for this part did not come. KiCad's server "
-                            f"(gitlab.com) was too busy or could not be reached.",
-                    fix="Run again in a few minutes. If it still does not come: " +
+        return dict(e, text=f"There is no {half} yet: {why}",
+                    fix=f"Run again {when}. If it still does not come: " +
                         ("" if bare else f"{how[0].lower()}{how[1:]}, or ") + f"pick a {half} yourself.", again=True)
     if code == "files.no_symbol" and not bare:
         return dict(e, fix=how + ", or pick a symbol yourself.")

@@ -277,8 +277,8 @@ def test_request_shape_images_and_schema():
     assert c["headers"]["x-api-key"] == "sk-test-visual" and c["headers"]["anthropic-version"] == "2023-06-01"
     assert c["headers"]["anthropic-beta"] == D.FALLBACK_BETA
     b = c["body"]
-    assert b["model"] == "claude-opus-5-5" and b["fallbacks"] == "default" and b["max_tokens"] == 16000
-    assert "thinking" not in b and "temperature" not in b                     # Opus 5.5: adaptive, no sampling params
+    assert b["model"] == "claude-sonnet-5-6" and b["fallbacks"] == "default" and b["max_tokens"] == 16000
+    assert "thinking" not in b and "temperature" not in b                     # adaptive, no sampling params
     assert b["output_config"]["effort"] == "high"
     fmt = b["output_config"]["format"]
     assert fmt["type"] == "json_schema" and fmt["schema"] == V.output_schema()
