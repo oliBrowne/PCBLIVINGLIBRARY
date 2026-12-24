@@ -176,6 +176,12 @@ a minor release may change command-line options and file formats.
   stops it, a part number that says the same resistance settles it, `220R`, `49.9` and `22` on other lines count as much
   as `10k` does, and an odd value (`400`) no longer makes the whole list one of chip codes; `472` still does. Where
   `220` stays open, the reason now says so: 220 ohm, or 22 ohm by the code printed on the part; write 220R or 22R.
+- **A resistor written `R100` waits when its line has no part number.** On a part the R is the decimal point (0.1 ohm), but lists write
+  100 ohm so too. It went out as 0.1 ohm, and in the two real lists that also say which part it is, `R22`, `R100` and `R150` mean 22, 100 and
+  150 ohm. The hold names both values: write `100R` or `0.1R`. `R010` and `0R1` read one way and go out as before, and beside a part
+  number the number decides. **0.4.1 released such parts:** the next run of the list, or `ecadlib release-check`, holds the ones in your library.
+- `ATMEGA328P` beside the part number ATMEGA8-16AU is held, and so is an ATMEGA32U4 described as `ATMEGA8 microcontroller`: a chip's
+  name with one digit was not compared with the part number.
 - **A line of the parts list is checked against its part number, field by field.** Value, chip size, voltage, tolerance and
   dielectric are read from the maker's own order code and from the part search, and a part that is worse than its line (a
   6.3 V capacitor for "50V") or is another part is held with both sides named. So is a line whose words say the opposite of

@@ -651,7 +651,8 @@ def drop_own_designators(lines):
     """A resistor's, capacitor's or inductor's Value that only repeats the line's own designators is a field nobody
     filled: 'R2' on R2 is not 0.2 ohm (audit 2026-12-21; the part number cell has the same rule). It is emptied and the
     line held, in place; 'R2 1%' on R2 can be either, so it is held as typed, and so is 'R2' on R3 when another line is
-    R2 (of the public BOMs' 190,000 lines six, none a value). 'R47' on R5 of a board with no R47 stays 0.47 ohm."""
+    R2 (of the public BOMs' 190,000 lines six, none a value). 'R47' on R5 of a board with no R47 is a value (47 or 0.47
+    ohm: generic_passive_hold)."""
     from .bom_triage import _part_kinds, ref_keys
     from .kicad_index import parse_value
     from .mpn_decode import decode
@@ -912,6 +913,15 @@ def generic_passive_hold(cat, value="", description="", other=(), cells=()):
     if kind == "C" and re.fullmatch(r"\s*0+(?:[.,]0+)?\s*", str(value)):
         return (f"the BOM line's Value {str(value).strip()[:60]!r} is zero, which no capacitor has: the value is not decided; write "
                 "the one it has")
+    if kind == "R":
+        from .altium_export import description_value
+        from .kicad_index import r_in_front
+        said = str(value).strip() or description_value(description, "Resistors")     # (a list without a Value: the one the description names)
+        ohms = r_in_front(said)
+        if ohms:
+            where = f"Value {said[:60]!r}" if str(value).strip() else f"Description {str(description).strip()[:60]!r} says {said!r}, which"
+            return (f"the BOM line's {where} reads two ways, {ohms[0]} ohm or {ohms[1]} ohm, and with no part number nothing says which: write "
+                    f"{ohms[0]}R or {ohms[1]}R, or give its part number")
     big = CAPITAL_M.search(str(value))
     if big:
         return (f"the BOM line's Value {str(value).strip()[:60]!r} has {big.group(1)!r} after its number, which is not read as a "

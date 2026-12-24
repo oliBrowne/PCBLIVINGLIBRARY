@@ -228,9 +228,11 @@ def test_a_value_that_repeats_the_designator_is_no_value(tmp_path):
     for i in items:
         assert i["status"] == "held" and "only repeats the line's designator" in _why(i), (i["name"], _why(i))
         assert "Ω" not in i["description"] or "10kΩ" in i["description"], i["description"]
-    # the same texts on another designator are values, and a designator kept as the Value of another kind is not touched
+    # the same texts on another designator are values (R47 waits for another reason: 47 or 0.47 ohm, test_two_readings_1224), and a designator
+    # kept as the Value of another kind is not touched
     items = _run(tmp_path, H, ["R5", "R47", fp, "", ""], ["R6", "R005", fp, "", ""])
-    assert [(i["status"], i["description"]) for i in items] == [("ready", "RES 0.47Ω 0603"), ("ready", "RES 0.005Ω 0603")]
+    assert [(i["status"], i["description"]) for i in items] == [("held", "RES R47 0603"), ("ready", "RES 0.005Ω 0603")]
+    assert "reads two ways" in _why(items[0]) and "designator" not in _why(items[0]), _why(items[0])
     lines = [{"designator": "TP1", "value": "TP1"}, {"designator": "U1, U2", "value": "U1"}, {"designator": "R1", "value": ""},
              {"designator": "", "value": "R1"}, {"value": "R1"}, {"designator": "R1"}, {"designator": "R4", "value": "4R7"}]
     assert SP.drop_own_designators([dict(ln) for ln in lines]) == lines
@@ -244,8 +246,9 @@ def test_a_value_that_is_another_lines_designator_is_held(tmp_path):
     """'R2' on R3 was built as 0.2 ohm (three public BOMs do this); kept as typed: it can be a value."""
     items = _run(tmp_path, ["Designator", "Value", "Footprint"], ["R1", "10k", R], ["R2", "22k", R], ["R3", "R2", R], ["C5", "C1", C], ["C1-C4", "100nF", C], ["R4", "R47", R])
     assert {i["name"]: i["status"] for i in items} == {"RES-0603-10k": "ready", "RES-0603-22k": "ready", "RES-0603-R2": "held", "CAP-0603-C1": "held", "CAP-0603-100nF": "ready",
-                                                       "RES-0603-R47": "ready"}, [(i["name"], i["status"], _why(i)) for i in items]
-    assert ["only repeats another line's designator" in _why(i) for i in items if i["status"] == "held"] == [True, True], [_why(i) for i in items]
+                                                       "RES-0603-R47": "held"}, [(i["name"], i["status"], _why(i)) for i in items]
+    assert {i["name"]: "only repeats another line's designator" in _why(i) for i in items if i["status"] == "held"} == {
+        "RES-0603-R2": True, "CAP-0603-C1": True, "RES-0603-R47": False}, [_why(i) for i in items]                 # (R47: 47 or 0.47 ohm)
     # 0.47 ohm on a board with an R47, when the part number says so too; a terminal's name is not looked at
     lines = [{"designator": "R1-R60", "value": "10k"}, {"designator": "R70", "value": "R47", "mpn": "RL1206FR-070R47L"}, {"designator": "J1", "value": "R47"}, {"designator": "X1", "value": "R2"}]
     assert SP.drop_own_designators([dict(ln) for ln in lines]) == lines

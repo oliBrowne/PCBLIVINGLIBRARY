@@ -146,6 +146,16 @@ def two_readings(s):
     return m.group(1) + ("." + dec if dec else "") + rest, m.group(1) + m.group(2) + rest
 
 
+def r_in_front(s):
+    """'R100' -> ('100', '0.1'), the two values in ohm of a resistor's Value that begins with an R and whole ohms: the R is
+    the decimal point of a marking (0.1 ohm), and lists write 100 ohm so too. None for any other value: 'R010' has a zero
+    behind the R (10 milliohm; nobody writes 010 ohm), 'R0' is 0 either way. read_value takes the decimal point: a part
+    number says which it is, and without one nothing should be built, picked or merged by such a value. A coil's R47 is
+    0.47 uH: not asked for one."""
+    m = re.match(r"R([1-9]\d*)\s*(?:Ω|ω|(?i:ohms?))?(?=\s|$)", short_units(str(s or "").strip()))      # (read_value's own)
+    return (m.group(1), f"{float('0.' + m.group(1)):g}") if m else None
+
+
 def parse_value(s, with_unit=False):
     """'10k' / '10kΩ' / '4k7' / '100nF' / '0.1uF' / '10K 1%' / '0R' / '3.3V' -> float, else None.
     with_unit=True -> (value, unit) with unit in 'F', 'H', 'R' (ohm), 'V', 'W', 'A', 'Hz' or '' when not stated."""
@@ -299,13 +309,16 @@ class KiCadIndex:
             if lcsc and s.lcsc.upper() == lcsc.upper():
                 return s, "lcsc"
         v, u = parse_value(value, True)
+        words = lambda t: " ".join(str(t or "").split()).upper()
         if v is not None and package and not two_readings(value):    # '4,700pF': 4.7 pF or 4.7 nF, so neither
             for s in self.symbols:
-                sv, su = parse_value(s.props.get("Value"), True)
+                own = s.props.get("Value")
+                sv, su = parse_value(own, True)
                 if (sv is not None and abs(sv - v) <= 1e-6 * v and not (u and su and u != su)     # 0R == 0; 10uF != 10uH
-                        and not two_readings(s.props.get("Value"))
+                        and not two_readings(own)
+                        and (ref_class not in ("", "R") or words(own) == words(value) or not (r_in_front(value) or r_in_front(own)))
                         and package_of(s.props.get("Footprint"), s.name) == package and self._same_class(s, ref_class)):
-                    return s, "value+package"
+                    return s, "value+package"         # ('R100' is 100 or 0.1 ohm: only a part whose Value is written the same)
         return None, None
 
     CLASS_PREFIX = {"R": ("R_",), "C": ("C_",), "L": ("L_",), "FB": ("L_", "FB_"), "D": ("D_", "LED_"), "LED": ("LED_",)}
