@@ -247,8 +247,10 @@ When ecadlib cannot download a datasheet, it gives a public link to the AI provi
 
 * a link into your own network: an address such as `10.x` or `192.168.x`, an intranet name (`fileserver`, `docs.acme.local`), or a name that leads to such an address;
 * a link that holds a key, a password or a signature: a part such as `token=`, `X-Amz-Signature=`, `sig=`, `pwd=` or `jsessionid=`, also in a link inside the link (one with a user name before the server's name is not even downloaded);
-* a link to a file in SharePoint, OneDrive, Google Drive, Dropbox, Box or Altium 365, which opens the file for whoever has it;
+* a link to a file in SharePoint, OneDrive, Google Drive, Dropbox, Box or Altium 365, which can open the file for whoever has it, and one in WeTransfer, ShareFile, Egnyte, iCloud, MEGA, Slack, Notion, Atlassian (Confluence, Jira), Zoho WorkDrive, Feishu or on a Synology server;
 * for the AI provider also a link whose server has no address here: nobody could fetch it, and the name may be one only your network knows.
+
+ecadlib tells these by the link's text. A private file behind a link that looks like any other (its only key is a random word in the path, say) cannot be told from a public one: save such a PDF in your `[datasheet] folder`.
 
 If ecadlib cannot download such a link either, the next public link of the part is tried. With none left the part is held and says why: save the PDF as `MPN.pdf` in your `[datasheet] folder` and run again. The same goes for `ecadlib datasheet LINK`, which downloads such a link here instead of passing it on.
 

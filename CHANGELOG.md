@@ -252,6 +252,8 @@ the part below it, this one is right.
   your own network, or one that holds a key or a signature. Now only a public link is; a part that has none is held and says to save
   the PDF in your datasheet folder ([which links stay](docs/bom-and-datasheets.md#links-that-stay-on-your-computer)).
   The Internet Archive is asked by the same rule, so it no longer gets links to files in SharePoint, Google Drive and the like.
+  And the house style with AI (`--ai`) shows no link or file path of your library: a network path (`\\server\sheets\x.pdf`) or a
+  link without its `https://` in one of its fields was shown with the example parts.
 - Over MCP, a symbol or footprint your assistant picks (`choose_part`) no longer releases a held part: the part is
   built with it and waits until you release it or pick that half yourself, also after a re-run. Any candidate could be
   put on a part never released before, and the part went ready.

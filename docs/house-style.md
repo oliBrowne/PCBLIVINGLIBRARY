@@ -64,8 +64,12 @@ follows that guide when it rewords parts in `style apply --ai`.
 * **The model, only when you ask (`--ai`).** It writes the guide (`learn --ai`) and rewords free-text descriptions,
   comments and parameter values to read like your examples (`apply --ai`).
 * **Never changed.** Part names are left alone, because they come from `ecadlib.toml`, so a rename always goes
-  through your rules file. Manufacturer, manufacturer and supplier part numbers, datasheet links and footprint
-  geometry are never shown to a model and never restyled.
+  through your rules file. The fields of a new part for its manufacturer, its part numbers and its datasheet links, and
+  its footprint geometry, are never shown to a model and never restyled. (Its name is shown, which often is the part
+  number.)
+* **What a model sees of your library (only with `--ai`).** The measured conventions, and the example parts with their
+  name, description, parameters and footprint name; links are left out. A maker or a part number is among the parameters
+  when your library keeps it in a field with a name of its own, such as `Mfr` or `MPN`.
 
 Every model's answer goes through the same checks. A rewritten field may not contain a number that is not already in
 the part's record (so "100mW" cannot appear on a resistor that never said so). It may not add parameters, and it may

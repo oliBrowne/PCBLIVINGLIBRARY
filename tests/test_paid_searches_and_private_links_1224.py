@@ -241,12 +241,42 @@ PRIVATE = [
     "https://files.maker.example/doc;jsessionid=1F2E?id=7", "https://files.maker.example/f.pdf?jwt=eyJ0", "https://files.maker.example/f.pdf?pwd=1234",
     "https://view.maker.example/?url=https%3A%2F%2F10.0.0.5%2Fds.pdf", "https://view.maker.example/?file=https://b.maker.example/f.pdf?sig=abc",
     "file:///C:/ds.pdf", "ftp://maker.example/ds.pdf"]
+# found by the review and the stress test of the first version: the addresses the file stores download from, a key that is
+# not a plain ?name=value, and a link that stands somewhere else in the link
+STORES = [
+    "https://drive.google.com/file/d/1aB/view", "https://drive.usercontent.google.com/download?id=1aB&export=download", "https://docs.google.com/uc?id=1aB",
+    "https://doc-0s-bc-docs.googleusercontent.com/docs/securesc/1aB/ds.pdf", "https://acme.sharepoint.com/sites/x/ds.pdf", "https://acme-my.sharepoint.com/x/ds.pdf",
+    "https://acme.sharepoint-mil.us/x/ds.pdf", "https://onedrive.live.com/?id=1aB", "https://1drv.ms/b/s!1aB", "https://public.bn.files.1drv.com/y4m1aB/ds.pdf",
+    "https://onedrive.com/x/ds.pdf", "https://api.onedrive.com/v1.0/shares/u!1aB/root/content", "https://storage.live.com/items/1aB",
+    "https://my.microsoftpersonalcontent.com/personal/1aB/ds.pdf", "https://x.livefilestore.com/y4m1aB/ds.pdf", "https://d.docs.live.net/1aB/ds.pdf",
+    "https://www.dropbox.com/s/1aB/ds.pdf?dl=0", "https://dl.dropboxusercontent.com/s/1aB/ds.pdf", "https://db.tt/1aB",
+    "https://acme.box.com/s/1aB", "https://public.boxcloud.com/d/1/1aB/download", "https://acme.box.net/shared/1aB.pdf",
+    "https://acme.365.altium.com/files/1aB", "https://365.altium.com/files/1aB",
+    "https://we.tl/t-1aB", "https://wetransfer.com/downloads/1aB", "https://acme.sharefile.com/d-s1aB", "https://acme.egnyte.com/dl/1aB",
+    "https://www.icloud.com/iclouddrive/01aB#ds", "https://mega.nz/file/1aB#k1", "https://files.slack.com/files-pri/T1-F1/ds.pdf", "https://www.notion.so/1aB",
+    "https://acme.atlassian.net/wiki/download/attachments/1/ds.pdf", "https://workdrive.zohopublic.com/file/1aB", "https://acme.feishu.cn/file/1aB",
+    "https://acme.quickconnect.to/sharing/1aB", "https://acme.synology.me/sharing/1aB"]
+HIDDEN = [f"https://files.maker.example{x}" for x in (
+    "/f.pdf?a=1;token=x1", "/f.pdf%3Ftoken=x1", "/f.pdf?a=1%26token%3Dx1", "/f.pdf?token%3Dx1", "/f.pdf?token%253Dx1", "/f.pdf&token=x1", "/f.pdf?a=1&amp;token=x1",
+    "/f.pdf?token_id=x1", "/f.pdf?tokenId=x1", "/f.pdf?secret_id=x1", "/f.pdf?token[]=x1", "/f.pdf?token[0]=x1", "/f.pdf?q[token]=x1", "/f.pdf?token%20=x1", "/f.pdf?token+=x1",
+    "/f.pdf?__token__=x1", "/f.pdf?%74oken=x1", "/f.pdf?bearer=x1", "/f.pdf?data=token%3Dx1", "/f.pdf?hdnts=exp=1~acl=/*~hmac=x1", "/f.pdf#a;token=x1", "/f.pdf#!/x?token=x1",
+    "/token=x1/f.pdf", "/get;token=x1/f.pdf", "/f.pdf?u=maker.example/b.pdf?token=x1", "/f.pdf?t=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.x1",
+    # ... and the other link
+    "/viewer/https://10.0.0.1/b.pdf", "/viewer/https%3A%2F%2F10.0.0.1%2Fb.pdf", "/viewer/https:/10.0.0.1/b.pdf", "/viewer/10.0.0.1/b.pdf", "/viewer/https://nas.local/b.pdf",
+    "/viewer/http/nas.acme.corp/b.pdf", "/v3/__https://acme.sharepoint.com/x/b.pdf__;!!x1", "/viewer/acme.sharepoint.com/x/b.pdf", "/viewer?u=//192.168.1.5/b.pdf",
+    "/viewer?u=https:%5C%5C10.0.0.1%5Cb.pdf", "/viewer?u=nas.local/b.pdf", "/viewer/https://intranet/b.pdf", "/viewer/https://pat:x1@maker.example/b.pdf", "/viewer#https://nas.local/b.pdf")]
+PRIVATE += STORES + HIDDEN
 PUBLIC = [
     MAKER, "http://maker.example/ds.pdf", "https://www.ti.com/lit/gpn/lm358", "https://www.ti.com/lit/ds/symlink/tps62130.pdf?ts=1700000000000&ref_url=https%253A%252F%252Fwww.ti.com%252Fproduct",
     "https://www.st.com/resource/en/datasheet/stm32f103c8.pdf#page=80", "https://www.mouser.com/datasheet/2/308/BC846-D-1810.pdf",
     "https://datasheet.lcsc.com/lcsc/1811081616_Texas-Instruments-LM358DR_C7950.pdf", "https://www.lcsc.com/datasheet/C9999.pdf",
     "https://www.vishay.com/doc?91000", "https://www.nxp.com/docs/en/data-sheet/PCA9555.pdf?pspll=1", "https://ww1.microchip.com/downloads/en/DeviceDoc/doc2545.pdf",
-    "https://product.maker.example/getfile?design=7&keyword=LM358&partkeys=1&signal=usb", "https://www.würth.example/ds.pdf"]
+    "https://product.maker.example/getfile?design=7&keyword=LM358&partkeys=1&signal=usb", "https://www.würth.example/ds.pdf",
+    "https://web.archive.org/web/2019/https://www.ti.com/lit/ds/symlink/lm358.pdf", "https://view.maker.example/https%3A%2F%2Fwww.st.com%2Fds.pdf",
+    "https://www.maker.example/ds.pdf#key", "https://www.maker.example/ds.pdf#signature", "https://www.maker.example/v1.2.3.4/ds.pdf", "https://www.maker.example/10.1.pdf?rev=2.0.1",
+    "https://docs.maker.example/ds.pdf?id=1;rev=2", "https://www.google.com/url?q=https://www.st.com/ds.pdf&usg=x1", "https://altium.com/ds.pdf", "https://www.toolbox.com/ds.pdf",
+    "https://www.idropbox.example/ds.pdf", "https://live.com.maker.example/ds.pdf", "https://maker.example/box.com.pdf", "https://maker.example/Token-ring/key-features.pdf",
+    "https://maker.example/ds.pdf?part=KEY-01", "https://maker.example/ds.pdf?q=low+pass", "https://maker.example/ds.pdf?file=ds.local.pdf"]
 
 
 def without_lookup():
@@ -284,6 +314,31 @@ def test_no_request_can_be_made_with_a_private_link():
     found = [f"{f.relative_to(root)}: {line.strip()[:90]}" for f in sorted(root.rglob("*.py")) for line in
              f.read_text(encoding="utf-8").splitlines() if re.search(r"""["']type["']\s*:\s*["']url["']\s*,\s*["']url["']""", line)]
     assert len(found) == 1 and found[0].startswith("datasheet.py"), found
+
+
+def test_the_house_style_shows_no_link():
+    """The house style's AI step sent a network path, or a link without its https://, that stands in a field of the user's library with
+    the example parts. No link and no file's path is shown, whatever its field is called, and none can be changed."""
+    from ecadlib import house_style as H
+    from tests.test_house_style import FakeModel, _rules, plan_items
+    links = {"Datasheet Link": "https://acme-my.sharepoint.com/falcon.pdf", "HelpURL": "www.maker.example/falcon.pdf?token=K1",
+             "Sheet": r"\\nas\sheets\falcon.pdf", "File": "file:///C:/sheets/falcon.pdf", "Local copy": r"C:\sheets\falcon.pdf"}
+    old = [{"name": f"RES-0603-{v}", "category": "Resistors", "description": f"RES {v} 0603 https://nas.local/falcon.pdf", "footprint": "R_0603",
+            "params": {"Value": v, "Power": "0.1W", **links}} for v in ("1k", "2k", "3k")]
+    prof = {"examples": H.pick_examples(old), "descriptions": H.infer_descriptions(old), "param_formats": H.infer_param_formats(old)}
+    prof["examples"]["Resistors"][0]["parameters"].update(links)                        # (a profile saved by an older version)
+    items = plan_items()
+    items[0]["parameters"] += [{"name": k, "value": v} for k, v in links.items()]
+    items[1]["description"] += " https://nas.local/falcon.pdf"
+    before = json.loads(json.dumps(items))
+    fake = FakeModel([{"parts": [{"name": i["name"], "description": "RES 10k 1% 0603" if i is items[0] else "CAP", "comment": "",
+                                  "parameters": [{"name": k, "value": "none"} for k in links]} for i in items[:2]]}])
+    H.adapt_with_model(items, prof, _rules("claude-opus-5-5"), send=fake)
+    shown = json.dumps(fake.bodies)
+    assert len(fake.bodies) == 3 and "0.1W" in shown and "Tolerance" in shown and "Resistor 10k 1% 0603" in shown
+    assert not re.search(r"falcon|sharepoint|nas|K1|sheets", shown), re.findall(r".{60}(?:falcon|sharepoint|nas|K1|sheets)", shown)
+    assert items[0]["description"] == "RES 10k 1% 0603" and items[1]["description"] == before[1]["description"]
+    assert [i["parameters"] for i in items] == [i["parameters"] for i in before]
 
 
 def test_a_part_with_only_a_private_link_waits_and_says_why():
