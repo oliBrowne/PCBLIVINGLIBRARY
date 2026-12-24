@@ -528,6 +528,7 @@ def test_a_diode_with_a_general_symbol_on_a_chips_designator():
                               ("kicad:Device:LED", "D5", False), ("kicad:Device:LED", "LED2", False), ("kicad:Device:Crystal", "Y1", False), ("kicad:Device:Crystal", "X1", False), ("standard:Q_NPN_BEC", "Q2", False)):
         why = L.designator_clash({"symbol": {"source": source}}, {"designator": ref, "mpn": "ZZTOP24A", "value": "x"})
         assert bool(why) == held, (source, ref, why)
+    assert L.designator_clash({"symbol": None}, {"designator": "U3", "mpn": "1N4148W-7-F", "value": "x"})                      # (no symbol was found: KiCad knows its number)
     # real lists put a protection diode on U as often as on D (USBLC6, PESD5V0L2BT, ESD122), so it is no contradiction there (ESDALC6V1-1U2 on U136)
     facts = lambda name, says: {"symbol": {"source": f"kicad:Diode:{name}"}, "order_code": {"symbol": f"Diode:{name}", "mpn": name, "code": "", "facts": says}}
     for st, mpn, held in (({"symbol": {"source": "standard:D_TVS"}}, "ESDALC6V1-1U2", False), ({"symbol": {"source": "standard:D_TVS_Dual_AAC"}}, "PESD5V0L2BT", False),
@@ -982,7 +983,7 @@ def test_a_text_that_is_nothing_but_a_value_is_of_the_part_with_that_unit():
     from ecadlib import librarian as L
     asked = lambda symbol, text, value="": L.called_clash({"symbol": {"source": f"kicad:{symbol}"}}, {"value": value, "mpn": "SRN6045TA-100M", "description": text})
     for symbol, right, wrong in (
-            ("Device:R_US", ("10k 1%", "1k 100nF", "50V", "0603 1%", "100 ppm", "5 pins"), ("100nF", "10uF 16V", "10pF", "4.7 µH", "100nF 50V 0603", "10uF, ceramic 10%")),
+            ("Device:R_US", ("10k 1%", "1k 100nF", "50V", "0603 1%", "100 ppm", "5 pins"), ("100nF", "10uF 16V", "10pF", "4.7 µH", "100nF 50V 0603", "10uF, ceramic 10%", "10nF 50V X7R", "22pF C0G 50V")),
             ("Device:C", ("100nF 50V", "16V 10%", "20 mOhm", "105C", "10k/100nF"), ("10k 1%", "4k7", "10uH", "2.2 kΩ", "1M 5%")),
             # a capacitor's code with its tolerance is its own ('104K': 100 nF, K = 10 %, M = 20 %; review of 2026-12-24) ..
             ("Device:C", ("104K", "104K 50V", "475K 10V 0805", "226M 6.3V", "102K 2KV", "104k 10% 50V", "470K 1KV"),
@@ -991,12 +992,18 @@ def test_a_text_that_is_nothing_but_a_value_is_of_the_part_with_that_unit():
             ("Device:L", ("10uH 2A", "60 mOhm", "1k"), ("10nF", "100nF 50V", "22pF")), ("Device:FerriteBead", ("600R 2A", "1k 100MHz"), ("100nF",)),
             ("Device:LED", ("330R", "2V 20mA", "10k", "20pF"), ("100nF", "10uH")), ("Device:D_Schottky", ("40V 3A", "200pF"), ("100nF 50V", "10uH 3A")),
             ("Device:Crystal", ("8MHz 20pF", "18pF"), ("100nF", "10uH")), ("Device:Fuse", ("1A 0.2 Ohm",), ("100nF",)), ("Device:Varistor", ("1.2nF 14V",), ()),
-            ("Connector_Generic:Conn_01x04", ("2A 100V", "2.54mm"), ("100nF 50V", "10uH")), ("Switch:SW_Push", ("50mA 12V",), ("100nF",))):
+            ("Connector_Generic:Conn_01x04", ("2A 100V", "2.54mm"), ("100nF 50V", "10uH")), ("Switch:SW_Push", ("50mA 12V",), ("100nF",)),
+            # a chip or a transistor has none either; what may be bought by one is not asked
+            ("Regulator_Linear:AP2112K-3.3", ("3.3V 600mA", "SOT-23-5", "1uF for the output"), ("100nF 50V", "10uH", "10uF 16V X5R 0805")), ("Transistor_FET:BSS138", ("50V 200mA", "3.5 Ohm", "50V 27pF"), ("100nF 50V", "10uH", "22pF C0G 50V")),
+            ("74xGxx:74LVC1G08", ("5pF", "5.5V 32mA"), ("100nF", "10uH", "22pF NP0")), ("RF_Module:ESP32-WROOM-32", ("3.3V 500mA",), ("10uF 10V",)), ("RF_Filter:SF2186E", ("100nH",), ()),
+            ("Transformer:LL1587", ("10uH", "1mH 2A"), ()), ("Filter:Choke_CommonMode", ("51uH",), ()), ("Potentiometer_Digital:MCP4017-xxxxLT", ("10k", "10k 20%"), ())):
         for text in right:
             assert not asked(symbol, text), (symbol, text, asked(symbol, text))
         for text in wrong:
             assert "check which part" in str(asked(symbol, text)), (symbol, text)
     assert "names a capacitor" in asked("Device:LED", "LED red", "100nF")                                   # in the Value, too ..
+    assert "KiCad's BSS138 but the BOM description '100nF 50V' names a capacitor" in asked("Transistor_FET:BSS138", "100nF 50V")
+    assert "names a capacitor" in L.called_clash({"symbol": {"source": "standard:Q_NMOS_GSD"}}, {"value": "x", "mpn": "ZZTOP24A", "description": "100nF 50V"})
     assert not asked("Device:R_US", "RES 10K", "100nF") and not asked("Device:R_US", "100nF", "100nF")      # (a resistor's is told by the check of its Value)
 
 

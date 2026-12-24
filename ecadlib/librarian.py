@@ -3094,8 +3094,12 @@ def called_clash(st, ln, before=()):
     from .altium_export import description_values
     source = str((st.get("symbol") or {}).get("source") or "")
     src = source.split(":")
-    if not re.match(r"standard:|kicad:(?:Device|Switch|Connector\w*):", source) or any(str(c or "").startswith("part kind: ") for c in before):
+    if any(str(c or "").startswith("part kind: ") for c in before):
         return None
+    if not re.match(r"standard:|kicad:(?:Device|Switch|Connector\w*):", source):             # (KiCad's own chip: '100nF 50V' is another row's)
+        cell, other = next(((c, k) for c in PK.what_cells(ln, kinds=True) if (k := other_part.in_anothers_unit(source, c))), ("", ""))
+        return f"part kind: the symbol drawn is KiCad's {src[-1]} but the {'BOM description' if cell == str(ln.get('description') or '') else 'BOM line'} {cell[:60]!r} names " \
+               f"{_an(other)} {other}: check which part the BOM line is" if other else None
     own = _own_values(ln)
     told = re.match("(?:R|R_US|C|C_Polarized|L|FerriteBead)$", src[-1]) and other_part.in_anothers_unit(source, ln.get("value"))      # (by the check of its Value)
     henry = lambda t: any(c == "Inductors" for c, _ in description_values(t, "Inductors")) and not description_values(t, "Resistors")
@@ -3435,7 +3439,8 @@ def designator_clash(st, ln):
         names, kinds = _kicad_kind(mpn)
         if any(len(norm_mpn(mpn)) - len(n) < 5 for n in names):                       # (SS12D07VG6, a switch, is no SS12)
             libs = {{"transistor": "Transistor_FET", "regulator": "Regulator_Linear"}.get(k, k) for k in kinds}
-    lib = PK.generic_library((st.get("symbol") or {}).get("source")) if not libs else ""
+    drawn = (st.get("symbol") or {}).get("source") or ""
+    lib = PK.generic_library(drawn) if not libs else ""
     if lib == "Resistor" and (MD.decode(mpn) or {"value": passive_value(ln.get("value") or "", "Resistors")})["value"] == 0:
         lib = ""                                                                      # (a 0 ohm link stands in for whatever was drawn there)
     if lib:                                                                           # (a Schottky on the plain diode's symbol, on U3)
@@ -3444,9 +3449,9 @@ def designator_clash(st, ln):
     where = str(ln.get("designator") or "")
     if lib in ("Resistor", "Capacitor"):                                              # (RL4 is a load resistor there, C_D1 a capacitor)
         where = " ".join(w for w in re.split(r"[\s,;]+", where) if not w.upper().startswith(lib[0]))
-    guard = libs == {"Diode"} and re.search(r"(?i)TVS|(?<![a-z])ESD(?![a-z])|transient", f"{st['symbol']['source']} {by.get('facts') or ''}")
+    guard = libs == {"Diode"} and re.search(r"(?i)TVS|(?<![a-z])ESD(?![a-z])|transient", f"{drawn} {by.get('facts') or ''}")
     other = PK.other_letters(where, {"Diode_TVS"} if guard else libs, pair)           # (a protection diode is at home on U too)
-    known = f"the symbol built is {PK.shows(st['symbol']['source'])}'s" if lib else f"KiCad has the part number {mpn} in its library {'/'.join(sorted(libs))}"
+    known = f"the symbol built is {PK.shows(drawn)}'s" if lib else f"KiCad has the part number {mpn} in its library {'/'.join(sorted(libs))}"
     return f"part kind: the designator {other[0]} is {other[1]}'s but {known}: check which part the BOM line is" if other else None
 
 

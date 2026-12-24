@@ -56,7 +56,10 @@ _MEASURED = [(kind, re.compile(rf"(?<![\w.,])\d+(?:[.,]\d+)? ?(?:{unit})(?!\w)")
 # .. and on which parts it is another's ('20pF' may be a crystal's load, '10k' the resistor of an LED, '60 mOhm' a coil's loss)
 _NEVER_ITS = [(re.compile(symbol), kinds) for symbol, kinds in (
     (r"R(?:_US)?$", ("capacitor", "small capacitor", "inductor")), (r"C(?:_Polarized)?$", ("resistor", "inductor")), ("L$|FerriteBead", ("capacitor", "small capacitor")),
-    ("LED|D_|D$|(?:Poly)?[Ff]use|Crystal|Conn|USB|SW_", ("capacitor", "inductor")))]
+    ("LED|D_|D$|(?:Poly)?[Ff]use|Crystal|Conn|USB|SW_|Q_", ("capacitor", "inductor")))]
+# .. KiCad's libraries of parts that may be bought by one; a chip or a transistor of any other has none
+_BY_VALUE = re.compile(r"kicad:(?:Device|Filter|RF_Filter|RF|Transformer|Potentiometer_Digital|Simulation_SPICE|pspice|Jumper|Mechanical|Graphic|power):")
+_DIELECTRIC = re.compile(r"(?i)(?<!\w)(?:x[5-8][rstu]|[yz]5[uvp]|c0g|cog|np[0o])(?!\w)")
 # a capacitor's own code with its tolerance ('104K 50V': 100 nF, K = 10 %, M = 20 %), and what makes such a text ohms ('475K 1%')
 _ITS_CODE = re.compile(r"(?i)(?<![\w.,])(?:\d\d[1-9]|\d\d0(?=.*\dk?v))[km](?!\w)")
 _NO_CODE = re.compile(r"(?i)ohm|[ωΩ]|\d ?m?w(?![a-z])|(?<![\d.])(?!(?:10|20) ?%)\d[\d.]* ?%")
@@ -168,12 +171,17 @@ def in_anothers_unit(source, text):
     """The passive a text of nothing but figures is of when the part drawn has no value in that unit: 'capacitor' for '100nF 50V' on a resistor or a plug."""
     name, text = str(source or "").split(":")[-1], str(text or "")
     said = [(kind, rx) for kind, rx in _MEASURED if rx.search(text)]
-    if len(said) != 1 or said[0][0] not in next((kinds for rx, kinds in _NEVER_ITS if rx.match(name)), ()) or \
-            name in ("C", "C_Polarized") and _ITS_CODE.search(text) and not _NO_CODE.search(text):
+    chip = str(source or "").startswith("kicad:") and not _BY_VALUE.match(source)
+    never = next((kinds for rx, kinds in _NEVER_ITS if rx.match(name)), ("capacitor", "inductor") if chip else ())
+    if len(said) != 1 or name in ("C", "C_Polarized") and _ITS_CODE.search(text) and not _NO_CODE.search(text):
         return ""
-    left = PK._FILLER.sub(" ", PK._BUS.sub(" ", said[0][1].sub(" ", text)))
+    kind = said[0][0].split()[-1]
+    if said[0][0] not in never and not (kind in never and _DIELECTRIC.search(text)):              # ('22pF C0G' is no transistor's own capacitance)
+        return ""
+    left = said[0][1].sub(" ", text)
+    left = PK._FILLER.sub(" ", PK._BUS.sub(" ", _DIELECTRIC.sub(" ", left) if kind == "capacitor" else left))
     nothing_else = all(re.fullmatch(r"[\W\d.%]+", w) or PK._CASE.fullmatch(w) or PK._FIGURE.fullmatch(w) for w in re.split(r"[\s,;/()]+", left) if w)
-    return said[0][0].split()[-1] if nothing_else else ""
+    return kind if nothing_else else ""
 
 
 def of_another(source, text, values=()):
