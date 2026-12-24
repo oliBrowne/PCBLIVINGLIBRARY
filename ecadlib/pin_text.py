@@ -845,6 +845,15 @@ def _named_column(text, lines, per, mine):
     return cols[0], f"pin table, its {head[cols[0]][1]} column (the header names one package per column)"
 
 
+def _tab_fits(lines, col, nums, package):
+    """The numbers this part's own column prints beside the matched pins are the symbol's, or one more: the tab, numbered
+    as the lead after the last ('SOT-223: VOUT 2, 4'), on the pin the part's land has its tab on ('SOT-223-3_TabPin2':
+    package's first text)."""
+    extra = [(set(_numbers(f[col][col])) & set(nums), x) for f in lines for x in _numbers(f[col][col]) if x not in nums]
+    tab = re.search(r"-(\d)_TabPin(\d)$", str((list(package or ()) or [""])[0] or ""))
+    return not extra or bool(tab) and extra == [({tab.group(2)}, str(int(tab.group(1)) + 1))]
+
+
 ABOVE = 8                 # the lines over a pin table that are its heading: its title and the lines just above
 
 
@@ -1471,7 +1480,9 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
         if common:
             col = min(common)
             other = variant_columns(lines, col, most, _span(rows, lines, col))
-            named = _named_column(text, lines, per, mine) if other and not drawn else None
+            named = _named_column(text, lines, per, mine) if (other or len(common) > 1) and not drawn else None
+            if named is not None and not other and not _tab_fits(lines, named[0], [n for n, _ in pins], package):
+                named = None                        # (its column gives one of the pins a lead the symbol does not have)
             if named is not None:                   # the header names each column's package, and one is this part's
                 col, other = named
             elif other:                             # another package or variant of the part numbers these pins other

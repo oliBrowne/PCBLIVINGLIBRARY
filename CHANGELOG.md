@@ -287,6 +287,9 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
+- A pin table with a column per package whose columns give the same numbers (TI's LM1117: TO-252, WSON, SOT-223, TO-263)
+  is read in the column headed for the part's own package; it was held as 'headed for another package'. A tab that column
+  numbers as one more lead (SOT-223: VOUT 2, 4) has to be on the pin the land has its tab on.
 - Values as people write them are read: "10 kOm", "1 Meg", "5.1 kR", "100 nanofarad", "0,1uF", "10'000", and a unit that stands
   in the column's heading. So are the BOM KiCad's PCB editor writes, the lists of EAGLE and KiBoM, Markdown tables, a table
   below a page of notes, and a second table on one sheet.
