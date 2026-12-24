@@ -1100,6 +1100,9 @@ a minor release may change command-line options and file formats.
 - A tact switch whose datasheet read says its joined contacts as two whole pairs ("pins 1 and 2 are common, pins 3 and 4
   are common"; "1-2 are one terminal, 3-4 the other") is compared with KiCad's own land for its series like one that says
   "connected": every pad's place and size, and the pads KiCad's numbers join, must be the read's (TL3342).
+- A plain transistor on a TO-220 land whose sheet prints G D S (or B C E) along the leads of its TO-220 picture and no pin
+  numbers takes that order from the PDF's text, when it is the package's usual one, the page names this part and package
+  alone and no sentence says otherwise (FQP30N06L). A picture seen from the back (S D G) or a legend gives nothing.
 
 ## [0.4.2] - 2026-12-21
 

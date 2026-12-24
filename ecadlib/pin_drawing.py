@@ -1102,6 +1102,46 @@ def letters_order(data, names):
     return None
 
 
+TO_220 = re.compile(r"TO-?220(?:AB)?(?:-3L?)?", re.I)
+
+
+def row_letters(data, names):
+    """The order of a plain transistor's terminals in a TO-220 ('GDS', 'BCE') from the letters by the picture's three
+    leads, read from the text layer with no model -> (order, page, how) or None. Three single letters of one size on one
+    straight line at even steps, the picture's own title TO-220 beside them, read from the left. Pins 1 2 3 of a TO-220
+    run from the left seen from its front; a picture seen from the back reads S D G, which no maker's part is and which
+    gives nothing. Every such row of the first three pages must give the one usual order (STANDARD), and a person must
+    see the letters (pin_sources.scanned). A legend is no row of leads: 'G D S' over the words 'Gate Drain Source'
+    (International Rectifier's sheets) says what the letters mean, and always in that order."""
+    want = next((p for (k, o), ps in STANDARD.items() for p in ps if o == "front" and sorted(p.values()) == sorted(names)), None)
+    if not want or not data:
+        return None
+    want, found = "".join(want[n] for n in "123"), []
+    for page in (1, 2, 3):
+        words = page_words(data, page)
+        for w in list(words):                         # letters 6 pt apart come as one word ('GDS'): each at its own place
+            if len(w[0]) == 3 and sorted(w[0]) == sorted(names) and len(w) > 6 and len(w[6]) == 3:
+                words += [(c, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, b[0], b[2], b[3] - b[1]) for c, b in zip(w[0], w[6])]
+        at = [[w for w in words if w[0] == n] for n in names]
+        titles = [w for w in words if TO_220.fullmatch(w[0])]
+        spelled = [w for w in words if w[0].upper() in ("GATE", "DRAIN", "SOURCE", "BASE", "COLLECTOR", "EMITTER")]
+        for a, b, c in ((a, b, c) for a in at[0] for b in at[1] for c in at[2]):
+            p, q, r = sorted((a, b, c), key=lambda w: w[1])
+            step = max(r[1] - p[1], abs(r[2] - p[2])) / 2
+            if max(w[5] for w in (p, q, r)) > 1.2 * min(w[5] for w in (p, q, r)) or not 4 <= step <= 40 or \
+                    r[1] - p[1] < abs(r[2] - p[2]) or abs(q[1] - (p[1] + r[1]) / 2) > .15 * step or \
+                    abs(q[2] - (p[2] + r[2]) / 2) > .15 * step:
+                continue
+            if any(abs(t[1] - q[1]) <= 90 and abs(t[2] - q[2]) <= 40 for t in titles):
+                if any(abs(w[1] - z[1]) <= 25 and abs(w[2] - z[2]) <= 25 for w in spelled for z in (p, q, r)):
+                    continue
+                found.append((p[0] + q[0] + r[0], page))
+    from .pin_sources import scanned
+    if {o for o, _ in found} != {want} or scanned(data, sorted({p for _, p in found}), list(names)):
+        return None
+    return want, found[0][1], "the letters along the leads of its TO-220 picture"
+
+
 QUIET_WORDS = re.compile(r"GND|GROUND|\bCASE\b|\bCOVER\b|\bLID\b|\bN\.?C\b|NOT\s*CONNECTED|NO\s*CONNECT|"
                          r"NO\s*INTERNAL\s*CONNECTION|FLOATING|\bVSS\b|\bSHIELD", re.I)
 XTAL_WORDS = re.compile(r"CRYSTAL|XTAL|\bHOT\b|\bOSC|\bX\s*(IN|OUT|\d)\b|RESONATOR|ELECTRODE", re.I)

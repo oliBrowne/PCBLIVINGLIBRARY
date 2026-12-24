@@ -5572,14 +5572,16 @@ class Run:
 
     @staticmethod
     def letters_drawn(data, what, mpn, land, doubts):
-        """The order a three-lead outline drawn with letters only gives (pin_drawing.letters_order), when the sheet and
+        """The order a three-lead outline drawn with letters only gives (pin_drawing.letters_order; on a TO-220 land the
+        letters along the picture's leads, row_letters), when the sheet and
         that page are this part's and its package's alone (pin_text.package_doubt; else the reason in doubts) and no
         sentence gives a pin another name -> (order, page, how) or None."""
         from . import pin_drawing as PD, pin_text as PT
-        if not PD.THREE_LEAD.search(str(land or "")):
+        row = re.match(r"TO-220-3_", str(land or ""))
+        if not row and not PD.THREE_LEAD.search(str(land or "")):
             return None
-        texts = PT.page_texts(data)
-        got = PD.letters_order(data, "GSD" if what.endswith("MOS") else "BEC")
+        texts, names = PT.page_texts(data), "GSD" if what.endswith("MOS") else "BEC"
+        got = PD.row_letters(data, names) if row else PD.letters_order(data, names)
         if not got:
             return None
         why = PT.package_doubt(texts, got[1], (land,), 3, part=mpn) or \
