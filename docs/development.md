@@ -262,13 +262,14 @@ The version lives in one place, `ecadlib/__init__.py` (`__version__`); `pyprojec
 
 1. Bump `__version__` (for example `0.3.0`).
 2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [0.3.0] - YYYY-MM-DD`, add a new empty `## [Unreleased]` above it, and update the compare links at the bottom.
+   Start the section with a part `### In short`, written for somebody who uses ecadlib: what they have to look at, what is new, what is different. It becomes the notes on GitHub's release page, with a link to the rest of the section. Without that part the whole section does, up to the 125,000 characters GitHub takes.
 3. Run `python -m tests.run_all`, commit, and merge to `main`.
 4. Tag that commit and push the tag: `git tag v0.3.0 && git push origin v0.3.0`.
    Or, without a terminal, make the tag on GitHub's release page:
    `https://github.com/oliBrowne/PCBLIVINGLIBRARY/releases/new?tag=v0.3.0&target=main`, title `ecadlib 0.3.0`,
-   then **Publish release**. The workflow attaches the files and replaces the notes with the changelog section.
+   then **Publish release**. The workflow attaches the files and replaces the notes with those from the changelog.
 
-The `release` workflow (`.github/workflows/release.yml`) then checks that the tag, `__version__` and the changelog agree, runs the tests on Linux and Windows, builds the sdist, the wheel and the Windows installer (signed when [code signing](code-signing.md) is set up) and tries each. Only when all of that is green does it create the GitHub release with that version's changelog section as its notes, and publish to PyPI. The installer is attached twice, as `ecadlib-setup-0.3.0.exe` and as `ecadlib-setup.exe`: a link to the second name (`releases/latest/download/ecadlib-setup.exe`) never goes stale. Every PR also builds and smoke-tests the packages (the `package` job in `tests.yml`).
+The `release` workflow (`.github/workflows/release.yml`) then checks that the tag, `__version__` and the changelog agree, runs the tests on Linux and Windows, builds the sdist, the wheel and the Windows installer (signed when [code signing](code-signing.md) is set up) and tries each. Only when all of that is green does it create the GitHub release with the notes from the changelog, and publish to PyPI. `.github/scripts/release_texts.py` makes the notes, and turns the README's links into full ones at the tag, because the README is also the project's page on PyPI, where `docs/START_HERE.md` leads nowhere. To see both beforehand: `python .github/scripts/release_texts.py notes v0.3.0`, and `readme v0.3.0`, which changes `README.md` in your checkout (`git checkout README.md` undoes it). The installer is attached twice, as `ecadlib-setup-0.3.0.exe` and as `ecadlib-setup.exe`: a link to the second name (`releases/latest/download/ecadlib-setup.exe`) never goes stale. Every PR also builds and smoke-tests the packages (the `package` job in `tests.yml`).
 
 PyPI publishing uses [trusted publishing](https://docs.pypi.org/trusted-publishers/), so no API token is stored in the repository. The repository owner sets it up once:
 

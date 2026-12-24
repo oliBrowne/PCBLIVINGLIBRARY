@@ -7,7 +7,149 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
-### Added
+## [0.4.2] - 2026-12-24
+
+### In short
+
+**Did ecadlib 0.4.1 or older make Altium parts for you? Look at this first.** Some of their pins, mostly supply and ground
+pins, could end up with no net in Altium. The pads of such pins are then not connected on the board, and nothing said so.
+
+- **Which parts.** Altium parts made from 35 symbols of KiCad's library, among them TPD4E02B04DQA, TPS3430WDRC, CH334U,
+  MIC5350, TPS7A4101DGN, LM76002, LM76003, LM76005, OPA855, OPA858, OPA859, nRF9160 and the memory MT41K256M16. Versions 0.3.0
+  and 0.3.1 also did it with 23 more, among them the bare ESP32-S3 chip (not the WROOM module), CH340K and CH32V203C.
+  [All 58 symbols with their pins](#altium-symbols-with-pins-on-no-net-made-by-030-to-041). KiCad libraries are not affected.
+- **Such a part in your library.** An update alone does not repair it. Run your list again with 0.4.2: it holds the part
+  and names the pins. Build the part again (`ecadlib librarian BOM --refresh PART`), approve the change
+  (`ecadlib part approve`), then sync your Altium library or push to Altium 365 again.
+- **Such a part in a design.** Update it from the library, then check that every pin in the list has its net.
+- **A board that is already made.** Look at these pads. They have no connection unless somebody drew one by hand.
+- **How we know.** We read back the files that each version writes and compared them with KiCad's library. What Altium does
+  with such a pin is what its manual says; nobody has opened an old or a repaired part in Altium itself yet.
+
+**New in this version**
+
+- **Datasheets without an API key.** Claude Code, Claude Desktop or Codex can read them for ecadlib
+  ([how](docs/mcp.md#free-datasheet-reads-your-assistant-reads-them)). ecadlib picks the pages and checks the answers as it
+  does those of a paid read.
+- **Lists without part numbers.** A chip whose full name stands under Value or Comment is now looked up by that name. A
+  connector is released with a note when its line names KiCad's footprint in full.
+- **Every line is compared with its part number.** When the value, the size, the voltage or the words of a line belong to
+  another part than its number, the part is held and the reason names both.
+- **Pads are compared with the maker's drawing.** Pads built from a datasheet are released without you only when a
+  separate AI look at the maker's drawing confirms them. With an AI key, KiCad's and the standard footprints are compared
+  too, as far as the datasheet draws them.
+- **Claude Sonnet 5.6 is the default model.** Reading a part's datasheet cost about 23 cents in our runs of December, against
+  44 with Claude Opus 5.5; the look at the pads adds about 4 cents (an estimate). A model you picked stays picked.
+- Old Excel lists (`.xls`) and lists saved as a web page are read.
+- A held part gives one cause and one next step, in the same words on the page, in Altium, in KiCad and from your assistant.
+- About 440 repairs.
+
+**What is different after the update**
+
+Update with `pip install -U ecadlib`, or on Windows with the installer from the release page.
+
+- **More parts can wait for you.** A package that only your list names waits until a part search or the part number
+  confirms it: a free DigiKey or Mouser key does that. Lines that contradict their part number wait as well.
+- **With an AI key, KiCad's and the standard footprints are no longer free:** about 4 cents each for the look at the maker's
+  drawing. The ecadlib page, Altium and KiCad show the price and ask first; the command line shows it and goes on.
+  `pad_drawing_check = "reads"` under `[datasheet]` leaves these looks out.
+- **Two agreeing reads by your own assistant release a part** without you, and its review says so. With
+  `agreeing_reads = "hold"` under `[datasheet]` such parts wait for you.
+- EasyEDA is asked last. What it draws always waits for you.
+- Removed: the command `ecadlib dblib` (use `ecadlib dblib-sync`), the **Build .PcbLib / .SchLib** button, sending crash
+  reports automatically, the GitHub, GitLab, Slack and Teams messages of `ecadlib upkeep`, `ecadlib style export-dataset`,
+  the browser that ecadlib drove by itself to download datasheets, and the entries for SnapMagic and SamacSys, which never
+  looked anything up. Settings files of 0.4.1 still load.
+- If you use the ecadlib menu in Altium, close Altium and press **Add to Altium** on the setup page once more: that brings
+  the new menu.
+
+**How far to trust it.** *Ready* means that a part passed ecadlib's own checks, not that anybody compared it with its
+datasheet. In our last paid test (21 December, 110 parts read live with Claude Sonnet 5.6, before the last changes), 81
+parts were right. Four were built wrong, and ecadlib held all four for a person. We also tuned ecadlib on these 110 parts, so
+expect less on yours. Compare a part with its datasheet before you build a board with it. [All results](docs/benchmark.md)
+
+### Altium symbols with pins on no net, made by 0.3.0 to 0.4.1
+
+KiCad draws some supply and ground pins on one spot, shows one of them, hides the others and joins them all. ecadlib wrote the
+hidden ones into the Altium symbol without a net, so by Altium's manual their pads stay unconnected. 0.4.2 joins them to
+the pin that is shown. The names are those of KiCad's library; a small `x` stands for any letter or digit. These parts are
+rare: in 589 real parts lists of open-source boards (24,151 parts), three released parts came from such a symbol.
+`ecadlib release-check plan.json` names the ones in a library without building anything.
+
+Versions 0.3.0, 0.3.1, 0.4.0 and 0.4.1:
+
+| KiCad's symbol | Pins with no net in Altium |
+|---|---|
+| Amplifier_Operational:ADL5303ACP | GND: 15 |
+| Amplifier_Operational:HMC799LP3E | VCC: 12, 14 |
+| Amplifier_Operational:LOG114AxRGV | V-: 17 |
+| Amplifier_Operational:OPA569DWP | PAD: 21 |
+| Amplifier_Operational:OPA855xDSG | V-: 9 |
+| Amplifier_Operational:OPA858xDSG | V-: 9 |
+| Amplifier_Operational:OPA859xDSG | V-: 9 |
+| Battery_Management:BQ29330DBT | VSS: 23 |
+| Connector:Conn_ARM_Cortex_Debug_ETM_20 | GND: 5, 15, 17, 19 |
+| Driver:MAX4820xUP | GND: 12 |
+| Driver_LED:iC-HTG | GND: 25 |
+| Interface_USB:CH334U | GND: 12, 28 |
+| Interface_USB:CH344Q | GND: 20 |
+| Interface_USB:CP2615-xx-xM | GND: 33 |
+| MCU_Module:Google_Coral | GND: 2, 3, 6, 9, 12, 15-36, 38-48, 51, 55, 68-75, 79-81, 86-120; VIN: 57-67 |
+| MCU_Nordic:nRF9160-SIxA | GND_Shield: 1, 5-9, 11, 14, 17, 21, 27, 31, 36, 41, 44, 47, 50, 52, 56, 60, 62, 63, 65, 66, 68, 69, 72, 74-82, 85, 90, 94, 98 |
+| MCU_WCH_RiscV:CH32V30xVxTx | VSS: 27, 49, 74, 99; VDD: 28, 75; VIO: 100 |
+| Memory_NVRAM:CY14U256LA-BA | VSS: E6, F4 |
+| Memory_NVRAM:CY14V256LA-BA | VSS: E6, F4 |
+| Memory_RAM:AS6C1008-xxB | VCC: E1; GND: E6 |
+| Memory_RAM:MT41K256M16HA | VDDQ: A8, C1, C9, D2, E9, F1, H2, H9; VSS: A9, B3, G8, J2, J8, M1, M9, P1, P9, T1, T9; VDD: B2, D9, G7, K2, K8, N9, R1, R9; VSSQ: B9, D1, D8, E2, E8, F9, G1, G9 |
+| Memory_RAM:MT41K256M16LY | VDDQ: A8, C1, C9, D2, E9, F1, H2, H9; VSS: A9, B3, G8, J2, J8, M1, M9, P1, P9, T1, T9; VDD: B2, D9, G7, K2, K8, N9, R1, R9; VSSQ: B9, D1, D8, E2, E8, F9, G1, G9 |
+| Memory_RAM:MT41K256M16TW | VDDQ: A8, C1, C9, D2, E9, F1, H2, H9; VSS: A9, B3, G8, J2, J8, M1, M9, P1, P9, T1, T9; VDD: B2, D9, G7, K2, K8, N9, R1, R9; VSSQ: B9, D1, D8, E2, E8, F9, G1, G9 |
+| Oscillator:CVCO55xx | GND: 15, 16 |
+| Power_Protection:ESDA6V1BC6 | COM: 5 |
+| Power_Protection:TPD4E02B04DQA | G: 8 |
+| Power_Supervisor:TPS3430WDRC | GND: 11 |
+| RF_Amplifier:SGL0622Z | GND: 9 |
+| Regulator_Linear:MIC5350 | GND: 9 |
+| Regulator_Linear:TPS7A4101DGN | GND: 9 |
+| Regulator_Switching:EA3036CQB | GND1: 13 |
+| Regulator_Switching:LM76002 | SW: 2-5 |
+| Regulator_Switching:LM76003 | SW: 2-5 |
+| Regulator_Switching:LM76005 | SW: 2-5 |
+| Switch:SW_MEC_5G | A: 2; B: 4 |
+
+Versions 0.3.0 and 0.3.1 only:
+
+| KiCad's symbol | Pins with no net in Altium |
+|---|---|
+| Driver:MAX4821xUP | GND: 12 |
+| Driver_Motor:CP2119L | FO: 6; BO: 8 |
+| Driver_Motor:CP3119M | FO: 6; BO: 8 |
+| Driver_Motor:DRV8461SPWP | AOUT1: 5; AOUT2: 7; BOUT2: 9; BOUT1: 11; GND: 12, 14, 29 |
+| Interface_USB:CH340K | GND: 11 |
+| MCU_Espressif:ESP32-S3 | VDDA: 56 |
+| MCU_WCH_RiscV:CH32V203CxTx | VSS: 35, 47 |
+| MCU_WCH_RiscV:CH32V30xRxTx | VSS: 31, 47, 63; VDD: 48; VIO: 64 |
+| Regulator_Linear:TPS78218DDC | GND: 4 |
+| Regulator_Linear:TPS78223DDC | GND: 4 |
+| Regulator_Linear:TPS78225DDC | GND: 4 |
+| Regulator_Linear:TPS78227DDC | GND: 4 |
+| Regulator_Linear:TPS78228DDC | GND: 4 |
+| Regulator_Linear:TPS78230DDC | GND: 4 |
+| Regulator_Linear:TPS78233DDC | GND: 4 |
+| Regulator_Linear:TPS78236DDC | GND: 4 |
+| Regulator_Switching:AOZ6663DI | GND: 9 |
+| Regulator_Switching:AOZ6663DI-01 | GND: 9 |
+| Regulator_Switching:LTC3245xDE | EP: 13 |
+| Regulator_Switching:LTC3245xMSE | EP: 13 |
+| Regulator_Switching:SCT2650STE | GND: 9 |
+| Regulator_Switching:TPS51396A | VIN: 3-5; GND: 8, 18, 21 |
+| Regulator_Switching:TPS568230 | VIN: 3-5; GND: 8, 18, 21 |
+
+### What changed after 21 December
+
+0.4.2 was first made ready on 21 December, and work went on until its release. Where an entry here says something else than one of
+the part below it, this one is right.
+
+#### Added
 
 - More makers' own datasheet links are tried when a part search gave none or a dead one: Nexperia, Diodes, onsemi, ST,
   NXP, Molex, Würth, Bourns, Kingbright, Omron, JST (21 series), Nichicon, Same Sky, Mini-Circuits, Amphenol ICC, GCT,
@@ -25,7 +167,7 @@ a minor release may change command-line options and file formats.
 - `scripts/datasheet_coldstart.py` measures what a new user gets: every part's datasheet downloaded into an empty
   cache, one line a part (which link, what happened, whether the PDF names the part). No model is asked.
 
-### Security
+#### Security
 
 - Over MCP, a symbol or footprint your assistant picks (`choose_part`) no longer releases a held part: the part is
   built with it and waits until you release it or pick that half yourself, also after a re-run. Any candidate could be
@@ -93,13 +235,13 @@ a minor release may change command-line options and file formats.
 - The commands ecadlib prints for you to copy treat a file or folder name as one word, so a name somebody else gave a
   folder cannot run in your shell.
 
-### Added
+#### Added
 
 - A held part's datasheet can be read again, whole, by another model (`[datasheet] second_model`, off by default). The
   two reads count as agreeing only when they build the same pads, holes, outline and pins, and neither says it guessed
   something the page does not print. `second_release` decides whether that only shows next to the part or releases it.
 
-### Changed
+#### Changed
 
 - **A list without part numbers gives chips now.** Most KiCad and JLCPCB lists have no part number column: the chip's name
   stands under Value or Comment, and every chip, diode and transistor of them was held (402 of 585 real lists). A Value
@@ -224,7 +366,7 @@ a minor release may change command-line options and file formats.
 - With "No AI" set in ecadlib's settings no folder and no assistant's tool asks for paid reads any more; a folder whose
   `ecadlib.toml` had no `[ai]` section did.
 - The last traces of the shared store of checked parts are gone. `[store]` in `ecadlib.toml`, or `"store"` in
-  `[sources] order`, is refused like any unknown name (0.4.2 still let it pass with a note). No release ever had the store.
+  `[sources] order`, is refused like any unknown name. No release ever had the store.
 - The accuracy gate fails when a part that was held is now released, not only when a right part goes wrong, and the
   scoreboard builds 22 made-up wrong parts and fails when one is released. Every reason that can hold a part has a test
   with a good part that has just that wrong, or says which other test covers it.
@@ -302,7 +444,7 @@ a minor release may change command-line options and file formats.
   `ecadlib rules show`) wins over an `[ai]` model of Claude's, and is ignored for any other provider: name that one's
   model under `[ai]`.
 
-### Removed
+#### Removed
 
 - ecadlib no longer drives a browser by remote control to download a datasheet. Playwright, the package behind it, was
   167 MB of the install (364 MB before, 198 MB now, on Linux with Python 3.13) and got 1 of the 71 datasheets of the
@@ -318,7 +460,7 @@ a minor release may change command-line options and file formats.
   `library.lock.json` that names one beside other sources skips it, with a note.
 - `ecadlib style export-dataset`, which wrote your library as training data for a model of your own.
 
-### Fixed
+#### Fixed
 
 - An SMD can's name (CP_Elec_8x6.2) is its diameter and height, not a body's length and width: a read whose square
   base fits that can is no longer refused for it (Panasonic EEE-FK1C221P). A can of another size, or with no height
@@ -1239,41 +1381,9 @@ a minor release may change command-line options and file formats.
   nor the other way round: the part waits until you approve the change or pick that half too. `ecadlib part approve` takes such a
   change now and answers the questions that `ecadlib part show` lists with it; until now it refused every one that had a question open.
 
-## [0.4.2] - 2026-12-21
+### What changed from 22 November to 21 December
 
-The first release since 0.4.1, with four weeks of work from `main` (150 changes merged, PRs #281 to #441). It is
-patch-numbered like 0.4.1, because 0.5.0 is kept for the proven BOM-to-Altium 365 flow; it does remove a few
-commands and change a few defaults, listed under *Changed defaults* and *Removed* below.
-
-**Why upgrade.** The datasheet reads no longer need an API key: Claude Code, Claude Desktop or Codex read them for
-free over MCP, with the same checks as a paid read. And there is now a real-part scoreboard on every pull request.
-On its 30 real parts (the reads your assistant made of a 12 December BOM, replayed offline) this release builds and
-releases 3 parts right, releases 0 wrong, holds 15 whose read was right for a person's look, and builds 12 not at
-all. That is a measurement on that set, not a promise for your BOM: check parts before you build a board with them.
-
-**Highlights.**
-
-- Free datasheet reads over MCP: your assistant reads the pages ecadlib picks, answers in a fixed format, and
-  ecadlib checks and builds the part. `put_datasheet` hands over a PDF ecadlib could not download.
-- Two agreeing free reads release a part, flagged as not checked by a person; where the PDF's text has no pin
-  table, the pin drawing check comes first.
-- Add ecadlib to Claude Desktop, Claude Code or Codex from the setup page in one click, or as a `.mcpb` extension.
-- Over MCP the person approves, never the assistant: sign-offs, release anyway and paid runs open ecadlib's page.
-- The real-part scoreboard (`ecadlib eval scoreboard`) runs on every pull request.
-- Old Excel `.xls` and HTML BOM pages are read.
-- About 160 fixes.
-
-**Changed defaults:**
-
-- EasyEDA is asked last (`kicad, standard, datasheet, easyeda`), so more parts are read from their datasheet first.
-- A package that only the BOM names is held until a part search or the part number confirms it: on a run with no
-  DigiKey or Mouser key, expect fewer ready parts.
-- With your assistant reading, two agreeing reads release a part instead of waiting for a person
-  (`[datasheet] agreeing_reads = "hold"` brings the old rule back).
-- Removed: the shared parts store, automatic crash reports, upkeep's GitHub / GitLab publishing and `[notify]`
-  webhooks, and the `ecadlib dblib` command (use `ecadlib dblib-sync`). Old settings files still load.
-
-### Added
+#### Added
 
 - **Real-part scoreboard, run on every PR.** `ecadlib eval scoreboard` replays real recorded datasheet reads (your
   assistant's reads of the 12 December 30-part BOM: first read, second read, pin drawing read) offline through the
@@ -1392,7 +1502,7 @@ all. That is a measurement on that set, not a promise for your BOM: check parts 
   estimate, and an `ecadlib eval` re-score or replay downloads nothing (it reads the file a live run kept). See
   docs/librarian.md.
 
-### Security
+#### Security
 
 - **A footprint an assistant saves over MCP now needs your yes.** `approve_footprint` used to save whatever land the
   assistant passed, under any name, and the librarian then used it ahead of KiCad's library and the standard table and
@@ -1470,7 +1580,7 @@ From the 2026-11-23 code review. None of these was seen being used.
 - **Privacy text** now lists the part searches that need no key (jlcpcb.com, jlcsearch.tscircuit.com, lcsc.com), the
   datasheet hosts and the crash-report store; the address hash is keyed.
 
-### Fixed
+#### Fixed
 
 - **A maker's land left in a read's notes is asked for, and three plain DIPs are built instead of held** (110-part
   benchmark, all still held for a person). LTV-352T's paid read of 8 December wrote the maker's land in its notes and left
@@ -2147,7 +2257,7 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   against the pads that will be built; and `ecadlib datasheet` says the pads are KiCad's, since the file it writes
   has none.
 
-### Changed
+#### Changed
 - A part released on two agreeing reads by your assistant now also goes through the pinout drawing check when the PDF's text has no pin table, as any other part does. On the real-part scoreboard four parts now wait for that drawing read (baseline 3 released and right, 0 released and wrong, 15 held with a right read, 12 not built); none is released wrong.
 - Rewording a hold can no longer quietly turn it into advice. The datasheet route sorted a read's self-check lines into hard holds and advice by copying two phrases word for word ("too far apart to build from" and "the part would be built without its exposed pad"); reworded where they are written, a body far from its own name, or a part built without its exposed pad, would have been released as advice. Those phrases and the "change control:" prefix now live in one place (ecadlib/holds.py) that both the writer and the matcher name, and a test rewords them and checks the part is still held. Nothing held or released changes, and every message reads the same. Architecture review 2026-12-15.
 - Holds carry a fixed reason code beside their words. The datasheet reader now gives the lines that hold a part a code where it writes them (ecadlib/holds.py: `ds.too_far`, `ds.no_exposed_pad`, `xcheck.disagreed`, and the lines that say the PDF may not be this part's, such as `ds.web_search`, `ds.drawing_elsewhere` and `xcheck.set_aside`), and the route and the librarian decide on a coded line by its code instead of by matching its English. A code only adds a hold: a line with no code, such as one read back from a file, is still decided by its words. The words people read are unchanged, and tests check that every coded line's words and code give the same decision, so no part is held or released differently. Architecture review 2026-12-15.
@@ -2191,13 +2301,12 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   released such parts with no second source. Changing the default order changes the rules' fingerprint, so
   `ecadlib rebuild` reports that the library rules changed.
 
-### Removed
+#### Removed
 
 - `ecadlib upkeep` no longer opens GitHub / GitLab issues or pull requests (`--github`, `--gitlab` and their options now stop with a one-line message), and the `[notify]` webhooks (Slack, Teams, JSON) and `ecadlib notify` are gone; the weekly checks and their report (.md and .json) are unchanged, and an old ecadlib.toml with `[notify]` or the `[agent]` GitHub / GitLab keys still loads, with a one-line note that they are ignored.
 - **The shared store of checked parts** (it was never switched on: there was no public store). `ecadlib store`,
   `ecadlib store-repo`, the `[store]` settings, the store as a source, its upkeep check and the MCP `store` source are
-  gone. An old `ecadlib.toml` with a `[store]` section or `"store"` in `[sources] order` still loads, with a one-line
-  note that they are ignored (an order that named only the store builds with the usual sources). A part an older
+  gone. A part an older
   ecadlib built from the store, or released because a store record agreed with it, is held until you release it
   yourself or build it again (`ecadlib librarian BOM --refresh PART`).
 
