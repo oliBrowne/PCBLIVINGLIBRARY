@@ -28,14 +28,16 @@ first, the command line shows the price and goes on.
 To ask only about the parts below, write their names behind it, as they stand in your list:
 
 ```
-ecadlib librarian BOM.xlsx --refresh MSP430G2231IN14 LT1307CMS8
+ecadlib librarian BOM.xlsx --refresh SS34 LT1307CMS8
 ```
 
 **1. Wrong footprint or wrong pins, in Altium and in KiCad.** Only `--refresh` is sure to find these. A normal run and
-`ecadlib release-check` can pass over them without a word. We know of 59:
+`ecadlib release-check` can pass over them without a word. We know of 73. SS34 and the diodes like it are the most common:
 
 | Part | What ecadlib built | What the part is |
 |---|---|---|
+| SS22, SS23, SS24, SS25, SS26, SS28, SS210 | SMA | SMB, larger, from Vishay, onsemi and others |
+| SS32, SS33, SS34, SS35, SS36, SS38, SS310 | SMA | SMC, larger, from Vishay, onsemi and others |
 | MSP430G2111IN14, MSP430G2121IN14, MSP430G2131IN14, MSP430G2211IN14, MSP430G2221IN14, MSP430G2231IN14 | TSSOP-14 | DIP-14 |
 | MSP430F1101AIDGV, MSP430F1111AIDGV, MSP430F1121AIDGV, MSP430F2101IDGV, MSP430F2111IDGV, MSP430F2121IDGV, MSP430F2131IDGV | TSSOP-20, pins 0.65 mm apart | TVSOP-20, pins 0.4 mm apart |
 | MSP430F1122IPW\*, MSP430F1132IPW\* | TSSOP-28 | TSSOP-20 |
@@ -56,6 +58,8 @@ ecadlib librarian BOM.xlsx --refresh MSP430G2231IN14 LT1307CMS8
 
 \* Only 0.4.1 released these ten. 0.4.0 released nothing from the row of AP7361C down. A longer name can be wrong too: 0.4.1 also released
 `MSP430F1122IPWR` and `LT1307CMS8#PBF`, but it held `AP7361C-33ER-13`, `BAT54AT-7-F` and `LM35DT/NOPB`.
+
+Some makers do sell the diodes SS22 to SS310 in SMA. If your list names no maker for one, compare the footprint with the diode you buy.
 
 Versions 0.3.0 and 0.3.1 also took some parts for one whose name is a letter or two shorter: 1N4007W and 1N5819W became diodes with wires,
 2N7002W and BAV99W got the larger SOT-23, and PCF8574PW a DIP-16. A normal run holds those by itself.
