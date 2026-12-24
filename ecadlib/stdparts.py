@@ -360,6 +360,7 @@ _JOB = re.compile(r"(?i)resist|r[\u00e9e]sist|widerst|ohm|[\u03a9\u2126]|capac|c
 # .. or names nothing but the pin it is at ('LDO enable', 'MCU reset'). A chip has these too ('LDO with reset', 'I2C address expander', 'USB load
 # switch'), so they count only when they are all that is left, and what stands behind 'with' is the chip's
 _AT_A_PIN = re.compile(r"(?i)\W*(?:(?:reset|enable|en|addr(?:ess)?|config(?:uration)?|feedback|support|series|load|input|output|in|out|top|bottom|upper|lower)(?![a-z])\W*)+")
+_OF_ITS_OWN = re.compile(r"(?i)(?<![a-z])(?:modules?|ratios?)(?![a-z])")          # ('divider module', 'divider ratio 10')
 _ITS_FEATURES = re.compile(r"(?i)(?<![a-z])(?:with|w/|mit|avec|con|incl\w*)(?![a-z])")
 
 
@@ -367,7 +368,7 @@ def _where_it_sits(text):
     """The text without the nets, the bus and the chip that say where a resistor or capacitor sits; a chip that stands there by itself is left."""
     text = _NET.sub(" ", text)
     bare = _CIRCUIT.sub(" ", text)
-    return bare if _JOB.search(_ITS_FEATURES.split(text)[0]) or _AT_A_PIN.fullmatch(bare) else text
+    return bare if not _OF_ITS_OWN.search(text) and (_JOB.search(_ITS_FEATURES.split(text)[0]) or _AT_A_PIN.fullmatch(bare)) else text
 
 
 # a resistor of a divider ('feedback divider top') is a plain one; a divider in one body says two values or a ratio
@@ -376,7 +377,7 @@ _TWO_IN_ONE = re.compile(r"(?i)\d\s*(?:[kmgr\u03a9\u2126]|k?ohms?)?\s*[/:+&x\u00
 
 
 def _no_divider(text):
-    return text if _TWO_IN_ONE.search(text) else _DIVIDER.sub(" ", text)
+    return text if _TWO_IN_ONE.search(text) or _OF_ITS_OWN.search(text) else _DIVIDER.sub(" ", text)
 
 
 _LED_RESISTOR = re.compile(r"(?i)(?<![a-z0-9])leds?(?=[^.;]*(?<![a-z])(?:resist|current|limit))|(?<=resistor)(?:, | for )leds?(?![a-z0-9])")

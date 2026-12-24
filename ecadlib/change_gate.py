@@ -826,6 +826,7 @@ class Guard:
                 continue
             changes = CD.diff(old, new, (head.get("source"), it.get("source"))) if old else [{"class": "electrical", "area": "ledger", "what": "fingerprint",
                                                        "old": None, "new": None, "text": "the released fingerprint is missing"}]
+            changes = self._rating_of_before(it, old, new) + changes
             self._settle_sides(it, head, new, old)  # also before a pass / warn release: it must not snapshot an edited
             if not changes:                         # recipe or STEP beside a .PcbLib that is still the released one
                 self._mark_unchanged(it, head)
@@ -1211,6 +1212,23 @@ class Guard:
         self.ledger.drop_proposal(it["name"])
         self.log(f"  change clear {it['name']:<28} the held change ({CD.summary(prop.get('changes') or [])}) is gone: "
                  f"the BOM line it was built from ({prop['edited']}) is")
+
+    def _rating_of_before(self, it, old, new):
+        """[the change] of a part without a part number to another rating than an earlier release of it stated, when the released description states
+        none (change_diff._other_ratings): 16V, then no voltage, then 25V is another part as much as in one step."""
+        said = lambda fp: str(((fp or {}).get("fields") or {}).get("Description") or "")
+        if not old or any(str((fp.get("identity") or {}).get("mpn") or "").strip() for fp in (old, new)):
+            return []
+        now, had = CD.stated_ratings(said(new)), CD.stated_ratings(said(old))
+        left = {u for u in now if now[u] and not had[u]}
+        for e in reversed(self.ledger.releases(it["name"])[:-1]) if left else ():
+            was = said(self.ledger.fingerprint(e))
+            then = {u: v for u, v in CD.stated_ratings(was).items() if u in left and v}
+            if any(v != now[u] for u, v in then.items()):
+                return [{"class": "identity", "area": "fields", "what": "Description", "old": was, "new": said(new), "text": f"field Description changed from "
+                         f"{was!r} (revision {e.get('revision')}) to {said(new)!r} (another rating, and no part number says which part it is)"}]
+            left -= set(then)
+        return []
 
     def _rating_put_back(self, it, head):
         """A waiting change of nothing but the rating a part without a part number is described with (change_diff._fields), once this run read

@@ -707,10 +707,13 @@ def to_rows(lines, triage=None, rules=None, prior=None):
             # ('Usage: 0.1% reference' and '5% pull-up', 'Function: 16V rail' and '50V rail' are two parts)
             rated = was.setdefault("\0ratings", ({}, des))[0]
             for k, v in other_cells(ln).items():
+                figures = {}                     # (two in one cell, 'rated 50V, runs at 12V', are one line's, no two)
                 for num, unit in re.findall(r"(?<![\w.])(\d+(?:\.\d+)?)\s?(%|V|W|ppm)(?![A-Za-z])", str(v)) if admin_header(k) else ():
-                    old, odes = rated.setdefault((k, unit), (float(num), des))
-                    if old != float(num):
-                        differ.setdefault(odes, []).append(f"{k} {old:g}{unit} vs {float(num):g}{unit}")
+                    figures.setdefault(unit, {})[f"{float(num):g}{unit}"] = 1
+                for unit, new in figures.items():
+                    old, odes = rated.setdefault((k, unit), (new, des))
+                    if old != new:
+                        differ.setdefault(odes, []).append(f"{k} {'/'.join(old)} vs {'/'.join(new)}")
             for odes, d in differ.items():
                 holds.setdefault(pn, []).append(
                     f"BOM lines {odes} and {des} have no part number and are built as one part {pn} (same value "
