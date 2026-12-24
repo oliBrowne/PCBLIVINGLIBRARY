@@ -167,6 +167,13 @@ def packing_suffix(mpn, nm, k, head=""):
     return any(norm_mpn(re.sub(p, "", str(mpn), flags=re.I)) == nm[:k] for p in DEFAULT_SUFFIXES)
 
 
+def number_listed(texts, mpn):
+    """Does a sheet print this very part number, or it without a packing code (reel, lead-free: packing_suffix)?"""
+    nm = norm_mpn(mpn)
+    said = {norm_mpn(w.strip(".,;:()")) for t in texts for w in str(t or "").split()}
+    return bool(nm) and (nm in said or any(nm[:k] in said and packing_suffix(mpn, nm, k) for k in range(5, len(nm))))
+
+
 def no_listing(row, mpn):
     """'' unless every part search that answered for this line found no listing of its MPN (triage's "<source>: not
     found" notes) and none found it: then one line saying so, with each source's reason (another maker's listing, a
@@ -5609,6 +5616,9 @@ class Run:
         got = PD.row_letters(data, names) if row else PD.letters_order(data, names)
         if not got:
             return None
+        if not number_listed(texts.values(), mpn):     # '...UR-7' on the sheet of '...U': R may turn the pins round
+            doubts.append(f"its outline drawing gives {', '.join(got[0])}, but the sheet does not print the number {mpn}")
+            return None
         why = PT.package_doubt(texts, got[1], (land,), 3, part=mpn) or \
             PD.said_otherwise([texts[k] for k in sorted(texts)], mpn, dict(zip("123", got[0])))
         told = None if why else PD.tied_otherwise([texts[k] for k in sorted(texts)], got[0])
@@ -7103,7 +7113,8 @@ PIEZO_SOUNDER = re.compile(r"BUZZER PIEZO(?: [\d.]+V)?(?: [\d.X]+MM)?(?: SMD| SM
 
 
 # words of a sheet that give one end of a part another meaning than the other's: a lamp in a switch, a marked piezo element
-ENDS_SAID = re.compile(r"\b(?:polarit\w*|polari[sz]ed|(?:positive|negative) (?:terminal|electrode|pole|side|pin|pad|lead)|anode|cathode|leds?|illuminated)\b|\([+\u2212-]\)")
+ENDS_SAID = re.compile(r"\b(?:polarit\w*|polari[sz]ed|(?:positive|negative) (?:terminal|electrode|pole|side|pin|pad|lead)|anode|cathode|leds?|neon|indicator|lamps?|lighted|"
+                       r"illuminat\w*|back-?li(?:ght|t)\w*)\b|\([+\u2212-]\)")
 
 
 def either_way_round(res, job, pads):

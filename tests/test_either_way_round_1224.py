@@ -33,7 +33,7 @@ def test_a_switch_with_one_contact():
 
 
 def test_the_sheets_own_words_of_a_polarity_or_a_lamp_hold():
-    for text in ("the LED's anode is pin 1", "polarity: see page 2", "terminal (+)", "illuminated version", ""):
+    for text in ("the LED's anode is pin 1", "polarity: see page 2", "terminal (+)", "illuminated version", "with lamp", "backlight", "lighted type", ""):
         assert L.either_way_round({"spec": {}, "symbol": {"pins": pins()}, "sidecar": {"extraction": {"pins": pins()}}},
                                   {"search_description": SWITCH, "data": pdf([(text, 60, 700)])}, ("1", "2")) is None, text
     assert why(PIEZO, DRIVEN + " positive terminal marked") is None

@@ -25,7 +25,8 @@ def pdf(*pages):
                   + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{x}\n%%EOF\n").encode()
 
 
-HEAD = [("XYZ3415U", 60, 750), ("Case: SOT23", 60, 700), ("Document number: DS31735 Rev. 14 - 2", 60, 40)]
+HEAD = [("XYZ3415U", 60, 750), ("Case: SOT23", 60, 700), ("Document number: DS31735 Rev. 14 - 2", 60, 40),
+        ("Ordering: XYZ3415U-7", 60, 120)]
 
 
 def drawing(top="D", left="G", right="S", view="Top View", at=300):
@@ -65,29 +66,44 @@ def test_the_sheet_must_be_this_package_and_part_alone():
     doubts = []
     assert drawn(drawing(), land="TO-92") is None and drawn(drawing(), land="SOT-23-5") is None
     assert drawn(drawing() + [("SOT323", 60, 690)], doubts=doubts) is None and doubts, doubts
-    assert drawn([("XYZ3416U", 60, 740)] + drawing()) is None                # a sister part on the title
+    sister = pdf(HEAD[:1] + [("XYZ3416U", 60, 740)] + HEAD[1:] + drawing())   # a sister part on the title
+    assert L.Run.letters_drawn(sister, "PMOS", "XYZ3415U-7", "SOT-23", doubts) is None and "XYZ3416U" in doubts[-1], doubts
     said = [("In the XYZ3415U pin 1 is SOURCE.", 60, 200)]
     assert drawn(drawing() + said) is None
 
 
-SAYS = ("Pin 1: Source, Pin 2: Gate, Pin 3: Drain", "1. SOURCE 2. GATE 3. DRAIN", "1=S 2=G 3=D", "Pinning 1 S 2 G 3 D", "PIN 1 S",
-        "S 1  G 2  D 3", "1 Source", "Pin 1 is the source", "Source (pin 1)", "Gate = pin 2", "Terminals: S, G, D (1, 2, 3)",
-        "Pin order S-G-D", "Reverse pinning", "gate and source are swapped in this package")
+SAYS = ("Source (1), Gate (2), Drain (3)", "Pin 1 (Source)", "Terminal 1 = S, Terminal 2 = G",
+        "Pin 1 S  Pin 2 G  Pin 3 D", "G: 2 S: 1 D: 3", "Lead 1 is connected to the source",
+        "Leads: source, gate, drain", "Pins from left to right: S, G, D", "from left to right: S, G, D",
+        "transposed pins", "mirror image of the standard part", "inverted pinout", "opposite pinout",
+        "Pin 1: Source, Pin 2: Gate", "1. SOURCE 2. GATE 3. DRAIN", "1=S 2=G 3=D", "Pinning 1 S 2 G 3 D", "PIN 1 S",
+        "S 1  G 2  D 3", "1 Source", "Source (pin 1)", "Gate = pin 2", "Terminals: S, G, D (1, 2, 3)",
+        "Pin order S-G-D", "Reverse pinning", "gate and source are swapped", "Pin 1 SOURCE", "source on pin 1",
+        "The source terminal is lead 1", "S(1) G(2) D(3)", "1/S 2/G 3/D", "1-S, 2-G, 3-D", "#1 source",
+        "Pin No. 1 Source", "1. S 2. G 3. D", "1 D 2 S 3 G", "1 S 2 D 3 G", "SOURCE 1 GATE 2 DRAIN 3",
+        "pin one is the source", "first pin: source", "Pin 1,2,3 = S,G,D", "S/G/D pinout", "SGD pinout",
+        "1 : Source", "(1) Source (2) Gate (3) Drain", "Source: 1; Gate: 2; Drain: 3",
+        "Pin configuration: 1 = Source", "Lead 1, the source, is marked", "Pins 1/2/3: Source/Gate/Drain")
+FITS = ("1. Gate 2. Source 3. Drain", "Pin 1 = G", "Pin order G-S-D", "gate-source voltage 3 V",
+        "Note 1: Drain-source voltage", "Note 1 Source current", "2 Drain current pulsed", "G 1 S 2 D 3",
+        "Pin 1 G Pin 2 S Pin 3 D", "Gate (1), Source (2), Drain (3)", "Drain-Source Voltage VDS 20 V",
+        "S = 1 for B 3 A", "Reverse Drain Current", "Reverse Transfer Capacitance",
+        "Notes: 1. Drain current limited by package", "Leads: Gate, Source and Drain")
 
 
 def test_the_sheets_words_win_over_its_picture():
     """Review of #525: words on any page that tie a pin number to another terminal, about this part by name or not."""
     for text in SAYS:
-        doubts = []
-        assert drawn(drawing() + [(text, 60, 200)], doubts=doubts) is None and doubts, text
+        assert PD.tied_otherwise([text], "GSD"), text
+        assert drawn(drawing() + [(text, 60, 200)]) is None, text
         assert drawn(drawing(), more=([("x", 60, 60)], [(text, 60, 200)])) is None, text
-    for text in ("1. Gate 2. Source 3. Drain", "Pin 1 = G", "Pin order G-S-D", "gate-source voltage 3 V", "Note 1: Drain-source voltage"):
+    for text in FITS:
         assert drawn(drawing() + [(text, 60, 200)]), text
 
 
 def test_any_word_for_the_other_side_on_the_page_gives_nothing():
     for view in ("Bottom-View", "BOTTOMVIEW", "View from below", "Seen from behind", "Back View", "Bottom Side", "Pin side view", "Mirror view",
-                 "Unteransicht"):
+                 "Unteransicht", "Underneath", "Von unten", "Face down", "PCB side", "Lead side", "Back"):
         for at in (264, 360):                                                # beside a photo's or its own 'Top View'
             assert drawn(drawing() + [(view, 186, at)]) is None, view
     assert drawn(drawing() + [("Side View", 420, 278), ("End View", 480, 278)])
@@ -109,3 +125,18 @@ def test_letters_only_the_readers_saw_give_nothing():
     assert drawn(SCHEMATIC + [("Top View", 186, 278)]) is None
     got = PD.judge(SOT23_GSD, MOSFET, "mosfet", ["SOT-23"], data=b"pdf", page_list=[1], texts={1: "SOT23 Top View"})
     assert got["status"] == "unchecked"
+
+
+def test_no_module_name_is_given_twice():
+    """A second _TURNED in pin_drawing silently replaced the one turned_suffix reads (review of #525)."""
+    import ast
+    names = [t.id for n in ast.parse(open(PD.__file__, encoding="utf-8").read()).body if isinstance(n, ast.Assign)
+             for t in n.targets if isinstance(t, ast.Name)]
+    assert len(names) == len(set(names)), sorted(n for n in set(names) if names.count(n) > 1)
+
+
+def test_the_sheet_must_print_the_very_number_or_only_a_packing_code_less():
+    for part in ("XYZ3415U", "XYZ3415U-7", "XYZ3415U-TR"):
+        assert drawn(drawing(), part=part), part
+    doubts = []
+    assert drawn(drawing(), part="XYZ3415UR", doubts=doubts) is None and "does not print" in doubts[0], doubts

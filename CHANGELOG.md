@@ -1092,7 +1092,8 @@ a minor release may change command-line options and file formats.
 - A transistor drawn with G, S and D (or B, E and C) on a SOT-23 outline and no pin numbers takes that order when the
   letters' places in the PDF's text give the package's usual one and `Top View`, never `Bottom View`, is printed by that
   drawing (DMG3415U, DMP2035U, DMG2305UX). Letters that are only part of a picture still hold the part, whatever two reads
-  say. A sheet's own document number is no longer taken for another part's number.
+  say. So does any place in the text that puts a pin number beside another terminal, an order in words, talk of swapped
+  or mirrored pins, a view of the page from below or behind, or a sheet that does not print the part's very number. A sheet's own document number is no longer taken for another part's number.
 - The numbers-only symbol of a tactile switch with one contact between two pads (434121025816), or of a piezo transducer
   the sheet calls externally driven (CMT-1603-SMT-TR), needs no pin names to be confirmed: which pad is 1 changes nothing.
   The kind comes from the part search's whole description, never from the read; any name, polarity, lamp, joined pad or
