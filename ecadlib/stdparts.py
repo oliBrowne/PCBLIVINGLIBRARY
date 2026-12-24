@@ -3018,13 +3018,19 @@ SYMBOLS["FerriteBead"] = ("FerriteBead", "FB", "Ferrite bead",
 _REF_LETTERS = re.compile(r"(?<![A-Za-z])[A-Za-z]+(?=\d)")
 FERRITE_MPN = re.compile(r"^(BLM\d|BLE\d|BLA\d|MPZ\d|MMZ\d|MAF\d|BK[PM]?\d{4}|FBMH|HZ\d{4}|HI\d{4}|MI\d{4}|7427\d|"
                          r"74279\d|MH\d{4}|MZ\d{4}|ILBB|FBMJ|BKH)")
+BEAD_WORD = re.compile(r"(?i)\bbeads?\b|ferrite[- ]chip|chip[- ]ferrite")
 
 
 def is_ferrite(designator="", description="", mpn=""):
-    """A ferrite bead (not an inductor): its description or part number says so, or every designator is FB and the
+    """A ferrite bead (not an inductor): its part number is of a bead's series or, when it is of no coil's (two real lists call Murata's
+    coil LQM18FN4R7M00D a '4.7uH Ferrite Bead Inductor'), its description says so, or every designator is FB and the
     words name no inductor in henry ('FIXED IND 4.7UH' on FB1: a coil in a bead's place)."""
     refs, d = {r.upper() for r in re.findall(_REF_LETTERS, str(designator or ""))}, str(description or "")
-    return bool(re.search(r"(?i)\bbeads?\b|ferrite[- ]chip|chip[- ]ferrite", d) or FERRITE_MPN.match(_norm(mpn)) or
+    if FERRITE_MPN.match(_norm(mpn)):
+        return True
+    if mpn_size(mpn)[0] == "L":
+        return False
+    return bool(BEAD_WORD.search(d) or
                 refs and refs <= {"FB"} and not re.search(r"(?i)\bIND(?:UCTORS?)?\b.*\d\s*[nuµμ]H\b", d))
 
 
@@ -4068,13 +4074,14 @@ def resolve(texts, kind=None, mpn="", description="", value="", maker="", search
     from . import mpn_decode as MD
     code = MD.decode(mpn)
     cp_land = next((str(t) for t in texts if polar_size_prefix(t)), None)     # 'CP_EIA-3528-21_Kemet-B', 'CP1206'
-    if kind in ("C", "CP") and cp_land and not _no_mpn(mpn) and ((code and code["kind"] == "C") or mpn_size(mpn, maker)[0] == "C"):
+    ceramic = not _no_mpn(mpn) and "C" in ((code or {}).get("kind"), mpn_size(mpn, maker)[0])
+    if kind in ("C", "CP") and cp_land and ceramic:
         # round 3 (minor): 'CP_EIA-3216-18_Kemet-A' with GRM31CR61C106KA88L was built as a polarized part on a
         # tantalum land although the number is a ceramic chip's: which of the two is wrong is not known
         return held(f"capacitor {mpn}: the part number reads as a ceramic chip capacitor but the footprint "
                     f"{_strip_lib(cp_land).strip()[:60]!r} is a polarized capacitor's: the line contradicts itself; fix "
                     "the footprint or the part number")
-    if kind == "C" and (POLAR_CAP.match(_norm(mpn)) or says_polarized(description, value, cap_words(search)) or
+    if kind == "C" and (POLAR_CAP.match(_norm(mpn)) or not ceramic and says_polarized(description, value) or says_polarized(cap_words(search)) or
                         (code and code["kind"] == "CP") or cp_land):
         kind = "CP"                                       # a C on a polarized land ('CP_EIA-3528-21_Kemet-B') is one
     if kind == "CP":
@@ -4089,8 +4096,7 @@ def resolve(texts, kind=None, mpn="", description="", value="", maker="", search
         return {"footprint": None, "fp_how": f"the description says {multi!r}: more than two terminals, not a two-pad "
                 "chip land", "kicad_ref": None, "symbol": None, "sym_how": f"the description says {multi!r}: not a "
                 "two-pin part"}
-    if kind == "C" and not _no_mpn(mpn) and not (code and code["kind"] == "C") and mpn_size(mpn, maker)[0] != "C" \
-            and not says_unpolarized(description, value, cap_words(search), *texts):
+    if kind == "C" and not _no_mpn(mpn) and not ceramic and not says_unpolarized(description, value, cap_words(search), *texts):
         # round 3 (A8, the safe side while the owner is away): KiCad's own chip land name in the footprint cell
         # ('C_1206_3216Metric') no longer counts as the BOM saying unpolarized: a tantalum of a series no list knows
         # (Vishay TMCM / T58, CA45) on that name was released as a ceramic.
