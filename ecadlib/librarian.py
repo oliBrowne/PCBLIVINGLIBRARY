@@ -167,6 +167,13 @@ def packing_suffix(mpn, nm, k, head=""):
     return any(norm_mpn(re.sub(p, "", str(mpn), flags=re.I)) == nm[:k] for p in DEFAULT_SUFFIXES)
 
 
+def number_listed(texts, mpn):
+    """Does a sheet print this very part number, or it without a packing code (reel, lead-free: packing_suffix)?"""
+    nm = norm_mpn(mpn)
+    said = {norm_mpn(w.strip(".,;:()")) for t in texts for w in str(t or "").split()}
+    return bool(nm) and (nm in said or any(nm[:k] in said and packing_suffix(mpn, nm, k) for k in range(5, len(nm))))
+
+
 def no_listing(row, mpn):
     """'' unless every part search that answered for this line found no listing of its MPN (triage's "<source>: not
     found" notes) and none found it: then one line saying so, with each source's reason (another maker's listing, a
@@ -5290,6 +5297,31 @@ class Run:
         st["tried"].append(f"{fp['source']} confirmed against the datasheet's own land: {how}")
         return True
 
+    def crystal_by_its_land(self, st, res, job):
+        """A four-pad crystal whose sheet prints its pads' roles in a sentence ('Pin 2 and 3 are not connected', the crystal
+        then between 1 and 4: ABS25) and its pad numbers only in drawings -> the reason its symbol is right, or None. Two
+        things must be the read's, each from elsewhere than the read: the role of every pad (pin_sources._crystal, the PDF's
+        text), and the number at every place of the land: KiCad's own land, which the part is built on, has the maker's pads
+        with the same numbers, turned if need be, never mirrored (lands_agree on the read's own pad table: a land read as sizes only has our numbers). A view from
+        below, or two pads exchanged, in one read or in every one, is another land."""
+        from . import pin_sources as PS
+        fp, spec = st.get("footprint") or {}, res.get("spec") or {}
+        pins = [(str(q.get("num")), str(q.get("name") or "")) for q in (res.get("symbol") or {}).get("pins") or ()]
+        if len(pins) != 4 or not str(fp.get("source") or "").startswith("kicad:Crystal:") or not fp.get("kicad_mod") or \
+                not spec.get("pad_table") or not job.get("data") or \
+                any(unsure_read(r) for r in res.get("needs_review") or ()):
+            return None
+        try:
+            v = PS._crystal(job["data"], pins, job.get("search_description"), compared=True)
+            if not v or v["status"] != "agreed" or PS.scanned(job["data"], [v["page"]]):
+                return None
+            mine, _ = F.build(spec, RU.density_for(spec, self.rules))
+            same, how = lands_agree(mine, (self.out / fp["kicad_mod"]).read_text(encoding="utf-8"))
+        except Exception:                              # noqa: BLE001 -- a check that breaks confirms nothing
+            return None
+        return f"each pad's role is what PDF page {v['page']} says ({v['where']}), and {fp['source']} numbers the same pads " \
+               f"as the maker's land does ({how})" if same else None
+
     def kicad_land_adopted(self, st, res, job, fp_name, sym_name):
         """A through-hole part with no footprint yet, whose datasheet read gives a pad table: KiCad's own land for this
         very part, found without the read (KiCadLibrary.maker_lands: the MPN and the maker; type_lands: the type name
@@ -5405,7 +5437,7 @@ class Run:
     def pinout_agrees(self, st, item, ln, row, mpn, text, name):
         """A family-table pinout (SOT-23 regulators, transistors: makers differ) confirmed by this MPN's datasheet: its
         named pins all agree, in one column of one table, with the PDF's text layer (ecadlib.pin_text) -> True."""
-        from . import pin_sources as PS
+        from . import pin_drawing as PD, pin_sources as PS, stdparts as SP
         try:
             sym = K.convert_symbol([K._find_symbol(sexpr.parse(text), name)], name, None, (), None, [])
             pins = [(pr[1].get("num"), pr[1].get("name")) for pr in sym["prims"] if pr[0] == "pin"]
@@ -5415,6 +5447,18 @@ class Run:
         case = search_case(row)
         packages = package_texts((st.get("footprint") or {}).get("source"), case, row.get("src_package_device") if case else "")
         v = few_named(PS.check_library(data, pins, part=mpn, package=packages), pins)
+        if data and v["status"] == "unchecked" and not v.get("doubt") and norm_mpn(row.get("src_mpn") or "") == norm_mpn(mpn or "") \
+                and not row.get("src_several"):     # no pin table: the letters on the outline, where the text places them
+            what = SP.transistor_type(row.get("src_description"))
+            land = str((st.get("footprint") or {}).get("source") or "").split(":")[-1]
+            try:
+                got = self.letters_drawn(data, what, mpn, land, []) if what else None
+            except Exception:                         # noqa: BLE001 -- a check that breaks confirms nothing
+                got = None
+            if got and [(str(n), PD.role(x)) for n, x in sorted(pins, key=lambda p: str(p[0]))] == list(zip("123", got[0])):
+                st["tried"].append(f"standard: pinout {name} for {mpn} confirmed: pins 1, 2, 3 are {', '.join(got[0])}: "
+                                   f"{got[2]} on page {got[1]} of {link}, which is this package's usual order")
+                return True
         if v["status"] != "agreed":
             if data:                             # (no PDF: nothing was compared, nothing to say)
                 st["tried"].append(f"standard: pinout {name} for {mpn}: its PDF pin table did not confirm it "
@@ -5551,8 +5595,17 @@ class Run:
         try:
             orders = PT.pin_orders_pdf(data, "GSD" if what.endswith("MOS") else "BEC", part=mpn,
                                        package=(land,) if land else (), doubts=doubts)
+            drawn = None if orders or doubts else self.letters_drawn(data, what, mpn, land, doubts)
+            other = self.letters_of(data, what, land) if len(orders) == 1 else None
+            if other and other[0] != orders[0]:                    # words and picture of one sheet that differ settle nothing
+                doubts.append(f"it prints {', '.join(orders[0])}, but {other[2]} on page {other[1]} give {', '.join(other[0])}")
+                orders = []
         except Exception:
             return None
+        if drawn:
+            st["tried"].append(f"standard: {mpn} ({what}): pins 1, 2, 3 are {', '.join(drawn[0])}: {drawn[2]} on page "
+                               f"{drawn[1]} of {link}, which is this package's usual order")
+            return drawn[0]
         if len(orders) != 1:
             st["tried"].append(f"standard: {mpn} ({what}): its datasheet's text does not settle the pin order "
                                f"({doubts[0] if doubts else ' and '.join(orders) + ' both agree' if orders else 'no pin table or drawing read'})")
@@ -5560,6 +5613,37 @@ class Run:
         st["tried"].append(f"standard: {mpn} ({what}): pins 1, 2, 3 are {', '.join(orders[0])} in {link}, and in no "
                            "other order")
         return orders[0]
+
+    @staticmethod
+    def letters_of(data, what, land):
+        """The order the letters of the sheet's own outline give for this land, whatever else the sheet says."""
+        from . import pin_drawing as PD
+        names = "GSD" if what.endswith("MOS") else "BEC"
+        if re.match(r"TO-220-3_", str(land or "")):
+            return PD.row_letters(data, names)
+        return PD.letters_order(data, names) if PD.THREE_LEAD.search(str(land or "")) else None
+
+    @staticmethod
+    def letters_drawn(data, what, mpn, land, doubts):
+        """The order a three-lead outline drawn with letters only gives (pin_drawing.letters_order; on a TO-220 land the
+        letters along the picture's leads, row_letters), when the sheet and
+        that page are this part's and its package's alone (pin_text.package_doubt; else the reason in doubts) and no
+        sentence gives a pin another name -> (order, page, how) or None."""
+        from . import pin_drawing as PD, pin_text as PT
+        texts, got = PT.page_texts(data), Run.letters_of(data, what, land)
+        if not got:
+            return None
+        if not number_listed(texts.values(), mpn):     # '...UR-7' on the sheet of '...U': R may turn the pins round
+            doubts.append(f"its outline drawing gives {', '.join(got[0])}, but the sheet does not print the number {mpn}")
+            return None
+        why = PT.package_doubt(texts, got[1], (land,), 3, part=mpn) or \
+            PD.said_otherwise([texts[k] for k in sorted(texts)], mpn, dict(zip("123", got[0])))
+        told = None if why else PD.tied_otherwise([texts[k] for k in sorted(texts)], got[0])
+        why = why or told and f"the sheet's text says '{told}'"
+        if why:
+            doubts.append(f"its outline drawing gives {', '.join(got[0])}, but {why}")
+            return None
+        return got
 
     def so8_order(self, st, item, ln, row, mpn, what):
         """A single MOSFET's SO-8 pin order ('SSSGDDDD') when this MPN's own datasheet agrees with it and with none of
@@ -6774,6 +6858,7 @@ class Run:
         drawn, missing, whose = {}, [], []            # missing: which half nothing confirmed, for the hold line
         self.land_drawn(st, res, job, got, drawn)     # pads no second source compared, against the maker's drawing
         plain = two_contacts(res, res.get("cross_check"), self.pad_numbers(st)) or \
+            either_way_round(res, job, self.pad_numbers(st)) or self.crystal_by_its_land(st, res, job) or \
             (self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE or
              CC.none_named((res.get("cross_check") or {}).get("checks")) else None)
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
@@ -7027,6 +7112,52 @@ TWO_PAD_SYMBOLS = ("Fuse", "Polyfuse")           # stdparts.SYMBOLS: two passive
 NO_PIN_LIST = re.compile(r"pin count: drawing says 2, pin table has 0$|symbol: pins missing \['1', '2'\] \(expected 1\.\.2\)$|"
                          r"pin_count missing: pin numbers not checked$|"
                          r"symbol: footprint pads with no pin \['1', '2'\] \(check the pad numbers against the pin table\)$")
+
+
+def bare_two(res):
+    """Does the read list exactly the pins 1 and 2, each passive and named by nothing but its own number? That is the
+    reader's way to write 'two pads, no names'; a name of any other kind is a pin list."""
+    pins = (res.get("symbol") or {}).get("pins") or ()
+    return sorted(str(q.get("num")) for q in pins) == ["1", "2"] and all(
+        str(q.get("name") or "").strip() in ("", "~", str(q["num"])) and str(q.get("type") or "passive") == "passive" for q in pins)
+
+
+# a part search's whole description of a switch with one normally open or closed contact ('SWITCH TACTILE SPST-NO 0.05A
+# 12V'), and of a piezo sounder ('BUZZER PIEZO 3V 16X16MM SMD'): nothing else may stand in it
+ONE_SWITCH = re.compile(r"SWITCH TACT(?:ILE)? SPST-N[OC](?: [\d.]+M?A)?(?: [\d.]+V)?")
+PIEZO_SOUNDER = re.compile(r"BUZZER PIEZO(?: [\d.]+V)?(?: [\d.X]+MM)?(?: SMD| SMT| T/H)?")
+
+
+# words of a sheet that give one end of a part another meaning than the other's: a lamp in a switch, a marked piezo element
+ENDS_SAID = re.compile(r"\b(?:polarit\w*|polari[sz]ed|(?:positive|negative) (?:terminal|electrode|pole|side|pin|pad|lead)|anode|cathode|leds?|neon|indicator|lamps?|lighted|"
+                       r"illuminat\w*|back-?li(?:ght|t)\w*)\b|\([+\u2212-]\)")
+
+
+def either_way_round(res, job, pads):
+    """The two-pin, numbers-only symbol of a part whose two terminals may be swapped -> the reason, or None. The pads are
+    exactly 1 and 2, the read lists 1 and 2 with no names, joins nothing and marks no polarity anywhere (polarity_marks),
+    the sheet's own text says nothing of a polarity or a lamp (ENDS_SAID; no text: no answer), and the part search, never
+    the read, describes one of two kinds of part, whole:
+      a tactile switch with one contact (ONE_SWITCH; KiCad's SW_Push is used on such a land for the same reason);
+      a piezo sounder (PIEZO_SOUNDER) that the PDF calls a transducer, externally driven, and nothing 'driven' otherwise:
+      a bare piezo disc takes an alternating voltage. One with its own drive circuit has a + and a -.
+    Which pad is 1 changes nothing on the board, so no read, and no two reads, can have it the wrong way round."""
+    ext = (res.get("sidecar") or {}).get("extraction")
+    said = " ".join(str((job or {}).get("search_description") or "").upper().split())
+    if not isinstance(ext, dict) or not bare_two(res) or {str(p) for p in pads or ()} != {"1", "2"} or not (job or {}).get("data") or \
+            D.not_two_terminals(res.get("spec"), dict(ext, pins=[])) or D.polarity_marks(res.get("spec"), ext):
+        return None
+    if not ONE_SWITCH.fullmatch(said) and not PIEZO_SOUNDER.fullmatch(said):
+        return None
+    from . import pin_text as PT
+    text = " ".join(" ".join(str(t or "") for t in PT.page_texts(job["data"]).values()).lower().split())
+    if not text or ENDS_SAID.search(text):
+        return None
+    if ONE_SWITCH.fullmatch(said):
+        return f"one contact between pads 1 and 2, either way round (the part search: '{said.lower()}')"
+    if set(re.findall(r"\b(\w+)[ -]driv(?:en|e|ing)\b", text)) == {"externally"} and "transducer" in text:
+        return "a piezo transducer driven from outside has no polarity: pads 1 and 2 either way round"
+    return None
 
 
 def two_pad_symbol(job, res, text):
@@ -7702,6 +7833,13 @@ NOTED_JOIN = re.compile(r"(?<![\w.])(\d{1,2})\s*(?:-|\u2013|/|&|and)\s*(\d{1,2})
                         r"(?:connected|joined)(?:\s+(?:together|internally))?(?!\s*(?:when|while|if|on\b|by|through|via|to\b))", re.I)
 
 
+# ... and the same said of a pair as a whole: "pins 1 and 2 are common, pins 3 and 4 are common" (TL3342), "1-2 are one terminal,
+# 3-4 the other" (PTS645)
+NOTED_PAIRS = (re.compile(r"(?i)\bpins (\d) and (\d) are common, pins (\d) and (\d) are common(?=\s*(?:[.;]|$))"),
+               re.compile(r"(?i)(?<![\w.])(\d)\s*(?:-|\u2013|and)\s*(\d) are one (?:terminal|contact),? (?:and )?(\d)\s*(?:-|\u2013|and)\s*(\d) "
+                          r"(?:are )?the other(?=\s*(?:[.;]|$))"))
+
+
 def noted_joins(res):
     """A switch read's joined contacts where only its notes say them ("Schematic: pins 1-2 are connected together,
     pins 3-4 connected together": PTS645) -> [[pad, ...]] or []. Taken only when the notes name exactly two separate
@@ -7713,6 +7851,7 @@ def noted_joins(res):
         return []
     text = " ; ".join(str(x) for x in (res.get("sidecar") or {}).get("notes") or ())
     got = {frozenset(m.groups()) for m in NOTED_JOIN.finditer(text)}
+    got |= {frozenset(m.groups()[k:k + 2]) for rx in NOTED_PAIRS for m in rx.finditer(text) for k in (0, 2)}
     if len(got) != 2 or any(len(g) != 2 for g in got) or set().union(*got) != {n for n, _ in pins}:
         return []
     return sorted(sorted(g, key=int) for g in got)

@@ -1148,6 +1148,26 @@ a minor release may change command-line options and file formats.
   from another view and they are the read's own (CSTNE8M00G550000R0).
 - The check against the leads' drawing took a foot printed only as a least length ("0.75 MIN") for its real length and called the
   maker's own land wrong (LM317DCYR). The foot now counts as that long up to the edge of the body.
+- A transistor drawn with G, S and D (or B, E and C) on a SOT-23 outline and no pin numbers takes that order when the
+  letters' places in the PDF's text give the package's usual one and `Top View`, never `Bottom View`, is printed by that
+  drawing (DMG3415U, DMP2035U, DMG2305UX). Letters that are only part of a picture still hold the part, whatever two reads
+  say. So does any place in the text that puts a pin number beside another terminal, an order in words, talk of swapped
+  or mirrored pins, a view of the page from below or behind, or a sheet that does not print the part's very number. A sheet's own document number is no longer taken for another part's number.
+- The numbers-only symbol of a tactile switch with one contact between two pads (434121025816), or of a piezo transducer
+  the sheet calls externally driven (CMT-1603-SMT-TR), needs no pin names to be confirmed: which pad is 1 changes nothing.
+  The kind comes from the part search's whole description, never from the read; any name, polarity, lamp, joined pad or
+  third pad, in the read or in the sheet's text, holds the part as before.
+- A tact switch whose datasheet read says its joined contacts as two whole pairs ("pins 1 and 2 are common, pins 3 and 4
+  are common"; "1-2 are one terminal, 3-4 the other") is compared with KiCad's own land for its series like one that says
+  "connected": every pad's place and size, and the pads KiCad's numbers join, must be the read's (TL3342).
+- A plain transistor on a TO-220 land whose sheet prints G D S (or B C E) along the leads of its TO-220 picture and no pin
+  numbers takes that order from the PDF's text, when it is the package's usual one, the page names this part and package
+  alone and no sentence says otherwise (FQP30N06L). A picture seen from the back (S D G) or a legend gives nothing.
+- A single MOSFET on SOT-223 whose printed pin numbers two reads give alike is confirmed when it is G D S with the drain on
+  the tab, 4 (STN1NF20). Any other order, and a bipolar transistor, is held as before.
+- A four-pad crystal on other pads than 1 and 3 (ABS25: 1 and 4) is confirmed when a sentence of the sheet gives the pads
+  that are not connected or grounded, the symbol has the same, and KiCad's own land, which the part is built on, numbers
+  the maker's pads the same way round. "Not connected to each other" is no longer read as "not connected".
 
 ## [0.4.2] - 2026-12-21
 

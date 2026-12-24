@@ -1065,6 +1065,228 @@ def outline(packages):
     return "three" if THREE_LEAD.search(t) else "front" if FRONT_ROW.search(t) else ""
 
 
+# ---------------------------------------------------------------- letters on a three-lead outline, from the text layer
+def _triangles(words, names):
+    """The three single letters `names` drawn as a three-lead outline's: two on one line across or down the page, the
+    third at the same distance from both, off to one side -> [(letters counter-clockwise from the lead after the lone
+    one, (left, bottom, right, top) of the three)]. A circuit symbol's letters (gate beside, drain over source) are not."""
+    at = {n: [w for w in words if w[0] == n] for n in names}
+    out = []
+    for lone in names:
+        a, b = [n for n in names if n != lone]
+        for p in at[a]:
+            for q in at[b]:
+                for z in at[lone]:
+                    if max(w[5] for w in (p, q, z)) > 1.5 * min(w[5] for w in (p, q, z)):
+                        continue                       # letters of one drawing are of one size
+                    dx, dy, mx, my = q[1] - p[1], q[2] - p[2], (p[1] + q[1]) / 2, (p[2] + q[2]) / 2
+                    row, far = max(abs(dx), abs(dy)), (z[1] - mx, z[2] - my)
+                    if not 15 <= row <= 120 or min(abs(dx), abs(dy)) > 0.08 * row:
+                        continue
+                    along, off = (far[0], far[1]) if abs(dx) > abs(dy) else (far[1], far[0])
+                    if abs(along) > 0.08 * row or not 0.4 * row <= abs(off) <= 1.8 * row:
+                        continue
+                    ccw = dx * far[1] - dy * far[0] > 0    # the lone lead is to the left of the way from p to q
+                    xs, ys = [w[1] for w in (p, q, z)], [w[2] for w in (p, q, z)]
+                    out.append(((a + b if ccw else b + a) + lone, (min(xs), min(ys), max(xs), max(ys))))
+    return out
+
+
+# the views a page may name beside a drawing whose letters are taken: from above, from the front, or one that shows no
+# order (side, end). Any other view, and any word for the other side, may be the drawing's own, and its letters run the
+# other way round
+_VIEW = re.compile(r"(?:([\w-]+)[\s-]+)?([\w-]+)\.?[\s-]+views?\b", re.I)
+_SEEN = re.compile(r"\b(?:seen|view(?:ed)?|looking|looked\s+at)\s+(?:from|at|through|up)\b(?!\s+(?:the\s+)?(?:top|above|front)\b)", re.I)
+_BEHIND = re.compile(r"\bbottom|\bunder(?:neath|side)\b|\bbeneath\b|\bbackside\b|(?<!to[- ])\bback(?!\s*(?:to|light|up|ground|gate|bias)\b|-)\b|\brear\b|\bmirror(?:ed)?\b|"
+                     r"\bface[\s-]*down\b|\bside\s+down\b|\bvista\s+inferior\b|\bunten\b|\b(?:unter|r(?:ue|\u00fc)ck)ansicht\b|\breflected\b|\bdessous\b|"
+                     r"\b(?!(?:top|front|high|low|upper|component|either|each|both|one|other|same|this|secondary|primary|views?|and|the|a)\b)[a-z]+[\s-]*side\b", re.I)
+
+
+def from_behind(text):
+    """May a drawing of this page be seen from below or behind, by the page's own words?"""
+    text = " ".join(str(text or "").split())
+    return bool(_SEEN.search(text) or _BEHIND.search(text)) or any(
+        m[2].lower() not in ("top", "front", "side", "end") for m in _VIEW.finditer(text))
+
+
+_TERMINALS = re.compile(r"(?<![A-Za-z])(gate|source|drain|base|emitter|collector)(?![A-Za-z])|(?<![\w.])(?<![A-Za-z]/)([GSDBEC])(?!\w|/[A-Za-z])", re.I)
+# a word after the terminal's that makes it a quantity's name: 'Source current', 'Gate-to-source voltage'
+_QUANTITY = re.compile(r"[\s-]*(?:(?:to|or|and|cut-?off|leakage|forward|reverse|pulsed?|continuous|peak|threshold|body|input|output|series|on|off)[\s-]+)*"
+                       r"(?:gate|source|drain|base|emitter|collector|current|voltage|charge|resistance|capacitance|threshold|saturation|leakage|"
+                       r"breakdown|dissipation|diode|time|ratings?|pulsed?|cut-?off|terminal\s+current)\b", re.I)
+# a pin number: one named so ('pin 1', 'Lead no. 2', 'terminals 3'), or a bare digit that is no value, note or figure
+_PIN_NO = re.compile(r"\b(?:pins?|terminals?|leads?|pads?|electrodes?|pinning|pinout)[\s:=(]*(?:(?:no|number|nr)\b\.?\s*|#\s*)?([123])(?![\w%\u00b0]|[.,]\d)", re.I)
+_DIGIT = re.compile(r"(?<![\w.,/+\u2212\u2013%<>-])([123])(?![\w%\u00b0]|[.,]\d|\s?(?:[munpk\u00b5\u03bc]?[AVWF]|[munp\u00b5\u03bc]s|mm|in|kg|K|x|X|\u00b0|%)(?![A-Za-z]))")
+_NO_PIN = re.compile(r"(?:\b(?:notes?|figs?|figures?|tables?|pages?|sections?|steps?|rev|revision|of|see|item|version)\b[\s.:(#]*|[<>\u2264\u2265]\s*|(?<!\b[GSDBEC])(?<!\b[GSDBEC]\s)(?<!gate)(?<!gate\s)(?<!source)(?<!source\s)(?<!drain)(?<!drain\s)(?<!base)(?<!base\s)"
+                     r"(?<!emitter)(?<!emitter\s)(?<!collector)(?<!collector\s)=\s*|\d\s*[-\u2013]\s*)$", re.I)
+_LINK = re.compile(r"[\W_]{0,4}(?:(?:is|are|on|at|to|the|pin|lead|terminal)\b[\W_]{0,3}){0,3}", re.I)
+_ROW_OF = r"(?:pins?|pinning|pinout|leads?|terminals?|electrodes?|left\s+to\s+right)"
+_IN_TURN = re.compile(r"\b" + _ROW_OF + r"\b[^.;]{0,40}?(?<![A-Za-z])(gate|source|drain|base|emitter|collector|[GSDBEC])(?:\s*[-\u2013,/|]\s*|\s+(?:and\s+)?)(?:and\s+)?"
+                      r"(gate|source|drain|base|emitter|collector|[GSDBEC])(?:\s*[-\u2013,/|]\s*|\s+(?:and\s+)?)(?:and\s+)?"
+                      r"(gate|source|drain|base|emitter|collector|[GSDBEC])(?![A-Za-z])", re.I)
+_CHANGED = r"(?:revers\w*|swap\w*|exchang\w*|interchang\w*|invert(?:ed)?|opposite|turned|flipped|rotated|non-?\s?standard|alternat\w*|unusual|different)"
+_SWAPPED = r"(?:swapped|exchanged|interchanged|reversed|inverted|flipped|transposed|rotated)"
+_EXCHANGED = re.compile(r"\b(?:transpos\w*|mirror(?:ed)?\b|mirror[\s-]image|not\s+pin(?:[\s-]*to[\s-]*pin)?[\s-]*compatible)|\b" + _CHANGED +
+                        r"\b[^.;]{0,20}\b(?:pin\w*|leads?|terminals?)\b|\b(?:pin\w*|leads?|terminals?|gate|source|drain|base|emitter|collector)\b[^.;]{0,40}\b"
+                        + _SWAPPED + r"\b|\b" + _SWAPPED + r"\s+(?:the\s+)?(?:gate|source|drain|base|emitter|collector)\b|(?-i:\b[GSDBEC]\b)[^.;]{0,20}\b" + _SWAPPED +
+                        r"\b|\b" + _SWAPPED + r"\s+(?-i:[GSDBEC])\b|\bexcept\s+(?:for\s+)?(?:the\s+)?(?:pin\w*|leads?|gate|source|drain|base|emitter|collector)\b|"
+                        # a lead named by its place or by a letter, where no number says which it is
+                        r"\b(?:left|right|top|bottom|middle|cent(?:er|re))(?:\s+(?:pin|lead|terminal))?\s*[:=]\s*(?:gate|source|drain|base|emitter|collector)\b|"
+                        r"\b(?:(?:pin|lead|terminal)\s+(?-i:[ABC])|(?-i:I{1,3}))\s*[:=]\s*(?:gate|source|drain|base|emitter|collector)\b|"
+                        r"\b(?:quelle|senke)\s*[:=]\s*(?:pin\s*)?\d", re.I)
+_NAME = r"(gate|source|drain|base|emitter|collector|(?-i:[GSDBEC]))"
+_AND = r"(?:\s*[,/&-]\s*(?:and\s+)?|\s+and\s+)"
+# 'Pins 1 and 2 are source and gate'
+_IN_PAIRS = re.compile(r"(?<![\w.])([123])" + _AND + r"([123])(?:" + _AND + r"([123]))?(?![\w.])[^.;\d]{0,20}?(?<![A-Za-z])" + _NAME + _AND + _NAME +
+                       r"(?:" + _AND + _NAME + r")?(?![A-Za-z])", re.I)
+# three letters in a row before the word: 'S/G/D pinout', 'SGD pin order'
+_LETTERS_FOR = re.compile(r"(?<![\w/-])([GSDBEC])[\s/,-]{0,2}([GSDBEC])[\s/,-]{0,2}([GSDBEC])(?i:[\s-]+(?:pin|lead|terminal)\w*)")
+# ... after it, 'lead order SGD', or in brackets, '(S, G, D)'
+_LETTERS_OF = re.compile(r"(?i:\b" + _ROW_OF + r"\b[^.;]{0,20}?)(?<![\w/-])([GSDBEC])([GSDBEC])([GSDBEC])(?![\w/-])|"
+                         r"\(\s*([GSDBEC])\s*[,/-]\s*([GSDBEC])\s*[,/-]\s*([GSDBEC])\s*\)")
+_ORDINALS = tuple((re.compile(rf"\b(?:(pins?|leads?|terminals?)\s+{one}|{first}\s+(pin|lead|terminal))\b", re.I), f"pin {k}")
+                  for k, one, first in ((1, "one", "first"), (2, "two", "second"), (3, "three", "third")))
+
+
+def tied_otherwise(texts, order):
+    """Words of a page that may give a pin another terminal than `order` ('GSD': the gate is pin 1) does, or None. Letters
+    by a drawing are taken only where the sheet's text says nothing else, about this part or any: every place that has a
+    pin number and a terminal's name (or its letter) next to each other must fit this order. A name between two numbers
+    belongs to the nearer; where both are as near, all such names of a page go to the number before or all to the one after. An order in letters or words after 'pins', 'leads' ...
+    must be this one, and no text may speak of swapped or mirrored pins. Doubt holds: a footnote read as a pin costs a
+    look at the page, a sentence not heard costs a wrong part."""
+    for text in texts:
+        text = "\n".join(" ".join(re.sub(r"(?:\.\s?){2,}|\u2026+", " ", x).split()) for x in str(text or "").splitlines())
+        for rx, plain in _ORDINALS:
+            text = rx.sub(plain, text)
+        m = _EXCHANGED.search(text)
+        if m:
+            return m[0]
+        named = [(m.start(), m.end(), m[1], True) for m in _PIN_NO.finditer(text)]
+        inside = lambda i: any(a <= i < b for a, b, *_ in named)
+        nums = sorted(named + [(m.start(), m.end(), m[1], False) for m in _DIGIT.finditer(text)
+                               if not inside(m.start()) and not _NO_PIN.search(text[max(0, m.start() - 14):m.start()])])
+        either = []
+        for t in _TERMINALS.finditer(text):
+            name = t[1] or t[2]
+            if len(name) == 1 and (not name.isupper() or name not in order):
+                continue
+            quantity = bool(t[1] and _QUANTITY.match(text, t.end()))
+            near = []
+            for a, b, n, said in nums:
+                gap = text[b:t.start()] if b <= t.start() else text[t.end():a] if a >= t.end() else None
+                if gap is None or len(gap) > 45 or quantity and not said:
+                    continue
+                if len(name) == 1 and not said and re.search(r"[\n,;\u2014]", gap):
+                    continue                           # a letter of a drawing under a line that ends in a number; the unit
+                                                       # S (siemens) after a table's dash
+                if a >= t.end() and not said and text[b:b + 1] in (".", ")", ":") and text[a - 1:a] != "(" and text[b + 1:b + 2] == " ":
+                    continue                           # '1. Gate 2. Source': a list's number is of the name after it
+                if _LINK.fullmatch(gap) or said and (b <= t.start() or t[1] and len(gap) <= 25 and "\n" not in gap) and not re.search(r"[.;]\s|\d", gap) and not _TERMINALS.search(gap):
+                    near.append((len(gap.strip()), n, text[min(a, t.start()):max(b, t.end())], a < t.start()))
+            near = [x for x in near if x[0] == min(near)[0]]
+            if near and not any(order[int(n) - 1] == name[0].upper() for _, n, *_ in near):
+                return " ".join(near[0][2].split())
+            if len({x[3] for x in near}) == 2:         # as near to the number before it as to the one after
+                either.append([order[int(next(x[1] for x in near if x[3] == before)) - 1] == name[0].upper() for before in (True, False)])
+        if either and not any(all(x) for x in zip(*either)):
+            return "a list of pins whose numbers and names do not fit together either way"
+        for m in _IN_PAIRS.finditer(text):
+            g = [x for x in m.groups()[:3] if x], [x for x in m.groups()[3:] if x]
+            if len(g[0]) == len(g[1]) and any(order[int(n) - 1] != x[0].upper() for n, x in zip(*g)):
+                return " ".join(m[0].split())
+        for m in (*_IN_TURN.finditer(text), *_LETTERS_FOR.finditer(text), *_LETTERS_OF.finditer(text)):
+            got = [x[0].upper() for x in m.groups() if x]
+            if all(len(x) > 1 or x.isupper() for x in m.groups() if x) and sorted(got) == sorted(order) and "".join(got) != order:
+                return m[0]
+    return None
+
+
+def letters_order(data, names):
+    """The order of a plain transistor's three terminals on pins 1, 2, 3 ('GSD', 'BEC') that a SOT-23 class outline drawn
+    with letters and no numbers gives, read from the PDF's text layer with no model -> (order, page, how) or None.
+
+    By the package's standard the lone lead is 3, and seen from above the other two follow it counter-clockwise. The
+    letters' own places on the page give the order; what a drawing with no numbers leaves open is only the view it is
+    drawn from. Taken when all of these agree:
+      - every such outline of the first two pages gives one and the same order (the letters of a circuit symbol, whose
+        gate or base stands alone, are no outline unless a view is printed by them);
+      - the order is the one KiCad's generic symbol of the kind draws (STANDARD: MOSFET G S D, transistor B E C). A view
+        taken wrongly turns two pins round and gives S G D or E B C, so a mirrored drawing never fits it;
+      - 'Top View' is printed under (or over) the very drawing, and 'Bottom View' nowhere on its page;
+      - a person sees these letters on the page (pin_sources.scanned: no OCR text under a scan).
+    onsemi's sheets, which print no view, are case_style's. A sheet whose letters are part of a picture gives nothing here,
+    whatever a reader says it saw (DMG6968U).
+    What it cannot see: a part with its two pins the other way round whose sheet calls a drawing from below a top view."""
+    want = next((p for (k, o), ps in STANDARD.items() for p in ps if o == "three" and sorted(p.values()) == sorted(names)), None)
+    if not want or not data:
+        return None
+    want = "".join(want[n] for n in "123")
+    from .pin_sources import scanned
+    from .pin_text import page_texts
+    texts, found, views = page_texts(data), [], {}
+    for page in (1, 2):
+        words = page_words(data, page)
+        views[page] = [(a[0].lower(), (a[3] + b[4]) / 2, a[2]) for a in words for b in words
+                       if a[0].lower() in ("top", "bottom") and b[0].lower() == "view" and abs(a[2] - b[2]) < 3 and 0 < b[3] - a[4] < 8]
+        found += [(order, page, box) for order, box in _triangles(words, tuple(names))]
+    under = lambda page, box: [v for v, x, y in views[page] if box[0] - 10 <= x <= box[2] + 10
+                               and (0 < box[1] - y < 40 or 0 < y - box[3] < 40)]
+    # (a circuit symbol's gate or base stands alone beside its other two letters: no outline, unless a view is printed by it)
+    found = [f for f in found if f[0][2] == want[2] or under(*f[1:])]
+    if {o for o, *_ in found} != {want}:
+        return None
+    for order, page, box in found:
+        if not any(v == "bottom" for v, *_ in views[page]) and "top" in under(page, box) and \
+                not from_behind(texts.get(page)) and not scanned(data, [page], list(names)):
+            return order, page, "the outline's letters under 'Top View'"
+    return None
+
+
+TO_220 = re.compile(r"TO-?220(?:AB)?(?:-3L?)?", re.I)
+
+
+def row_letters(data, names):
+    """The order of a plain transistor's terminals in a TO-220 ('GDS', 'BCE') from the letters by the picture's three
+    leads, read from the text layer with no model -> (order, page, how) or None. Three single letters of one size on one
+    straight line at even steps, the picture's own title TO-220 beside them, read from the left. Pins 1 2 3 of a TO-220
+    run from the left seen from its front; a picture seen from the back reads S D G, which no maker's part is and which
+    gives nothing. Every such row of the first three pages must give the one usual order (STANDARD), and a person must
+    see the letters (pin_sources.scanned). A legend is no row of leads: 'G D S' over the words 'Gate Drain Source'
+    (International Rectifier's sheets) says what the letters mean, and always in that order."""
+    want = next((p for (k, o), ps in STANDARD.items() for p in ps if o == "front" and sorted(p.values()) == sorted(names)), None)
+    if not want or not data:
+        return None
+    want, found = "".join(want[n] for n in "123"), []
+    for page in (1, 2, 3):
+        words = page_words(data, page)
+        for w in list(words):                         # letters 6 pt apart come as one word ('GDS'): each at its own place
+            if len(w[0]) == 3 and sorted(w[0]) == sorted(names) and len(w) > 6 and len(w[6]) == 3:
+                words += [(c, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, b[0], b[2], b[3] - b[1]) for c, b in zip(w[0], w[6])]
+        at = [[w for w in words if w[0] == n] for n in names]
+        titles = [w for w in words if TO_220.fullmatch(w[0])]
+        spelled = [w for w in words if w[0].upper() in ("GATE", "DRAIN", "SOURCE", "BASE", "COLLECTOR", "EMITTER")]
+        for a, b, c in ((a, b, c) for a in at[0] for b in at[1] for c in at[2]):
+            p, q, r = sorted((a, b, c), key=lambda w: w[1])
+            step = max(r[1] - p[1], abs(r[2] - p[2])) / 2
+            if max(w[5] for w in (p, q, r)) > 1.2 * min(w[5] for w in (p, q, r)) or not 4 <= step <= 40 or \
+                    r[1] - p[1] < abs(r[2] - p[2]) or abs(q[1] - (p[1] + r[1]) / 2) > .15 * step or \
+                    abs(q[2] - (p[2] + r[2]) / 2) > .15 * step:
+                continue
+            if any(abs(t[1] - q[1]) <= 90 and abs(t[2] - q[2]) <= 40 for t in titles):
+                if any(abs(w[1] - z[1]) <= 25 and abs(w[2] - z[2]) <= 25 for w in spelled for z in (p, q, r)):
+                    continue
+                found.append((p[0] + q[0] + r[0], page))
+    from .pin_sources import scanned
+    from .pin_text import page_texts
+    texts = page_texts(data)
+    if any(from_behind(texts.get(p)) for _, p in found):
+        return None                                    # E C B seen from the back reads B C E
+    if {o for o, _ in found} != {want} or scanned(data, sorted({p for _, p in found}), list(names)):
+        return None
+    return want, found[0][1], "the letters along the leads of its TO-220 picture"
+
+
 QUIET_WORDS = re.compile(r"GND|GROUND|\bCASE\b|\bCOVER\b|\bLID\b|\bN\.?C\b|NOT\s*CONNECTED|NO\s*CONNECT|"
                          r"NO\s*INTERNAL\s*CONNECTION|FLOATING|\bVSS\b|\bSHIELD", re.I)
 XTAL_WORDS = re.compile(r"CRYSTAL|XTAL|\bHOT\b|\bOSC|\bX\s*(IN|OUT|\d)\b|RESONATOR|ELECTRODE", re.I)
