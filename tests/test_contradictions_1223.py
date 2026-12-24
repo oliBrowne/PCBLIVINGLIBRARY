@@ -1003,7 +1003,8 @@ def test_the_chip_a_part_serves_is_named_beside_the_parts_own_kind():
     for mpn, right, wrong in (
             ("LTST-C191KRKT", ("LED ESP32", "power LED ESP32", "status LED STM32F103"), ("LED WS2812B",)), ("RC0603FR-0710KL", ("resistor INA219", "ESP32 resistor"), ()),
             ("GRM188R71C104KA01D", ("ceramic capacitor AMS1117-3.3", "capacitor AMS1117"), ("capacitor CL10B104KB8NNNC",)),
-            ("AMS1117-3.3", ("ESP32 power", "power ESP32", "ESP32 regulator", "LDO ESP32-WROOM-32", "ESP32 memory"), ("LDO TPS7A20", "low noise LDO TPS7A20", "ESP32", "LM358")),
+            ("AMS1117-3.3", ("ESP32 power", "power ESP32", "ESP32 regulator", "LDO ESP32-WROOM-32", "ESP32 memory"), ("LDO TPS7A20", "low noise LDO TPS7A20", "ESP32", "LM358", "LDO LM2596")),
+            ("LM393DR", ("comparator ESP32",), ("comparator LM358", "op amp LM358", "comparator LM339")), ("TL072CDR", (), ("op amp LM393",)),
             ("AO3400A", ("MOSFET ESP32", "power MOSFET ESP32"), ("power MOSFET IRF540N", "MOSFET Si2302")), ("W25Q128JVSIQ", ("ESP32 memory", "flash STM32F103", "ESP32 flash memory"), ("flash GD25Q128",)),
             ("SN65HVD230DR", ("transceiver STM32F103",), ("CAN transceiver TJA1050", "high speed CAN transceiver TJA1050")), ("STM32F103C8T6", (), ("GD32F103C8T6 MCU", "microcontroller ATmega328P"))):
         for text in right:

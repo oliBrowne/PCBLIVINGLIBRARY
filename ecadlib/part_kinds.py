@@ -441,12 +441,14 @@ def names_only(text):
 
 
 def works_with(text, libraries):
-    """Whether the part a text names is of another kind than the text does, so what the line's own part works with: 'LED ESP32', 'capacitor AMS1117',
-    'flash STM32F103' (a processor has flash, but nobody calls it one). libraries: the KiCad libraries of the part named."""
-    facts = [str(x).replace("_", " ") for x in libraries]
-    if facts and all(re.match(_INSIDE, x) for x in facts):
-        return bool({kind for kind, says, _ in KINDS if says.search(plain(text))} - {"microcontroller", "FPGA", "radio", "GNSS receiver", "secure element"})
-    return bool(facts) and all(other_kind(text, x) for x in facts)
+    """Whether the chip a text names cannot be what the text calls the part, so what that works with: 'LED ESP32', 'capacitor AMS1117', 'flash STM32F103'
+    (a processor has flash, but nobody calls it one). An 'op amp LM393' is a slip, though. libraries: the KiCad libraries of the chip named."""
+    facts, kinds = [str(x).replace("_", " ") for x in libraries], {kind for kind, says, _ in KINDS if says.search(plain(text))}
+    if not facts or not kinds:
+        return False
+    if all(re.match(_INSIDE, x) for x in facts):
+        return not kinds & {"microcontroller", "FPGA", "radio", "GNSS receiver", "secure element"}
+    return kinds <= {"resistor", "capacitor", "inductor", "bead", "crystal", "fuse", "connector", "varistor", "thermistor", "LED"} and all(other_kind(text, x) for x in facts)
 
 
 # what texts call a kind of connector, and the KiCad libraries with such lands (a land's own name may say it too: 'JAE_SIM_Card')
