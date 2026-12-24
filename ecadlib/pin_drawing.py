@@ -1061,6 +1061,58 @@ def _triangles(words, names):
     return out
 
 
+# the views a page may name beside a drawing whose letters are taken: from above, from the front, or one that shows no
+# order (side, end). Any other view, and any word for the other side, may be the drawing's own, and its letters run the
+# other way round
+_VIEW = re.compile(r"(?:([\w-]+)[\s-]+)?([\w-]+)[\s-]+views?\b", re.I)
+_SEEN = re.compile(r"\b(?:seen|view(?:ed)?|looking|looked\s+at)\s+(?:from|at)\s+(?!(?:the\s+)?(?:top|above|front)\b)", re.I)
+_BEHIND = re.compile(r"\bbottom|\bmirror(?:ed)?\b|\b(?:back|rear|under|solder|pin)[\s-]*side\b|\bunteransicht\b|\bdessous\b", re.I)
+
+
+def from_behind(text):
+    """May a drawing of this page be seen from below or behind, by the page's own words?"""
+    text = " ".join(str(text or "").split())
+    return bool(_SEEN.search(text) or _BEHIND.search(text)) or any(
+        m[2].lower() not in ("top", "front", "side", "end") for m in _VIEW.finditer(text))
+
+
+_TERMINAL = r"(gate|source|drain|base|emitter|collector)"
+_PIN_NO = r"(?:pins?|terminals?|leads?|pads?)\s*(?:no\.?\s*|#\s*)?"
+# a pin number tied to a terminal: by the terminal's whole word, or by its letter where 'pin', '=' or ':' says so
+_TIED = ((re.compile(r"(?<![\w.,/+-])([123])\s*(?:[.:=)\u2013-]|is)?\s*(?:the\s+)?" + _TERMINAL + r"\b(?!\s*[-\u2013]\s*(?:to\b|source|drain|gate|base|emitter|"
+                     r"collector))", re.I), False),
+         (re.compile(_TERMINAL + r"\s*(?:[:=(,\u2013-]|is|on)*\s*" + _PIN_NO + r"([123])(?![\w.])", re.I), True),
+         (re.compile(r"(?<![\w.,/+-])([123])\s*[=:]\s*([GSDBEC])(?![\w/])"), False),
+         (re.compile(r"(?i:\b" + _PIN_NO + r")([123])\s*(?:[.:=)\u2013-]|is)?\s*([GSDBEC])(?![\w/])"), False),
+         (re.compile(r"(?<![\w/])([GSDBEC])\s*(?:[=:(]|is)+\s*(?i:" + _PIN_NO + r")([123])(?![\w.])"), True))
+_IN_TURN = (re.compile(r"(?<![\w.])1\W{0,3}([GSDBEC])\W{1,4}2\W{0,3}([GSDBEC])\W{1,4}3\W{0,3}([GSDBEC])(?!\w)"),
+            re.compile(r"(?<!\w)([GSDBEC])\W{0,3}1\W{1,4}([GSDBEC])\W{0,3}2\W{1,4}([GSDBEC])\W{0,3}3(?![\w.])"),
+            re.compile(r"(?i:\b(?:pin\w*|terminals?|leads?)(?:\s+(?:order|assignment|configuration|connections?|out))?)[\s:=]*"
+                       r"([GSDBEC])\s*[-\u2013,/ ]\s*([GSDBEC])\s*[-\u2013,/ ]\s*([GSDBEC])(?!\w)"))
+_TURNED = re.compile(r"\brevers\w*\s+(?:pin|lead|terminal)\w*|\b(?:pins?|leads?|terminals?|gate|source|drain|base|emitter|collector)\b[^.;]{0,40}"
+                     r"\b(?:swapped|exchanged|interchanged|reversed)\b", re.I)
+
+
+def tied_otherwise(texts, order):
+    """Does any page tie a pin number to another terminal than `order` ('GSD': gate is pin 1) does -> its words, or None.
+    Letters by a drawing are taken only where the sheet's own words do not say another thing, about this part or any."""
+    for text in texts:
+        text = " ".join(str(text or "").split())
+        m = _TURNED.search(text)
+        if m:
+            return m[0]
+        for rx, last in _TIED:
+            for m in rx.finditer(text):
+                num, name = (m[2], m[1]) if last else (m[1], m[2])
+                if order[int(num) - 1] != name[0].upper():
+                    return m[0]
+        for rx in _IN_TURN:
+            for m in rx.finditer(text):
+                if sorted(m.groups()) == sorted(order) and "".join(m.groups()) != order:
+                    return m[0]
+    return None
+
+
 def letters_order(data, names):
     """The order of a plain transistor's three terminals on pins 1, 2, 3 ('GSD', 'BEC') that a SOT-23 class outline drawn
     with letters and no numbers gives, read from the PDF's text layer with no model -> (order, page, how) or None.
@@ -1097,7 +1149,7 @@ def letters_order(data, names):
         return None
     for order, page, box in found:
         if not any(v == "bottom" for v, *_ in views[page]) and "top" in under(page, box) and \
-                not re.search(r"(?i)\bbottom\s*(?:side\s*)?view\b", str(texts.get(page) or "")) and not scanned(data, [page], list(names)):
+                not from_behind(texts.get(page)) and not scanned(data, [page], list(names)):
             return order, page, "the outline's letters under 'Top View'"
     return None
 
@@ -1137,6 +1189,10 @@ def row_letters(data, names):
                     continue
                 found.append((p[0] + q[0] + r[0], page))
     from .pin_sources import scanned
+    from .pin_text import page_texts
+    texts = page_texts(data)
+    if any(from_behind(texts.get(p)) for _, p in found):
+        return None                                    # E C B seen from the back reads B C E
     if {o for o, _ in found} != {want} or scanned(data, sorted({p for _, p in found}), list(names)):
         return None
     return want, found[0][1], "the letters along the leads of its TO-220 picture"

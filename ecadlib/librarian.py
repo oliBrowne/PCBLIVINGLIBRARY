@@ -5287,13 +5287,13 @@ class Run:
         then between 1 and 4: ABS25) and its pad numbers only in drawings -> the reason its symbol is right, or None. Two
         things must be the read's, each from elsewhere than the read: the role of every pad (pin_sources._crystal, the PDF's
         text), and the number at every place of the land: KiCad's own land, which the part is built on, has the maker's pads
-        with the same numbers, turned if need be, never mirrored (lands_agree on the land the read gives). A view from
+        with the same numbers, turned if need be, never mirrored (lands_agree on the read's own pad table: a land read as sizes only has our numbers). A view from
         below, or two pads exchanged, in one read or in every one, is another land."""
         from . import pin_sources as PS
         fp, spec = st.get("footprint") or {}, res.get("spec") or {}
         pins = [(str(q.get("num")), str(q.get("name") or "")) for q in (res.get("symbol") or {}).get("pins") or ()]
         if len(pins) != 4 or not str(fp.get("source") or "").startswith("kicad:Crystal:") or not fp.get("kicad_mod") or \
-                not (spec.get("land") or spec.get("pad_table")) or not job.get("data") or \
+                not spec.get("pad_table") or not job.get("data") or \
                 any(unsure_read(r) for r in res.get("needs_review") or ()):
             return None
         try:
@@ -5611,6 +5611,8 @@ class Run:
             return None
         why = PT.package_doubt(texts, got[1], (land,), 3, part=mpn) or \
             PD.said_otherwise([texts[k] for k in sorted(texts)], mpn, dict(zip("123", got[0])))
+        told = None if why else PD.tied_otherwise([texts[k] for k in sorted(texts)], got[0])
+        why = why or told and f"the sheet's text says '{told}'"
         if why:
             doubts.append(f"its outline drawing gives {', '.join(got[0])}, but {why}")
             return None

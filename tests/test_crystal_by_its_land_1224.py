@@ -39,6 +39,13 @@ def test_a_mirrored_or_exchanged_numbering_is_held_though_every_read_has_it(tmp_
 
 
 @lite
+def test_a_land_read_as_sizes_only_has_no_numbers_of_the_sheets(tmp_path):
+    sizes = {"name": "X", "package_type": "gullwing", "pin_count": 4, "pitch": 5.5, "lead_span": {"min": 3.8, "nom": 3.8, "max": 3.8},
+             "land": {"pad_length": 1.3, "pad_width": 1.9, "pad_center": 1.6}}
+    assert reason(tmp_path, spec=sizes) is None
+
+
+@lite
 def test_a_symbol_the_sentence_does_not_bear_out_is_held(tmp_path):
     for names in (("XTAL", "XTAL", "NC", "NC"), ("XTAL", "NC", "XTAL", "NC"), ("NC", "XTAL", "XTAL", "NC"),
                   ("XTAL", "GND", "GND", "XTAL"), ("OUT", "GND", "NC", "VCC")):

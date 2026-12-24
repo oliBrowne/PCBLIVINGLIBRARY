@@ -70,6 +70,29 @@ def test_the_sheet_must_be_this_package_and_part_alone():
     assert drawn(drawing() + said) is None
 
 
+SAYS = ("Pin 1: Source, Pin 2: Gate, Pin 3: Drain", "1. SOURCE 2. GATE 3. DRAIN", "1=S 2=G 3=D", "Pinning 1 S 2 G 3 D", "PIN 1 S",
+        "S 1  G 2  D 3", "1 Source", "Pin 1 is the source", "Source (pin 1)", "Gate = pin 2", "Terminals: S, G, D (1, 2, 3)",
+        "Pin order S-G-D", "Reverse pinning", "gate and source are swapped in this package")
+
+
+def test_the_sheets_words_win_over_its_picture():
+    """Review of #525: words on any page that tie a pin number to another terminal, about this part by name or not."""
+    for text in SAYS:
+        doubts = []
+        assert drawn(drawing() + [(text, 60, 200)], doubts=doubts) is None and doubts, text
+        assert drawn(drawing(), more=([("x", 60, 60)], [(text, 60, 200)])) is None, text
+    for text in ("1. Gate 2. Source 3. Drain", "Pin 1 = G", "Pin order G-S-D", "gate-source voltage 3 V", "Note 1: Drain-source voltage"):
+        assert drawn(drawing() + [(text, 60, 200)]), text
+
+
+def test_any_word_for_the_other_side_on_the_page_gives_nothing():
+    for view in ("Bottom-View", "BOTTOMVIEW", "View from below", "Seen from behind", "Back View", "Bottom Side", "Pin side view", "Mirror view",
+                 "Unteransicht"):
+        for at in (264, 360):                                                # beside a photo's or its own 'Top View'
+            assert drawn(drawing() + [(view, 186, at)]) is None, view
+    assert drawn(drawing() + [("Side View", 420, 278), ("End View", 480, 278)])
+
+
 def test_a_sheets_own_number_is_no_other_part():
     nums = lambda s: [n for _, _, n in PT._part_numbers(s)]
     assert nums("Document number: DS31735 Rev. 14") == [] and nums("DS31735 Rev. 14") == ["DS31735"]

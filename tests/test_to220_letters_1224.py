@@ -40,3 +40,9 @@ def test_a_legend_or_hidden_letters_are_no_row_of_leads():
     assert order(row("G", "D", "S", dx=22, dy=0) + legend) is None and order(row("G", "D", "S", dx=22, dy=0)) == "GDS"
     data = pdf([("XYZ30N06", 60, 750)] + row())
     assert PD.row_letters(data, "GSD")[0] == "GDS" and PD.row_letters(data.replace(b"BT /F1 8 Tf 1 0 0", b"BT 3 Tr 1 0 0"), "GSD") is None
+
+
+def test_words_or_a_view_from_behind_win_over_the_letters():
+    for text in ("1. SOURCE 2. DRAIN 3. GATE", "1=S 2=D 3=G", "PIN 1 S", "Rear View", "Viewed from the back", "Pinout Bottom"):
+        assert order(row() + [(text, 60, 200)]) is None, text
+    assert order(row() + [("1. GATE 2. DRAIN 3. SOURCE", 60, 200), ("Front View", 60, 180)])
