@@ -287,6 +287,9 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
+- A pinout drawing captioned with the part's own package confirms KiCad's symbol though the page also draws another
+  package's outline, captioned as such (MAX485: DIP/SO beside uMAX), or prints the names in a block diagram (IR2104).
+  An outline no caption names still objects.
 - A pin table with a column per package whose columns give the same numbers (TI's LM1117: TO-252, WSON, SOT-223, TO-263)
   is read in the column headed for the part's own package; it was held as 'headed for another package'. A tab that column
   numbers as one more lead (SOT-223: VOUT 2, 4) has to be on the pin the land has its tab on.

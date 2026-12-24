@@ -30,3 +30,59 @@ def test_a_package_column_does_not_agree_when_its_tab_is_not_the_lands():
     assert not named(v) and PS._another_package(v, REG, LAND, table()[3])        # columns agree, and are another package's
     for wrong in ([("1", "VO"), ("2", "GND"), ("3", "VI")], [("1", "GND"), ("2", "VI"), ("3", "VO")]):
         assert PT.check(table(), wrong, package=LAND)["status"] != "agreed"
+
+
+# ---------------------------------------------------------------- drawings, as words at their places
+def word(text, x, y, h=6.0):
+    half = 2.0 * len(text)
+    return (text, x, y, x - half, x + half, h, tuple((x - half + 4 * i, y - h / 2, x - half + 4 * i + 4, y + h / 2) for i in range(len(text))))
+
+
+def dual(names, x=100.0, y=300.0, pitch=20.0, caption="", numbered=True):
+    """An 8-pin outline seen from the top, its caption under it."""
+    out = []
+    for i, nm in enumerate(names):
+        left, row = i < 4, i if i < 4 else 7 - i
+        px, py = (x if left else x + 60), y - pitch * row
+        out += [word(str(i + 1), px, py)] if numbered else []
+        out.append(word(nm, px + (-20 if left else 20), py))
+    if caption:
+        out.append(word(caption, x + 30, y - 3 * pitch - 18))
+    return out
+
+
+SO = "RO RE DE DI GND A B VCC".split()
+UMAX = "B VCC RO RE DE DI GND A".split()
+OURS = ("Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", "8-SOIC")
+
+
+def placed(words, names=SO, title="DIP/SO", packages=OURS):
+    mapping = {str(i + 1): nm for i, nm in enumerate(names)}
+    return PD.placed_names(b"", [1], mapping, words_of=lambda d, p: words, dual=True, pins=list(mapping.items()),
+                           packages=packages, title=title)
+
+
+def test_an_outline_captioned_with_another_package_does_not_object():
+    page = dual(SO, caption="DIP/SO") + dual(UMAX, y=200.0, caption="\u00b5MAX")
+    assert placed(page) is None
+    assert placed(page, title="") and placed(page, title="\u00b5MAX")           # the reader has to say so too
+    assert placed(page, names=UMAX)                                             # the other package's own order
+    assert placed(page, names=UMAX, title="SOIC-8")
+    assert placed(dual(SO, caption="DIP/SO") + dual(UMAX, y=200.0))             # an outline nobody names objects
+    assert placed(dual(SO, caption="DIP/SO") + dual(UMAX, y=200.0, caption="SO"))
+    assert placed(dual(SO) + dual(UMAX, y=200.0, caption="\u00b5MAX"))          # ours has no caption
+    swapped = list(SO)
+    swapped[5], swapped[6] = swapped[6], swapped[5]
+    assert placed(page, names=swapped)
+
+
+def test_names_by_no_number_do_not_void_a_drawing_captioned_with_this_package():
+    names = "VCC IN SD COM LO VS HO VB".split()
+    block = [word(nm, 500.0, 700.0 - 30 * i) for i, nm in enumerate(names)]     # a block diagram's labels
+    page = dual(names, caption="SOIC") + block
+    assert placed(page, names, title="8 Lead SOIC") is None
+    assert "no pin number" in placed(dual(names) + block, names, title="8 Lead SOIC")
+    assert "no pin number" in placed(page, names, title="")
+    far = dual(names, x=300.0, caption="SOIC", numbered=False)                  # this package's outline, not numbered
+    assert placed(dual(names, caption="PDIP") + far + block, names, title="SOIC")
+    assert placed(page + dual(names[::-1], x=300.0, y=600.0, caption="SOIC", numbered=False), names, title="SOIC")

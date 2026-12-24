@@ -1823,6 +1823,43 @@ def caption_codes(group, nums, words):
     return first[1] if all(c & first[1] for c in said) else set()
 
 
+UMAX = re.compile(r"[\u00b5\u03bcuU]MAX(?=-?\d{0,2}(?![A-Za-z\d]))")       # Maxim's name for its MSOP
+
+
+def package_captions(boxes, words):
+    """The package line each outline of a page is captioned with ('8 Lead SOIC', 'DIP/SO'), None for one with none:
+    [text], one for each of `boxes` (left, bottom, right, top of its pin numbers), and the package lines that caption no
+    outline. A line that is a package's name and no more; the page's captions stand all above or all below their
+    outlines (_side_of), each under (over) the one outline it is nearest to; no side told: no captions."""
+    lines = [(UMAX.sub("MSOP", ln[0]), *ln[1:]) for ln in _lines(words)]
+    def columns(ln):                                  # a table's column heading: a number or a dash is next under it
+        under = [w for w in words if ln[1] - 3 <= w[1] <= ln[2] + 3 and 0 < ln[3] - w[2] <= 30.0]
+        near = max(under, key=lambda w: w[2], default=None)
+        return near is not None and (near[0].isdecimal() or not re.search(r"\w", near[0]))
+    lines = [ln for ln in lines if _packages_in(ln[0]) and _name_line(ln[0]) and not columns(ln)]
+    up = _side_of(lines, boxes)
+    out, rest = [None] * len(boxes), []
+    for ln in lines:
+        mid = (ln[1] + ln[2]) / 2
+        gap = lambda b: ln[3] - b[3] if up > 0 else b[1] - ln[3]            # noqa: B023 -- used in this pass only
+        at = [k for k, b in enumerate(boxes) if up and b[0] - 3 <= mid <= b[2] + 3 and 0 < gap(b) <= 60.0]
+        k = min(at, key=lambda k: gap(boxes[k])) if at else None
+        if k is None:
+            rest.append(ln[0])
+        elif out[k] is None or gap(boxes[k]) < out[k][0]:
+            rest += [out[k][1]] if out[k] else []
+            out[k] = (gap(boxes[k]), ln[0])
+        else:
+            rest.append(ln[0])
+    return [x and x[1] for x in out], rest
+
+
+def ours_by_name(text, packages, n):
+    """A caption names this part's own package: one of its class, and no other lead count than n."""
+    said, mine = _packages_in(text), set().union(*(_packages_in(p) for p in packages or ()))
+    return any(a is not None and a == b and m in (None, n) for a, m in said for b, _ in mine)
+
+
 def _across(pitch):
     """How far a number may stand off its line: a narrow '1' and a wide '10' centred or set flush differ by a few
     points, never by a pin pitch."""
@@ -2378,7 +2415,7 @@ def _join_pairs(words, pairs):
 
 
 def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False, trace=None, pins=None,
-                 bars_of=None, packages=(), found=None, pad=None):
+                 bars_of=None, packages=(), found=None, pad=None, title=""):
     """None when the PDF's own text layer places the drawing's names by their pin numbers, else why not. The page's
     pin numbers are grouped into whole drawings (whole_drawings(): each of 1..n once); each copy of a name belongs to
     the number nearest to it, of EVERY number on the page (a name beside pin 14 of a bigger outline is not a name of
@@ -2408,7 +2445,12 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     own caption names that package (caption_codes()), a drawing of another or an untold package only objects.
     words_of given with no bars_of: a test's page, with no bars. found: a list that takes (page, box, every
     outline's box on that page) of each drawing that confirms, to ask whose it is (another_name).
-    pad: (number, net) of a numbered pad in the middle, left out of the mapping (judge): its label is no lead's."""
+    pad: (number, net) of a numbered pad in the middle, left out of the mapping (judge): its label is no lead's.
+    title: the package the drawing read is titled for by the reader. Where that is this part's, and the page's own
+    caption gives one whole drawing that places every name this part's package too (package_captions), then (a) an outline
+    captioned with another package does not object (the uMAX part's own order beside the SO's), and (b) names that also
+    stand by no number (a block diagram, a table of names) do not void the page, unless a caption of this part's
+    package stands by no numbered outline: that may be the outline the text layer does not number."""
     from .eval.score import norm_name, WORDS
     n = len(mapping)
     label = {num: " ".join(re.split(r"[\[(]", str(s))[0].upper().split()) or str(s) for num, s in mapping.items()}   # (its remark aside)
@@ -2592,7 +2634,16 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                             prose = _running_text(raw, set().union(*spelt.values()))
                         if w[-1] not in prose or capital:
                             against[k].setdefault(num, set()).add(nums[i][0])
+        box = lambda g: (min(nums[i][1] for i in g), min(nums[i][2] for i in g),            # noqa: E731, B023
+                         max(nums[i][1] for i in g), max(nums[i][2] for i in g))
+        caps, loose_caps = package_captions([box(g) for g in every], raw) if title and ours_by_name(title, packages, n) else ([], [])
+        own = {k for k, c in enumerate(caps) if c and k < len(whole) and ours_by_name(c, packages, n)
+               and len(seen[k]) == len(named) and all(v == same[num] for num, v in seen[k].items())
+               and not (against[k] or wrong[k] or unsure[k])}
+        foreign = {k for k, c in enumerate(caps) if own and c and another_package(c, packages)}
         for k, got in enumerate(seen):
+            if k in foreign:
+                continue
             off = [f"{mapping[num]} by {'/'.join(sorted(v, key=int))}" for num, v in got.items() if v != same[num]]
             off += [f"{mapping[num]} by {'/'.join(sorted(v, key=int))}" for num, v in against[k].items()
                     if got.get(num, same[num]) == same[num]]
@@ -2614,7 +2665,8 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 doubt = doubt or (f"page {page}: the number {n + 1} stands beside a drawing's numbers 1 to {n} (a bigger "
                                   "package's drawing, or this one with a stray number: the text layer does not say)")
             elif len(got) == len(named):
-                if 2 * len(lone) >= len(named):
+                if 2 * len(lone) >= len(named) and not (k in own and not any(
+                        ours_by_name(c, packages, n) for c in loose_caps)):
                     # review 2026-12-09 (HIGH 2): the part's own outline may be the one with no numbers in the text
                     stray = stray or (f"page {page}: {len(lone)} of {len(named)} names also stand where no pin number is "
                                       "printed (a drawing the text layer does not number)")
@@ -2850,7 +2902,7 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
             if not miss:
                 place = lambda **kw: placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0,
                                                   quad=quad_row(packages), pins=pins, packages=packages, found=found, pad=centre, **kw)
-                miss = (place() if captioned is None else "asked of the captioned drawing") if placed is None else placed(mapping)
+                miss = (place(title=rd["title"]) if captioned is None else "asked of the captioned drawing") if placed is None else placed(mapping)
                 if miss and placed is None and not centre:     # sisters' drawings on the page: in the one captioned as
                     captioned = captioned or _captioned(data, page_list, part, packages, rd)      # this part's alone
                     if captioned:
