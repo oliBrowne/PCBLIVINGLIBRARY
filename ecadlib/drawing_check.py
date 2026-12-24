@@ -1050,6 +1050,46 @@ def _one_part(pads, lands, outlines):
     return got["status"] == "agrees" or got["status"] == "unproven" and got["why"] == ["the leads' width"]
 
 
+PITCH_SAME = 0.015    # mm: 0.635 may be printed 0.64 or 0.65; 0.95 is not 1.0
+
+
+def _makers_sizes(pads, drawing):
+    """The pads with the sizes of the maker's land where those differ (pad_size, exposed_size), or None when anything else differs."""
+    dims, tol = drawing.get("dims") or [], drawing.get("tol", TOL)
+    differ, _ = min((_one(pads, dims, turned, tol) for turned in (False, True)), key=lambda got: (len(got[0]), len(got[1])))
+    pads = [dict(p, s=list(p["s"])) for p in pads]
+    for kind, v, axes in differ:
+        mine = [(abs(p["s"][a] - v), a, p["s"][a]) for p in pads for a in axes if p["ep"] == (kind == "exposed_size")]
+        if kind not in ("pad_size", "exposed_size") or not mine:
+            return None
+        _, a, was = min(mine)
+        for p in pads:
+            if p["ep"] == (kind == "exposed_size") and abs(p["s"][a] - was) <= SAME:
+                p["s"][a] = v
+    return pads
+
+
+def shown(pads, drawings):
+    """Do the maker's drawings show where every one of these pads is, with nothing left open and none against it? Asked of a footprint
+    nothing else settles (kicad_land_check.owes_proof). Every land said to be this part's has to have the pads at these very
+    places (their sizes may differ), and every outline the leads on them; a drawing that does not say whose it is counts for nothing."""
+    lands, outlines = ([d for d in drawings.get(k) or () if d.get("for_part") == "yes"] for k in ("lands", "outlines"))
+    if not lands and not outlines or any(d.get("generic") for d in (*lands, *outlines)):
+        return False
+    # a lead may stand a little off its pad's middle and fit: the pitch itself has to be the printed one
+    steps = [f[0] for a in (0, 1) for f in _Forms(pads, a).forms("pitch")]
+    for d in map(in_mm, (*lands, *outlines)):
+        for x in d.get("dims") or ():
+            if x.get("kind") in ("pitch", "lead_pitch") and not any(abs(f - (_near(x, 0)[0] or 0)) <= PITCH_SAME for f in steps):
+                return False
+    for d in map(in_mm, lands):
+        same = _makers_sizes(pads, d)
+        if same is None or check(same, d)["status"] != "agrees":
+            return False
+    said = [check_leads(pads, in_mm(d))["status"] for d in _whole(_from_lands(outlines, lands))]
+    return set(said) == {"agrees"} if not lands else "differs" not in said or _one_part(pads, drawings.get("lands") or [], drawings.get("outlines") or [])
+
+
 def verdict(pads, drawings, named=False, bare=0, ends=False, sided=False):
     """What the maker's drawings (drawing_read.read) say of these pads -> {"status", "why", "page", "land", "leads"}:
 

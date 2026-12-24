@@ -53,16 +53,6 @@ def owes_proof(st):
     return f"footprint: {owed['land']}: the part search's case leaves {owed['why']} open, and no drawing of the maker's was read that shows it"
 
 
-_SIZE_ONLY = re.compile(r"(?:pad_size|exposed_size) [\d.]+ mm in the drawing, [\d.]+ mm in the pads")
-
-
-def same_places(verdict):
-    """Do all pads stand where the maker's printed land has them, with only their sizes a little off (judge: NOTED)? That
-    shows the land's pitch and rows, which is what owes_proof asks for."""
-    v = verdict or {}
-    return v.get("land") == "differs" and bool(v.get("why")) and all(_SIZE_ONLY.fullmatch(str(w)) for w in v["why"])
-
-
 def from_read(st):
     """Were this part's pads built from the numbers of a datasheet read (and is nothing else holding it)?"""
     return str((st.get("footprint") or {}).get("source") or "").startswith("datasheet:") and bool(st.get("symbol")) \

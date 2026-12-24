@@ -876,26 +876,42 @@ NO_NET = {"NOT", "INTERNALLY", "ELECTRICALLY", "CONNECTED", "THE", "A", "AN", "A
 
 def pad_row(texts, number):
     """The net the pin table's own row gives the numbered exposed pad ('EPAD  41  P  GND': Espressif's modules) -> its name, or
-    None. Every line of the document that starts with the pad's name and that number and goes on has to be such a row and give one name."""
+    None. Every line of the document that starts with the pad's name and that number and goes on has to be such a row and give one
+    name, a ground's or a supply's (any other word there may be prose)."""
     nets = set()
     for text in (texts or {}).values():
         for line in str(text or "").splitlines():
             if re.match(rf"\s*(?:e-?pad|ep|exposed pad|thermal pad)\s*\(?(?:pin\s*)?{number}\b\W*\w", line, re.I):
-                m = re.fullmatch(rf"\s*(?:e-?pad|ep|exposed pad|thermal pad)\s+{number}\s+(?:[PG]\s+)?([A-Z][A-Z0-9_]*)\s*", line, re.I)
+                m = re.fullmatch(rf"\s*(?i:e-?pad|ep|exposed pad|thermal pad)\s+{number}\s+(?:[PG]\s+)?([A-Z]*GND|V(?:SS|EE)[A-Z]?)\s*", line)
                 nets.add(m[1].upper() if m else "")
-    return next(iter(nets)) if len(nets) == 1 and "" not in nets and not nets & NO_NET else None
+    return next(iter(nets)) if len(nets) == 1 and "" not in nets else None
 
 
-def row_function(texts, number, name, label):
+# "IO19 13 I/O/T RTC_GPIO19, GPIO19, USB_D-": a label, its number, what kind of pin it is, and single names between commas. Never prose
+_FUNCTIONS = r"([A-Z][A-Z0-9_]*)\s+(\d{1,3})\s+(?:[IOTPA]{1,3}(?:/[IOTPA]{1,3})*\s+)?([A-Z][A-Z0-9_]*[+-]?(?:\s*,\s*[A-Z][A-Z0-9_]*[+-]?)+)"
+
+_RAIL = re.compile(r"V(?:CC|DD|SS|EE|IN|OUT|BAT|REF|S\b|\d)|[A-Z]*GND|NC\b|DNC\b")          # never a second name of a signal's pin
+
+
+def row_function(texts, number, name, label, others=()):
     """Is the symbol's name one of the functions the pin table's own row lists for the pin the drawing labels otherwise? The row
     starts with the label and that very number and lists the name whole between commas: 'IO19 13 I/O/T RTC_GPIO19, GPIO19, USB_D-'
-    (KiCad's ESP32-S3-WROOM-1 calls that pin USB_D-). Every row of that label must give it that number."""
-    if not re.fullmatch(r"[A-Z][A-Z0-9_]*", str(label or "")) or not str(name or "").strip():
+    (KiCad's ESP32-S3-WROOM-1 calls that pin USB_D-). Every row of that label must give it that number and be such a list. A name
+    that is another pin's (others: the drawing's labels; a row of its own; listed for a second pin) is no other name of this one
+    (INA226: 'A0 2 Digital input ... Connect to GND, SCL, SDA, or VS')."""
+    label, name = str(label or ""), str(name or "").strip()
+    if not re.fullmatch(r"[A-Z][A-Z0-9_]*", label) or not name or name in others or _RAIL.match(name):
         return False
-    rows = [m for t in (texts or {}).values() for line in str(t or "").splitlines()
-            if (m := re.fullmatch(rf"\s*{re.escape(label)}\s+(\d{{1,3}})\s+(?:[IOTPA]{{1,3}}(?:/[IOTPA]{{1,3}})*\s+)?(\S.*)", line))]
-    return bool(rows) and all(m[1] == str(number) for m in rows) and \
-        any(str(name).strip() == f.strip() for m in rows for f in m[2].split(","))
+    lines = [line.strip() for t in (texts or {}).values() for line in str(t or "").splitlines()]
+    mine = [m for line in lines if (m := re.fullmatch(_FUNCTIONS, line)) and m[1] == label]
+    said = [line for line in lines if re.match(rf"{re.escape(label)}\s+\d{{1,3}}\b", line)]
+    whole = re.compile(rf"(?<![\w+-]){re.escape(name)}(?![\w+-])")
+    # a row of its own for that name, or a second pin that lists it: whose name it is stays open
+    if any(re.match(rf"{re.escape(name)}\s+\d{{1,3}}\b", line) or whole.search(line) and re.match(r"[A-Z][A-Z0-9_]*\s+\d{1,3}\s", line)
+           and line.split()[0] != label for line in lines):
+        return False
+    return bool(mine) and len(mine) == len(said) and all(m[2] == str(number) for m in mine) and \
+        any(name in re.split(r"\s*,\s*", m[3]) for m in mine)
 
 
 def pad_stated(texts, page_list, number, names=()):
@@ -3236,7 +3252,7 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
         if texts is None:
             from .pin_text import page_texts
             texts = page_texts(data)
-        same = {n for n, name, label in diff if row_function(texts, n, name, label)}
+        same = {n for n, name, label in diff if row_function(texts, n, name, label, set(mapping.values()))}
         diff = [d for d in diff if d[0] not in same]
         pins = [(n, mapping[n] if n in same else s) for n, s in pins]        # (below: the name the page prints beside the pin)
     if diff:

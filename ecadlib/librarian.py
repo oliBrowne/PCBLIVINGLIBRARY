@@ -4225,7 +4225,7 @@ class Run:
                 st["verify"].append(owes)
             return
         job = self.read_job_pdf(st, item, ln, row, mpn, job or {}) if read else None
-        mark = None
+        mark, shown = None, False
         try:
             text = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
             mark = None if read else KL.land_print(text, mpn)
@@ -4236,6 +4236,7 @@ class Run:
                 v = SY.settled(v, job.get("data"), mpn, pads) if read else v       # (by the text of the read's own PDF)
                 looked, v = v, DC.verdict(pads, v, named=not read, bare=DC.pegs(text), **({"ends": True} if read and st.get("pads_ends") else {}),
                                                 **({"sided": True} if read and st.get("pads_sided") else {}))
+                shown = DC.shown(pads, looked)
                 if v.get("pegs") and DC.pegs_drawn(text, looked):
                     v["pegs_drawn"] = True
                 if owed:
@@ -4251,7 +4252,7 @@ class Run:
         what, said = KL.judge_read(v, bool(st.get("pads_listed")), seen) if read else KL.judge(v, land, fp["source"])
         if mark and before and before["land"] == mark and what == KL.NOTED:     # a no before, and nothing now that settles it
             what, said, v = KL.HELD, before["why"], dict(v, status="differs")
-        if owes and what == KL.NOTED and not KL.same_places(v):
+        if owes and what != KL.HELD and not shown:
             what, said = KL.HELD, f"{owes}; {'; '.join(str(w) for w in v.get('why') or ())[:200] or 'no drawing'}"
         st["land_check"] = {"result": what, "status": v.get("status"), "why": said, **({"land": mark} if mark and what == KL.HELD else {})}
         if mark and v.get("status") not in ("waiting", "failed"):
