@@ -1209,8 +1209,9 @@ a minor release may change command-line options and file formats.
   land", because it was compared with itself. A hole inside the maker's printed tolerance is no longer called another size (JST
   PH: KiCad's 0.75 mm for 0.7 to 0.8 mm).
 - In 35 of KiCad's symbols some ground and supply pins got lost on the way to Altium (TPD4E02B04DQA, TPS3430WDRC, CH334U, OPA858xDSG,
-  the memory MT41K256M16TW). KiCad draws such pins on one spot, shows one and hides the others; every version up to 0.4.1 wrote the
-  hidden ones without a net, so their pads stay open and nothing says so. They are joined to the shown pin now, as in KiCad.
+  the memory MT41K256M16TW), with 0.3.0 and 0.3.1 in 23 more (the bare ESP32-S3 chip, CH340K, TPS782xxDDC). KiCad draws such pins
+  on one spot, shows one and hides the others; every version up to 0.4.1 wrote the hidden ones without a net, so their pads stay
+  open and nothing says so. They are joined to the shown pin now, as in KiCad.
   **An update does not repair a part you already have, it holds it and names the pins.** Build it again with
   `ecadlib librarian BOM --refresh PART`, then approve the change with `ecadlib part approve`. On a board that already uses such a
   part, check that the pins named have their net.
