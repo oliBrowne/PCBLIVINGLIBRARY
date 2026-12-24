@@ -8115,11 +8115,13 @@ class Reader:
         of its own on the product page). What could not be got is said in prov["outline_missing"]."""
         from . import ds_route as DR, outline_docs as OD
         page = prov.get("page_url")
-        if not page or not OD.drawing_missing(texts, part, package):
-            return None
+        pointed = OD.land_pointers(texts)             # "Recommended land size ... are given in page 18, 19."
+        no_drawing = OD.drawing_missing(texts, part, package)
+        if not page or not (no_drawing or pointed or OD.land_unprinted(texts)):
+            return None                               # (a sheet with no land of its own looks at the page too)
         got = self.store.page_html(page)              # (html, where it was served from): its links point from there
         links = OD.page_drawings(got[0], got[1], part, have=(prov.get("url"), prov.get("final_url")),
-                                 hosts=(page,)) if got else []
+                                 hosts=(page,), land_only=not no_drawing) if got else []
         own, tried = DR.page_scores(texts, part, package)[1], []
         for link in links:
             try:
@@ -8135,6 +8137,9 @@ class Reader:
                 why = a_notice(pages) or (            # by its file's name, as names_it says)
                     None if OD.names_it(pages, part, (), own, meta.get("url") or link) else
                     f"names neither {part} nor its package")
+            if not why and not no_drawing and any((t or "").strip() for t in pages) and \
+                    not any(DR.prints_land(t) for t in pages):
+                why = "it prints no land"             # the sheet has its drawing: only a document with the land is added
             if why:
                 tried.append(f"{link}: {why}")
                 continue
@@ -8148,10 +8153,17 @@ class Reader:
                                 outline=list(prov.get("outline") or []) + [
                                     {"code": name, "from": meta.get("url") or link,
                                      "first_page": (pdf_pages(data) or 0) + 1}])
-        if not tried:
+        if not tried and not pointed:
             return None
+        if not tried:                                 # the sheet sends the reader elsewhere and no document was found
+            said = ("the product page lists no document of this part's series for it" if got else
+                    "the product page could not be read")
+            return data, dict(prov, outline_missing=list(prov.get("outline_missing") or []) + [
+                f"no package drawing: the datasheet sends you elsewhere for the land (page {pointed[0][0]}: "
+                f"\"{pointed[0][1][:140]}\") and {said}"])
+        what = "has none of this package" if no_drawing else "prints no land"
         return data, dict(prov, outline_missing=list(prov.get("outline_missing") or []) + [
-            f"no package drawing: the datasheet has none of this package and the product page's drawing was not "
+            f"no package drawing: the datasheet {what} and the product page's drawing was not "
             f"used ({'; '.join(tried)})"])
 
     def _outline_docs(self, data, texts, part, package, prov):

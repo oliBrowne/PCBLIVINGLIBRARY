@@ -7,6 +7,9 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Added
+- A series land drawing a maker's product page lists (Samtec's footprint, named by a masked number such as FTSH-1XX-XX-XXX-DV-XXX) is now followed when every fixed character of the mask is the part's own; a sheet that sends you elsewhere for the land says so in the review. Held unless the match is certain.
+
 ## [0.4.2] - 2026-12-24
 
 ### In short
