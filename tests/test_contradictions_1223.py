@@ -831,7 +831,8 @@ def test_a_passives_job_and_another_parts_description_in_other_languages():
     for source, texts in (
             (c, ("condo sortie régulateur 3.3V", "filtro de entrada del LDO", "фильтр питания микроконтроллера", "конденсатор на выходе стабилизатора", "MCU去耦", "LDO输出", "稳压器输出电容", "Entkopplung LDO Eingang", "motor driver VCP",
                  "AC coupling USB3 transceiver", "RF amplifier matching")),
-            (r, ("затвор MOSFET", "подтяжка датчика", "运放反馈", "MOSFET栅极电阻", "Gatewiderstand MOSFET", "résistance de tirage du bus CAN", "feedback buck", "boot select MCU", "RS-485 termination")),
+            (r, ("затвор MOSFET", "подтяжка датчика", "运放反馈", "MOSFET栅极电阻", "Gatewiderstand MOSFET", "résistance de tirage du bus CAN", "feedback buck", "boot select MCU", "RS-485 termination",
+                 "safety timer: fast charge ~9 h (4000 mAh)")),
             (coil, ("self de lissage régulateur", "дроссель преобразователя")), (led, ("relay on", "GPS fix", "电源指示灯", "motor fault"))):
         for text in texts:
             assert not of(source, text), (source, text, of(source, text))

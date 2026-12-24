@@ -3,8 +3,8 @@ capacitor's number, 'RES 10K 1% 0603' beside a connector's.
 
 A list names other parts beside a passive all the time, for it says what the passive is there for: 'LDO output cap', 'MOSFET gate pull-down', 'crystal
 load'. So a word for another part is no reason to hold a line. On 5,964 lines of resistors, capacitors, coils and beads of 1,250 real lists 83 different
-descriptions name another part, and all right ones but one also say what the passive is (its name, dielectric or value) or what it does or where it sits,
-the last word behind the other part's name. A text that says neither is the other part's. A chip has facts to compare with (part_kinds.other_kind)."""
+descriptions name another part, and all right ones also say what the passive is (its name, dielectric or value) or what it does or where it sits, the last
+word behind the other part's name. A text that says neither is the other part's. A chip has facts to compare with (part_kinds.other_kind)."""
 import re
 
 from . import part_kinds as PK, stdparts as SP

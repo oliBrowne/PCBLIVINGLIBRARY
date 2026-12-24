@@ -65,7 +65,7 @@ KINDS = [(kind, _word(said), re.compile(rf"(?i)(?:{libraries})\b")) for kind, sa
     ("microphone", "microphones?(?! (?:pre-?)?amp)|mic mems|mems mic",
       "Sensor Audio|Audio|Amplifier Audio"),
     ("photodiode", r"photo-?(?:diodes?|transistors?|resistors?|cells?)(?! (?:\w+ )?(?:amp\w*|tia|receiver|front))|ldr", "Sensor (?:Optical|Proximity)|Isolator|Interface Optical|Device"),
-    ("timer", r"(?:precision )?timers?(?! (?:capture|input|output|channel))|555", _INSIDE + "|Timer|Battery Management|Power Supervisor"),
+    ("timer", r"(?:precision )?(?<!safety )timers?(?! (?:capture|input|output|channel))|555", _INSIDE + "|Timer|Battery Management|Power Supervisor"),
     ("real-time clock", "rtc|real[ -]?time clock", _INSIDE + "|Timer RTC"), ("PLL", "pll|vco|clock multiplier|jitter attenuator", _INSIDE + "|Timer|RF|Audio|Analog|Interface"),
     ("oscillator", r"oscillators?|osc xo|tcxo|clock generators?", _INSIDE + "|Oscillator|Timer|Audio|RF"),
     ("motor driver", r"motor[ -](?:drivers?|drvr)|h-?bridge", "Driver"),
