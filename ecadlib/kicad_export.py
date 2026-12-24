@@ -733,8 +733,11 @@ def load_symbol(item, plan_dir, http, libs, name, notes, rules=None, warnings=No
                             f"the source's change through change control (ecadlib upstream check-kicad --update, or a "
                             f"librarian re-run) to release it")
         return None
+    renamed = item["symbol"].get("pin_names")          # (named as the maker names them, not as the source does:
+    if renamed:                                        # librarian.write_pin_names): only the .SchLib has these names
+        why.append("its pins have the maker's names")
     try:
-        if src.startswith("kicad:"):
+        if src.startswith("kicad:") and not renamed:
             chain, _ = K.load_symbol(src[6:], http, keep_quotes=True)
             got = released(house_rules(flatten(chain, name), item), f"KiCad {src[6:]} (reused" + (", flattened from " + " -> ".join(str(s[1]) for s in chain[1:]) if len(chain) > 1 else "") + ")")
             if got:

@@ -297,12 +297,21 @@ def text_pages(texts, data, part=None, budget=MAX_PAGES, packages=()):
 
 
 def pages(data, part=None, budget=MAX_PAGES, packages=(), look=None):
+    """The pages to look for the pinout drawing on (_likely_pages), without those headed for another die of the family
+    (other_die_pages) when the page headed for this part is among them."""
+    look = look or Pages(data, part, packages)
+    got = _likely_pages(data, part, budget, packages, look)
+    off = other_die_pages(look, part) if len(got) > 1 else set()
+    left = [p for p in got if p not in off]
+    return left if left != got and any(family_heading(look.texts[p - 1].strip().split("\n")[0]) for p in left) else got
+
+
+def _likely_pages(data, part, budget, packages, look):
     """The pages to look for the pinout drawing on -> [1-based]. The pages text_pages picks, unless none of them shows
     a pinout drawing as well as another page does (Pages.level): then every page that does, for a family's datasheet
     draws each variant's and which is this part's is for the read to say. When they do not all fit, text_pages' pick
     stands; when places are left, other pages headed as a pinout and then the pick fill them. The symbol under check
     has no say in it (look: this PDF's Pages, when the caller has them)."""
-    look = look or Pages(data, part, packages)
     pick, score = text_pages(look.texts, data, part, budget, packages)
     if not look.texts:
         return pick
@@ -363,6 +372,50 @@ def _announced(text, part, once):
 
 
 SHOWN = re.compile(r"(?i)\b(?:pin-?outs?|pin (?:configuration|assignment|connection)s?)\b.*\b(?:shown|figure|below|above)\b")
+
+
+def own_text_pages(look, data, part, packages):
+    """text_pages' pick without the pages headed for another die of the family, as pages() leaves them out."""
+    off = other_die_pages(look, part)
+    return [p for p in text_pages(look.texts, data, part, packages=packages)[0] if p not in off]
+
+
+_WILDCARD = re.compile(r"((?:[A-Z]{2,4} )?[A-Z]{0,4}\d+[A-Z]{0,3})(x{1,3})([A-Z])((?:/[A-Z])*)")
+
+
+def family_heading(line):
+    """The devices of a section headed by nothing but a family's names with their wildcards ('5.5 SAM D21ExxA/B/D and SAM
+    DA1ExxA/B') -> [pattern for a whole device name], x any letter or digit and 'A/B/D' one of the three; [] for any
+    other line."""
+    out = []
+    for name in re.split(r"\s*(?:,|&|\band\b)\s*", re.sub(r"^\d{1,2}(?:\.\d{1,2})*\.?\s+", "", " ".join(str(line or "").split()))):
+        m = _WILDCARD.fullmatch(name)
+        if not m:
+            return []
+        ends = m.group(3) + m.group(4).replace("/", "")
+        out.append(re.compile("[A-Z]{0,3}" + m.group(1).replace(" ", "") + "[A-Z0-9]" * len(m.group(2)) + "[" + ends + "]"))
+    return out
+
+
+def other_die_pages(look, part):
+    """The pages of a family's sheet that draw the pinout of another die than this part's: each opens with a section
+    heading of wildcard names (family_heading), and this part's name, up to the hyphen before its package code, is
+    none of them ('SAM D21ExxL' for an ATSAMD21E18A-AU, in the same package). Only when exactly one page's heading does
+    name this part and that page draws an outline of its package; else nothing is known, and no page is left out."""
+    name = re.match(r"([A-Z0-9]+)-", str(part or "").upper())
+    heads = {}
+    for p, t in enumerate(look.texts, 1):
+        lines = [x for x in t.splitlines() if x.strip()]
+        fits = [family_heading(x) for x in lines]
+        if lines and fits[0] and sum(map(bool, fits)) == 1:          # (two such headings on a page: whose is whose is not told)
+            heads[p] = bool(name) and any(rx.fullmatch(name.group(1)) for rx in fits[0])
+        elif any(fits) and look.level(p) >= 2:
+            return set()
+    mine = [p for p, own in heads.items() if own]
+    if len(mine) != 1:
+        return set()
+    nums = [w[:3] for w in look.words(mine[0]) if w[0].isdecimal() and int(w[0]) >= 1]
+    return {p for p, own in heads.items() if not own} if any(two_row(nums, n) or four_row(nums, n) for n in look.counts) else set()
 
 
 def not_alone(look, page_list):
@@ -645,6 +698,44 @@ def another_name(look, part, packages, page_list, drawn=(), labels=()):
 
 SAID_DIFFERENT = re.compile(r"(?i)\b(?:pins?|pin-?outs?|pin (?:configuration|assignment)s?)\b[^.;]{0,80}\b(?:differs?|differ from|different|swap(?:ped|s)?|"
                             r"interchanged|exchanged|reversed)\b|\bnot pin[- ](?:to[- ]pin[- ])?compatible|\bswaps? pins?\b")
+_PINNING = r"(?:pin[\s-]?outs?|pinning|pin[\s-]+(?:configuration|assignment|order|arrangement|numbering)s?)"
+_TURNED = re.compile(r"(?i)\b(?:revers\w*|mirrored|mirror[\s-]image)[\s-]+(?:(?!current|voltage|bias|polarity|battery|recovery|leakage|conduct|block)\w+[\s-]+){0,2}?"
+                     rf"(?:pins?|{_PINNING}|leads?|bend|lead[\s-]?form\w*)\b|"
+                     rf"\b(?:alternat\w*|inver(?:se|ted)|opposite|different|other|special|non-?standard)[\s-]+{_PINNING}\b|"
+                     rf"\b(?:pins?|leads?|{_PINNING})\b(?:(?!\b(?:current|voltage|bias|polarity|battery|recovery|leakage)\b)[^.;\n]){{0,40}}\b(?:reversed|mirrored|exchanged|swapped)\b")
+
+
+_REELS = {"TR", "TRL", "RL", "RL7", "R7", "REEL", "REEL7"}           # a reel's code: 'TR' is no R
+
+
+def turned_suffix(texts, part):
+    """The piece of the part's own number after its device's name that the PDF names beside the words for another pinout ('-R =
+    reversed pinout', 'XY4131-103E/SN-R (mirrored pins)'), or None. Every piece the number may be cut into is asked for, also an end of
+    one ('SR' of ESR): whichever drawing the page has, it is then not surely this one's. A single letter counts where it is
+    written as a suffix ('-R', 'R =', 'suffix R', or right beside those words); a piece of a longer number ('SN' of SN-R) does not."""
+    whole = re.sub(r"\s+", "", str(part or "")).upper()
+    device = re.match(r"\d{0,2}[A-Z]+\d+", whole)
+    if not device or device.end() == len(whole):
+        return None
+    pieces = [x for x in re.split(r"[^A-Z0-9.]+", whole[device.end():]) if x]
+    own = {x[k:] for x in pieces for k in range(1 if x in _REELS else len(x)) if re.search("[A-Z]", x[k:])}
+    glued = re.match(r"[A-Z0-9]*", whole[device.end():]).group()
+    long = {device.group() + glued[:k] for k in range(1, len(glued) + 1)}
+    alt = lambda xs: "|".join(map(re.escape, sorted(xs, key=len, reverse=True))) or "(?!)"
+    names = re.compile(rf"(?<![A-Za-z0-9])(?:({alt(long)})(?![A-Za-z0-9])|({alt(own | {whole})})(?![A-Za-z0-9]|[-/][A-Z0-9]))")
+    for text in texts.values() if isinstance(texts, dict) else texts or ():
+        text = re.sub(r"\s*([-/])\s*", r"\1", re.sub("[\u2010-\u2015\u2212\ufffe\x02]", "-", str(text or "")))
+        for m in _TURNED.finditer(text):
+            low = max(0, m.start() - 120)
+            for t in names.finditer(text, low, m.end() + 120):
+                a, b = t.span()
+                if len(t.group()) > 1 or text[a - 1:a] in ("-", "/") or re.match(r"\W{0,2}(?:\s*[=:]|\s+(?:suffix|version|option)\b)", text[b:b + 12], re.I) or \
+                        re.search(r"(?:suffix|version|option|code|letter)(?:es|s)?\W{1,3}$", text[max(0, a - 12):a], re.I) or \
+                        re.fullmatch(r"\W{1,6}", text[b:m.start()] if b <= m.start() else text[m.end():a]):
+                    return t.group()
+    return None
+
+
 PIN_IS = re.compile(r"\b[Pp]ins? (\d{1,3}(?:(?:, ?(?:and )?| and | & )\d{1,3})*) (?:is|are) ((?:the )?[A-Z/][A-Z0-9_+/#-]*"
                     r"(?:(?:, ?(?:and )?| and | & )[A-Z/][A-Z0-9_+/#-]*)*)(?![A-Za-z0-9])")
 _LEVEL_WORDS = {"HIGH", "LOW", "ON", "OFF", "TTL", "CMOS", "A", "AN", "I", "ESD", "NOT", "IN", "AT"}
@@ -654,6 +745,9 @@ def said_otherwise(texts, part, mapping):
     """Why the PDF's own words say this part's pins are not the drawing's, else None: a sentence that names this part
     last before it and gives a pin another name ('In the XY1234 pin 3 is SYNC'), or says its pins differ."""
     from .eval.score import norm_name
+    turned = turned_suffix(texts, part)
+    if turned:
+        return f"the PDF names {turned} beside the words for a reversed or another pinout"
     for p, text in enumerate(texts, 1):
         if not re.search(r"(?i)\bpin", text):
             continue
@@ -1012,11 +1106,12 @@ def same_pin(kind, num, a, b, names=((), ())):
     # names_agree() reads both as one name, so the mark is compared on its own, as crosscheck.compare_pins does
     # (review 2026-11-23, 1.9)
     from .eval.score import active_low
+    from .house_style import part_low
     if kind in ("other", "dual") and (len(_alternates(a)) > 1 or len(_alternates(b)) > 1):
         # a multi-function pin: its functions, each with its own mark. The whole-name check below cannot stand in:
         # it reads no mark in a name with a '/' inside ('~{RESET}/PB5' and 'RESET/PB5' would agree)
         return _one_of(a, b, names)
-    if active_low(a, names[0]) != active_low(b, names[1]):
+    if active_low(a, names[0]) != active_low(b, names[1]) or part_low(a) != part_low(b):
         return False
     return names_agree(a, b) or kind in ("other", "dual") and _same_class(a, b, names)
 
@@ -2640,6 +2735,15 @@ def own_notes(notes, title, packages, count=None):
     return " ".join(out)
 
 
+def _captioned(data, page_list, part, packages, rd):
+    """The one drawing of the pages captioned as this part's among its sisters' (drawing_caption.own_page), or None."""
+    from . import drawing_caption as DC
+    try:
+        return DC.own_page(data, page_list, part, packages, len(rd["terminals"]), [t["label"] for t in rd["terminals"]])
+    except Exception:                                  # (a page that cannot be read so chooses none)
+        return None
+
+
 def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=None, logic=None, part=None):
     """The verdict on the first read's symbol pins [(num, name)] from a second read's reading. -> dict with status
     agreed | disagreed | unchecked and why; an agreement says where the drawings that agree stand ("placed": placed_names' found)."""
@@ -2648,8 +2752,13 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
                 + "; ".join(rd["instructions"][:2])[:200]}
     if not rd["found"] or not rd["terminals"]:
         return {"status": "unchecked", "why": "the second read found no pinout drawing of this part"}
+    captioned = None                                   # the page's one drawing captioned as this part's (drawing_caption)
     if DOUBT.search(own_notes(rd["notes"], rd["title"], packages, len(rd["terminals"]))):
-        return {"status": "unchecked", "why": f"the second read doubts its reading: {rd['notes'][:200]}"}
+        from . import drawing_caption as DC
+        if kind in ("other", "dual") and data is not None and placed is None and DC.only_choice(rd["notes"]):
+            captioned = _captioned(data, page_list, part, packages, rd)
+        if not captioned:
+            return {"status": "unchecked", "why": f"the second read doubts its reading: {rd['notes'][:200]}"}
     pins = [(str(n), str(s or "")) for n, s in pins]
     mapping, how = numbers(rd, packages)
     if mapping is None:
@@ -2739,9 +2848,22 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
             miss = text_names(texts, page_list, spelt, None if placed else data) if data is not None else \
                 "no PDF to check the names in"
             if not miss:
-                miss = placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0,
-                                    quad=quad_row(packages), pins=pins, packages=packages, found=found, pad=centre) if placed is None \
-                    else placed(mapping)
+                place = lambda **kw: placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0,
+                                                  quad=quad_row(packages), pins=pins, packages=packages, found=found, pad=centre, **kw)
+                miss = (place() if captioned is None else "asked of the captioned drawing") if placed is None else placed(mapping)
+                if miss and placed is None and not centre:     # sisters' drawings on the page: in the one captioned as
+                    captioned = captioned or _captioned(data, page_list, part, packages, rd)      # this part's alone
+                    if captioned:
+                        from . import pdf_overline as PO
+                        del found[:]
+                        miss = place(words_of=lambda d, p: captioned.words if p == captioned.page else page_words(d, p),
+                                     bars_of=PO.page_bars)
+                        if not miss and not any(q[0] == captioned.page for q in found):
+                            miss = "the names were not placed in the drawing captioned as this part's"
+                        if not miss:
+                            from . import pin_sources as PS
+                            low = PS.low_unmarked(data, pins, texts.values() if isinstance(texts, dict) else ())
+                            miss = low and f"the PDF calls {', '.join(low[:4])} active low, and the symbol does not mark it"
         except Exception as e:                         # a page check that breaks confirms nothing
             miss = f"the page's own text could not be checked ({type(e).__name__}: {str(e)[:120]})"
         if miss:
@@ -2793,7 +2915,7 @@ def confirm(reader, job, res, kind, packages):
         try:
             why = another_name(look, job.get("part"), packages, page_list, found, (v.get("drawing") or {}).values()) or \
                 said_otherwise(look.texts, job.get("part"), v.get("drawing") or {})
-            if not why and page_list != text_pages(look.texts, data, job.get("part"), packages=packages)[0]:
+            if not why and page_list != own_text_pages(look, data, job.get("part"), packages):
                 why = not_alone(look, page_list)
         except Exception as e:                        # a check that breaks confirms nothing
             why = f"the PDF could not be searched for another pinout ({type(e).__name__}: {str(e)[:120]})"

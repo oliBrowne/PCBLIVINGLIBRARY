@@ -681,7 +681,7 @@ def _assistant_picks(it, state, items, halves, rewritten, gated, approve, base, 
 def _plan_half(it, k):
     """One half of a build record as the plan item has it (None: it has no file)."""
     h, src = it.get(k) or {}, (it.get("source") or {}).get(k)
-    return dict({x: h[x] for x in ("file", "kicad_mod", "kicad_types", "mount_pads", "model", "pin_map") if h.get(x)},
+    return dict({x: h[x] for x in ("file", "kicad_mod", "kicad_types", "pin_names", "mount_pads", "model", "pin_map") if h.get(x)},
                 source=src or "plan", notes=[], by=it["name"], **({"name": h.get("ref")} if k == "footprint" else {}),
                 **({"renamed_from": h["bom_ref"]} if h.get("bom_ref") else {})) if h.get("file") else None
 

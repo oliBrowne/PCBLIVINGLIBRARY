@@ -769,7 +769,7 @@ NOTES = set("""librarian.lcsc_mismatch librarian.lcsc_unread librarian.value_unc
     datasheet.archived datasheet.some_pages parity.model3d
     symbol.unknown_pin_type symbol.ball_placeholders datasheet.bridge_land datasheet.rule_sized_pads datasheet.standard_land
     datasheet.fuse_symbol datasheet.fuse_pads_numbered datasheet.dip_rescue datasheet.maker_land_kept_standard datasheet.joined_land datasheet.tab_joined datasheet.tab_cut_lead
-    datasheet.tab_cut_pin datasheet.dip_holes datasheet.active_low_bar proof.doubt proof.skipped proof.finding
+    datasheet.tab_cut_pin datasheet.dip_holes datasheet.active_low_bar datasheet.cut_pads datasheet.nc_to_ground proof.doubt proof.skipped proof.finding
     librarian.own_land_not_compared librarian.own_land_no_land librarian.own_direction_unchecked librarian.pins_other_maker bom.default_not_written""".split())
 
 # holds with no row, and why. A new hold belongs in a row, not here

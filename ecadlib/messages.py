@@ -388,6 +388,10 @@ CODES = {
                               [r"^(?:verify: )?footprint: the datasheet prints no hole or pad size for its "
                                r"(?P<case>\S+) case, so KiCad's (?P<package>\S+) land was used \((?P<drill>[\d.]+) mm "
                                r"holes, (?P<pad>[\d.]+) mm pads\)"]),
+    "datasheet.cut_pads": ("The maker's land cuts a circle of {radius} mm radius out of both pads, and the pads were built that way.",
+                           "Nothing to do; compare the pads with the land drawing when you can.",
+                           [r"^(?:verify: )?footprint: the maker's land \(page \d+\) cuts a circle of R (?P<radius>[\d.]+) mm about its "
+                            r"centre out of both pads"]),
     "datasheet.rule_sized_pads": ("The datasheet prints the holes but no pad size, so the pads were sized by KiCad's "
                                   "connector rule (the hole plus 0.5 mm of copper around it).",
                                   "If the maker recommends other pads, change them with ecadlib fp-edit.",
@@ -815,6 +819,10 @@ CODES = {
                                  "(the read had copied the letters without the bar).",
                                  "Check those pins are active low in the datasheet's pin table.",
                                  [r"pin names the datasheet prints with a bar over them, marked active low: (?P<pins>.+)"]),
+    "datasheet.nc_to_ground": ("The datasheet calls pins {pins} not connected and orders them wired to ground, so the symbol "
+                               "names them after both.",
+                               "Wire those pins to ground on the schematic.",
+                               [r"no-connect pins the datasheet orders connected to ground, named so: (?P<pins>.+)"]),
     # a read that came back but built nothing: it failed its own checks, or left a size the datasheet does not print
     # (ESP32-S3-MINI-1's pad count, R-78E's pads with no size: MCP test 2026-12-15); trying again later changes nothing
     "datasheet.read_held": ("The datasheet read built nothing: {why}.",

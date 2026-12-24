@@ -140,7 +140,8 @@ def _page_counts(page, counts):
                 at = m.start()                            # (MSP430's RST/NMI/SBWTDIO: the bar spans RST)
                 for k, seg in enumerate(w.split("/")):
                     if len(re.sub(r"[^A-Za-z0-9]", "", seg)) >= 2 and not seg.isdigit():
-                        hit = bool(bars) and _under_bar(tp, bars, at, at + len(seg))
+                        hit = (all(font_bar(i) for i in range(at, at + len(seg)))      # DS3231: INT/SQW, INT in the bar font
+                               or bool(bars) and _under_bar(tp, bars, at, at + len(seg)))
                         c = counts.setdefault(f"{w}{SEG}{k}", [0, 0])
                         c[0 if hit else 1] += 1
                     at += len(seg) + 1
@@ -338,6 +339,9 @@ def mark(pins, counts, rows=None):
     out, done = [], []
     for p in pins:
         name = str(p.get("name") or "").strip()
+        if "~{" in name and "/" not in name:          # its bar is given, over part of the name: no second one round it
+            out.append(p)
+            continue
         if not re.search(r"[^\W\d_]", name):          # a pin named by its number: a line over the digits is the drawing's
             out.append(p)
             continue
@@ -352,8 +356,10 @@ def mark(pins, counts, rows=None):
             # one function of a multi-function name, barred wherever the name is printed (once is enough: a
             # ball table prints each name once; a bar over exactly one function of it is no figure's stray line)
             segs = name.split("/")
-            hit = [k for k, sg in enumerate(segs) if (counts.get(f"{name}{SEG}{k}") or [0, 1])[0] >= 1
-                   and (counts.get(f"{name}{SEG}{k}") or [0, 1])[1] == 0 and sg.strip().upper() not in twins]
+            # (one plain print among many barred ones, in a figure, takes nothing back: DS3231's INT/SQW, 22 to 1)
+            seen = [counts.get(f"{name}{SEG}{k}") or [0, 1] for k in range(len(segs))]
+            hit = [k for k, sg in enumerate(segs) if (seen[k][0] >= 1 and seen[k][1] == 0 or seen[k][1] and seen[k][0] >= 4 * seen[k][1])
+                   and sg.strip().upper() not in twins]
             if hit and len(hit) < len(segs):
                 p = dict(p, name="/".join("~{" + sg + "}" if k in hit else sg for k, sg in enumerate(segs)))
                 done.append(name)
