@@ -686,7 +686,8 @@ def _leads(pads, dims, turned, makers=False):
                 bad.append(f"the pad ends {end - middle:.2f} mm past the lead")
             if foot and middle - sum(foot) / 2 - start > HEEL_MAX:
                 bad.append(f"the pad starts {middle - sum(foot) / 2 - start:.2f} mm inside the lead's foot")
-            if width and p["s"][1 - ax] - sum(width) / 2 > SIDE_MAX:
+            # (two pads the maker prints up to twice as wide as the terminals beside them: SRP7030, 3.5 mm for 2.1)
+            if width and p["s"][1 - ax] - sum(width) / 2 > SIDE_MAX and not (makers and len(leads) == 2 and p["s"][1 - ax] <= sum(width)):
                 bad.append(f"the pad is {p['s'][1 - ax]:.2f} mm wide for a lead of {sum(width) / 2:.2f} mm")
             # (under a body, a pad as wide as the middling terminal is right however wide the tolerance: 0.30 for a balun's 0.30 +/- 0.15)
             if width and width[1] > p["s"][1 - ax] + 2 * SIDE and not (flush and sum(width) / 2 <= p["s"][1 - ax] + SIDE):
@@ -1036,9 +1037,9 @@ def numbers(pads, drawings, ends=False):
 def _one_part(pads, lands, outlines):
     """The pads are exactly the land drawn for this part; the outline drawn for it breaks a limit made for lands that are not the
     maker's own. Are the two of one part all the same? Only with one land and one outline said to be this part's, on one page,
-    nothing beside them that does not say whose it is, and leads that stand on these pads by every measure but two: how
-    far a pad runs past its lead (TOE_OWN), and a leadless body at the upper end of its tolerance (the nominal one must
-    fit). One row of terminals is looked at here only. Another pitch, width, count or thermal pad is another package's."""
+    nothing beside them that does not say whose it is, and leads that stand on these pads by every measure but three: how
+    far a pad runs past its lead (TOE_OWN), a leadless body at the upper end of its tolerance (the nominal one must
+    fit), and how much wider than its terminal each of two pads is (up to twice as wide). One row of terminals is looked at here only. Another pitch, width, count or thermal pad is another package's."""
     yes = [[d for d in ds if d.get("for_part") == "yes"] for ds in (lands, outlines)]
     if [len(y) for y in yes] != [1, 1] or any(d.get("for_part") != "no" for d in (*lands, *outlines) if d not in yes[0] + yes[1]):
         return False

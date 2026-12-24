@@ -43,3 +43,37 @@ def test_a_cans_name_that_is_not_its_drawing_is_still_said():
     assert body_said(can(base=10.3, long_=10.3))                       # the 10 mm can's
     assert body_said(can(height=10.2)) and body_said(can(height=None))
     assert body_said(can("L_8x6.2mm")) and body_said(can("CP_Elec_6.2x8mm"))
+
+
+# ------------------------------------------------------------------ a pad the maker prints wider than its lead (SRP7030)
+COIL = {"status": "read", "why": "", "lands": [
+    {"page": 1, "title": "Recommended Layout", "for_part": "yes", "pads_drawn": 2, "generic": False, "unit": "mm", "pad_shape": "plain",
+     "dims": [dim("outer", H, 8.7), dim("inner", H, 3.7), dim("pad_size", V, 3.5)]}], "outlines": [
+    {"page": 1, "title": "Product Dimensions", "for_part": "yes", "pads_drawn": 2, "generic": False, "unit": "mm", "view": "bottom",
+     "dims": [dim("lead_span", H, 7.8, None, 7.8), dim("lead_width", V, 2.1, 1.6, 2.6), dim("lead_length", H, 1.6, 1.1, 2.1)]}]}
+COIL_PADS = land_of(3.7, 2.5, 3.5)
+
+
+def coil(change=None, pads=COIL_PADS):
+    d = copy.deepcopy(COIL)
+    if change:
+        change(d)
+    return DC.verdict(pads, d)
+
+
+def test_a_wide_pad_the_maker_prints_beside_its_lead_is_the_makers():
+    v = coil()
+    assert v["status"] == "maker" and v.get("own"), v
+
+
+def test_a_wide_pad_is_no_proof_otherwise():
+    assert coil(pads=land_of(3.7, 2.5, 3.2))["status"] != "maker"               # not the printed width
+    assert coil(pads=land_of(3.5, 2.6, 3.5))["status"] != "maker"               # another size's gap
+    narrow = lambda d: d["outlines"][0]["dims"].__setitem__(1, dim("lead_width", V, 1.5, 1.4, 1.6))
+    assert not coil(narrow).get("own")                                          # more than twice the lead: another part's?
+    sister = lambda d: d["lands"].append(dict(copy.deepcopy(d["lands"][0]), title="Recommended Layout B"))
+    assert not coil(sister).get("own")
+    assert not coil(lambda d: d["lands"][0].update(for_part="unclear")).get("own")
+    assert not coil(lambda d: d["outlines"][0].update(page=2)).get("own")            # the two are on different pages
+    long_ = lambda d: d["outlines"][0]["dims"].__setitem__(0, dim("lead_span", H, 5.0, None, 5.0))
+    assert not coil(long_).get("own")                                           # a shorter sister's terminals
