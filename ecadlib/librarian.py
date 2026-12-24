@@ -5968,6 +5968,10 @@ class Run:
             if other and other[0] != orders[0]:                    # words and picture of one sheet that differ settle nothing
                 doubts.append(f"it prints {', '.join(orders[0])}, but {other[2]} on page {other[1]} give {', '.join(other[0])}")
                 orders = []
+            why = self.words_deny(data, mpn, orders[0]) if len(orders) == 1 else None
+            if why:
+                doubts.append(f"it prints {', '.join(orders[0])}, but {why}")
+                orders = []
         except Exception:
             return None
         if drawn:
@@ -5981,6 +5985,12 @@ class Run:
         st["tried"].append(f"standard: {mpn} ({what}): pins 1, 2, 3 are {', '.join(orders[0])} in {link}, and in no "
                            "other order")
         return orders[0]
+
+    @staticmethod
+    def words_deny(data, mpn, order):
+        """Why the sheet's words do not let this order of its pins 1, 2, 3 ... stand (pin_drawing.denied), or None."""
+        from . import pin_drawing as PD, pin_text as PT
+        return PD.denied(PT.page_texts(data), mpn, {str(k): name for k, name in enumerate(order, 1)})
 
     @staticmethod
     def letters_of(data, what, land):
@@ -6031,8 +6041,8 @@ class Run:
             got = {o: PT.check(texts, list(zip(map(str, range(1, 9)), o)), figs, pin_count=8, part=mpn,
                                package=(land,) if land else ()) for o in [want] + others}
             ok = [o for o in got if got[o]["status"] == "agreed"]
-            doubt = PT.package_doubt(texts, got[want].get("page"), (land,) if land else (), 8, got[want].get("where"),
-                                     got[want].get("above"), part=mpn) if ok == [want] else None
+            doubt = (PT.package_doubt(texts, got[want].get("page"), (land,) if land else (), 8, got[want].get("where"),
+                                      got[want].get("above"), part=mpn) or self.words_deny(data, mpn, want)) if ok == [want] else None
         except Exception:
             return None
         if ok != [want] or doubt:
@@ -6058,6 +6068,9 @@ class Run:
         land, doubts = str((st.get("footprint") or {}).get("source") or "").split(":")[-1], []
         try:
             orders = PT.diode_orders_pdf(data, package=(land,) if land else (), doubts=doubts, part=mpn)
+            why = self.words_deny(data, mpn, orders[0]) if len(orders) == 1 else None
+            if why:
+                orders, doubts = [], [why]
         except Exception:
             return None
         if len(orders) != 1:
