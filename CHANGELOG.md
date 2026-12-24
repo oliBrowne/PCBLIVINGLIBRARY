@@ -1097,6 +1097,9 @@ a minor release may change command-line options and file formats.
   the sheet calls externally driven (CMT-1603-SMT-TR), needs no pin names to be confirmed: which pad is 1 changes nothing.
   The kind comes from the part search's whole description, never from the read; any name, polarity, lamp, joined pad or
   third pad, in the read or in the sheet's text, holds the part as before.
+- A tact switch whose datasheet read says its joined contacts as two whole pairs ("pins 1 and 2 are common, pins 3 and 4
+  are common"; "1-2 are one terminal, 3-4 the other") is compared with KiCad's own land for its series like one that says
+  "connected": every pad's place and size, and the pads KiCad's numbers join, must be the read's (TL3342).
 
 ## [0.4.2] - 2026-12-21
 

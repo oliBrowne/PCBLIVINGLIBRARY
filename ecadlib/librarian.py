@@ -7777,6 +7777,13 @@ NOTED_JOIN = re.compile(r"(?<![\w.])(\d{1,2})\s*(?:-|\u2013|/|&|and)\s*(\d{1,2})
                         r"(?:connected|joined)(?:\s+(?:together|internally))?(?!\s*(?:when|while|if|on\b|by|through|via|to\b))", re.I)
 
 
+# ... and the same said of a pair as a whole: "pins 1 and 2 are common, pins 3 and 4 are common" (TL3342), "1-2 are one terminal,
+# 3-4 the other" (PTS645)
+NOTED_PAIRS = (re.compile(r"(?i)\bpins (\d) and (\d) are common, pins (\d) and (\d) are common(?=\s*(?:[.;]|$))"),
+               re.compile(r"(?i)(?<![\w.])(\d)\s*(?:-|\u2013|and)\s*(\d) are one (?:terminal|contact),? (?:and )?(\d)\s*(?:-|\u2013|and)\s*(\d) "
+                          r"(?:are )?the other(?=\s*(?:[.;]|$))"))
+
+
 def noted_joins(res):
     """A switch read's joined contacts where only its notes say them ("Schematic: pins 1-2 are connected together,
     pins 3-4 connected together": PTS645) -> [[pad, ...]] or []. Taken only when the notes name exactly two separate
@@ -7788,6 +7795,7 @@ def noted_joins(res):
         return []
     text = " ; ".join(str(x) for x in (res.get("sidecar") or {}).get("notes") or ())
     got = {frozenset(m.groups()) for m in NOTED_JOIN.finditer(text)}
+    got |= {frozenset(m.groups()[k:k + 2]) for rx in NOTED_PAIRS for m in rx.finditer(text) for k in (0, 2)}
     if len(got) != 2 or any(len(g) != 2 for g in got) or set().union(*got) != {n for n, _ in pins}:
         return []
     return sorted(sorted(g, key=int) for g in got)
