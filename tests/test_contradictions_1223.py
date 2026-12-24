@@ -823,6 +823,42 @@ def test_a_description_of_another_part_beside_a_passive_or_a_plug():
     assert not of("kicad:Regulator_Linear:AMS1117-3.3", "op amp") and not of("", "op amp") and not of(c, "")
 
 
+def test_a_passives_job_and_another_parts_description_in_other_languages():
+    """'sortie régulateur' and 'LDO输出' say what a capacitor is there for, 'Régulateur de tension 3.3V' and 'CAN收发器' are other parts. The job stands in
+    front of the part's name in French or Russian, and Chinese writes both without a space: 22 of 190 right texts were held for that."""
+    from ecadlib.other_part import of_another as of
+    r, c, coil, led, plug = "kicad:Device:R_US", "kicad:Device:C", "kicad:Device:L", "kicad:Device:LED", "standard:Conn_01x04"
+    for source, texts in (
+            (c, ("condo sortie régulateur 3.3V", "filtro de entrada del LDO", "фильтр питания микроконтроллера", "конденсатор на выходе стабилизатора", "MCU去耦", "LDO输出", "稳压器输出电容", "Entkopplung LDO Eingang", "motor driver VCP",
+                 "AC coupling USB3 transceiver", "RF amplifier matching")),
+            (r, ("затвор MOSFET", "подтяжка датчика", "运放反馈", "MOSFET栅极电阻", "Gatewiderstand MOSFET", "résistance de tirage du bus CAN", "feedback buck", "boot select MCU", "RS-485 termination")),
+            (coil, ("self de lissage régulateur", "дроссель преобразователя")), (led, ("relay on", "GPS fix", "电源指示灯", "motor fault"))):
+        for text in texts:
+            assert not of(source, text), (source, text, of(source, text))
+    others = ("Régulateur de tension 3.3V", "Стабилизатор напряжения 3.3 В, 500 мА", "LDO稳压器 3.3V 输出电压3.3V", "N沟道MOS管", "CAN收发器", "Transistor NPN usage général", "Diode de redressement", "双运放", "Festspannungsregler 3,3V",
+              "3A Sinking/Sourcing DDR Termination Regulator", "N-channel MOSFET 60 V, turns the GPS off", "Voltage feedback op amp", "Snubber diode 600V")
+    for source in (r, c, coil):
+        for text in (*others, "decoupling capacitor 100nF" if source == r else "pull-up resistor 10k"):
+            assert of(source, text), (source, text)
+    assert all(of(plug, text) for text in ("CAN收发器", "Transistor NPN usage général", "Diode de redressement", "双运放", "LDO稳压器 3.3V"))
+
+
+def test_right_descriptions_of_chips_in_other_languages():
+    """Of 285 right descriptions of 35 common chips in seven languages six held the line: 'питание микроконтроллера' on a regulator, '降压 5V转3.3V' on an LDO."""
+    from ecadlib import part_kinds as PK
+    diode = "Diode ; 100V 0.15A standard switching diode, SOD-123 ; diode ; 1N4148W"
+    for facts, right, wrong in (
+            ("Regulator Linear ; 1A Low Dropout regulator, positive, 3.3V fixed output, SOT-223 ; linear regulator ldo fixed positive ; AMS1117-3.3",
+             ("Spannungsregler 3,3V", "Versorgung Mikrocontroller", "Spannungsversorgung MCU", "питание микроконтроллера", "降压 5V转3.3V", "降压芯片", "LDO稳压器", "MCU供电"), ("降压转换器", "Abwärtswandler", "микроконтроллер", "运放")),
+            (diode, ("защитный диод", "Schutzdiode", "Klemmdiode ADC", "钳位二极管", "续流二极管", "Freilaufdiode Relais"), ("TVS管", "супрессор", "ADC", "N沟道MOS管")),
+            ("74xx ; 8-bit serial in/out Shift Register 3-State Outputs ; HCMOS SR 3State ; 74HC595", ("驱动数码管", "驱动LED", "移位寄存器", "Schieberegister 8-Bit"), ("Stromsensor", "CAN收发器")),
+            ("Interface CAN LIN ; CAN Bus Transceivers, 3.3V, 1Mbps, SOIC-8 ; can transeiver ti low-power ; SN65HVD230", ("CAN收发器", "драйвер CAN", "CAN-Bus Treiber"), ("RTC时钟芯片", "Motortreiber"))):
+        for text in right:
+            assert not PK.other_kind(text, facts) and not PK.apart(text, facts), (text, PK.plain(text), PK.other_kind(text, facts), PK.apart(text, facts))
+        for text in wrong:
+            assert PK.other_kind(text, facts) or PK.apart(text, facts), (text, PK.plain(text))
+
+
 @lite
 def test_a_description_of_another_part_holds_a_resistor(tmp_path):
     row = 'R1,1,,R_0603_1608Metric,Yageo,RC0603FR-0710KL,"{}",,'

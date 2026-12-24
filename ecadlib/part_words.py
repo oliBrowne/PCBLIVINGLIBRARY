@@ -38,8 +38,8 @@ _WORDS = (
                        r"(?:преобразовател\w*|сдвиг\w*) уровн\w+|согласовател\w* уровн\w+|电平转换(?:器|芯片)?"),
     ("buffer ", r"puffer|b[uú]fer|буфер\w*|缓冲器"),
     # power
-    ("step-down converter ", r"abw[aä]rts(?:wandler|regler)|tiefsetzsteller|(?:convertisseurs? )?abaisseurs?(?: de tension)?|понижающ\w+(?: преобразовател\w*| стабилизатор\w*)?|降压(?:芯片|转换器|型|稳压器)?"),
-    ("step-up converter ", r"aufw[aä]rts(?:wandler|regler)|hochsetzsteller|(?:convertisseurs? )?[eé]l[eé]vateurs?(?: de tension)?|повышающ\w+(?: преобразовател\w*| стабилизатор\w*)?|升压(?:芯片|转换器|型)?"),
+    ("step-down converter ", r"abw[aä]rts(?:wandler|regler)|tiefsetzsteller|(?:convertisseurs? )?abaisseurs?(?: de tension)?|понижающ\w+(?: преобразовател\w*| стабилизатор\w*)?|降压型?(?:转换器|稳压器)"), ("step-down ", r"降压(?:芯片|型)?"),      # (an LDO too)
+    ("step-up converter ", r"aufw[aä]rts(?:wandler|regler)|hochsetzsteller|(?:convertisseurs? )?[eé]l[eé]vateurs?(?: de tension)?|повышающ\w+(?: преобразовател\w*| стабилизатор\w*)?|升压型?(?:转换器|稳压器)"), ("step-up ", r"升压(?:芯片|型)?"),
     ("DC-DC converter ", r"schaltregler|spannungswandler|convertisseurs? dc[-/ ]?dc|convertidor(?:es)? dc[-/ ]?dc|dc[-/ ]?dc[- ]?wandler|преобразовател\w* (?:напряжения|dc[-/ ]?dc)|dc[-/ ]?dc преобразовател\w*|开关稳压器"),
     ("charge pump ", r"ladungspumpen?|pompes? de charge|bombas? de carga|pompa di carica|зарядов\w+ насос\w*|电荷泵"),
     ("voltage reference ", r"(?:spannungs)?referenzspannung\w*|spannungsreferenz\w*|r[eé]f[eé]rences? de tension|referencias? de (?:tensi[oó]n|voltaje)|riferimento di tensione|"
@@ -76,10 +76,10 @@ _WORDS = (
     ("photodiode ", r"[fp]h?otodioden?|фотодиод\w*|光电二极管"),
     ("Zener diode ", r"z-?dioden?|zener-?dioden?|diodes? zener|diodos? zener|стабилитрон\w*|稳压二极管|稳压管|齐纳(?:二极管)?"),
     ("Schottky diode ", r"schottky-?dioden?|diodes? schottky|диод\w* шоттки|шоттки|肖特基(?:二极管)?"),
-    ("TVS diode ", r"suppressor-?dioden?|супрессор\w*|защитн\w+ диод\w*|瞬态(?:电压)?抑制(?:二极管|器)?|TVS管|ESD-?dioden?|静电保护"),
+    ("TVS diode ", r"suppressor-?dioden?|супрессор\w*|瞬态(?:电压)?抑制(?:二极管|器)?|TVS管|ESD-?dioden?|静电保护"),
     ("bridge rectifier ", r"br[uü]ckengleichrichter|ponts? (?:de diodes|redresseurs?)|puentes? (?:rectificador(?:es)?|de diodos)|ponte (?:raddrizzatore|a diodi|retificadora)|диодн\w+ мост\w*|整流桥|桥堆"),
-    ("rectifier diode ", r"gleichrichter-?(?:dioden?)?|redresseurs?|rectificador(?:es)?|raddrizzator[ei]|выпрямител\w*(?: диод\w*)?|整流(?:二极管|管)"),
-    ("switching diode ", r"schalt-?dioden?|импульсн\w+ диод\w*|开关二极管"), ("protection diode ", r"schutz-?dioden?|保护二极管"), ("flyback diode ", r"freilauf-?dioden?|续流二极管"), ("diode ", r"dioden|diodos?|diodi|диод\w*|二极管|ダイオード"),
+    ("rectifier diode ", r"gleichrichter-?(?:dioden?)?|diodes? de redressement|redresseurs?|rectificador(?:es)?|raddrizzator[ei]|выпрямител\w*(?: диод\w*)?|整流(?:二极管|管)"),
+    ("switching diode ", r"schalt-?dioden?|импульсн\w+ диод\w*|开关二极管"), ("protection diode ", r"schutz-?dioden?|защитн\w+ диод\w*|保护二极管"), ("clamp diode ", r"klemm-?dioden?|ограничительн\w+ диод\w*|钳位二极管"), ("flyback diode ", r"freilauf-?dioden?|续流二极管"), ("diode ", r"dioden|diodos?|diodi|диод\w*|二极管|ダイオード"),
     ("triac ", r"симистор\w*|双向可控硅"), ("thyristor ", r"тиристор\w*|可控硅|tiristor(?:es)?|tiristor[ei]"), ("JFET ", r"sperrschicht-?fet\w*"),
     ("MOSFET ", r"feldeffekt-?transistor\w*|transistors? [aà] effet de champ|transistor(?:es)? de efecto (?:de )?campo|(?:полев\w+|моп|мдп)[- ]?транзистор\w*|полевик\w*|моп(?![а-я])|mos管|场效应(?:晶体)?管"),
     ("transistor ", r"transistoren|transistor(?:es|i)|транзистор\w*|三极管|晶体管|トランジスタ"),
@@ -115,13 +115,16 @@ _WORDS = (
     ("blue ", r"(?:blaue?[rsn]?|bleue?s?|blu)(?= led)|(?<=led )(?:blaue?|bleue?s?|blu)|azul|син(?:ий|его|яя|ие)|蓝(?!牙)色?"),
     ("yellow ", r"gelbe?[rsn]?(?= led)|(?<=led )gelbe?|jaunes?|amarill[oa]|amarel[oa]|giall[oa]|ж[её]лт(?:ый|ого|ая|ые)|黄色?"),
     ("white ", r"(?:wei(?:ß|ss)e?[rsn]?|blanc(?:he)?s?)(?= led)|(?<=led )(?:wei(?:ß|ss)e?|blanc(?:he)?s?)|blanc[oa]|bianc[oa]|branc[oa]|бел(?:ый|ого|ая|ые)|白色?"),
+    ("general purpose ", r"usage g[eé]n[eé]ral|uso general[ei]?|allzweck|общего (?:назначения|применения)|通用型?"),
     # what stands before a use
+    (" drives ", r"驱动(?= ?(?!器|芯片)[^\W\d_])"), (" supply for ", r"(?-i:(?:Strom|Spannungs)?[Vv]ersorgung|[Пп]итание)(?= [^\W\d_])"),          # ('питание микроконтроллера')
+    ("supply ", r"(?:strom|spannungs)?versorgung|供电|电源(?!管理|芯片|模块|开关)"),
     (" for ", r"f[uü]r|pour|para|для|voor|dla|用于"), (" with ", r"(?-i:mit|avec|с)(?= )"), (" and ", r"(?-i:und|et|и)(?= )"), (" or ", r"(?-i:oder|ou|или)(?= )"), (" from ", r"(?-i:von|aus|от)(?= )"), (" to ", r"(?<!\d )(?-i:к|ко)(?= [а-яё])"),
     # units
     *((rf"\1{ours}", rf"(?<=\d)()\s?{theirs}(?![а-яёa-z])") for ours, theirs in (("V", "В(?:ольт)?"), ("mA", "мА"), ("A", "А(?:мпер)?"), ("mW", "мВт"), ("W", "Вт"), ("uF", "мкФ"),
                                                                             ("nF", "нФ"), ("pF", "пФ"), ("MHz", "МГц"), ("kHz", "кГц"), ("uH", "мкГн"), ("kohm", "[кk]Ом"), ("Mohm", "МОм"), ("ohm", "Ом"))))
 _CJK = r"\u3040-\u30ff\u4e00-\u9fff"
-_LETTER = r"a-zà-öø-ÿœłа-яё"
+_IS_CJK, _LETTER = re.compile(f"[{_CJK}]"), r"a-zà-öø-ÿœłа-яё"
 
 
 def _bounded(theirs):
@@ -137,11 +140,19 @@ _ANY = re.compile("|".join(rx.pattern.removeprefix("(?i)") for _, rx in _TABLE),
 REMARKS = r"notes?|remarks?|hints?|bemerkung\w*|anmerkung\w*|hinweise?|remarques?|notas?|observa\w+|osservazion[ei]|opmerking\w*|uwagi|примечани\w+|备注|備註|注释|备考|備考|メモ"
 
 
+def _in_place_of(ours, m):
+    """`ours` with what the match caught, a space away from a word that Chinese writes against it: 'CAN收发器', 'N沟道MOS管'."""
+    text, ours = m.string, ours.replace(r"\1", next((g for g in m.groups() if g), ""))
+    before = m.start() and text[m.start() - 1].isalnum() and _IS_CJK.match(m[0][:1])
+    after = text[m.end():m.end() + 1].isalnum() and _IS_CJK.match(m[0][-1:])
+    return (" " if before else "") + ours + (" " if after else "")
+
+
 @functools.lru_cache(maxsize=8192)
 def english(text):
     """`text` with the part words of other languages in English; a text without any as it is."""
     if not _ANY.search(text):
         return text
     for ours, rx in _TABLE:
-        text = rx.sub(lambda m: ours.replace(r"\1", next((g for g in m.groups() if g), "")), text)
+        text = rx.sub(functools.partial(_in_place_of, ours), text)
     return re.sub(r" {2,}", " ", text).strip()

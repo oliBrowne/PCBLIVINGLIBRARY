@@ -25,14 +25,21 @@ _OWN = [(re.compile(symbol), re.compile(f"(?i){_CHIPS_OWN}(?:{words})")) for sym
     (r"D_|D$", r"diod|二极管|диод|rectif|schottky|zener|(?<![a-z])tvs|esd|clamp|protect|surge|fly-?back|free-?wheel|reverse|or-?ing|boot|catch|snubb|suppress|стабил|polarity|vari|tuning"))]
 # what a passive does ('gate pull-up', 'IMU bulk decoupling') ..
 _JOB = re.compile(r"(?i)pull|strap|terminat|divid|bias|discharg|bleed|snubb|damp|settling|bypass|de-?coupl|coupling|abblock|entkoppl|puffer|bulk|reservoir|smooth|compensati|filter|hysteresis|feedback|gate drive|isolat|delay|"
-                  r"timing|debounc|jumper|link|(?<![a-z])(?:sens(?:e|ing)|limit\w*|series|shunt|nr|ss|soft-?start|leg|(?<!\dv )(?:in|out)put(?= *$)|load(?= *$)|"
+                  r"timing|debounc|jumper|link|matching|(?<![a-z])(?:sens(?:e|ing)|limit\w*|series|shunt|nr|ss|soft-?start|leg|(?<!\dv )(?:in|out)put(?= *$)|load(?= *$)|"
                   r"(?:vcc|vdda?|avdd|vref|vbus|vin|vout|gnd|supply|rail)(?= *(?:$|[=\d+-])))(?![a-z])|(?<![a-z])ldo[ /-]+(?:in|out)put")
 # .. the pin it is at or the setting it makes, the last word ('MOSFET gate', 'op amp gain')
 _PIN = re.compile(r"(?i)(?<![a-z])(?:gates?|base|source|drain|collector|emitter|anode|cathode|gain|threshold|offset|loop|frequency|current|voltage|set(?:ting|point)?|program\w*|adjust\w*|address|in|out|inputs?|outputs?|contrast|"
-                  r"shield|noise|ripple|hold-?up|back-?up|start-?up|tuning|trim|coil|contacts?|pins?|side|bus|line|net|path|leg|top|bottom|upper|lower)(?= *$)")
+                  r"shield|noise|ripple|hold-?up|back-?up|start-?up|tuning|trim|coil|contacts?|pins?|side|bus|line|net|path|leg|top|bottom|upper|lower|"
+                  r"n?rst|en|fb|bst|vcp|comp|rbias|iset|ilim|prog|aref|sda|scl|cs|sck|miso|mosi|tx|rx)(?= *$)")
 # .. and what no chip's catalogue text says in a phrase without a name ('.., current limit' does)
-_JOB_ALONE = re.compile(r"(?i)pull[ -]?(?:up|down)|strap|terminat|snubb|bypass|de-?coupl|coupling|abblock|entkoppl|puffer|bulk|reservoir|smooth|bleed|debounc|damping|divider|jumper|"
-                        r"(?<![a-z])(?:rc|emi|esd|noise) filter|(?<![\d.])0 ?(?:ohm|Ω)")
+_JOB_ALONE = re.compile(r"(?i)pull[ -]?(?:up|down)|strap|terminat(?!\w* reg)|snubb|bypass|de-?coupl|coupling|abblock|entkoppl|puffer|bulk|reservoir|smooth|bleed|debounc|damping|divider|jumper|"
+                        r"(?<![a-z])(?:rc|emi|esd|noise) filter|(?<![\d.])0 ?(?:ohm|Ω)|boot[ -]?(?:select|mode|config)|feedback(?= (?:buck|boost|ldo|regulator|dc))")
+# .. in the languages that name the job first ('sortie régulateur', 'затвор MOSFET', 'LDO输出')
+_JOB_ABROAD = re.compile(r"(?i)(?<![^\W\d_])(?:sorties?|entr[eé]es?|salidas?|entradas?|sa[ií]das?|uscit[ae]|ingress[oi]|lissage|filtrage|d[eé]couplage|desacopl\w+|disaccoppiamento|tirage|rappel|grille|"
+                         r"(?:вы|в)ход[аеу]?|баз[аыеу]|подтяж\w+|развязк\w+|затвор\w*|обратн\w+ связ\w+|сглажив\w+|нагрузочн\w+|согласован\w+|питани[яе](?= \w))(?![^\W\d_]| *\d)|"
+                         r"去耦|退耦|耦合|旁路|滤波|反馈|限流|栅极|基极|负载|上拉|下拉|终端|匹配|补偿|供电|自举|分压|采样|输[出入](?!电[压流])")
+_PARTS = PK._THINGS | {"diode", "TVS", "LED", "MOSFET", "transistor", "triac"}                                # (a 'decoupling capacitor', a 'snubber diode')
+_STATE = re.compile(r"(?i)(?<![a-z])(?:on|off|ok|good|fault|ready|fix|connected|activity)(?= *$)")                  # what an LED tells ('relay on', 'GPS fix')
 _CHIP_FIGURE = re.compile(r"(?i)\d ?(?:[munkµ]?[vaw]|[kmg]?hz|bits?|ch\w*|pins?)(?![a-z])")                        # 'LDO 3 A output current'
 _BETWEEN = re.compile(r"(?<![A-Za-z-])(?:in|across|between|into|through|is|are)(?![A-Za-z+-])")                    # ('IN+' is a pin)
 # another part's text for sure: a chip's package, the way distributors begin their texts ('IC REG LINEAR', 'RES 10K OHM')
@@ -105,7 +112,10 @@ def _on_a_passive(symbol, text, values):
     if kind == "LED" and not (_CATALOGUE.match(text.strip()) or _CHIP_SIZE.search(said) or re.search(r"(?i)\d ?nm(?![a-z])|emitting|mcd", said)):
         return ""                                               # (written beside the resistor that serves it, without a word more)
     for phrase in _phrases(head):
-        end = max((e for e, _ in _kinds(phrase)), default=None)
+        end, last = max(_kinds(phrase), default=(None, ""))
+        if end and (_JOB_ABROAD.search(phrase) or last not in _PARTS and (m := _JOB_ALONE.search(phrase)) and m.end() < end          # ('decoupling MCU')
+                    or symbol.startswith("LED") and len(phrase.split()) < 4 and _STATE.search(phrase)):
+            return ""
         if end is None:
             if _JOB_ALONE.search(phrase):
                 return ""
