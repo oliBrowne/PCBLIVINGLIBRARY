@@ -1191,6 +1191,11 @@ a minor release may change command-line options and file formats.
 - A four-pad crystal on other pads than 1 and 3 (ABS25: 1 and 4) is confirmed when a sentence of the sheet gives the pads
   that are not connected or grounded, the symbol has the same, and KiCad's own land, which the part is built on, numbers
   the maker's pads the same way round. "Not connected to each other" is no longer read as "not connected".
+- The pins of KiCad's BAV99 and of 125 more of its diodes (SMAJ5.0A and its series, SM6T, 1.5KE, general double diodes) get
+  the names KiCad draws them with. Its library calls the BAV99's anode "K" and its cathode "A", and an SMAJ5.0A's cathode
+  "A1". The drawing and the pin numbers were right, and so is a board wired in the schematic; a script or an assistant that
+  goes by the names turned the diode round. A diode already released keeps its names until you build it again
+  (`librarian BOM --refresh PART`), and that change waits for your approval.
 
 ## [0.4.2] - 2026-12-21
 

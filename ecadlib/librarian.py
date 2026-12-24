@@ -4452,7 +4452,9 @@ class Run:
                 sym_ref, how = lib.generic_connector(ln.get("value", ""))
         chain = None
         if sym_ref and not st["symbol"]:
-            chain, _ = K.load_symbol(sym_ref, self.http)
+            named = []
+            chain, _ = K.load_symbol(sym_ref, self.http, notes=named)
+            st["tried"] += [f"kicad: {n}" for n in named]
             props = K._props(chain)
             st["hint_fp"] = st["hint_fp"] or props.get("Footprint", "")
             if str(props.get("Datasheet", "")).startswith("http"):
