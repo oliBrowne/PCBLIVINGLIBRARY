@@ -166,9 +166,8 @@ CODES = {
     "pins.hidden_pin": ("The Altium symbol hides pins and joins them to no net: {pins}. Nothing on the schematic shows them, so their pads "
                         "would stay unconnected.",
                         "Build the part again (ecadlib librarian BOM --refresh PART), then approve the change (ecadlib part approve); until then "
-                        "this stays. A symbol you picked yourself is not built again that way: pick it again (ecadlib resolve PLAN --part PART "
-                        "choose symbol ID). Versions up to 0.4.1 made some symbols from KiCad's library this way. In a symbol of your own, show "
-                        "the pin in Altium or give it its net.",
+                        "this stays. Versions up to 0.4.1 made some symbols from KiCad's library this way. In a symbol of your own, show the pin in "
+                        "Altium or give it its net.",
                         [r"^pins: hidden in the Altium symbol and joined to no net: (?P<pins>.+)"]),
     "pins.unnumbered_pad": ("The footprint built by ecadlib has {n} copper pad(s) with no number, so they are on no net "
                             "(a thermal pad the datasheet prints as '-' would not reach GND).",
@@ -274,7 +273,8 @@ CODES = {
                                           "Check in the datasheet which package the part comes in. If the footprint used is that one, "
                                           "release it anyway. If not, correct the BOM line, or pick another footprint or symbol.",
                                           [r"^(?:verify: )?footprint: the BOM names (?P<bom>.+?) but (?P<who>the symbol's Footprint property is|"
-                                           r"the letters '[^']+' in its part number mean) (?P<sym>\S+): check which package"]),
+                                           r"the symbol found for this part number names|the letters '[^']+' in its part number mean) "
+                                           r"(?P<sym>\S+): check which package"]),
     "librarian.line_size_clash": ("The footprint built is {have}, but the BOM line says {said}.",
                                   "Check which of the two is right, then correct the BOM line or pick the right footprint.",
                                   [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the BOM line says "
@@ -353,6 +353,17 @@ CODES = {
                                       "yourself.",
                                       [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
                                        r"\(its (?P<said>.+?); land built: "]),
+    "librarian.replaced_symbol_land": ("The footprint {land} came with the symbol {sym}, whose name is only a near match of {mpn} and which "
+                                       "was replaced by another one. Nothing else says which package {mpn} has.",
+                                       "Pick the footprint too, or compare this one with the datasheet and release the part yourself.",
+                                       [r"^(?:verify: )?package: the land built \((?:\w+:)*(?P<land>[^:()]+)\) is the one of (?P<sym>\S+), "
+                                        r"a near match of (?P<mpn>.+?) that somebody replaced by another symbol"]),
+    "librarian.picked_symbol_land": ("The symbol that was picked, {picked}, is drawn for {sym}, but the footprint built is {have}. Another "
+                                     "package can have its pins in another order.",
+                                     "Check in the datasheet which package the part comes in and which pin is which there. Then pick the right "
+                                     "footprint or symbol, or release the part yourself if both are right.",
+                                     [r"^(?:verify: )?footprint: the symbol picked \((?P<picked>.+?)\) is drawn for (?P<sym>.+?) but the land built is "
+                                      r"(?P<have>.+?): check which package"]),
     "librarian.package_not_plain": ("{who} says {said}, and the footprint built ({land}) is another form of it.",
                                     "Compare the footprint with the datasheet, then pick the right one or release the "
                                     "part yourself.",
@@ -1149,7 +1160,7 @@ def _derive(code, v):
     elif code in ("librarian.symbol_match", "librarian.footprint_guess"):
         v["how"] = _match_words(code, str(v.get("how") or "name"))
     elif code == "librarian.bom_vs_symbol_footprint":
-        v["who"] = "the library's symbol names" if "symbol" in str(v.get("who") or "symbol") else v["who"]
+        v["who"] = "the library's symbol names" if "symbol's" in str(v.get("who") or "symbol's") else v["who"]
     elif code == "fields.fix_value":
         v["do"] = str(v.get("do") or "?")[:1].upper() + str(v.get("do") or "?")[1:]
         v["chip"] = "a plain chip with a value needs no part number" if v["do"].startswith("Write the value") else ""

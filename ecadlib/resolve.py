@@ -624,21 +624,11 @@ def _write(item, kind, cid, src, base, pin_map=None, others=None, released=None)
     if kind == "footprint":
         r.put_fp(st, got, item["footprint"]["ref"], cid, src.http if cid.startswith("kicad:") else None, height, "package spec")
     else:
-        mpn = _par(item).get("Manufacturer Part Number", "")
         st.update(kind=L.passive_kind(item), passive=L.is_passive_part(item))    # put_sym: the shared R / C / L symbol
-        shared = st["kind"] in L.SHARED_KINDS
-        notes = []
-        sym = K.convert_symbol(got, item["symbol"]["ref"], None if shared else item["footprint"]["ref"],
-                               L.kicad_params(mpn, shared, cid.startswith("kicad:")), pin_map, notes)
-        if pin_map:
-            notes.append("pin map " + ", ".join(f"{a}->{b}" for a, b in pin_map.items()))
-        r.put_sym(st, sym, cid, notes,      # a KiCad symbol's power_out / no_connect, for the KiCad export's read-back
-                  kicad_types=L.kicad_chain_types(got, pin_map) if cid.startswith(("kicad:", "local:")) else None)
+        r.put_picked_sym(st, item, got, cid, pin_map)
     rec = dict(st[kind], chosen=True)
     if kind == "footprint" and item["footprint"].get("bom_ref"):     # a name fp_share gave: re-runs keep it as the ref
         rec["renamed_from"] = item["footprint"]["bom_ref"]
-    if pin_map and kind == "symbol":
-        rec["pin_map"] = dict(pin_map)
     return rec
 
 
@@ -690,12 +680,14 @@ def _last_checks(it, st, was, halves, approve, src, base):
     """A pick ends in the librarian's own last step (librarian.Run.sources_done): what a run asks of a finished part is
     asked of a picked one (review 2026-12-22: the free pass had no symbol, so it never asked who says the package is the
     BOM's SOT-23, and a picked symbol released it). A person's footprint settles the package of this BOM line, a symbol
-    does not. was: the build record before the pick; what that step says of it goes first."""
+    does not. was: the build records before the pick, the part's and that of a change of it which waits; what that step says of them goes
+    first."""
     run = L.Run(base, src.http, None, src.libs, [], rules=RU.load(None, start=base))
     ask = lambda s: run.sources_done(s, *L.given_before(it, s))["verify"]
     if approve and "footprint" in halves:
         st["footprint"]["chosen_for"] = L.package_line(it, L.given_before(it, st)[1])
-    gone = ask(dict(copy.deepcopy(was), verify=[]))
+    gone = [v for w in was for v in ask(dict(copy.deepcopy(w), verify=[]))]
+    gone += [v for v in (*st["verify"], *(it.get("verify") or [])) if HL.PICK_ASKS.match(str(v))]       # (asked of any symbol picked before)
     st["verify"] = [v for v in st["verify"] if v not in gone]
     now = ask(dict(copy.deepcopy(st), **{k: dict(st[k], chosen_by="assistant") for k in halves if not approve}))
     said = [v for v in now if v not in st["verify"]]
@@ -717,6 +709,25 @@ def _waiting(gate, part, held):
         raise ResolveError(f"{part}: its BOM line changed ({prop['edited']}) and an edit made by hand waits in the place "
                            "of the part built from it", f"build the part again first (run the BOM with --refresh {part})")
     return prop
+
+
+def _asks_land(gate, it, held, state):
+    """The symbol (its build record) that a person picked for a released part and that waits with a question about its footprint or package, or
+    None. The footprint a person picks next is the answer, so the two are one pick: on the released part alone it would be the new land under
+    the symbol that was to be replaced, and the question would stay. So it is where the released part has that symbol and what waits is the
+    same one drawn anew (librarian.picked_sym_again). Not one your assistant picked: nobody said yes to that yet."""
+    from . import change_gate as CG
+    prop, rec = gate.open_change(it["name"]) if held else None, ((state or {}).get(it["name"]) or {}).get("symbol") or {}
+    same = rec.get("source") == (it.get("source") or {}).get("symbol")
+    if not prop or prop.get("digest") != held or not rec.get("chosen") or not (same or rec.get("chosen_by") == "person") \
+            or not str(rec.get("source")).startswith(("kicad:", "local:")) \
+            or same and gate.same_half(prop, gate.ledger.head(it["name"]), "symbol"):       # (only its footprint waits: nothing to draw)
+        return None
+    asked = [*CG.asked_of(prop), *((it.get("verify") or []) if same else [])]
+    return rec if any(HL.PICK_ASKS.match(str(q)) or HL.PACKAGE_ASKS.search(str(q)) for q in asked) else None
+
+
+WAITS_FOR_YOU = "assistant, not approved"      # chosen_by of a half your assistant picked for a released part, while its change waits
 
 
 def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, user=None, approve=True):
@@ -742,12 +753,13 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
     held = gate.build_held(part)               # the build record describes that change, the plan the released part
     waiting = _waiting(gate, part, held)
     done = [(kind, candidate_id, pin_map if kind == "symbol" else None)]
-    if pin_map and kind == "footprint":            # the map lives in the symbol: re-convert it
-        sid = ((waiting or it).get("source") or {}).get("symbol") or ""
+    asks = _asks_land(gate, it, held, state) if kind == "footprint" and approve and not waiting else None
+    if kind == "footprint" and (pin_map or asks):  # the map lives in the symbol: re-convert it
+        sid = (asks or {}).get("source") or ((waiting or it).get("source") or {}).get("symbol") or ""
         if not sid.startswith(("kicad:", "local:")):
             raise ResolveError(f"--map with a footprint needs a KiCad symbol to re-convert; {part}'s symbol is from "
                                f"{sid or 'nowhere'}", f"choose a KiCad symbol for {part} first, or leave out --map")
-        done.append(("symbol", sid, pin_map))
+        done.append(("symbol", sid, pin_map or asks.get("pin_map")))
     if waiting:
         gate.put_in_place(it, waiting)
     if not approve:                            # picking again what the part has changes nothing: not whose pick it is,
@@ -755,12 +767,21 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
                 and (base / it[d[0]]["file"]).is_file() and _plain_map(it[d[0]].get("pin_map")) == _plain_map(d[2])]
         done = [d for d in done if d not in same]
     st = {"name": part, "tried": [], "review": [], "verify": [], "found": {}, "hint_fp": "", **((state or {}).get(part) or {})}
+    head, prop, out = gate.ledger.head(part), gate.open_change(part) if held else None, gate.picks_out(part, st) if held else {}
     for k in KINDS:                            # the build record; a half it has not, or (the record is a waiting change's
-        r = st.get(k) or {}                    # and the pick changes the released part) not the released one: the plan's
-        if not r or held and done and not waiting and not (r.get("chosen") and r.get("file") == it[k].get("file")
-                                                           and r.get("source") == (it.get("source") or {}).get(k)):
-            st[k] = _plan_half(it, k)
+        r = st.get(k) or {}                    # and the pick changes the released part) not the released one: what the part's
+        if not r or held and done and not waiting:                                      # own picks were, or the plan's
+            own = lambda x: x.get("chosen") and x.get("file") == it[k].get("file") and x.get("source") == (it.get("source") or {}).get(k)
+            its = gate.same_half(prop, head, k) if prop else not r.get("pin_map")       # (the plan does not say whose pin map it has)
+            st[k] = next((dict(x) for x in (out.get(k) or {}, r if its else {}) if own(x)), None) or _plan_half(it, k)
+            if r and st[k] and not st[k].get("chosen"):
+                st[k].pop("pin_map", None)     # (the plan item keeps the map of the change that waits)
     before = copy.deepcopy(st), list(it.get("verify") or [])
+    if was := gate.released_picks(part, before[0]):
+        st["released_picks"] = was
+    last, was_built = (state or {}).get(part) or {}, [before[0]]
+    if held and all(last.get(k) for k in KINDS) and any(last[k] != st[k] for k in KINDS):     # (what the last run asked, it asked of these)
+        was_built.append(dict(before[0], **{k: copy.deepcopy(last[k]) for k in KINDS}))
     if state is not None and part in state:
         state[part] = st
     shared_with = lambda k: [i["name"] for i in items if i is not it and i[k].get("file") and
@@ -783,11 +804,13 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
                 name=i["footprint"].get("ref"), source=(i.get("source") or {}).get("footprint"),
                 **({"renamed_from": i["footprint"]["bom_ref"]} if i["footprint"].get("bom_ref") else {}))
     notes = [] if done else [f"{part} already has the {kind} {candidate_id}: nothing changed"]
+    if asks:
+        notes.append(f"with the symbol {sid}, which you picked before and which waited for its footprint")
     for k, cid, pm in done:
         try:
             rec = _write(it, k, cid, src, base, pm, others if k == "footprint" else None, gate.released_lands(items))
         except BaseException:
-            if waiting:                        # the change waits on as it was
+            if waiting or asks:                # the change waits on as it was
                 gate.take_back(part)
             raise
         it[k]["file"] = rec["file"]
@@ -831,16 +854,25 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
     if shared:
         notes.append(f"{kind} file is shared with {', '.join(shared)}: " +
                      (f"they now use this {kind} too" if kind == "symbol" else "the same pads"))
-    halves, head = [k for k, _, _ in done], gate.ledger.head(part)
+    halves = [k for k, _, _ in done]
+    unsaid = [] if not waiting else list(halves) if not approve else [k for k in KINDS if k not in halves and (st.get(k) or {}).get(
+        "chosen_by") == WAITS_FOR_YOU and not gate.same_half(waiting, head, k)]       # what of the change of a corrected line is your
+    for k in unsaid:                                # assistant's, and nobody has said yes to: a person's pick of the other half does not let it out
+        st[k]["chosen_by"] = "assistant"
     moved = head and gate._bom_edited(it, head)     # its BOM line was corrected: what the pick replaced is not the released
     if done:                                        # part's, so what was said of it goes whatever the gate decides
-        _last_checks(it, st, before[0], halves, approve, src, base)
+        _last_checks(it, st, was_built, halves, approve, src, base)
         for e in (it, st) if moved else ():
             RC.clear_doubts(e, it["source"], halves)
+        for e in (it, st) if unsaid else ():
+            e["verify"] = [*e["verify"], *(HL.assistant_pick(k, st[k]) for k in unsaid)]
     if state is not None:                      # the gate's own release check reads the record's holds from the file
         write_text_atomic(state_f, json.dumps(state, indent=2))
-    gate.built = {part}
+    gate.built, gate.halves = {part}, tuple(halves)
     gated = gate.settle([it] + [i for i in items if i["name"] in rewritten])
+    if state is not None and held and not waiting and head and not any(r["part"] == part for r in gated) and gate.build_held(part):
+        # what the part has already, picked while another build waits or was refused: the record stays that one's, with this pick for the part
+        state[part] = dict(last, released_picks={"revision": head["revision"], "halves": {**out, **{k: st[k] for k in halves}}})
     for r in gated:
         if r["action"] == "hold" and r.get("refused"):
             notes.append(f"change to released {r['part']} r{r['revision']} not applied ({r['summary']}): {r['refused']}; "
@@ -849,6 +881,8 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
             notes.append(f"change to released {r['part']} r{r['revision']} held for a second approval ({r['summary']}): "
                          f"ecadlib part approve {shell_word(plan)} --part {shell_word(r['part'])}")
     if any(r["part"] == part and r["action"] == "hold" for r in gated):
+        for k in halves if not waiting or approve else ():               # (whose pick waits: _asks_land, `unsaid`)
+            st[k]["chosen_by"] = "person" if approve else WAITS_FOR_YOU
         if not moved:                          # the released part stays as it was, so what was said of the pick goes
             it["verify"] = before[1]
             st.update(verify=before[0]["verify"], rerun_clashes=before[0].get("rerun_clashes") or [])

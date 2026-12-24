@@ -315,6 +315,12 @@ EXAMPLES = {
                                      "free DigiKey or Mouser key (docs/part-lookup-keys.md) and run again so ecadlib "
                                      "can confirm it, or compare the land with the datasheet and release the part "
                                      "yourself",
+    "librarian.replaced_symbol_land": "verify: package: the land built (kicad:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm) is the one of "
+                                      "Regulator_Test:TPS1234DSG, a near match of TPS1234DSGQ that somebody replaced by another symbol, and "
+                                      "nothing else says which package TPS1234DSGQ has: pick its footprint too, or compare the land with the "
+                                      "datasheet and release the part yourself",
+    "librarian.picked_symbol_land": "verify: footprint: the symbol picked (Regulator_Test:TPS1234DGK) is drawn for MSOP-8_3x3mm_P0.65mm but the land built is "
+                                    "SOIC-8_3.9x4.9mm_P1.27mm: check which package the part has",
     "librarian.package_not_plain": "verify: package: the part search's listing of KSP2222ATA says formed ('TO-226-3, "
                                    "TO-92-3 (TO-226AA) (Formed Leads)'), which is not the land built "
                                    "(standard:Package_TO_SOT_THT:TO-92_Inline): compare the land with the datasheet, "
@@ -585,7 +591,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 65, "datasheet.py": 16,
+    "librarian.py": 67, "datasheet.py": 16,
 }
 
 
