@@ -466,7 +466,7 @@ def test_ds2_22_ten_dollars_approved_in_the_web_ui_is_a_cap_you_set(tmp_path, mo
         pass
 
     def fill_plan(plan_f, rd, *a, **k):               # the Reader the reads are held by, as the person approved them
-        seen.append((rd.cfg["max_cost_usd"], rd.cap_set))
+        seen.append((rd._cap(), rd.approved))
         raise Read
     monkeypatch.setattr(D, "fill_plan", fill_plan)
     for read in (lambda: ws.ai_read(bom, approved_usd=10.0), lambda: ws.datasheet_batch(bom, approved_usd=10.0)):
@@ -475,7 +475,7 @@ def test_ds2_22_ten_dollars_approved_in_the_web_ui_is_a_cap_you_set(tmp_path, mo
             raise AssertionError("not read")
         except Read:
             pass
-    assert seen == [(10.0, True), (10.0, True)], seen   # $10.00 approved holds like $9.99: not the default cap
+    assert seen == [(10.0, 10.0), (10.0, 10.0)], seen   # $10.00 approved holds like $9.99: not the default cap
 
 
 # ---- DS2-12 (the cross-check's second read): "0.016 in" in an mm record was read as 0.016 mm

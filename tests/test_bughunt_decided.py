@@ -52,13 +52,13 @@ def test_mcp2_visual_check_quotes_first_and_holds_the_call_to_the_approval():
         fp.write_text("(footprint X)")
         seen = []
 
-        def prove(item, root, rules, client=None, out_dir=None, render_only=False, yes=False):
-            seen.append((render_only, rules["agent"]["proof"]["max_cost_usd"]))
+        def prove(item, root, rules, client=None, out_dir=None, render_only=False, yes=False, approved=None):
+            seen.append((render_only, approved))
             return {"verdict": "skipped" if render_only else "pass", "images": {}, "model": "claude-opus-5-5",
                     "estimate": {"input_tokens": 9000, "usd": 0.05, "usd_max": 0.3}}
         with mock.patch.object(VC, "prove", prove), mock.patch.object(VC, "write_proof", lambda pr, f: f):
             q = M.call_tool(ws, "visual_check", {"target": "footprints/X.kicad_mod", "render_only": True})["ai"]
-            assert q["approve_usd"] == 0.3 and seen == [(True, 0.0)], (q, seen)
+            assert q["approve_usd"] == 0.3 and seen == [(True, None)], (q, seen)
             for usd in (None, 0.1):
                 try:
                     M.call_tool(ws, "visual_check", {"target": "footprints/X.kicad_mod", "approved_usd": usd})

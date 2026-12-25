@@ -208,7 +208,7 @@ def expand(pack, d):
     d.mkdir(parents=True, exist_ok=True)
     model, checks = pack["meta"]["model"], pack.get("checks") or {}
     for part, ext in pack["answers"].items():
-        url = f"https://example.invalid/{R._safe(part)}.pdf"
+        url = f"https://datasheets.example/{R._safe(part)}.pdf"
         rec = {"part": part, "model": model, "estimate": {"input_tokens": 0, "output_tokens": 0, "usd": 0.0, "how": "synthetic"},
                "job": {"url": url, "where": "BOM", "offset": 0, "prov": {"url": url, "sent_as": "synthetic"}},
                "message": _message(model, ext)}

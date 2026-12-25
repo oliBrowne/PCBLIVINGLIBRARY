@@ -242,6 +242,18 @@ the part below it, this one is right.
 
 #### Security
 
+- **Claude's web search runs only when Claude is the model you picked.** It also ran with another provider, or a model on your
+  own computer, whenever a Claude key was stored: once for each part without a datasheet. The part's notes now say why no
+  search was made.
+- **A yes to $0 spends nothing.** An approved price of $0 was read as "no limit". And where there is no price to show, because no
+  open part has a datasheet to read, nothing is bought: an assistant's `datasheet_batch` started searches there without your yes.
+  `max_cost_usd = 0` in `ecadlib.toml` still means "no cap".
+- **Private datasheet links stay on your computer.** A link ecadlib could not download was given to Claude to fetch, also one into
+  your own network, or one that holds a key or a signature. Now only a public link is; a part that has none is held and says to save
+  the PDF in your datasheet folder ([which links stay](docs/bom-and-datasheets.md#links-that-stay-on-your-computer)).
+  The Internet Archive is asked by the same rule, so it no longer gets links to files in SharePoint, Google Drive and the like.
+  And the house style with AI (`--ai`) shows no link or file path of your library: a network path (`\\server\sheets\x.pdf`) or a
+  link without its `https://` in one of its fields was shown with the example parts.
 - Over MCP, a symbol or footprint your assistant picks (`choose_part`) no longer releases a held part: the part is
   built with it and waits until you release it or pick that half yourself, also after a re-run. Any candidate could be
   put on a part never released before, and the part went ready.

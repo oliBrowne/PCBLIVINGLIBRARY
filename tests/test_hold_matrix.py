@@ -724,6 +724,8 @@ row("verify.datasheet_read", SOIC, "no pin table in the text, and the pinout dra
 row("verify.datasheet_read", QFN, "the site refuses the download, so nobody here saw the PDF",
     note=["ds.sent_as_url", "datasheet.not_downloaded"], pdf=403)
 row("datasheet.failed", QFN, "the link is dead", pdf=404)
+row("datasheet.private_link", QFN, "the link holds an access key, and this computer could not download it",
+    bom={"Datasheet": URL + "?token=2f7c"})
 row("datasheet.awaiting_ok", QFN, "the cost of the read is shown first", reader={"estimate": True})
 row("datasheet.family_pdf", QFN, "no link, and only a family's datasheet in the folder", also=["verify.datasheet_read"],
     note=["ds.from_folder"], bom={"Datasheet": ""}, folder={"XBK43.pdf": QFN["pdf"]})
