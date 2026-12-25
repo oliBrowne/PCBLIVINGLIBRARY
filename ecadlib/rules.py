@@ -853,7 +853,9 @@ def fmt_value(raw, cat, style):
     """BOM value -> the rules' value style. Unparseable values and style 'keep' come back unchanged."""
     if style == "keep" or cat not in UNIT or not str(raw or "").strip():
         return raw
-    from .kicad_index import parse_value, two_readings
+    from .kicad_index import newly_read, parse_value, two_readings
+    if newly_read(raw):                        # '10uF16V', '10r', '1e-06F': a part keeps the name an older version gave it
+        return raw
     s = str(raw)
     if cat != "Resistors":                     # '100N', '0.1UF', '4U7', '10UH' (DigiKey's and the rkm style's own
         s = re.sub(r"(?<=\d)[PNU]", lambda m: m.group(0).lower(), s)   # capitals): pico / nano / micro, never ambiguous
@@ -891,8 +893,8 @@ COMMA_RE = re.compile(r"(?<![\w.,])(\d{1,2}),(\d|(?<=\b0,)\d{2,3})(?=\s?[VW%](?!
 
 def line_fields(ln, cat, pkg, rules=None, ref=""):
     """Template fields for one BOM line (dict from bom_triage.read_bom)."""
-    from .kicad_index import METRIC_TO_IMPERIAL
-    text = COMMA_RE.sub(r"\1.\2", " ".join(str(ln.get(k, "")) for k in ("value", "description")))
+    from .kicad_index import METRIC_TO_IMPERIAL, unglue
+    text = COMMA_RE.sub(r"\1.\2", " ".join((unglue(str(ln.get("value", ""))), str(ln.get("description", "")))))
     g = lambda rx: (rx.search(text).group(0).replace(" ", "").lstrip("±") if rx.search(text) else "")
     met = {v: k for k, v in METRIC_TO_IMPERIAL.items()}.get(pkg or "", "")
     diel = g(DIEL_RE).upper().replace("COG", "C0G").replace("NPO", "NP0")

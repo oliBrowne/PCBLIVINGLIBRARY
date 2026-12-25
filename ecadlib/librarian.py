@@ -10985,6 +10985,11 @@ def passive_description(item, st, ln):
     v = passive_value(raw, cat) if cat in RU.PASSIVES and raw else None
     if v is None and cat in ("Capacitors", "Inductors") and raw:     # '100N', '4N7', '10U': BOM capitals
         v = passive_value(raw.lower(), cat)
+    if v is None and cat in ("Resistors", "Capacitors") and raw:     # 'CAP CER 0.1UF 50V X7R 0805', 'R_10K_0603': the value among its words
+        from .stdparts import stated_value
+        said = stated_value(raw, cat[0])
+        v = passive_value(said, cat) if said else None
+        raw = f"{said} {raw.replace('_', ' ')}" if said else raw
     if v is None and cat == "Resistors" and ln.get("plain_ohms") is not None and _BARE_OHMS.fullmatch(raw):
         v = ln["plain_ohms"]                                        # '22', '4.7', '100' beside '10k' (mark_plain_ohms)
         from . import mpn_decode as MD                              # the built part's own number, once more: a code

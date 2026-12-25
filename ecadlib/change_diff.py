@@ -109,8 +109,9 @@ _PACKED = re.compile(rf"""(?x) (?:(?<=[A-Za-zµμΩ%])|(?<=\d{{4}})|(?<=[A-Za-z]
 
 
 def unpack(text):
-    """A text with its quantities apart ('1uF50VX7R10%' -> '1uF 50V X7R 10%', '10uF,50V,X5R' -> '10uF 50V,X5R')."""
-    return _PACKED.sub(" ", str(text or ""))
+    """A text with its quantities apart ('1uF50VX7R10%' -> '1uF 50V X7R 10%', '10uF,50V,X5R' -> '10uF 50V,X5R', '4k71%' -> '4k7 1%')."""
+    from .kicad_index import unglue
+    return _PACKED.sub(" ", unglue(str(text or "")))
 
 
 def electrical_facts(text):

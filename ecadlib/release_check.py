@@ -999,13 +999,15 @@ def generic_passive(item):
     lib = item.get("librarian") or {}
     sym = str((item.get("symbol") or {}).get("ref") or "")
     kind = sym, str(item.get("folder") or "").replace("\\", "/").split("/")[-1]
-    fp = " ".join(str((item.get("footprint") or {}).get(k) or "") for k in ("ref", "kicad"))
     value = next((str(p.get("value") or "") for p in item.get("parameters") or [] if p.get("name") == "Value"), "")
-    name = str(item.get("name") or "")
+    name, land = str(item.get("name") or ""), item.get("footprint") or {}
+    fp = " ".join(str(x or "") for x in (land.get("kicad"), (item.get("source") or {}).get("footprint") if land.get("ref") == name else land.get("ref")))
+    #   (a line without a footprint: the land has the part's own name, 'CAP-Non-PolarizedCapacitor0.1uF...')
     return bool(lib.get("passive")) and bool((item.get("footprint") or {}).get("file")) and \
         bool({"Resistor", "Capacitor", "Resistors", "Capacitors"} & set(kind)) and \
         not re.search(r"polar|tantal|elec|\bCP\b|^CP_|_CP_|CP_Elec|CP_EIA", sym + " " + fp, re.I) and \
-        parse_value(value) is not None and not re.search(r"--|-$|^-", name) and \
+        (parse_value(value) is not None or SP.stated_value(value, "C" if {"Capacitor", "Capacitors"} & set(kind) else "R")) and \
+        not re.search(r"--|-$|^-", name) and \
         not item.get("generic_hold") and not SP.generic_passive_hold(kind[1], value, "", [item.get("description")])
     #   (a value read, a name with no gap, every word of the line understood)
 

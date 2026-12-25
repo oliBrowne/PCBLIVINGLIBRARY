@@ -569,13 +569,20 @@ def value_names_size(value, kind=None):
     """The Value cell may name the chip size only when it also carries a value ('10k 0603', '100nF 0402'): alone, a
     number in it is the value ('1210' is 1.21 kOhm, never the 1210 land; review 2026-11-23, a4 M1). For a kind with no
     numeric value (an LED's 'red 0603') another word does."""
-    toks = [x.strip(".,") for x in _SPLIT.split(_GLUE_UNIT.sub("", str(value or ""))) if x.strip(".,")]
+    from .kicad_index import unglue
+    toks = [x.strip(".,") for x in _SPLIT.split(_GLUE_UNIT.sub("", unglue(str(value or "")))) if x.strip(".,")]
     rest = [x for x in toks if not re.fullmatch(r"[RCL]?\d{4,5}(?:M|Metric)?", x, re.I)]
     if len(rest) == len(toks):
         return False                                      # no size code in it at all
     if kind in ("R", "C", "CP", "L", "NTC", "PTC", "VAR", "TH"):
         return any(_VALUE_TOKEN.fullmatch(x) and not x.isdigit() for x in rest)
     return any(re.search(r"[A-Za-z]", x) for x in rest)
+
+
+def _value_words(text):
+    """The words of a Value cell without the dots and commas around them; the point of '.1uF' is no such dot ('0.1uF')."""
+    words = (re.sub(r"^\.(?=\d)", "0.", x.strip(",").rstrip(".,")) for x in _SPLIT.split(_GLUE_UNIT.sub("", text)))
+    return [w for w in (x.lstrip(".,") for x in words) if w]
 
 
 _TOL_VALUE = re.compile(r"(?:±|\+\s?/?\s?[-−–])\s*" + _NUM + r"\s?[pnuµμmkM]?(?:F|H|ohms?|[" + _OHM + r"R])?(?![A-Za-z0-9%])", re.I)
@@ -617,7 +624,7 @@ def several_values(cat, value):
     def same(xs, ys):
         return any(abs(a - b) <= 1e-6 * max(abs(a), abs(b), 1e-15) for a in xs for b in ys)
     size = lambda tok: tok in IMPERIAL or tok in METRIC or "0" + tok in IMPERIAL
-    toks = [x for x in (tok.strip(".,") for tok in _SPLIT.split(_BETWEEN.sub(" ", _GLUE_UNIT.sub("", t)))) if x]
+    toks = _value_words(_BETWEEN.sub(" ", _GLUE_UNIT.sub("", t)))
     m = re.search(r"(?<![\w.,])(\d+),(\d+)(?![\d.,])", t)     # '120,10k': no value has four digits, so no decimal comma
     if m and len((m.group(1) + m.group(2)).strip("0")) > 3 and not two_readings(t[m.start():]):
         return m.group(1), re.split(r"[\s;,/(]", t[m.start(2):])[0]
@@ -625,6 +632,8 @@ def several_values(cat, value):
     vals = [(x, read(x)) for i, x in enumerate(toks) if (r47 or not re.fullmatch(r"R\d+", x))
             and not (i and re.fullmatch(r"[2-5]\d{3}[kK]", x))]                       # 'NTC 10k 3950K'
     vals = [(x, v) for x, v in vals if v is not None]
+    if kind == "R" and (m := re.match(r"\s*R(\d{4})[_/-]", t)) and m.group(1) in IMPERIAL and len(vals) > 1:       # 'R0402_100K_1%': a CAD library's
+        vals = vals[1:]                                                                                         # name of size and value
     if kind == "L" and not vals:                          # a bead's impedance; its resistance is under 5 ohm
         vals = [(x, v) for x, v in ((x, read(x, "Resistors")) for x in toks) if v is not None and v >= 5]
     for x, v in vals[1:]:
@@ -640,7 +649,7 @@ def several_values(cat, value):
     if re.fullmatch(r"\s*" + _NUM + r"(?:[\s\-+]+" + _NUM + r")+\s*", _BETWEEN.sub(" ", t)):         # '100 220', '4 7', '100-220'
         pairs += [(toks[0], x, True) for x in toks[1:]]
     for a, b, rating in pairs:
-        n, mine = float(b.replace(",", ".")), bare(a) if _BARE.fullmatch(a) else [read(a)]
+        n, mine = float(b.replace(",", ".")), bare(a) if _BARE.fullmatch(a) else [v for v in [read(a)] if v is not None]      # ('10k, 22' at C1)
         codes = all(re.fullmatch(r"\d\d[1-7]", x) for x in (a, b))                     # '104/103'
         if size(a) or size(b) or same(mine, bare(b)) or vals and (kind == "C" or same(bare(b), [vals[0][1]])) or \
                 rating and n in (_TOL_OR_WATTS if kind == "R" else _VOLTS) and not codes:
@@ -958,12 +967,30 @@ def generic_passive_hold(cat, value="", description="", other=(), cells=()):
     return None
 
 
+def stated_value(text, kind):
+    """The word of a resistor's or capacitor's Value cell that is its value, as read_value reads it: '0.1uf' of 'CAP CER 0.1UF 50V X7R 0805', '10K' of
+    'R_10K_0603', '4u7' of '4U7'. '' when the cell names none, more than one, or one that reads two ways ('CAP 4,700pF'); a number without a unit is none
+    ('CAP 104', 'Resistor 4'), nor is one behind an R ('RES R100'). Whether the other words are a plain part's is another question (unread_words)."""
+    from .kicad_index import short_units, two_readings
+    from .librarian import passive_value
+    cat, found = {"R": "Resistors", "C": "Capacitors"}[kind], {}
+    for tok in _value_words(short_units(text)):
+        if not re.match(r"\d{1,4}(?!\d)", tok) or tok.isdigit() or not _VALUE_TOKEN.fullmatch(tok) or kind == "C" and re.fullmatch(r"\d+[A-Za-z]\d{3,}", tok):
+            continue                                                  # (2N7002 is no 2.7 nF, 8890345R no resistance)
+        for spelt in (tok, tok.lower()) if kind == "C" else (tok,):
+            v = passive_value(spelt, cat)
+            if v is not None:
+                found.setdefault(f"{v:.6g}", spelt)
+                break
+    said = next(iter(found.values()), "")
+    return said if len(found) == 1 and not two_readings(said) and not (kind == "C" and "0" in found) and not several_values(cat, text) else ""
+
+
 def _line_value(text, kind):
     """The value a Value cell states, in base units, or None: the first value word of it ('10k' of '10k 1% 0603')."""
     from .kicad_index import parse_value, short_units
-    for tok in _SPLIT.split(_GLUE_UNIT.sub("", short_units(text))):
-        tok = tok.strip(".,")
-        if tok and (_VALUE_TOKEN.fullmatch(tok) or re.fullmatch(r"\d+(?:[.,]\d+)?", tok)):
+    for tok in _value_words(short_units(text)):
+        if (_VALUE_TOKEN.fullmatch(tok) or re.fullmatch(r"\d+(?:[.,]\d+)?", tok)):
             v, unit = parse_value(tok, with_unit=True)
             if v is not None and unit in ("", "R" if kind == "R" else "F"):
                 return v
@@ -1874,6 +1901,9 @@ def chip_size(text, strict=False, kind=None):
     t = str(text or "")
     if strict and (named := other_size_name(t[:CHIP_TEXT_MAX], kind)):
         return named[1]
+    if not strict:
+        from .kicad_index import unglue
+        t = unglue(t)                               # '100p0603', '10k1%0603'
     if len(t) > CHIP_TEXT_MAX:                      # a direct caller's text longer than any field a reader passes
         cut = max((m.end() for m in re.finditer(r"[^A-Za-z0-9.]", t[CHIP_TEXT_MAX - 200:CHIP_TEXT_MAX])), default=0)
         t = t[:CHIP_TEXT_MAX - 200 + cut] if cut else ""            # cut between words, never inside a code

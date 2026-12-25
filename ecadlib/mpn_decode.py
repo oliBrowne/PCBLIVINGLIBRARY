@@ -670,6 +670,11 @@ def value_reads(text, cat):
     if cat == "Capacitors" and re.fullmatch(r"\d+(?:[.,]\d+)?", text):
         n, code = float(text.replace(",", ".")), _eia(text, low_mult=True) if re.fullmatch(r"\d{3}", text) else None
         return [n * 1e-6, n * 1e-12] + ([code * 1e-12] if code is not None else [])
+    if cat in ("Resistors", "Capacitors"):            # 'CAP CER 0.1UF 50V X7R 0805', 'R_10K_0603': the value among its words
+        from .stdparts import stated_value
+        said = stated_value(text, cat[0])
+        if said:
+            return [passive_value(said, cat)]
     if cat != "Resistors" or not re.match(r"\d", text):
         return []
     reads = []                                        # '47,5' is 47.5 ohm, '47,5%' and '47,0603' are 47 ohm
