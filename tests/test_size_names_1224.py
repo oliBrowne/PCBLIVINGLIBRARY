@@ -62,6 +62,22 @@ def test_the_size_in_other_spellings():
             assert _size(text, kind) is None, (text, kind, _size(text, kind))
 
 
+def test_a_size_given_both_ways():
+    """Inches and millimetres in one name: 0603 and 0402 are codes of both, so the other one says which is meant. 'RESC0201(0603)_N' and '0603 (0.6x0.3mm)'
+    are an 0201; both were built as an 0603 when the size came from the name by way of KiCad's library."""
+    for cell, size in {"RESC0201(0603)_N": "0201", "RESC0201(0603)33_L": "0201", "RESC0201[0603]_N": "0201", "RESC0201_0603_N": "0201", "RESC01005(0402)_N": "01005", "CR0603-0201": "0201",
+                       "0201 (0603 Metric)": "0201", "0603 (0.6x0.3mm)": "0201", "R0603 0.6x0.3": "0201", "0402 (0.4x0.2mm)": "01005", "0402 1.0x0.5mm": "0402", "0603 (1.6x0.8mm)": "0603",
+                       "0805 2.0x1.25mm": "0805", "R_0603_1608Metric_Pad0.98x0.95mm_HandSolder": "0603", "RESC0603(1608)_N": "0603", "RESC0603_N 0201": "0201"}.items():
+        assert SP.chip_size(cell, strict=True, kind="R") == size, (cell, size, SP.chip_size(cell, strict=True, kind="R"))
+        if "RESC" not in cell and "CR" not in cell:
+            assert SP.chip_size(f"RES 10K 1% {cell}") == size, (cell, size, SP.chip_size(f"RES 10K 1% {cell}"))
+    for cell in ("RESC0402(0603)_N", "RESC1608-0805", "RESC0603-0805", "0603 (2.0x1.25mm)", "0805 (1.6x0.8mm)", "0402 1.6x0.8", "RESC0201(0402)_N"):
+        for strict in (True, False):
+            size = SP.chip_size(cell, strict=strict, kind="R")
+            assert not size or size.startswith("conflict"), (cell, strict, size)
+        assert SP.footprint_for([cell], "R")[0] is None, cell
+
+
 def test_the_other_kind_of_part_is_no_size():
     """'0603C' on a resistor, 'RESC1608N' on a capacitor: the line contradicts itself and says so."""
     for kind, cells in {"R": ("0603C", "C0603K", "CAPC1608N", "CC1608-0603", "INDC1608N", "C_402"), "C": ("0603R", "RESC1608N", "CR1608-0603", "RES0603R", "R_402"),

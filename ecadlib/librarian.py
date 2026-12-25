@@ -44,7 +44,7 @@ from .fsutil import write_text_atomic
 from .httpcache import CachedHTTP
 from . import crosscheck as CC, holds as HL, messages as M, sheetsafe as SS
 from . import fp_tidy as FT, symbol_layout as SL
-from .kicad_index import DECIMAL_COMMA, DECIMAL_POINT, KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, plain_land, r_in_front, two_readings
+from .kicad_index import DECIMAL_COMMA, DECIMAL_POINT, KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, plain_land, two_ohms, two_readings
 from .order_codes import ONSEMI_CASE
 from .part_words import english
 
@@ -1876,6 +1876,32 @@ def package_clash(st, item, ln, row, kind):
     return _outline_clash(st, item, ln, row, kind) or _thermal_pad_missing(st, ln, row)
 
 
+def _cell_against_chip(fp, item, ln, chip, built):
+    """What the line's Footprint cell says against the two-pad chip that was built when the cell does not name that chip's size as a whole, so the size came
+    from the part number, the Value or the Description (2026-12-24: 'RF-C0402' beside the number of an 0201, 'MELF' beside '10k 0805' went out as if
+    the cell were empty). Beside a part number only another size or another body speaks against the chip; what is not understood ('Observed_R6') says
+    nothing. A line without one has only its words, so there every word of the cell must be understood of a plain chip of that size. Not asked of a footprint
+    a person picked for this very line."""
+    from . import stdparts as SP
+    cell, kind = str(ln.get("footprint") or "").strip(), next((k for k, pre in SP.CHIP_PREFIX.items() if built.startswith(pre + "_")), None)
+    if fp.get("chosen") and (not fp.get("chosen_for") or _settled_by_pick(fp, item, ln)):
+        return None                                                            # (who picked this footprint has read the cell)
+    if not cell or not kind or built.casefold() in (SP._strip_lib(cell).strip().casefold(), str(SP.kicad_name_now(cell, kind, SP.kicad_names())).casefold()):
+        return None                                                            # (the land has the cell's name, or the one KiCad gave it later)
+    said = SP.chip_size(cell, strict=True, kind=kind)
+    sizes = {said} if said in SP.IMPERIAL else SP.cell_sizes(cell, kind)
+    if sizes and chip not in sizes:
+        return f"footprint: the land built is {chip} ({built}) but the BOM footprint says {'/'.join(sorted(sizes))} ({cell[:60]!r}): check which size the part is"
+    if said == chip:
+        return None
+    if kind in ("R", "C", "L", "F") and (SP.other_body(cell) or kind == "C" and SP.says_polarized(cell) or _lands_named(cell[:200], True, kind="D", may=True) or
+                                         (_tant_cases(cell) or {_TANT_IMPERIAL.get(chip)}) != {_TANT_IMPERIAL.get(chip)}) or \
+            kind in ("R", "C") and not (_mpn_of(item) or any(SP.embedded_parts(ln.get(k), kind)[0] for k in ("value", "description"))) \
+            and SP.cell_left(cell, chip, kind):
+        return f"footprint: the land built is {built} but the BOM footprint says {cell[:60]!r}: check which package the part has"
+    return None
+
+
 def _outline_clash(st, item, ln, row, kind):
     """'footprint: ...' when the land built is a standard outline (a KiCad or table land: SOT-23-5, SOIC-8, D_SMA, a
     tantalum case, a chip size) and one of the line's own texts -- the BOM's footprint, description or value, the part
@@ -1937,7 +1963,11 @@ def _outline_clash(st, item, ln, row, kind):
             if (w == "BOM footprint" or w.startswith("BOM column")) and not SP.chip_size(cell) and (_families_named(cell[:200]) or _lands_named(
                     cell[:200], kind in ("D", "LED") or built.startswith("D_"), kind=kind) or _sits_another_way(cell[:200], built)):
                 return f"footprint: the land built is {built} but the {w} says {cell[:60]!r}: check which package the part has"
-        return None
+        return _cell_against_chip(fp, item, ln, chip, built)
+    if built and not read and kind in ("R", "C", "L") and (lib.endswith("_THT") or SP.other_body(built) or built.startswith(("D_", "CP_Elec_"))):
+        for w, t in texts:                                       # '10k 0805' on the land of a part with wires, a MELF, a diode, a can
+            if w != "BOM footprint" and (w != "BOM value" or SP.value_names_size(t, kind)) and SP.chip_size(t, kind=kind) in SP.IMPERIAL:
+                return f"footprint: the land built is {built} but the {w} says {t[:60]!r}: check which package the part has"
     # passive_kind names no diode and no transistor: a diode is known by its land (KiCad's name, one's own 'SMA') or folder
     cat = str(item.get("folder") or "").rsplit("/", 1)[-1]
     diode = kind in ("D", "LED") or built.startswith("D_") or cat == "Diodes" or \
@@ -3917,6 +3947,12 @@ def package_line(item, ln):
     return [str(_par(item).get("Manufacturer Part Number") or "").strip(), str(ln.get("footprint") or "").strip()]
 
 
+def _settled_by_pick(fp, item, ln):
+    """A person picked the footprint, for this very line."""
+    was, now = fp.get("chosen_for") or [None, None], package_line(item, ln)
+    return was[0] == now[0] and same_land_cell(was[1], now[1])
+
+
 def same_land_cell(a, b):
     """Two footprint cells are two spellings of one land: alike but for case, spaces, dashes and underscores ('SOT23'),
     or both name one standard land ('TO-236' and 'SOT-23')."""
@@ -4262,9 +4298,7 @@ class Run:
         the app's second step on the state of the first, so these see the land as built; a line said before is not
         said twice. -> st"""
         bom_fp, fp, sym = str(ln.get("footprint") or "").strip(), st.get("footprint") or {}, st.get("symbol") or {}
-        mpn, cell = package_line(item, ln)
-        was = fp.get("chosen_for") or [None, None]
-        settled = was[0] == mpn and same_land_cell(was[1], cell)      # a person picked the footprint, for this very line
+        settled = _settled_by_pick(fp, item, ln)                      # a person picked the footprint, for this very line
         if st.get("hint_fp") and not settled and not replaced_guess(st) and bom_fp and not cell_names_land(bom_fp, st["hint_fp"], kind) and not (
                 st.get("listed_land") and cell_names_land(bom_fp, st["listed_land"], "D")):   # R-BF-5: the BOM's land is
             by = st.get("order_code") or {}                                                          # built; the symbol
@@ -11007,7 +11041,7 @@ def passive_description(item, st, ln):
     value = RU.fmt_number(v, cat, "si_unit") + ("Ω" if cat == "Resistors" else "")
     if two_readings(raw):                                           # '4,700 pF' is held, 4.7 pF or 4.7 nF: as the BOM has it
         value = re.match(r"[\d,\s]+\w*", raw).group(0)
-    if cat == "Resistors" and r_in_front(raw) and not RC._filled(_par(item).get("Manufacturer Part Number")):
+    if cat == "Resistors" and two_ohms(raw) and not RC._filled(_par(item).get("Manufacturer Part Number")):
         value = raw.split()[0]                                      # (and 'R100', 100 or 0.1 ohm)
     beside = _ratings_beside(item, ln, cat)
     return " ".join(x for x in (f["cat3"], value, *(f[k] or beside.get(k) for k in ("tolerance", "voltage", "dielectric", "power")), pkg) if x)

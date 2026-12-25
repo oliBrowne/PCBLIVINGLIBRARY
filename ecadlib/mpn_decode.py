@@ -289,7 +289,7 @@ def _only_a_rating(cell, kind, note=False):
     one only in a note: '10%' may be a discount."""
     from . import stdparts as SP
     says = ratings_in(cell, "", kind)
-    toks = [x.strip(".,<>=\u2265!") for x in SP._SPLIT.split(SP._GLUE_UNIT.sub("", str(cell)))]
+    toks = [x.strip(".,<>=\u2265!") for x in SP._SPLIT.split(SP.with_units(str(cell)))]
     return bool((says.get("watts") if kind == "R" else says["volts"] or says["diel"]) or note and says["tol"]) and all(
         not x or SP._UNDERSTOOD.fullmatch(x) or x.lower() in _ASKING or re.fullmatch(r"(?i)\d+(?:[.,]\d+)?WV(?:DC)?", x) for x in toks)
 
@@ -377,7 +377,7 @@ def _own_volts(text, kind):
     figures of a plain part ('Ceramic 16V X7R', '10uF, 25V'), not the circuit's ('24V input bulk', '10V rail')."""
     from . import stdparts as SP
     plain = SP._PLAIN | SP._PLAIN_KIND.get(kind, set()) | _ASKING
-    toks = [x for x in (t.strip(".,<>=\u2265\u2264!+") for t in SP._SPLIT.split(SP._GLUE_UNIT.sub("", _volts_in_clear(text)))) if x]
+    toks = [x for x in (t.strip(".,<>=\u2265\u2264!+") for t in SP._SPLIT.split(SP.with_units(_volts_in_clear(text)))) if x]
     volts = [re.fullmatch(r"(?i)(\d+(?:[.,]\d+)?)(k?)v(?:dc)?", x) for x in toks]
     known = [bool(m or x.lower() in plain or SP._UNDERSTOOD.fullmatch(x) or SP._SIZE_TOKEN.fullmatch(x)) for x, m in zip(toks, volts)]
     said = [(i, float(m.group(1).replace(",", ".")) * (1e3 if m.group(2) else 1)) for i, m in enumerate(volts) if m]

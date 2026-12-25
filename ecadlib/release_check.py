@@ -977,12 +977,12 @@ def two_readings(item):
     """Why a resistor that an older version released with a Value like 'R100' is held now (generic_passive_hold: 100 ohm or 0.1 ohm), or None. Only
     that: a word that version did not know either held the part for its empty part number, and a release-anyway is matched on that hold's very words."""
     from .altium_export import description_value
-    from .kicad_index import r_in_front
+    from .kicad_index import two_ohms
     from .stdparts import generic_passive_hold
     value = next((str(p.get("value") or "") for p in item.get("parameters") or [] if p.get("name") == "Value"), "")
     folder = str(item.get("folder") or "")
     if not (item.get("librarian") or {}).get("passive") or "Resistor" not in folder or \
-            not r_in_front(value.strip() or description_value(str(item.get("description") or ""), "Resistors")):
+            not two_ohms(value.strip() or description_value(str(item.get("description") or ""), "Resistors")):
         return None
     return generic_passive_hold(folder, value, "", [item.get("description")])
 

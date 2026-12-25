@@ -103,29 +103,36 @@ def _cuts(s, allowed):
     return out[:2]
 
 
+def _ways(word):
+    """The ways to cut a Value's first word whole into its value and what stands right behind it: [['10k', '1%', '0603']]. Two when it reads two ways:
+    '2u250V' is 2 uF and 250 V or 2.2 uF and 50 V, '1k1/2W' 1 kohm and 1/2 W or 1.1 kohm and 2 W, '0R0402' 0 ohm of size 0402 or 40.2 milliohm."""
+    from .librarian import _e_series
+    m = _HEAD.match(word)
+    if not m:
+        return []
+    farads = bool(m[2] or m[4])
+    allowed, ends = _OF_KIND["C" if farads else "R"], [m.end()]
+    if m[1].isdigit() and (m[2] and not m[3] or m[7]):              # '4k71%', '4n7F50V': one or two decimals behind the multiplier
+        for n in (1, 2):
+            dec = word[m.end():m.end() + n]
+            if len(dec) == n and dec.isdigit() and _e_series(m[1] + dec) and (not farads or len((m[1] + dec).strip("0")) < 3):
+                unit = re.match(r"[FfHh]" if farads else r"[\u2126Ωω]|(?i:ohms?)", word[m.end() + n:])
+                ends.append(m.end() + n + (unit.end() if unit else 0))
+    ways = [[word[:e], *cut] for e in ends for cut in _cuts(word[e:].removeprefix("/"), allowed)]
+    if re.fullmatch(r"\d+[kKMRr]\d{3,}", word) and _e_series(re.sub(r"\D", "", word)):
+        ways.append([word])                                         # ('0R0402' read as it stands)
+    return ways
+
+
 @functools.lru_cache(maxsize=4096)
 def unglue(s):
     """A Value with what stands right behind its value set apart: '100nF50V' -> '100nF 50V', '10k1%0603' -> '10k 1% 0603', '4k71%' -> '4k7 1%'. A text
-    that can be cut in two ways ('2u250V'; '0R0402' is 0 ohm of size 0402, or 40.2 milliohm) or not at all stays as it is."""
-    from .librarian import _e_series
+    that can be cut in two ways (_ways) or not at all stays as it is."""
     toks = _GAP.split(s)
-    m = _HEAD.match(toks[0])
-    if not m or m.end() == len(toks[0]) and len(toks) == 1:
-        return s
-    word, end, farads = toks[0], m.end(), bool(m[2] or m[4])
-    allowed, ends = _OF_KIND["C" if farads else "R"], [end]
-    if m[1].isdigit() and (m[2] and not m[3] or m[7]):              # '4k71%', '4n7F50V': one or two decimals behind the multiplier
-        for n in (1, 2):
-            dec = word[end:end + n]
-            if len(dec) == n and dec.isdigit() and _e_series(m[1] + dec) and (not farads or len((m[1] + dec).strip("0")) < 3):
-                unit = re.match(r"[FfHh]" if farads else r"[\u2126Ωω]|(?i:ohms?)", word[end + n:])
-                ends.append(end + n + (unit.end() if unit else 0))
-    ways = [[word[:e], *cut] for e in ends for cut in _cuts(word[e:], allowed)]
-    if re.fullmatch(r"\d+[kKMRr]\d{3,}", word) and _e_series(re.sub(r"\D", "", word)):
-        ways.append([word])                                         # ('0R0402' read as it stands)
+    m, ways = _HEAD.match(toks[0]), _ways(toks[0])
     if len(ways) != 1:
         return s
-    toks[0] = " ".join(ways[0])
+    toks[0], allowed = " ".join(ways[0]), _OF_KIND["C" if m[2] or m[4] else "R"]
     for i in range(2, len(toks), 2):                                # '100nF 50V10%'
         cut = _cuts(toks[i], allowed) if toks[i] else []
         if len(cut) == 1:
@@ -133,7 +140,7 @@ def unglue(s):
     return "".join(toks)
 
 
-_PROGRAM = re.compile(r"\s*(\d(?:\.\d+)?[eE]-\d\d?)\s*([FH])(?![A-Za-z0-9])")     # '1e-06F', '4.7E-6 F': a number as a program writes it
+_PROGRAM = re.compile(r"(?<![\w.,])(\d{1,3}(?:\.\d+)?[eE]-\d\d?)\s*([FH])(?![A-Za-z0-9])")     # '1e-06F', '4.7E-6 F', '100e-9F': a number as a program writes it
 
 
 def _as_people_write(m):
@@ -166,13 +173,29 @@ def split_value(s):
     return v, u, rest
 
 
+# '0603R', '1206 ohm', '0402K': a chip size where the number of a value would be, and '047uF', which lost its point. No resistor or capacitor has these
+# values (1210 ohm is one of the E96 series), and '603 ohm' or '0.0603 ohm' ('R0603') is not what the cell says
+NO_NUMBER = re.compile(r"0+[1-9]\d*|1005|1206|1608|1808|1812|1825|2010|2012|2220|2225|2512|3216|3225|4532|5025|5750|6332")
+R_AND_SIZE = re.compile(r"[Rr](0201|0402|0603|0805|1206|1210|1812|1825|2010|2220|2225|2512)(?!\d)")
+
+
+def no_number(s):
+    """The chip size, or number with a lost point, that a Value has where the number of a value would be: '0603' of '0603R', '0603 ohm', 'R0603' and '0603nF',
+    '047' of '047uF'. '' for a value, and for a size alone or beside a value ('0603', '0603 10k')."""
+    s = short_units(str(s or "").strip())
+    if m := R_AND_SIZE.fullmatch(s):
+        return m[1]
+    m = re.match(r"(\d+)\s*(?:([pnuµμm]?[FfHh]|[PNU][FH]|[pnuµμPNU])|[mkKMGRr]?[\u2126Ωω]|[mkKMGRr])(?![A-Za-z0-9])", s)
+    return m[1] if m and (NO_NUMBER.fullmatch(m[1]) or m[2] and m[1] == "1210") else ""
+
+
 def read_value(s):
     """split_value with the multiplier it used: (value, multiplier letter or '', unit, rest)."""
     s = short_units(str(s or "").strip())
     s = re.sub(r"^\.(?=\d)", "0.", s)                                # '.1uF'
     s = re.sub(r"^(\d+(?:[.,]\d+)?\s*)([UNP])(?=[FH](?![A-Za-z0-9]))", lambda m: m.group(1) + m.group(2).lower(), s)   # 10UF
     m = re.match(r"^R(\d+)\s*(?:Ω|ω|(?i:ohms?))?(?=\s|$)", s)          # R47 = 0.47 ohm (R005 = 5 milliohm); never
-    if m:                                                               # 'R1,R2' (designators) or 'R5F104' (an MPN)
+    if m and not R_AND_SIZE.match(s):                                  # 'R1,R2' (designators) or 'R5F104' (an MPN)
         return float("0." + m.group(1)), "R", "R", s[m.end():].strip()
     m = re.match(r"^(\d+)([pnuµμmkKMGRr])(\d+)" + _UNIT + "(?!%)", s)   # 4k7 / 4R7 / 4r7 notation
     if m:
@@ -186,7 +209,7 @@ def read_value(s):
         if not m:
             return None, "", "", s
         v, pre, u = float(m.group(1).replace(",", ".")), m.group(2), m.group(3)
-        if not pre and not u and unread_multiplier(s):
+        if not pre and not u and unread_multiplier(s) or (pre or u) and no_number(s):
             return None, "", "", s
     pre = "R" if pre == "r" else pre
     v *= SI["r" if pre == "R" else pre]
@@ -226,17 +249,27 @@ _R_FIRST = re.compile(r"R([1-9]\d*)\s*(?:Ω|ω|(?i:ohms?))?(?=\s|$)|(?=\d)(?:(?:
                       r"(?:[\s,;/_-]|[()])+)+[Rr]([1-9]\d*)(?:Ω|ω|\s*(?i:ohms?))?(?![\w.])")
 
 
-def r_in_front(s):
-    """'R100' -> ('100', '0.1'), the two values in ohm of a resistor's Value that begins with an R and whole ohms: the R is
-    the decimal point of a marking (0.1 ohm), and lists write 100 ohm so too. None for any other value: 'R010' has a zero
-    behind the R (10 milliohm; nobody writes 010 ohm), 'R0' is 0 either way. read_value takes the decimal point: a part
-    number says which it is, and without one nothing should be built, picked or merged by such a value. A coil's R47 is
-    0.47 uH: not asked for one."""
-    text = short_units(str(s or "").strip())
-    size = re.match(r"0+[Rr](0402|1210)(?![\w.])", text)              # '0R0402': 0 ohm of that size, or 40.2 milliohm (unglue left it whole)
-    m = size or _R_FIRST.match(text)
-    ohms = m and (m.group(1) or m.group(2))
-    return ("0" if size else ohms, f"{float('0.' + ohms):g}") if m else None
+# '10.000', '4.700 ohm': the point of a number with three decimals, or a thousands point ('0.100' and '4.70' can only be the first)
+_POINT_3 = re.compile(r"([1-9]\d{0,2})\.(\d\d0)(?!\d)\s*(?:[\u2126Ωω]|R(?![A-Za-z0-9])|(?=$|[\s,;/(]))")
+
+
+def two_ohms(s):
+    """'R100' -> ('100', '0.1'), the two values in ohm of a resistor's Value that reads two ways; None for any other value. An R in front of whole ohms is
+    the decimal point of a marking (0.1 ohm), and lists write 100 ohm so too; 'R010' has a zero behind the R (10 milliohm; nobody writes 010 ohm), 'R0'
+    is 0 either way. '1k1/2W' is 1 kohm and 1/2 W or 1.1 kohm and 2 W, '0R0402' 0 ohm of size 0402 or 40.2 milliohm (_ways), '10.000' 10 ohm or ten
+    thousand. read_value takes one of them: a part number says which it is, and without one nothing should be built, picked or merged by such a value. A
+    coil's R47 is 0.47 uH: not asked for one."""
+    text, number = short_units(str(s or "").strip()), lambda v: f"{v:.0f}" if v == int(v) else f"{v:g}"
+    if m := _R_FIRST.match(text):
+        ohms = m.group(1) or m.group(2)
+        return ohms, f"{float('0.' + ohms):g}"
+    word = _GAP.split(text)[0]
+    ways = _ways(word)
+    if len(ways) > 1 and _HEAD.match(word)[7]:                      # (a farad's or henry's value that can be cut in two ways is not read at all)
+        one, two = (read_value(w[0])[0] for w in ways[:2])
+        return (number(one), number(two)) if one != two else None
+    m = _POINT_3.match(text)
+    return (number(float(f"{m[1]}.{m[2]}")), m[1] + m[2]) if m else None
 
 
 def parse_value(s, with_unit=False):
@@ -399,7 +432,7 @@ class KiCadIndex:
                 sv, su = parse_value(own, True)
                 if (sv is not None and abs(sv - v) <= 1e-6 * v and not (u and su and u != su)     # 0R == 0; 10uF != 10uH
                         and not two_readings(own)
-                        and (ref_class not in ("", "R") or words(own) == words(value) or not (r_in_front(value) or r_in_front(own)))
+                        and (ref_class not in ("", "R") or words(own) == words(value) or not (two_ohms(value) or two_ohms(own)))
                         and package_of(s.props.get("Footprint"), s.name) == package and self._same_class(s, ref_class)):
                     return s, "value+package"         # ('R100' is 100 or 0.1 ohm: only a part whose Value is written the same)
         return None, None

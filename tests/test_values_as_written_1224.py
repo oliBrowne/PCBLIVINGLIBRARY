@@ -117,12 +117,86 @@ def test_small_r_and_capitals(tmp_path):
 
 @lite
 def test_numbers_a_program_wrote(tmp_path):
-    want = {"1e-06F": "CAP 1uF 0603", "1.8e-08F": "CAP 18nF 0603", "2.2e-11F": "CAP 22pF 0603", "1.0E-7 F": "CAP 100nF 0603", "10muF": "CAP 10uF 0603"}
+    want = {"1e-06F": "CAP 1uF 0603", "100e-9F": "CAP 100nF 0603", "4.7e-6F": "CAP 4.7uF 0603", "22e-12F": "CAP 22pF 0603", "1.8e-08F": "CAP 18nF 0603", "2.2e-11F": "CAP 22pF 0603", "1.0E-7 F": "CAP 100nF 0603", "10muF": "CAP 10uF 0603"}
     for value, item in _each(tmp_path, "C", want):
         assert item["status"] == "ready", (value, _why(item))
         assert item["description"] == want[value], (value, item["description"])
-    for text in ("1e6F", "4E7", "1E3", "1e-06", "1e-06X"):                      # (4E7 is 4.7 ohm to some and 40 megohm to others)
+    for text in ("1e6F", "4E7", "1E3", "1e-06", "1e-06X", "1100e-9F", "X1e-06F", "3.1.1e-06F"):                      # (4E7 is 4.7 ohm to some and 40 megohm to others)
         assert K.short_units(text) == text, text
+
+
+# ------------------------------------------------------------------ what is no value, or could be two
+# a chip size where the number of a value would be, or a number that lost its point ('.47uF')
+NO_NUMBER = {"R": ("0603R", "0603 R", "0603r", "0603 ohm", "0603Ω", "R0603", "R1206", "0402K", "0402 k", "0805M", "1206R", "1206 ohm", "2512 R", "2010R", "SMD 0603 R", "0603 K47", "047k", "0100R"),
+             "C": ("0603nF", "0603 pF", "0603n", "0603N", "0603P", "1206n", "0805 uF", "0805uF", "0402 pF", "047uF", "01uF", "0022 uF")}
+
+
+@lite
+def test_a_chip_size_is_no_number_of_a_value(tmp_path):
+    """'0603R' went out as 603 ohm, 'R0603' as 0.0603 ohm and '0603nF' as 603 nF (in 0.4.2 too)."""
+    for kind, values in NO_NUMBER.items():
+        for value, item in _each(tmp_path / kind, kind, values):
+            assert item["status"] == "held", (value, item["description"])
+            assert not any(c in item["description"].replace(value, "") for c in ("Ω", "pF", "nF", "uF")), (value, item["description"])
+            assert K.parse_value(value) in (None, 603, 2512) and not SP.stated_value(value, kind), (value, K.parse_value(value), SP.stated_value(value, kind))
+    for n, (value, size, status) in enumerate((("1210R", "1210", "held"), ("1210 ohm", "1210", "held"), ("SMD 1210 R", "1210", "held"), ("1210 K", "1210", "held"), ("1210M", "1210", "held"), ("1210 kohm", "1210", "held"), ("1k21", "1210", "ready"), ("1.21k 1210", "1210", "ready"),
+                                               ("1210R", "0603", "ready"), ("1210 ohm", "0603", "ready"), ("1210 pF", "1210", "held"))):
+        kind = "C" if "F" in value else "R"
+        item = _each(tmp_path / f"n{n}", kind, (value,), size=size)[0][1]              # (1210 is the one size that is a resistor's value too: 1.21 kohm)
+        assert item["status"] == status, (value, size, item["description"], _why(item))
+    for value, want in (("1210 ohm", 1210), ("1210R", 1210), ("1k21", 1210), ("0R", 0), ("00R", 0), ("0.603R", 0.603), ("R010", 0.01), ("0k47", 470), ("0R0005", 0.0005), ("10603R", 10603)):
+        assert K.parse_value(value) == want, (value, K.parse_value(value))
+
+
+def test_a_size_is_never_joined_with_the_word_beside_it():
+    """'SMD 0603 R100' was read as 603.1 ohm, '1206 R010' as 1206.01 and '100 R0603' as 100.06: a space is taken out only between a number and its own unit."""
+    for size in ("0201", "0402", "0603", "0805", "1206", "1210", "1812", "2010", "2512", "1608", "2012", "3216"):
+        for kind, words in (("R", ("R100", "R010", "K47", "R", "K", "M", "ohm")), ("C", ("nF", "uF", "pF"))):
+            for word in words:
+                for text in (f"{size} {word}", f"SMD {size} {word}", f"{word} {size}", f"RES {size} {word} 1%"):
+                    if size == "1210" and word in ("R", "K", "M", "ohm"):
+                        continue                                                # (1210 ohm is a value of the E96 series)
+                    assert not SP.stated_value(text, kind), (text, SP.stated_value(text, kind))
+        for value, ohms in (("10k", 1e4), ("4k7", 4700), ("100R", 100), ("0R1", 0.1), ("22 ohm", 22), ("4.7 kOhm", 4700), ("1 M", 1e6)):
+            for text in (f"{size} {value}", f"{value} {size}", f"SMD {size} {value} 1%", f"{size}/{value}", f"RES {value} {size}", f"{value} R{size}", f"R{size} {value}"):
+                got = SP.stated_value(text, "R")
+                assert got and abs(K.parse_value(got) - ohms) < 1e-9 * ohms or "R" + size in text and size in SP.METRIC and not got, (text, got)
+        for value, farads in (("100nF", 1e-7), ("4u7", 4.7e-6), ("10 pF", 1e-11), ("2.2 uF", 2.2e-6)):
+            for text in (f"{size} {value}", f"{value} {size}", f"SMD {size} {value} 50V", f"{value} C{size}", f"C{size} {value}"):
+                got = SP.stated_value(text, "C")
+                assert got and abs(K.parse_value(got) - farads) < 1e-9 * farads, (text, got)
+
+
+@lite
+def test_a_size_in_front_of_an_r_and_ohms(tmp_path):
+    for n, (value, want) in enumerate((("0603 R010", "RES 0.01Ω 0603"), ("0603 R100", None), ("SMD 0603 R100", None), ("0603 R47 1%", None), ("100 R0603", None))):
+        item = next(iter(_plan(tmp_path / str(n), f"R1,1,{value},R_0603_1608Metric,,").values()))
+        assert (item["status"], item["description"]) == ("ready", want) if item["status"] == "ready" else want is None or "R010" in value, (value, item["description"], _why(item))
+        assert "603" not in item["description"].replace(value, "").replace("0603", ""), (value, item["description"])
+
+
+@lite
+def test_watts_behind_a_bar_that_can_be_cut_in_two_ways(tmp_path):
+    """'0R1/2W' is 0.1 ohm and 2 W, or 0 ohm and 1/2 W; '10k1/2W' can only be 10k (no resistor of 10.1 kohm is sold)."""
+    for value, one, two in (("0R1/2W", "0", "0.1"), ("1R1/2W", "1", "1.1"), ("1k1/2W", "1000", "1100"), ("2k2/3W", "2000", "2200"), ("2R25W", "2", "2.2")):
+        item, = (i for _, i in _each(tmp_path / value.replace("/", "_"), "R", (value,)))
+        assert item["status"] == "held" and f"reads two ways, {one} ohm or {two} ohm" in _why(item), (value, item["description"], _why(item))
+    want = {"10k1/2W": "RES 10kΩ 1/2W 2512", "4k7/2W": "RES 4.7kΩ 2W 2512", "10R/2W": "RES 10Ω 2W 2512", "0R1 2W": "RES 0.1Ω 2W 2512", "1k1/4W": "RES 1kΩ 1/4W 2512"}
+    for value, item in _each(tmp_path / "one", "R", want, size="2512"):
+        assert (item["status"], item["description"]) == ("ready", want[value]), (value, item["description"], _why(item))
+
+
+@lite
+def test_other_values_that_read_two_ways_wait(tmp_path):
+    """No real list of 2,141 has one of these on a plain part that is ready; each went out as one of its two readings."""
+    held = {"R": ("10.000", "4.700", "100.000", "1.500", "10k@25C", "10k @ 25°C", "10K at 25C", "10K+10K", "4k7 + 4k7"), "C": ("0.1mF", "1mF", "10 mF", "100nF+100nF", "1.500 pF", "4.700nF")}
+    for kind, values in held.items():
+        for value, item in _each(tmp_path / kind, kind, values):
+            assert item["status"] == "held", (value, item["description"])
+    ready = {"R": ("10.0", "4.70", "0.010 ohm", "10k 1/10W @ 70C", "10k +/-1%", "10k +1%", "100.0"), "C": ("0.100uF", "0.010 uF", "1.50 pF", "10uF +/-10%")}
+    for kind, values in ready.items():
+        for value, item in _each(tmp_path / f"{kind}x", kind, values):
+            assert item["status"] == "ready", (value, _why(item))
 
 
 @lite
@@ -155,12 +229,14 @@ def test_a_description_in_the_value_column_says_no_more_than_a_plain_part(tmp_pa
 
 @lite
 def test_a_size_with_an_r_in_front_is_no_second_value(tmp_path):
-    """'R0402_100K_1%' is how a CAD library names its symbol: size, value, tolerance. With nothing or a space behind it 'R0402' is 0.0402 ohm to other
-    checks, and waits as before; R47 is no size."""
-    for n, (value, size, word) in enumerate((("R0402_100K_1%", "0603", "0402"), ("R0603 4K7", "0603", "more than one value"),
+    """'R0402_100K_1%' is how a CAD library names its symbol: size, value, tolerance. R47 is no size."""
+    for n, (value, size, word) in enumerate((("R0402_100K_1%", "0603", "0402"), ("R0603 4K7", "0805", "0603"), ("R1210 4K7", "0805", "1210"),
                                              ("R47_100R", "0603", "more than one value"), ("R1000_10k", "0603", "more than one value"))):
         item = _each(tmp_path / str(n), "R", (value,), size=size)[0][1]
         assert item["status"] == "held" and word in _why(item), (value, item["description"], _why(item))
+    for n, value in enumerate(("R0603 4K7", "4K7 R0603", "R0603_4K7", "0603 4K7")):
+        item = _each(tmp_path / f"x{n}", "R", (value,))[0][1]
+        assert (item["status"], item["description"]) == ("ready", "RES 4.7kΩ 0603"), (value, item["description"], _why(item))
     assert SP.several_values("Resistors", "R1210_10k") is None and SP.several_values("Resistors", "R1210_10k_12k") == ("10k", "12k")
 
 

@@ -13,7 +13,7 @@ import pandas as pd
 from . import connectors, providers as P, sheetsafe as SS
 from .fsutil import report_file
 from .httpcache import CachedHTTP
-from .kicad_index import KiCadIndex, norm_mpn, package_of, parse_value, r_in_front, two_readings
+from .kicad_index import KiCadIndex, norm_mpn, package_of, parse_value, two_ohms, two_readings
 from .migrate import FOLDERS
 
 FIELDS = {   # canonical field -> header synonyms (normalised: lowercase, punctuation -> space)
@@ -3789,7 +3789,7 @@ def triage(lines, index, provs, http, shared=None, progress=None):
         if both:
             notes.append(f"value {ln['value'].strip()} reads two ways: {both[0]} or {both[1]} (a decimal or a thousands comma); "
                          "no library part was picked by it: write the value without the comma")
-        ohms = r_in_front(ln.get("value")) if cls and cls.group(0) == "R" and not pns and not sym else None
+        ohms = two_ohms(ln.get("value")) if cls and cls.group(0) == "R" and not pns and not sym else None
         if ohms:
             notes.append(f"value {ln['value'].strip()} reads two ways: {ohms[0]} or {ohms[1]} ohm; no library part was picked by it: "
                          f"write {ohms[0]}R or {ohms[1]}R")

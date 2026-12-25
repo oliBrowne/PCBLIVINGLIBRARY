@@ -30,15 +30,15 @@ def _why(item):
 def test_the_two_readings_of_an_r_in_front():
     for text, both in (("R100", ("100", "0.1")), ("R22", ("22", "0.22")), ("R4700", ("4700", "0.47")), ("R5", ("5", "0.5")), ("R100 1%", ("100", "0.1")),
                        ("R100Ω", ("100", "0.1")), ("R100 ohm", ("100", "0.1")), ("R100OHM", ("100", "0.1")), (" R33 (0603)", ("33", "0.33"))):
-        assert KI.r_in_front(text) == both, (text, KI.r_in_front(text))
+        assert KI.two_ohms(text) == both, (text, KI.two_ohms(text))
     # behind a size, a tolerance or a power (review of #535: only the first word was looked at)
     for text in ("1% R100", "0603 R100", "0.1W R100", "0603 1% R100", "1/10W R100", "1%,R100", "0603/R100", "0603-R100", "1% (R100)", "0603 SMD R100 1%", "0603 R100/1%", "1% R100Ω", "1% r100"):
-        assert KI.r_in_front(text) == ("100", "0.1"), (text, KI.r_in_front(text))
+        assert KI.two_ohms(text) == ("100", "0.1"), (text, KI.two_ohms(text))
     # a zero right behind the R is only ever the decimal point's: R010 is 10 milliohm, and nobody writes 010 ohm; the others are other values or none, or
     # say the ohms in the word before ('10k R100': the R100 of the board)
     for text in ("R010", "R005", "R0", "R000", "R0100", "0R1", "22R", "100R", "R100R", "4R7", "1M", "10k", "R1,R2", "R100/1%", "R5F104", "RES", "", None, "100", "1% R010", "1% 100R", "0603 10k",
                  "100R R100", "10k R100", "4K7 R12", "0R1 R100", "200 R5", "4.7K R1 0603", "1K Resistor R5", "0603 ERJ-R100A", "1% R1.5", "0603R", "2N7002 R1"):
-        assert KI.r_in_front(text) is None, (text, KI.r_in_front(text))
+        assert KI.two_ohms(text) is None, (text, KI.two_ohms(text))
 
 
 @lite
