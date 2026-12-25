@@ -596,6 +596,10 @@ A source independent of the guess is, for each kind of guess:
   Longer or shorter pads at the same place are your style and stay ready. When none of them names a package ecadlib has
   a land for, a review line says that the footprint was compared with nothing. This is asked again on every run, also of a
   footprint you picked by hand and of a library an older version built.
+* **The Footprint cell of a two-pad chip** (resistor, capacitor, coil) is compared with the chip that was built also when the size came from another
+  cell. Beside a part number, a cell that says another size or another body holds the part: `RF-C0402` beside the number of an 0201, `MELF` beside
+  an 0603. A cell that says neither (`SMD`, `Observed_R6`) does not. Without a part number every word of the cell has to be understood of that chip.
+  A second column for the package (`Package`, `Case`) is read the same way. A footprint you picked for that line settles the question.
 * **KiCad symbol matched by name + an ordering suffix**, and **a family-table pinout** (SOT-23 regulators, transistors):
   the part search's case for this exact MPN must name the symbol's own land, and the datasheet's pin table must agree as
   above.

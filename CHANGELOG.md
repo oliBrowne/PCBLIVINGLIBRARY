@@ -7,6 +7,31 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Added
+
+- **More ways to write the size of a plain resistor, capacitor or coil are read** when they are the whole Footprint cell: `603`, `0603R`,
+  `C0603K`, `RESC1608N`, `RESC0603(1608)_N`, `CC1005-0402`, EAGLE's `0207/10` and `0204V`, and names KiCad has given up, such as
+  `R_0805_HandSoldering` (the part gets the land KiCad has today). `RESC0603N`, `1005`, `C1608` and `M0805` can mean two things, so they
+  still wait. [All of them in a table](docs/footprints-and-symbols.md#ways-to-write-a-size)
+- **Values are read the way lists write them:** `100p0603`, `10uF16V`, `10k1%0603`, `10k1/4W`, `10r`, `4U7`, `100N`, `1e-06F`, or a whole
+  description such as `CAP CER 0.1UF 50V X7R 0805`.
+- Together: in 345 real lists that write sizes or values like these, 4,561 of 12,114 parts are ready without a person. With 0.4.2 it was
+  3,310.
+
+### Changed
+
+- A Footprint cell that says another part than the chip that was built is asked about: `RF-C0402` beside the part number of an 0201, `805`
+  beside that of an 0603, `MELF` beside `10k 0805`.
+- Without a part number, a Value that is none or that can be read in two ways waits: `0603R`, `R0603`, `0402K`, `0603nF`, `0R1/2W`,
+  `2u250V`, `10.000`, `0.1mF`, `10k@25C`, `10K+10K`. Until now `0603R` went out as 603 ohm.
+- Both are asked in a library that an older version made, too, on the next normal run. A description that was wrong is corrected or waits as
+  a change: `100p0603` is 100 pF now and was 100.06 pF.
+
+### Fixed
+
+- A capacitor line with the value `10k, 22` ended the whole run with an error.
+- `RESC0201(0603)_N` and `0603 (0.6x0.3mm)` are an 0201. They were built as an 0603.
+
 ## [0.4.2] - 2026-12-24
 
 ### In short
