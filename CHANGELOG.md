@@ -1369,6 +1369,9 @@ the part below it, this one is right.
   use, because a checked KiCad land is built in place of the read's pads (GBU4A, KBU4A). That already held for any other
   second source. Both reads must have given the sizes the land was picked by (body, pitch, pin count, exposed pad), and
   the release goes when the read's own pads are built after all.
+- When a datasheet has no drawing of the package but names the maker's drawing by its number (now also NXP's outline
+  numbers, SOT1969-1, and a package known only from the part's own ordering row), or links to it from its mechanical
+  section, that drawing is fetched from the maker and read with it. You are asked to check that it is this part's package.
 - `ecadlib mcp --http`: a refused request (wrong origin, no token, not JSON) gets its answer on Windows too. The connection
   could close before the request was taken in, and the client then saw "connection aborted" in place of the reason.
 - A held datasheet read now says what to check: the package, the pads or the pin names, and why nothing separate confirmed

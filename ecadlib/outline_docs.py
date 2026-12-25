@@ -15,9 +15,11 @@ from . import ds_route as DR
 # documents only as "Outline Number 21-0664" / "Land Pattern Number 90-0397", MAX22201's Package Information)
 CODES = [(re.compile(r"(?<![A-Z0-9])(98A[A-Z]{2,3}\d{5}[A-Z])(\d)?(?![A-Z0-9])"), "nxp", None),   # 98ASS23174W(1)
          (re.compile(r"(?<![A-Z0-9])(C04-\d{3,5}[A-Z]?)(?![A-Z0-9])"), "microchip", None),       # C04-076
+         (re.compile(r"(?<![A-Z0-9])(SOT\d{3,4}-\d{1,2})(?![A-Z0-9])"), "sot", None),           # SOT1969-1 (SE050)
          (re.compile(r"(?<![A-Z0-9-])(21-\d{4,6}[A-Z]?)(?![A-Z0-9])"), "maxim", re.compile(r"OUTLINE")),
          (re.compile(r"(?<![A-Z0-9-])(90-\d{4,6}[A-Z]?)(?![A-Z0-9])"), "maxim", re.compile(r"LAND\s*PATTERN"))]
 LINKS = {"nxp": ["https://www.nxp.com/docs/en/package-information/{code}.pdf"],
+         "sot": ["https://www.nxp.com/docs/en/package-information/{code}.pdf"],
          "microchip": [],                                # versioned Packaging Specification: the folder or web search
          "maxim": {"21": ["https://pdfserv.maximintegrated.com/package_dwgs/{code}.PDF"],
                    "90": ["https://pdfserv.maximintegrated.com/land_patterns/{code}.PDF"]}}
@@ -335,12 +337,68 @@ def _same_package(own, toks):
     return bool(counted & toks) if counted else bool(own) and DR._tok_match(own, toks)
 
 
+# NXP's own names for its no-lead packages: HX2QFN20, HVQFN32, XQFN16, HWQFN24 are QFNs of that many leads
+_NXP_QFN = re.compile(r"(?<![A-Z0-9])(?:H?[VWXU]\d?|H)QFN(?=\d{1,3}(?![0-9]))")
+# "MAX17048G+T10 -40°C to +85°C 8 TDFN-EP*": the leads and the family on the ordering row of this very part number
+_ORDER_ROW = re.compile(r"(?<![\w.+-])(\d{1,3})\s+(SO|SOIC|SSOP|QSOP|TSSOP|PDIP|DIP|TQFN|QFN|TDFN|DFN|UMAX|µMAX|SC70|TQFP|"
+                        r"LQFP|WLP)(?:-EP)?(?![A-Z0-9])")
+
+
+def ordered_package(texts, part):
+    """The package the ordering rows of this exact part number print ('8-TDFN'), for a parts list that names none: every
+    row that starts with the whole number (reel code, + and # included) must say the same one. None otherwise."""
+    want, got = re.sub(r"\s+", "", str(part or "").upper()), set()
+    for t in texts or ():
+        for ln in DR.norm_text(t or "").upper().splitlines():
+            if len(want) >= 5 and ln.split()[:1] == [want]:
+                rows = _ORDER_ROW.findall(ln)
+                got.add("{}-{}".format(*rows[0]).replace("µ", "U") if len(rows) == 1 else None)
+    return got.pop() if len(got) == 1 else None
+
+
+_SOT = re.compile(r"(?<![A-Z0-9])SOT\d{3,4}-\d{1,2}(?![A-Z0-9])")
+
+
+def _others_outlines(texts, part):
+    """The document numbers that are another part's by this part's own row: "MPXV7002DP Trays SOT1693-1" gives the outline,
+    so SOT1693-3, and the 98ASA99303D captioned with it, are its sister's. Empty when no row that starts with this exact
+    number prints one outline."""
+    want = re.sub(r"\s+", "", str(part or "").upper())
+    lines = [ln for t in texts or () for ln in DR.norm_text(t or "").upper().splitlines()]
+    own = {c for ln in lines if len(want) >= 5 and ln.split()[:1] == [want] for c in _SOT.findall(ln)}
+    if len(own) != 1:
+        return set()
+    out = set()
+    for ln in lines:
+        if set(_SOT.findall(ln)) - own and not own & set(_SOT.findall(ln)):
+            out |= {m.group(1) for rx, maker, _ in CODES if maker in ("nxp", "sot") for m in rx.finditer(ln)}
+    return out
+
+
+def _nxp_outline(texts, rows, codes):
+    """Is this one number of an outline NXP keeps in a document of its own, with no drawing of it in the sheet? Two
+    numbers do not say which is this part's (PCA9306DP: SOT505-1, its DP1 SOT505-2); another maker's SOT223-3 is a plain
+    case name, and Nexperia's outlines are not on NXP's site; a caption ("Fig. 24. Package outline SOT1197-1") or a page
+    that is only a picture may be the drawing."""
+    said = " ".join(t or "" for t in texts).upper()
+    if len(codes) != 1 or not re.search(r"(?<![A-Z0-9])NXP(?![A-Z0-9])", said) or "NEXPERIA" in said:
+        return False
+    return not any(r["blank"] and i or "PACKAGE OUTLINE" in t.upper() and codes[0] in t.upper() and not r["toc"]
+                   for i, (t, r) in enumerate(zip(texts, rows)))
+
+
 def refs(texts, part=None, package=None):
     """[(document number, maker, 1-based page)] the PDF prints for this part's package, when it has no drawing of
     it. A number counts only on a line (or the line before it) that names this package: a list of every package's
     document numbers gives this one's only."""
     if not texts or not any(rx.search(DR.norm_text(t).upper()) for t in texts for rx, _, _ in CODES):
         return []
+    # (DigiKey's case names: "20-XFQFN Exposed Pad" is a 20-lead QFN; the reader passes the part number when the list
+    # names no package)
+    package = re.sub(r"^\s*(\d{1,3})-[VWXUT]F?QFN\b.*", r"QFN-\1", str(package or ""))
+    package = package if DR.package_tokens(package) else ordered_package(texts, part) or package
+    others = _others_outlines(texts, part)
+    texts = [_NXP_QFN.sub("QFN", DR.norm_text(t or "").upper()) if "SOT" in (t or "") else t for t in texts]
     rows, own, _, _ = DR.page_scores(texts, part, package)
     if not own or _has_drawing(texts, rows):
         return []
@@ -376,7 +434,44 @@ def refs(texts, part=None, package=None):
             code = _ordered_code(texts, part, lines)  # one whose package code the part's ordering line prints
             table = [x for x in table if x[0] == code] if code else []
         out += [ref for _, ref in table]
+    out = [x for x in out if x[0] not in others]
+    if any(maker == "sot" for _, maker, _ in out) and not _nxp_outline(texts, rows, [c for c, m, _ in out if m == "sot"]):
+        out = [x for x in out if x[1] != "sot"]
     return out[:MAX_DOCS]
+
+
+# ---------------------------------------------------------------- the drawing a datasheet links to (no number printed)
+# "6.1 Mechanical Dimensions and Land Pattern: the module's dimensions are accessible from the Renesas website -
+# 16-Module" (DA14531MOD): the words are a link to the maker's own drawing PDF
+_MECHANICAL = re.compile(r"MECHANICAL (?:DIMENSIONS|DRAWING|DATA|SPECIFICATION)|PACKAGE (?:OUTLINE|DRAWING|DIMENSIONS|INFORMATION)|"
+                         r"LAND PATTERN|OUTLINE DRAWING")
+_DRAWING_URL = re.compile(r"/psc/|package|outline|drawing|land[-_]?pattern|footprint|mechanical", re.I)
+
+
+def linked_drawings(data, texts, page_url):
+    """[(link, 1-based page)] of the package drawing the datasheet itself links to: a link on a page headed as its
+    mechanical data, to the host the datasheet came from (page_url), whose address says it is a drawing. Only when there is one: a
+    sheet that links several packages' drawings does not say here which is this part's."""
+    from urllib.parse import urlparse
+    host = (urlparse(str(page_url or "")).hostname or "").lower()
+    if not host or data is None:
+        return []
+    try:
+        import pypdf
+        r, out = pypdf.PdfReader(io.BytesIO(data)), {}
+        for i, t in enumerate(texts or ()):
+            if not _MECHANICAL.search(DR.norm_text(t or "").upper()) or i >= len(r.pages):
+                continue
+            for a in r.pages[i].get("/Annots") or ():
+                act = a.get_object().get("/A")
+                url = str((act.get_object() if act is not None else {}).get("/URI") or "")
+                u = urlparse(url)
+                if u.scheme in ("http", "https") and (u.hostname or "").lower() == host and _DRAWING_URL.search(u.path) \
+                        and not PAGE_OTHER.search(u.path):
+                    out.setdefault(url, i + 1)
+    except Exception:                                 # noqa: BLE001 -- a PDF whose links can't be read has none
+        return []
+    return list(out.items()) if len(out) == 1 else []
 
 
 def _pin_count(package, own):

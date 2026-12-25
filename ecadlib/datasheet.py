@@ -8192,7 +8192,8 @@ class Reader:
         (ecadlib.outline_docs): each document from the [datasheet] folder (<number>.pdf) or the maker's link, appended
         to the PDF -> (bytes, prov) or None. What could not be got is said in prov["outline_missing"] (the bytes
         then unchanged)."""
-        from . import outline_docs as OD
+        from urllib.parse import unquote, urlparse
+        from . import ds_route as DR, outline_docs as OD
         found, got, missing = OD.refs(texts, part, package), [], []
         for code, maker, page in found:
             f, _ = local_datasheet(self.cfg.get("folder"), code, ("exact",))
@@ -8213,11 +8214,30 @@ class Reader:
                 except DatasheetError as e:
                     errs.append(str(e))
             else:
+                if maker == "sot":                    # (not held for: the sheet may still draw it where no text says so)
+                    prov = dict(prov, drawing_tried=[{"url": u, "page": page, "error": e[:160]} for u, e in
+                                                     zip(OD.links(code, maker, texts), errs)])
+                    continue
                 missing.append(f"{code} (named on page {page}" + (f"; {errs[-1][:160]}" if errs else
                                f"; save it as {code}.pdf in your datasheet folder") + ")")
+        for url, page in OD.linked_drawings(data, texts, prov.get("final_url") or prov.get("url")) if not found and \
+                OD.drawing_missing(texts, part, package) else ():
+            try:                                      # (a miss is written down, not held against the part)
+                b, meta = self.store.fetch(url, "package drawing the datasheet links to", part=part, handoff=False,
+                                           public=True)
+            except DatasheetError as e:
+                prov = dict(prov, drawing_tried=[{"url": url, "page": page, "error": str(e)}])
+                continue
+            pages, own = DR.page_texts(b) or [], DR.page_scores(texts, part, package)[1]
+            why = f"has {pdf_pages(b)} pages" if (pdf_pages(b) or 0) > PAGE_DRAWING_PAGES else a_notice(pages) or \
+                OD.body_mismatch(OD.printed_body(pages, part, own), OD.printed_body([*texts, str(package or "")], part, own))
+            if why:
+                prov = dict(prov, drawing_tried=[{"url": url, "page": page, "error": str(why)}])
+            else:
+                got.append((unquote(urlparse(url).path.rstrip("/").rsplit("/", 1)[-1])[:60], b, meta.get("url") or url))
         merged = OD.append(data, [b for _, b, _ in got]) if got else None
         if merged is None:
-            return (data, dict(prov, outline_missing=missing)) if missing else None
+            return (data, dict(prov, outline_missing=missing)) if missing else (data, prov) if prov.get("drawing_tried") else None
         out = dict(prov, sha256=hashlib.sha256(merged).hexdigest(), pages=pdf_pages(merged),
                    outline=[{"code": c, "from": w, "first_page": None} for c, _, w in got])
         k = (pdf_pages(data) or 0) + 1
