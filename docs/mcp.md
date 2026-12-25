@@ -23,7 +23,7 @@ the installer chose).
   was is kept next to it (`<name>.ecadlib-bak`), and your other servers, settings and comments stay as they are. The
   entry starts the installed `ecadlib` command by its full path (`ecadlib.exe` in the Windows app) on the setup page's
   workspace and library folders, so nothing needs to be on PATH, and it runs no Python file lying in the folder the
-  assistant was opened in. An entry ecadlib 0.4.2 or older wrote (`python -m ecadlib mcp`, without `-P`) can: press the button once more.
+  assistant was opened in. An entry ecadlib 0.4.1 or older wrote (`python -m ecadlib mcp`, without `-P`) can: press the button once more.
   - Claude Desktop: adds `mcpServers.ecadlib` to `claude_desktop_config.json`. Quit Claude Desktop fully and start
     it again.
   - Claude Code: runs `claude mcp add --scope user ecadlib -- ...` when the `claude` command is on PATH; otherwise
@@ -426,7 +426,8 @@ offset. A single text that is too long is cut in the middle and says how much is
 `librarian_run` never pays for a model. When some parts can only be finished by reading their datasheet, it returns
 the price as `ai` (the model, about how much, at most how much). The agent shows that to you, and only after you say
 yes does it call `ai_read` with the amount you approved. The reads are capped to that amount, and refused if the
-estimate has gone up since. The house style guide works the same way: `learn_house_style` with `ai` returns a quote,
+estimate has gone up since. With Claude, the price leaves out web searches for missing datasheets (about 2 to 4 cents each) and the reads of
+what they find; the cap holds for these too. The house style guide works the same way: `learn_house_style` with `ai` returns a quote,
 and `house_style_guide` spends it. `datasheet_batch`, `visual_check` and `apply_house_style` with `ai` are held the
 same way, by the server and not only by their descriptions: each needs `approved_usd`, the amount you said yes to, and
 is refused without it, when it is less than the quote, or when the quote is over your limit and `over_limit_ok` is not

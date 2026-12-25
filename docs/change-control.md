@@ -343,7 +343,7 @@ the change is matched on what its stored fingerprint recorded.
   folders that share a workspace from one project or one computer.
 - **Upgrading ecadlib**: a revision fingerprinted by an older ecadlib is fingerprinted again from its saved files, so
   an upgrade that reads more detail does not show every released part as changed.
-  A part an older version drew wrongly for Altium (up to 0.4.2: a pad with curves or cut corners as a solid rectangle) is
+  A part an older version drew wrongly for Altium (up to 0.4.1: a pad with curves or cut corners as a solid rectangle, some supply pins without a net) is
   held, and the rest is delivered: `ecadlib librarian BOM --refresh PART`, approve the change, then sync or export again.
 
 ## Projects: drift, freeze and usage

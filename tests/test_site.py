@@ -236,6 +236,6 @@ def test_every_command_the_pages_name_exists():
         code[name] = [html.unescape(re.sub(r"<[^>]+>", "", c))
                       for c in re.findall(r"<(?:code|pre)\b[^>]*>(.*?)</(?:code|pre)>", text, re.S)]
     named = {name: {m for c in cs for m in re.findall(r"^ecadlib ([a-z][a-z0-9-]*)", c, re.M)} for name, cs in code.items()}
-    assert "librarian" in named["index.html"] and "report-bug" in named["PRIVACY.md"], named      # the reader works
+    assert "upkeep" in named["index.html"] and "report-bug" in named["PRIVACY.md"], named      # the reader works
     wrong = {name: sorted(cmds - set(COMMANDS)) for name, cmds in named.items() if cmds - set(COMMANDS)}
     assert not wrong, wrong

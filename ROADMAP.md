@@ -1,6 +1,6 @@
 # Roadmap
 
-Last updated 2026-12-21. What ecadlib is for, who it is for and how success is measured are in
+Last updated 2026-12-25. What ecadlib is for, who it is for and how success is measured are in
 [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md). Every planned item below has an issue, and every milestone is a
 [GitHub milestone](https://github.com/oliBrowne/PCBLIVINGLIBRARY/milestones) with the same due date.
 
@@ -41,7 +41,7 @@ table is kept as the record of what was merged.
 | 2026-10-17 to 19 | #81-#125 | Released in v0.4.0: change control ([#105](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/105), `ecadlib part`), time from BOM to library and the review rate in `ecadlib status` (P7, P8), the cost shown before every AI step (P12), docs/START_HERE.md (P14), the first live benchmark run (docs/benchmark.md), `ecadlib mcp --http`, and the 2026-10-19 cut and park |
 | 2026-10-19 to 28 | #126-#204 | **v0.4.0** (dated 2026-10-27 in the changelog, published on GitHub on 2026-10-29): the release gate, Nexar sign-in, the live benchmark at 87 of 110 parts fully right on the parts the code was tuned on, and the scope cut to Altium and KiCad. The milestones below were renumbered: the BOM-to-Altium 365 flow is now v0.5.0 |
 | 2026-10-29 to 11-22 | #205-#286 | **v0.4.1** (2026-11-22): datasheet reads with no API key through `--read-with-assistant`, Claude through Amazon Bedrock, the KiCad schematic-editor button, more datasheets found by themselves, many more safety holds |
-| 2026-11-23 to 12-21 | #281-#441 | **v0.4.2** (2026-12-21): free datasheet reads over MCP in Claude Code, Claude Desktop and Codex (`put_datasheet`, one-click install, `.mcpb`), two agreeing free reads release a flagged part, the person approves over MCP, the real-part scoreboard on every PR, `.xls` and HTML BOMs, about 160 fixes, and the 2026-12-15 cuts |
+| 2026-11-23 to 12-25 | #281-#538 | **v0.4.2** (2026-12-25): free datasheet reads over MCP in Claude Code, Claude Desktop and Codex (`put_datasheet`, one-click install, `.mcpb`), two agreeing free reads release a flagged part, the person approves over MCP, Claude Sonnet 5.6 as the default model, pads compared with the maker's drawing by a separate AI look, lists without part numbers, the real-part scoreboard on every PR, `.xls` and HTML BOMs, about 440 fixes, and the 2026-12-15 cuts |
 
 ## Next milestones
 
@@ -72,7 +72,7 @@ from us.
 | Item | Issue | Label |
 |---|---|---|
 | P11. Sign the Windows installer (**on hold** until the maintainer picks it up again) | [#48](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/48) | feature |
-| P12. Show the cost before every AI step in Altium, KiCad and the web UI (shipped in v0.4.0; not yet tried in Altium or KiCad) | [#49](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/49) | feature |
+| P12. Show the cost before every AI step in Altium, KiCad and the web UI (shipped in v0.4.0, still without the web searches for missing datasheets; not yet tried in Altium or KiCad) | [#49](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/49) | feature |
 | P13. Decide on the experimental Fusion / EAGLE and EasyEDA Pro exports: **removed** (2026-10-18) | [#50](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/50) | docs |
 | P14. One-page guide from installer to a BOM in Altium 365 (shipped in v0.4.0: docs/START_HERE.md) | [#51](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/51) | docs |
 
@@ -158,7 +158,8 @@ gantt
     section v0.4.x
     v0.4.1 release                                     :milestone, done, r4, 2026-11-22, 0d
     Free datasheet reads over MCP, scoreboard           :done, s8, 2026-11-23, 28d
-    v0.4.2 release                                     :milestone, done, r5, 2026-12-21, 0d
+    Pads compared with the maker's drawing              :done, s9, 2026-12-21, 3d
+    v0.4.2 release                                     :milestone, done, r5, 2026-12-25, 0d
 
     section v0.5.0 Proven BOM to Altium 365
     Time and approval-rate metrics                      :done, p7, 2026-10-17, 2d

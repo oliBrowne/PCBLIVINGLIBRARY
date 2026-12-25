@@ -305,7 +305,7 @@ would otherwise have no datasheet is searched for.
 
 **It is billed to your own API key: about $0.03 a part** (Haiku 5.5, measured 2026-10-22: $1.04 for 41 parts). It
 counts toward `max_cost_usd`, each search is a line in `cost.jsonl`, and the part's review says its datasheet was
-found by a search. To turn it off, set `web_search = false`; for one run, set `ECADLIB_NO_WEB_SEARCH=1`.
+found by a search. The price shown before a paid step leaves out these searches and the reads of what they find. To turn it off, set `web_search = false`; for one run, set `ECADLIB_NO_WEB_SEARCH=1`.
 
 ```toml
 [datasheet]
@@ -316,7 +316,7 @@ web_search_package = false # the second search below, for a package drawing the 
 web_search_pinout = true   # the third, for a BGA part's pin-out file when its product page links none: on
 ```
 
-- One short request per part names the MPN, the BOM's maker and the package, and asks for direct PDF links: the
+- One short request per part names the MPN (for a line without one, its Value), the BOM's maker and the package, and asks for direct PDF links: the
   maker's own first, then a major distributor's copy. Each link is only a candidate: it is downloaded the usual way
   and kept only if it is a PDF that names the part.
 - The cost (tokens plus $10 per 1,000 searches; about $0.03 to $0.36 a part on Opus 5.5 in the 2026-10-21 test, mostly

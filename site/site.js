@@ -337,11 +337,11 @@ const AI = {
   openai: `<span class="c"># ecadlib.toml</span>
 [ai]
 provider = "openai"
-model = "gpt-6.1-sol"`,
+model = "gpt-6.2-sol"`,
   openrouter: `<span class="c"># ecadlib.toml: any model OpenRouter serves</span>
 [ai]
 provider = "openrouter"
-model = "anthropic/claude-opus-5.5"`,
+model = "anthropic/claude-sonnet-5.6"`,
   ollama: `<span class="c"># ecadlib.toml: free, the reading stays on your PC
 # first run: ollama pull qwen2.5vl:7b</span>
 [ai]

@@ -104,6 +104,8 @@ All of them run on your own machine: your libraries and API keys stay there.
   through it.
 * **Command line:** `pip install ecadlib` (Python 3.10+; Windows and Linux are tested on every change, macOS less so). The install is about 200 MB
   with everything it needs.
+* **Did 0.4.1 or older make parts for you?** Some parts came out wrong: on the footprint of another package, with swapped pins
+  or, in Altium, with supply pins connected to nothing. An update alone does not repair them: [which parts, and what to do](CHANGELOG.md#parts-that-041-or-older-made-look-at-these-first).
 * **The newest code:** these docs follow the main branch, and anything [CHANGELOG.md](CHANGELOG.md) lists under
   *Unreleased* is not on PyPI yet. To get it:
   `pip install "ecadlib @ git+https://github.com/oliBrowne/PCBLIVINGLIBRARY"`.
@@ -239,7 +241,7 @@ the official KiCad libraries, ecadlib's standard packages, the datasheet reader 
 writes the Altium files, a `plan.json` and a review, then runs the release check.
 
 ```
-ecadlib datasheet estimate my_bom.csv            # optional: what the AI reads would cost, before anything is sent
+ecadlib datasheet estimate my_bom.csv            # optional: what the AI reads would cost, without web searches for datasheets
 ecadlib librarian my_bom.csv                     # writes ecadlib_workspace/librarian/my_bom (the init workspace)
 ecadlib status                                   # ready, held, waiting for sign-off
 ```
@@ -328,7 +330,7 @@ What has been measured so far:
 | What | Result | What it tells you |
 |---|---|---|
 | **Reading real datasheets** (the number that matters) | Live paid run, 2026-12-21: 81 of 110 real parts fully right, 4 built wrong (all 4 held for a person), 4 that could not be checked, 21 not built | Claude Sonnet 5.6 read the datasheets, for $20.14. The code was tuned on these same 110 parts, so expect less on yours. Nearly everything a model draws waits for a person: 17 of the 110 were ready with nobody looking, 10 of them plain capacitors. The 95 of 110 given here before was an internal test on saved reads, and fresh reads did not repeat it. Check every part before you build a board with it. Method, every miss and earlier runs: [docs/benchmark.md](docs/benchmark.md), [CHANGELOG](CHANGELOG.md). |
-| **A 1000-part BOM** (998 lines of real parts, many makers) | 727 of 998 ready with no person's look, measured 2026-12-21 | An offline replay of the whole pipeline with saved datasheets and saved reads. Ready means that the part passed ecadlib's own checks; the 727 were not compared with their datasheets one by one, and a run in November did release one part built wrong (an oscillator's pad misread, fixed in PR #279). Why the other 271 wait: [docs/benchmark.md](docs/benchmark.md#a-998-line-bom-replayed-on-2026-12-21-727-parts-ready). |
+| **A 1000-part BOM** (998 lines of real parts, many makers) | 822 of 998 ready with no person's look, measured 2026-12-24 | An offline replay of the whole pipeline with saved datasheets and saved reads, nearly all of them by Claude Opus; the whole list has not been run with Claude Sonnet 5.6, the default. Ready means that the part passed ecadlib's own checks, not that it is right: a run in November did release one part built wrong (an oscillator's pad misread, fixed in PR #279). The rules were tuned on this list, so a new BOM gets less: on 1,434 real lists of open-source boards that they were not tuned on (38,250 parts), with no AI key and no part search, 33% were ready. What a comparison of ready parts with their datasheets found, and why the other 176 wait: [docs/benchmark.md](docs/benchmark.md#a-998-line-bom-replayed-on-2026-12-24-822-parts-ready). |
 | **Real open-source BOMs**, no keys and no AI | 95 of 323 lines ready across 9 BOMs from open-source boards, measured 2026-11-22 on main with PR #284 | A fresh install as a new user, with no API key, no DigiKey / Mouser / Nexar keys and no EasyEDA (the test machine could not reach it). The rest wait for a key, a datasheet read or a person. Version 0.4.0 from PyPI got 0 of 16 ready on the first of those BOMs, where main of the same day got 6. What the test found was fixed in PR #284. |
 | **Public BOMs in bulk**, no keys and no AI | 1,552 BOM files from 1,301 open-source hardware projects on GitHub, 2026-11-22: no crashes (one run stopped on a footprint name, now fixed) | A stress test of BOM reading, not an accuracy number. With fake BOMs in the same formats, it found three ways a part could be built wrong (a resistor value that disagreed with its part number, a chip size read as a value, a part number's size under a footprint name of another size); all three are held now (PR #285). With the KiCad source on 150 of the BOMs, the 68 ready ICs, connectors and switches were checked by hand and none was wrong. |
 | **Real-part scoreboard**, on every pull request | 30 real parts, 2026-12-16: 3 released and right, **0 released wrong**, 15 held although the read was right, 12 not built | Your assistant's real free reads of one 12 December BOM, replayed offline through the checks and the build and scored against KiCad's library. It shows whether a change makes ecadlib better or worse on real reads; 30 parts the code has since been tuned on is a small set, not an accuracy rate. [docs/benchmark.md](docs/benchmark.md#real-part-scoreboard-every-pr-offline-free) |
@@ -341,7 +343,7 @@ What has been measured so far:
 | When | What |
 |---|---|
 | Next: v0.5.0 (planned for 2026-11-30, not reached yet) | A proven BOM-to-Altium 365 flow: a fresh benchmark on parts the code was not tuned on, a full BOM released to a real workspace and placed in Altium Designer, house style tried on a real company library |
-| v0.6.0, due 2027-01-15 | Easy to adopt: a signed Windows installer. The cost is shown before every AI step since v0.4.0, but not yet tried in Altium and KiCad |
+| v0.6.0, due 2027-01-15 | Easy to adopt: a signed Windows installer. The cost is shown before every AI step since v0.4.0, still without the web searches for missing datasheets, and not yet tried in Altium and KiCad |
 | Parked | A library agent that opens review pull requests, and two-way Altium 365 sync (kept on a branch until the core flow is proven) |
 | Out of scope | Assembly output for a fab house, SPICE models, pricing and stock, a hosted service |
 

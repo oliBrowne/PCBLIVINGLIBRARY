@@ -1,7 +1,8 @@
 # ecadlib landing page
 
-A static page about ecadlib: what it does, the footprints it draws, bring-your-own-model, and how to start. No build
-step and no framework; open it through any static server.
+A static page about ecadlib: what it does, the footprints it draws, how often it is right, what it costs, and how to start.
+Its text is kept short on purpose: what a visitor needs to understand ecadlib, one or two sentences a section. Everything
+else belongs in `docs/`, with a link. No build step and no framework; open it through any static server.
 
 ```
 python3 -m http.server -d site 8000      # then http://localhost:8000
@@ -18,8 +19,8 @@ python3 -m http.server -d site 8000      # then http://localhost:8000
   same as `PRIVACY.md` (a test checks that both name the same services).
 * `theme.js`: the light or dark choice, for every page. It loads in `<head>`, before the style sheet, so a saved choice
   is there before anything is drawn.
-* `walk.js`, `walk.css`: the Altium and KiCad windows in the Workflow section. The words, the prices and the hold in
-  them are what ecadlib shows for TLC5951DAP with KiCad's library left out (`[sources] order = ["standard", "datasheet",
+* `walk.js`, `walk.css`: the Altium and KiCad windows in the Workflow section. The prices and the hold in them,
+  and the words in short, are what ecadlib shows for TLC5951DAP with KiCad's library left out (`[sources] order = ["standard", "datasheet",
   "easyeda"]`), because that library already has the part; the page says so. Everything is prefixed `wk-`.
 * `hero.js`, `hero.css`: the first screen. Scrolling opens one BOM line (TLC5951DAP) into the six things ecadlib
   builds from it (BOM and search, datasheet, symbol, footprint, 3D model, library record), then turns it into the
@@ -40,6 +41,19 @@ python3 -m http.server -d site 8000      # then http://localhost:8000
   (a test fails while it is stale).
 * `og.jpg`: the picture a link to the site shows in chat. Rebuild after changing the hero: `node scripts/build_site_og.cjs`.
 * `robots.txt`, `sitemap.xml`: for search engines. A new page goes in the sitemap.
+
+## With each release
+
+These texts say what the program does and costs, and go out of date with it. They change in the pull request that goes out with the
+release and not before, because `main` is live at once:
+
+* `index.html`: the size of the installer and of the `pip` download, the default model (also in the settings example) and what a part
+  costs with it (also in the last card of the opening), the numbers of the 998-line replay (README.md and
+  docs/benchmark.md give the same ones), how often a part drawn by AI waits.
+* `walk.js`: the price and the words of the AI step, which are what `ecadlib.ai_cost.quote` says for TLC5951DAP with the default model,
+  and what its reads cost in a paid run.
+* `privacy.html` and `PRIVACY.md`, with a new version line: what goes where. Something a release stops doing stays there as "up to
+  version X", because people go on using older versions.
 
 ## Publishing
 

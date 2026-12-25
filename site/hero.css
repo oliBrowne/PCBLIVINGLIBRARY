@@ -85,7 +85,7 @@
 .xh-eyebrow i { width: 6px; height: 6px; background: var(--copper); display: inline-block; }
 .xh-intro h1 { margin: 14px 0 12px; font: 600 clamp(32px, 5.2vw, 66px)/1.01 var(--xh-sans); letter-spacing: -.035em; color: var(--xh-hi); text-wrap: balance; }
 .xh-intro h1 span { color: var(--xh-h1-2); }
-.xh-intro p { margin: 0; color: var(--xh-muted); max-width: 26rem; text-wrap: pretty; }
+.xh-intro > p:not(.xh-eyebrow) { margin: 0; color: var(--xh-muted); max-width: 26rem; font-size: 18px; line-height: 1.5; text-wrap: pretty; }
 .xh-ctas { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 24px; }
 .xh-skip { font: 12px/1 var(--xh-mono); color: var(--xh-muted); text-underline-offset: 4px; }
 .xh-skip:hover { color: var(--xh-hi); }
@@ -188,7 +188,7 @@
 .xh-callout b { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--xh-hi); letter-spacing: .08em; font-size: 11px; text-transform: uppercase;
   padding-bottom: 7px; margin-bottom: 7px; border-bottom: 1px solid var(--xh-rule); }
 .xh-callout b i { font-style: normal; font-weight: 500; color: var(--xh-copper-text); }
-.xh-callout p { margin: 0 0 8px; color: var(--xh-note); font: 13px/1.5 var(--xh-sans); text-shadow: none; }
+.xh-callout p { margin: 0 0 8px; color: var(--xh-note); font: 15px/1.45 var(--xh-sans); text-shadow: none; }
 .xh-callout .xh-k { color: var(--xh-muted); display: inline-block; width: 11ch; }
 .xh-callout .xh-row { white-space: nowrap; }
 svg.xh-leaders { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 6; pointer-events: none; overflow: visible; }
@@ -200,22 +200,18 @@ svg.xh-leaders circle.xh-ring { fill: none; stroke: var(--copper); stroke-width:
 .xh-panel { position: absolute; z-index: 7; width: min(560px, calc(100vw - 32px)); left: max(16px, 7vw); top: 50%;
   border: 1px solid var(--xh-edge); border-radius: 12px; background: linear-gradient(180deg, var(--xh-panel-hi), var(--xh-panel-lo)); overflow: hidden;
   box-shadow: 0 50px 100px -30px var(--xh-drop), inset 0 1px 0 var(--xh-lip);
-  font: 13px/1.6 var(--xh-mono); opacity: 0; transform-origin: 0 50%; will-change: transform, opacity; }
+  font: 14px/1.6 var(--xh-mono); opacity: 0; transform-origin: 0 50%; will-change: transform, opacity; }
 .xh-panel .xh-pbar { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--xh-line); color: var(--xh-muted); font-size: 12px; }
 .xh-panel .xh-pbar svg { width: 16px; height: 16px; flex: none; }
 .xh-panel .xh-pbar .xh-ex { margin-left: auto; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--xh-dim); white-space: nowrap; }
-.xh-panel .xh-body { padding: 16px 18px 8px; min-height: 262px; }
+.xh-panel .xh-body { padding: 18px 20px 20px; }
 .xh-panel .xh-cmd { color: var(--xh-hi); display: flex; gap: 10px; margin-bottom: 12px; }
 .xh-panel .xh-cmd::before { content: ""; width: 2px; background: var(--copper); flex: none; }
-.xh-panel .xh-prow { opacity: 0; transform: translateY(4px); transition: opacity .35s var(--xh-ease), transform .35s var(--xh-ease); }
+.xh-panel .xh-prow { padding: 4px 0; opacity: 0; transform: translateY(4px); transition: opacity .35s var(--xh-ease), transform .35s var(--xh-ease); }
 .xh-panel .xh-prow.xh-on { opacity: 1; transform: none; }
 .xh-panel .xh-prow .xh-v { color: var(--xh-hi); font-weight: 600; }
-.xh-panel .xh-prow .xh-s { color: var(--xh-muted); padding-left: 2ch; }
-.xh-panel .xh-prow .xh-s::before { content: "\21b3  "; color: var(--xh-dim); }
 .xh-panel .xh-prow.xh-done { margin-top: 10px; color: var(--xh-hi); }
 .xh-panel .xh-prow.xh-done .xh-v { color: var(--xh-copper-text); }
-.xh-panel .xh-foot { display: flex; justify-content: space-between; gap: 12px; padding: 10px 18px; border-top: 1px solid var(--xh-line); color: var(--xh-muted); font-size: 11.5px; }
-.xh-panel .xh-foot span:last-child { color: var(--xh-ink); }
 
 .xh-end { position: absolute; inset: 0; z-index: 9; display: grid; place-items: center; text-align: center; opacity: 0; pointer-events: none;
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
@@ -225,17 +221,16 @@ svg.xh-leaders circle.xh-ring { fill: none; stroke: var(--copper); stroke-width:
 .xh-end .xh-mark { width: 76px; height: 76px; margin: 0 auto 24px; filter: drop-shadow(0 0 24px rgba(232,131,74,.18)); }
 .xh-end .xh-mark svg { width: 100%; height: 100%; }
 .xh-end h2 { margin: 0; font: 600 clamp(30px, 4.8vw, 58px)/1.04 var(--xh-sans); letter-spacing: -.035em; color: var(--xh-hi); text-wrap: balance; }
-.xh-end p { margin: 14px auto 28px; max-width: 32rem; color: var(--xh-muted); text-wrap: pretty; }
-.xh-btns { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.xh-btns { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 28px; }
 .xh-btn { font: 500 14px/1 var(--xh-sans); display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: 10px;
   border: 1px solid var(--xh-edge); color: var(--xh-hi); text-decoration: none; transition: border-color .3s var(--xh-ease), background .3s var(--xh-ease); }
 .xh-btn:hover { border-color: var(--xh-edge-hi); background: var(--xh-hover); }
 .xh-btn.xh-main { background: var(--xh-hi); color: var(--xh-bg); border-color: var(--xh-hi); }
 .xh-btn.xh-main:hover { background: var(--xh-main-hover); }
 .xh-btn svg { width: 15px; height: 15px; }
-.xh-facts { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 18px; margin: 26px 0 0; padding: 0; list-style: none; font: 12px/1.5 var(--xh-mono); color: var(--xh-muted); }
+.xh-facts { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 18px; margin: 26px 0 0; padding: 0; list-style: none; font: 14px/1.5 var(--xh-mono); color: var(--xh-muted); }
 .xh-facts li::before { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; border: 1px solid var(--xh-ink); margin-right: 8px; vertical-align: 1px; }
-.xh-end .xh-cap { margin: 18px auto 0; max-width: 36rem; font: 11px/1.6 var(--xh-mono); color: var(--xh-dim); }
+.xh-end .xh-cap { margin: 18px auto 0; max-width: 36rem; font: 12px/1.6 var(--xh-mono); color: var(--xh-dim); text-wrap: pretty; }
 
 .xh-beats { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 10; display: flex; gap: 18px;
   font: 10.5px/1 var(--xh-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--xh-dim); white-space: nowrap; }
@@ -250,7 +245,7 @@ svg.xh-leaders circle.xh-ring { fill: none; stroke: var(--copper); stroke-width:
   .xh-stage { perspective: 1400px; perspective-origin: 50% 40%; }
   .xh-intro { top: auto; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); left: max(16px, env(safe-area-inset-left, 0px)); right: max(16px, env(safe-area-inset-right, 0px)); }
   .xh-intro h1 { font-size: clamp(30px, 8.6vw, 40px); margin: 12px 0 10px; }
-  .xh-intro p { font-size: 14px; }
+  .xh-intro > p:not(.xh-eyebrow) { font-size: 16px; }
   .xh-hint { display: none; }
   .xh-rig { top: 50%; }
   .xh-shadow { width: 320px; height: 140px; margin: -70px 0 0 -160px; top: 46%; }
@@ -258,35 +253,32 @@ svg.xh-leaders circle.xh-ring { fill: none; stroke: var(--copper); stroke-width:
     min-height: 0;
     bottom: calc(60px + env(safe-area-inset-bottom, 0px)); font-size: 11.5px; padding: 14px 16px 10px; border-radius: 12px;
     background: var(--xh-card); border: 1px solid var(--xh-line); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); text-shadow: none; }
-  .xh-callout p { font-size: 13px; }
   .xh-callout .xh-k { width: 10ch; }
   .xh-callout .xh-row { white-space: normal; }
   .xh-panel { left: max(16px, env(safe-area-inset-left, 0px)); top: auto; bottom: calc(60px + env(safe-area-inset-bottom, 0px)); font-size: 12px; transform-origin: 50% 100%; }
-  .xh-panel .xh-body { min-height: 0; padding: 14px 14px 6px; }
-  .xh-panel .xh-foot { padding: 9px 14px; }
+  .xh-panel .xh-body { padding: 14px 14px 16px; }
   .xh-beats { left: auto; right: max(16px, env(safe-area-inset-right, 0px)); transform: none; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); gap: 6px; font-size: 0; }
   .xh-beats span { width: 26px; padding-top: 0; height: 2px; }
-  .xh-end .xh-btns { flex-direction: column; align-items: stretch; max-width: 320px; margin: 0 auto; }
+  .xh-end .xh-btns { flex-direction: column; align-items: stretch; max-width: 320px; margin: 20px auto 0; }
   .xh-end .xh-mark { width: 52px; height: 52px; margin-bottom: 16px; }
-  .xh-end p { margin: 10px auto 20px; }
-  .xh-facts { margin-top: 18px; font-size: 11px; }
+  .xh-facts { margin-top: 18px; font-size: 13px; }
   .xh-ctas { margin-top: 18px; }
 }
 /* short screens (a phone on its side): the closing card and the intro drop their extras so nothing is clipped */
 @media (max-height: 520px) {
   .xh-intro { top: calc(var(--xh-nav, 0px) + 16px); }
   .xh-intro h1 { font-size: 30px; margin: 10px 0 8px; }
-  .xh-intro p { font-size: 13px; }
+  .xh-intro > p:not(.xh-eyebrow) { font-size: 14px; }
   .xh-ctas { margin-top: 12px; }
   .xh-end .xh-mark, .xh-facts { display: none; }
   .xh-end > div { padding-top: var(--xh-nav, 0px); }
   .xh-end h2 { font-size: 26px; }
-  .xh-end p { margin: 8px auto 14px; }
-  .xh-end .xh-btns { flex-direction: row; max-width: none; }
+  .xh-end .xh-btns { flex-direction: row; max-width: none; margin-top: 14px; }
   .xh-btn { min-height: 38px; }
   .xh-end .xh-cap { margin-top: 10px; }
   .xh-hint { display: none; }
-  .xh-panel .xh-body { min-height: 0; padding: 12px 16px 6px; }
+  .xh-panel .xh-body { padding: 12px 16px 14px; }
+  .xh-panel .xh-prow { padding: 0; }
 }
 @media (max-height: 340px) { .xh-beats { display: none; } }
 /* a small phone upright: the closing card drops the mark and starts below the header */
@@ -294,7 +286,7 @@ svg.xh-leaders circle.xh-ring { fill: none; stroke: var(--copper); stroke-width:
   .xh-end .xh-mark { display: none; }
   .xh-end > div { padding-top: var(--xh-nav, 0px); }
 }
-/* a smaller one also drops the four facts (the text above has most of them): the note under them was cut off */
+/* a smaller one also drops the four facts: the note under them was cut off */
 @media (max-width: 760px) and (max-height: 640px) {
   .xh-facts { display: none; }
   .xh-beats { bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }

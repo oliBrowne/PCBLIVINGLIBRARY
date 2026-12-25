@@ -270,12 +270,12 @@ const LAYERS = [
 ];
 
 const NOTES = [
-  ['BOM in', 'It starts from one line of your BOM and looks for a part you can trust.', [['line', 'U4 · TLC5951DAP · ×1'], ['looked in', 'Nexar, DigiKey, Mouser'], ['found', 'the part, its datasheet'], ['KiCad', 'left out in this example']]],
-  ["Read the maker's drawing", 'The datasheet is the truth. Every number comes from it.', [['package', 'HTSSOP-38 PowerPAD'], ['body', '6.1 × 12.5 mm'], ['span', '8.10 mm · pitch 0.65']]],
-  ['Lay out the symbol', 'Grouped by function, the way you would draw it.', [['pins', '38 + PowerPAD'], ['left', 'inputs'], ['right', 'outputs'], ['power', 'VCC top, GND bottom']]],
-  ['Build the footprint', 'From the land pattern the maker recommends.', [['pads', '38 × 1.80 × 0.30 mm'], ['PowerPAD', '5.20 × 12.50 mm'], ['mask open', '3.39 × 6.35 mm'], ['paste', '3 × 5 windows, 65 %']]],
-  ['Make the 3D model', 'A STEP body that matches the package.', [['body', '6.1 × 12.5 mm'], ['leads', '38 gull-wing'], ['pin 1', 'dimple at the corner']]],
-  ['Check it, release it', 'Checked against the rulebook, then held until you have compared it with the datasheet. Your OK puts it in your library.', [['rulebook', '0 problems'], ['held for', 'your OK'], ['to', 'Altium 365 or KiCad']]],
+  ['BOM in', 'It looks up the part and its datasheet.', [['line', 'U4 · TLC5951DAP'], ['KiCad', 'left out in this example']]],
+  ["Read the maker's drawing", 'Every number comes from the datasheet.', [['package', 'HTSSOP-38 PowerPAD'], ['body', '6.1 × 12.5 mm']]],
+  ['Lay out the symbol', 'Inputs left, outputs right, power on top.', [['pins', '38 + PowerPAD']]],
+  ['Build the footprint', 'The land pattern the maker recommends.', [['pads', '38 × 1.80 × 0.30 mm'], ['PowerPAD', '5.20 × 12.50 mm']]],
+  ['Make the 3D model', 'A STEP file of the package.', [['leads', '38 gull-wing']]],
+  ['Check it, release it', 'Held until you have compared it with the datasheet.', [['checks', '0 problems'], ['to', 'Altium 365 or KiCad']]],
 ];
 
 const stack = $('#xh-stack');
