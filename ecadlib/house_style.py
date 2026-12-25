@@ -37,6 +37,9 @@ SCHEMA_VERSION = 1
 LOCKED = {"Manufacturer", "Manufacturer Part Number", "Supplier 1", "Supplier Part Number 1", "Supplier 2",
           "Supplier Part Number 2", "ComponentLink1Description", "ComponentLink1URL", "ComponentLink2Description",
           "ComponentLink2URL", "Datasheet"}            # identity facts: never shown to a model, never restyled
+# a link or a file's path, in whatever field ("Datasheet Link"): the same. A datasheet's can hold a key, or name a server of
+# the user's own network (ds_archive.asked), and no wording needs one
+LINK = re.compile(r"(?i)\w:/|\bwww\.|(?<!\S)(?:\\\\|[a-z]:\\)")
 # overbar is one convention in three spellings: Altium R\E\S\E\T\, KiCad ~{RESET}, a combining overline. ecadlib
 # keeps it as ~{RESET}, which altium_lib writes as the Altium bar and kicad_export keeps (both show a bar).
 PIN_STYLES = ("overbar", "hash", "slash", "n_prefix", "suffix_n")
@@ -311,7 +314,7 @@ def pick_examples(comps, per_cat=8):
         out[cat] = [{"name": c["name"], "description": _desc(c), "designator": c.get("designator", ""),
                      "footprint": c.get("footprint", ""),
                      "parameters": {k: v for k, v in list(c["params"].items())[:14]
-                                    if len(str(v)) <= 120 and not re.match(r"https?://", str(v))}} for c in pick]
+                                    if len(str(v)) <= 120 and not LINK.search(str(v))}} for c in pick]
     return out
 
 
@@ -609,6 +612,11 @@ def _clip(s, n):
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
+def _shows(s):
+    """A text as a model may see it: nothing of one with a link in it."""
+    return "" if LINK.search(str(s or "")) else str(s or "")
+
+
 def evidence_text(prof, n_examples, cats=None):
     """The measured conventions and example parts as plain text for a prompt."""
     lines = ["Measured settings (what the library does today; confidence in brackets):"]
@@ -620,8 +628,8 @@ def evidence_text(prof, n_examples, cats=None):
     for cat, d in sorted((prof.get("descriptions") or {}).items()):
         if cats and cat not in cats:
             continue
-        lines.append(f"Descriptions of {cat}: " + (f"pattern {d['template']} ({int(d['share'] * 100)}%), " if d.get("template") else "")
-                     + f"case {d['case']}, e.g. " + "; ".join(_clip(x, 90) for x in d["examples"][:2]))
+        lines.append(f"Descriptions of {cat}: " + (f"pattern {d['template']} ({int(d['share'] * 100)}%), " if _shows(d.get("template")) else "")
+                     + f"case {d['case']}, e.g. " + "; ".join(_clip(x, 90) for x in [x for x in d["examples"] if _shows(x)][:2]))
     for k, f in sorted((prof.get("param_formats") or {}).items()):
         lines.append(f"Parameter {k} is written like: " + ", ".join(f["examples"][:3]))
     for cat, ps in sorted((prof.get("param_presence") or {}).items()):
@@ -635,8 +643,8 @@ def evidence_text(prof, n_examples, cats=None):
         if cats and cat not in cats:
             continue
         for e in exs[:n_examples]:
-            ps = "; ".join(f"{k}={_clip(v, 40)}" for k, v in e["parameters"].items() if k not in LOCKED)
-            lines.append(f"- {cat} | {e['name']} | {_clip(e['description'], 120)} | {_clip(ps, 300)} | {e['footprint']}")
+            ps = "; ".join(f"{k}={_clip(v, 40)}" for k, v in e["parameters"].items() if k not in LOCKED and not LINK.search(str(v)))
+            lines.append(f"- {cat} | {e['name']} | {_clip(_shows(e['description']), 120)} | {_clip(ps, 300)} | {e['footprint']}")
     return "\n".join(lines)
 
 
@@ -767,10 +775,10 @@ def _new_numbers(old_facts, text):
 
 
 def _shown(it):
-    return {"name": it["name"], "description": it.get("description") or "", "comment": it.get("comment") or "",
+    return {"name": it["name"], "description": _shows(it.get("description")), "comment": _shows(it.get("comment")),
             "footprint": (it.get("footprint") or {}).get("ref") or "",
             "parameters": [{"name": p["name"], "value": p.get("value", "")} for p in it.get("parameters") or []
-                           if p["name"] not in LOCKED]}
+                           if p["name"] not in LOCKED and not LINK.search(str(p.get("value", "")))]}
 
 
 def adapt_with_model(items, prof, rules=None, model=None, send=None, only=None, say=print):
@@ -827,7 +835,7 @@ def _checked_changes(it, ans, rejected):
 
     def ok(field, was, now):
         now = re.sub(r"\s+", " ", str(now or "")).strip()
-        if now == (was or "") or not now:
+        if now == (was or "") or not now or LINK.search(str(was or "")):     # (one with a link was not shown: _shown)
             return None
         new = _new_numbers(facts, now)
         if new:

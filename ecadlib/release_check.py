@@ -415,6 +415,7 @@ DOUBTS = (("symbol", "kicad:", re.compile(r"symbol (\S+) matched by .*check")),
           # librarian.package_unconfirmed: the land the BOM named, built with nothing else to confirm it (its source
           # whole, so the note goes once a person picks another footprint)
           ("footprint", "", re.compile(r"package: only this BOM says which package .+? has \(its .+; land built: (.+?)\) and ")),
+          ("footprint", "", re.compile(r"package: KiCad's symbol \S+ names the footprint .+ \(land built: (.+?)\): ")),
           ("footprint", "", re.compile(r"package: the part search's listing of .+? says .+, which is not the land built \((.+?)\): compare")))
 
 
@@ -615,6 +616,24 @@ def unchecked(what, e):
     return f"{what} could not be checked ({type(e).__name__}: {e}): fix the file or report this; not released unchecked"
 
 
+def hidden_on_no_net(syms, types=None):
+    """Which pins of an Altium symbol are hidden and joined to no net: the schematic does not show them, so their pads stay unconnected and nobody
+    is told ('' = none). Up to 0.4.1 the converter lost KiCad's stacked supply pins this way. Not said of a pin another gate shows in the same view, nor of one that is
+    meant to stay open: called NC or NIC, or KiCad's no_connect (types: {number: KiCad type}, as the plan keeps it). Of KiCad's 22,937 symbols
+    only two hide a pin on the strength of its name alone (4 NC, 2 NIC)."""
+    from . import symbol_layout as SL
+    lost = {}
+    for recs in (s["records"] for s in syms):
+        wired = {str(r.get("OWNERINDEX")) for r in recs if r.get("NAME") == "HiddenNetName" and r.get("TEXT")}
+        shown = {(r["mode"], r["num"]) for r in recs if r.get("RECORD") == "2" and not r["conglomerate"] & 0x04}       # a sheet shows one view
+        for i, r in enumerate(recs):
+            if r.get("RECORD") == "2" and str(i) not in wired and (r["mode"], r["num"]) not in shown and (types or {}).get(r["num"]) != "no_connect":
+                name = SL.plain(r.get("name") or "").strip() or "unnamed"
+                if name != "NIC" and SL.classify({"name": name}) != "nc":
+                    lost.setdefault(name, set()).add(r["num"])
+    return lost and "hidden in the Altium symbol and joined to no net: " + ", ".join(f"{name} ({FC._ranges(nums)})" for name, nums in lost.items()) or ""
+
+
 def check_item(item, base=".", rules=None):
     """-> (failures [(rule, message)], warnings [str], info {height, ...}). rules (ecadlib.rules): required fields,
     accepted pin-1 names and the courtyard layer; None = ecadlib's own.
@@ -714,6 +733,9 @@ def _check_item(item, base=".", rules=None):
         for msg in SL.shared_numbers([{"num": r["num"], "name": r.get("name", "")} for s in syms for r in s["records"]
                                       if r.get("RECORD") == "2"]):
             add("pins", msg)
+        lost = hidden_on_no_net(syms, item["symbol"].get("kicad_types"))
+        if lost:
+            add("pins", lost)
         if not pads:
             add("pins", "footprint has no pads")
         if pins - {p["designator"] for p in pads}:
@@ -908,8 +930,8 @@ def _check_item(item, base=".", rules=None):
                     "connector built from the footprint its line names"
                 warns.append(f"{k} is empty: a {built}; fill it before ordering ([release] mpn = \"hold\" holds the part instead)")
             elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
-                    item.get("generic_hold"):                 # a no-MPN R / C whose BOM line is not understood whole
-                hold = item["generic_hold"]                   # (librarian.passive_kind): names the word
+                    (item.get("generic_hold") or two_readings(item)):     # a no-MPN R / C whose BOM line is not understood whole
+                hold = item.get("generic_hold") or two_readings(item)     # (librarian.passive_kind): names the word
                 add("fields", f"{k}: {hold}" if hold.startswith("the part number cell") else f"{k} is empty: {hold}")
             elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
                     (item.get("librarian") or {}).get("connector_doubt"):
@@ -948,6 +970,20 @@ def _check_item(item, base=".", rules=None):
     for v in item.get("bom_holds") or []:             # altium365.plan: BOM lines of this part that disagree on what is
         add("verify", v)                              # built (two footprints, two values): a person fixes the BOM
     return fails, warns, info
+
+
+def two_readings(item):
+    """Why a resistor that an older version released with a Value like 'R100' is held now (generic_passive_hold: 100 ohm or 0.1 ohm), or None. Only
+    that: a word that version did not know either held the part for its empty part number, and a release-anyway is matched on that hold's very words."""
+    from .altium_export import description_value
+    from .kicad_index import r_in_front
+    from .stdparts import generic_passive_hold
+    value = next((str(p.get("value") or "") for p in item.get("parameters") or [] if p.get("name") == "Value"), "")
+    folder = str(item.get("folder") or "")
+    if not (item.get("librarian") or {}).get("passive") or "Resistor" not in folder or \
+            not r_in_front(value.strip() or description_value(str(item.get("description") or ""), "Resistors")):
+        return None
+    return generic_passive_hold(folder, value, "", [item.get("description")])
 
 
 def generic_passive(item):

@@ -163,6 +163,12 @@ CODES = {
                            "on one pad.",
                            "Check the pin table: give each signal its own pin number, then fill the library again.",
                            [r"^pins: pin number (?P<n>\S+) is used by (?P<k>\d+) different signals: (?P<names>.+)"]),
+    "pins.hidden_pin": ("The Altium symbol hides pins and joins them to no net: {pins}. Nothing on the schematic shows them, so their pads "
+                        "would stay unconnected.",
+                        "Build the part again (ecadlib librarian BOM --refresh PART), then approve the change (ecadlib part approve); until then "
+                        "this stays. Versions up to 0.4.1 made some symbols from KiCad's library this way. In a symbol of your own, show the pin in "
+                        "Altium or give it its net.",
+                        [r"^pins: hidden in the Altium symbol and joined to no net: (?P<pins>.+)"]),
     "pins.unnumbered_pad": ("The footprint built by ecadlib has {n} copper pad(s) with no number, so they are on no net "
                             "(a thermal pad the datasheet prints as '-' would not reach GND).",
                             "Give the pad the number of the pin it belongs to (the pin table names the thermal pad's net), or mark it role "
@@ -267,7 +273,8 @@ CODES = {
                                           "Check in the datasheet which package the part comes in. If the footprint used is that one, "
                                           "release it anyway. If not, correct the BOM line, or pick another footprint or symbol.",
                                           [r"^(?:verify: )?footprint: the BOM names (?P<bom>.+?) but (?P<who>the symbol's Footprint property is|"
-                                           r"the letters '[^']+' in its part number mean) (?P<sym>\S+): check which package"]),
+                                           r"the symbol found for this part number names|the letters '[^']+' in its part number mean) "
+                                           r"(?P<sym>\S+): check which package"]),
     "librarian.line_size_clash": ("The footprint built is {have}, but the BOM line says {said}.",
                                   "Check which of the two is right, then correct the BOM line or pick the right footprint.",
                                   [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the BOM line says "
@@ -346,6 +353,23 @@ CODES = {
                                       "yourself.",
                                       [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
                                        r"\(its (?P<said>.+?); land built: "]),
+    "librarian.replaced_symbol_land": ("The footprint {land} came with the symbol {sym}, whose name is only a near match of {mpn} and which "
+                                       "was replaced by another one. Nothing else says which package {mpn} has.",
+                                       "Pick the footprint too, or compare this one with the datasheet and release the part yourself.",
+                                       [r"^(?:verify: )?package: the land built \((?:\w+:)*(?P<land>[^:()]+)\) is the one of (?P<sym>\S+), "
+                                        r"a near match of (?P<mpn>.+?) that somebody replaced by another symbol"]),
+    "librarian.symbol_contradicts_itself": ("KiCad's symbol {sym} names the footprint {land}, but its own description names {said}. Nothing else says which "
+                                            "package {mpn} has.",
+                                            "Look the package up in the part's datasheet. If the footprint is wrong, pick the right one; if it is right, release "
+                                            "the part yourself.",
+                                            [r"^(?:verify: )?package: KiCad's symbol (?P<sym>\S+) names the footprint (?P<land>\S+), but its own description "
+                                             r"names (?P<said>.+?), and nothing else says which of the two (?P<mpn>.+?) comes in \(land built: "]),
+    "librarian.picked_symbol_land": ("The symbol that was picked, {picked}, is drawn for {sym}, but the footprint built is {have}. Another "
+                                     "package can have its pins in another order.",
+                                     "Check in the datasheet which package the part comes in and which pin is which there. Then pick the right "
+                                     "footprint or symbol, or release the part yourself if both are right.",
+                                     [r"^(?:verify: )?footprint: the symbol picked \((?P<picked>.+?)\) is drawn for (?P<sym>.+?) but the land built is "
+                                      r"(?P<have>.+?): check which package"]),
     "librarian.package_not_plain": ("{who} says {said}, and the footprint built ({land}) is another form of it.",
                                     "Compare the footprint with the datasheet, then pick the right one or release the "
                                     "part yourself.",
@@ -581,7 +605,7 @@ CODES = {
                           [r"^(?:fields: Manufacturer Part Number is empty|verify: BOM line .+?): (?P<detail>the (?:BOM line's )?"
                            r"(?:Value|Description) .+?(?:is not read as a multiplier|names more than one value|is not decided|"
                            r"(?:only repeats|begins with) (?:the|another) line's designator|cannot be read with the unit of its column|has its unit in a column of its own|"
-                           r"reads two ways in a file).*)"]),
+                           r"reads two ways(?: in a file|, \S+ ohm or )).*)"]),
     "bom.designators": ("The designators of this BOM line do not go together: {detail}.",
                         "Give each kind of part and each value its own line and each designator one line, then run again.",
                         [r"^verify: BOM line .+?: (?P<detail>(?:the designators .+? are of \d+ kinds|designator \S+ is on "
@@ -857,6 +881,13 @@ CODES = {
                             "Check that against the datasheet: fix the read where the datasheet shows what is missing, "
                             "or pick a footprint by hand where it does not.",
                             [r"datasheet(?: reader)?: failed \(DatasheetError: (?P<why>(?:held|no footprint): .+)\)"]),
+    # a link that opens only on the person's own network or with their login: it stays on this computer (datasheet.private_link)
+    "datasheet.private_link": ("ecadlib could not download the datasheet, and it does not give this link to an AI service: "
+                               "{why}.",
+                               "Save the PDF as MPN.pdf in your datasheet folder (set `folder` under datasheet in "
+                               "ecadlib.toml) and run again.",
+                               [r"datasheet(?: reader)?: failed \(DatasheetError: .*; not given to the AI service to fetch: "
+                                r"(?P<why>.+?)(?:; download it by hand into a folder.*)?\)"]),
     "datasheet.failed": ("Reading the datasheet failed[ ({why})].",
                          "Try again later, or pick a footprint by hand.",
                          [r"datasheet(?: reader)?: failed \((?P<why>.+)\)"]),
@@ -1142,7 +1173,7 @@ def _derive(code, v):
     elif code in ("librarian.symbol_match", "librarian.footprint_guess"):
         v["how"] = _match_words(code, str(v.get("how") or "name"))
     elif code == "librarian.bom_vs_symbol_footprint":
-        v["who"] = "the library's symbol names" if "symbol" in str(v.get("who") or "symbol") else v["who"]
+        v["who"] = "the library's symbol names" if "symbol's" in str(v.get("who") or "symbol's") else v["who"]
     elif code == "fields.fix_value":
         v["do"] = str(v.get("do") or "?")[:1].upper() + str(v.get("do") or "?")[1:]
         v["chip"] = "a plain chip with a value needs no part number" if v["do"].startswith("Write the value") else ""

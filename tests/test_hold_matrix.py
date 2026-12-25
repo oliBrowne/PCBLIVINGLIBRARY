@@ -198,9 +198,9 @@ def renumber(new):
 
 
 def pins(*numbers):
-    """The symbol drawn again with these pins, (number, name)."""
+    """The symbol drawn again with these pins, (number, name); a third word, "hidden": Altium does not show it."""
     return lambda item, out: AL.write_schlib(out / item["symbol"]["file"], [AL.ic_symbol(item["symbol"]["ref"], [
-        {"num": n, "name": name, "type": "io", "side": "left"} for n, name in numbers], footprint=item["footprint"]["ref"])])
+        {"num": n, "name": name, "type": "io", "side": "left", "hidden": bool(how)} for n, name, *how in numbers], footprint=item["footprint"]["ref"])])
 
 
 def pad2(x="0.825", w="0.8", h="0.95", **kw):
@@ -329,6 +329,9 @@ row("librarian.symbol_match", KICAD, "a suffix that may be another variant", bom
 row("librarian.bom_vs_symbol_footprint", KICAD, "the BOM names another package than KiCad's symbol",
     bom={"Footprint": "TSSOP-8_4.4x3mm_P0.65mm"},
     lands={"Package_SO:TSSOP-8_4.4x3mm_P0.65mm": SP.build("TSSOP-8_4.4x3mm_P0.65mm")[0]})
+row("librarian.symbol_contradicts_itself", KICAD, "KiCad's own description names another package than the footprint of its symbol", bom={"Footprint": ""},
+    kicad={"Regulator_Test:TPS1234DSG": TL.ksym("TPS1234DSG", EIGHT, footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+                                                datasheet="https://example.com/tps1234.pdf", desc="Test regulator, DIP-8")})
 ORDERED = good("a number with its maker's package letters after KiCad's name", KICAD,
     bom={"Value": "TPS1235DR", "MPN": "TPS1235DR", "Manufacturer": "TI", "Footprint": "", "Datasheet": ""},
     kicad={"Regulator_Test:TPS1235": TL.ksym("TPS1235", EIGHT, footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
@@ -389,6 +392,7 @@ row("pins.no_pads", UNPAIRED, "a footprint with no pads", edit=land((r"\n  \(pad
 row("pins.pin_without_pad", RES, "a third pin", edit=pins(("1", "1"), ("2", "2"), ("3", "3")))
 row("pins.pad_without_pin", RES, "pad 2 has no pin", edit=pins(("1", "1")))
 row("pins.shared_number", RES, "two signals on pin 2", edit=pins(("1", "A"), ("2", "WP"), ("2", "SDA")))
+row("pins.hidden_pin", RES, "pin 2 is hidden and joined to no net", edit=pins(("1", "1"), ("2", "2", "hidden")))
 row("pins.unnumbered_pad", RES, "copper with no number, on no net",
     edit=land(more='  (pad "" smd rect (at 0 0) (size 0.2 0.2) (layers "F.Cu" "F.Mask"))'))
 
@@ -720,6 +724,8 @@ row("verify.datasheet_read", SOIC, "no pin table in the text, and the pinout dra
 row("verify.datasheet_read", QFN, "the site refuses the download, so nobody here saw the PDF",
     note=["ds.sent_as_url", "datasheet.not_downloaded"], pdf=403)
 row("datasheet.failed", QFN, "the link is dead", pdf=404)
+row("datasheet.private_link", QFN, "the link holds an access key, and this computer could not download it",
+    bom={"Datasheet": URL + "?token=2f7c"})
 row("datasheet.awaiting_ok", QFN, "the cost of the read is shown first", reader={"estimate": True})
 row("datasheet.family_pdf", QFN, "no link, and only a family's datasheet in the folder", also=["verify.datasheet_read"],
     note=["ds.from_folder"], bom={"Datasheet": ""}, folder={"XBK43.pdf": QFN["pdf"]})
@@ -804,6 +810,8 @@ NO_ROW_YET = {
     "files.datasheet_not_pdf": "only when the API cannot fetch the link either: tests/test_datasheet_folder.py",
     "files.datasheet_refused": "only when the API cannot fetch the link either: tests/test_datasheet_downloads.py",
     "librarian.edit_left_open": "needs a footprint edit saved in the app: tests/test_audit1221_app_route.py",
+    "librarian.replaced_symbol_land": "needs a symbol picked by hand: tests/test_picked_symbol_1224.py",
+    "librarian.picked_symbol_land": "needs a symbol picked by hand: tests/test_picked_symbol_1224.py",
     "datasheet.no_bom_line": "needs a plan an older ecadlib made, filled by a read afterwards: tests/test_land_looks_1222.py",
     "change.bom_edited": "needs a released version from an earlier run: tests/test_audit1221_app_route.py",
     "change.line_waits": "needs a released version from an earlier run: tests/test_audit1221_app_route.py",

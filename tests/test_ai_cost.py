@@ -109,7 +109,7 @@ def test_quote_without_key_or_price():
         raise AssertionError("unknown price")
     except ValueError as e:
         assert "unknown" in str(e)
-    assert AC.approve(q, None, False, price_unknown_ok=True) == (0.0, True)
+    assert AC.approve(q, None, False, price_unknown_ok=True) == (None, True)     # no amount: a limit of 0.0 would be $0
     assert AC.quote({"rows": []}) is None
     assert AC.money(0) == "$0 (free)" and AC.money(1.234) == "$1.23" and AC.money(0.0123) == "$0.012"
     # AD26 showed "at most $2.20" next to an approval of $2.21: the text and the approval are now one number

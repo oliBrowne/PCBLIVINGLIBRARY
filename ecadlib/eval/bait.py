@@ -391,7 +391,7 @@ def write(parts, out):
         w = csv.DictWriter(f, COLUMNS)
         w.writeheader()
         for p in parts:
-            url = f"https://example.invalid/{p['ref']}.pdf"
+            url = f"https://datasheets.example/{p['ref']}.pdf"
             row = {"Designator": p["ref"], "Qty": "1", "Value": p["value"] or p["mpn"], "Footprint": p["footprint"],
                    "Manufacturer": p["maker"], "Mfr. Part #": p["mpn"], "Description": p["desc"] + " (made up)",
                    "LCSC Part Number": p["lcsc"] if p["easyeda"] else "", "Datasheet": url if p["read"] or p["sheet"] else ""}

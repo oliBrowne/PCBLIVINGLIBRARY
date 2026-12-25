@@ -1092,13 +1092,22 @@ def api_url(url):
     return "https://" + url[7:] if str(url).lower().startswith("http://") else url
 
 
+def url_source(url):
+    """A datasheet's link as a request holds it, for the API to fetch. The only place that writes one into a request:
+    a link that must stay on this computer (private_link, told by its text) is refused here whatever came before."""
+    why = private_link(url, resolve=False)
+    if why:
+        raise DatasheetError(f"the datasheet's link is not given to the AI service: {why}")
+    return {"type": "url", "url": api_url(url)}
+
+
 def build_request(source, part, package=None, pages=None, model=MODEL, effort="high", fallback=True, cache_doc=True):
     """source = ("base64", pdf bytes) or ("url", https url). Returns (headers without key, body).
     fallback: server-side refusal fallback (Messages API only; the Batches API rejects it). cache_doc: cache the
     system + PDF prefix (worth it for a synchronous call that may be retried; a batch reads each PDF once)."""
     kind, val = source
     src = ({"type": "base64", "media_type": "application/pdf", "data": base64.b64encode(val).decode()}
-           if kind == "base64" else {"type": "url", "url": api_url(val)})
+           if kind == "base64" else url_source(val))
     doc = {"type": "document", "source": src}
     if cache_doc:
         doc["cache_control"] = {"type": "ephemeral"}                                    # system + PDF prefix cached
@@ -1410,9 +1419,11 @@ def trim(data, pages):
 
 def load_source(src, pages=None, fetch=False, auto_pages=None, max_pages=None):
     """-> (source, page_offset, pages left for the prompt). URLs go to the API as a url source unless
-    --fetch or --pages needs the bytes here. With auto_pages / max_pages (no --pages), a PDF over them is cut to the
-    pages prepare() picks, as the Reader does; the offset is then the list of original page numbers sent."""
+    --fetch or --pages needs the bytes here, or the link must stay on this computer (private_link). With auto_pages /
+    max_pages (no --pages), a PDF over them is cut to the pages prepare() picks, as the Reader does; the offset is
+    then the list of original page numbers sent."""
     url = re.match(r"https?://", src)
+    fetch = fetch or bool(url and private_link(src))
     if url and not fetch and not pages:
         return ("url", src), 0, None
     if url:
@@ -6094,6 +6105,14 @@ def unsafe_download(url, public=False, resolve=True):
     return None
 
 
+def private_link(url, resolve=True):
+    """Why a datasheet's link is given to no AI provider to fetch, or None when it may be: only a public web link with
+    no login, key or signature in it is (the Internet Archive's rule: ds_archive.asked). Any other link is still
+    downloaded on this computer. resolve: as in unsafe_download."""
+    from .ds_archive import asked
+    return re.sub(r": only a link in a BOM you gave ecadlib yourself .*", "", asked(url, resolve) or "", flags=re.S) or None
+
+
 # The API's fetcher could not get a URL source either (its words in the #42 Opus run: LTM4671, LTV-352T).
 API_FETCH_FAILED = re.compile(r"could not (be )?(fetch|download)|unable to (fetch|download)|timed out while trying to download"
                               r"|unable to connect to the remote server", re.I)
@@ -7024,8 +7043,10 @@ def _create_in_flight(m):
 
 # A link that is wrong everywhere: not a PDF, too big, or gone. 401 / 403 / 429 are not in it: a maker's site that
 # refuses this machine (bot rules, a corporate proxy) usually serves the API's fetcher, so such a link goes as a URL.
-# One ecadlib must not ask for (unsafe_download: "not downloaded (...)") is not passed on to be asked for either.
-BROKEN_LINK = r"not a PDF|a guessed link|HTTP 4(?!01|03|29)\d\d|larger than|doesn't mention|the link is gone|: not downloaded \("
+# One ecadlib must not ask for (unsafe_download: "not downloaded (...)") is not passed on to be asked for either, nor one
+# whose server has no address here: a dead site, or a name only your own network knows.
+BROKEN_LINK = (r"not a PDF|a guessed link|HTTP 4(?!01|03|29)\d\d|larger than|doesn't mention|the link is gone|: not downloaded \(|"
+               r"NameResolutionError")
 
 
 def _same_refused(attempts, url):
@@ -7173,6 +7194,7 @@ class Reader:
                  handoff=None):
         self.cfg = settings(rules)
         self.cap_set = cap_chosen(rules)              # the person's cap, not the default one (set_cap: --max-cost-usd)
+        self.approved = None                          # the amount a person said yes to (hold_to)
         self.out, self.cache_dir = Path(out), Path(cache_dir)
         from . import llm as LL                       # provider / model / key / rails (ecadlib.llm)
         self.rules = rules if isinstance(rules, dict) else None
@@ -7302,9 +7324,6 @@ class Reader:
         misses in attempts."""
         if self.assistant is not None:                # a search is billed to a key: not in assistant mode
             return None, None
-        if self.ep.get("preset") == "bedrock":        # the web search tool is the Claude API's, not Bedrock's
-            attempts.append({"url": "", "where": "web search", "error": "not searched: Bedrock has no web search"})
-            return None, None
         from . import ds_search as WS
         found = WS.Found(self.dir)
         saved = found.get(part)
@@ -7338,6 +7357,18 @@ class Reader:
         attempts.append({"url": "", "where": "web search", "error": WS.Found.nothing(part, entry["at"])})
         return None, None
 
+    def _not_claude(self):
+        """Why this run may not use the web search, or None: it is a tool of the Claude API, billed to a Claude key, so
+        only a run that reads with a Claude model there may use it (one model of a route is enough). A Claude key that
+        is only stored, or a Claude model named under web_search_model, is no yes to Claude: found 2026-12-24, a model on
+        this computer was picked, the price said $0, and 31 searches were paid for."""
+        from . import llm as LL
+        eps = [LL.endpoint(self.rules, "datasheet", ref) for ref in self.router.ladder]
+        claude = [ep for ep in eps if ep["provider"] == "anthropic"]
+        if any(ep.get("preset") != "bedrock" for ep in claude):
+            return None
+        return "Bedrock has no web search" if claude else f"the web search is Claude's, and this run reads with {self.model}"
+
     def _no_search(self):
         """Why no web search may be made in this run (it is billed), or None: an estimate sends nothing (an eval's
         --cached-only re-score and --replay neither: eval.runner.EvalReader)."""
@@ -7356,12 +7387,9 @@ class Reader:
         self._search_crashed = False                  # (this search's answer could not be read: set below)
         model = self.cfg.get("web_search_model") or WS.DEFAULT_MODEL
         where0 = {"datasheet": "web search", "pinout": "web search (pin-out file)"}.get(kind, "web search (package drawing)")
-        no = self._no_search()
-        if no:                                        # a run that sends nothing: no search is billed
+        no = self._no_search() or self._not_claude()  # a run that sends nothing, or one that is not Claude's
+        if no:
             attempts.append({"url": "", "where": where0, "error": f"not searched: {no}"})
-            return None
-        if self.ep.get("preset") == "bedrock":        # the web search tool is the Claude API's, not Bedrock's
-            attempts.append({"url": "", "where": where0, "error": "not searched: Bedrock has no web search"})
             return None
         uses = self.cfg.get("web_search_max_uses")
         uses = WS.MAX_USES if uses is None or str(uses).strip() == "" else int(uses)
@@ -7377,15 +7405,15 @@ class Reader:
             attempts.append({"url": "", "where": where, "error": f"not searched: {e}"})
             return None
         est = WS.estimate(model, uses, fallback)
-        if cap and (est is None or self.committed_usd + est > cap):
+        if cap is not None and (est is None or self.committed_usd + est > cap):
             attempts.append({"url": "", "where": where, "error": f"not searched: about ${est or 0:.2f} more "
-                             f"would pass [datasheet] max_cost_usd = {cap:g}"})
+                             f"would pass {self._cap_name(cap)}"})
             return None
         headers, extra = ({"anthropic-beta": FALLBACK_BETA}, {"fallbacks": "default"}) if fallback else ({}, {})
 
         def may_continue(turns):                      # a continuation resends what was read: only while it fits the cap
             nxt = WS.next_turn(model, turns, uses, fallback)
-            return not cap or (nxt is not None and self.committed_usd + WS.usd(model, turns, unknown=est) + nxt <= cap)
+            return cap is None or (nxt is not None and self.committed_usd + WS.usd(model, turns, unknown=est) + nxt <= cap)
         try:
             client = self.client(model)
         except DatasheetError as e:                   # (--offline, no key: nothing was sent)
@@ -7603,8 +7631,8 @@ class Reader:
         """fp_needed: False when the part's footprint comes from another source ([datasheet] cross_check = "auto" then
         skips the cross-check). mpn: the part's MPN, when it has one: a PDF that does not name it is skipped
         (PdfStore.fetch). Try each (url, where) until one is a PDF ([datasheet] folder files around them: see
-        below). A link that cannot be downloaded here (blocked host) is sent
-        as a URL source for the API to fetch, so a part is never stuck on this machine's network.
+        below). A public link that cannot be downloaded here (blocked host) is sent as a URL source for the API to fetch, so a
+        part is not stuck on this machine's network; any other stays here (private_link), and the part waits for its PDF.
         The job is the first step of the part's route (ds_route): the pages picked for [datasheet] page_budget and the
         model the router starts on; answers already in the result cache are replayed, so a part whose cheap attempt
         failed before starts where it left off ('final' = the cached answer at this step is the one to use)."""
@@ -7695,8 +7723,12 @@ class Reader:
                      if re.search(BROKEN_LINK, re.sub(r" \(also tried .*\)$", "", a["error"], flags=re.S))}
             from . import maker_links as ML           # (a guess nobody saw a PDF at is not sent for the API to read)
             usable = [(u, w) for u, w in urls if u not in wrong and api_url(u) not in wrong and not ML.guessed(w)]
+            private = {u: private_link(u, resolve=not self.offline) for u, _ in usable}   # (stays on this computer)
+            usable = [(u, w) for u, w in usable if not private[u]]
             if not usable:
+                kept = "; ".join(dict.fromkeys(why for why in private.values() if why))
                 raise DatasheetError("no datasheet link gave a PDF: " + "; ".join(a["error"] for a in attempts) + (
+                    f"; not given to the AI service to fetch: {kept}" if kept else "") + (
                     f"; {note}" if note else "" if self.cfg.get("folder") else   # a typo in the folder's name, no access
                     "; download it by hand into a folder and set [datasheet] folder"))
             url, where = usable[0]
@@ -8057,7 +8089,8 @@ class Reader:
         tried += [f"{a.get('url') or 'web search'}: {a.get('error')}" for a in attempts if a.get("error")
                   and not (cut and a.get("error") == NO_LINK)]
         if cut and not urls:                          # the cost cap stopped it before it found a link
-            tried.append("web search: cut short by [datasheet] max_cost_usd before it found a link")
+            what = "[datasheet] max_cost_usd" if self.approved is None else "the approved amount"
+            tried.append(f"web search: cut short by {what} before it found a link")
         if urls is None and getattr(self, "_search_crashed", False):   # a search paid for whose answer could not
             found.put(fkey, _pinout_none(st))         # be read: not made (and paid for) again on every run
             st["saved"] = found.get(fkey)
@@ -9240,22 +9273,36 @@ class Reader:
         from .ai_cost import cap_usd                  # ValueError for nan / inf / negative: never a cap that holds nothing
         self.cfg["max_cost_usd"], self.cap_set = cap_usd(usd, "--max-cost-usd"), True
 
-    def _cap(self):
-        """[datasheet] max_cost_usd as a float (0 = no cap); DatasheetError for one that would hold nothing (nan)."""
+    def hold_to(self, usd):
+        """The amount a person said yes to: this run spends no more than that, and with $0 nothing that costs money is
+        sent (a max_cost_usd of 0 in the settings is another thing: "no cap"). None: they said yes to a price nobody
+        knows, so there is no amount, and max_cost_usd holds as in any run."""
         from .ai_cost import cap_usd
+        self.approved = None if usd is None else cap_usd(usd, "the approved amount")
+
+    def _cap(self):
+        """The most this run may spend in $: the approved amount, else [datasheet] max_cost_usd; None = no cap (0 there).
+        DatasheetError for a setting that would hold nothing (nan)."""
+        from .ai_cost import cap_usd
+        if self.approved is not None:
+            return self.approved
         try:
-            return cap_usd(self.cfg.get("max_cost_usd"), "[datasheet] max_cost_usd")
+            return cap_usd(self.cfg.get("max_cost_usd"), "[datasheet] max_cost_usd") or None
         except ValueError as e:
             raise DatasheetError(f"{e}; nothing sent") from None
+
+    def _cap_name(self, cap):
+        """How a message names _cap()'s limit."""
+        return f"the approved ${cap:g}" if self.approved is not None else f"[datasheet] max_cost_usd = {cap:g}"
 
     def _guard_cost(self, jobs):
         """[datasheet] max_cost_usd over everything this Reader sends (batches and synchronous calls together)."""
         if self.assistant is not None:                # reader = "assistant": nothing is sent, nothing costs
             return
         cap = self._cap()
-        if not cap or not jobs:                       # --yes does not lift the cap: a scripted run keeps its ceiling
+        if cap is None or not jobs:                   # --yes does not lift the cap: a scripted run keeps its ceiling
             return
-        default = cap == DEFAULT_MAX_COST_USD and not self.cap_set     # not one the person set (to 10 as well)
+        default = cap == DEFAULT_MAX_COST_USD and not self.cap_set and self.approved is None   # not one the person set (to 10 as well)
         if default:                                   # the default safety net: the rough estimate, no count_tokens request
             k, self.key = self.key, None
             try:
@@ -9272,7 +9319,7 @@ class Reader:
             names = ', '.join(est['models']) or self.model
             first = next(iter(est['models'] or ()), self.model)
             what = (f"the default ${cap:g} cap can't be checked" if default
-                    else f"can't hold [datasheet] max_cost_usd = {cap:g}")
+                    else f"can't hold {self._cap_name(cap)}")
             raise DatasheetError(f"no price known for {names}: {what}; nothing sent. To send it, set the model's "
                                  f"price in ecadlib.toml ([ai.profiles.\"{first}\"] price_in = ... and price_out = ..., "
                                  "$ per million tokens) so the cap holds, or pass --yes to send it without a cost check")
@@ -9280,7 +9327,7 @@ class Reader:
         if unk and self.committed_usd + est["usd_max"] > cap:     # DS-37: never a silent 30-page guess
             what = (f"the size of the PDF of {', '.join(r['part'] for r in unk)} is unknown (sent as a URL, not counted "
                     f"by count_tokens): its worst case at the {page_limit(unk[0]['model'])}-page request limit makes up to "
-                    f"${est['usd_max']:.2f} for {est['parts']} parts, over [datasheet] max_cost_usd = {cap:g}")
+                    f"${est['usd_max']:.2f} for {est['parts']} parts, over {self._cap_name(cap)}")
             if not self.yes and not default:          # a cap the person set: refused, never a silent guess
                 raise DatasheetError(what + "; nothing sent. Download the PDF (or give a local file) so it can be "
                                      "counted, raise the cap, or pass --yes to send it on a typical "
@@ -9295,8 +9342,9 @@ class Reader:
         if self.committed_usd + est["usd_max"] > cap:
             raise DatasheetError(f"estimated up to ${est['usd_max']:.2f} for {est['parts']} parts"
                                  + (f" (after ${self.committed_usd:.2f} already spent or held)" if self.committed_usd else "")
-                                 + f", over [datasheet] max_cost_usd = {cap:g}; nothing sent. See --estimate, then raise "
-                                 "the cap with --max-cost-usd N or in ecadlib.toml (0 = no cap)")
+                                 + f", over {self._cap_name(cap)}; nothing sent" + (
+                                     ": check the new price and approve it" if self.approved is not None else ". See --estimate, "
+                                     "then raise the cap with --max-cost-usd N or in ecadlib.toml (0 = no cap)"))
         for j, r in zip(jobs, est["rows"]):         # unrounded, so an answer's real cost replaces exactly its hold
             self.committed_usd += r["usd_max"] or 0.0
             self._holds.setdefault(j.get("key"), []).append(r["usd_max"] or 0.0)

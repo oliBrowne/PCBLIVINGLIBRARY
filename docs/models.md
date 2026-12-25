@@ -22,7 +22,8 @@ model endpoint you configure, with the key you export, and there is no telemetry
   endpoint, and local servers (Ollama, LM Studio, vLLM, llama.cpp). Presets fill in the usual `base_url` and key
   variable. A local server needs no key and costs $0 in the cost ledger. Common OpenAI, Gemini and DeepSeek models
   have built-in list prices; other unknown prices show tokens only (OpenRouter's `/models` prices are picked up when
-  `detect` is on).
+  `detect` is on). No [web search](librarian.md#a-web-search-for-a-datasheet-nobody-linked-datasheet-web_search) for a
+  missing datasheet: that is a tool of Claude's own API, and a Claude key you also stored is not used for it.
 
 What it costs: [docs/costs.md](costs.md) has an estimate per job (datasheet read, 50-line BOM, 500-part library,
 visual check) for every model above, and `ecadlib costs` prints the same for the model in your `ecadlib.toml`.

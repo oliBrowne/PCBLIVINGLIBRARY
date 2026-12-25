@@ -35,6 +35,7 @@ EXAMPLES = {
     "pins.pad_without_pin": "pins: pads without a symbol pin: 9",
     "pins.linked_footprint": "pins: the symbol links footprint SOT-23_ALT, not the part's SOT-23",
     "pins.shared_number": "pins: pin number 7 is used by 2 different signals: WP, SDA",
+    "pins.hidden_pin": "pins: hidden in the Altium symbol and joined to no net: VDDQ (A8, C1), G (8)",
     "pins.unnumbered_pad": "pins: 1 unnumbered copper pad(s) on no net (a thermal / exposed pad needs its pin's number; a mounting pad role mount in the pad table)",
     "padtable.no_pin1": "files: datasheet pad table: no pad numbered 1 (or A1) - pads named G, R1, S1, T1",
     "padtable.overlap": "files: datasheet pad table: pads 27 (pads[30]) and 28 (pads[34]) overlap: check their x/y (list same-net pads in same_net)",
@@ -250,6 +251,9 @@ EXAMPLES = {
                                 "pin; 100 of them named only with their own ball number, as ball A1 'A1': a placeholder, "
                                 "not a name)",
     "datasheet.read_held": "datasheet: failed (DatasheetError: no footprint: the datasheet read left drill unresolved)",
+    "datasheet.private_link": "datasheet: failed (DatasheetError: no datasheet link gave a PDF: https://10.0.0.5/ds.pdf: HTTP 403; "
+                              "not given to the AI service to fetch: 10.0.0.5 is a private network's address; download it by hand "
+                              "into a folder and set [datasheet] folder)",
     "datasheet.failed": "datasheet reader: failed (HTTP 500)",
     "librarian.lcsc_mismatch": "LCSC C123 is BSS84, not BSS138: fix the BOM's LCSC number",
     "librarian.footprint_guess": "footprint SOT-23 chosen by name: compare with the datasheet land pattern",
@@ -314,6 +318,15 @@ EXAMPLES = {
                                      "free DigiKey or Mouser key (docs/part-lookup-keys.md) and run again so ecadlib "
                                      "can confirm it, or compare the land with the datasheet and release the part "
                                      "yourself",
+    "librarian.replaced_symbol_land": "verify: package: the land built (kicad:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm) is the one of "
+                                      "Regulator_Test:TPS1234DSG, a near match of TPS1234DSGQ that somebody replaced by another symbol, and "
+                                      "nothing else says which package TPS1234DSGQ has: pick its footprint too, or compare the land with the "
+                                      "datasheet and release the part yourself",
+    "librarian.symbol_contradicts_itself": "verify: package: KiCad's symbol MCU_Texas_MSP430:MSP430G2231IN14 names the footprint TSSOP-14_4.4x5mm_P0.65mm, but its own "
+                                           "description names a 14-pin DIP outline, and nothing else says which of the two MSP430G2231IN14 comes in (land built: "
+                                           "kicad:Package_SO:TSSOP-14_4.4x5mm_P0.65mm): check which package the part has",
+    "librarian.picked_symbol_land": "verify: footprint: the symbol picked (Regulator_Test:TPS1234DGK) is drawn for MSOP-8_3x3mm_P0.65mm but the land built is "
+                                    "SOIC-8_3.9x4.9mm_P1.27mm: check which package the part has",
     "librarian.package_not_plain": "verify: package: the part search's listing of KSP2222ATA says formed ('TO-226-3, "
                                    "TO-92-3 (TO-226AA) (Formed Leads)'), which is not the land built "
                                    "(standard:Package_TO_SOT_THT:TO-92_Inline): compare the land with the datasheet, "

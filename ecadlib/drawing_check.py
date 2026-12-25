@@ -352,7 +352,7 @@ def _one(pads, dims, turned, tol0=TOL):
         if kind not in LAND_KINDS or v is None:
             continue
         if kind == "hole":
-            holes.append((v, tol))
+            holes.append((v, *_range([d], "hole")))
             continue
         exact = exact and tol0
         axes = {"horizontal": (0,), "vertical": (1,)}.get(d.get("axis"), (0, 1))
@@ -371,17 +371,47 @@ def _one(pads, dims, turned, tol0=TOL):
             again = again or bool(got and True in got)
         again, todo = again and len(left) < len(todo), left
     unsure = [("across" if a else "along") + " " + w for a in (0, 1) for w in forms[a].free()]
-    bores = {round(h, 3) for p in pads for h in p["hole"] if h}
-    for h in bores:
-        if not any(abs(h - v) <= tol for v, tol in holes):
-            (differ if holes else unsure).append(("hole", h, ()) if holes else f"hole {h:g}")
+    for sides in sorted({tuple(sorted({round(h, 3) for h in p["hole"] if h})) for p in drilled}):
+        off = [h for h in sides if not any(lo - tol0 <= h <= hi + tol0 for _, lo, hi in holes)]
+        # (a slot has two sides, and the look gives round holes only: smaller than all of them it is wrong, else they may be a peg's)
+        if holes and off == list(sides) and (len(sides) == 1 or sides[1] < min(lo for _, lo, _ in holes)):
+            differ.append(("hole", off[0], min(holes, key=lambda x: max(x[1] - off[0], off[0] - x[2]))))
+        else:
+            unsure += [f"hole {h:g}" for h in off]
     return differ, unsure
+
+
+NO_TOL = 0.05         # mm: a hole printed without a tolerance is a round number (3.454 mm as "3.5"), no least size
+
+
+def _short(d):
+    """Is this difference a hole of ours under the least size the drawing prints for it?"""
+    return d[0] == "hole" and d[1] < d[2][1] - TOL - (0 if d[2][1] < d[2][2] else NO_TOL)
+
+
+LOOSE = 0.4           # mm: no maker's hole is this much larger than his lead; where it is, the look gave another measure of the lead
+
+
+def _thickest(outlines, hole):
+    """(mm, words) of the thickest lead that the package drawings said to be this part's print, a square one over its corners, or None
+    where they do not show it: no size or only a least one, one not called square or round (of a flat lead the look may have
+    given the narrow side), or one far too thin for the maker's own hole (mm, its least size)."""
+    out = []
+    for d in (d for o in outlines if o.get("for_part") == "yes" for d in in_mm(o).get("dims") or () if d.get("kind") == "lead_width"):
+        text = str(d.get("text") or "").lower()
+        most = d.get("max") or ("min" not in text and d.get("value"))
+        square = re.search(r"[\u25a0\u25a1\u25a2\u25fb\u2b1c]|(?<![a-z])sq(uare)?(?![a-z])", text)
+        if not most or not square and not re.search(r"[\u00f8\u03c6\u03d5\u2300]|(?<![a-z])dia(m|meter)?(?![a-z])", text):
+            return None
+        out.append((most * 2 ** .5, " over its corners") if square else (most, ""))
+    return max(out) if out and hole - max(out)[0] <= LOOSE else None
 
 
 def _said(d, pads, turned):
     kind, v, axes = d
     if kind == "hole":
-        return f"a hole of {v:g} mm the drawing does not print"
+        at, lo, hi = axes
+        return f"a hole of {v:g} mm where the drawing prints {at:g} mm" + (f" ({lo:g} to {hi:g})" if lo < hi else "")
     have = sorted({round(f[0], 2) for a in axes for f in _Forms(pads, a).forms(kind)}, key=lambda x: abs(x - v))[:2]
     return f"{kind} {v:g} mm in the drawing" + (f", {' / '.join(f'{h:g}' for h in have)} mm in the pads" if have else ", none in the pads")
 
@@ -391,10 +421,9 @@ def _off(differ, pads):
     have none of a kind that is printed."""
     out = []
     for kind, v, axes in differ:
-        have = [h for p in pads for h in p["hole"] if h] if kind == "hole" else \
-            [f[0] for a in axes for f in _Forms(pads, a).forms(kind)]
+        have = axes[:1] if kind == "hole" else [f[0] for a in axes for f in _Forms(pads, a).forms(kind)]     # (v: ours, axes: the printed one)
         out.append(min((abs(h - v) for h in have), default=None))
-    return None if None in out else round(max(out), 3)
+    return None if None in out else round(max(out, default=0), 3)
 
 
 def _swap_fits(pads, drawing):
@@ -490,7 +519,9 @@ def check(pads, drawing, swapped=False):
     if not differ and not unsure and any(p["ep"] for p in pads) and drawing.get("thermal_pieces", 1) is None:
         unsure = ["whether the maker's thermal pad is one piece of copper"]
     if differ:
-        return {"status": "differs", "why": [_said(d, pads, turned) for d in differ], "off": _off(differ, pads)}
+        short = [(d[1], d[2][1]) for d in differ if _short(d)]
+        return {"status": "differs", "why": [_said(d, pads, turned) for d in differ], "off": _off([d for d in differ if not _short(d)], pads),
+                **({"short": min(short)} if short else {})}
     if unsure or not n and not drawing.get("generic"):
         return {"status": "unproven", "why": unsure or ["how many pads the drawing shows"]}
     return {"status": "agrees", "why": [], **({"turned": True} if turned else {})}
@@ -1110,6 +1141,7 @@ def verdict(pads, drawings, named=False, bare=0, ends=False, sided=False):
     "numbers" (more than two pads): `numbers`. "pads": how many the footprint has.
     "turned" (with maker): more pads on two sides than on the others, and they fit only with the drawing turned by 90 degrees.
     "off" how far in mm the pads are from the printed land, at the dimension they are farthest from (None: not said).
+    "short": a hole is smaller than the least size the maker prints (left out of "off"), and the lead is not shown to go in (True) or is.
     named: the footprint was taken by its name, not built from a read of this datasheet (_from_lands).
     "unread": the pages of plain lands with this many pads that print letters only, when no number of any land was read.
     "rows": [page, title] of each land that these pads are, when the look copied several and said of none that it is this part's.
@@ -1132,6 +1164,12 @@ def verdict(pads, drawings, named=False, bare=0, ends=False, sided=False):
         [[d.get("page"), str(d.get("title") or "")] for d in copies if d.get("pad_shape") == "plain" and not d.get("generic") and check(pads, in_mm(d))["status"] == "agrees"]
     out = {"land": land and land["status"], "leads": leads and leads["status"], **({"unread": unread} if unread else {}), **({"rows": rows} if len(copies) > 1 and rows else {}), "off": (land or {}).get("off"), "pads": len(pads), "pegs": bare,
            "numbers": numbers(pads, drawings, ends) if ends or len(pads) > 2 else "differs" if sided and numbers(pads, drawings, True) == "differs" else None, **({"ends": True} if ends else {})}
+    if (land or {}).get("short"):                     # a hole of ours under the maker's least: only his thickest lead can say that it fits
+        ours, his = land["short"]
+        lead = _thickest(outlines, his)
+        out["short"] = not lead or lead[0] > ours
+        land = dict(land, why=land["why"] + [f"the lead {'is' if out['short'] else 'goes in, it is'} up to {lead[0]:.2f} mm thick{lead[1]}"
+                                             if lead else "the drawing does not show that the lead goes in"])
     if out["land"] == "agrees":
         said = [check_leads(pads, in_mm(d))["status"] for d in _whole([d for d in outlines if d.get("for_part") == "yes"])]
         return dict(out, status="maker", why=[], page=lp, turned=bool(land.get("turned")) and _uneven(pads),

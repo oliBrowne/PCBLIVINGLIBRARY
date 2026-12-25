@@ -992,11 +992,30 @@ def _other_ending(a, b):
     return sum(map(str.isdigit, a[:k])) >= 3 and all(re.fullmatch(r"[A-Z]{1,3}", t[k:]) for t in (a, b)) and part_relation(a, b) != "same"
 
 
+# a type's name with its number right behind it (ATMEGA8, ATTINY85), however few digits it has; not a version ('eMMC5.1')
+_TYPE_NAME = re.compile(r"(?<![A-Z\d])([A-Z]{4,}(?=\d))(\d+)(?!\d|\.\d)([^\s,;()\[\]]*)")
+
+
+def _sister(text, number, whole=False):
+    """The part a text names that has the letters of the part number's type and other digits, where two_parts() of the two (whole: of all the text)
+    does not see it: ATMEGA328P beside ATMEGA8-16AU, which with one digit is no _part_code, or ATMEGA16 beside ATMEGA168PA-AU. '' when the text
+    says the number's own digits anywhere ('ATMEGA48/88/168') or names none."""
+    number, text = (str(t or "").strip().upper() for t in (number, text))
+    own = _TYPE_NAME.match(number)
+    if not own or len(number.split()) > 1 or decode(number) or re.search(rf"(?<!\d){own[2]}(?!\d)", text):
+        return ""
+    flat = re.sub(r"[^A-Z\d]", "", number)                          # (ATMEGA256016AU is ATMEGA2560-16AU)
+    return next((m[0] for m in _TYPE_NAME.finditer(text) if m[1] == own[1] and not re.match(m[1] + m[2] + r"(?!\d)", flat)
+                 and not two_parts(text if whole else m[0], number)), "")
+
+
 def _short_name_clash(line):
-    """True when a line's Value is the short name of another part than its number, which two_parts() cannot tell: the bare digits of
-    another type ('3906' on MMBT3904, '7805' on AMS1117-3.3), the single part's name on the double one's number or the other way
-    round (_one_or_two), or the number with letters behind it that order no BSS138 (BSS138W, in a smaller case: order_codes)."""
+    """True when a line's Value is the short name of another part than its number, which two_parts() cannot tell: a sister of its type
+    (_sister), the bare digits of another type ('3906' on MMBT3904, '7805' on AMS1117-3.3), the single part's name on the double one's number or the
+    other way round (_one_or_two), or the number with letters behind it that order no BSS138 (BSS138W, in a smaller case: order_codes)."""
     from . import order_codes as OC
+    if _sister(line.get("value"), line.get("mpn"), whole=True):
+        return True
     value, number = (re.sub(r"\s", "", str(line.get(k) or "").upper()) for k in ("value", "mpn"))
     place = re.match(r"\W*([A-Z]+)_?\d", str(line.get("designator") or "").upper())
     kind = place[1] if place else ""
@@ -1112,8 +1131,8 @@ def words_clash(line):
     own, words = mpn or value, re.split(r"[\s,;()\[\]]+", desc)
     family = lambda t: re.sub(r"\d", "0", re.match(r"\d{0,2}[A-Z]*\d*", t.upper())[0])                    # AMS1117: AMS and four digits
     others = [w for w in words if _part_code(w)]
-    if _part_code(own) and len(words) <= 8 and len(others) == 1 and family(others[0]) == family(own) and not _LIKE.search(desc) \
-            and _apart(others[0], own) and _two_types(others[0], own) == "two":
+    if len(words) <= 8 and not _LIKE.search(desc) and (_sister(desc, own) or _part_code(own) and len(others) == 1 and family(others[0]) == family(own)
+                                                       and _apart(others[0], own) and _two_types(others[0], own) == "two"):
         return f"the description {desc[:60]!r} and the part number {own} name two different parts: check which of the two the line is, then fix the BOM line"
     return ""
 

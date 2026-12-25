@@ -334,7 +334,7 @@ def rebuild(lib_dir, out=None, log=print, clean=False):
             f.unlink()
     L.run(str(bom), libs, str(out), sources=s["sources"], refresh=[], offline=True, cache=str(cache), http=http,
           providers=s.get("providers"), gen_step=s.get("gen_step", True), rules=rules, reader=reader,
-          api_key="ecadlib-rebuild-offline" if reader else None, user="ecadlib rebuild", log=log)
+          api_key="ecadlib-rebuild-offline" if reader else None, user="ecadlib rebuild", log=log, keep_picked=True)
     return read_lock(out), drift
 
 

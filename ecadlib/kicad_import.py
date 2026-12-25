@@ -29,7 +29,7 @@ KiCad's libraries are CC-BY-SA 4.0 with a design-use exception: converted files 
 import argparse, copy, json, math, re, sys, time
 from pathlib import Path
 
-from . import altium_lib as AL, httpcache as H, sexpr
+from . import altium_lib as AL, diode_names, httpcache as H, sexpr
 from .httpcache import CachedHTTP
 
 # KiCad's library terms ask for attribution; only parts converted from those libraries carry them (not your own files,
@@ -116,9 +116,11 @@ def load_footprint(ref, http):
     return text, f"KiCad {ref}"
 
 
-def load_symbol(ref, http, keep_quotes=False):
+def load_symbol(ref, http, keep_quotes=False, notes=None, as_filed=False):
     """'Lib:Name', 'path/Lib.kicad_sym:Name' or 'path/Name.kicad_sym' -> [symbol, parent, ...] (extends chain), label.
-    keep_quotes: parse with sexpr's Q strings so the symbols can be written back (kicad_export)."""
+    keep_quotes: parse with sexpr's Q strings so the symbols can be written back (kicad_export). A diode of KiCad's library
+    whose pin names say the opposite of its drawing (BAV99) gets the names it is drawn with (diode_names); `notes` is told.
+    as_filed: KiCad's names as they are. A symbol from a file is somebody's own and always keeps its names."""
     parse = lambda text: sexpr.parse(text, keep_quotes)
     m = re.match(r"(.+\.kicad_sym)(?::(.+))?$", ref)
     if m:                                     # local file; parents from the same file or sibling files (symdir)
@@ -152,6 +154,10 @@ def load_symbol(ref, http, keep_quotes=False):
         chain.append(get(sexpr.first(chain[-1], "extends")[1]))
     for sym in chain:
         expand_stacked(sym)
+    changed = [] if m or as_filed else diode_names.name_as_drawn(chain[-1])
+    if changed and notes is not None:
+        notes.append(f"{ref}: pins named as KiCad draws them: " +
+                     ", ".join(f"{n} {new} (its file says {old})" for n, old, new in changed))
     return chain, label
 
 
@@ -999,20 +1005,18 @@ def _convert_symbol(chain, name=None, footprint=None, extra=(), pin_map=None, no
         units.setdefault((u, style), []).extend(sub[2:])
     n = max([u for u, _ in units if u > 0] or [1])
     nm = max([st for _, st in units if st > 0] or [1])
-    prims, parts, modes, pins_at = [], [], [], {}
-    for (u, st), items in units.items():
-        for it in items:
-            if isinstance(it, list) and it[0] == "pin" and not _hidden(it):
-                at = sexpr.first(it, "at"); pins_at.setdefault((u, st, at[1], at[2]), True)
+    prims, parts, modes = [], [], []
+    drawn_in = lambda u, st: [(part, mode) for part in (range(1, n + 1) if u == 0 else [u]) for mode in (range(nm) if st == 0 else [st - 1])]
+    shown = {(*where, *_spot(it)) for (u, st), items in units.items() for it in items        # of one Altium part and view, whichever
+             if isinstance(it, list) and it[0] == "pin" and not _hidden(it) for where in drawn_in(u, st)}   # sub-symbols hold them
     for u, st in sorted(units):
         for it in units[(u, st)]:
             if not isinstance(it, list):
                 continue
-            for part in (range(1, n + 1) if u == 0 else [u]):
-                for mode in (range(nm) if st == 0 else [st - 1]):
-                    pr = _sym_prim(it, hide_names, hide_nums, pins_at, (u, st), pin_map or {}, notes)
-                    if pr:
-                        prims.append(pr); parts.append(part); modes.append(mode)
+            for part, mode in drawn_in(u, st):
+                pr = _sym_prim(it, hide_names, hide_nums, shown, (part, mode), pin_map or {}, notes)
+                if pr:
+                    prims.append(pr); parts.append(part); modes.append(mode)
     if n > 1:
         notes.append(f"{n} units written as {n} Altium parts")
     if nm > 1:
@@ -1056,7 +1060,14 @@ def _prim_xs(pr):
     return [pr[1]], [pr[2]]
 
 
-def _sym_prim(it, hide_names, hide_nums, pins_at, unit, pin_map, notes):
+def _spot(pin):
+    """Where a KiCad pin ends: pins that end on one spot are joined."""
+    at = sexpr.first(pin, "at")
+    return round(float(at[1]), 3), round(float(at[2]), 3)
+
+
+def _sym_prim(it, hide_names, hide_nums, shown, where, pin_map, notes):
+    """One item of a KiCad symbol as an altium_lib prim. shown: (part, view, x, y) of every pin that is not hidden; where: this one's part and view."""
     k = it[0]
     fill = (sexpr.first(sexpr.first(it, "fill") or [], "type") or [None, "none"])[1]
     fill = {"background": "body", "outline": "line", "color": "body"}.get(fill)
@@ -1104,7 +1115,7 @@ def _sym_prim(it, hide_names, hide_nums, pins_at, unit, pin_map, notes):
             p["shape"] = shape
             if shape == "edge_clock_high":
                 _note(notes, f"pin {num}: falling-edge clock written as clock + active-low input")
-        if hidden and (*unit, at[1], at[2]) in pins_at:      # stacked on a visible pin: keep visible (Altium joins pins at one point)
+        if hidden and (*where, *_spot(it)) in shown:         # stacked on a visible pin: keep visible (Altium joins pins at one point)
             p.update(show_name=False, show_num=False)
         elif hidden:
             p["hidden"] = True
@@ -1152,7 +1163,7 @@ def import_part(spec, out, http, step=False, write=True, gen_step=True, layers=N
         rep["pcblib"] = str(AL.write_pcblib(Path(out) / "PcbLib" / f"{AL.file_stem(fp['name'])}.PcbLib", [fp], layers)) if write else None
         rep["pads"] = len(fp["pads"])
         if spec.get("symbol"):
-            chain, _ = load_symbol(spec["symbol"], http)
+            chain, _ = load_symbol(spec["symbol"], http, notes=rep["notes"])
             extra = [("MPN", spec["mpn"])] if spec.get("mpn") else []
             sym = convert_symbol(chain, spec.get("symbol_as") or spec.get("mpn"), fp["name"], extra, spec.get("pin_map"), rep["notes"])
             rep["schlib"] = str(AL.write_schlib(Path(out) / "SchLib" / f"{AL.file_stem(sym['name'])}.SchLib", [sym])) if write else None

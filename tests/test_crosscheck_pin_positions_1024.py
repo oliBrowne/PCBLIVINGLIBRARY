@@ -61,8 +61,8 @@ def test_a_second_read_without_rows_is_not_compared():
 
 
 def test_only_a_placed_read_asks_for_rows_and_its_key_is_its_own():
-    _, plain = CC.build_request(("url", "https://a/ds.pdf"), "P", None, "claude-opus-5-5", "high")
-    _, placed = CC.build_request(("url", "https://a/ds.pdf"), "P", None, "claude-opus-5-5", "high", positions=True)
+    _, plain = CC.build_request(("url", "https://a.example/ds.pdf"), "P", None, "claude-opus-5-5", "high")
+    _, placed = CC.build_request(("url", "https://a.example/ds.pdf"), "P", None, "claude-opus-5-5", "high", positions=True)
     assert "pin_rows" not in json.dumps(plain["output_config"]) and "pin_rows" in json.dumps(placed["output_config"])
     assert plain["system"][0]["text"] == CC.SYSTEM and placed["system"][0]["text"] != CC.SYSTEM
     assert placed["system"][0]["text"].startswith("You check the package")
@@ -96,10 +96,10 @@ def test_second_read_asks_for_rows_when_the_first_read_placed_pins():
     ans = {"package": {"name": "SC59", "package_type": "gullwing", "pin_count": 3, "dims": [], "unresolved": [],
                        "pin_rows": [{"pins": ["1", "3"]}, {"pins": ["2"]}]}, "pins": [], "embedded_instructions": []}
     rd = Reader(ans)
-    rec = CC.second_read(rd, {"url": "https://a/ds.pdf", "part": "AH1806-W"}, CC.critical(sot(SOT23)), None, "claude-opus-5-5")
+    rec = CC.second_read(rd, {"url": "https://maker.example/ds.pdf", "part": "AH1806-W"}, CC.critical(sot(SOT23)), None, "claude-opus-5-5")
     assert rec["status"] == "disagreed" and "pin_rows" in json.dumps(rd.bodies[0][1]["output_config"])
     rd2 = Reader(ans)
-    CC.second_read(rd2, {"url": "https://a/ds.pdf", "part": "X"}, CC.critical(sot(SOT23) | {"pin_positions": None}),
+    CC.second_read(rd2, {"url": "https://maker.example/ds.pdf", "part": "X"}, CC.critical(sot(SOT23) | {"pin_positions": None}),
                    None, "claude-opus-5-5")
     assert "pin_rows" not in json.dumps(rd2.bodies[0][1]["output_config"])
     assert rd.bodies[0][0] != rd2.bodies[0][0].replace("X", "AH1806-W")
@@ -111,7 +111,7 @@ def test_a_standard_table_alone_does_not_settle_where_the_pins_sit():
                        "pin_rows": [{"pins": ["1", "3"]}, {"pins": ["2"]}]}, "pins": [], "embedded_instructions": []}
     rd = Reader(ans)
     spec = dict(sot(SOT23), lead_span={"nom": 2.4}, body_length={"nom": 2.9}, body_width={"nom": 1.3})
-    out = CC.run(rd, {"url": "https://a/ds.pdf", "part": "AH1806-W", "package": "SOT-23"},
+    out = CC.run(rd, {"url": "https://maker.example/ds.pdf", "part": "AH1806-W", "package": "SOT-23"},
                  {"spec": spec, "symbol": {"pins": []}}, "claude-opus-5-5")
     assert rd.bodies and out["status"] == "disagreed", out
 
@@ -125,7 +125,7 @@ class NoAnswer(Reader):
 def test_placed_pins_with_no_second_read_are_unchecked_even_when_a_table_agrees():
     # Greptile #179: a strong table match must not mark the maker's pin order checked when the second read is missing
     spec = dict(sot(SOT23), lead_span={"nom": 2.4}, body_length={"nom": 2.9}, body_width={"nom": 1.3})
-    job = {"url": "https://a/ds.pdf", "part": "AH1806-W", "package": "SOT-23"}
+    job = {"url": "https://maker.example/ds.pdf", "part": "AH1806-W", "package": "SOT-23"}
     out = CC.run(NoAnswer(None), job, {"spec": spec, "symbol": {"pins": []}}, "claude-opus-5-5")
     assert out["status"] == "unchecked", out
     ans = {"package": {"name": "SC59", "package_type": "gullwing", "pin_count": 3, "dims": [], "unresolved": [],

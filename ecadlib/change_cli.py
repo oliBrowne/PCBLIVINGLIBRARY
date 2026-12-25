@@ -561,7 +561,10 @@ def _put_proposed(plan, items, group, lg, who=""):
     sel = [byname[p["part"]] for p in group if p["part"] in byname]
     checked = [i for i in sel if not i.get("_manifest")]   # kicad_import parts have no plan fields to check
     RC.apply(checked, folder, change_holds=False)     # the version being approved
-    bad = [i for i in checked if i.get("status") == "held"]
+    shown = {p["part"]: (p.get("asked") or {}).get("looks") or [] for p in group}            # (asked with the change: this approval answers them)
+    left = lambda i: [m for m in (i.get("release_check") or {}).get("failures") or [""] if m.startswith(RC.UNFIXABLE) or
+                      m not in (*shown[i["name"]], *((i.get("allow") or {}).get("failures") or []))]
+    bad = [i for i in checked if i.get("status") == "held" and left(i)]
     unmatched = {i["name"]: CG.recipe_unmatched(i, heads.get(i["name"]), folder) for i in sel}
     bad += [i for i in sel if unmatched[i["name"]] and i not in bad]   # its recipe would ship something else
     reasons = "; ".join(f"{i['name']}: {', '.join((i.get('hold_reasons') if i.get('status') == 'held' else []) or [])}"
