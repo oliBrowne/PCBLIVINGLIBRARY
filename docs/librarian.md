@@ -321,7 +321,8 @@ web_search_pinout = true   # the third, for a BGA part's pin-out file when its p
   and kept only if it is a PDF that names the part.
 - The cost (tokens plus $10 per 1,000 searches; about $0.03 to $0.36 a part on Opus 5.5 in the 2026-10-21 test, mostly
   the search results it reads) counts toward `max_cost_usd` and is written to `cost.jsonl` (via "web search"). A
-  search that could pass the cap (budgeted at its worst case) is not sent, and the part's review says so.
+  search that could pass the cap (budgeted at its worst case) is not sent, and the part's review says so. After **Read
+  with AI** the cap is the amount you approved.
 - A link found is kept in `<out>/datasheet/web_search.json`, so the part is not searched again. A search that ran and
   found no PDF of the part is kept there too, for 30 days, so a part with no datasheet anywhere is not paid for on
   every run (delete its entry to search sooner). A search that failed (the API was down) is tried again next run.
@@ -336,6 +337,9 @@ web_search_pinout = true   # the third, for a BGA part's pin-out file when its p
   the maker's site, 12 distributor copies, 4 mirrors) for $1.04, about $0.025 a part. Opus 5.5 found 14 of the 18 its
   cap let it try for $1.47: it often answered from memory without searching, and those were its misses. So the search
   runs on Haiku unless `web_search_model` names another model.
+- Whether a search is made is decided by the model that reads your datasheets, not by a key: a stored Claude key, or a
+  Claude model named in `web_search_model`, starts none. In a `ladder` one Claude model through Anthropic is enough.
+  The part's notes say when no search was made, and why.
 
 **A through-hole part with no printed hole.** Some datasheets give the leads but never the hole: NXP's KTY83
 (an axial glass sensor) and Vishay's GBU4A (a bridge with four flat pins) print no hole, pad or footprint in any of

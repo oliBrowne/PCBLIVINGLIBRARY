@@ -251,6 +251,9 @@ EXAMPLES = {
                                 "pin; 100 of them named only with their own ball number, as ball A1 'A1': a placeholder, "
                                 "not a name)",
     "datasheet.read_held": "datasheet: failed (DatasheetError: no footprint: the datasheet read left drill unresolved)",
+    "datasheet.private_link": "datasheet: failed (DatasheetError: no datasheet link gave a PDF: https://10.0.0.5/ds.pdf: HTTP 403; "
+                              "not given to the AI service to fetch: 10.0.0.5 is a private network's address; download it by hand "
+                              "into a folder and set [datasheet] folder)",
     "datasheet.failed": "datasheet reader: failed (HTTP 500)",
     "librarian.lcsc_mismatch": "LCSC C123 is BSS84, not BSS138: fix the BOM's LCSC number",
     "librarian.footprint_guess": "footprint SOT-23 chosen by name: compare with the datasheet land pattern",

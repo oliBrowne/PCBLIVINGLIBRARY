@@ -1,7 +1,8 @@
 # ecadlib landing page
 
-A static page about ecadlib: what it does, the footprints it draws, bring-your-own-model, and how to start. No build
-step and no framework; open it through any static server.
+A static page about ecadlib: what it does, the footprints it draws, how often it is right, what it costs, and how to start.
+Its text is kept short on purpose: what a visitor needs to understand ecadlib, one or two sentences a section. Everything
+else belongs in `docs/`, with a link. No build step and no framework; open it through any static server.
 
 ```
 python3 -m http.server -d site 8000      # then http://localhost:8000
@@ -18,8 +19,8 @@ python3 -m http.server -d site 8000      # then http://localhost:8000
   same as `PRIVACY.md` (a test checks that both name the same services).
 * `theme.js`: the light or dark choice, for every page. It loads in `<head>`, before the style sheet, so a saved choice
   is there before anything is drawn.
-* `walk.js`, `walk.css`: the Altium and KiCad windows in the Workflow section. The words, the prices and the hold in
-  them are what ecadlib shows for TLC5951DAP with KiCad's library left out (`[sources] order = ["standard", "datasheet",
+* `walk.js`, `walk.css`: the Altium and KiCad windows in the Workflow section. The prices and the hold in them,
+  and the words in short, are what ecadlib shows for TLC5951DAP with KiCad's library left out (`[sources] order = ["standard", "datasheet",
   "easyeda"]`), because that library already has the part; the page says so. Everything is prefixed `wk-`.
 * `hero.js`, `hero.css`: the first screen. Scrolling opens one BOM line (TLC5951DAP) into the six things ecadlib
   builds from it (BOM and search, datasheet, symbol, footprint, 3D model, library record), then turns it into the

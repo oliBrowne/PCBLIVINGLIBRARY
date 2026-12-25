@@ -938,7 +938,7 @@ class Workspace:
 
     def ai_read(self, bom, approved_usd=None, over_limit_ok=False, price_unknown_ok=False, parts=None, progress=None, looks=None):
         """Read the datasheets of ai_quote() (looks: as there) after the person approved its cost: one synchronous request per part,
-        held to approved_usd (the Reader's max_cost_usd), built, marked verify, release check re-run. The summary's
+        held to approved_usd (Reader.hold_to), built, marked verify, release check re-run. The summary's
         "ai_cost" puts the real cost (the cost ledger) next to the estimate. Raises ValueError when the estimate is
         now higher than approved, over the limit without over_limit_ok, or the model has no known price without
         price_unknown_ok."""
@@ -955,7 +955,7 @@ class Workspace:
             raise ValueError(q["text"])
         cap, yes = self._approve_cost(q, approved_usd, over_limit_ok, price_unknown_ok, out)
         rd = self._datasheet_reader(out, batch=False, yes=yes)
-        rd.set_cap(cap)                               # never more than the person saw and approved: a cap they set
+        rd.hold_to(cap)                               # never more than the person saw and approved ($0: nothing paid)
         log, n = [], [0]
 
         def note(msg):
@@ -1412,10 +1412,14 @@ class Workspace:
         if not (out / "plan.json").exists():
             raise self._no_plan(bom, "run the librarian (librarian_run) first, then datasheet_estimate for the cost")
         q = self.datasheet_quote(bom, sync, parts)
-        if q is not None:                             # None: nothing left to buy (a submitted batch is only collected)
+        if q is not None:
             cap, unknown_ok = self._approve_cost(q, approved_usd, over_limit_ok, price_unknown_ok, out)
             rd.yes = rd.yes or unknown_ok
-            rd.set_cap(cap)                           # never more than the person saw and approved: a cap they set
+            rd.hold_to(cap)                           # never more than the person saw and approved ($0: nothing paid)
+        else:                                         # no price to show, so no yes: nothing new is bought (audit 2026-12-24: the
+            rd.cfg.update(web_search=False, web_search_package=False, web_search_pinout=False)   # searches were)
+            if all(b.get("collected") for b in rd._state()["batches"]):   # (a batch still out was approved when it was
+                rd.hold_to(0)                         # sent, its parts' second reads with it: max_cost_usd holds those)
         log = []
         rd.say = lambda m: log.append(str(m).strip())
         items = D.fill_plan(out / "plan.json", rd, self.rules(), log=log.append, parts=set(parts or []) or None)
@@ -1919,7 +1923,7 @@ class Workspace:
         (approved footprint, librarian plan) or a workspace path to a .kicad_mod / package spec .json. Writes the
         pictures and proof.json under agent/proofs/<part>/. No API key -> verdict "skipped" (pictures still written).
         The Claude call costs money: it is made only with approved_usd, the amount the person approved of the quote
-        a render_only run returns as "ai" (held to it as [agent.proof] max_cost_usd); without it ValueError."""
+        a render_only run returns as "ai" (held to it, and to [agent.proof] max_cost_usd); without it ValueError."""
         from . import visual_check as VC
         from .confirm import caller                    # whose link it is: only the person's may point into their network
         item = {"datasheet": datasheet, "pages": pages, "symbol": None,
@@ -1970,12 +1974,7 @@ class Workspace:
             pr["ai"] = q
         if not render_only and q is not None:     # a paid call: only for the amount the person approved
             cap, unknown_ok = self._approve_cost(q, approved_usd, over_limit_ok, price_unknown_ok, f"visual check of {target}")
-            import copy
-            rules = copy.deepcopy(rules)
-            pc = rules.setdefault("agent", {}).setdefault("proof", {})
-            own = float(pc.get("max_cost_usd") or 0)      # the person's own [agent.proof] cap still holds
-            pc["max_cost_usd"] = min(cap, own) if cap and own else cap or own
-            pr = dict(VC.prove(item, self.root, rules, client=client, out_dir=out, render_only=False, yes=unknown_ok), ai=q)
+            pr = dict(VC.prove(item, self.root, rules, client=client, out_dir=out, render_only=False, yes=unknown_ok, approved=cap), ai=q)
         pr["proof_file"] = self.rel(VC.write_proof(pr, out / "proof.json"))
         pr["images"] = {k: [self.rel(f) for f in v] for k, v in pr["images"].items()}
         return pr

@@ -6,7 +6,7 @@ The Altium dialog, the KiCad window and the web UI never start a paid model call
      datasheet read can finish are priced, not sent: `quote()` -> the model, about how much, at most how much;
   2. the person says yes (a second, explicit yes when the most it can cost is above the limit: [datasheet]
      max_cost_usd when you set one, else [datasheet] ask_above_usd, default $1.00, or when the model's price is unknown);
-  3. the reads run held to what was approved (`approve()`: the Reader's max_cost_usd becomes the approved amount,
+  3. the reads run held to what was approved (`approve()`: the Reader spends no more than the approved amount,
      so a retry or a bigger answer can never spend more than the person saw), and `after()` puts what the cost
      ledger (<plan folder>/datasheet/cost.jsonl) recorded for this run next to the estimate.
 
@@ -22,7 +22,7 @@ from pathlib import Path
 LOOK_PAGES, LOOK_PAGE_TOKENS, LOOK_TYPICAL_OUT = 3, 2800, 1500    # a look at the pad drawing: pictures of 3 pages (75 parts,
 #                                    2026-12-22), a letter page at drawing_read.DPI, the numbers copied from them
 CHECK_TYPICAL_OUT = 1000           # a cross-check answer: the critical numbers and pin names only
-TOLERANCE = 0.005                  # an estimate may come back half a cent higher than the one the person approved
+TOLERANCE = 0.005                  # an estimate may come back half a cent higher than the one the person approved (covers)
 
 
 def cap_usd(v, what="max_cost_usd"):
@@ -264,13 +264,20 @@ def text(q):
     return s
 
 
+def covers(approved, usd_max):
+    """Is a worst case within the amount a person approved? Half a cent more is (TOLERANCE), but never above $0: that was
+    a yes to something free."""
+    return usd_max <= approved + (TOLERANCE if approved else 0)
+
+
 def approve(q, approved_usd=None, over_limit_ok=False, price_unknown_ok=False):
-    """The cap to hold the reads to, or ValueError when the person did not approve this much. Returns (cap, yes):
-    cap goes into the Reader's max_cost_usd; yes=True only for a model whose price is unknown, approved as such."""
+    """The amount to hold the reads to, or ValueError when the person did not approve this much. Returns (cap, yes):
+    cap is the most this run may spend (datasheet.Reader.hold_to; 0 = nothing that costs money); yes=True, and cap None,
+    only for a model whose price is unknown, approved as such."""
     if not q["price_known"]:
         if not price_unknown_ok:
             raise ValueError(f"the price of {q['model']} is unknown: confirm reading without a cost estimate first")
-        return 0.0, True
+        return None, True
     if q["over_limit"] and not over_limit_ok:
         raise ValueError(f"at most {money(up(q['usd_max']))} is over your limit of {money(q['limit_usd'])}: "
                          "confirm the higher cost first")
@@ -280,7 +287,7 @@ def approve(q, approved_usd=None, over_limit_ok=False, price_unknown_ok=False):
             raise ValueError(approved_usd)   # NaN / inf / -1 would compare as "within the approval" and lift the cap
     except (TypeError, ValueError):
         raise ValueError(f"approve the cost first: about {money(q['usd'])}, at most {money(up(q['usd_max']))}")
-    if q["usd_max"] > approved + TOLERANCE:
+    if not covers(approved, q["usd_max"]):
         raise ValueError(f"the reads now cost up to {money(up(q['usd_max']))}, more than the {money(approved)} you approved: "
                          "check the new estimate")
     return max(approved, q["usd_max"]), False

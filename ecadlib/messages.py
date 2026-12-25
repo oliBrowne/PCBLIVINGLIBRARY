@@ -881,6 +881,13 @@ CODES = {
                             "Check that against the datasheet: fix the read where the datasheet shows what is missing, "
                             "or pick a footprint by hand where it does not.",
                             [r"datasheet(?: reader)?: failed \(DatasheetError: (?P<why>(?:held|no footprint): .+)\)"]),
+    # a link that opens only on the person's own network or with their login: it stays on this computer (datasheet.private_link)
+    "datasheet.private_link": ("ecadlib could not download the datasheet, and it does not give this link to an AI service: "
+                               "{why}.",
+                               "Save the PDF as MPN.pdf in your datasheet folder (set `folder` under datasheet in "
+                               "ecadlib.toml) and run again.",
+                               [r"datasheet(?: reader)?: failed \(DatasheetError: .*; not given to the AI service to fetch: "
+                                r"(?P<why>.+?)(?:; download it by hand into a folder.*)?\)"]),
     "datasheet.failed": ("Reading the datasheet failed[ ({why})].",
                          "Try again later, or pick a footprint by hand.",
                          [r"datasheet(?: reader)?: failed \((?P<why>.+)\)"]),

@@ -31,7 +31,7 @@ def test_new_claude_models_have_a_price_an_effort_and_the_refusal_fallback():
     for m in NEW:
         assert D.price_of(m), m
         assert D.output_config(m, "high", {})["effort"] == "high", m
-        h, b = D.build_request(("url", "https://a/x.pdf"), "P", model=m)
+        h, b = D.build_request(("url", "https://a.example/x.pdf"), "P", model=m)
         assert b["fallbacks"] == "default" and h["anthropic-beta"] == D.FALLBACK_BETA, m
         assert not SM.takes_sampling(m), m                     # a temperature is a 400 on them
     assert set(NEW) <= WS.NEW_TOOL_MODELS
@@ -61,7 +61,7 @@ def test_an_answer_that_never_fitted_the_form_is_not_read_even_when_its_text_loo
 
 
 def test_it_is_asked_again_as_it_was_not_corrected():
-    body = D.build_request(("url", "https://a/x.pdf"), "P", model="claude-opus-5-6")[1]
+    body = D.build_request(("url", "https://a.example/x.pdf"), "P", model="claude-opus-5-6")[1]
     assert R.feedback_body(body, dict(TD.message(TD.GOOD), stop_reason=D.NO_FORM, content=[]), ["x"]) == body
     asked = R.feedback_body(body, TD.message(TD.GOOD), ["pitch missing"])     # any other failed answer: corrected, as before
     assert len(asked["messages"]) == len(body["messages"]) + 2

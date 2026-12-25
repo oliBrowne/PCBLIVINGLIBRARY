@@ -116,12 +116,17 @@ run holds them too: write `100R` or `0.1R` in your list.
 
 Update with `pip install -U ecadlib`, or on Windows with the installer from the release page.
 
-- **If you used 0.4.1 with a model on your own computer, look at your Anthropic account.** When a Claude key was stored as well, or
-  `ANTHROPIC_API_KEY` was set on that computer, ecadlib also searched the web with Claude, although the price said $0: once for each part
-  without a datasheet, about 2 to 4 cents each, with that part's number. On the ecadlib page and in Altium and KiCad nothing limited this;
-  the command line stopped at $10 a run. `datasheet/cost.jsonl` in the library's folder lists every search with its cost. With OpenAI, Gemini
-  or another provider it searched too, within the amount you had agreed to. 0.4.0 did all this only with `web_search = true`. Now ecadlib
-  searches only when Claude is the model you picked, and a price of $0 means that nothing is spent.
+- **If you used 0.4.1 with another model than Claude, look at your Anthropic account.** When a Claude key was stored as well, or
+  `ANTHROPIC_API_KEY` was set on that computer, ecadlib also searched the web with Claude: once for each part without a datasheet, about
+  2 to 4 cents each, with that part's number. With a model on your own computer the price said $0, and nothing limited these searches on
+  the ecadlib page and in Altium and KiCad; the same held for a model whose price ecadlib did not know. With OpenAI, Gemini and others
+  they stayed within the amount you had agreed to, and the command line stopped at $10 a run. `datasheet/cost.jsonl` in the library's
+  folder lists every search with its cost. 0.4.0 did all this only with `web_search = true`. Now ecadlib searches only when Claude is the
+  model you picked, and a price of $0 means that nothing is spent.
+- **Private datasheet links stay on your computer.** With Claude as the model, 0.4.1 gave Claude the link of a datasheet that it could not
+  download, also one into your own network, to a file in SharePoint, Google Drive or the like, or with a key in it. Now ecadlib keeps such
+  links here ([which ones](docs/bom-and-datasheets.md#links-that-stay-on-your-computer)). If it finds no other datasheet, the part waits and
+  says to save the PDF in your datasheet folder.
 - **More parts can wait for you.** A package that only your list names waits until a part search or the part number
   confirms it: a free DigiKey or Mouser key does that. Lines that contradict their part number wait as well, and so do
   resistors written `R100` without a part number and chips whose KiCad symbol contradicts itself about the package.
@@ -250,6 +255,18 @@ the part below it, this one is right.
 
 #### Security
 
+- **Claude's web search runs only when Claude is the model you picked.** It also ran with another provider, or a model on your
+  own computer, whenever a Claude key was stored: once for each part without a datasheet. The part's notes now say why no
+  search was made.
+- **A yes to $0 spends nothing.** An approved price of $0 was read as "no limit". And where there is no price to show, because no
+  open part has a datasheet to read, nothing is bought: an assistant's `datasheet_batch` started searches there without your yes.
+  `max_cost_usd = 0` in `ecadlib.toml` still means "no cap".
+- **Private datasheet links stay on your computer.** A link ecadlib could not download was given to Claude to fetch, also one into
+  your own network, or one that holds a key or a signature. Now only a public link is; a part that has none is held and says to save
+  the PDF in your datasheet folder ([which links stay](docs/bom-and-datasheets.md#links-that-stay-on-your-computer)).
+  The Internet Archive is asked by the same rule, so it no longer gets links to files in SharePoint, Google Drive and the like.
+  And the house style with AI (`--ai`) leaves out the links and file paths it recognises in your library: a network path (`\\server\sheets\x.pdf`) or a
+  link without its `https://` in one of its fields was shown with the example parts.
 - Over MCP, a symbol or footprint your assistant picks (`choose_part`) no longer releases a held part: the part is
   built with it and waits until you release it or pick that half yourself, also after a re-run. Any candidate could be
   put on a part never released before, and the part went ready.
@@ -458,20 +475,22 @@ the part below it, this one is right.
   package's name that ecadlib does not know ("SMA, flat leads", "SOIC-8 EIAJ").
 - **The website's opening animation is 30 % shorter**: 6 screens of scrolling on a laptop, not 8.5. The first and last
   screen and the moves between the beats lost the most, the six steps about a fifth.
-- **The website and the privacy page (version 1.11) describe this version.** What a BOM costs is given for Claude Sonnet 5.6,
-  the default, and counts the look that compares pads with the maker's drawing: about $3.60 for 50 lines (it was $4.40, with Opus
-  5.5 and without that look). The walkthrough shows the new price and what the part's reads really cost, $0.23. The
-  downloads are 71 MB for Windows and up to 60 MB with pip. The page said that a part drawn by AI "nearly always" waits for a
-  person; that holds for parts drawn wholly by AI, and it now says how many went out without one. Beside the 998-line
-  replay stands what 1,434 real lists gave that ecadlib was not tuned on: 33% ready. The privacy texts say what is sent to
-  compare a finished part's pads and pins with the maker's drawings, also for parts from KiCad's library, and that the Edge or Chrome
-  on your computer was only driven up to version 0.4.1. They no longer name SnapMagic and SamacSys, which never got anything.
+- **The website says it in fewer words, and describes this version.** The front page has about 960 words (it had 1,650), the guide to
+  the distributor keys 520 (1,030), the privacy page 1,470 (1,900), in larger letters. House style, file formats and upkeep are one
+  short section; the details are in `docs/`. A 50-line BOM costs about $3.60 with Claude Sonnet 5.6, the default, with the look that
+  compares pads with the maker's drawing (it was $4.40, with Opus 5.5 and without that look). The walkthrough shows the new price
+  and what the part's reads really cost, $0.23. A part drawn wholly by AI "usually" waits for a person; the page said "nearly always"
+  of every part that AI touched. Beside the 998-line replay stands what 1,434 real lists gave that ecadlib was not tuned on: 33%
+  ready. The privacy page (version 1.11) lists who gets what, and PRIVACY.md has every detail. New in both: what is sent to compare a
+  finished part's pads and pins with the maker's drawings, also for parts from KiCad's library, and that the Edge or Chrome on
+  your computer was only driven up to version 0.4.1. They no longer name SnapMagic and SamacSys, which never got anything.
 - **The privacy texts say what they had left out.** When you let AI write your house style guide (`--ai`, or its box on the ecadlib
   page), names, descriptions and parameters of parts from your own library are sent to it. For a line without a part number, the part
   searches and the AI get the name in its Value, the part searches also the one in its library reference. The link of a datasheet that ecadlib cannot
-  download goes to Claude, which tries to fetch it; up to 0.4.1 also a link to your own network, or one with a key or a signature in
-  it. And the price shown before a paid step leaves out Claude's web searches for missing datasheets and the reads of what they find;
-  the pages on cost say so too. A new test asks for words in both texts for every request to an AI model.
+  download goes to Claude, which tries to fetch it; up to 0.4.1 also a private one: into your own network, to a file in SharePoint,
+  Google Drive or the like, or with a key or a signature in it. And the price shown before a paid step leaves out Claude's web searches
+  for missing datasheets and the reads of what they find; the pages on cost say so too. New tests ask for words in both texts for every
+  request to an AI model, and hold the program to the links that the texts say stay on your computer.
 - **The advice on a held part works, and is the same everywhere.** The page, the release check, `ecadlib review`, your
   assistant and the Altium and KiCad windows now give one cause and one next step for a hold, in the same words. A
   column of values read as part numbers, an order number, a cell that holds the whole line and a package KiCad has under

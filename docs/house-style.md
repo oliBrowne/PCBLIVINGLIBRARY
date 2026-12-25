@@ -68,7 +68,8 @@ follows that guide when it rewords parts in `style apply --ai`.
   its footprint geometry, are never shown to a model and never restyled. (Its name is shown, which often is the part
   number.)
 * **What a model sees of your library (only with `--ai`).** The measured conventions, and the example parts with their
-  name, description, parameters and footprint name; links are left out. A maker or a part number is among the parameters
+  name, description, parameters and footprint name. Links and file paths
+  that ecadlib recognises are left out. A maker or a part number is among the parameters
   when your library keeps it in a field with a name of its own, such as `Mfr` or `MPN`.
 
 Every model's answer goes through the same checks. A rewritten field may not contain a number that is not already in

@@ -212,6 +212,9 @@ are not measured bills.
   read, and one for each part with a footprint from KiCad's library or the standard packages, except chip sizes such as
   0402. In our test list of 998 parts, 382 parts with such a footprint would get one. `ecadlib datasheet estimate BOM` prices them for your
   BOM; `pad_drawing_check = "off"` under `[datasheet]` turns them off.
+- **Web search:** when Claude through Anthropic is the picked model and a part has no datasheet ecadlib could download, Claude
+  searches the web for it: about 2 to 4 cents a part, and then the read of what it finds. **Not in the table and not in the
+  price shown before a read**, but held to the amount you approve; `web_search = false` under `[datasheet]` turns it off.
 - **Read as batch:** Claude's Message Batches API is half price. ecadlib sends a whole BOM as one batch
   (`ecadlib datasheet batch BOM`). Other providers are called one request at a time.
 - **Visual check:** about {cin:,} tokens in ({imgs} images) and {cout:,} out. It needs a model that reads images

@@ -62,9 +62,10 @@ The Altium dialog, the KiCad window and the web UI never start a paid model call
    standard packages, the datasheet, EasyEDA. The free ones run; a part only a datasheet read can finish is priced,
    not sent.
 2. You see the AI step: how many parts, **which model**, **about** how much and **at most** how much (every answer
-   at its longest, every retry on the part's route, and the cross-check's second read). Nothing is sent until you
-   click **Read with AI**. With Claude, that click also starts web searches for missing datasheets (about 2 to 4
-   cents each) and reads what they find; the price leaves those out.
+   at its longest, every retry on the part's route, the cross-check's second read and a look at the maker's pad
+   drawing). Nothing is sent until you click **Read with AI**. The price leaves out a look at the pinout drawing,
+   about 3 cents, which about one in four of the parts read this way needs, and, with Claude, web searches for
+   missing datasheets (about 2 to 4 cents each) and the reads of what they find. Your click covers these too.
 3. When the most it can cost is above your limit, ecadlib asks a second time. The limit is `[datasheet]
    max_cost_usd` when you set one, else `[datasheet] ask_above_usd` (default $1.00). A model whose price ecadlib
    does not know always gets that second question.

@@ -1,7 +1,7 @@
 // The Workflow section: an unseen hand adds TLC5951DAP (the hero's part) in Altium Designer and in KiCad. The steps are
 // written out in index.html and read without this script; it plays them in the window above.
 // The symbol and footprint are ecadlib's own generator output (hero-data.js). The ecadlib window copies the real Altium
-// form, KiCad window and review page: same header, rows, buttons and words, with fewer lines and less waiting. The run is
+// form, KiCad window and review page: same header, rows and buttons, with fewer words and less waiting. The run is
 // ecadlib's own with KiCad's library left out ([sources] order = ["standard", "datasheet", "easyeda"]): with it, this part
 // comes from there and nothing is read. The prices are this part's too: about $0.28 and at most $5.59 is what ecadlib
 // quotes for it, $0.23 is what its 3 AI answers cost on 21 December 2026 (Claude Sonnet 5.6).
@@ -106,20 +106,20 @@ async function closeDlg() { const d = dlg(); d.classList.add("out"); await wait(
 async function seconds(label, from, to, step, ms) { for (let s = from; s <= to; s += step) { status(`${label} (${s} s)`); await wait(ms); } }
 
 /* ---------------- what both tools share: the price, the read, the review page ---------------- */
-const MODEL = "claude-sonnet-5-6", LIMIT = "limit of $1.00 ([datasheet] ask_above_usd)";
-const WHY = "The footprint and symbol came from a model reading the datasheet, so a person has to check before it is released (2 items flagged).";
+const MODEL = "claude-sonnet-5-6", LIMIT = "limit of $1.00";
+const WHY = "A model read the footprint and symbol from the datasheet, so a person has to check them.";
 const COST = [["AI estimate", "about $0.28"], ["AI cost", "$0.23 (3 reads)", true]];
 /** The AI step under a held result: the price, the click, and the second yes when the most it can cost is over the limit. */
 async function approve(k) {
-  note(`AI step: 1 part needs the datasheet read by AI (${MODEL} at api.anthropic.com): about $0.28, at most $5.59 (with the cross-check's second read and a look at the pad drawing). That is more than your ${LIMIT}.<br>Nothing is sent until you click.`);
+  note(`1 part needs its datasheet read by AI (${MODEL}): about $0.28, at most $5.59.<br>Nothing is sent until you click.`);
   buttons("Read with AI (about $0.28)", "Not now");
   await camOn(D(".notes"), 1.5, 0, -10);
-  say("You see the model and the price first. Nothing is sent until you click.");
+  say("Nothing goes to the AI until you click.");
   if (S.last === k) return;
   await wait(2200);
   const p = D(".btns .p"); p.classList.add("hot"); await click(p);
   const ask = popup("wk-msg", `<b>ecadlib</b><p>Reading the datasheets can cost up to $5.59 with ${MODEL}, more than your ${LIMIT}. Go ahead anyway?</p><div><span>Yes</span><span>No</span></div>`);
-  say("It asks again when the most it could cost is over your limit.");
+  say("Over your limit, it asks again.");
   await wait(1900); await click($("span", ask)); ask.remove(); say("");
 }
 async function read(tool) {
@@ -134,10 +134,10 @@ async function review(k) {
   const web = popup("wk-web", `<div class="tab"><i></i><i></i><i></i><span>127.0.0.1:8765 · ecadlib</span></div>
     <div class="pg"><div class="who"><b>TLC5951DAP</b><em>held</em></div>
       <svg class="alt-pcb" viewBox="0 0 408 168"><g class="wk-new on">${footprintSvg(204, 91, 9.6, "altium")}</g></svg>
-      <small>Why it is held</small><p>${WHY}</p><p class="next"><b>Next:</b> Compare it with the datasheet, then release it anyway if it matches.</p>
+      <small>Why it is held</small><p>${WHY}</p><p class="next"><b>Next:</b> Compare it with the datasheet, then release it.</p>
       <div class="acts"><span>Pick a symbol or footprint…</span><u>Open the datasheet</u><span class="go">Release anyway (I checked it)</span></div></div>`);
   await camOn(web, 1.1);
-  say("Held for you: compare it with the maker's drawing.");
+  say("Held for you: compare it with the datasheet.");
   if (S.last === k) return;
   await wait(3200);
   await click($(".go", web));
@@ -145,7 +145,7 @@ async function review(k) {
   await type($(".in", ask), "matches TI's drawing");
   await click($("div:last-child span", ask)); ask.remove();
   const state = $(".who em", web); state.textContent = "ready"; state.classList.add("ok");
-  say("Your reason and your name are kept with the part.");
+  say("Your reason is kept with the part.");
   await wait(1500); web.remove(); say("");
 }
 function popup(cls, inner) { const e = document.createElement("div"); e.className = cls; e.innerHTML = inner; cam.insertBefore(e, hand); return e; }
@@ -310,7 +310,7 @@ const ALT = {
       await review(k);
     } else {
       page("Fill the library"); big("Filling..."); await camTo(W / 2, H / 2, 1.42, 500);
-      say("Fill once more, and what you released goes into the library.");
+      say("What you released goes into the library.");
       status("Altium is busy building and installing the library"); meter("swing"); buttons("Installing...", "", true);
       await wait(1900); big("24 of 24 ready"); row("ready, in your library", "24", true); status(""); meter(1); buttons("Done"); await wait(500);
       await click(D(".btns .p")); say(""); await closeDlg();
@@ -323,7 +323,7 @@ const ALT = {
       const dest = [this.bx + 91, this.by + 175];
       await camTo(560, 250, 1.22, 0);
       g.style.transform = `translate(${dest[0] - 60}px, ${dest[1] - 12}px)`; moveHand(dest[0], dest[1]); await wait(1100);
-      g.style.opacity = "0"; $("#wk-sym").classList.add("on"); say("Its pins land on the wires already drawn.");
+      g.style.opacity = "0"; $("#wk-sym").classList.add("on"); say("Its pins land on your wires.");
       await wait(400); g.remove(); await wait(2200);
       const design = $$(".mb > span")[5];
       await camOn(design, 1.8, 120, 40);
@@ -334,7 +334,7 @@ const ALT = {
       $(".sb").innerHTML = "<span>X:4625mil Y:3020mil</span><span>Grid:5mil</span><span>(Hotspot Snap)</span><span class=\"sp\"></span><span>Panels</span>";
       moveHand(760, 470);
       await camTo(430, 255, 1.3, 600);
-      $("#wk-pcb").classList.add("on"); say("The land pattern TI recommends, PowerPAD and all.");
+      $("#wk-pcb").classList.add("on"); say("The land pattern TI recommends.");
       await wait(3200);
     }
   },
@@ -406,13 +406,13 @@ const KI = {
     } else {
       page("TLC5951DAP"); big("Ready"); meter(1); buttons("Done", "Add another"); await camTo(W / 2, H / 2, 1.42, 500);
       await rows([["symbol", "datasheet reader", true], ["footprint", "datasheet reader", true], ["release check", "ready", true]], 300);
-      note("Placed U2 (ecadlib:HTSSOP-38-1EP_6.1x12.5mm_P0.65mm_EP3.39x6.35mm) in the middle of the board.", true);
-      note("The project's library tables now list the ecadlib library: reopen the project so the symbol chooser shows it.");
+      note("Placed U2 in the middle of the board.", true);
+      note("Reopen the project to find its symbol.");
       await wait(2600);
       await click(D(".btns .p")); await closeDlg();
       moveHand(this.U[0] + 150, this.U[1] + 190);
       await camTo(this.U[0] + 60, this.U[1] + 88, 1.38);
-      $("#wk-fp").classList.add("on"); say("In the middle of the board, yours to move and connect.");
+      $("#wk-fp").classList.add("on"); say("On the board, yours to move.");
       await wait(3600);
     }
   },
