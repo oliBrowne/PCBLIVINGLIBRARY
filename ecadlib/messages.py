@@ -721,6 +721,12 @@ CODES = {
     "datasheet.no_key": ("The datasheet reader is not set up (no model API key).",
                          "Add a model API key (ecadlib init shows how), or pick a footprint by hand.",
                          [r"needs datasheet reader \(no API key\)"]),
+    # (before the next one, whose words it holds: a part no datasheet was found for, in a run that may search the web)
+    "datasheet.awaiting_search": ("No datasheet was found for this part. Searching the web for it and reading it with AI costs money, "
+                                  "so ecadlib waits for your OK.",
+                                  "Click Read with AI (it shows the model and the cost first), add a link to its datasheet in the "
+                                  "BOM, or pick a footprint by hand.",
+                                  [r"waiting for your OK to read it with AI \(after a web search for it"]),
     "datasheet.awaiting_ok": ("The datasheet is not read yet: reading it with AI costs money, so ecadlib waits for your OK.",
                               "Click Read with AI (it shows the model and the cost first), or pick a footprint by hand.",
                               [r"waiting for your OK to read it with AI"]),
@@ -1087,6 +1093,8 @@ HOW_TO_READ = (("datasheet: no datasheet URL known", "Add a link to its datashee
                ("needs datasheet reader (no API key)", "Set up datasheet reading (`ecadlib setup`: with an AI key, or free with an "
                 "AI assistant you already use) and run again, so that ecadlib can {make} one"),
                ("--offline: datasheet not read", "Run again without --offline, so that ecadlib can read its datasheet and {make} one"),
+               ("waiting for your OK to read it with AI (after a web search for it", "Press Read with AI (it shows the cost first), so "
+                "that ecadlib can search the web for its datasheet and {make} one from it"),
                ("waiting for your OK to read it with AI", "Press Read with AI (it shows the cost first), so that ecadlib can "
                 "{make} one from its datasheet"),
                ("", "Have ecadlib read its datasheet and {make} one"))
@@ -1373,7 +1381,8 @@ def _because(e, v, bare, item):
     if code == "files.no_footprint":
         fp = _bom_footprint(item)
         if fp is None:
-            return e if bare else dict(e, fix=how + ", or pick a footprint yourself.")
+            how = "Add the part number or a link to its datasheet to the BOM line, then run again;" if bare else how + ","
+            return dict(e, fix=how + " or pick a footprint yourself.")
         if fp:
             code, values = ("footprint of a library" if ":" in fp else "footprint of a package" if _package_name(fp) else
                             "footprint named"), {"fp": repr(fp)}

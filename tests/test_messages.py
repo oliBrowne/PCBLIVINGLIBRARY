@@ -152,6 +152,7 @@ EXAMPLES = {
     "crosscheck.drawing_disagree": "pinout drawing: disagreed: pin 2 is S in the drawing, D in the symbol",
     "datasheet.no_link": "datasheet: no datasheet URL known",
     "datasheet.no_key": "needs datasheet reader (no API key): https://x.example/a.pdf (BOM)",
+    "datasheet.awaiting_search": "datasheet: waiting for your OK to read it with AI (after a web search for it)",
     "datasheet.awaiting_ok": "datasheet: waiting for your OK to read it with AI (https://x.example/a.pdf)",
     "datasheet.not_downloaded": "the PDF was not downloaded here (sent as a URL): its content was not validated locally",
     "crosscheck.agreeing_reads": "datasheet read: released on two agreeing reads by your assistant, not checked by a person: compare it with the datasheet when you can ([datasheet] agreeing_reads = \"hold\" waits for your look instead)",

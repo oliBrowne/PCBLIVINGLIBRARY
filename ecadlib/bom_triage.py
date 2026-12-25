@@ -1206,6 +1206,19 @@ def value_number(text):
     return "", ""
 
 
+# an order number of digits alone (makers of connectors, switches and fuses): '1757242', '5-104068-1', '10029449-111RLF'
+_DIGITS_NUMBER = re.compile(r"(?<![\d.,-])(?=(?:-?\d){7})\d[\d-]*(?![,.]?\d)")
+
+
+def number_in(value, refs=()):
+    """Does a Value hold a part's number (value_number), alone or among other words: 'TMP117 0x48', 'LM317_TO-220',
+    'TLV431BSN1T1G(SOT23-3)', 'STM32G071GBUx', 'Molex 15-24-4441'? Not 'D3', 'LOGO', '22uF25V', 'Conn_01x04': there is no
+    datasheet to look for. refs: the line's designator letters ('1200805' on a resistor is 120 ohm in an 0805)."""
+    text = str(value or "")
+    return any(n or why == "open" for n, why in map(value_number, [value, *re.split(r"[\s_,;:()\[\]{}]+", text)])) \
+        or not {"R", "C"} & set(refs) and bool(_DIGITS_NUMBER.search(text))
+
+
 def _ref_letters(line):
     """The designator prefixes of a line, a place not numbered yet ('J?') too."""
     return set(re.findall(r"(?:^|[\s,;/&+])([A-Z]+)", str(line.get("designator") or "").upper()))

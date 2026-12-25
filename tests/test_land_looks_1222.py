@@ -122,7 +122,7 @@ def test_a_run_stopped_before_the_look_does_not_count_the_part_as_done(tmp_path,
 
 def test_the_price_counts_the_look():
     est = {"rows": [{"part": "A", "model": "claude-opus-5-5", "input_tokens": 30000}], "usd": .3, "usd_max": .9}
-    q = lambda **k: AC.quote(est, {"datasheet": k})
+    q = lambda **k: AC.quote(est, {"datasheet": {"pin_drawing_check": "off", **k}})
     both, no_look, neither = q(), q(pad_drawing_check="off"), q(pad_drawing_check="off", cross_check="off")
     assert neither["usd"] == .3 and neither["usd_max"] == .9
     assert .03 < both["usd"] - no_look["usd"] < .3 and .2 < both["usd_max"] - no_look["usd_max"] < 2

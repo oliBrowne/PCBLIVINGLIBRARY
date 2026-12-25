@@ -18,7 +18,8 @@ from unittest import mock
 import requests
 
 import ecadlib
-from ecadlib import ai_cost as AC, crosscheck as CC, datasheet as D, messages as M, rules as RU, userconfig as UC, visual_check as VC
+from ecadlib import (ai_cost as AC, crosscheck as CC, datasheet as D, ds_search as WS, messages as M, rules as RU, userconfig as UC,
+                     visual_check as VC)
 from ecadlib.app import Workspace
 from tests import test_datasheet_batch as TB
 from tests.test_ds_search import Client, _answer
@@ -108,7 +109,7 @@ def reader(d, settings, http=None, client=None, **kw):
 def refused(call, *args, **kw):
     try:
         call(*args, **kw)
-    except (D.DatasheetError, CC.Unavailable) as e:
+    except (D.DatasheetError, CC.Unavailable, ValueError) as e:
         return str(e)
     raise AssertionError("it was sent")
 
@@ -151,19 +152,31 @@ def test_a_route_with_a_claude_model_in_it_may_search():
 # ---------------------------------------------------------------- 2. a yes to $0 is a limit of $0
 def test_a_yes_to_zero_dollars_pays_for_nothing():
     with page(MIXED) as (ws, bom, net):
-        q, said = read_all(ws, bom)
-        assert q["approve_usd"] == 0 and "$0 (free)" in q["text"], q      # what the person saw and said yes to
-        assert not net.at_anthropic(), net.at_anthropic()
-        assert said.count("would pass the approved $0") == 2, said
+        q = ws.librarian_run(bom, ai=False)["ai"]              # one read that is free, two searches that are not (named since the
+        assert q["approve_usd"] > 0 and "2 of them after a web search" in q["text"], q      # version after 0.4.2: it said $0 before)
+        assert "more than the $0" in refused(ws.ai_read, bom, approved_usd=0), q
+        rd = ws._datasheet_reader(ws._librarian_dir(ws._bom_path(bom)), batch=False)
+        rd.hold_to(0)                                          # ... and should a run ever start on a yes to $0: nothing is bought
+        D.fill_plan(ws._librarian_dir(ws._bom_path(bom)) / "plan.json", rd, ws.rules(), log=lambda *a: None)
+        said = json.dumps(ws.librarian_run(bom, ai=False)["review"])
+        assert not net.at_anthropic(), (net.at_anthropic(), said)
 
 
 def test_nothing_is_bought_without_a_yes():
-    """A list whose parts have no datasheet link has no price to show, and so nobody said yes to anything."""
+    """Parts without a datasheet link: only a web search could find theirs, and it waits for a yes like the reads."""
     with page(CLAUDE, "Designator,MPN,Footprint\nU1,QX1002Z,SOIC-8\nU2,QX1003Z,SOIC-8\n") as (ws, bom, net):
-        assert ws.librarian_run(bom, ai=False)["ai"] is None
-        ws.ai_read(bom)
-        ws.datasheet_batch(bom)
-        ws.datasheet_batch(bom, sync=True)
+        assert ws.librarian_run(bom, ai=False)["ai"]["searches"] == ["QX1002Z", "QX1003Z"]
+        for buy, kw in ((ws.ai_read, {}), (ws.datasheet_batch, {}), (ws.datasheet_batch, {"sync": True})):
+            assert "approve the cost first" in refused(buy, bom, over_limit_ok=True, **kw)
+        assert not net.at_anthropic(), net.at_anthropic()
+    # a plan with nothing left to price (the searches found nothing a moment ago): no yes, and nothing is bought
+    with page(CLAUDE, "Designator,MPN,Footprint\nU1,QX1002Z,SOIC-8\n") as (ws, bom, net):
+        ws.librarian_run(bom, ai=False)
+        found = WS.Found(ws._librarian_dir(ws._bom_path(bom)) / "datasheet")
+        found.put("QX1002Z", WS.Found.none(WS.NO_DATASHEET))
+        assert ws.ai_quote(bom) is None
+        for buy, kw in ((ws.ai_read, {}), (ws.datasheet_batch, {}), (ws.datasheet_batch, {"sync": True})):
+            buy(bom, **kw)
         assert not net.at_anthropic(), net.at_anthropic()
 
 
@@ -409,7 +422,8 @@ def test_a_list_with_private_links_reads_the_other_parts_and_holds_these():
     lines = "Designator,MPN,Footprint,Datasheet\n" + "".join(f"{u},QX100{i}Z,SOIC-8,{x}\n" for i, (u, x) in enumerate(links.items()))
     with page(CLAUDE, lines + "U3,QX1007Z,SOIC-8,https://files.maker.example/f3.pdf\n") as (ws, bom, net):
         q = ws.librarian_run(bom, ai=False)["ai"]
-        assert q["names"] == ["QX1007Z"], q["names"]                       # nothing is priced that will not be read
+        # none can be downloaded here: each is searched for first, and only the third's link may then go to the API
+        assert q["names"] == q["searches"] == ["QX1000Z", "QX1001Z", "QX1007Z"], q
         r = ws.ai_read(bom, approved_usd=q["approve_usd"], over_limit_ok=True)
         assert "hush" not in json.dumps(net.sent) and "files.maker.example/f3.pdf" in json.dumps(net.sent)
         rows = {x["part"]: x for x in r["review"]}

@@ -10,8 +10,9 @@ The Altium dialog, the KiCad window and the web UI never start a paid model call
      so a retry or a bigger answer can never spend more than the person saw), and `after()` puts what the cost
      ledger (<plan folder>/datasheet/cost.jsonl) recorded for this run next to the estimate.
 
-Estimates come from datasheet.Reader.estimate (exact input token counts with a key, pages x PAGE_TOKENS without)
-plus the cross-check's second read where [datasheet] cross_check may make one. "at most" is the worst case: every
+Estimates come from datasheet.Reader.estimate (exact input token counts with a key, pages x PAGE_TOKENS without; the
+web search for a part with no datasheet, and the read of what it finds) plus the cross-check's second read where
+[datasheet] cross_check may make one, and the looks at the pad and pinout drawings. "at most" is the worst case: every
 answer at max_tokens and every step of the part's route. The command line keeps `ecadlib datasheet estimate`; it
 refuses a run over [datasheet] max_cost_usd (default $10 per run, --max-cost-usd changes it, --yes does not lift it);
 the library agent keeps its own [agent.proof] max_cost_usd."""
@@ -22,6 +23,8 @@ from pathlib import Path
 LOOK_PAGES, LOOK_PAGE_TOKENS, LOOK_TYPICAL_OUT = 3, 2800, 1500    # a look at the pad drawing: pictures of 3 pages (75 parts,
 #                                    2026-12-22), a letter page at drawing_read.DPI, the numbers copied from them
 CHECK_TYPICAL_OUT = 1000           # a cross-check answer: the critical numbers and pin names only
+PINOUT_SHARE, PINOUT_TYPICAL_OUT = 0.25, 1200    # the look at the pinout drawing, pages as above: 20 of the 87 parts read in the paid run of
+#                                    2026-12-21 got one, 3.0 cents each and 5.6 at most (Claude Sonnet 5.6)
 TOLERANCE = 0.005                  # an estimate may come back half a cent higher than the one the person approved (covers)
 
 
@@ -106,6 +109,18 @@ def _look_cost(rows, cfg, rules=None):
     text = (len(DRD.SYSTEM) + len(json.dumps(DRD.schema()))) // 4
     tokens = LOOK_PAGES * LOOK_PAGE_TOKENS + text, DRD.MAX_PAGES * D.IMG_TOKENS + text
     return _sync_cost(rows, cfg, rules, lambda r: tokens, LOOK_TYPICAL_OUT, DRD.MAX_TOKENS)
+
+
+def pinout_cost(rows, cfg, rules=None):
+    """(typical, worst) USD of the looks at the pinout drawing (ecadlib.pin_drawing: only a part whose PDF has no pin table gets one, PINOUT_SHARE
+    of them), or (0, 0) when pin_drawing_check is off; None if unpriced."""
+    from . import datasheet as D, pin_drawing as PD
+    if PD.mode_of(cfg) == "off":
+        return 0.0, 0.0
+    text = (len(PD.SYSTEM) + len(json.dumps(PD.schema()))) // 4
+    tokens = LOOK_PAGES * LOOK_PAGE_TOKENS + text, PD.MAX_PAGES * D.IMG_TOKENS + text
+    cost = _sync_cost(rows, cfg, rules, lambda r: tokens, PINOUT_TYPICAL_OUT, PD.MAX_TOKENS)
+    return cost and (cost[0] * PINOUT_SHARE, cost[1])
 
 
 def looks_cost(names, model, rules=None):
@@ -193,7 +208,7 @@ def quote(est, rules=None, key_set=True, looks=None, offer=False):
     """What the dialogs show before the datasheet reads: None when no part needs one. est: Reader.estimate /
     datasheet.estimate_plan. looks: with the looks at KiCad's own footprints (looks_wanted). offer: also "offer", those looks as a
     choice of their own: {"on", "text", "other": the quote with the other answer}; then a quote with 0 parts is possible."""
-    from . import datasheet as D
+    from . import datasheet as D, pin_drawing as PD
     rows = (est or {}).get("rows") or []
     # KiCad's footprints whose look at the maker's drawing waits for a yes. With no key they stay as they are: a person who
     # uses no AI is not asked for a key for parts that came finished from the library
@@ -210,16 +225,18 @@ def quote(est, rules=None, key_set=True, looks=None, offer=False):
     models = list(est.get("models") or {}) or [est.get("model") or cfg["model"]]
     check = _check_cost(rows, cfg, batch, rules)
     look = _look_cost(rows + [{"model": est.get("model") or cfg["model"]}] * len(owed), cfg, rules)
-    if check is None or look is None or usd is None or worst is None:
+    pins = pinout_cost(rows, cfg, rules)
+    if None in (check, look, pins, usd, worst):
         usd = worst = None
     else:
-        usd, worst = round(usd + check[0] + look[0], 4), round(worst + check[1] + look[1], 4)
+        usd, worst = round(usd + check[0] + look[0] + pins[0], 4), round(worst + check[1] + look[1] + pins[1], 4)
     lim, which = limit(rules)
     q = {"step": "datasheet", "parts": len(rows) + len(owed), "looks": owed, "again": again, "names": [r["part"] for r in rows] + owed, "model": ", ".join(models),
+         "searches": list(est.get("searches") or []),      # the parts whose datasheet a web search has to find first
          "usd": usd, "usd_max": worst, "limit_usd": lim, "limit_name": which, "price_known": worst is not None,
          "over_limit": _over(worst, lim, which), "exact": bool(est.get("exact_input")),
          "cross_check": str(cfg.get("cross_check") or "auto") != "off",
-         "drawing_check": str(cfg.get("pad_drawing_check") or "auto") != "off", "key_set": bool(key_set),
+         "drawing_check": str(cfg.get("pad_drawing_check") or "auto") != "off", "pinout_check": PD.mode_of(cfg) != "off", "key_set": bool(key_set),
          "skipped": [s["part"] for s in est.get("skipped") or []], "cached": list(est.get("cached") or [])}
     q["approve_usd"] = up(worst) if worst is not None else None
     q["host"] = host_of(q["model"], rules)
@@ -242,12 +259,14 @@ def looks_offer(names, model, rules=None):
 def text(q):
     """One plain paragraph for a dialog: how many reads, which model, about / at most, and the limit."""
     from . import messages as M
-    looks = len(q.get("looks") or ())
+    looks, find = len(q.get("looks") or ()), len(q.get("searches") or ())
     reads = q["parts"] - looks
     what = f"{M.plural(reads, 'part')} need{'s' if reads == 1 else ''} the datasheet read by AI" if reads else ""
+    if find:
+        what += f", {'' if find == reads else f'{find} of them '}after a web search for it"
     if looks:
-        what += (" and " if reads else "") + f"{M.plural(looks, 'finished footprint')} can be compared with the maker's drawing" + \
-            ("" if reads else " by AI")
+        what += (", and " if find else " and " if reads else "") + \
+            f"{M.plural(looks, 'finished footprint')} can be compared with the maker's drawing" + ("" if reads else " by AI")
     what += f" ({_at(q)})"
     if not q["key_set"] and q.get("key_refused"):     # the key is there, the settings file names a server it may not go to
         return what + ". " + q["key_refused"][0].upper() + q["key_refused"][1:] + "."
@@ -256,9 +275,9 @@ def text(q):
     if not q["price_known"]:
         return what + ". ecadlib does not know this model's price, so it cannot say what the reads cost."
     s = f"{what}: about {money(q['usd'])}, at most {money(up(q['usd_max']))}"
-    more = (["the cross-check's second read"] * bool(q["cross_check"])
-            + ["a look at the pad drawing"] * bool(q.get("drawing_check"))) if reads else []
-    s += f" (with {' and '.join(more)})." if more else "."
+    more = (["the cross-check's second read"] * bool(q["cross_check"]) + ["a look at the pad drawing"] * bool(q.get("drawing_check"))
+            + [("one" if q.get("drawing_check") else "a look") + " at the pinout drawing if the PDF has no pin table"] * bool(q.get("pinout_check"))) if reads else []
+    s += f" (with {' and '.join(filter(None, (', '.join(more[:-1]), more[-1])))})." if more else "."
     if q["over_limit"]:
         s += f" That is more than your limit of {money(q['limit_usd'])} ([datasheet] {q['limit_name']})."
     return s

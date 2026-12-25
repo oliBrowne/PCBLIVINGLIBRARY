@@ -208,6 +208,8 @@ SEARCHED = coded("ds.web_search", "datasheet found by a web search, billed to yo
 
 
 NO_LINK = "the search found no PDF link"
+SEARCH_FIRST = "after a web search for it"        # where an unread part's datasheet comes from, while only priced (Reader._unseen)
+NOT_SEARCHED = "not searched: the line has no part number"      # (searched_for)
 PINOUT_FILES = 4                                      # pin-out files a part's read downloads (Reader._pinout_candidates)
 PINOUT_DOWNLOADS = 12                                 # and the downloads it makes for them at most: pages, files, links
 PINOUT_AFTER_PAGES = 6                                # of them left by the product pages for the links kept and a search
@@ -7315,11 +7317,12 @@ class Reader:
             self._clients[key] = Client(key, log_file=self.log_file, say=self.say, sleep=self.sleep)
         return self._clients[key]
 
-    def _web_search(self, part, package, attempts, maker=None):
+    def _web_search(self, part, package, attempts, maker=None, find=True):
         """[datasheet] web_search: once no link, part source or folder file gave a PDF (or the part had no link at
         all), one search for the maker's PDF (ecadlib.ds_search), held under [datasheet] max_cost_usd and written to
         cost.jsonl. A link found before for the part is downloaded again without a search (one that fails now is
         dropped, and searched for again); a search that found no PDF of the part is not repeated for 30 days. maker: the BOM's or a part source's manufacturer, named in the search.
+        find False: a line with nothing to search for (searched_for) gets only what an earlier search found.
         Search links must be public addresses (unsafe_download public=True). -> (data, prov) or (None, None), the
         misses in attempts."""
         if self.assistant is not None:                # a search is billed to a key: not in assistant mode
@@ -7334,7 +7337,11 @@ class Reader:
             got = self._fetch_found(saved, part, attempts)
             if got:
                 return got
-            found.drop(part)                          # it gave its PDF once and no longer does: search again
+            if find:
+                found.drop(part)                      # it gave its PDF once and no longer does: search again
+        if not find:
+            attempts.append({"url": "", "where": "web search", "error": NOT_SEARCHED})
+            return None, None
         urls = self._search_links(part, package, attempts, maker)
         if urls is None and getattr(self, "_search_crashed", False):   # paid for, its answer unreadable: not made
             found.put(part, WS.Found.none(WS.NO_DATASHEET))           # (and paid for) again on every run
@@ -7356,6 +7363,35 @@ class Reader:
             attempts.pop()
         attempts.append({"url": "", "where": "web search", "error": WS.Found.nothing(part, entry["at"])})
         return None, None
+
+    def _search_ahead(self, part, attempts, find=True):
+        """In an estimate, _web_search as the run after it goes: -> (data, prov, None) of the PDF an earlier search found for the
+        part, or (None, None, the price of the search the run makes: _search_price). Searches nothing and keeps nothing."""
+        from . import ds_search as WS
+        saved = WS.Found(self.dir).get(part)
+        if self.assistant is not None:                # (as _web_search: no key, no search)
+            return None, None, None
+        if WS.Found.none_for(saved, WS.NO_DATASHEET):
+            attempts.append({"url": "", "where": "web search", "error": WS.Found.nothing(part, saved["at"])})
+            return None, None, None
+        got = self._fetch_found(saved, part, attempts) if isinstance(saved, str) and saved else None
+        return (*got, None) if got else (None, None, self._search_price() if find else None)
+
+    def _search_price(self):
+        """{"usd", "usd_max"}: about and at most what one web search of this run costs, or None when the run makes none: off, no
+        key, a run that is not Claude's (_not_claude), or a price nobody knows (it never fits the approved amount)."""
+        from . import ds_search as WS
+        model, uses = self.cfg.get("web_search_model") or WS.DEFAULT_MODEL, self._search_uses()
+        if self.offline or self._not_claude() or uses < 1 or not self._claude_key(model):
+            return None
+        about, most = WS.typical(model, uses), WS.estimate(model, uses, model in FALLBACK_MODELS)
+        return {"usd": about, "usd_max": most} if about is not None and most is not None else None
+
+    def _search_uses(self):
+        """[datasheet] web_search_max_uses: how often one request may search (0: never)."""
+        from . import ds_search as WS
+        uses = self.cfg.get("web_search_max_uses")
+        return WS.MAX_USES if uses is None or str(uses).strip() == "" else int(uses)
 
     def _not_claude(self):
         """Why this run may not use the web search, or None: it is a tool of the Claude API, billed to a Claude key, so
@@ -7391,9 +7427,7 @@ class Reader:
         if no:
             attempts.append({"url": "", "where": where0, "error": f"not searched: {no}"})
             return None
-        uses = self.cfg.get("web_search_max_uses")
-        uses = WS.MAX_USES if uses is None or str(uses).strip() == "" else int(uses)
-        where = where0
+        uses, where = self._search_uses(), where0
         if uses < 1:                                  # 0: no search may be made
             attempts.append({"url": "", "where": where, "error": f"not searched: [datasheet] web_search_max_uses "
                              f"= {uses}"})
@@ -7627,10 +7661,10 @@ class Reader:
         return data, dict(prov, found_by="web search")
 
     # --- jobs
-    def job(self, part, urls, package=None, pages=None, name=None, fp_needed=None, mpn=None, maker=None):
+    def job(self, part, urls, package=None, pages=None, name=None, fp_needed=None, mpn=None, maker=None, find=True):
         """fp_needed: False when the part's footprint comes from another source ([datasheet] cross_check = "auto" then
-        skips the cross-check). mpn: the part's MPN, when it has one: a PDF that does not name it is skipped
-        (PdfStore.fetch). Try each (url, where) until one is a PDF ([datasheet] folder files around them: see
+        skips the cross-check). find: whether a web search may look for it (searched_for). mpn: the part's MPN, when it has
+        one: a PDF that does not name it is skipped (PdfStore.fetch). Try each (url, where) until one is a PDF ([datasheet] folder files around them: see
         below). A public link that cannot be downloaded here (blocked host) is sent as a URL source for the API to fetch, so a
         part is not stuck on this machine's network; any other stays here (private_link), and the part waits for its PDF.
         The job is the first step of the part's route (ds_route): the pages picked for [datasheet] page_budget and the
@@ -7686,8 +7720,12 @@ class Reader:
             data, prov = self._other_makers(late, part, mpn, linked, attempts)
         # the billed search, before a person is asked for anything: nothing a person must do by hand comes before a way
         # that runs by itself (2026-11-14; it ran after the hand-off while it was off by default)
-        if data is None and self.cfg.get("web_search") and not self.estimate_only:
-            data, prov = self._web_search(mpn or part, package, attempts, maker)
+        search = None                                 # an estimate: what the search costs that the run makes here
+        if data is None and self.cfg.get("web_search"):
+            if self.estimate_only:
+                data, prov, search = self._search_ahead(mpn or part, attempts, find)
+            else:
+                data, prov = self._web_search(mpn or part, package, attempts, maker, find)
         if data is None and self.store.handoff is not None:   # no link worked by itself: ask the person, link by link
             for url, where, page in dict.fromkeys(self.store.refusals[n0:]):
                 try:
@@ -7716,6 +7754,10 @@ class Reader:
         if data is None:
             how = "; ".join(a["error"] for a in attempts if a["where"] == "datasheet folder") or how
             searched = "; ".join(a["error"] for a in attempts if a["where"] == "web search")
+            ahead = {"name": name or part, "part": part, "package": package, "pages": pages, "fp_needed": fp_needed,
+                     "maker": maker, "links": [u for u, _ in urls], "search": search}
+            if not urls and search:
+                return self._unseen(ahead, attempts)
             if not urls:
                 raise DatasheetError("no datasheet URL known" + (f"; web search: {searched}" if searched else "") + (f" and {how}" if self.cfg.get("folder") else
                                      "; put the PDF in a folder and set [datasheet] folder"))
@@ -7727,10 +7769,13 @@ class Reader:
             usable = [(u, w) for u, w in usable if not private[u]]
             if not usable:
                 kept = "; ".join(dict.fromkeys(why for why in private.values() if why))
-                raise DatasheetError("no datasheet link gave a PDF: " + "; ".join(a["error"] for a in attempts) + (
+                none = "no datasheet link gave a PDF: " + "; ".join(a["error"] for a in attempts) + (
                     f"; not given to the AI service to fetch: {kept}" if kept else "") + (
                     f"; {note}" if note else "" if self.cfg.get("folder") else   # a typo in the folder's name, no access
-                    "; download it by hand into a folder and set [datasheet] folder"))
+                    "; download it by hand into a folder and set [datasheet] folder")
+                if search:
+                    return self._unseen(ahead, attempts, none)
+                raise DatasheetError(none)
             url, where = usable[0]
             more = [(u, w) for u, w in usable[1:] if api_url(u) != api_url(url)]   # if the API can't fetch it (_next_link)
             prov = {"url": url, "where": where, "sent_as": "url", "note": "not downloaded here; sent as a URL for the API to fetch"}
@@ -7771,13 +7816,31 @@ class Reader:
                 "data": data, "src_hash": src_hash, "levels": lv, "n_pages": n, "base_prov": prov, "fp_needed": fp_needed,
                 "facts": facts, "tables": tables, "more_urls": more, "maker": maker, "links": [u for u, _ in urls],
                 "route": {"route": self.router.route, "ladder": self.router.ladder, "start": reason, "picked": why,
-                          "attempts": []}}
+                          "attempts": []}, "search": search}
         first = self._or_whole(self._at(base, rung, 0))
         if len(lv) > 1 and self.results.get(first["key"]) is None:
             whole = self._at(base, rung, len(lv) - 1)  # read whole before page picking existed: keep that answer
             if self.results.get(whole["key"]):
                 first = whole
         return self._walk(first)
+
+    def _unseen(self, ahead, attempts, none=""):
+        """An estimate's job for a datasheet the run has to find first: never sent, only priced, like a read of a PDF of URL_PAGES
+        pages (the [datasheet] page_budget's first pick of them, and the wider steps). none: why the part's links gave no PDF."""
+        n = URL_PAGES
+        lv = [list(range(1, b + 1)) for b in (self.page_budget or 0, 3 * (self.page_budget or 0)) if 0 < b < n] + [None]
+        rung, reason = self.router.start(ahead["package"], n, len(lv[0] or range(n)))
+        model, sent = self.router.ladder[rung], lv[0] or list(range(1, n + 1))
+        headers, body = build_request(("base64", b""), ahead["part"], ahead["package"], None, model, self.effort,
+                                      fallback=not self.batch, cache_doc=not self.batch)
+        prov = {"url": "", "where": SEARCH_FIRST, "sent_as": "base64", "pages_sent": sent, "attempts": attempts}
+        return {**ahead, "key": "unseen-" + hashlib.sha256(json.dumps([ahead["name"], ahead["part"], ahead["package"]]).encode()
+                                                            ).hexdigest(),
+                "unseen": True, "url": "", "where": SEARCH_FIRST + (f": {none}" if none else ""), "data": None, "offset": sent,
+                "levels": lv, "rung": rung, "level": 0, "model": model, "n_pages": n, "headers": headers, "body": body, "prov": prov,
+                "base_prov": prov, "final": False, "facts": None, "tables": None, "more_urls": [], "src_hash": "",
+                "route": {"route": self.router.route, "ladder": self.router.ladder, "start": reason, "picked": {}, "attempts": [],
+                          "rung": rung, "level": 0, "model": model}}
 
     def _or_whole(self, first):
         """A PDF within [datasheet] page_budget whose first request was still cut (it is over auto_pages: page_budget
@@ -9189,7 +9252,8 @@ class Reader:
                 pass                                  # a setup that does not resolve is reported where it is sent
             pin, pout = price_of(model) or (None, None)
             tin, unknown, extra = None, False, 0
-            if self.key and self.count_tokens and self._plain(model):
+            find = j.get("search") or {"usd": 0.0, "usd_max": 0.0}     # the web search before it (_search_price)
+            if self.key and self.count_tokens and self._plain(model) and not j.get("unseen"):
                 try:
                     api = self.info(model)["ep"]["model"]          # 'claude:x' (a named endpoint) -> 'x', as a batch sends it
                     with logging_to(self.log_file, self.say):
@@ -9204,7 +9268,8 @@ class Reader:
                 pages = len(j["prov"]["pages_sent"]) if j["prov"].get("pages_sent") else j["prov"].get("pages")
                 unknown = not pages and j["prov"].get("sent_as") != "base64"   # sent as a URL, never counted: size unknown
                 pages = pages or URL_PAGES
-                tin, how = pages * PAGE_TOKENS + 1500, f"rough: {pages} pages x {PAGE_TOKENS}"
+                tin, how = pages * PAGE_TOKENS + 1500, f"rough: {pages} pages x {PAGE_TOKENS}" + (
+                    ", of a datasheet the search has yet to find" if j.get("unseen") else "")
                 extra = rough_extra_tokens(j["body"])         # close-up images, a feedback turn's first answer
                 if extra:
                     tin, how = tin + extra, how + f" + {extra:,} for images / more text"
@@ -9240,21 +9305,26 @@ class Reader:
                 more = max(0, self.router.max_attempts - 1)
                 route_max = None if None in steps else worst + sum(sorted(steps, reverse=True)[:more])
             models[model] = models.get(model, 0) + 1
+            plus = lambda v, k: None if v is None else v + find[k]     # (a batch halves the read's price, never the search's)
             rows.append({"part": j["name"], "model": model, "pages_sent": self._pages_sent(j),
-                         "pages_total": j.get("n_pages") or j["prov"].get("pages"), "input_tokens": tin, "how": how,
-                         "output_tokens": OUT_TOKENS, "max_output_tokens": j["body"]["max_tokens"], "usd": cost,
-                         "usd_max": worst, "usd_max_route": route_max, "start": (j.get("route") or {}).get("start"),
-                         "url": j["url"], "size_unknown": unknown, "usd_max_guess": guess})
+                         "pages_total": None if j.get("unseen") else j.get("n_pages") or j["prov"].get("pages"),
+                         "input_tokens": tin, "how": how, "output_tokens": OUT_TOKENS, "max_output_tokens": j["body"]["max_tokens"],
+                         "usd": plus(cost, "usd"), "usd_max": plus(worst, "usd_max"), "usd_max_route": plus(route_max, "usd_max"),
+                         "start": (j.get("route") or {}).get("start"), "url": j["url"], "size_unknown": unknown,
+                         "usd_max_guess": plus(guess, "usd_max"), "search_usd": find["usd"], "search_usd_max": find["usd_max"]})
         known = all(r["usd"] is not None for r in rows)
         exact = bool(rows) and all(r["how"] == "count_tokens" for r in rows)   # not a key alone: another provider's
         tot = lambda k: round(sum(r[k] for r in rows), 4) if known and all(r[k] is not None for r in rows) else None
         one = next(iter(models)) if len(models) == 1 else None
         price = lambda m: f"{m} ${price_of(m)[0]}/${price_of(m)[1]}" if price_of(m) else f"no price known for {m}"
+        find = [r for r in rows if r["search_usd_max"]]
         self.last_estimate = {"model": one or self.model, "models": models, "route": self.router.route,
                               "mode": "batch (50% off)" if batch else "synchronous", "parts": len(rows),
                               "input_tokens": sum(r["input_tokens"] for r in rows), "exact_input": exact,
                               "usd": tot("usd"), "usd_max": tot("usd_max"), "usd_max_route": tot("usd_max_route"), "rows": rows,
-                              "pages_sent": sum(r["pages_sent"] or r["pages_total"] or 0 for r in rows),
+                              "searches": [r["part"] for r in find], "searches_usd": round(sum(r["search_usd"] for r in find), 4),
+                              "searches_usd_max": round(sum(r["search_usd_max"] for r in find), 4),
+                              "pages_sent": sum(r["pages_sent"] or r["pages_total"] for r in rows if r["pages_total"]),
                               "pages_total": sum(r["pages_total"] or 0 for r in rows),
                               "prices": (f"${price_of(one)[0]}/${price_of(one)[1]} per MTok in/out" if price_of(one) else
                                          f"no price known for {one}") if one else
@@ -9773,6 +9843,10 @@ def format_estimate(est):
     lines = [f"datasheet estimate: {est['parts']} parts, {est['model']}, {est['mode']}, {est['prices']}",
              f"  input {est['input_tokens']:,} tokens ({'counted by count_tokens' if est['exact_input'] else 'rough: not counted, pages x ' + str(PAGE_TOKENS)});"
              f" expected {usd(est['usd'])}, at most {usd(est['usd_max'])} (every answer at max_tokens, plus a fallback re-run on synchronous calls)"]
+    if est.get("searches"):
+        from .ai_cost import money
+        lines.append(f"  {len(est['searches'])} of them after a web search for the datasheet (about {money(est['searches_usd'])}, at most "
+                     f"{money(est['searches_usd_max'])}, in these figures)")
     if len(est.get("models") or {}) > 1 or est.get("route") == "ladder":
         lines.append(f"  routed ([datasheet] route = {est.get('route')}): "
                      + ", ".join(f"{n} on {m}" for m, n in sorted((est.get("models") or {}).items())))
@@ -9781,7 +9855,7 @@ def format_estimate(est):
     if est.get("usd_max_route") not in (None, est.get("usd_max")):
         lines.append(f"  if every part also took every further step of its route (more pages, next model): at most {usd(est['usd_max_route'])}")
     lines += [f"  {r['part']:<28} {r['input_tokens']:>9,} in  {usd(r['usd']):>8}  {r.get('model') or est['model']}"
-              + (f", {r['pages_sent']}/{r['pages_total']} pages" if r.get("pages_sent") else "") + f"  ({r['how']})" for r in est["rows"]]
+              + (f", {r['pages_sent']}/{r['pages_total']} pages" if r.get("pages_sent") and r.get("pages_total") else "") + f"  ({r['how']})" for r in est["rows"]]
     return "\n".join(lines + looks)
 
 
@@ -9861,7 +9935,7 @@ def estimate_plan(plan, reader, parts=None):
         urls = datasheet_urls(it, ln, row, (state.get(it["name"]) or {}).get("found"))
         try:
             jobs.append(reader.job(mpn or it["name"], urls, it["footprint"].get("ref") or AL.lib_name(it["name"]), name=it["name"],
-                                   mpn=mpn or None))
+                                   mpn=mpn or None, **({} if searched_for(mpn, ln, it) else {"find": False})))
         except DatasheetError as e:
             skipped.append({"part": it["name"], "why": str(e)})
     est = reader.estimate([j for j in jobs if not reader.results.get(j["key"])])
@@ -9870,6 +9944,21 @@ def estimate_plan(plan, reader, parts=None):
     names = {it.get("name") for it in items}
     due = [n for n in owed_looks(state, parts) if n in names]
     return add_looks(est, due, reader.rules, read_looks(state, due))
+
+
+def searched_for(mpn, ln, item=None):
+    """Whether a web search may look for this part's datasheet: it has a part number, or its Value holds one. A search for a line
+    named "D3", "LOGO" or "RES-10k" finds nothing and costs the same (892 of 1,564 searches on 83 real lists, 2026-12-25)."""
+    from .bom_triage import _ref_letters, number_in
+    said = (ln or {}).get("value") or next((p.get("value") for p in (item or {}).get("parameters") or [] if p.get("name") == "Value"), "")
+    return bool(mpn) or number_in(said, _ref_letters(ln or {}))
+
+
+def found_before(out, part):
+    """The link an earlier web search found for the part (ds_search.Found), or None: it is used again for nothing."""
+    from . import ds_search as WS
+    link = WS.Found(Path(out) / "datasheet").get(part)
+    return link if isinstance(link, str) and link else None
 
 
 def no_line_kept(st):

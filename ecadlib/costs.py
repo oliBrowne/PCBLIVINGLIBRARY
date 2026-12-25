@@ -212,9 +212,13 @@ are not measured bills.
   read, and one for each part with a footprint from KiCad's library or the standard packages, except chip sizes such as
   0402. In our test list of 998 parts, 382 parts with such a footprint would get one. `ecadlib datasheet estimate BOM` prices them for your
   BOM; `pad_drawing_check = "off"` under `[datasheet]` turns them off.
+- **Look at the pinout drawing:** about {pins} with Claude Sonnet 5.6, **not in the table**. For a part that is read and whose
+  PDF draws its pins but has no pin table: about one read in four. `pin_drawing_check = "off"` under `[datasheet]` turns it off.
 - **Web search:** when Claude through Anthropic is the picked model and a part has no datasheet ecadlib could download, Claude
-  searches the web for it: about 2 to 4 cents a part, and then the read of what it finds. **Not in the table and not in the
-  price shown before a read**, but held to the amount you approve; `web_search = false` under `[datasheet]` turns it off.
+  searches the web for it: about 2 to 4 cents a part, and then the read of what it finds. **Not in the table**;
+  `web_search = false` under `[datasheet]` turns it off.
+- **The price shown before a read** has the reads, the second reads, the looks and the searches in it. A datasheet that a search
+  has yet to find is counted as a PDF of 30 pages.
 - **Read as batch:** Claude's Message Batches API is half price. ecadlib sends a whole BOM as one batch
   (`ecadlib datasheet batch BOM`). Other providers are called one request at a time.
 - **Visual check:** about {cin:,} tokens in ({imgs} images) and {cout:,} out. It needs a model that reads images
@@ -255,7 +259,8 @@ def doc(rows, share=SHARE, rules=None):
     pages, proof_pages = pages_of(rules)
     from . import ai_cost as AC
     look = AC.money(AC.looks_cost(["one"], D.MODEL)[0])
-    return DOC.format(look=look, table=table, checked=CHECKED, rin=rin, rout=rout, cin=cin, cout=cout, nb=nb, nl=nl, share=share,
+    pins = AC.money(AC.pinout_cost([{"model": D.MODEL}], {})[0] / AC.PINOUT_SHARE)
+    return DOC.format(look=look, pins=pins, table=table, checked=CHECKED, rin=rin, rout=rout, cin=cin, cout=cout, nb=nb, nl=nl, share=share,
                       pages=pages, imgs=proof_pages + 2)
 
 

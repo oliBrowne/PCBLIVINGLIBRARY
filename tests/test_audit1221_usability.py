@@ -219,6 +219,8 @@ def test_u9_a_part_with_a_number_says_how_its_datasheet_gets_read():
                        ("needs datasheet reader (no API key): https://x.test/a.pdf (page 1)", "Set up datasheet reading (`ecadlib setup`"),
                        ("datasheet: --offline: datasheet not read", "Run again without --offline"),
                        ("datasheet: waiting for your OK to read it with AI (https://x.test/a.pdf)", "Press Read with AI"),
+                       ("datasheet: waiting for your OK to read it with AI (after a web search for it)",
+                        "Press Read with AI (it shows the cost first), so that ecadlib can search the web for its datasheet"),
                        ("kicad: no symbol", "Have ecadlib read its datasheet and draw one")):
         text, fix = _why(["files: no symbol model (.SchLib)"], [tried])[0]
         assert fix.startswith(how) and fix.endswith(", or pick a symbol yourself."), (tried, fix)
