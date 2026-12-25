@@ -7,6 +7,13 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Fixed
+
+- A part whose part search leaves the land open is settled by the maker's own drawing: a package KiCad has at several
+  pitches ("6-DFN (3x3)": SI7021-A20-GM1R), or a radio module the search only counts pads of ("41-SMD Module"). Without a
+  drawing that shows this very land the part stays held. For such parts the pinout drawing check knows that NC and DNC
+  are one pin, and takes an exposed pad's net, or a pin's other name, from the pin table's own row ("EPAD 41 P GND").
+
 ## [0.4.2] - 2026-12-24
 
 ### In short

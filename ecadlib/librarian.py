@@ -4490,8 +4490,10 @@ class Run:
                 self.keep_given(st, item, ln, row)
                 return
             st["verify"], job = [], job or was.get("look_job")
-        read = KL.from_read(st)
+        read, owes = KL.from_read(st), None if KL.from_read(st) else KL.owes_proof(st)
         if not read and not KL.applies(st) or self.drawing_check_off():
+            if owes and not st.get("verify"):
+                st["verify"].append(owes)
             return
         fp = st["footprint"]
         land = str(fp["source"]).rpartition(":")[2]
@@ -4504,9 +4506,11 @@ class Run:
                 st["land_check"] = was               # was refused on a released part: "the datasheet source is off")
                 if was.get("result") == KL.HELD:
                     st["verify"].append(was["why"])
+            if owes and was.get("result") != KL.FITS and owes not in st["verify"]:
+                st["verify"].append(owes)
             return
         job = self.read_job_pdf(st, item, ln, row, mpn, job or {}) if read else None
-        mark = None
+        mark, shown = None, False
         try:
             text = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
             mark = None if read else KL.land_print(text, mpn)
@@ -4517,6 +4521,7 @@ class Run:
                 v = SY.settled(v, job.get("data"), mpn, pads) if read else v       # (by the text of the read's own PDF)
                 looked, v = v, DC.verdict(pads, v, named=not read, bare=DC.pegs(text), **({"ends": True} if read and st.get("pads_ends") else {}),
                                                 **({"sided": True} if read and st.get("pads_sided") else {}))
+                shown = bool(owes) and DC.shown(pads, looked)
                 if v.get("pegs") and DC.pegs_drawn(text, looked):
                     v["pegs_drawn"] = True
                 if owed:
@@ -4532,6 +4537,8 @@ class Run:
         what, said = KL.judge_read(v, bool(st.get("pads_listed")), seen) if read else KL.judge(v, land, fp["source"])
         if mark and before and before["land"] == mark and what == KL.NOTED:     # a no before, and nothing now that settles it
             what, said, v = KL.HELD, before["why"], dict(v, status="differs")
+        if owes and what != KL.HELD and not shown:
+            what, said = KL.HELD, f"{owes}; {'; '.join(str(w) for w in v.get('why') or ())[:200] or 'no drawing'}"
         st["land_check"] = {"result": what, "status": v.get("status"), "why": said, **({"land": mark} if mark and what == KL.HELD else {})}
         if mark and v.get("status") not in ("waiting", "failed"):
             st.pop("land_before", None)              # (answered, or carried on in land_check itself)
@@ -5490,7 +5497,7 @@ class Run:
         from . import stdparts as SP, pin_text as PT, pin_sources as PS
         if row.get("src_several") or norm_mpn(row.get("src_mpn") or "") != norm_mpn(mpn or ""):
             return False
-        land, case = str(st.get("hint_fp") or "").split(":")[-1], search_case(row)
+        land, case = str(st.get("hint_fp") or "").split(":")[-1], search_case(row) or module_case(row)
         k = kind or ("D" if sym_ref.startswith(("Diode:", "LED:")) else None)   # a diode's package names (SOD-123)
         device = "" if not case else str(row.get("src_package_device") or "")
         unfiltered = False
@@ -5513,11 +5520,18 @@ class Run:
             or self.same_copper(named, land)
             or powerpak_so8_fits(case, device, land, chain_pins(chain, sym_ref))
             or no_centre_pad_land(mpn, case, device, land, chain_pins(chain, sym_ref), self.kicad().footprints))
+        left = "" if fits or named else case_leaves_open(mpn, sym_ref.split(":")[-1], case, device, land,
+                                                         [n for n, _ in chain_pins(chain, sym_ref)])
+        if left:
+            fits = True
+            st["land_by_drawing"] = {"land": land, "why": left}      # (kicad_land_drawn holds the part without that proof)
+            st["tried"].append(f"kicad: {sym_ref} for {mpn}: the part search's case {case!r}" + (f" and device package {device!r}" if device else "") +
+                               f" fits its land {land} but for {left}: the maker's drawing has to show it")
         if not fits and named != land:
             st["tried"].append(f"kicad: {sym_ref} for {mpn}: the part search's case {case!r} does not name its land "
                                f"{land} alone (still held for a look)")
             return False
-        if fits:
+        if fits and not left:
             st["tried"].append(f"kicad: {sym_ref} for {mpn}: the part search's case {case!r}" +
                                (f" and device package {device!r}" if device else "") + f" is the package of its land "
                                f"{land} (" + ("the JEDEC outline of that package" if jedec_case_fits(case, device, land)
@@ -5530,6 +5544,8 @@ class Run:
             return False
         sym_lib, said = sym_ref.split(":")[0], f"{row.get('src_package_from') or 'the part search'}'s case {case!r}"
         rest = rest_after_name(mpn, sym_ref.split(":")[-1])
+        if left:
+            said += f" fits but for {left}, which the maker's drawing has to show"
         if diode_land_numbering(sym_lib, pins, land) and not unfiltered:
             st["tried"].append(f"kicad: {sym_ref} for {mpn} confirmed: {said} is its land {land}, and a two-pin diode "
                                f"has its cathode on pad 1 of every diode land (whatever '{rest}' orders)")
@@ -10033,6 +10049,34 @@ def case_fits_land(case, device, land, names):
                 and abs(float(o.group(6)) - pitch) > 0.005:
             return False
     return True
+
+
+# a radio or power module's case at a distributor: the number of its pads and no more ('41-SMD Module')
+MODULE_CASE = re.compile(r"(\d+)-SMD Module")
+
+
+def module_case(row):
+    """The part search's case when it is a module's, which names no standard package (it is kept among the dimensions)."""
+    from .search_land import dims
+    text = "" if easyeda_case(row) else str(dims(row.get("src_dims")).get("case") or "").strip()
+    return text if MODULE_CASE.fullmatch(text) else ""
+
+
+def case_leaves_open(mpn, name, case, device, land, pads):
+    """What a part search's case leaves open of the land KiCad's symbol names, when it fits it in everything it does
+    say -> words, or '' (it contradicts the land, or says too little). Two kinds:
+      - a leaded or leadless package whose family, pin count, exposed pad and body all fit, where KiCad has the same
+        body at several pitches ('6-DFN (3x3)' and DFN-6-1EP_3x3mm_P1mm): the pitch;
+      - a module, whose land KiCad names after the part itself, with as many pads as the case counts: its outline. The
+        number goes on after a dash ('ESP32-S3-WROOM-1-N8R8'): a letter straight after the name (...-1U) is another one.
+    Never a confirmation by itself: the maker's drawing must show that the leads lie on that land's pads."""
+    if case_fits_land(case, device, land, ()):
+        return "the pitch"
+    m = MODULE_CASE.fullmatch(str(case or "").strip())
+    if m and land == name and not device and str(mpn or "").upper().startswith(name.upper() + "-") \
+            and len({str(n) for n in pads}) == int(m.group(1)):
+        return "the module's outline"
+    return ""
 
 
 # JEDEC's registered outline -> the package's common name, for the two a distributor files under the outline alone
