@@ -827,6 +827,9 @@ class Guard:
             if lost and self.writer in REBUILDERS and (reworded or not_read_this_run(it)):   # a rebuild that found no symbol / footprint this run (its datasheet
                 self._keep_head(it, head, lost)      # not read again: no key, priced only, a cache miss) proposes nothing
                 continue
+            if lost == ["footprint"] and self.writer in REBUILDERS and (it.get("librarian") or {}).get("passive") and (asks := self._line_asks(it, head)):
+                self._keep_head(it, head, lost, asks)
+                continue
             changes = CD.diff(old, new, (head.get("source"), it.get("source"))) if old else [{"class": "electrical", "area": "ledger", "what": "fingerprint",
                                                        "old": None, "new": None, "text": "the released fingerprint is missing"}]
             changes = self._rating_of_before(it, old, new) + changes
@@ -1317,12 +1320,14 @@ class Guard:
         self.log(f"  change clear {it['name']:<28} the held change ({CD.summary(prop['changes'])}) is gone: its BOM line says the "
                  "released rating again")
 
-    def _keep_head(self, it, head, lost):
+    def _keep_head(self, it, head, lost, asks=()):
         """A rebuild of a released part that built no symbol / footprint at all: the released revision is kept (its files
         and plan fields back) with no held change. A half that is gone is no change anyone can approve (the release
-        check holds a part without one); it only says this run could not build it again."""
+        check holds a part without one); it only says this run could not build it again. asks: what its BOM line says
+        against the released land (_line_asks): the part is held for that."""
         self._restore(head.get("files"))
         LG.put_back(it, head)
+        it["verify"] = [*(it.get("verify") or []), *(a for a in asks if a not in (it.get("verify") or []))]
         if it.get("status") and not it.get("_manifest"):
             from . import release_check as RC
             RC.apply([it], self.base, rules=self.rules)
@@ -1366,10 +1371,17 @@ class Guard:
         from . import librarian as L, release_check as RC
         if not any(UNREACHED.search(str(t)) for t in (it.get("librarian") or {}).get("tried") or []):
             return False
+        return not self._line_asks(it, head)
+
+    def _line_asks(self, it, head):
+        """What the BOM line, as it reads now, says against the released part, in the words of a run that does not build it
+        again (librarian.line_clashes). A chip whose line names two sizes is built with neither: '805' beside the number of
+        an 0603, which an older ecadlib did not read and released by the number."""
+        from . import librarian as L, release_check as RC
         st, src = dict(RC.recorded_build(it["name"], self.base)), head.get("source") or {}
         item, ln, row, kind = L.given_before(it, st)
         st.update({k: dict(st.get(k) or {}, source=src.get(k)) for k in ("symbol", "footprint")}, verify=[])
-        return not L.line_clashes(st, item, ln, row, kind)
+        return L.line_clashes(st, item, ln, row, kind)
 
     def _hold_edited(self, it, head, lost, edited):
         """A released part whose BOM line was edited and which this run could not build again (no key, priced only, a

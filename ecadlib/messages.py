@@ -605,7 +605,7 @@ CODES = {
                           [r"^(?:fields: Manufacturer Part Number is empty|verify: BOM line .+?): (?P<detail>the (?:BOM line's )?"
                            r"(?:Value|Description) .+?(?:is not read as a multiplier|names more than one value|is not decided|"
                            r"(?:only repeats|begins with) (?:the|another) line's designator|cannot be read with the unit of its column|has its unit in a column of its own|"
-                           r"reads two ways(?: in a file|, \S+ ohm or )).*)"]),
+                           r"where the number of its value would be|reads two ways(?: in a file|, \S+(?: ohm| as the size of its footprint)? or )).*)"]),
     "bom.designators": ("The designators of this BOM line do not go together: {detail}.",
                         "Give each kind of part and each value its own line and each designator one line, then run again.",
                         [r"^verify: BOM line .+?: (?P<detail>(?:the designators .+? are of \d+ kinds|designator \S+ is on "
@@ -617,7 +617,7 @@ CODES = {
     "bom.part_number_cell": ("The part number cell of this BOM line holds {typed}, which is not read as a maker's part number.",
                              "Put the part's number in that cell, or empty it for a plain resistor or capacitor, then run "
                              "again. If it is the part's number, check the part and release it yourself.",
-                             [r"^fields: [^:]+: the part number cell says (?P<typed>.+?), (?:which is n|but the footprint)"]),
+                             [r"^fields: [^:]+: the part number cell says (?P<typed>.+?), (?:which is n|but the (?:footprint|Value))"]),
     "bom.number_in_value": ("The part number is empty, and the Value of this BOM line says {typed}.",
                             "If that is the part's number, put it in the part number column, then run again.",
                             [r"^fields: [^:]+ is empty: the Value says (?P<typed>.+?): if that"]),

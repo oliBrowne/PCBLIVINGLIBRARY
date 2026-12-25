@@ -119,7 +119,7 @@ def chip_size_problem(item):
     fp = item.get("footprint") or {}
     names = [src.split(":")[-1]] if src else [str(fp.get("kicad") or ""), str(fp.get("ref") or "")]
     for n in names:                   # any chip land name: R_0402_1005Metric, a local R0402 / CAP_0402 / RESC1005X40N
-        code = _land_size(n)
+        code = _land_size(n, kind)
         if code and tht:              # a leaded-only series on a chip land (Bourns MF-R300 on an 1812 land)
             return (f"mount: MPN {mpn} is a through-hole (leaded) part but the footprint is {n}, a {code} chip land: the "
                     "BOM's footprint and its part number disagree; fix the BOM line")
@@ -241,16 +241,17 @@ def _value_tokens(value, word):
     return [t for t in left if t.strip(" -+.,") and not _chip_code(t, word)]
 
 
-def _land_size(name):
+def _land_size(name, kind=None):
     """The imperial chip size a land name gives, or None. KiCad's IMP_METMetric names (C_2220_5650Metric,
     L_1206_3216Metric_Pad1.22x1.90mm_HandSolder) name their imperial size first; KiCad's own metric codes are not
     always the table's (5650 for 2220, 5664 for 2225) and a pad size can read as a body, so stdparts.chip_size answers
-    'conflict:...' for them. A conflict is no size read (R-FX17-2), never a size to compare."""
+    'conflict:...' for them. A conflict is no size read (R-FX17-2), never a size to compare. kind: what the part is, for a
+    BOM cell that lost its leading zero (stdparts.other_size_name)."""
     from . import stdparts as SP
     m = re.match(r"[A-Za-z]+_(\d{4,5})_(\d{4,5})Metric(?![0-9A-Za-z])", name or "")
     if m and m.group(1) in SP.IMPERIAL and SP.METRIC.get(m.group(2), m.group(1)) == m.group(1):
         return m.group(1)
-    code = SP.chip_size(name, strict=True)                                                   # (R-B2-3)
+    code = SP.chip_size(name, strict=True, kind=kind)                                        # (R-B2-3)
     return None if not code or "conflict:" in code else code
 
 
@@ -976,12 +977,12 @@ def two_readings(item):
     """Why a resistor that an older version released with a Value like 'R100' is held now (generic_passive_hold: 100 ohm or 0.1 ohm), or None. Only
     that: a word that version did not know either held the part for its empty part number, and a release-anyway is matched on that hold's very words."""
     from .altium_export import description_value
-    from .kicad_index import r_in_front
+    from .kicad_index import two_ohms
     from .stdparts import generic_passive_hold
     value = next((str(p.get("value") or "") for p in item.get("parameters") or [] if p.get("name") == "Value"), "")
     folder = str(item.get("folder") or "")
     if not (item.get("librarian") or {}).get("passive") or "Resistor" not in folder or \
-            not r_in_front(value.strip() or description_value(str(item.get("description") or ""), "Resistors")):
+            not two_ohms(value.strip() or description_value(str(item.get("description") or ""), "Resistors")):
         return None
     return generic_passive_hold(folder, value, "", [item.get("description")])
 
@@ -998,13 +999,15 @@ def generic_passive(item):
     lib = item.get("librarian") or {}
     sym = str((item.get("symbol") or {}).get("ref") or "")
     kind = sym, str(item.get("folder") or "").replace("\\", "/").split("/")[-1]
-    fp = " ".join(str((item.get("footprint") or {}).get(k) or "") for k in ("ref", "kicad"))
     value = next((str(p.get("value") or "") for p in item.get("parameters") or [] if p.get("name") == "Value"), "")
-    name = str(item.get("name") or "")
+    name, land = str(item.get("name") or ""), item.get("footprint") or {}
+    fp = " ".join(str(x or "") for x in (land.get("kicad"), (item.get("source") or {}).get("footprint") if land.get("ref") == name else land.get("ref")))
+    #   (a line without a footprint: the land has the part's own name, 'CAP-Non-PolarizedCapacitor0.1uF...')
     return bool(lib.get("passive")) and bool((item.get("footprint") or {}).get("file")) and \
         bool({"Resistor", "Capacitor", "Resistors", "Capacitors"} & set(kind)) and \
         not re.search(r"polar|tantal|elec|\bCP\b|^CP_|_CP_|CP_Elec|CP_EIA", sym + " " + fp, re.I) and \
-        parse_value(value) is not None and not re.search(r"--|-$|^-", name) and \
+        (parse_value(value) is not None or SP.stated_value(value, "C" if {"Capacitor", "Capacitors"} & set(kind) else "R")) and \
+        not re.search(r"--|-$|^-", name) and \
         not item.get("generic_hold") and not SP.generic_passive_hold(kind[1], value, "", [item.get("description")])
     #   (a value read, a name with no gap, every word of the line understood)
 

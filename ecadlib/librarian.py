@@ -44,7 +44,7 @@ from .fsutil import write_text_atomic
 from .httpcache import CachedHTTP
 from . import crosscheck as CC, holds as HL, messages as M, sheetsafe as SS
 from . import fp_tidy as FT, symbol_layout as SL
-from .kicad_index import DECIMAL_COMMA, DECIMAL_POINT, KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, plain_land, r_in_front, two_readings
+from .kicad_index import DECIMAL_COMMA, DECIMAL_POINT, KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, plain_land, two_ohms, two_readings
 from .order_codes import ONSEMI_CASE
 from .part_words import english
 
@@ -529,6 +529,13 @@ class KiCadLibrary:
         lib, _, name = ref.rpartition(":")
         libs = self.footprints.get(name, [])
         return f"{lib}:{name}" if lib in libs else f"{libs[0]}:{name}" if libs and not lib else None
+
+    def footprint_now(self, cell, kind=None):
+        """KiCad's land of today for a footprint cell with a name it has given up ('R_0805_HandSoldering') or, for a
+        resistor, with EAGLE's name for the same body and holes ('0207/10'): stdparts.kicad_name_now. None otherwise."""
+        from .stdparts import kicad_name_now
+        name = kicad_name_now(cell, kind, self.footprints)
+        return f"{self.footprints[name][0]}:{name}" if name else None
 
     def footprint_by_mpn(self, mpn):
         nm = norm_mpn(re.sub(r"\(.*", "", str(mpn)))
@@ -1493,7 +1500,8 @@ def chip_size_clash(st, item, ln, row=None):
         text = str(text or "").strip()
         if not text or label == "value" and re.fullmatch(r"\d+", text):
             continue
-        said = SP.chip_size(text) or (SP._chip_dims(text) if label.startswith("column") else None)      # (Size: 3.2x1.6mm)
+        said = SP.chip_size(text) or ((SP._chip_dims(text) or SP.chip_size(text, strict=True, kind=st.get("kind")))      # (Size: 3.2x1.6mm,
+                                      if label.startswith("column") else None)                                          # Package: 0603R)
         if said and str(said).startswith("conflict"):
             named = set(re.findall(r"(?<![\d.])(0201|0402|0603|0805|1008|1206|1210|1812|2010|2512)(?![\d.])", text))
             said = None if have in named or not named else "/".join(sorted(named))
@@ -1869,6 +1877,32 @@ def package_clash(st, item, ln, row, kind):
     return _outline_clash(st, item, ln, row, kind) or _thermal_pad_missing(st, ln, row)
 
 
+def _cell_against_chip(fp, item, ln, chip, built):
+    """What the line's Footprint cell says against the two-pad chip that was built when the cell does not name that chip's size as a whole, so the size came
+    from the part number, the Value or the Description (2026-12-24: 'RF-C0402' beside the number of an 0201, 'MELF' beside '10k 0805' went out as if
+    the cell were empty). Beside a part number only another size or another body speaks against the chip; what is not understood ('Observed_R6') says
+    nothing. A line without one has only its words, so there every word of the cell must be understood of a plain chip of that size. Not asked of a footprint
+    a person picked for this very line."""
+    from . import stdparts as SP
+    cell, kind = str(ln.get("footprint") or "").strip(), next((k for k, pre in SP.CHIP_PREFIX.items() if built.startswith(pre + "_")), None)
+    if fp.get("chosen") and (not fp.get("chosen_for") or _settled_by_pick(fp, item, ln)):
+        return None                                                            # (who picked this footprint has read the cell)
+    if not cell or not kind or built.casefold() in (SP._strip_lib(cell).strip().casefold(), str(SP.kicad_name_now(cell, kind, SP.kicad_names())).casefold()):
+        return None                                                            # (the land has the cell's name, or the one KiCad gave it later)
+    said = SP.chip_size(cell, strict=True, kind=kind)
+    sizes = {said} if said in SP.IMPERIAL else SP.cell_sizes(cell, kind)
+    if sizes and chip not in sizes:
+        return f"footprint: the land built is {chip} ({built}) but the BOM footprint says {'/'.join(sorted(sizes))} ({cell[:60]!r}): check which size the part is"
+    if said == chip:
+        return None
+    if kind in ("R", "C", "L", "F") and (SP.other_body(cell) or kind == "C" and SP.says_polarized(cell) or _lands_named(cell[:200], True, kind="D", may=True) or
+                                         (_tant_cases(cell) or {_TANT_IMPERIAL.get(chip)}) != {_TANT_IMPERIAL.get(chip)}) or \
+            kind in ("R", "C") and not (_mpn_of(item) or any(SP.embedded_parts(ln.get(k), kind)[0] for k in ("value", "description"))) \
+            and SP.cell_left(cell, chip, kind):
+        return f"footprint: the land built is {built} but the BOM footprint says {cell[:60]!r}: check which package the part has"
+    return None
+
+
 def _outline_clash(st, item, ln, row, kind):
     """'footprint: ...' when the land built is a standard outline (a KiCad or table land: SOT-23-5, SOIC-8, D_SMA, a
     tantalum case, a chip size) and one of the line's own texts -- the BOM's footprint, description or value, the part
@@ -1930,7 +1964,11 @@ def _outline_clash(st, item, ln, row, kind):
             if (w == "BOM footprint" or w.startswith("BOM column")) and not SP.chip_size(cell) and (_families_named(cell[:200]) or _lands_named(
                     cell[:200], kind in ("D", "LED") or built.startswith("D_"), kind=kind) or _sits_another_way(cell[:200], built)):
                 return f"footprint: the land built is {built} but the {w} says {cell[:60]!r}: check which package the part has"
-        return None
+        return _cell_against_chip(fp, item, ln, chip, built)
+    if built and not read and kind in ("R", "C", "L") and (lib.endswith("_THT") or SP.other_body(built) or built.startswith(("D_", "CP_Elec_"))):
+        for w, t in texts:                                       # '10k 0805' on the land of a part with wires, a MELF, a diode, a can
+            if w != "BOM footprint" and (w != "BOM value" or SP.value_names_size(t, kind)) and SP.chip_size(t, kind=kind) in SP.IMPERIAL:
+                return f"footprint: the land built is {built} but the {w} says {t[:60]!r}: check which package the part has"
     # passive_kind names no diode and no transistor: a diode is known by its land (KiCad's name, one's own 'SMA') or folder
     cat = str(item.get("folder") or "").rsplit("/", 1)[-1]
     diode = kind in ("D", "LED") or built.startswith("D_") or cat == "Diodes" or \
@@ -3859,13 +3897,16 @@ def _other_clashes(st, item, ln, now):
     0805' on the second of two 0603 lines, or its Package column, was never read). now: what the first line says
     already."""
     from .altium_export import lands_differ
-    out, land = [], "" if str(ln.get("footprint") or "").strip() else _named_land(st.get("footprint"))     # (two lines that both name one: altium_export)
+    first = str(ln.get("footprint") or "").strip()
+    out, land = [], "" if first else _named_land(st.get("footprint"))
     for x, row in ln.get("other_lines") or ():
         try:
             it, cell = _as_line(item, x), str(x.get("footprint") or "").strip()
             said = [chip_size_clash(st, it, x, row), *_clashes(st, it, x, row, passive_kind(it, x, str(row.get("src_description") or "")))]
             if lands_differ(land, cell) and not any(str(c or "").startswith("footprint:") for c in said):
                 said.append(f"footprint: the land built is {land} but the BOM footprint says {cell[:60]!r}: check which package the part has")
+            if lands_differ(first, cell):                                        # (altium_export asks which of the two footprints it is)
+                said = [c for c in said if " but the BOM footprint says " not in str(c or "")]
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             said = [f"check: the line check could not read this line ({type(e).__name__}): check the part by hand"]
         out += [_of_line(x, c) for c in said if c and c not in now]
@@ -3908,6 +3949,12 @@ def package_line(item, ln):
     """The part number and the footprint cell of a BOM line: a footprint a person picked (resolve.choose) settles the
     package for these, not for the line as it is corrected later."""
     return [str(_par(item).get("Manufacturer Part Number") or "").strip(), str(ln.get("footprint") or "").strip()]
+
+
+def _settled_by_pick(fp, item, ln):
+    """A person picked the footprint, for this very line."""
+    was, now = fp.get("chosen_for") or [None, None], package_line(item, ln)
+    return was[0] == now[0] and same_land_cell(was[1], now[1])
 
 
 def same_land_cell(a, b):
@@ -3973,10 +4020,11 @@ class Run:
         return os.path.relpath(p, self.out).replace(os.sep, "/")
 
     # ---- writers: everything goes through kicad_import's converters
-    def put_fp(self, st, text, name, source, http=None, height=None, height_src="", spec=None, model=None):
+    def put_fp(self, st, text, name, source, http=None, height=None, height_src="", spec=None, model=None, was=None):
         """One file per footprint, shared only by parts whose pads are the same (ecadlib/fp_share.py).
-        model: a downloaded 3D model already placed on the footprint (easyeda_model), the part's body and height."""
-        bom_name = name
+        model: a downloaded 3D model already placed on the footprint (easyeda_model), the part's body and height.
+        was: the BOM's name for the land, when the land has another one by now (Library.footprint_now)."""
+        bom_name = was or name
         st["land_text"] = text                            # as built, for second_model_agrees
         share = source                                    # what the footprint is: decides sharing and the KiCad licence
         own_h = model["info"].get("height") if model else height    # the part's own body: shared only with one as high
@@ -3997,7 +4045,8 @@ class Run:
         body = renamed and own_h is not None and any(       # same pads, but another 3D body (R-CV-2)
             FS.base_of(r).casefold() == bom_name.casefold() and FS.same_fp(r, h, share, self.out, self.hashes, text)
             for r in self.written.values())
-        notes = [f"named {name}: footprint {bom_name} is another part's, with "
+        notes = [f"named {name}: KiCad has given up the name {was} and has drawn that land's pads anew"] if renamed and was else \
+                [f"named {name}: footprint {bom_name} is another part's, with "
                  + (f"another 3D body (this part's is {own_h} mm high)" if body else "other pads")] if renamed else []
         fp, t = K.convert_footprint(text, name, source.split(":", 1)[-1], notes,
                                     K.KICAD_LICENSE if is_kicad_source(share) else "")
@@ -4253,9 +4302,7 @@ class Run:
         the app's second step on the state of the first, so these see the land as built; a line said before is not
         said twice. -> st"""
         bom_fp, fp, sym = str(ln.get("footprint") or "").strip(), st.get("footprint") or {}, st.get("symbol") or {}
-        mpn, cell = package_line(item, ln)
-        was = fp.get("chosen_for") or [None, None]
-        settled = was[0] == mpn and same_land_cell(was[1], cell)      # a person picked the footprint, for this very line
+        settled = _settled_by_pick(fp, item, ln)                      # a person picked the footprint, for this very line
         if st.get("hint_fp") and not settled and not replaced_guess(st) and bom_fp and not cell_names_land(bom_fp, st["hint_fp"], kind) and not (
                 st.get("listed_land") and cell_names_land(bom_fp, st["listed_land"], "D")):   # R-BF-5: the BOM's land is
             by = st.get("order_code") or {}                                                          # built; the symbol
@@ -4700,6 +4747,8 @@ class Run:
             return
         sym_ref = how = fp_ref = fp_how = None
         own, pick = False, st["symbol"]["source"] if not kind and (st["symbol"] or {}).get("chosen") else None
+        now = lib.footprint_now(ln.get("footprint", ""), kind)         # KiCad's own name of an earlier version, or EAGLE's
+        now_how = f"BOM footprint name: today's KiCad land for {str(ln.get('footprint') or '').split(':')[-1]}"
         if kind:
             sym_ref, how = PASSIVE[kind][0], "generic passive symbol"
             if kind in SENSOR_KINDS:
@@ -4720,6 +4769,8 @@ class Run:
             named = next((lib.footprint(n) for n in names if lib.footprint(n)), None)
             if named:                              # the land the BOM names, as named (R-BF-4): L_Bourns_SRR1210A is
                 fp_ref, fp_how = named, "BOM footprint name"            # not L_1210, R_Array_.. not a 2-pad R_0603
+            elif now:
+                fp_ref, fp_how = now, now_how
             elif kind == "CP":                     # a tantalum by its case (footprint text, KEMET T491 / AVX TAJ code)
                 from . import stdparts as SP
                 land, why = SP.tantalum_land([ln.get("footprint", ""), item["footprint"].get("kicad") or ""], mpn,
@@ -4729,9 +4780,9 @@ class Run:
                                                                     # wrong height: the standard source builds it
             elif PASSIVE[kind][1] and pkg in IMP2MET:
                 guess = PASSIVE[kind][1].format(pkg, IMP2MET[pkg])
-                own = _own_land(names, guess.split(":")[-1])
-                if own:                            # a land of its own the index does not have: no package guess
-                    st["tried"].append(f"kicad: the BOM names the land {own}, not in the KiCad index; "
+                other = _own_land(names, guess.split(":")[-1])
+                if other:                          # a land of its own the index does not have: no package guess
+                    st["tried"].append(f"kicad: the BOM names the land {other}, not in the KiCad index; "
                                        f"not guessed as {guess.split(':')[-1]} by package")
                 else:
                     fp_ref, fp_how = lib.footprint(guess), f"by package {pkg}"
@@ -4820,6 +4871,7 @@ class Run:
         bom_fp = ln.get("footprint", "")
         from . import stdparts as SP
         for cand, why in ((fp_ref, fp_how), (lib.footprint(bom_fp), "BOM footprint name"),     # the BOM's land first (R-BF-5)
+                          (now, now_how),
                           (lambda: self.listed_diode_land(st, item, ln, row, mpn, sym_ref, chain),
                            "the land the part search's case names for this exact part"),
                           (lib.footprint(st["hint_fp"]), "the package its part number names" if (st.get("order_code") or {}).get("land")
@@ -4839,7 +4891,8 @@ class Run:
                 cand = cand()
             if cand:
                 text, _ = K.load_footprint(cand, self.http)
-                self.put_fp(st, text, fp_name, f"kicad:{cand}", self.http)
+                old = cand == now and "_HandSolder" in cand      # (an old name tells the size of pads the land no longer has)
+                self.put_fp(st, text, cand.split(":")[-1] if old else fp_name, f"kicad:{cand}", self.http, was=fp_name if old else None)
                 st["tried"].append(f"kicad: footprint {cand} ({why})")
                 named = why.startswith("footprint named after") and not bom_fp and land_named_after(cand, mpn, kind, search_case(row))
                 twin = named and lib.same_number_land(cand, lambda r: K.load_footprint(r, self.http)[0])
@@ -10970,6 +11023,11 @@ def passive_description(item, st, ln):
     v = passive_value(raw, cat) if cat in RU.PASSIVES and raw else None
     if v is None and cat in ("Capacitors", "Inductors") and raw:     # '100N', '4N7', '10U': BOM capitals
         v = passive_value(raw.lower(), cat)
+    if v is None and cat in ("Resistors", "Capacitors") and raw:     # 'CAP CER 0.1UF 50V X7R 0805', 'R_10K_0603': the value among its words
+        from .stdparts import stated_value
+        said = stated_value(raw, cat[0])
+        v = passive_value(said, cat) if said else None
+        raw = f"{said} {raw.replace('_', ' ')}" if said else raw
     if v is None and cat == "Resistors" and ln.get("plain_ohms") is not None and _BARE_OHMS.fullmatch(raw):
         v = ln["plain_ohms"]                                        # '22', '4.7', '100' beside '10k' (mark_plain_ohms)
         from . import mpn_decode as MD                              # the built part's own number, once more: a code
@@ -10987,7 +11045,7 @@ def passive_description(item, st, ln):
     value = RU.fmt_number(v, cat, "si_unit") + ("Ω" if cat == "Resistors" else "")
     if two_readings(raw):                                           # '4,700 pF' is held, 4.7 pF or 4.7 nF: as the BOM has it
         value = re.match(r"[\d,\s]+\w*", raw).group(0)
-    if cat == "Resistors" and r_in_front(raw) and not RC._filled(_par(item).get("Manufacturer Part Number")):
+    if cat == "Resistors" and two_ohms(raw) and not RC._filled(_par(item).get("Manufacturer Part Number")):
         value = raw.split()[0]                                      # (and 'R100', 100 or 0.1 ohm)
     beside = _ratings_beside(item, ln, cat)
     return " ".join(x for x in (f["cat3"], value, *(f[k] or beside.get(k) for k in ("tolerance", "voltage", "dielectric", "power")), pkg) if x)

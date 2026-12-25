@@ -188,6 +188,22 @@ and MOSFETs, 1117 LDOs, 78xx/79xx/LM317 for listed MPN families (held until a pe
 `release-check --allow` or Release anyway). The source is
 recorded as `standard:<Lib>:<Name>` / `standard:<symbol>`.
 
+### Ways to write a size
+
+Besides the size alone (`0603`) and KiCad's names, these are read for a plain resistor, capacitor or coil when they are the whole Footprint cell:
+
+| In the cell | Size | Where it comes from |
+|---|---|---|
+| `603`, `C_805` | 0603, 0805 | a spreadsheet took the first zero away |
+| `0603R`, `C0603K`, `RES0603R`, `0402INDUCTOR` | 0603, 0402 | the kind of part written beside the size |
+| `RESC1608N`, `CAPC2013X140N`, `RESC3216N.lht` | 0603, 0805, 1206 | IPC-7351 names, also without a height or rounded another way |
+| `RESC0603(1608)_N`, `CC1005-0402`, `RESC0201(0603)_N` | 0603, 0402, 0201 | inches and millimetres in one name; they must agree |
+| `R_0805_HandSoldering`, `C_0603_1608Metric_Pad1.05x0.95mm_HandSolder` | today's KiCad land | names KiCad has given up |
+| `0207/10`, `0204V` on a resistor | KiCad's `R_Axial_DIN0207_..._P10.16mm`, `R_Axial_DIN0204_..._Vertical` | EAGLE's names for resistors with wires, when KiCad has that body and hole distance |
+
+`RESC0603N`, `CAPC0402N`, `1005`, `C1608` and `M0805` are not read: each can be two sizes or another part. `0603C` on a resistor names another kind
+of part and is not read either. A line whose size nothing else says waits for you; beside a part number, the number says it.
+
 Checks (2026-10-16, kicad-footprints f8440fa, kicad-symbols 9280a93):
 * `bench`: 618 / 618 table entries match KiCad's footprint (pads and courtyard, footprint_bench tolerances); the test
   suite repeats it against a numbers-only fixture. Packages where our IPC build differs from KiCad's (fine-pitch

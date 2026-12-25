@@ -60,8 +60,8 @@ def test_a_multiplier_the_reader_does_not_use_leaves_the_value_unread():
     for text in ("10 kFoo", "4.7 k5%", "1 k5", "0.1 uF50V", "20 mR", "10 kilo", "10 MFD", "100 pfoo", "10 kohmios",
                  "0448.400MR", "0402KR", "10mR"):                     # (fuse numbers, a size: no value)
         assert K.parse_value(text) is None, (text, K.parse_value(text))
-    for text, want in [("10k1%", None), ("100n5%", None), ("10k1% 0603", None), ("10k1", 10100.0), ("10k 1%", 1e4)]:
-        assert K.parse_value(text) == want, text                         # '10k1%' was 10.1 kohm
+    for text, want in [("10k1%", 1e4), ("100n5%", 1e-7), ("10k1% 0603", 1e4), ("10k1", 10100.0), ("10k 1%", 1e4)]:
+        assert abs(K.parse_value(text) - want) < want * 1e-9, text       # '10k1%' was 10.1 kohm, then unread; a % needs its number
     for text, want in [("47 KOA", 47.0), ("100 metal film", 100.0), ("220 max", 220.0), ("10 pull-up", 10.0), ("8 pin", None)]:
         assert K.parse_value(text) == want, text
     assert L.passive_value("100 nominal", "Capacitors") is None          # (the 'n' is no nano: was 100 farad)
@@ -314,7 +314,7 @@ def test_the_unit_of_a_header_goes_to_a_bare_number():
             ("Value (pF)", "C1", "4.7 ±0.25pF", "4.7pF ±0.25pF"), ("Value (uH)", "L1", "4.7 2A 20%", "4.7uH 2A 20%"),
             ("Value (kOhm)", "R1", "249", "249k"), ("Value (kOhm)", "R1", "1000", "1000k"), ("Value (pF)", "C1", "4700", "4700pF"), ("Value (uF)", "C1", "220", "220uF"),
             # the cell says it itself, says nothing, or the header names no unit
-            ("Value (kOhm)", "R1", "4k7", "4k7"), ("Value (kOhm)", "R1", "100R", "100R"), ("Value (kOhm)", "R1", "10 Ohm", "10 Ohm"),
+            ("Value (kOhm)", "R1", "4k7", "4k7"), ("Value (kOhm)", "R1", "100R", "100R"), ("Value (kOhm)", "R1", "10 r", "10 r"), ("Value (kOhm)", "R1", "10 Ohm", "10 Ohm"),
             ("Value (kOhm)", "R1", "4R7", "4R7"), ("Value (kOhm)", "R1", "R47", "R47"), ("Value (uF)", "C1", "22u/25V", "22u/25V"), ("Value (nF)", "C1", "0.1u", "0.1u"),
             ("Value (uF)", "C1", "100 pF", "100 pF"), ("Value (uF)", "C1", "100N", "100N"), ("Value (uH)", "L1", "600R@100MHz", "600R@100MHz"),
             ("Value (kOhm)", "R1", "0", "0"), ("Value (kOhm)", "R1", "DNP", "DNP"), ("Value (kOhm)", "R1", "", ""), ("Value (kOhm)", "R1", "RC0603FR-0710KL", "RC0603FR-0710KL"),
@@ -339,8 +339,9 @@ def test_a_number_that_does_not_go_with_the_header_unit_is_held():
             ("Value (uF)", "C1", ["104", "105", "226", "475", "104 50V", "0805", "0805 10%"]), ("Value (nF)", "C1", ["103", "104"]), ("Value (pF)", "C1", ["102", "104", "221", "472", "1210", "0402"]),
             ("Value (uH)", "L1", ["101", "472"]), ("Value (kOhm)", "R1", ["103", "472", "1002", "4702", "0402", "1206", "1210", "103 1%"]), ("Value (Ohm)", "R1", ["103"]),
             # the cell has a unit of its own beside the number, or a letter for the decimal point
-            ("Value (uF)", "C1", ["100 (nF)", "100, nF", "100 [pF]", "100 / nF", "4R7", "4k7", "10 k", "10 (0.01mF)", "10 = 10nF", "10 MFD"]), ("Value (uH)", "L1", ["4R7", "10 (nH)"]),
-            ("Value (kOhm)", "R1", ["10 (ohm)", "10, ohm", "10 / ohm", "10 (R)", "10 r", "10 E", "10 (Ohms)", "100 (100R)", "10 F"]),
+            ("Value (uF)", "C1", ["100 (nF)", "100, nF", "100 [pF]", "100 / nF", "4R7", "4k7", "10 k", "10 (0.01mF)", "10 = 10nF", "10 MFD"]), ("Value (uH)", "L1", ["4R7", "4r7", "R47", "10 (nH)"]),
+            ("Value (nH)", "L1", ["4R7", "R47"]),
+            ("Value (kOhm)", "R1", ["10 (ohm)", "10, ohm", "10 / ohm", "10 (R)", "10 E", "10 (Ohms)", "100 (100R)", "10 F"]),
             # a second number, a range, a fraction, a count, an exponent, a number that is not the first word
             ("Value (kOhm)", "R1", ["10 - 20", "10-20", "10/20", "1/10", "1/2", "10 or 20", "10 to 20", "10..20", "2 x 10", "10 x 2", "1e1", "1e3", "10 5", "10?", "~10", "(10)", "RES 10", "0603 10",
                                      "10 000", "10 R47", "10 (see R2)"]), ("Value (uF)", "C1", ["10/22", "10 16", "1e3", "1E-05"])]:
@@ -475,9 +476,9 @@ def test_a_point_before_three_digits_reads_two_ways_in_a_semicolon_file(tmp_path
     H = ["Designator", "Value", "Footprint", "Manufacturer Part Number"]
     for value, ref in [("4.700", "R1"), ("10.000", "R1"), ("4.700 Ohm", "R1"), ("1.500 pF", "C1"), ("1.500pF 50V", "C1")]:
         row = [ref, value, C if ref == "C1" else R, ""]
-        held = _run(tmp_path, H, row, sep=";")
-        assert held[0]["status"] == "held" and "reads two ways" in _why(held[0]), (value, _why(held[0]))
-        assert _run(tmp_path, H, row)[0]["status"] == "ready", value                    # ',' file: one reading, as before
+        for sep in ";,":                                     # (',' too since 12-24: KiCad writes commas in every country)
+            held = _run(tmp_path, H, row, sep=sep)
+            assert held[0]["status"] == "held" and "reads two ways" in _why(held[0]), (value, sep, _why(held[0]))
     for value, ref in [("4.70", "R1"), ("4.7k", "R1"), ("0.100 Ohm", "R1"), ("4700 Ohm", "R1"), ("4,7k", "R1"), ("0.100uF", "C1"), ("2.2uF 10V", "C1")]:
         item = _run(tmp_path, H, [ref, value, C if ref == "C1" else R, ""], sep=";")[0]
         assert item["status"] == "ready", (value, _why(item))

@@ -468,7 +468,8 @@ def test_a_decimal_comma_is_read_when_the_description_gives_the_value():
     assert description_value("RES 4,7k 0603", "Resistors") == "4,7k" and description_value("RES 0603,10k", "Resistors") == "10k"
     assert description_value("CAP CER 0,047uF", "Capacitors") == "0,047uF"
     assert description_value("CAP CER 4,700 pF", "Capacitors") == ""                              # 4.7 or 4700; was '700 pF'
-    assert description_value("RES 22r 0603", "Resistors") == "" == description_value("RES 10 k 0603", "Resistors")     # compared, never filled in
+    assert description_value("RES 22r 0603", "Resistors") == "22r"
+    assert description_value("RES 10 k 0603", "Resistors") == ""                                  # compared, never filled in
 
 
 def test_a_decimal_comma_in_a_value_is_not_cut_off():

@@ -13,7 +13,7 @@ import pandas as pd
 from . import connectors, providers as P, sheetsafe as SS
 from .fsutil import report_file
 from .httpcache import CachedHTTP
-from .kicad_index import KiCadIndex, norm_mpn, package_of, parse_value, r_in_front, two_readings
+from .kicad_index import KiCadIndex, norm_mpn, package_of, parse_value, two_ohms, two_readings
 from .migrate import FOLDERS
 
 FIELDS = {   # canonical field -> header synonyms (normalised: lowercase, punctuation -> space)
@@ -2439,7 +2439,7 @@ def _say_unread_designators(p, df, headers, used, read):
                   f"line of the BOM has ({', '.join(sorted(new)[:3])} ...) and was not read: a second table or list?", file=sys.stderr)
 
 
-_LCSC_NUMBER = re.compile(r"(?i)C\d{2,9}")
+_LCSC_NUMBER = re.compile(r"(?i)C[1-9]\d{1,8}")                     # (C0603 is a size)
 _LCSC_SHOP = re.compile(r"(?:(?:lcsc|szlcsc|jlc|jlcpcb|jlpcb)(?: (?:com|electronics|assembly))?(?: |$))+")   # on _norm: 'JLCPCB/LCSC'
 
 
@@ -2925,14 +2925,20 @@ _NO_PACKAGE_HEADER = re.compile(r"\b(?:qty|quantit(?:y|ies)|count|min|minimum|re
                                 r"(?:pcb|lot|batch|page|pack|order|file|font|sheet) size)\b")
 
 
+def package_header(h):
+    """A column's title says that its cells name the part's package ('Package', 'Case Code'), not a count, a weight or another part's."""
+    nh = _hnorm(_camel_header(h))
+    return bool(_PACKAGE_HEADER.search(f"{nh} {_fold(h)}")) and not _NO_PACKAGE_HEADER.search(nh) and not _ALTERNATE_HEADER.search(nh)
+
+
 def package_cells(line):
     """[(header, text)] of a line's cells under a second title for its package ('Package', 'Size', 'Case Code (Metric)'), a metric
     size code as its inch code: a person wrote the package down twice, and the two may not agree (audit 2026-12-22)."""
     out = []
     for h, v in other_cells(line).items():
-        nh = _hnorm(_camel_header(h))
-        if not _PACKAGE_HEADER.search(f"{nh} {_fold(h)}") or _NO_PACKAGE_HEADER.search(nh) or _ALTERNATE_HEADER.search(nh):
+        if not package_header(h):
             continue
+        nh = _hnorm(_camel_header(h))
         for cell in v.split(" | "):
             cell = re.sub(r"^\s*(\d{3})\s*$", r"0\1", cell)                         # (Excel's 402)
             read = metric_size(cell, h)[0] if metric_header(nh) else mixed_size(cell, h)[0] or (cell if not mixed_header(nh) else "")
@@ -3789,7 +3795,7 @@ def triage(lines, index, provs, http, shared=None, progress=None):
         if both:
             notes.append(f"value {ln['value'].strip()} reads two ways: {both[0]} or {both[1]} (a decimal or a thousands comma); "
                          "no library part was picked by it: write the value without the comma")
-        ohms = r_in_front(ln.get("value")) if cls and cls.group(0) == "R" and not pns and not sym else None
+        ohms = two_ohms(ln.get("value")) if cls and cls.group(0) == "R" and not pns and not sym else None
         if ohms:
             notes.append(f"value {ln['value'].strip()} reads two ways: {ohms[0]} or {ohms[1]} ohm; no library part was picked by it: "
                          f"write {ohms[0]}R or {ohms[1]}R")

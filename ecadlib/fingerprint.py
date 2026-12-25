@@ -51,7 +51,7 @@ from pathlib import Path
 
 from . import altium_lib as AL, parity as PA, sexpr
 
-SCHEMA = 9                                    # 3: a hidden pin's net as written (case and spelling); 4: pin ends
+SCHEMA = 10                                   # 3: a hidden pin's net as written (case and spelling); 4: pin ends
 #                                               and the pins that share one ("stacks"); 5: a pad at 89.9996 deg is
 #                                               at 90, stacked pads in content order, a pin table's first instance;
 #                                               6: a KiCad pad's own paste ratio, clearance and thermal settings;
@@ -64,7 +64,10 @@ SCHEMA = 9                                    # 3: a hidden pin's net as written
 #                                               move, and the ledger reads an older release again from its snapshot;
 #                                               9: a curved, cut or slanted pad as the shape it is, paste on plated
 #                                               holes and by a ratio as openings, an Altium pad's regions as one pad,
-#                                               copper round an unplated hole
+#                                               copper round an unplated hole; 10: values read as lists write them
+#                                               ('100p0603' is 100 pF, '0603R' no number). Raise it whenever a Value is
+#                                               read otherwise: 0.4.2 and older stop at a line of their own schema whose
+#                                               number is not the one they read (tests/test_values_as_written_1224.py)
 ETYPE_NAME = {0: "input", 1: "io", 2: "output", 3: "open_collector", 4: "passive", 5: "hiz", 6: "open_emitter", 7: "power"}
 MPN_KEYS = ("manufacturer part number", "manufacturer part number 1", "mpn", "mfr part number", "manufacturer_part_number",
             "manufacturerpartnumber", "manufacturer part #", "mfr. part number", "mfr part #", "mfr. #", "mpn1", "mfr_pn",

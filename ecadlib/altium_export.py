@@ -14,7 +14,7 @@ import pandas as pd
 
 from .altium_lib import file_stem, lib_name, not_cp1252, storable
 from .bom_triage import placeholder_mpn, ref_keys
-from .kicad_index import CHIP_CODES, norm_mpn, package_of, parse_value, r_in_front, two_readings
+from .kicad_index import CHIP_CODES, norm_mpn, package_of, parse_value, two_ohms, two_readings, unglue
 
 PLAIN_VALUE = re.compile(r"(\d+(?:[.,]\d+)?\s*[pnuµμmkKMGR]?|\d+[pnuµμmkKMGR]\d+)\s*(?:F|H|Ω|R|ohms?)?", re.I)   # '4k7',
                                                                   # '100nF': only a value (not '100nF 50V')
@@ -101,6 +101,19 @@ _OTHER_PART = re.compile(r"(?i)(?<![\w-])(?:(as|like|for|replac(?:es|ing))|than|
                          r"(?(1)|(?:\s*[=:(]?\s*\d+(?:[.,]\d+)?\s?(?:[km]?(?:r|ohms?|Ω)|k|[pnuµμm]?[fh])\d*(?![A-Za-z\d]))?)")
 
 
+def _apart(word):
+    """The parts of one word of a description: '0603,10k' -> '0603', '10k'; '50V/X7R' -> '50V', 'X7R'; '10k1%/0603', '10k1/4W' -> '10k', '1%', '0603' ..."""
+    while re.match(r"(?:\d{4,}|\D[^,]*),", word):
+        head, _, word = word.partition(",")
+        yield from _apart(head)
+    cut = unglue(word)
+    parts = word.split("/") if cut == word else re.split(r" |/(?!\d+W)", cut)
+    if len(parts) == 1:
+        yield word.replace("\ue001", "/")
+    for part in parts if len(parts) > 1 else ():
+        yield from _apart(part)
+
+
 def _numbers(desc, cat, loose=False):
     """Every number of a description that reads as a value of the kind: [{(category, value '%.6g'): its spelling}], one dict
     a number with each way it can be read. A comma between digits is a decimal one ('4,7k'; '0603,10k' is two cells);
@@ -119,11 +132,7 @@ def _numbers(desc, cat, loose=False):
     if loose:                                             # '10 k', '22 r', '20 mOhm' (not '890/R')
         text = re.sub(r"(?<![\w.,])(\d+(?:[.,]\d+)?)\s+(k|m?r|mohms?)(?![A-Za-z\d])", r"\1\2", text, flags=re.I)
     text = re.sub(r"(?i)(?<=[-_]\d)/(?=\d+W(?![A-Za-z\d]))", "\ue001", text)    # '10K-1%-1/16W' is one word, not '10K-1%-1' and '16W'
-    for t in re.split(r"[\s;/()\[\]]+|(?<!\d),|,(?!\d)", text):
-        t = t.replace("\ue001", "/")
-        while re.match(r"(?:\d{4,}|\D[^,]*),", t):
-            head, _, t = t.partition(",")
-            toks.append(head)
+    for t in (t for word in re.split(r"[\s;()\[\]]+|(?<!\d),|,(?!\d)", text) for t in _apart(word)):
         m = re.match(r"\d+,\d+", t)                                  # ('10,22k': no value has four digits)
         toks += [t] if t and not (m and len(m.group(0).replace(",", "").strip("0")) > 3 and not two_readings(t)) else []
     cats = (cat, "Resistors") if cat == "Inductors" and _BEAD.search(str(desc or "")) else (cat,)
@@ -467,11 +476,14 @@ def _respelt(prior, key, value, maker, folder, land):
     """The released name of this MPN when this line is that part with its value written another way (R-FL-4: 10k ->
     10K0, 100nF -> 0.1uF): same MPN, maker, folder and land, a value that reads the same but is typed otherwise than
     where the name was made (named_for: the run after the first one finds the new spelling in the plan).
+    So does a part that was named by its number because nothing said its value: the BOM has a Value now, or its
+    description is read better.
     A value that changed, or another maker or land, names another part: None (the naming rules as before)."""
+    def typed_anew(p):
+        return str(p.get("named_for") or p.get("value")).strip() != str(value).strip() and \
+            not _fields_differ("Value", p.get("value"), value) and parse_value(str(p.get("value")), True)[0] is not None
     hits = [n for n, p in prior.items() if key and norm_mpn(p.get("mpn") or "") == key
-            and str(p.get("value") or "").strip() and str(p.get("named_for") or p.get("value")).strip() != str(value).strip()
-            and not _fields_differ("Value", p.get("value"), value)
-            and parse_value(str(p.get("value")), True)[0] is not None
+            and (typed_anew(p) if str(p.get("value") or "").strip() else norm_mpn(n) == key)
             and str(p.get("manufacturer") or "").strip().casefold() == str(maker or "").strip().casefold()
             and (not p.get("folder") or str(p["folder"]).rstrip("/").split("/")[-1].casefold()
                  == str(folder).rstrip("/").split("/")[-1].casefold())
@@ -578,7 +590,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
                 description_value(t.get("src_description") if t is not None else "", cat)   # the part search text
         if cat in GENERIC_SYMBOL and not mpn and PLAIN_VALUE.fullmatch(value.strip()):
             pv = parse_value(value)                   # 1uF / 1u / 1µF, 100nF / 0.1uF, 4k7 / 4.7k: one part, named
-            if pv is not None and not two_readings(value) and not (cat == "Resistors" and r_in_front(value)):   # with the
+            if pv is not None and not two_readings(value) and not (cat == "Resistors" and two_ohms(value)):   # with the
                                                              # first spelling the BOM uses ('4,700pF' and a resistor's
                                                              # 'R100' read two ways: their own part)
                 value = same_value.setdefault((cat, pkg, fp_ref, f"{pv:.6g}"), value)
@@ -599,7 +611,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
             was = _respelt(prior, key, value, ln.get("manufacturer", ""), folder, fp_ref) if key and prior else None
             if was and was != pn and _safe_name(was, []) == was:
                 pn = was                        # the released name stays with its part (R-FL-4)
-                named_for[pn] = str(prior[was].get("named_for") or prior[was]["value"]).strip()
+                named_for[pn] = str(prior[was].get("named_for") or prior[was]["value"] or mpn).strip()
             # no MPN: the footprint tells two parts apart unless the name has the package (RES-0603-10k) already
             ident = key or ("" if pkg and pkg in pn else fp_ref)
             at = spot(ln.get("value"), fp_ref) if ident and not key else None
