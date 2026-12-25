@@ -6662,7 +6662,7 @@ class Run:
         a description are no independent source for it."""
         def make(hint):
             return rd.job(mpn or item["name"], urls, hint, name=item["name"], fp_needed=not st["footprint"],
-                          mpn=mpn or None, maker=maker)
+                          mpn=mpn or None, maker=maker, **({} if D.searched_for(mpn, ln, item) else {"find": False}))
         job = make(fp_name)
         words = description_package(item, ln, fp_name)
         if words and not Run.saved_read(rd, job):
@@ -6697,10 +6697,14 @@ class Run:
                     st["tried"].append(f"datasheet: {f.name} in your assistant's pdfs folder {bad}")
                 else:
                     local, place = f, "saved by your assistant"
-        # (no link: [datasheet] web_search may find one, with a key to bill the search to)
-        if not urls and local is None and not (cfg.get("web_search") and (self.api_key or getattr(self.reader, "key", None))):
+        # (no link: [datasheet] web_search may find one, with a key to bill the search to and a number to search for, or has found
+        # one before)
+        search = cfg.get("web_search") and (self.api_key or getattr(self.reader, "key", None))
+        find = D.searched_for(mpn, ln, item) or bool(D.found_before(self.out, mpn or item["name"]))
+        if not urls and local is None and not (search and find):
             note = D.folder_problem(cfg.get("folder"))
-            st["tried"].append("datasheet: no datasheet URL known" + (f"; {note}" if note else ""))
+            st["tried"].append("datasheet: no datasheet URL known" + (f"; {note}" if note else "") + (
+                f"; web search: {D.NOT_SEARCHED}" if search and not find else ""))
             if (nobody := no_listing(row, mpn)):
                 st["tried"].append(nobody)
             self.reading(st)                          # (no link: none refused)

@@ -7,6 +7,17 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Changed
+
+- **The price before "Read with AI" has the web searches in it.** When Claude is your model and a part has no datasheet, Claude searches the
+  web for one and ecadlib reads what it finds. Up to 0.4.2 the price had neither: a list with one linked datasheet and nine parts without
+  one was priced as one read, and a list without any link got no price, so none of its datasheets could be read from the page. The price
+  now also has the look at the pinout drawing that about one part in four gets. As before, a run never spends more than the "at most" you
+  said yes to.
+- **No paid search for a name that is no part number.** A line without a part number is searched for only when its Value holds one, such as
+  `TMP117 0x48` or `Molex 15-24-4441`. In 83 real lists 892 of 1,564 searches asked for names like `D3` or `LOGO`, at about 2.5 cents each.
+  [How the search works](docs/librarian.md#a-web-search-for-a-datasheet-nobody-linked-datasheet-web_search)
+
 ## [0.4.2] - 2026-12-24
 
 ### In short

@@ -24,6 +24,9 @@ MAX_TOKENS = 4096                   # a turn's max_tokens: the most output it is
 # input / output tokens one part's search may use, for the cost cap: the search results the model reads are most of
 # it (benchmark 2026-10-21, Opus 5.5, 3 searches: $0.03-$0.36 a part, ENS210 about 80K input tokens)
 EST_TOKENS = (90000, MAX_TOKENS)
+# ... and what one really used, for the price shown before it: input and output tokens, searches. On Haiku 5.5 $1.04 for 41 parts
+# (test 2026-10-22) and 2.4 cents each on average, 2.2 to 3.5, for the 10 of the paid run of 2026-12-21
+TYPICAL = (42000, 1000, 2)
 URL_RE = re.compile(r"https?://[^\s\"'<>\])}]+")
 # datasheet aggregators and mirrors (the prompt asks for the maker's or a distributor's copy): a host or domain never taken
 AGGREGATORS = ("alldatasheet", "alldatasheetcn", "datasheetspdf", "datasheet4u", "datasheetarchive", "datasheets360",
@@ -276,6 +279,14 @@ def estimate(model, max_uses=MAX_USES, fallback=False):
     if not p:
         return None
     return (tin * p[0] + EST_TOKENS[1] * p[1]) / 1e6 + SEARCH_USD * max_uses
+
+
+def typical(model, max_uses=MAX_USES):
+    """About what one part's search costs (TYPICAL), for the price a person sees first; None with no known price."""
+    searches = min(TYPICAL[2], max_uses)
+    tin = TYPICAL[0] * searches // TYPICAL[2]
+    p = _price(model, False, tin)
+    return (tin * p[0] + TYPICAL[1] * p[1]) / 1e6 + SEARCH_USD * searches if p else None
 
 
 def next_turn(model, turns, max_uses=MAX_USES, fallback=False):

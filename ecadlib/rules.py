@@ -1128,7 +1128,8 @@ HELP = {
                          "to archive.org, and the part's review says the copy's date (on by default)",
     "datasheet.web_search": "when no link, part source or datasheet folder gave a PDF, ask Claude's web search for the "
                             "maker's PDF (else a distributor's); the PDF must name the part; billed to your key (about "
-                            "$0.03 a part), counted in max_cost_usd; only when Claude through Anthropic is your model "
+                            "$0.03 a part), counted in max_cost_usd; only when Claude through Anthropic is your model, "
+                            "and for a line without a part number only when its Value holds one "
                             "(on by default; false = never search)",
     "datasheet.web_search_package": "also search for a package drawing the datasheet does not have, after a read that left "
                                     "a dimension blank; billed like the datasheet search (off by default)",

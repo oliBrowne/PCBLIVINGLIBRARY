@@ -303,9 +303,15 @@ with no datasheet cannot be built at all and nothing else finds a copy that live
 runs first (each link by every download way, your datasheet folder, the Internet Archive's copy), so only a part that
 would otherwise have no datasheet is searched for.
 
-**It is billed to your own API key: about $0.03 a part** (Haiku 5.5, measured 2026-10-22: $1.04 for 41 parts). It
-counts toward `max_cost_usd`, each search is a line in `cost.jsonl`, and the part's review says its datasheet was
-found by a search. To turn it off, set `web_search = false`; for one run, set `ECADLIB_NO_WEB_SEARCH=1`.
+A line without a part number is searched for only when its Value holds one, alone or among other words
+(`TMP117 0x48`, `LM317_TO-220`, `Molex 15-24-4441`). A search for `D3`, `LOGO` or `RES-10k` costs the same and finds nothing. A link in the
+Datasheet column is read for such a line as for any other.
+
+**It is billed to your own API key: about $0.03 a part** (Haiku 5.5, measured 2026-10-22: $1.04 for 41 parts). The price
+shown before **Read with AI** says how many parts are searched for first, and has these searches and the reads of what they
+find in it. A datasheet that is yet to be found is priced as a PDF of 30 pages. A search counts toward `max_cost_usd`, is a
+line in `cost.jsonl`, and the part's review says its datasheet was found by one. To turn it off, set `web_search = false`;
+for one run, set `ECADLIB_NO_WEB_SEARCH=1`.
 
 ```toml
 [datasheet]
