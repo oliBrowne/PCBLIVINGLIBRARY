@@ -7,7 +7,7 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
-## [0.4.2] - 2026-12-24
+## [0.4.2] - 2026-12-25
 
 ### In short
 
