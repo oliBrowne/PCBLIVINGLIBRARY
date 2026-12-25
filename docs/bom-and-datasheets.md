@@ -241,7 +241,7 @@ None of these solves a CAPTCHA, signs in, reads your browser's cookies or goes t
 
 On some company networks and VPNs the sites on the internet have such an address too: a company proxy, Cloudflare WARP, Clash or sing-box answers for them. ecadlib follows an ordinary link there as it does anywhere. It can tell because a name that is on the internet for certain has the same kind of address on that network: `www.iana.org` (only the name is looked up, nothing is sent there) or the `www` name of a maker ecadlib knows. Where the network does this for a few chosen names only, a small maker's site can still be refused. What was tried for the part then says so and what to do: put the link in the Datasheet column of your own BOM, or save the PDF as above.
 
-### Links that stay on your computer
+### Private datasheet links
 
 When ecadlib cannot download a datasheet, it gives a public link to the AI provider to fetch (Claude does; the others get only the PDF), and the Internet Archive is asked for a saved copy of a public link. These links are never given to either; ecadlib only downloads them itself:
 
@@ -251,6 +251,8 @@ When ecadlib cannot download a datasheet, it gives a public link to the AI provi
 * for the AI provider also a link whose server has no address here: nobody could fetch it, and the name may be one only your network knows.
 
 ecadlib tells these by the link's text. A private file behind a link that looks like any other (its only key is a random word in the path, say) cannot be told from a public one: save such a PDF in your `[datasheet] folder`.
+
+An AI assistant you connected yourself (`ecadlib mcp`) can still see such a link: when the download failed, the text that says why the part is held names it.
 
 If ecadlib cannot download such a link either, the next public link of the part is tried. With none left the part is held and says why: save the PDF as `MPN.pdf` in your `[datasheet] folder` and run again. The same goes for `ecadlib datasheet LINK`, which downloads such a link here instead of passing it on.
 
@@ -279,7 +281,7 @@ A BOM's datasheet link often dies: the maker renumbered its documents, moved its
 
 * The PDF must still pass every check a link's PDF does: it is a complete PDF, it names the part, and it does not open as a change notice.
 * The copy can be an older revision than the maker's current one. The part's review says so, with the link and the day the copy was saved, so you can compare the package drawing with the current datasheet.
-* Only a public link is sent to archive.org ([which ones are not](#links-that-stay-on-your-computer)). Nor is a link that failed because this machine's network refused it (a proxy), or one whose PDF simply does not name the part.
+* Only a public link is sent to archive.org ([which ones are not](#private-datasheet-links)). Nor is a link that failed because this machine's network refused it (a proxy), or one whose PDF simply does not name the part.
 * When the newest capture is not the PDF (the Archive saved the site's bot-check or "moved" page, or a cut-off file), up to two older captures are tried, each a year further back. A capture that is another part's PDF ends it: an older copy of the same document would be too. An Archive that is down (a 5xx, a timeout) is asked once more, 5 s later.
 * The Archive is a free public service and blocks a network it takes for an abusive bot, so ecadlib is polite to it: every request (lookup or download) waits 4 s after the last one, a copy is downloaded with one plain request (never the browser ways above, never a retry), and a "too many requests" answer (HTTP 429) stops ecadlib asking the Archive for an hour. The parts after that fail as they did before this step existed, and say why.
 * At most three links are asked for per part; `http` and `https` of one link count once. The Archive's answers are kept in the HTTP cache for a week.

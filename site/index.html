@@ -122,7 +122,7 @@
     <div class="head reveal">
       <p class="eyebrow"><span class="num">02</span>Footprints</p>
       <h2>Drawn from the datasheet,<br>to IPC-7351B.</h2>
-      <p class="sub">ecadlib made each of these from the numbers beside it. If the maker recommends pads, ecadlib uses those. With an AI key, a separate check compares them with the maker's drawing.</p>
+      <p class="sub">ecadlib made each of these from the numbers beside it. If the maker recommends pads, ecadlib uses those. With an AI key, a separate check can compare them with the maker's drawing, except chip sizes such as 0603.</p>
     </div>
     <div class="fpwrap reveal">
       <div class="spec">
@@ -150,8 +150,8 @@
       <p class="sub">When ecadlib is not sure, the part waits for you. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/benchmark.md">See every miss</a>.</p>
     </div>
     <div class="grid2" id="benchmark">
-      <article class="card stat reveal"><p class="mono n">live run · 21 Dec 2026</p><h3>81 of 110 <span>parts right</span></h3><p>With Claude Sonnet 5.6. The rest: 21 not built, 4 built wrong and held, 4 that could not be checked.</p></article>
-      <article class="card stat reveal"><p class="mono n">replay · 24 Dec 2026</p><h3>822 of 998 <span>parts ready</span></h3><p>Ready means it passed ecadlib's checks, not that a person looked. From saved AI answers, nearly all by Claude Opus.</p></article>
+      <article class="card stat reveal"><p class="mono n">live run · 21 Dec 2026</p><h3>81 of 110 <span>parts right</span></h3><p>With Claude Sonnet 5.6; 23 of them needed no AI. The rest: 21 not built, 4 built wrong and held, 4 that could not be checked.</p></article>
+      <article class="card stat reveal"><p class="mono n">replay · 24 Dec 2026</p><h3>822 of 998 <span>parts ready</span></h3><p>Ready means it passed ecadlib's checks, not that a person looked. From saved datasheets and AI answers, nearly all by Claude Opus, not the default Sonnet.</p></article>
     </div>
     <p class="sub reveal">We tuned ecadlib on both lists, so expect less on yours. On 1,434 other BOMs, without AI or part search, 33% of the parts were ready.</p>
   </section>
@@ -203,7 +203,7 @@
       <h2>Fits your library.<br>Keeps it current.</h2>
     </div>
     <div class="grid2">
-      <article class="card reveal"><h3>In your style</h3><p>ecadlib can learn how your library names and describes parts. New parts follow. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/house-style.md">How it learns</a>.</p></article>
+      <article class="card reveal"><h3>In your style</h3><p>ecadlib can learn how your library writes values and describes passives. New parts follow. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/house-style.md">How it learns</a>.</p></article>
       <article class="card reveal"><h3>In your format</h3><p>Altium 365, <code>.SchLib</code>, <code>.PcbLib</code> and <code>.DbLib</code> for Altium. <code>.kicad_sym</code> and <code>.pretty</code> for KiCad.</p></article>
       <article class="card reveal"><h3>Up to date</h3><p><code>ecadlib upkeep</code> reports KiCad footprints that changed and, with supplier keys, parts going end of life.</p></article>
       <article class="card reveal"><h3>Without a plugin</h3><p><code>ecadlib ui</code> opens a page in your browser. <code>--json</code> is for scripts, <code>ecadlib mcp</code> for AI assistants.</p></article>
@@ -219,12 +219,12 @@
       <div class="bill" role="group" aria-label="What it costs">
         <p class="billhead mono"><span>What it costs</span><span>paid to your AI provider, not to us</span></p>
         <dl>
-          <div><dt>Your own parts, chip resistors, capacitors</dt><dd>$0</dd></div>
+          <div><dt>Your own parts, chip resistors, chip capacitors</dt><dd>$0</dd></div>
           <div><dt>A KiCad or standard footprint, checked</dt><dd>≈ $0.04</dd></div>
           <div><dt>A part read from its datasheet</dt><dd>≈ $0.27</dd></div>
           <div class="big"><dt>A 50-line BOM <small>10 read, 20 checked</small></dt><dd>≈ $3.60</dd></div>
         </dl>
-        <p class="billfoot">Estimates with Claude Sonnet 5.6. Web searches for missing datasheets add about $0.02 to $0.04 each. <code>max_cost_usd</code> caps it all. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/costs.md">Other models</a>.</p>
+        <p class="billfoot">Estimates with Claude Sonnet 5.6. Web searches for missing datasheets add about $0.02 to $0.04 each. Reads and searches stop at the maximum you set or agree to. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/costs.md">Other models</a>.</p>
       </div>
     </div>
     <div class="reveal">

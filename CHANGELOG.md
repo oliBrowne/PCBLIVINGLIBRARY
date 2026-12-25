@@ -123,10 +123,11 @@ Update with `pip install -U ecadlib`, or on Windows with the installer from the 
   they stayed within the amount you had agreed to, and the command line stopped at $10 a run. `datasheet/cost.jsonl` in the library's
   folder lists every search with its cost. 0.4.0 did all this only with `web_search = true`. Now ecadlib searches only when Claude is the
   model you picked, and a price of $0 means that nothing is spent.
-- **Private datasheet links stay on your computer.** With Claude as the model, 0.4.1 gave Claude the link of a datasheet that it could not
-  download, also one into your own network, to a file in SharePoint, Google Drive or the like, or with a key in it. Now ecadlib keeps such
-  links here ([which ones](docs/bom-and-datasheets.md#links-that-stay-on-your-computer)). If it finds no other datasheet, the part waits and
-  says to save the PDF in your datasheet folder.
+- **ecadlib no longer asks Claude to fetch private datasheet links.** With Claude as the model, 0.4.1 gave Claude the link of a datasheet
+  that it could not download, also one into your own network, to a file in SharePoint, Google Drive or the like, or with a key in it. Now
+  only a link that looks public goes there ([which ones do not](docs/bom-and-datasheets.md#private-datasheet-links)). If ecadlib finds no
+  other datasheet, the part waits and says to save the PDF in your datasheet folder. An AI assistant you connected yourself
+  (`ecadlib mcp`) can still see such a link, in the text that says why the part waits.
 - **More parts can wait for you.** A package that only your list names waits until a part search or the part number
   confirms it: a free DigiKey or Mouser key does that. Lines that contradict their part number wait as well, and so do
   resistors written `R100` without a part number and chips whose KiCad symbol contradicts itself about the package.
@@ -261,9 +262,9 @@ the part below it, this one is right.
 - **A yes to $0 spends nothing.** An approved price of $0 was read as "no limit". And where there is no price to show, because no
   open part has a datasheet to read, nothing is bought: an assistant's `datasheet_batch` started searches there without your yes.
   `max_cost_usd = 0` in `ecadlib.toml` still means "no cap".
-- **Private datasheet links stay on your computer.** A link ecadlib could not download was given to Claude to fetch, also one into
+- **Claude is no longer asked to fetch private datasheet links.** A link ecadlib could not download was given to Claude to fetch, also one into
   your own network, or one that holds a key or a signature. Now only a public link is; a part that has none is held and says to save
-  the PDF in your datasheet folder ([which links stay](docs/bom-and-datasheets.md#links-that-stay-on-your-computer)).
+  the PDF in your datasheet folder ([which links are private](docs/bom-and-datasheets.md#private-datasheet-links)).
   The Internet Archive is asked by the same rule, so it no longer gets links to files in SharePoint, Google Drive and the like.
   And the house style with AI (`--ai`) leaves out the links and file paths it recognises in your library: a network path (`\\server\sheets\x.pdf`) or a
   link without its `https://` in one of its fields was shown with the example parts.
@@ -475,8 +476,8 @@ the part below it, this one is right.
   package's name that ecadlib does not know ("SMA, flat leads", "SOIC-8 EIAJ").
 - **The website's opening animation is 30 % shorter**: 6 screens of scrolling on a laptop, not 8.5. The first and last
   screen and the moves between the beats lost the most, the six steps about a fifth.
-- **The website says it in fewer words, and describes this version.** The front page has about 960 words (it had 1,650), the guide to
-  the distributor keys 520 (1,030), the privacy page 1,470 (1,900), in larger letters. House style, file formats and upkeep are one
+- **The website says it in fewer words, and describes this version.** The front page has about 990 words (it had 1,650), the guide to
+  the distributor keys 520 (1,030), the privacy page 1,490 (1,900), in larger letters. House style, file formats and upkeep are one
   short section; the details are in `docs/`. A 50-line BOM costs about $3.60 with Claude Sonnet 5.6, the default, with the look that
   compares pads with the maker's drawing (it was $4.40, with Opus 5.5 and without that look). The walkthrough shows the new price
   and what the part's reads really cost, $0.23. A part drawn wholly by AI "usually" waits for a person; the page said "nearly always"
@@ -490,7 +491,7 @@ the part below it, this one is right.
   download goes to Claude, which tries to fetch it; up to 0.4.1 also a private one: into your own network, to a file in SharePoint,
   Google Drive or the like, or with a key or a signature in it. And the price shown before a paid step leaves out Claude's web searches
   for missing datasheets and the reads of what they find; the pages on cost say so too. New tests ask for words in both texts for every
-  request to an AI model, and hold the program to the links that the texts say stay on your computer.
+  request to an AI model, and hold the program to the links that the texts call private.
 - **The advice on a held part works, and is the same everywhere.** The page, the release check, `ecadlib review`, your
   assistant and the Altium and KiCad windows now give one cause and one next step for a hold, in the same words. A
   column of values read as part numbers, an order number, a cell that holds the whole line and a package KiCad has under
