@@ -617,7 +617,7 @@ CODES = {
     "bom.part_number_cell": ("The part number cell of this BOM line holds {typed}, which is not read as a maker's part number.",
                              "Put the part's number in that cell, or empty it for a plain resistor or capacitor, then run "
                              "again. If it is the part's number, check the part and release it yourself.",
-                             [r"^fields: [^:]+: the part number cell says (?P<typed>.+?), (?:which is n|but the footprint)"]),
+                             [r"^fields: [^:]+: the part number cell says (?P<typed>.+?), (?:which is n|but the (?:footprint|Value))"]),
     "bom.number_in_value": ("The part number is empty, and the Value of this BOM line says {typed}.",
                             "If that is the part's number, put it in the part number column, then run again.",
                             [r"^fields: [^:]+ is empty: the Value says (?P<typed>.+?): if that"]),

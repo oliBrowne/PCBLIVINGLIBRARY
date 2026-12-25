@@ -5,7 +5,7 @@ A Value is read so only when every word of it is understood and it can be taken 
 Plain functions, no pytest needed: python3 -m tests.run_all test_values_as_written_1224"""
 import json
 
-from ecadlib import kicad_index as K, librarian as L, mpn_decode as MD, rules as RU, stdparts as SP
+from ecadlib import kicad_index as K, librarian as L, messages as M, mpn_decode as MD, rules as RU, stdparts as SP
 from tests.fixtures_lite import lite
 
 HEAD = "Designator,Qty,Value,Footprint,MPN,Description"
@@ -274,6 +274,19 @@ def test_the_rest_of_the_line_is_compared_with_it(tmp_path):
         plan = _plan(tmp_path / f"m{n}", f'{kind}1,1,"{value}",{LAND[kind].format("0603", "1608")},{mpn},')
         item = next(iter(plan.values()))
         assert item["status"] == "held" and word in _why(item), (value, mpn, _why(item))
+
+
+@lite
+def test_a_name_in_the_part_number_column_is_compared_with_the_value(tmp_path):
+    """'R_0603_10k' typed as the part number is no number, but it says which resistor is meant: beside the Value 22k the line names two."""
+    for n, (value, typed, status) in enumerate((("22k", "R_0603_10k", "held"), ("4k7", "R_0603_47k", "held"), ("1uF", "C_0402_100nF", "held"), ("100nF", "C_0402_100pF", "held"),
+                                                ("10k", "R_0603_10k", "ready"), ("4.7k", "R_0603_4k7", "ready"), ("0.1uF", "C_0402_100nF", "ready"), ("0.1uF", "C_0402_100n", "ready"),
+                                                ("22k", "R0603", "ready"), ("1uF", "C0402", "ready"), ("1uF", "C_0402", "ready"), ("22k", "R", "ready"))):
+        kind, size = typed[0], "0402" if typed[0] == "C" else "0603"
+        item = next(iter(_plan(tmp_path / str(n), f"{kind}1,1,{value},{LAND[kind].format(size, METRIC[size])},{typed},").values()))
+        assert item["status"] == status, (value, typed, item["status"], _why(item))
+        assert status == "ready" or f"the part number cell says '{typed}', but the Value is '{value}': the line names two values" in _why(item), (value, typed, _why(item))
+        assert status == "ready" or any(M.explain(h)["code"] == "bom.part_number_cell" for h in item["hold_reasons"]), item["hold_reasons"]
 
 
 def test_a_description_gives_a_list_without_values_the_value_alone():

@@ -162,3 +162,42 @@ def test_on_both_ways_to_a_footprint(tmp_path):
             assert item["status"] == "ready" and SP.chip_size(str(item["source"]["footprint"]).split(":")[-1], strict=True) == size, (sources, row, item["source"], _why(item))
         for row, item in zip(bad, _run(tmp_path / "bad", sources, *bad)):
             assert item["status"] == "held" and _why(item), (sources, row, item["source"])
+
+
+@lite
+def test_two_lines_of_one_number_get_one_question(tmp_path):
+    """Two lines of one part number that name two footprints were asked which one it is already; what the second cell says against the chip is that same question.
+    A second cell that names no footprint is asked about by itself, for the first question does not see it."""
+    head = "Designator,Qty,Value,Footprint,MPN,Manufacturer,Description"
+    for n, (first, second, words) in enumerate((("0603", "0805", "on two footprints"), ("R_0603_1608Metric", "R_1206_3216Metric", "on two footprints"),
+                                                ("SMD", "RES0805W", "on two footprints"),
+                                                ("", "0805", "but the BOM footprint says"), ("", "RES0805W", "but the BOM footprint says"))):
+        rows = [f"{ref},1,10k,{cell},RC0603FR-0710KL,Yageo," for ref, cell in (("R1", first), ("R2", second))]
+        plan = _plan(tmp_path / str(n), *rows, head=head)
+        item = next(iter(plan.values()))
+        asked = [r for r in item["hold_reasons"] if "footprint" in r]
+        assert len(plan) == 1 and item["status"] == "held" and len(asked) == 1 and words in asked[0], (first, second, item["hold_reasons"])
+
+
+@lite
+def test_the_size_in_a_second_column(tmp_path):
+    """A 'Package' or 'Case' column beside 'Footprint' is read as the footprint cell is: '0603R' there is a size and is compared with the land, and
+    KiCad's own 'C_0402_1005Metric' is that land's name and no case letter C. (18 lines of one real list waited for the second.)"""
+    head = "Designator,Qty,Value,Footprint,Description,{}"
+    good = ("R1,1,10k,0402,,R_0402_1005Metric", "C1,1,100nF,C_0402_1005Metric,,C_0402_1005Metric", "C1,1,100nF,0603,,C0603K", "R1,1,10k,0603,,0603R", "R1,1,10k,0603,,RES0603R", "R1,1,10k,,,0603R",
+            "R1,1,10k,0603,,603")
+    other = ("R1,1,10k,0402,,0603R", "R1,1,10k,0402,,RES0603R", "C1,1,100nF,0402,,C0603K", "C1,1,100nF,C_0402_1005Metric,,C_0603_1608Metric", "R1,1,10k,0402,,603")
+    no_chip = ("C1,1,100nF,0402,,C", "C1,1,100nF,0402,,R_0402_1005Metric", "R1,1,10k,0402,,0402 X4", "R1,1,10k,0402,,MELF")
+    n = 0
+    for sources in (("standard",), ("kicad", "standard")):
+        for title in ("Package", "Case"):
+            for rows, status, words in ((good, "ready", ""), (other, "held", "check which size the part is"), (no_chip, "held", "")):
+                for row in rows:
+                    lands = {f"{LIB[k]}:{k}_{size}_{mm}Metric": SP.build(f"{k}_{size}_{mm}Metric")[0] for k in LIB for size, mm in METRIC.items()}
+                    with mock.patch.object(TL, "FOOTS", {**TL.FOOTS, **lands}):
+                        http = TL.FakeHTTP(syms={"Device:C": TL.ksym("C", ["1", "2"], "C", desc="Unpolarized capacitor")}) if "kicad" in sources else None
+                    n += 1
+                    item = next(iter(_plan(tmp_path / str(n), row, http=http, sources=sources, head=head.format(title)).values()))
+                    assert item["status"] == status and words in _why(item), (sources, title, row, item["source"], item["hold_reasons"])
+    item = next(iter(_plan(tmp_path / "lcsc", "C1,1,100nF,C_0402_1005Metric,,C0603", sources=("standard",), head=head.format("Supplier Device Package")).values()))
+    assert item["status"] == "held" and "check which size the part is" in _why(item), item["hold_reasons"]      # (a size, no order number of LCSC's: none begins with 0)

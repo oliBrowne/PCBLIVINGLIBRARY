@@ -52,6 +52,16 @@ def _size(cell, kind):
     return None if not size or size.startswith("conflict") or SP.unread_words(cell, kind, footprint=True) else size
 
 
+def test_the_body_in_millimetres_behind_a_size_may_be_rounded_another_way():
+    """'2512 (6432 Metric)' names one size: 2512 is 6.35 x 3.2 mm, which KiCad calls 6332 and most makers 6432. Alone such a code says too little ('3215 Metric' is a crystal),
+    and a tenth is a lot on a small chip: ROHM's LED '0402 (1006 Metric)' is 0.6 mm wide, an 0402 chip 0.5 mm."""
+    for text, size in (("750R 1W 1% 2512 (6432 Metric)  SMD", "2512"), ("0805 (2013 Metric)", "0805"), ("CAP 0805 (2125 Metric)", None), ("2220 (5650 Metric)", "2220"), ("2010 [5026 metric]", "2010"),
+                       ("2512 (6332 Metric)", "2512"), ("0805 (6432 Metric)", None), ("3215 Metric", None), ("6432 Metric", None), ("0603 (3216 Metric)", None),
+                       ("0402 (1006 Metric)", None), ("0603 (1609 Metric)", None)):
+        got = SP.chip_size(text)
+        assert got == size or size is None and str(got).startswith("conflict"), (text, got)
+
+
 def test_the_size_in_other_spellings():
     for kind, texts in READ.items():
         for text, size in texts.items():

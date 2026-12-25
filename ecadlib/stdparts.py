@@ -995,7 +995,7 @@ def generic_passive_hold(cat, value="", description="", other=(), cells=()):
         if word:
             return f"the BOM line says {word!r} ({t.strip()[:60]!r}): not a plain two-pad chip {what}; {tail}"
     for role, header, cell in cells:
-        why = cell_hold(kind, role, header, cell, lands)
+        why = cell_hold(kind, role, header, cell, lands, value)
         if why:
             return f"{why}; {tail}"
     return None
@@ -1107,7 +1107,7 @@ def note_part(text, use=False):
     return None
 
 
-def cell_hold(kind, role, header, cell, lands=()):
+def cell_hold(kind, role, header, cell, lands=(), value=""):
     """Why one cell of a no-part-number resistor's or capacitor's line, beside its Value and Description, holds the
     line, or None (review 2026-11-23 round 3, A2 / A3 / B3). role says what the column is (bom_triage.line_cells):
       footprint: the words that say polarized or more than two terminals (the land itself is read by footprint_for);
@@ -1116,7 +1116,7 @@ def cell_hold(kind, role, header, cell, lands=()):
                  out of it (EAGLE's 'C-EUC0603' is symbol C-EU on package C0603). 'Device:CP', 'Res Adj1', 'Cap Var',
                  'Device:Thermistor_NTC' are other parts;
       number:    what was typed as the part number and is none (bom_triage.drop_non_part_number): the plain name of
-                 the kind ('RES', 'Capacitor'), 'any ...' or the line's own size, and nothing more;
+                 the kind ('RES', 'Capacitor'), 'any ...' or the line's own size and value, and nothing more;
       maker:     the Manufacturer cell: a word or a series that says polarized ('AVX TAJ series');
       admin:     a column on how the part is bought or used (Function, Notes, Supplier): only the words of a
                  capacitor's + side and of another technology, not counts of elements ('RC filter', '4 pin header'),
@@ -1124,6 +1124,7 @@ def cell_hold(kind, role, header, cell, lands=()):
       said:      any other column: its header is read with every cell that is not a clear no ('Polarized: Yes.',
                  'Total Pins: 8', 'Case: A'); a column on what the part is (Type, Case, Mounting, Comment) is read
                  whole like the Description, another one for the words that say polarized or more than two terminals."""
+    from .bom_triage import package_header
     from .mpn_decode import _CIRCUIT_HEADER, decode
     what = "resistor" if kind == "R" else "capacitor"
     c = str(cell or "").strip()
@@ -1144,6 +1145,9 @@ def cell_hold(kind, role, header, cell, lands=()):
         size, sizes = chip_size(c, strict=True, kind=kind), {chip_size(x, strict=True, kind=kind) for x in lands} & set(IMPERIAL)
         if size in IMPERIAL and sizes and size not in sizes:
             return f"the part number cell says {c[:60]!r}, but the footprint is {'/'.join(sorted(sizes))}: the line names two sizes"
+        said, mine = _line_value(stated_value(c, kind), kind), _line_value(value, kind)                  # 'R_0603_10k' beside 22k
+        if said is not None and mine is not None and abs(said - mine) > 0.011 * max(said, mine):
+            return f"the part number cell says {c[:60]!r}, but the Value is {str(value).strip()[:40]!r}: the line names two values"
         rest = re.sub(r"(?i)^\W*(?:any|generic|various|standard|std)(?![a-z])", " ", c)    # 'ANY (within parameters)'
         if rest != c and not unread_words(rest, kind) or not cell_hold(kind, "symbol", header, c, lands):
             return None
@@ -1210,6 +1214,8 @@ def cell_hold(kind, role, header, cell, lands=()):
             re.search(r"(?<![a-z])name(?![a-z])", hw) and hw not in ("name", "part name", "component name")):   # 'Type: MELF', 'Case: A', 'Mounting: THT', 'Comment: array'
         glue = " ".join(w for w in hw.split() if w in _CASE_WORD)       # 'Case: C' is a case letter, not 'C'
         left = unread_words(f"{glue} {c}" if glue and re.search(r"(?<![A-Za-z0-9])[A-Za-z](?![A-Za-z0-9])", c) else c, kind)
+        if left and package_header(header) and chip_size(c, strict=True, kind=kind) in IMPERIAL:      # 'C_0402_1005Metric', 'C0603K': a name of the
+            left = unread_words(c, kind, footprint=True)                                              # land, read as the footprint cell is
         if left:
             return (f"{where} says {left[0]!r}, which is not read as part of a plain two-pad chip {what} (value, "
                     "tolerance, rating, dielectric, size)")
@@ -1862,16 +1868,18 @@ _CELL_SIZES = [re.compile(p, re.I) for p in (
 )]
 
 
-def _body_size(code):
+def _body_size(code, share=1):
     """The imperial size whose body a four-digit code gives in tenths of a millimetre ('1608'), or None: for a code that is an
     inch code as well (0402, 0603: which is meant is not known) and for a body that is no chip's. Makers round their bodies
-    differently (2.0 x 1.25 mm is 2012 and 2013, Yageo's 1206 is 3.1 x 1.6 mm): a tenth either way is the same chip."""
+    differently (2.0 x 1.25 mm is 2012 and 2013, Yageo's 1206 is 3.1 x 1.6 mm): a tenth either way is the same chip. share:
+    how much of the chip's length or width that tenth may be."""
     if code in IMPERIAL:
         return None
     if code in METRIC:
         return METRIC[code]
     a, b = int(code[:2]), int(code[2:])
-    hit = {i for m, i in METRIC.items() if len(m) == 4 and m not in IMPERIAL and abs(int(m[:2]) - a) <= 1 and abs(int(m[2:]) - b) <= 1}
+    near = lambda chip, mine: abs(chip - mine) <= min(1, share * chip)
+    hit = {i for m, i in METRIC.items() if len(m) == 4 and m not in IMPERIAL and near(int(m[:2]), a) and near(int(m[2:]), b)}
     return hit.pop() if len(hit) == 1 else None
 
 
@@ -2085,7 +2093,8 @@ def chip_size(text, strict=False, kind=None):
             found.add(f"conflict:{code} metric, body {dims}")       # reading of the code (R-FX14-5): held
             near.add(at)
             continue
-        found.add(METRIC[code] if code in METRIC else f"conflict:{code} metric?")
+        size = METRIC.get(code) or _body_size(code, 0.1)             # '2512 (6432 Metric)': the same body rounded another way,
+        found.add(size if code in METRIC or size and re.search(rf"(?<!\d){size}(?!\d)", t) else f"conflict:{code} metric?")   # with its inch code beside it
         near.add(at)
     free = [m.span() for m in re.finditer(r"(?<![A-Za-z])(metric|mm)(?![A-Za-z])", t, re.I)     # a marker no code
             if m.span() not in marks and not re.search(r"(?:\d|_)\s*$", t[:m.start()])]   # takes, not a dimension

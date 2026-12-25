@@ -1500,7 +1500,8 @@ def chip_size_clash(st, item, ln, row=None):
         text = str(text or "").strip()
         if not text or label == "value" and re.fullmatch(r"\d+", text):
             continue
-        said = SP.chip_size(text) or (SP._chip_dims(text) if label.startswith("column") else None)      # (Size: 3.2x1.6mm)
+        said = SP.chip_size(text) or ((SP._chip_dims(text) or SP.chip_size(text, strict=True, kind=st.get("kind")))      # (Size: 3.2x1.6mm,
+                                      if label.startswith("column") else None)                                          # Package: 0603R)
         if said and str(said).startswith("conflict"):
             named = set(re.findall(r"(?<![\d.])(0201|0402|0603|0805|1008|1206|1210|1812|2010|2512)(?![\d.])", text))
             said = None if have in named or not named else "/".join(sorted(named))
@@ -3896,13 +3897,16 @@ def _other_clashes(st, item, ln, now):
     0805' on the second of two 0603 lines, or its Package column, was never read). now: what the first line says
     already."""
     from .altium_export import lands_differ
-    out, land = [], "" if str(ln.get("footprint") or "").strip() else _named_land(st.get("footprint"))     # (two lines that both name one: altium_export)
+    first = str(ln.get("footprint") or "").strip()
+    out, land = [], "" if first else _named_land(st.get("footprint"))
     for x, row in ln.get("other_lines") or ():
         try:
             it, cell = _as_line(item, x), str(x.get("footprint") or "").strip()
             said = [chip_size_clash(st, it, x, row), *_clashes(st, it, x, row, passive_kind(it, x, str(row.get("src_description") or "")))]
             if lands_differ(land, cell) and not any(str(c or "").startswith("footprint:") for c in said):
                 said.append(f"footprint: the land built is {land} but the BOM footprint says {cell[:60]!r}: check which package the part has")
+            if lands_differ(first, cell):                                        # (altium_export asks which of the two footprints it is)
+                said = [c for c in said if " but the BOM footprint says " not in str(c or "")]
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             said = [f"check: the line check could not read this line ({type(e).__name__}): check the part by hand"]
         out += [_of_line(x, c) for c in said if c and c not in now]
