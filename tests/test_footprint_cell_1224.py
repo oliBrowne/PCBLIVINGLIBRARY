@@ -5,7 +5,7 @@ With a part number only what CONTRADICTS the chip holds it; without one every wo
 Plain functions, no pytest needed: python3 -m tests.run_all test_footprint_cell_1224"""
 from unittest import mock
 
-from ecadlib import librarian as L, stdparts as SP
+from ecadlib import librarian as L, release_check as RC, stdparts as SP
 from tests import test_librarian as TL
 from tests.fixtures_lite import lite
 from tests.test_size_names_1224 import _plan, _why
@@ -154,9 +154,9 @@ def _run(folder, sources, *rows):
 def test_on_both_ways_to_a_footprint(tmp_path):
     """KiCad's library comes first in ordinary use and the standard table when it has nothing: both ask, and a cell that agrees goes out on both."""
     good = (("C1,1,100nF,ccer_201_smd_small,GRM033R61A104KE15D,Murata,", "0201"), ("R1,1,10k,SMD,RC0603FR-0710KL,Yageo,", "0603"), ("R1,1,10k 0603,RES_1608-0603,,,", "0603"),
-            ("R1,1,10k 0805,,,,", "0805"))
+            ("R1,1,10k 0805,,,,", "0805"), ("R1,1,10k,0603C,RC0603FR-0710KL,Yageo,", "0603"))
     bad = ("C1,1,100nF,RF-C0402,GRM033R61A104KE15D,Murata,", "R1,1,1k,12Z-2010,RC0603FR-071KL,Yageo,", "R1,1,10k,MELF,RC0603FR-0710KL,Yageo,", "R1,1,10k 0805,MELF,,,", "R1,1,10k 0805,SM0603,,,",
-           "R1,1,10k,AXIAL-0.3,,,RES SMD 10K 0603", "R1,1,10k 0603,RN0603,,,", "R1,1,10k,0603X4,,,")
+           "R1,1,10k,AXIAL-0.3,,,RES SMD 10K 0603", "R1,1,10k 0603,RN0603,,,", "R1,1,10k,0603X4,,,", "R1,1,10k 0603,0603C,,,")
     for sources in (("standard",), ("kicad", "standard")):
         for (row, size), item in zip(good, _run(tmp_path / "good", sources, *(r for r, _ in good))):
             assert item["status"] == "ready" and SP.chip_size(str(item["source"]["footprint"]).split(":")[-1], strict=True) == size, (sources, row, item["source"], _why(item))
@@ -201,3 +201,30 @@ def test_the_size_in_a_second_column(tmp_path):
                     assert item["status"] == status and words in _why(item), (sources, title, row, item["source"], item["hold_reasons"])
     item = next(iter(_plan(tmp_path / "lcsc", "C1,1,100nF,C_0402_1005Metric,,C0603", sources=("standard",), head=head.format("Supplier Device Package")).values()))
     assert item["status"] == "held" and "check which size the part is" in _why(item), item["hold_reasons"]      # (a size, no order number of LCSC's: none begins with 0)
+
+
+# ------------------------------------------------------------------ a library that an older version made
+@lite
+def test_a_released_part_is_asked_the_same_on_every_run(tmp_path):
+    """Released while '805' was not read. A run that builds nothing asks which size the part is; one that builds it again found two sizes and so no footprint,
+    proposed 'footprint removed' and left the part ready: 'Redo all' took the question away, and so did the next version's second run (found 2026-12-25)."""
+    rows = ("C1,1,100nF,805,CL10B104KB8NNNC,", "R1,1,47k,RESC2013X65N,RC0402FR-0747KL,", "R2,1,10k,0603C,RC0603FR-0710KL,", "R3,1,22k,MELF,RC0603FR-0722KL,")
+    with mock.patch.object(SP, "other_size_name", lambda *a, **k: None), mock.patch.object(L, "line_clashes", lambda st, *a, **k: st.setdefault("verify", []) and []):
+        first = _plan(tmp_path, *rows)                                           # (as 0.4.2 read these cells: nothing in them)
+    assert len(first) == 4 and {i["status"] for i in first.values()} == {"ready"}, {n: _why(i) for n, i in first.items()}
+    asked = {n: _why(i) for n, i in _plan(tmp_path, *rows).items()}
+    assert set(asked) == set(first) and [w.rpartition("check ")[2] for n, w in sorted(asked.items())] == ["which size the part is", "", "which package the part has", "which size the part is"], asked
+
+    def same(want, **run):
+        now = _plan(tmp_path, *rows, **run)
+        got = {n: (i["status"], _why(i), (i.get("change") or {}).get("summary")) for n, i in now.items()}
+        assert got == {n: ("held" if w else "ready", w, None) for n, w in want.items()}, (run, got)
+        assert all(i["source"]["footprint"] == first[n]["source"]["footprint"] for n, i in now.items()), now
+    for run in ({"refresh": []}, {}, {"refresh": []}):
+        same(asked, **run)
+    with mock.patch.object(L, "__version__", "99"):                              # (another version builds a held part again by itself)
+        same(asked)
+        same(asked)
+    assert RC.main([str(tmp_path / "lib" / "plan.json"), *(x for n in first for x in ("--allow", n)), "--reason", "the number is right"]) == 0
+    for run in ({}, {"refresh": []}, {}):                                        # a yes lasts
+        same(dict.fromkeys(first, ""), **run)

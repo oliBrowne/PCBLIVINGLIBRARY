@@ -12,12 +12,12 @@ from tests.fixtures_lite import lite
 HEAD = "Designator,Qty,Value,Footprint,MPN,Description"
 
 
-def _plan(folder, *rows, head=HEAD, http=None, sources=("standard",)):
+def _plan(folder, *rows, head=HEAD, http=None, sources=("standard",), **run):
     """{part name: plan item} of a list built offline (or from a fake KiCad library)."""
     folder.mkdir(exist_ok=True)
     (folder / "bom.csv").write_text("\n".join((head, *rows)) + "\n", encoding="utf-8")
     more = {"http": http} if http else {"offline": True}
-    L.run(folder / "bom.csv", out=folder / "lib", sources=list(sources), cache=folder / "cache", log=lambda *a, **k: None, **more)
+    L.run(folder / "bom.csv", out=folder / "lib", sources=list(sources), cache=folder / "cache", log=lambda *a, **k: None, **more, **run)
     return {i["name"]: i for i in json.loads((folder / "lib" / "plan.json").read_text(encoding="utf-8"))}
 
 
@@ -89,12 +89,13 @@ def test_a_size_given_both_ways():
 
 
 def test_the_other_kind_of_part_is_no_size():
-    """'0603C' on a resistor, 'RESC1608N' on a capacitor: the line contradicts itself and says so."""
-    for kind, cells in {"R": ("0603C", "C0603K", "CAPC1608N", "CC1608-0603", "INDC1608N", "C_402"), "C": ("0603R", "RESC1608N", "CR1608-0603", "RES0603R", "R_402"),
-                        "L": ("0603R", "C0603K", "CAP0402R")}.items():
+    """'0603C' on a resistor, 'RESC1608N' on a capacitor are not read: a line that says no more waits, and beside a part number the number decides."""
+    for kind, mpn, cells in (("R", "RC0603FR-0710KL", ("0603C", "C0603K", "CAPC1608N", "CC1608-0603", "INDC1608N", "C_603")),
+                             ("C", "CL10B104KB8NNNC", ("0603R", "RESC1608N", "CR1608-0603", "RES0603R", "R_603")),
+                             ("L", "", ("0603R", "C0603K", "CAP0402R"))):
         for cell in cells:
-            name, why = SP.footprint_for([cell], kind)
-            assert name is None and "carries the prefix of another kind of part" in why, (cell, kind, name, why)
+            assert SP.chip_size(cell, strict=True, kind=kind) is None and SP.footprint_for([cell], kind)[0] is None, (cell, kind)
+            assert not mpn or SP.footprint_for([cell], kind, mpn=mpn)[0] == f"{kind}_0603_1608Metric", (cell, kind, SP.footprint_for([cell], kind, mpn=mpn))
     for kind in ("D", "LED", "F", None):                      # '201' on a diode is DO-201, '805' on nothing known is a number
         for cell in ("201", "402", "603", "805"):
             assert SP.chip_size(cell, strict=True, kind=kind) is None and SP.footprint_for([cell], kind)[0] is None, (cell, kind)

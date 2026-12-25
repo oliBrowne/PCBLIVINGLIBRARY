@@ -481,8 +481,8 @@ def unread_words(text, kind=None, footprint=False, strict=False):
     ('IPC-7351'), a web address and a part number of the line's own kind (embedded_parts). A short word, a code and a
     lone letter must still be understood."""
     from .kicad_index import short_units
-    if footprint and (named := other_size_name(text, kind)):     # 'RESC1608N' says all there is to say; '0603C' on a
-        return [_strip_lib(text).strip()] if named[0] and named[0] not in _PREFIX_OK.get(kind, named[0]) else []    # resistor
+    if footprint and other_size_name(text, kind):          # 'RESC1608N' on a resistor says all there is to say
+        return []
     t = _strip_lib(text) if footprint else str(text or "")
     free = kind in ("R", "C", "CP") and not strict        # (inductors, LEDs, diodes, fuses: every word, as before)
     if free and not footprint:                            # '10 ohn', '47 komh': the unit as split_value reads it
@@ -1884,9 +1884,9 @@ def _body_size(code, share=1):
 
 
 def other_size_name(text, kind=None):
-    """(R, C, L or None: the kind of part it names, imperial size) of a footprint cell that is, as a whole, one of the other
-    ways to write a plain chip's size (_CELL_SIZES), or None. Two codes in one name must agree. kind: what the line's part
-    is, asked for the lost zero alone: a diode's '201' is DO-201."""
+    """The imperial size of a footprint cell that is, as a whole, one of the other ways to write a plain chip's size
+    (_CELL_SIZES), or None. Two codes in one name must agree. kind: what the line's part is. A cell that names another kind
+    ('0603C' on a resistor) is not read, and 603 alone only on a resistor, capacitor or coil: a diode's '201' is DO-201."""
     t = re.sub(r"(?i)\.(?:lht|fp|kicad_mod)$", "", _strip_lib(text).strip())         # ('RESC1608N.lht': the land's file)
     for rx in _CELL_SIZES:
         m = rx.fullmatch(t)
@@ -1894,12 +1894,14 @@ def other_size_name(text, kind=None):
             continue
         g = m.groupdict()
         named = {"R": "R", "C": "C", "L": "L", "I": "L"}.get((g.get("kind") or "?")[0].upper())
+        if named and named not in _PREFIX_OK.get(kind, named):
+            return None
         if g.get("zero"):
-            return (named, "0" + g["zero"]) if kind in ("R", "C", "L") else None
+            return "0" + g["zero"] if kind in ("R", "C", "L") else None
         size, body = g.get("inch"), g.get("body")
         if size and body:                                                       # ('RESC0201(0603)_N': an 0201, whose body is 0603 in millimetres)
-            return (named, size) if size in (METRIC.get(body), _body_size(body)) else None
-        return (named, size or _body_size(body)) if size or _body_size(body) else None
+            return size if size in (METRIC.get(body), _body_size(body)) else None
+        return size or _body_size(body)
     return None
 
 
@@ -2026,7 +2028,7 @@ def chip_size(text, strict=False, kind=None):
     field may also write the size in one of the other ways (other_size_name; kind: what the line's part is)."""
     t = str(text or "")
     if strict and (named := other_size_name(t[:CHIP_TEXT_MAX], kind)):
-        return named[1]
+        return named
     if not strict:
         from .kicad_index import unglue
         t = unglue(t)                               # '100p0603', '10k1%0603'
@@ -3202,10 +3204,9 @@ def footprint_for(texts, kind=None, mpn="", weak=(), maker=""):
             if s:
                 sizes.setdefault(s, t)
         left = unread_beside_size(texts, kind)
-        clash = left and (size_prefix_clash(left[1], kind) or (other_size_name(left[1], kind) or (None,))[0])
-        if clash:                                         # round 3 (A1): 'CP1206' on a capacitor, 'LED0603' on a resistor
+        if left and size_prefix_clash(left[1], kind):     # round 3 (A1): 'CP1206' on a capacitor, 'LED0603' on a resistor
             return None, (f"{left[0][:60]!r}: the size code {left[1]!r} carries the prefix of another kind of part "
-                          f"({'a polarized capacitor' if clash == 'CP' else clash}"
+                          f"({'a polarized capacitor' if size_prefix_clash(left[1], kind) == 'CP' else size_prefix_clash(left[1], kind)}"
                           f") than this {kind}: the line contradicts itself, so no chip land is built; fix the "
                           "footprint or the designator")
         if left:

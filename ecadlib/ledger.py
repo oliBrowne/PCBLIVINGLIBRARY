@@ -497,7 +497,8 @@ f"{self.path}:{n}: a broken ledger line ({ex}); nothing was changed",
     def edited(self, entry):
         """Why a release line's fields cannot be the ones released, or None: its MPN, manufacturer, value or other fields
         differ from the fingerprint it names (content-addressed, so the line was edited after it was written). Only a
-        fingerprint of this ecadlib's schema is compared (an older one is read again from the line itself)."""
+        fingerprint of this ecadlib's schema is compared (an older one is read again from the line itself), and of a
+        value only its text: the number beside it is what that version read in it, and the next one may read more."""
         if not entry or entry.get("item") is None or not entry.get("fingerprint"):
             return None
         from . import fingerprint as FP
@@ -511,8 +512,10 @@ f"{self.path}:{n}: a broken ledger line ({ex}); nothing was changed",
             why = None
             if isinstance(fp, dict) and fp.get("schema") == FP.SCHEMA:
                 par = FP.item_params(entry["item"])
-                for k, mine in (("identity", FP.identity(par)), ("fields", FP.other_fields(par))):
-                    if json.loads(json.dumps(mine, default=str)) != fp.get(k):
+                text = lambda ident: {k: (ident or {}).get(k) for k in ("mpn", "manufacturer", "value")}
+                for k, mine, stored in (("identity", text(FP.identity(par)), text(fp.get("identity"))),
+                                        ("fields", FP.other_fields(par), fp.get("fields"))):
+                    if json.loads(json.dumps(mine, default=str)) != stored:
                         why = (f"{LEDGER}: the r{entry.get('revision')} line of {entry.get('part')} was edited by hand "
                                f"(its {'MPN / manufacturer / value' if k == 'identity' else 'fields'} differ from the "
                                f"fingerprint it was released with)")

@@ -225,6 +225,8 @@ def _identity(o, n, out):
         elif a != b:
             _chg(out, "cosmetic", "identity", k, a, b, f"{label} written {_f(a)} -> {_f(b)} (same part)")
     va, vb = io.get("value") or "", inn.get("value") or ""
+    if va == vb:                              # one text is one value: another number beside it is another version's reading of it
+        return
     na, nb = io.get("value_num"), inn.get("value_num")
     (ua, ta), (ub, tb) = _unit_and_tokens(va, io.get("value_unit")), _unit_and_tokens(vb, inn.get("value_unit"))
     mpn = (io.get("mpn") or "").strip().upper()

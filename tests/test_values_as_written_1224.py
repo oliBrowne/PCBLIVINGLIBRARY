@@ -4,8 +4,9 @@ number a program wrote ('1e-06F'), or a whole description in the Value column ('
 A Value is read so only when every word of it is understood and it can be taken apart in ONE way; anything else waits as before.
 Plain functions, no pytest needed: python3 -m tests.run_all test_values_as_written_1224"""
 import json
+from unittest import mock
 
-from ecadlib import kicad_index as K, librarian as L, messages as M, mpn_decode as MD, rules as RU, stdparts as SP
+from ecadlib import fingerprint as FP, kicad_index as K, librarian as L, messages as M, mpn_decode as MD, rules as RU, stdparts as SP
 from tests.fixtures_lite import lite
 
 HEAD = "Designator,Qty,Value,Footprint,MPN,Description"
@@ -318,6 +319,43 @@ def test_a_resistor_s_value_on_a_capacitor_does_not_stop_the_run(tmp_path):
     plan = _plan(tmp_path, 'C1,1,"10k, 22",C_0603_1608Metric,,', "C2,1,100R or 22,C_0402_1005Metric,,", "R1,1,10k,R_0603_1608Metric,,")
     assert plan["RES-0603-10k"]["status"] == "ready", list(plan)
     assert all("names more than one value" in _why(i) for n, i in plan.items() if n.startswith("CAP")), {n: _why(i) for n, i in plan.items()}
+
+
+# ------------------------------------------------------------------ a library that an older version made
+@lite
+def test_a_value_an_older_version_read_otherwise_does_not_stop_the_update(tmp_path):
+    """The library's record of a release keeps the number read in the Value then. '100p0603' was 100.0603 pF to 0.4.2: read as 100 pF, the line counted as
+    edited by hand and the run ended there, so nothing of that library could be built any more."""
+    rows = ("C1,1,100p0603,C_0603_1608Metric,,", "R1,1,10k1/4W,R_1206_3216Metric,,", "R2,1,22k,R_0603_1608Metric,,")
+    was, number, parts = {"100p0603": (100.0603e-12, "F", ""), "10k1/4W": (10100.0, "", "/4W")}, FP.value_number, FP.value_parts
+    for schema in (FP.SCHEMA, FP.SCHEMA - 1):                                    # (a version that did not say so, and one that did)
+        d = tmp_path / str(schema)
+        with mock.patch.object(FP, "SCHEMA", schema), mock.patch.object(FP, "value_number", lambda v: was[v][0] if v in was else number(v)), \
+                mock.patch.object(FP, "value_parts", lambda v: was[v][1:] if v in was else parts(v)):
+            first = _plan(d, *rows)
+        assert {i["status"] for i in first.values()} == {"ready"} and len(first) == 3, {n: _why(i) for n, i in first.items()}
+        for more in ({}, {"refresh": []}):
+            now = _plan(d, *rows, **more)
+            assert {n: (i["status"], i.get("change")) for n, i in now.items()} == {n: ("ready", None) for n in first}, \
+                {n: (i["status"], _why(i), i.get("change")) for n, i in now.items()}
+
+
+# what the record of a release keeps of a Value: number, unit, the rest
+KEPT = {10: {"100nF": (1e-07, "F", ""), "0.1uF 16V X7R": (1e-07, "F", "16V X7R"), "4,7uF": (4.7e-06, "F", ""), "4u7": (4.7e-06, "", ""), "10uF16V": (1e-05, "F", "16V"),
+             "100p0603": (1e-10, "", "603"), "4u716V": (4.7e-06, "", "16V"), "0603nF": (None, None, None), "1e-06F": (1e-06, "F", ""), "10muF": (1e-05, "F", ""), "0.1mF": (0.0001, "F", ""),
+             "1000": (1000.0, "", ""), "10k": (10000.0, "", ""), "10K 1%": (10000.0, "", "1%"), "10k1%0603": (10000.0, "", "1% 603"), "4k7": (4700.0, "", ""), "4k71%": (4700.0, "", "1%"),
+             "10k1/4W": (10000.0, "", "1 4W"), "0R": (0.0, "R", ""), "R47": (0.47, "R", ""), "R100": (0.1, "R", ""), "R0603": (None, None, None), "0603R": (None, None, None),
+             "0402K": (None, None, None), "10r": (10.0, "R", ""), "4r7": (4.7, "R", ""), "10.000": (10.0, "", ""), "4.7 kOhm": (4700.0, "R", ""), "1 Meg": (1000000.0, "", ""), "4E7": (None, None, None),
+             "10uH": (1e-05, "H", ""), "2.2uH 20%": (2.2e-06, "H", "20%"), "LM358": (None, None, None), "": (None, None, None)}}
+
+
+def test_a_value_read_otherwise_needs_another_schema_number():
+    """Two people can share a library, one on each version. 0.4.2 stops at a release of its own schema whose number is not the one it reads in the Value itself,
+    so a change of what is read raises fingerprint.SCHEMA. Then write the new readings here under the new number."""
+    assert FP.SCHEMA in KEPT, f"fingerprint.SCHEMA is {FP.SCHEMA}: write what it keeps of these values here"
+    for text, want in KEPT[FP.SCHEMA].items():
+        got = FP.identity({"Value": text})
+        assert (got["value_num"], got["value_unit"], got["value_rest"]) == want, (text, want, got, "read otherwise: raise fingerprint.SCHEMA")
 
 
 def test_a_part_number_is_no_value():
