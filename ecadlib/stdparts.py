@@ -463,6 +463,8 @@ def unread_words(text, kind=None, footprint=False, strict=False):
     ('IPC-7351'), a web address and a part number of the line's own kind (embedded_parts). A short word, a code and a
     lone letter must still be understood."""
     from .kicad_index import short_units
+    if footprint and (named := other_size_name(text, kind)):     # 'RESC1608N' says all there is to say; '0603C' on a
+        return [_strip_lib(text).strip()] if named[0] and named[0] not in _PREFIX_OK.get(kind, named[0]) else []    # resistor
     t = _strip_lib(text) if footprint else str(text or "")
     free = kind in ("R", "C", "CP") and not strict        # (inductors, LEDs, diodes, fuses: every word, as before)
     if free and not footprint:                            # '10 ohn', '47 komh': the unit as split_value reads it
@@ -934,7 +936,7 @@ def generic_passive_hold(cat, value="", description="", other=(), cells=()):
                     "part is not released as a generic one; give its part number, or take the word out if it is a "
                     "plain chip")
     lands = [t for t in other] + [c for role, _, c in cells if role == "footprint"]
-    sizes = {z for z in (chip_size(t, strict=True) for t in lands) if z and not str(z).startswith("conflict")}
+    sizes = {z for z in (chip_size(t, strict=True, kind=kind) for t in lands) if z and not str(z).startswith("conflict")}
     for name, text in (("Value", value), ("Description", description)):
         for chunk, _, size, v in embedded_parts(text, kind)[0]:
             if sizes and size not in sizes:
@@ -1078,7 +1080,7 @@ def cell_hold(kind, role, header, cell, lands=()):
             return f"the part number cell says {c[:60]!r}: the part number of a line above, which is not read: write it out"
         if polar(c):                                         # '3216-18', a tantalum's case: no letter in it
             return f"the part number cell says {c[:60]!r}, which is no part number and more than the name of a plain {what}"
-        size, sizes = chip_size(c, strict=True), {chip_size(x, strict=True) for x in lands} & set(IMPERIAL)
+        size, sizes = chip_size(c, strict=True, kind=kind), {chip_size(x, strict=True, kind=kind) for x in lands} & set(IMPERIAL)
         if size in IMPERIAL and sizes and size not in sizes:
             return f"the part number cell says {c[:60]!r}, but the footprint is {'/'.join(sorted(sizes))}: the line names two sizes"
         rest = re.sub(r"(?i)^\W*(?:any|generic|various|standard|std)(?![a-z])", " ", c)    # 'ANY (within parameters)'
@@ -1781,13 +1783,97 @@ def _chip_dims(t):
 CHIP_TEXT_MAX = 16000
 
 
-def chip_size(text, strict=False):
+# Other ways to write the size of a plain chip in a FOOTPRINT cell (2026-12-24: about 500 plain parts in 2,141 real lists
+# waited for nothing else). What is allowed is listed, and only as the whole cell: a letter more is another land ('C0402S'
+# is another maker's, 'M0805' is EAGLE's MELF), and in a Value or a Description 603 is a number like any other.
+# inch: the size itself; zero: the size without its leading 0; body: length and width in tenths of a millimetre
+_CODES = "0201|0402|0603|0805|1206|1210|1812|1825|2010|2220|2225|2512"
+_CELL_SIZES = [re.compile(p, re.I) for p in (
+    r"(?:(?P<kind>[RCL])_)?(?P<zero>201|402|603|805)",                           # 603, R_603: a spreadsheet took the 0
+    r"(?P<kind>C)(?P<inch>0402|0603|0805|1206|1210|1812|1825|2220|2225)K",       # C0603K: EAGLE's library, KEMET's chips
+    r"(?P<kind>RES|CAP|IND)C(?P<body>\d{4})(?:X\d{2,3})?[LMN]?",                  # RESC1608N, RESC2013X65N: IPC-7351
+    r"(?P<kind>[RCL])(?P<body>\d{4})_[LMN]",                                     # R1608_N
+    rf"(?P<kind>RES|CAP|IND)C(?P<inch>{_CODES})\((?P<body>\d{{4}})\)\d{{0,3}}(?:_[LMN])?",       # CAPC0603(1608)100_N
+    rf"C(?P<kind>[CR])(?P<body>\d{{4}})-(?P<inch>{_CODES})",                      # CR1608-0603: Altium's own library
+    rf"(?P<inch>{_CODES})(?P<kind>[RCL]|RES|CAP|IND(?:UCTOR)?)",                 # 0603R, 0603CAP
+    rf"(?P<kind>RES|CAP|IND)(?P<inch>{_CODES})R",                                # RES0603R, CAP0402R
+)]
+
+
+def _body_size(code):
+    """The imperial size whose body a four-digit code gives in tenths of a millimetre ('1608'), or None: for a code that is an
+    inch code as well (0402, 0603: which is meant is not known) and for a body that is no chip's. Makers round their bodies
+    differently (2.0 x 1.25 mm is 2012 and 2013, Yageo's 1206 is 3.1 x 1.6 mm): a tenth either way is the same chip."""
+    if code in IMPERIAL:
+        return None
+    if code in METRIC:
+        return METRIC[code]
+    a, b = int(code[:2]), int(code[2:])
+    hit = {i for m, i in METRIC.items() if len(m) == 4 and m not in IMPERIAL and abs(int(m[:2]) - a) <= 1 and abs(int(m[2:]) - b) <= 1}
+    return hit.pop() if len(hit) == 1 else None
+
+
+def other_size_name(text, kind=None):
+    """(R, C, L or None: the kind of part it names, imperial size) of a footprint cell that is, as a whole, one of the other
+    ways to write a plain chip's size (_CELL_SIZES), or None. Two codes in one name must agree. kind: what the line's part
+    is, asked for the lost zero alone: a diode's '201' is DO-201."""
+    t = re.sub(r"(?i)\.(?:lht|fp|kicad_mod)$", "", _strip_lib(text).strip())         # ('RESC1608N.lht': the land's file)
+    for rx in _CELL_SIZES:
+        m = rx.fullmatch(t)
+        if not m:
+            continue
+        g = m.groupdict()
+        named = {"R": "R", "C": "C", "L": "L", "I": "L"}.get((g.get("kind") or "?")[0].upper())
+        if g.get("zero"):
+            return (named, "0" + g["zero"]) if kind in ("R", "C", "L") else None
+        size, body = g.get("inch"), g.get("body") and (_body_size(g["body"]) or "?")
+        return None if body and (body == "?" or size and size != body) else (named, size or body)
+    return None
+
+
+# KiCad gave its lands for hand soldering other names whenever it drew their pads anew: 'R_0805_HandSoldering' (KiCad 4) and
+# 'R_0805_2012Metric_Pad1.15x1.40mm_HandSolder' (KiCad 5) are 'R_0805_2012Metric_Pad1.20x1.40mm_HandSolder' today
+_HAND_BEFORE = re.compile(r"(R|C|L|LED|D|Fuse)_(\d{4,5})(?:_(\d{4,5})Metric_Pad[\d.]+x[\d.]+mm)?_HandSolder(?:ing)?")
+_HAND_CASE_BEFORE = re.compile(r"(CP_EIA-\d{4}-\d{2,3}_[A-Za-z]+-[A-Z])_Pad[\d.]+x[\d.]+mm_HandSolder")
+# EAGLE's library names a resistor with wires by its body and the distance of its holes: '0207/10' is DIN 0207 on 10.16 mm,
+# '0204V' stands upright on 2.54 mm
+_EAGLE_AXIAL = re.compile(r"(0204|0207|0309)(?:[/_](\d{1,2})(V)?|(V))", re.I)
+_EAGLE_GRID = {"2": "2.54", "5": "5.08", "7": "7.62", "10": "10.16", "12": "12.70", "15": "15.24"}
+
+
+def kicad_name_now(cell, kind, names):
+    """The name KiCad's library (names) has today for the land a footprint cell calls by a name KiCad has given up, or, for
+    a resistor, by EAGLE's name for the same body and hole distance. None for any other cell, and when no land or more
+    than one fits: 0309 on 10.16 mm is none of KiCad's."""
+    n = _strip_lib(cell).strip()
+    if not n or n in names:
+        return None
+    if m := _HAND_BEFORE.fullmatch(n):
+        pre, inch, metric = m.groups()
+        if metric and (METRIC.get(metric) or _body_size(metric)) != inch:
+            return None
+        want = rf"{pre}_{inch}_\d{{4,5}}Metric_Pad[\d.]+x[\d.]+mm_HandSolder"
+    elif m := _HAND_CASE_BEFORE.fullmatch(n):
+        want = re.escape(m.group(1)) + "_HandSolder"
+    elif (m := _EAGLE_AXIAL.fullmatch(n)) and kind == "R":
+        body, grid, up = m.group(1), _EAGLE_GRID.get(m.group(2) or "2"), m.group(3) or m.group(4)
+        want = rf"R_Axial_DIN{body}_L[\d.]+mm_D[\d.]+mm_P{grid}mm_{'Vertical' if up else 'Horizontal'}"
+    else:
+        return None
+    hit = [x for x in names if re.fullmatch(want, x)]
+    return hit[0] if len(hit) == 1 else None
+
+
+def chip_size(text, strict=False, kind=None):
     """Imperial size code from a footprint / description text, or None. Bare 4-digit codes are imperial (the
     industry default); metric needs a marker (1608Metric, 1608M, '0603 (1608)' gives both and they must agree).
     A code inside a part number is no size (_in_part_number). strict (a footprint field): such a code anywhere in the
     text means the text names that part's own land, so no size at all ('L_Coilcraft_0805HQ_2012Metric',
-    'R_Shunt_Vishay_WSK2512_6332Metric', 'Anaren_0805_2012Metric-6'); a description keeps its other codes."""
+    'R_Shunt_Vishay_WSK2512_6332Metric', 'Anaren_0805_2012Metric-6'); a description keeps its other codes. A footprint
+    field may also write the size in one of the other ways (other_size_name; kind: what the line's part is)."""
     t = str(text or "")
+    if strict and (named := other_size_name(t[:CHIP_TEXT_MAX], kind)):
+        return named[1]
     if len(t) > CHIP_TEXT_MAX:                      # a direct caller's text longer than any field a reader passes
         cut = max((m.end() for m in re.finditer(r"[^A-Za-z0-9.]", t[CHIP_TEXT_MAX - 200:CHIP_TEXT_MAX])), default=0)
         t = t[:CHIP_TEXT_MAX - 200 + cut] if cut else ""            # cut between words, never inside a code
@@ -2901,7 +2987,7 @@ def unread_beside_size(texts, kind):
     understood, or None. A footprint text gives the chip's size only when the rest of it is understood: any other word
     ('0603 frobnic', a variant no list knows) may name another land (review 2026-11-23, 1.3)."""
     for t in texts:
-        left = unread_words(t, kind, footprint=True) if chip_size(t, strict=True) else None
+        left = unread_words(t, kind, footprint=True) if chip_size(t, strict=True, kind=kind) else None
         if left:
             return _strip_lib(t).strip(), left[0]
     return None
@@ -2948,13 +3034,14 @@ def footprint_for(texts, kind=None, mpn="", weak=(), maker=""):
                 size = "" if size.startswith("conflict") else " " + size if size else ""
                 return None, f"{n}: names a maker's own land, not the{size} chip"
         for t in texts + weak:
-            s = chip_size(t, strict=t in texts)
+            s = chip_size(t, strict=t in texts, kind=kind)
             if s:
                 sizes.setdefault(s, t)
         left = unread_beside_size(texts, kind)
-        if left and size_prefix_clash(left[1], kind):     # round 3 (A1): 'CP1206' on a capacitor, 'LED0603' on a resistor
+        clash = left and (size_prefix_clash(left[1], kind) or (other_size_name(left[1], kind) or (None,))[0])
+        if clash:                                         # round 3 (A1): 'CP1206' on a capacitor, 'LED0603' on a resistor
             return None, (f"{left[0][:60]!r}: the size code {left[1]!r} carries the prefix of another kind of part "
-                          f"({'a polarized capacitor' if size_prefix_clash(left[1], kind) == 'CP' else size_prefix_clash(left[1], kind)}"
+                          f"({'a polarized capacitor' if clash == 'CP' else clash}"
                           f") than this {kind}: the line contradicts itself, so no chip land is built; fix the "
                           "footprint or the designator")
         if left:

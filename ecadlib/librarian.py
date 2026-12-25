@@ -530,6 +530,13 @@ class KiCadLibrary:
         libs = self.footprints.get(name, [])
         return f"{lib}:{name}" if lib in libs else f"{libs[0]}:{name}" if libs and not lib else None
 
+    def footprint_now(self, cell, kind=None):
+        """KiCad's land of today for a footprint cell with a name it has given up ('R_0805_HandSoldering') or, for a
+        resistor, with EAGLE's name for the same body and holes ('0207/10'): stdparts.kicad_name_now. None otherwise."""
+        from .stdparts import kicad_name_now
+        name = kicad_name_now(cell, kind, self.footprints)
+        return f"{self.footprints[name][0]}:{name}" if name else None
+
     def footprint_by_mpn(self, mpn):
         nm = norm_mpn(re.sub(r"\(.*", "", str(mpn)))
         if not re.search(r"\d", nm):           # a part number has digits; 'onsemi' is in OnSemi_ECH8 as a maker's name
@@ -3973,10 +3980,11 @@ class Run:
         return os.path.relpath(p, self.out).replace(os.sep, "/")
 
     # ---- writers: everything goes through kicad_import's converters
-    def put_fp(self, st, text, name, source, http=None, height=None, height_src="", spec=None, model=None):
+    def put_fp(self, st, text, name, source, http=None, height=None, height_src="", spec=None, model=None, was=None):
         """One file per footprint, shared only by parts whose pads are the same (ecadlib/fp_share.py).
-        model: a downloaded 3D model already placed on the footprint (easyeda_model), the part's body and height."""
-        bom_name = name
+        model: a downloaded 3D model already placed on the footprint (easyeda_model), the part's body and height.
+        was: the BOM's name for the land, when the land has another one by now (Library.footprint_now)."""
+        bom_name = was or name
         st["land_text"] = text                            # as built, for second_model_agrees
         share = source                                    # what the footprint is: decides sharing and the KiCad licence
         own_h = model["info"].get("height") if model else height    # the part's own body: shared only with one as high
@@ -3997,7 +4005,8 @@ class Run:
         body = renamed and own_h is not None and any(       # same pads, but another 3D body (R-CV-2)
             FS.base_of(r).casefold() == bom_name.casefold() and FS.same_fp(r, h, share, self.out, self.hashes, text)
             for r in self.written.values())
-        notes = [f"named {name}: footprint {bom_name} is another part's, with "
+        notes = [f"named {name}: KiCad has given up the name {was} and has drawn that land's pads anew"] if renamed and was else \
+                [f"named {name}: footprint {bom_name} is another part's, with "
                  + (f"another 3D body (this part's is {own_h} mm high)" if body else "other pads")] if renamed else []
         fp, t = K.convert_footprint(text, name, source.split(":", 1)[-1], notes,
                                     K.KICAD_LICENSE if is_kicad_source(share) else "")
@@ -4700,6 +4709,8 @@ class Run:
             return
         sym_ref = how = fp_ref = fp_how = None
         own, pick = False, st["symbol"]["source"] if not kind and (st["symbol"] or {}).get("chosen") else None
+        now = lib.footprint_now(ln.get("footprint", ""), kind)         # KiCad's own name of an earlier version, or EAGLE's
+        now_how = f"BOM footprint name: today's KiCad land for {str(ln.get('footprint') or '').split(':')[-1]}"
         if kind:
             sym_ref, how = PASSIVE[kind][0], "generic passive symbol"
             if kind in SENSOR_KINDS:
@@ -4720,6 +4731,8 @@ class Run:
             named = next((lib.footprint(n) for n in names if lib.footprint(n)), None)
             if named:                              # the land the BOM names, as named (R-BF-4): L_Bourns_SRR1210A is
                 fp_ref, fp_how = named, "BOM footprint name"            # not L_1210, R_Array_.. not a 2-pad R_0603
+            elif now:
+                fp_ref, fp_how = now, now_how
             elif kind == "CP":                     # a tantalum by its case (footprint text, KEMET T491 / AVX TAJ code)
                 from . import stdparts as SP
                 land, why = SP.tantalum_land([ln.get("footprint", ""), item["footprint"].get("kicad") or ""], mpn,
@@ -4729,9 +4742,9 @@ class Run:
                                                                     # wrong height: the standard source builds it
             elif PASSIVE[kind][1] and pkg in IMP2MET:
                 guess = PASSIVE[kind][1].format(pkg, IMP2MET[pkg])
-                own = _own_land(names, guess.split(":")[-1])
-                if own:                            # a land of its own the index does not have: no package guess
-                    st["tried"].append(f"kicad: the BOM names the land {own}, not in the KiCad index; "
+                other = _own_land(names, guess.split(":")[-1])
+                if other:                          # a land of its own the index does not have: no package guess
+                    st["tried"].append(f"kicad: the BOM names the land {other}, not in the KiCad index; "
                                        f"not guessed as {guess.split(':')[-1]} by package")
                 else:
                     fp_ref, fp_how = lib.footprint(guess), f"by package {pkg}"
@@ -4820,6 +4833,7 @@ class Run:
         bom_fp = ln.get("footprint", "")
         from . import stdparts as SP
         for cand, why in ((fp_ref, fp_how), (lib.footprint(bom_fp), "BOM footprint name"),     # the BOM's land first (R-BF-5)
+                          (now, now_how),
                           (lambda: self.listed_diode_land(st, item, ln, row, mpn, sym_ref, chain),
                            "the land the part search's case names for this exact part"),
                           (lib.footprint(st["hint_fp"]), "the package its part number names" if (st.get("order_code") or {}).get("land")
@@ -4839,7 +4853,8 @@ class Run:
                 cand = cand()
             if cand:
                 text, _ = K.load_footprint(cand, self.http)
-                self.put_fp(st, text, fp_name, f"kicad:{cand}", self.http)
+                old = cand == now and "_HandSolder" in cand      # (an old name tells the size of pads the land no longer has)
+                self.put_fp(st, text, cand.split(":")[-1] if old else fp_name, f"kicad:{cand}", self.http, was=fp_name if old else None)
                 st["tried"].append(f"kicad: footprint {cand} ({why})")
                 named = why.startswith("footprint named after") and not bom_fp and land_named_after(cand, mpn, kind, search_case(row))
                 twin = named and lib.same_number_land(cand, lambda r: K.load_footprint(r, self.http)[0])
